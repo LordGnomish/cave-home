@@ -329,6 +329,8 @@ mod tests {
     use super::*;
     use std::net::Ipv4Addr;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn alignment_rounds_up_to_four() {
         assert_eq!(nlmsg_align(0), 0);
@@ -354,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn attr_pads_payload_to_four_bytes() {
+    fn attr_pads_payload_to_four_bytes() -> TestResult {
         // IFNAME "flannel.1" is 9 bytes (+1 NUL = 10) → rta_len = 14, padded 16.
         let mut buf = Vec::new();
         let mut name = b"flannel.1".to_vec();
@@ -363,15 +365,16 @@ mod tests {
         // rta_len excludes padding: 4 + 10 = 14.
         assert_eq!(buf[0], 14);
         assert_eq!(buf[1], 0);
-        assert_eq!(buf[2], IFLA_IFNAME as u8);
+        assert_eq!(buf[2], u8::try_from(IFLA_IFNAME)?);
         // total buffer padded to nlmsg_align(14) = 16.
         assert_eq!(buf.len(), 16);
         // the two pad bytes are zero.
         assert_eq!(&buf[14..16], &[0u8, 0u8]);
+        Ok(())
     }
 
     #[test]
-    fn nested_attr_wraps_inner_attrs() {
+    fn nested_attr_wraps_inner_attrs() -> TestResult {
         // IFLA_LINKINFO { IFLA_INFO_KIND = "vxlan" }
         let mut buf = Vec::new();
         push_nested(&mut buf, IFLA_LINKINFO, |inner| {
@@ -383,40 +386,40 @@ mod tests {
         // outer rta_len = 4 + 12 = 16.
         assert_eq!(buf[0], 16);
         assert_eq!(buf[1], 0);
-        assert_eq!(buf[2], IFLA_LINKINFO as u8);
+        assert_eq!(buf[2], u8::try_from(IFLA_LINKINFO)?);
         assert_eq!(buf[4], 10); // inner rta_len
-        assert_eq!(buf[6], IFLA_INFO_KIND as u8);
+        assert_eq!(buf[6], u8::try_from(IFLA_INFO_KIND)?);
         assert_eq!(&buf[8..13], b"vxlan");
         assert_eq!(buf.len(), 16);
+        Ok(())
     }
 
     #[test]
-    fn message_header_carries_total_length() {
+    fn message_header_carries_total_length() -> TestResult {
         let mut m = NlMsg::request(RTM_NEWLINK, NLM_F_CREATE | NLM_F_EXCL);
         m.body.extend_from_slice(&ifinfomsg(AF_UNSPEC, 0, 0, 0));
         let bytes = m.serialize();
         // nlmsg_len = 16 (hdr) + 16 (ifinfomsg) = 32.
-        assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 32);
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_NEWLINK
-        );
-        let flags = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
+        assert_eq!(u32::from_le_bytes(bytes[0..4].try_into()?), 32);
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_NEWLINK);
+        let flags = u16::from_le_bytes(bytes[6..8].try_into()?);
         assert_eq!(flags, NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL);
         assert_eq!(bytes.len(), 32);
+        Ok(())
     }
 
     #[test]
-    fn ifinfomsg_layout() {
+    fn ifinfomsg_layout() -> TestResult {
         let b = ifinfomsg(AF_UNSPEC, 7, IFF_UP, IFF_UP);
         assert_eq!(b[0], AF_UNSPEC);
-        assert_eq!(i32::from_le_bytes(b[4..8].try_into().unwrap()), 7);
-        assert_eq!(u32::from_le_bytes(b[8..12].try_into().unwrap()), IFF_UP);
-        assert_eq!(u32::from_le_bytes(b[12..16].try_into().unwrap()), IFF_UP);
+        assert_eq!(i32::from_le_bytes(b[4..8].try_into()?), 7);
+        assert_eq!(u32::from_le_bytes(b[8..12].try_into()?), IFF_UP);
+        assert_eq!(u32::from_le_bytes(b[12..16].try_into()?), IFF_UP);
+        Ok(())
     }
 
     #[test]
-    fn rtmsg_layout() {
+    fn rtmsg_layout() -> TestResult {
         let b = rtmsg(
             AF_INET,
             24,
@@ -433,30 +436,27 @@ mod tests {
         assert_eq!(b[5], RTPROT_BOOT);
         assert_eq!(b[6], RT_SCOPE_UNIVERSE);
         assert_eq!(b[7], RTN_UNICAST);
-        assert_eq!(
-            u32::from_le_bytes(b[8..12].try_into().unwrap()),
-            RTNH_F_ONLINK
-        );
+        assert_eq!(u32::from_le_bytes(b[8..12].try_into()?), RTNH_F_ONLINK);
+        Ok(())
     }
 
     #[test]
-    fn ndmsg_layout_for_fdb() {
+    fn ndmsg_layout_for_fdb() -> TestResult {
         let b = ndmsg(AF_BRIDGE, 7, NUD_PERMANENT, NTF_SELF, 0);
         assert_eq!(b[0], AF_BRIDGE);
-        assert_eq!(i32::from_le_bytes(b[4..8].try_into().unwrap()), 7);
-        assert_eq!(
-            u16::from_le_bytes(b[8..10].try_into().unwrap()),
-            NUD_PERMANENT
-        );
+        assert_eq!(i32::from_le_bytes(b[4..8].try_into()?), 7);
+        assert_eq!(u16::from_le_bytes(b[8..10].try_into()?), NUD_PERMANENT);
         assert_eq!(b[10], NTF_SELF);
+        Ok(())
     }
 
     #[test]
-    fn ifaddrmsg_layout() {
+    fn ifaddrmsg_layout() -> TestResult {
         let b = ifaddrmsg(AF_INET, 24, 0, RT_SCOPE_UNIVERSE, 7);
         assert_eq!(b[0], AF_INET);
         assert_eq!(b[1], 24);
-        assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 7);
+        assert_eq!(u32::from_le_bytes(b[4..8].try_into()?), 7);
+        Ok(())
     }
 
     #[test]

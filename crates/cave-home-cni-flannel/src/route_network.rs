@@ -164,141 +164,139 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
-    fn peer(node: &str, subnet: &str, public_ip: &str) -> PeerLease {
-        PeerLease {
+    fn peer(node: &str, subnet: &str, public_ip: &str) -> TestResult<PeerLease> {
+        Ok(PeerLease {
             node: node.to_owned(),
-            subnet: cidr(subnet),
+            subnet: cidr(subnet)?,
             data: NodeBackendData::HostGw {
-                public_ip: v4(public_ip),
+                public_ip: v4(public_ip)?,
             },
-        }
+        })
     }
 
     #[test]
-    fn add_installs_direct_route_via_public_ip() {
+    fn add_installs_direct_route_via_public_ip() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")?),
+        )?;
         assert_eq!(dp.ops.len(), 1);
-        match &dp.ops[0] {
-            Op::RouteAdd(r) => {
-                assert_eq!(r.dest, cidr("10.42.1.0/24"));
-                assert_eq!(r.gw, Some(v4("192.168.1.2")));
-                assert_eq!(r.oif, 3);
-            }
-            other => panic!("expected RouteAdd, got {other:?}"),
-        }
+        let Op::RouteAdd(r) = &dp.ops[0] else {
+            return Err(format!("expected RouteAdd, got {:?}", dp.ops[0]).into());
+        };
+        assert_eq!(r.dest, cidr("10.42.1.0/24")?);
+        assert_eq!(r.gw, Some(v4("192.168.1.2")?));
+        assert_eq!(r.oif, 3);
         assert_eq!(nw.tracked().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn adding_identical_route_twice_is_idempotent() {
+    fn adding_identical_route_twice_is_idempotent() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
-        let e = LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2"));
-        nw.handle_event(&mut dp, &e).expect("add1");
-        nw.handle_event(&mut dp, &e).expect("add2");
+        let e = LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")?);
+        nw.handle_event(&mut dp, &e)?;
+        nw.handle_event(&mut dp, &e)?;
         // second add is a no-op (already tracked, identical).
         assert_eq!(dp.ops.len(), 1);
         assert_eq!(nw.tracked().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn changed_gateway_replaces_stale_route() {
+    fn changed_gateway_replaces_stale_route() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")?),
+        )?;
         // Same subnet, new public IP (node re-homed) → del stale, add new.
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.9")),
-        )
-        .expect("readd");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.9")?),
+        )?;
         assert!(matches!(dp.ops[1], Op::RouteDel(_)));
         assert!(matches!(dp.ops[2], Op::RouteAdd(_)));
         let eff = dp.effective_routes();
         assert_eq!(eff.len(), 1);
-        assert_eq!(eff[0].gw, Some(v4("192.168.1.9")));
+        assert_eq!(eff[0].gw, Some(v4("192.168.1.9")?));
         assert_eq!(nw.tracked().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn remove_deletes_route_and_untracks() {
+    fn remove_deletes_route_and_untracks() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")?),
+        )?;
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Removed(peer("b", "10.42.1.0/24", "192.168.1.2")),
-        )
-        .expect("remove");
-        assert!(matches!(dp.ops.last().expect("op"), Op::RouteDel(_)));
-        assert!(nw.tracked().is_empty());
+            &LeaseEvent::Removed(peer("b", "10.42.1.0/24", "192.168.1.2")?),
+        )?;
+        assert!(matches!(dp.ops.last(), Some(Op::RouteDel(_))));
+        assert_eq!(nw.tracked(), []);
+        Ok(())
     }
 
     #[test]
-    fn skips_own_and_non_hostgw_peers() {
+    fn skips_own_and_non_hostgw_peers() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("self", "10.42.0.0/24", "192.168.1.1")),
-        )
-        .expect("self");
+            &LeaseEvent::Added(peer("self", "10.42.0.0/24", "192.168.1.1")?),
+        )?;
         let vx = PeerLease {
             node: "c".to_owned(),
-            subnet: cidr("10.42.2.0/24"),
+            subnet: cidr("10.42.2.0/24")?,
             data: NodeBackendData::Vxlan {
-                public_ip: v4("192.168.1.3"),
+                public_ip: v4("192.168.1.3")?,
                 vtep_mac: crate::backend::MacAddr::new([3; 6]),
             },
         };
-        nw.handle_event(&mut dp, &LeaseEvent::Added(vx))
-            .expect("vx");
-        assert!(dp.ops.is_empty());
+        nw.handle_event(&mut dp, &LeaseEvent::Added(vx))?;
+        assert_eq!(dp.ops, []);
+        Ok(())
     }
 
     #[test]
-    fn reconcile_readds_only_missing_routes() {
+    fn reconcile_readds_only_missing_routes() -> TestResult {
         let mut dp = MockDatapath::new();
         let mut nw = RouteNetwork::host_gw("self".to_owned(), 3);
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")),
-        )
-        .expect("add b");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2")?),
+        )?;
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("c", "10.42.2.0/24", "192.168.1.3")),
-        )
-        .expect("add c");
+            &LeaseEvent::Added(peer("c", "10.42.2.0/24", "192.168.1.3")?),
+        )?;
         let added = dp.ops.len();
         // Kernel still has b's route but lost c's.
-        let present = vec![Route::host_gw(cidr("10.42.1.0/24"), v4("192.168.1.2"), 3)];
-        nw.reconcile(&mut dp, &present).expect("reconcile");
+        let present = vec![Route::host_gw(cidr("10.42.1.0/24")?, v4("192.168.1.2")?, 3)];
+        nw.reconcile(&mut dp, &present)?;
         // exactly one recovery RouteAdd (c).
         assert_eq!(dp.ops.len(), added + 1);
-        match dp.ops.last().expect("op") {
-            Op::RouteAdd(r) => assert_eq!(r.dest, cidr("10.42.2.0/24")),
-            other => panic!("expected recovery RouteAdd, got {other:?}"),
-        }
+        let last = dp.ops.last().ok_or("no op was recorded")?;
+        let Op::RouteAdd(r) = last else {
+            return Err(format!("expected recovery RouteAdd, got {last:?}").into());
+        };
+        assert_eq!(r.dest, cidr("10.42.2.0/24")?);
+        Ok(())
     }
 }

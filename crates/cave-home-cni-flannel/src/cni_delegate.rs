@@ -121,19 +121,21 @@ mod tests {
     use crate::cidr::Cidr;
     use std::str::FromStr;
 
-    fn env() -> SubnetEnv {
-        SubnetEnv {
-            network: Cidr::from_str("10.42.0.0/16").expect("net"),
-            subnet: Cidr::from_str("10.42.1.0/24").expect("sn"),
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn env() -> TestResult<SubnetEnv> {
+        Ok(SubnetEnv {
+            network: Cidr::from_str("10.42.0.0/16")?,
+            subnet: Cidr::from_str("10.42.1.0/24")?,
             mtu: 1450,
             ipmasq: false,
-        }
+        })
     }
 
     #[test]
-    fn builds_bridge_delegate_scoped_to_node_subnet() {
+    fn builds_bridge_delegate_scoped_to_node_subnet() -> TestResult {
         let cfg = DelegateConfig::defaults("cbr0");
-        let j = cfg.build(&env());
+        let j = cfg.build(&env()?);
         assert!(j.contains("\"type\":\"bridge\""));
         assert!(j.contains("\"name\":\"cbr0\""));
         assert!(j.contains("\"cniVersion\":\"1.0.0\""));
@@ -143,15 +145,17 @@ mod tests {
         assert!(j.contains("\"type\":\"host-local\""));
         assert!(j.contains("\"subnet\":\"10.42.1.0/24\""));
         assert!(j.contains("\"dst\":\"10.42.0.0/16\""));
+        Ok(())
     }
 
     #[test]
-    fn delegate_ipmasq_is_always_false() {
+    fn delegate_ipmasq_is_always_false() -> TestResult {
         // Even when the daemon enables masquerade, the bridge delegate must not.
-        let mut e = env();
+        let mut e = env()?;
         e.ipmasq = true;
         let j = DelegateConfig::defaults("cbr0").build(&e);
         assert!(j.contains("\"ipMasq\":false"));
+        Ok(())
     }
 
     #[test]
@@ -171,11 +175,12 @@ mod tests {
     }
 
     #[test]
-    fn node_subnet_is_canonical_network_not_gateway() {
+    fn node_subnet_is_canonical_network_not_gateway() -> TestResult {
         // env.subnet is canonical (.0); the delegate must scope IPAM to the
         // network, not a host address.
-        let j = DelegateConfig::defaults("cbr0").build(&env());
+        let j = DelegateConfig::defaults("cbr0").build(&env()?);
         assert!(j.contains("\"subnet\":\"10.42.1.0/24\""));
         assert!(!j.contains("10.42.1.1/24"));
+        Ok(())
     }
 }

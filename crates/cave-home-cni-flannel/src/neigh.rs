@@ -158,82 +158,88 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn v6(s: &str) -> IpAddr {
-        IpAddr::V6(Ipv6Addr::from_str(s).expect("v6"))
+    fn v6(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V6(Ipv6Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
     fn mac(n: u8) -> MacAddr {
         MacAddr::new([n, n, n, n, n, n])
     }
-    fn vxlan_peer(node: &str, subnet: &str, ip: IpAddr, m: u8) -> PeerLease {
-        PeerLease {
+    fn vxlan_peer(node: &str, subnet: &str, ip: IpAddr, m: u8) -> TestResult<PeerLease> {
+        Ok(PeerLease {
             node: node.to_owned(),
-            subnet: cidr(subnet),
+            subnet: cidr(subnet)?,
             data: NodeBackendData::Vxlan {
                 public_ip: ip,
                 vtep_mac: mac(m),
             },
-        }
+        })
     }
     fn vxlan() -> BackendConfig {
         BackendConfig::Vxlan(VxlanConfig::default())
     }
 
     #[test]
-    fn vxlan_emits_one_permanent_neighbor_per_peer() {
+    fn vxlan_emits_one_permanent_neighbor_per_peer() -> TestResult {
         let peers = vec![
-            vxlan_peer("self", "10.42.0.0/24", v4("192.168.1.1"), 1),
-            vxlan_peer("b", "10.42.1.0/24", v4("192.168.1.2"), 2),
-            vxlan_peer("c", "10.42.2.0/24", v4("192.168.1.3"), 3),
+            vxlan_peer("self", "10.42.0.0/24", v4("192.168.1.1")?, 1)?,
+            vxlan_peer("b", "10.42.1.0/24", v4("192.168.1.2")?, 2)?,
+            vxlan_peer("c", "10.42.2.0/24", v4("192.168.1.3")?, 3)?,
         ];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
         // self excluded → two neighbor entries.
         assert_eq!(plan.entries.len(), 2);
         // First entry: peer "b", ARP for its VTEP IP (subnet base) → its MAC.
-        assert_eq!(plan.entries[0].ip, v4("10.42.1.0"));
+        assert_eq!(plan.entries[0].ip, v4("10.42.1.0")?);
         assert_eq!(plan.entries[0].mac, mac(2));
         assert_eq!(plan.entries[0].family, NeighborFamily::Arp);
+        Ok(())
     }
 
     #[test]
-    fn neighbor_ip_is_peer_subnet_network_base() {
-        let peers = vec![vxlan_peer("b", "10.42.5.0/24", v4("192.168.1.5"), 5)];
+    fn neighbor_ip_is_peer_subnet_network_base() -> TestResult {
+        let peers = vec![vxlan_peer("b", "10.42.5.0/24", v4("192.168.1.5")?, 5)?];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
-        assert_eq!(plan.entries[0].ip, v4("10.42.5.0"));
+        assert_eq!(plan.entries[0].ip, v4("10.42.5.0")?);
+        Ok(())
     }
 
     #[test]
-    fn never_emits_neighbor_for_own_subnet() {
-        let peers = vec![vxlan_peer("self", "10.42.0.0/24", v4("192.168.1.1"), 1)];
+    fn never_emits_neighbor_for_own_subnet() -> TestResult {
+        let peers = vec![vxlan_peer("self", "10.42.0.0/24", v4("192.168.1.1")?, 1)?];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
-        assert!(plan.entries.is_empty());
+        assert_eq!(plan.entries, []);
+        Ok(())
     }
 
     #[test]
-    fn hostgw_emits_no_neighbors() {
+    fn hostgw_emits_no_neighbors() -> TestResult {
         let peers = vec![PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
             },
         }];
         let plan = compute_neighbor_plan("self", &BackendConfig::HostGw, &peers, None);
-        assert!(plan.entries.is_empty());
+        assert_eq!(plan.entries, []);
+        Ok(())
     }
 
     #[test]
-    fn wireguard_emits_no_neighbors() {
+    fn wireguard_emits_no_neighbors() -> TestResult {
         let peers = vec![PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::Wireguard {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
                 public_key: "key=".to_owned(),
             },
         }];
@@ -243,37 +249,40 @@ mod tests {
             &peers,
             None,
         );
-        assert!(plan.entries.is_empty());
+        assert_eq!(plan.entries, []);
+        Ok(())
     }
 
     #[test]
-    fn mismatched_backend_data_is_skipped() {
+    fn mismatched_backend_data_is_skipped() -> TestResult {
         // VXLAN cluster but a peer advertised host-gw data → cannot resolve.
         let peers = vec![PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
             },
         }];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
-        assert!(plan.entries.is_empty());
+        assert_eq!(plan.entries, []);
+        Ok(())
     }
 
     #[test]
-    fn ipv6_peer_uses_ndp_family() {
-        let peers = vec![vxlan_peer("b", "fd00:42:1::/64", v6("fd00:1::2"), 2)];
+    fn ipv6_peer_uses_ndp_family() -> TestResult {
+        let peers = vec![vxlan_peer("b", "fd00:42:1::/64", v6("fd00:1::2")?, 2)?];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
         assert_eq!(plan.entries.len(), 1);
-        assert_eq!(plan.entries[0].ip, v6("fd00:42:1::"));
+        assert_eq!(plan.entries[0].ip, v6("fd00:42:1::")?);
         assert_eq!(plan.entries[0].family, NeighborFamily::Ndp);
+        Ok(())
     }
 
     #[test]
-    fn directrouting_same_underlay_skips_neighbor() {
+    fn directrouting_same_underlay_skips_neighbor() -> TestResult {
         // directRouting + same underlay → routed directly, not over the overlay,
         // so no overlay neighbor is needed (mirrors compute_route_plan).
-        let peers = vec![vxlan_peer("b", "10.42.1.0/24", v4("192.168.1.2"), 2)];
+        let peers = vec![vxlan_peer("b", "10.42.1.0/24", v4("192.168.1.2")?, 2)?];
         let cfg = VxlanConfig {
             direct_routing: true,
             ..VxlanConfig::default()
@@ -282,14 +291,15 @@ mod tests {
             "self",
             &BackendConfig::Vxlan(cfg),
             &peers,
-            Some(cidr("192.168.1.0/24")),
+            Some(cidr("192.168.1.0/24")?),
         );
-        assert!(plan.entries.is_empty());
+        assert_eq!(plan.entries, []);
+        Ok(())
     }
 
     #[test]
-    fn directrouting_different_underlay_still_emits_neighbor() {
-        let peers = vec![vxlan_peer("b", "10.42.1.0/24", v4("10.9.9.2"), 2)];
+    fn directrouting_different_underlay_still_emits_neighbor() -> TestResult {
+        let peers = vec![vxlan_peer("b", "10.42.1.0/24", v4("10.9.9.2")?, 2)?];
         let cfg = VxlanConfig {
             direct_routing: true,
             ..VxlanConfig::default()
@@ -298,23 +308,28 @@ mod tests {
             "self",
             &BackendConfig::Vxlan(cfg),
             &peers,
-            Some(cidr("192.168.1.0/24")),
+            Some(cidr("192.168.1.0/24")?),
         );
         // Peer on a different underlay → encapsulated → needs the overlay neighbor.
         assert_eq!(plan.entries.len(), 1);
-        assert_eq!(plan.entries[0].ip, v4("10.42.1.0"));
+        assert_eq!(plan.entries[0].ip, v4("10.42.1.0")?);
+        Ok(())
     }
 
     #[test]
-    fn neighbors_sorted_by_ip() {
+    fn neighbors_sorted_by_ip() -> TestResult {
         let peers = vec![
-            vxlan_peer("c", "10.42.9.0/24", v4("192.168.1.9"), 9),
-            vxlan_peer("b", "10.42.2.0/24", v4("192.168.1.2"), 2),
-            vxlan_peer("d", "10.42.5.0/24", v4("192.168.1.5"), 5),
+            vxlan_peer("c", "10.42.9.0/24", v4("192.168.1.9")?, 9)?,
+            vxlan_peer("b", "10.42.2.0/24", v4("192.168.1.2")?, 2)?,
+            vxlan_peer("d", "10.42.5.0/24", v4("192.168.1.5")?, 5)?,
         ];
         let plan = compute_neighbor_plan("self", &vxlan(), &peers, None);
         let ips: Vec<IpAddr> = plan.entries.iter().map(|e| e.ip).collect();
-        assert_eq!(ips, vec![v4("10.42.2.0"), v4("10.42.5.0"), v4("10.42.9.0")]);
+        assert_eq!(
+            ips,
+            vec![v4("10.42.2.0")?, v4("10.42.5.0")?, v4("10.42.9.0")?]
+        );
+        Ok(())
     }
 
     #[test]
@@ -324,10 +339,11 @@ mod tests {
     }
 
     #[test]
-    fn neighbor_family_for_ip_classifies_v4_arp_v6_ndp() {
-        assert_eq!(NeighborFamily::for_ip(v4("10.0.0.1")), NeighborFamily::Arp);
-        assert_eq!(NeighborFamily::for_ip(v6("fd00::1")), NeighborFamily::Ndp);
+    fn neighbor_family_for_ip_classifies_v4_arp_v6_ndp() -> TestResult {
+        assert_eq!(NeighborFamily::for_ip(v4("10.0.0.1")?), NeighborFamily::Arp);
+        assert_eq!(NeighborFamily::for_ip(v6("fd00::1")?), NeighborFamily::Ndp);
         assert!(NeighborFamily::Arp.is_arp());
         assert!(NeighborFamily::Ndp.is_ndp());
+        Ok(())
     }
 }

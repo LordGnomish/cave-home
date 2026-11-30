@@ -150,14 +150,19 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
 
-    fn local_network(direct_routing: bool, underlay: Option<Cidr>) -> (MockDatapath, VxlanNetwork) {
+    fn local_network(
+        direct_routing: bool,
+        underlay: Option<Cidr>,
+    ) -> TestResult<(MockDatapath, VxlanNetwork)> {
         let mut dp = MockDatapath::new();
         let mut dev = VxlanDevice::ensure(
             &mut dp,
@@ -166,14 +171,13 @@ mod tests {
                 name: "flannel.1".to_owned(),
                 underlay_mtu: 1500,
                 vtep_index: 2,
-                vtep_addr: Some(v4("192.168.1.1")),
+                vtep_addr: Some(v4("192.168.1.1")?),
                 vtep_port: 8472,
                 gbp: false,
                 learning: false,
                 hw_addr: MacAddr::new([0x0a, 0, 0, 0, 0, 1]),
             },
-        )
-        .expect("ensure");
+        )?;
         dev.direct_routing = direct_routing;
         let nw = VxlanNetwork {
             dev,
@@ -184,150 +188,143 @@ mod tests {
             local_node: "self".to_owned(),
             local_underlay: underlay,
         };
-        (dp, nw)
+        Ok((dp, nw))
     }
 
-    fn peer(node: &str, subnet: &str, public_ip: &str, mac: u8) -> PeerLease {
-        PeerLease {
+    fn peer(node: &str, subnet: &str, public_ip: &str, mac: u8) -> TestResult<PeerLease> {
+        Ok(PeerLease {
             node: node.to_owned(),
-            subnet: cidr(subnet),
+            subnet: cidr(subnet)?,
             data: NodeBackendData::Vxlan {
-                public_ip: v4(public_ip),
+                public_ip: v4(public_ip)?,
                 vtep_mac: MacAddr::new([mac; 6]),
             },
-        }
+        })
     }
 
     #[test]
-    fn add_peer_programs_arp_then_fdb_then_route_in_order() {
-        let (mut dp, nw) = local_network(false, None);
+    fn add_peer_programs_arp_then_fdb_then_route_in_order() -> TestResult {
+        let (mut dp, nw) = local_network(false, None)?;
         let start = dp.ops.len(); // skip the device-setup ops
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)?),
+        )?;
         let ops = &dp.ops[start..];
         assert_eq!(ops.len(), 3);
         // 1. ARP: gateway 10.42.1.0 -> peer VTEP MAC, AF_INET.
-        match &ops[0] {
-            Op::NeighSet(n) => {
-                assert_eq!(n.family, crate::netlink::AF_INET);
-                assert_eq!(n.ip, v4("10.42.1.0"));
-                assert_eq!(n.mac, MacAddr::new([2; 6]));
-            }
-            other => panic!("expected ARP NeighSet, got {other:?}"),
-        }
+        let Op::NeighSet(arp) = &ops[0] else {
+            return Err(format!("expected ARP NeighSet, got {:?}", ops[0]).into());
+        };
+        assert_eq!(arp.family, crate::netlink::AF_INET);
+        assert_eq!(arp.ip, v4("10.42.1.0")?);
+        assert_eq!(arp.mac, MacAddr::new([2; 6]));
         // 2. FDB: peer VTEP MAC -> public IP, AF_BRIDGE.
-        match &ops[1] {
-            Op::NeighSet(n) => {
-                assert_eq!(n.family, crate::netlink::AF_BRIDGE);
-                assert_eq!(n.ip, v4("192.168.1.2"));
-            }
-            other => panic!("expected FDB NeighSet, got {other:?}"),
-        }
+        let Op::NeighSet(fdb) = &ops[1] else {
+            return Err(format!("expected FDB NeighSet, got {:?}", ops[1]).into());
+        };
+        assert_eq!(fdb.family, crate::netlink::AF_BRIDGE);
+        assert_eq!(fdb.ip, v4("192.168.1.2")?);
         // 3. route: 10.42.1.0/24 via vxlan dev, gw 10.42.1.0, on-link.
-        match &ops[2] {
-            Op::RouteReplace(r) => {
-                assert_eq!(r.dest, cidr("10.42.1.0/24"));
-                assert_eq!(r.gw, Some(v4("10.42.1.0")));
-                assert_eq!(r.oif, nw.dev.index);
-                assert_eq!(r.flags, crate::netlink::RTNH_F_ONLINK);
-            }
-            other => panic!("expected RouteReplace, got {other:?}"),
-        }
+        let Op::RouteReplace(r) = &ops[2] else {
+            return Err(format!("expected RouteReplace, got {:?}", ops[2]).into());
+        };
+        assert_eq!(r.dest, cidr("10.42.1.0/24")?);
+        assert_eq!(r.gw, Some(v4("10.42.1.0")?));
+        assert_eq!(r.oif, nw.dev.index);
+        assert_eq!(r.flags, crate::netlink::RTNH_F_ONLINK);
+        Ok(())
     }
 
     #[test]
-    fn remove_peer_deletes_arp_fdb_and_route() {
-        let (mut dp, nw) = local_network(false, None);
+    fn remove_peer_deletes_arp_fdb_and_route() -> TestResult {
+        let (mut dp, nw) = local_network(false, None)?;
         let start = dp.ops.len();
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Removed(peer("b", "10.42.1.0/24", "192.168.1.2", 2)),
-        )
-        .expect("remove");
+            &LeaseEvent::Removed(peer("b", "10.42.1.0/24", "192.168.1.2", 2)?),
+        )?;
         let ops = &dp.ops[start..];
         assert_eq!(ops.len(), 3);
         assert!(matches!(ops[0], Op::NeighDel(_)));
         assert!(matches!(ops[1], Op::NeighDel(_)));
         assert!(matches!(ops[2], Op::RouteDel(_)));
+        Ok(())
     }
 
     #[test]
-    fn skips_own_lease() {
-        let (mut dp, nw) = local_network(false, None);
+    fn skips_own_lease() -> TestResult {
+        let (mut dp, nw) = local_network(false, None)?;
         let start = dp.ops.len();
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("self", "10.42.0.0/24", "192.168.1.1", 1)),
-        )
-        .expect("self");
+            &LeaseEvent::Added(peer("self", "10.42.0.0/24", "192.168.1.1", 1)?),
+        )?;
         assert_eq!(dp.ops.len(), start, "no ops for our own lease");
+        Ok(())
     }
 
     #[test]
-    fn skips_non_vxlan_peer_data() {
-        let (mut dp, nw) = local_network(false, None);
+    fn skips_non_vxlan_peer_data() -> TestResult {
+        let (mut dp, nw) = local_network(false, None)?;
         let start = dp.ops.len();
         let l = PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
             },
         };
-        nw.handle_event(&mut dp, &LeaseEvent::Added(l))
-            .expect("skip");
+        nw.handle_event(&mut dp, &LeaseEvent::Added(l))?;
         assert_eq!(dp.ops.len(), start);
+        Ok(())
     }
 
     #[test]
-    fn direct_routing_same_underlay_uses_single_direct_route() {
-        let (mut dp, nw) = local_network(true, Some(cidr("192.168.1.0/24")));
+    fn direct_routing_same_underlay_uses_single_direct_route() -> TestResult {
+        let (mut dp, nw) = local_network(true, Some(cidr("192.168.1.0/24")?))?;
         let start = dp.ops.len();
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)?),
+        )?;
         let ops = &dp.ops[start..];
         assert_eq!(ops.len(), 1, "direct routing programs only one route");
-        match &ops[0] {
-            Op::RouteReplace(r) => {
-                assert_eq!(r.gw, Some(v4("192.168.1.2"))); // via peer public IP
-                assert_eq!(r.oif, 0); // no vxlan device
-                assert_eq!(r.flags, 0); // not on-link encap
-            }
-            other => panic!("expected direct RouteReplace, got {other:?}"),
-        }
+        let Op::RouteReplace(r) = &ops[0] else {
+            return Err(format!("expected direct RouteReplace, got {:?}", ops[0]).into());
+        };
+        assert_eq!(r.gw, Some(v4("192.168.1.2")?)); // via peer public IP
+        assert_eq!(r.oif, 0); // no vxlan device
+        assert_eq!(r.flags, 0); // not on-link encap
+        Ok(())
     }
 
     #[test]
-    fn direct_routing_different_underlay_falls_back_to_encap() {
-        let (mut dp, nw) = local_network(true, Some(cidr("192.168.1.0/24")));
+    fn direct_routing_different_underlay_falls_back_to_encap() -> TestResult {
+        let (mut dp, nw) = local_network(true, Some(cidr("192.168.1.0/24")?))?;
         let start = dp.ops.len();
         // Peer on a different underlay (10.9.x) → must encapsulate.
         nw.handle_event(
             &mut dp,
-            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "10.9.9.2", 2)),
-        )
-        .expect("add");
+            &LeaseEvent::Added(peer("b", "10.42.1.0/24", "10.9.9.2", 2)?),
+        )?;
         assert_eq!(dp.ops[start..].len(), 3, "falls back to ARP+FDB+route");
+        Ok(())
     }
 
     #[test]
-    fn batch_processes_all_events() {
-        let (mut dp, nw) = local_network(false, None);
+    fn batch_processes_all_events() -> TestResult {
+        let (mut dp, nw) = local_network(false, None)?;
         let start = dp.ops.len();
         let batch = vec![
-            LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)),
-            LeaseEvent::Added(peer("c", "10.42.2.0/24", "192.168.1.3", 3)),
+            LeaseEvent::Added(peer("b", "10.42.1.0/24", "192.168.1.2", 2)?),
+            LeaseEvent::Added(peer("c", "10.42.2.0/24", "192.168.1.3", 3)?),
         ];
-        nw.handle_events(&mut dp, &batch).expect("batch");
+        nw.handle_events(&mut dp, &batch)?;
         // two peers × (ARP+FDB+route) = 6 ops.
         assert_eq!(dp.ops[start..].len(), 6);
         // and two effective routes installed.
         assert_eq!(dp.effective_routes().len(), 2);
+        Ok(())
     }
 }

@@ -176,33 +176,35 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
     fn mac(n: u8) -> MacAddr {
         MacAddr::new([n, n, n, n, n, n])
     }
 
-    fn vxlan_peer(node: &str, subnet: &str, ip: &str, m: u8) -> PeerLease {
-        PeerLease {
+    fn vxlan_peer(node: &str, subnet: &str, ip: &str, m: u8) -> TestResult<PeerLease> {
+        Ok(PeerLease {
             node: node.to_owned(),
-            subnet: cidr(subnet),
+            subnet: cidr(subnet)?,
             data: NodeBackendData::Vxlan {
-                public_ip: v4(ip),
+                public_ip: v4(ip)?,
                 vtep_mac: mac(m),
             },
-        }
+        })
     }
 
     #[test]
-    fn vxlan_emits_route_and_fdb_per_peer() {
+    fn vxlan_emits_route_and_fdb_per_peer() -> TestResult {
         let peers = vec![
-            vxlan_peer("self", "10.42.0.0/24", "192.168.1.1", 1),
-            vxlan_peer("b", "10.42.1.0/24", "192.168.1.2", 2),
-            vxlan_peer("c", "10.42.2.0/24", "192.168.1.3", 3),
+            vxlan_peer("self", "10.42.0.0/24", "192.168.1.1", 1)?,
+            vxlan_peer("b", "10.42.1.0/24", "192.168.1.2", 2)?,
+            vxlan_peer("c", "10.42.2.0/24", "192.168.1.3", 3)?,
         ];
         let plan = compute_route_plan(
             "self",
@@ -213,28 +215,30 @@ mod tests {
         // Two peers (self excluded) → two routes + two FDB entries.
         assert_eq!(plan.routes.len(), 2);
         assert_eq!(plan.fdb.len(), 2);
-        assert_eq!(plan.routes[0].dest, cidr("10.42.1.0/24"));
+        assert_eq!(plan.routes[0].dest, cidr("10.42.1.0/24")?);
         assert_eq!(plan.routes[0].via, NextHop::Device);
-        assert_eq!(plan.fdb[0].endpoint, v4("192.168.1.2"));
+        assert_eq!(plan.fdb[0].endpoint, v4("192.168.1.2")?);
         assert_eq!(plan.fdb[0].mac, mac(2));
+        Ok(())
     }
 
     #[test]
-    fn never_routes_to_own_subnet() {
-        let peers = vec![vxlan_peer("self", "10.42.0.0/24", "192.168.1.1", 1)];
+    fn never_routes_to_own_subnet() -> TestResult {
+        let peers = vec![vxlan_peer("self", "10.42.0.0/24", "192.168.1.1", 1)?];
         let plan = compute_route_plan(
             "self",
             &BackendConfig::Vxlan(VxlanConfig::default()),
             &peers,
             None,
         );
-        assert!(plan.routes.is_empty());
-        assert!(plan.fdb.is_empty());
+        assert_eq!(plan.routes, []);
+        assert_eq!(plan.fdb, []);
+        Ok(())
     }
 
     #[test]
-    fn vxlan_direct_routing_same_underlay_uses_gateway() {
-        let peers = vec![vxlan_peer("b", "10.42.1.0/24", "192.168.1.2", 2)];
+    fn vxlan_direct_routing_same_underlay_uses_gateway() -> TestResult {
+        let peers = vec![vxlan_peer("b", "10.42.1.0/24", "192.168.1.2", 2)?];
         let cfg = VxlanConfig {
             direct_routing: true,
             ..VxlanConfig::default()
@@ -243,17 +247,18 @@ mod tests {
             "self",
             &BackendConfig::Vxlan(cfg),
             &peers,
-            Some(cidr("192.168.1.0/24")),
+            Some(cidr("192.168.1.0/24")?),
         );
         // Same underlay subnet → direct gateway route, no FDB.
         assert_eq!(plan.routes.len(), 1);
-        assert_eq!(plan.routes[0].via, NextHop::Gateway(v4("192.168.1.2")));
-        assert!(plan.fdb.is_empty());
+        assert_eq!(plan.routes[0].via, NextHop::Gateway(v4("192.168.1.2")?));
+        assert_eq!(plan.fdb, []);
+        Ok(())
     }
 
     #[test]
-    fn vxlan_direct_routing_different_underlay_falls_back_to_encap() {
-        let peers = vec![vxlan_peer("b", "10.42.1.0/24", "10.9.9.2", 2)];
+    fn vxlan_direct_routing_different_underlay_falls_back_to_encap() -> TestResult {
+        let peers = vec![vxlan_peer("b", "10.42.1.0/24", "10.9.9.2", 2)?];
         let cfg = VxlanConfig {
             direct_routing: true,
             ..VxlanConfig::default()
@@ -262,44 +267,46 @@ mod tests {
             "self",
             &BackendConfig::Vxlan(cfg),
             &peers,
-            Some(cidr("192.168.1.0/24")),
+            Some(cidr("192.168.1.0/24")?),
         );
         // Peer is on a different underlay → must encapsulate.
         assert_eq!(plan.routes[0].via, NextHop::Device);
         assert_eq!(plan.fdb.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn hostgw_emits_gateway_route_no_fdb() {
+    fn hostgw_emits_gateway_route_no_fdb() -> TestResult {
         let peers = vec![
             PeerLease {
                 node: "b".to_owned(),
-                subnet: cidr("10.42.1.0/24"),
+                subnet: cidr("10.42.1.0/24")?,
                 data: NodeBackendData::HostGw {
-                    public_ip: v4("192.168.1.2"),
+                    public_ip: v4("192.168.1.2")?,
                 },
             },
             PeerLease {
                 node: "self".to_owned(),
-                subnet: cidr("10.42.0.0/24"),
+                subnet: cidr("10.42.0.0/24")?,
                 data: NodeBackendData::HostGw {
-                    public_ip: v4("192.168.1.1"),
+                    public_ip: v4("192.168.1.1")?,
                 },
             },
         ];
         let plan = compute_route_plan("self", &BackendConfig::HostGw, &peers, None);
         assert_eq!(plan.routes.len(), 1);
-        assert_eq!(plan.routes[0].via, NextHop::Gateway(v4("192.168.1.2")));
-        assert!(plan.fdb.is_empty());
+        assert_eq!(plan.routes[0].via, NextHop::Gateway(v4("192.168.1.2")?));
+        assert_eq!(plan.fdb, []);
+        Ok(())
     }
 
     #[test]
-    fn wireguard_emits_device_route_no_fdb() {
+    fn wireguard_emits_device_route_no_fdb() -> TestResult {
         let peers = vec![PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::Wireguard {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
                 public_key: "key=".to_owned(),
             },
         }];
@@ -311,17 +318,18 @@ mod tests {
         );
         assert_eq!(plan.routes.len(), 1);
         assert_eq!(plan.routes[0].via, NextHop::Device);
-        assert!(plan.fdb.is_empty());
+        assert_eq!(plan.fdb, []);
+        Ok(())
     }
 
     #[test]
-    fn mismatched_backend_data_is_skipped() {
+    fn mismatched_backend_data_is_skipped() -> TestResult {
         // Cluster is VXLAN but a peer advertised host-gw data → cannot route.
         let peers = vec![PeerLease {
             node: "b".to_owned(),
-            subnet: cidr("10.42.1.0/24"),
+            subnet: cidr("10.42.1.0/24")?,
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
             },
         }];
         let plan = compute_route_plan(
@@ -330,15 +338,16 @@ mod tests {
             &peers,
             None,
         );
-        assert!(plan.routes.is_empty());
+        assert_eq!(plan.routes, []);
+        Ok(())
     }
 
     #[test]
-    fn routes_are_sorted_by_destination() {
+    fn routes_are_sorted_by_destination() -> TestResult {
         let peers = vec![
-            vxlan_peer("c", "10.42.9.0/24", "192.168.1.9", 9),
-            vxlan_peer("b", "10.42.2.0/24", "192.168.1.2", 2),
-            vxlan_peer("d", "10.42.5.0/24", "192.168.1.5", 5),
+            vxlan_peer("c", "10.42.9.0/24", "192.168.1.9", 9)?,
+            vxlan_peer("b", "10.42.2.0/24", "192.168.1.2", 2)?,
+            vxlan_peer("d", "10.42.5.0/24", "192.168.1.5", 5)?,
         ];
         let plan = compute_route_plan(
             "self",
@@ -350,23 +359,24 @@ mod tests {
         assert_eq!(
             dests,
             vec![
-                cidr("10.42.2.0/24"),
-                cidr("10.42.5.0/24"),
-                cidr("10.42.9.0/24")
+                cidr("10.42.2.0/24")?,
+                cidr("10.42.5.0/24")?,
+                cidr("10.42.9.0/24")?
             ]
         );
+        Ok(())
     }
 
     #[test]
-    fn peers_from_maps_joins_subnet_and_backend_data() {
+    fn peers_from_maps_joins_subnet_and_backend_data() -> TestResult {
         let mut subnets = BTreeMap::new();
-        subnets.insert("a".to_owned(), cidr("10.42.0.0/24"));
-        subnets.insert("b".to_owned(), cidr("10.42.1.0/24"));
+        subnets.insert("a".to_owned(), cidr("10.42.0.0/24")?);
+        subnets.insert("b".to_owned(), cidr("10.42.1.0/24")?);
         let mut data = BTreeMap::new();
         data.insert(
             "a".to_owned(),
             NodeBackendData::Vxlan {
-                public_ip: v4("192.168.1.1"),
+                public_ip: v4("192.168.1.1")?,
                 vtep_mac: mac(1),
             },
         );
@@ -374,6 +384,7 @@ mod tests {
         let peers = peers_from_maps(&subnets, &data);
         assert_eq!(peers.len(), 1);
         assert_eq!(peers[0].node, "a");
+        Ok(())
     }
 
     #[test]

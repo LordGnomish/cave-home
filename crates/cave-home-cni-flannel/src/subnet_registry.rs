@@ -264,11 +264,13 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
     fn put(key: &str, value: &str) -> WatchEvent {
         WatchEvent {
@@ -292,27 +294,29 @@ mod tests {
     }
 
     #[test]
-    fn subnet_key_round_trips() {
-        let sn = cidr("10.42.1.0/24");
+    fn subnet_key_round_trips() -> TestResult {
+        let sn = cidr("10.42.1.0/24")?;
         assert_eq!(make_subnet_key(sn), "10.42.1.0-24");
         assert_eq!(parse_subnet_key("10.42.1.0-24"), Some(sn));
         assert_eq!(full_key(sn), "/coreos.com/network/subnets/10.42.1.0-24");
         assert_eq!(subnet_from_full_key(&full_key(sn)), Some(sn));
+        Ok(())
     }
 
     #[test]
-    fn parse_subnet_key_drops_dualstack_suffix() {
+    fn parse_subnet_key_drops_dualstack_suffix() -> TestResult {
         assert_eq!(
             parse_subnet_key("10.42.1.0-24&fd00-aa-0-0-0-0-0-0-64"),
-            Some(cidr("10.42.1.0/24"))
+            Some(cidr("10.42.1.0/24")?)
         );
+        Ok(())
     }
 
     #[test]
-    fn vxlan_lease_value_round_trips() {
+    fn vxlan_lease_value_round_trips() -> TestResult {
         let attrs = LeaseAttrs {
             data: NodeBackendData::Vxlan {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
                 vtep_mac: MacAddr::new([0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f]),
             },
             vni: 1,
@@ -320,93 +324,96 @@ mod tests {
         let json = attrs.to_json();
         assert!(json.contains("\"BackendType\":\"vxlan\""));
         assert!(json.contains("\"VtepMAC\":\"0a:1b:2c:3d:4e:5f\""));
-        assert_eq!(LeaseAttrs::from_json(&json).expect("decode"), attrs);
+        assert_eq!(LeaseAttrs::from_json(&json)?, attrs);
+        Ok(())
     }
 
     #[test]
-    fn hostgw_lease_value_round_trips_without_backenddata() {
+    fn hostgw_lease_value_round_trips_without_backenddata() -> TestResult {
         let attrs = LeaseAttrs {
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.3"),
+                public_ip: v4("192.168.1.3")?,
             },
             vni: 0,
         };
         let json = attrs.to_json();
         assert!(!json.contains("BackendData"));
-        assert_eq!(LeaseAttrs::from_json(&json).expect("decode"), attrs);
+        assert_eq!(LeaseAttrs::from_json(&json)?, attrs);
+        Ok(())
     }
 
     #[test]
-    fn decodes_real_flannel_vxlan_value() {
+    fn decodes_real_flannel_vxlan_value() -> TestResult {
         // The exact shape flanneld writes.
         let json = "{\"PublicIP\":\"10.0.0.5\",\"BackendType\":\"vxlan\",\
                      \"BackendData\":{\"VNI\":1,\"VtepMAC\":\"de:ad:be:ef:00:01\"}}";
-        let attrs = LeaseAttrs::from_json(json).expect("decode");
+        let attrs = LeaseAttrs::from_json(json)?;
         assert_eq!(attrs.vni, 1);
-        match attrs.data {
-            NodeBackendData::Vxlan {
-                public_ip,
-                vtep_mac,
-            } => {
-                assert_eq!(public_ip, v4("10.0.0.5"));
-                assert_eq!(vtep_mac.to_string(), "de:ad:be:ef:00:01");
-            }
-            other => panic!("expected vxlan, got {other:?}"),
-        }
+        let NodeBackendData::Vxlan {
+            public_ip,
+            vtep_mac,
+        } = attrs.data
+        else {
+            return Err(format!("expected vxlan, got {:?}", attrs.data).into());
+        };
+        assert_eq!(public_ip, v4("10.0.0.5")?);
+        assert_eq!(vtep_mac.to_string(), "de:ad:be:ef:00:01");
+        Ok(())
     }
 
     #[test]
-    fn registry_put_yields_added_and_caches() {
+    fn registry_put_yields_added_and_caches() -> TestResult {
         let mut reg = LeaseRegistry::new();
         let attrs = LeaseAttrs {
             data: NodeBackendData::Vxlan {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
                 vtep_mac: MacAddr::new([2; 6]),
             },
             vni: 1,
         };
-        let evt = put(&full_key(cidr("10.42.1.0/24")), &attrs.to_json());
-        let lease_evt = reg.apply(&evt).expect("event");
-        match lease_evt {
-            LeaseEvent::Added(p) => {
-                assert_eq!(p.subnet, cidr("10.42.1.0/24"));
-                assert_eq!(p.data, attrs.data);
-            }
-            other => panic!("expected Added, got {other:?}"),
-        }
+        let evt = put(&full_key(cidr("10.42.1.0/24")?), &attrs.to_json());
+        let lease_evt = reg.apply(&evt).ok_or("the put yielded no lease event")?;
+        let LeaseEvent::Added(p) = &lease_evt else {
+            return Err(format!("expected Added, got {lease_evt:?}").into());
+        };
+        assert_eq!(p.subnet, cidr("10.42.1.0/24")?);
+        assert_eq!(p.data, attrs.data);
         assert_eq!(reg.snapshot().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn registry_delete_reconstructs_removed_from_cache() {
+    fn registry_delete_reconstructs_removed_from_cache() -> TestResult {
         let mut reg = LeaseRegistry::new();
-        let sn = cidr("10.42.1.0/24");
+        let sn = cidr("10.42.1.0/24")?;
         let attrs = LeaseAttrs {
             data: NodeBackendData::Vxlan {
-                public_ip: v4("192.168.1.2"),
+                public_ip: v4("192.168.1.2")?,
                 vtep_mac: MacAddr::new([2; 6]),
             },
             vni: 1,
         };
         reg.apply(&put(&full_key(sn), &attrs.to_json()))
-            .expect("add");
+            .ok_or("the put yielded no lease event")?;
         // The Delete carries no value, but the cache supplies the attrs.
-        let removed = reg.apply(&del(&full_key(sn))).expect("removed");
-        match removed {
-            LeaseEvent::Removed(p) => {
-                assert_eq!(p.subnet, sn);
-                assert_eq!(p.data, attrs.data); // full attrs, from cache
-            }
-            other => panic!("expected Removed, got {other:?}"),
-        }
-        assert!(reg.snapshot().is_empty());
+        let removed = reg
+            .apply(&del(&full_key(sn)))
+            .ok_or("the delete yielded no lease event")?;
+        let LeaseEvent::Removed(p) = &removed else {
+            return Err(format!("expected Removed, got {removed:?}").into());
+        };
+        assert_eq!(p.subnet, sn);
+        assert_eq!(p.data, attrs.data); // full attrs, from cache
+        assert_eq!(reg.snapshot(), []);
+        Ok(())
     }
 
     #[test]
-    fn registry_ignores_keys_outside_the_prefix() {
+    fn registry_ignores_keys_outside_the_prefix() -> TestResult {
         let mut reg = LeaseRegistry::new();
         assert!(reg.apply(&put("/other/key", "{}")).is_none());
         // a delete of an unknown subnet yields nothing.
-        assert!(reg.apply(&del(&full_key(cidr("10.42.9.0/24")))).is_none());
+        assert!(reg.apply(&del(&full_key(cidr("10.42.9.0/24")?))).is_none());
+        Ok(())
     }
 }
