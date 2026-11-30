@@ -509,76 +509,75 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
 
     #[test]
-    fn vxlan_route_encodes_dst_gw_oif_onlink() {
-        let r = Route::vxlan(cidr("10.42.1.0/24"), v4("10.42.1.0"), 7);
+    fn vxlan_route_encodes_dst_gw_oif_onlink() -> TestResult {
+        let r = Route::vxlan(cidr("10.42.1.0/24")?, v4("10.42.1.0")?, 7);
         let bytes = r.encode(true, NLM_F_REPLACE | NLM_F_CREATE, 3);
         // header
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_NEWROUTE
-        );
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_NEWROUTE);
         // rtmsg starts at offset 16.
         assert_eq!(bytes[16], F_INET); // family
         assert_eq!(bytes[17], 24); // dst_len
         assert_eq!(bytes[16 + 6], RT_SCOPE_UNIVERSE); // scope
         assert_eq!(
-            u32::from_le_bytes(bytes[16 + 8..16 + 12].try_into().unwrap()),
+            u32::from_le_bytes(bytes[16 + 8..16 + 12].try_into()?),
             RTNH_F_ONLINK
         );
         // total length is self-consistent and 4-aligned.
-        let total = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+        let total = u32::from_le_bytes(bytes[0..4].try_into()?) as usize;
         assert_eq!(total, bytes.len());
         assert_eq!(nlmsg_align(total), total);
         // attrs present: RTA_DST(10.42.1.0), RTA_GATEWAY(10.42.1.0), RTA_OIF(7).
         let attrs = &bytes[16 + 12..];
         // first attr: len=8, type=RTA_DST, payload 10.42.1.0
-        assert_eq!(attrs[2], RTA_DST as u8);
+        assert_eq!(attrs[2], u8::try_from(RTA_DST)?);
         assert_eq!(&attrs[4..8], &[10, 42, 1, 0]);
+        Ok(())
     }
 
     #[test]
-    fn fdb_neigh_uses_bridge_family_self_flag() {
-        let n = Neigh::fdb(7, v4("192.168.1.2"), MacAddr::new([1, 2, 3, 4, 5, 6]));
+    fn fdb_neigh_uses_bridge_family_self_flag() -> TestResult {
+        let n = Neigh::fdb(7, v4("192.168.1.2")?, MacAddr::new([1, 2, 3, 4, 5, 6]));
         assert_eq!(n.family, AF_BRIDGE);
         assert_eq!(n.flags, NTF_SELF);
         assert_eq!(n.state, NUD_PERMANENT);
         let bytes = n.encode(true, 1);
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_NEWNEIGH
-        );
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_NEWNEIGH);
         // ndmsg at 16: family, then ifindex at +4.
         assert_eq!(bytes[16], AF_BRIDGE);
-        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into().unwrap()), 7);
+        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into()?), 7);
         // NDA_DST then NDA_LLADDR.
         let attrs = &bytes[16 + 12..];
-        assert_eq!(attrs[2], NDA_DST as u8);
+        assert_eq!(attrs[2], u8::try_from(NDA_DST)?);
         assert_eq!(&attrs[4..8], &[192, 168, 1, 2]);
+        Ok(())
     }
 
     #[test]
-    fn arp_neigh_uses_inet_family_unicast_type() {
-        let n = Neigh::arp(7, v4("10.42.1.0"), MacAddr::new([1, 2, 3, 4, 5, 6]));
+    fn arp_neigh_uses_inet_family_unicast_type() -> TestResult {
+        let n = Neigh::arp(7, v4("10.42.1.0")?, MacAddr::new([1, 2, 3, 4, 5, 6]));
         assert_eq!(n.family, AF_INET);
         assert_eq!(n.ntype, RTN_UNICAST);
         assert_eq!(n.flags, 0);
+        Ok(())
     }
 
     #[test]
-    fn vxlan_link_encodes_kind_and_vni() {
+    fn vxlan_link_encodes_kind_and_vni() -> TestResult {
         let link = VxlanLink {
             name: "flannel.1".to_owned(),
             vni: 1,
             vtep_index: 2,
-            vtep_addr: Some(v4("192.168.1.10")),
+            vtep_addr: Some(v4("192.168.1.10")?),
             port: 8472,
             learning: false,
             gbp: false,
@@ -586,11 +585,8 @@ mod tests {
             mtu: 1450,
         };
         let bytes = link.encode(5);
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_NEWLINK
-        );
-        let flags = u16::from_le_bytes(bytes[6..8].try_into().unwrap());
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_NEWLINK);
+        let flags = u16::from_le_bytes(bytes[6..8].try_into()?);
         assert_ne!(flags & NLM_F_CREATE, 0);
         assert_ne!(flags & NLM_F_EXCL, 0);
         // "vxlan" and "flannel.1" appear in the attribute stream.
@@ -601,39 +597,30 @@ mod tests {
         // VXLAN port must be encoded big-endian (8472 = 0x2118 -> 0x21,0x18).
         let be = bytes.windows(2).any(|w| w == [0x21, 0x18]);
         assert!(be, "vxlan port must be network-order");
+        Ok(())
     }
 
     #[test]
-    fn link_set_up_sets_iff_up_in_flags_and_change() {
+    fn link_set_up_sets_iff_up_in_flags_and_change() -> TestResult {
         let bytes = encode_link_set_up(7, 2);
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_SETLINK
-        );
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_SETLINK);
         // ifinfomsg at 16: index at +4, flags at +8, change at +12.
-        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into().unwrap()), 7);
-        assert_eq!(
-            u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
-            IFF_UP
-        );
-        assert_eq!(
-            u32::from_le_bytes(bytes[28..32].try_into().unwrap()),
-            IFF_UP
-        );
+        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into()?), 7);
+        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into()?), IFF_UP);
+        assert_eq!(u32::from_le_bytes(bytes[28..32].try_into()?), IFF_UP);
+        Ok(())
     }
 
     #[test]
-    fn link_del_targets_index() {
+    fn link_del_targets_index() -> TestResult {
         let bytes = encode_link_del(9, 4);
-        assert_eq!(
-            u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            RTM_DELLINK
-        );
-        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into().unwrap()), 9);
+        assert_eq!(u16::from_le_bytes(bytes[4..6].try_into()?), RTM_DELLINK);
+        assert_eq!(i32::from_le_bytes(bytes[20..24].try_into()?), 9);
+        Ok(())
     }
 
     #[test]
-    fn mock_records_ops_and_hands_out_indices() {
+    fn mock_records_ops_and_hands_out_indices() -> TestResult {
         let mut dp = MockDatapath::new();
         let link = VxlanLink {
             name: "flannel.1".to_owned(),
@@ -646,32 +633,33 @@ mod tests {
             mac: MacAddr::new([0x0a, 1, 2, 3, 4, 5]),
             mtu: 1450,
         };
-        let idx = dp.link_add(&link).expect("add");
+        let idx = dp.link_add(&link)?;
         assert_eq!(idx, 1);
-        dp.link_set_up(idx).expect("up");
-        dp.neigh_set(&Neigh::fdb(idx, v4("192.168.1.2"), MacAddr::new([1; 6])))
-            .expect("fdb");
+        dp.link_set_up(idx)?;
+        dp.neigh_set(&Neigh::fdb(idx, v4("192.168.1.2")?, MacAddr::new([1; 6])))?;
         assert_eq!(dp.ops.len(), 3);
         assert!(matches!(dp.ops[0], Op::LinkAdd(_)));
         assert!(matches!(dp.ops[1], Op::LinkSetUp(1)));
         assert!(matches!(dp.ops[2], Op::NeighSet(_)));
+        Ok(())
     }
 
     #[test]
-    fn effective_routes_reflects_replace_and_del() {
+    fn effective_routes_reflects_replace_and_del() -> TestResult {
         let mut dp = MockDatapath::new();
-        let r1 = Route::vxlan(cidr("10.42.1.0/24"), v4("10.42.1.0"), 1);
-        let r2 = Route::vxlan(cidr("10.42.2.0/24"), v4("10.42.2.0"), 1);
-        dp.route_replace(&r1).unwrap();
-        dp.route_replace(&r2).unwrap();
+        let r1 = Route::vxlan(cidr("10.42.1.0/24")?, v4("10.42.1.0")?, 1);
+        let r2 = Route::vxlan(cidr("10.42.2.0/24")?, v4("10.42.2.0")?, 1);
+        dp.route_replace(&r1)?;
+        dp.route_replace(&r2)?;
         // replacing r1 with a new gw keeps a single entry for that dest.
-        let r1b = Route::host_gw(cidr("10.42.1.0/24"), v4("192.168.1.2"), 9);
-        dp.route_replace(&r1b).unwrap();
+        let r1b = Route::host_gw(cidr("10.42.1.0/24")?, v4("192.168.1.2")?, 9);
+        dp.route_replace(&r1b)?;
         assert_eq!(dp.effective_routes().len(), 2);
-        dp.route_del(&r2).unwrap();
+        dp.route_del(&r2)?;
         let eff = dp.effective_routes();
         assert_eq!(eff.len(), 1);
-        assert_eq!(eff[0].dest, cidr("10.42.1.0/24"));
-        assert_eq!(eff[0].gw, Some(v4("192.168.1.2")));
+        assert_eq!(eff[0].dest, cidr("10.42.1.0/24")?);
+        assert_eq!(eff[0].gw, Some(v4("192.168.1.2")?));
+        Ok(())
     }
 }

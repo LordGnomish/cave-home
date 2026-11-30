@@ -90,55 +90,59 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
 
-    fn iface(iface_addr: &str, ext_addr: &str) -> ExternalInterface {
-        ExternalInterface {
+    fn iface(iface_addr: &str, ext_addr: &str) -> TestResult<ExternalInterface> {
+        Ok(ExternalInterface {
             name: "eth0".to_owned(),
             index: 4,
-            iface_addr: v4(iface_addr),
-            ext_addr: v4(ext_addr),
+            iface_addr: v4(iface_addr)?,
+            ext_addr: v4(ext_addr)?,
             mtu: 1500,
-        }
+        })
     }
 
     #[test]
-    fn rejects_node_behind_nat() {
-        let err = HostGwBackend::new(iface("10.0.0.5", "203.0.113.5")).expect_err("nat");
-        assert!(matches!(err, NetError::Invalid(_)));
+    fn rejects_node_behind_nat() -> TestResult {
+        let res = HostGwBackend::new(iface("10.0.0.5", "203.0.113.5")?);
+        assert!(matches!(res, Err(NetError::Invalid(_))));
+        Ok(())
     }
 
     #[test]
-    fn accepts_non_nat_node() {
-        let be = HostGwBackend::new(iface("192.168.1.5", "192.168.1.5")).expect("ok");
+    fn accepts_non_nat_node() -> TestResult {
+        let be = HostGwBackend::new(iface("192.168.1.5", "192.168.1.5")?)?;
         assert_eq!(be.mtu(), 1500); // no encap overhead
         assert_eq!(
             be.lease_attrs(),
             NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.5")
+                public_ip: v4("192.168.1.5")?
             }
         );
+        Ok(())
     }
 
     #[test]
-    fn registered_network_routes_via_this_interface() {
-        let be = HostGwBackend::new(iface("192.168.1.5", "192.168.1.5")).expect("ok");
+    fn registered_network_routes_via_this_interface() -> TestResult {
+        let be = HostGwBackend::new(iface("192.168.1.5", "192.168.1.5")?)?;
         let mut nw = be.register("self".to_owned());
         let mut dp = MockDatapath::new();
         let peer = PeerLease {
             node: "b".to_owned(),
-            subnet: Cidr::from_str("10.42.1.0/24").expect("cidr"),
+            subnet: Cidr::from_str("10.42.1.0/24")?,
             data: NodeBackendData::HostGw {
-                public_ip: v4("192.168.1.6"),
+                public_ip: v4("192.168.1.6")?,
             },
         };
-        nw.handle_event(&mut dp, &LeaseEvent::Added(peer))
-            .expect("add");
-        match &dp.ops[0] {
-            Op::RouteAdd(r) => assert_eq!(r.oif, 4), // the ext iface index
-            other => panic!("expected RouteAdd, got {other:?}"),
-        }
+        nw.handle_event(&mut dp, &LeaseEvent::Added(peer))?;
+        let Op::RouteAdd(r) = &dp.ops[0] else {
+            return Err(format!("expected RouteAdd, got {:?}", dp.ops[0]).into());
+        };
+        assert_eq!(r.oif, 4); // the ext iface index
+        Ok(())
     }
 }

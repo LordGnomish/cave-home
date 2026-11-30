@@ -238,13 +238,12 @@ mod tests {
     #[test]
     fn negative_errno_is_surfaced() {
         // Kernel reports -EEXIST (-17).
-        let err = parse_ack(&ack_message(-17), "route_add").expect_err("err");
         assert_eq!(
-            err,
-            NetError::Netlink {
+            parse_ack(&ack_message(-17), "route_add"),
+            Err(NetError::Netlink {
                 op: "route_add".to_owned(),
                 errno: 17
-            }
+            })
         );
     }
 

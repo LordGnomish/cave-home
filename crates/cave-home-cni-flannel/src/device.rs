@@ -167,116 +167,120 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
 
-    fn attrs() -> VxlanDeviceAttrs {
-        VxlanDeviceAttrs {
+    fn attrs() -> TestResult<VxlanDeviceAttrs> {
+        Ok(VxlanDeviceAttrs {
             vni: 1,
             name: "flannel.1".to_owned(),
             underlay_mtu: 1500,
             vtep_index: 2,
-            vtep_addr: Some(v4("192.168.1.10")),
+            vtep_addr: Some(v4("192.168.1.10")?),
             vtep_port: DEFAULT_VXLAN_PORT,
             gbp: false,
             learning: false,
             hw_addr: MacAddr::new([0x0a, 1, 2, 3, 4, 5]),
-        }
+        })
+    }
+
+    /// The most recently recorded op.
+    fn last_op(dp: &MockDatapath) -> TestResult<&Op> {
+        Ok(dp.ops.last().ok_or("no op was recorded")?)
     }
 
     #[test]
-    fn ensure_link_adds_device_with_overlay_mtu() {
+    fn ensure_link_adds_device_with_overlay_mtu() -> TestResult {
         let mut dp = MockDatapath::new();
-        let dev = VxlanDevice::ensure(&mut dp, &attrs()).expect("ensure");
+        let dev = VxlanDevice::ensure(&mut dp, &attrs()?)?;
         assert_eq!(dev.index, 1);
-        match &dp.ops[0] {
-            Op::LinkAdd(link) => {
-                assert_eq!(link.name, "flannel.1");
-                assert_eq!(link.vni, 1);
-                // device MTU = 1500 - 50 overhead.
-                assert_eq!(link.mtu, 1450);
-                assert_eq!(link.port, DEFAULT_VXLAN_PORT);
-            }
-            other => panic!("expected LinkAdd, got {other:?}"),
-        }
+        let Op::LinkAdd(link) = &dp.ops[0] else {
+            return Err(format!("expected LinkAdd, got {:?}", dp.ops[0]).into());
+        };
+        assert_eq!(link.name, "flannel.1");
+        assert_eq!(link.vni, 1);
+        // device MTU = 1500 - 50 overhead.
+        assert_eq!(link.mtu, 1450);
+        assert_eq!(link.port, DEFAULT_VXLAN_PORT);
+        Ok(())
     }
 
     #[test]
-    fn configure_adds_addr_then_sets_up_in_order() {
+    fn configure_adds_addr_then_sets_up_in_order() -> TestResult {
         let mut dp = MockDatapath::new();
-        let dev = VxlanDevice::ensure(&mut dp, &attrs()).expect("ensure");
-        dev.configure(&mut dp, v4("10.42.0.0"), 24)
-            .expect("configure");
+        let dev = VxlanDevice::ensure(&mut dp, &attrs()?)?;
+        dev.configure(&mut dp, v4("10.42.0.0")?, 24)?;
         // ops: LinkAdd, AddrAdd, LinkSetUp.
         assert_eq!(dp.ops.len(), 3);
-        match &dp.ops[1] {
-            Op::AddrAdd(a) => {
-                assert_eq!(a.index, dev.index);
-                assert_eq!(a.ip, v4("10.42.0.0"));
-                assert_eq!(a.prefix, 24);
-            }
-            other => panic!("expected AddrAdd, got {other:?}"),
-        }
+        let Op::AddrAdd(a) = &dp.ops[1] else {
+            return Err(format!("expected AddrAdd, got {:?}", dp.ops[1]).into());
+        };
+        assert_eq!(a.index, dev.index);
+        assert_eq!(a.ip, v4("10.42.0.0")?);
+        assert_eq!(a.prefix, 24);
         assert!(matches!(dp.ops[2], Op::LinkSetUp(i) if i == dev.index));
+        Ok(())
     }
 
     #[test]
-    fn add_fdb_uses_public_ip_and_device_index() {
+    fn add_fdb_uses_public_ip_and_device_index() -> TestResult {
         let mut dp = MockDatapath::new();
-        let dev = VxlanDevice::ensure(&mut dp, &attrs()).expect("ensure");
+        let dev = VxlanDevice::ensure(&mut dp, &attrs()?)?;
         let n = Neighbor {
             mac: MacAddr::new([2; 6]),
-            ip: v4("192.168.1.2"),
+            ip: v4("192.168.1.2")?,
         };
-        dev.add_fdb(&mut dp, &n).expect("fdb");
-        match dp.ops.last().expect("op") {
-            Op::NeighSet(neigh) => {
-                assert_eq!(neigh.family, crate::netlink::AF_BRIDGE);
-                assert_eq!(neigh.ifindex, dev.index);
-                assert_eq!(neigh.ip, v4("192.168.1.2"));
-                assert_eq!(neigh.mac, MacAddr::new([2; 6]));
-            }
-            other => panic!("expected NeighSet, got {other:?}"),
-        }
+        dev.add_fdb(&mut dp, &n)?;
+        let last = last_op(&dp)?;
+        let Op::NeighSet(neigh) = last else {
+            return Err(format!("expected NeighSet, got {last:?}").into());
+        };
+        assert_eq!(neigh.family, crate::netlink::AF_BRIDGE);
+        assert_eq!(neigh.ifindex, dev.index);
+        assert_eq!(neigh.ip, v4("192.168.1.2")?);
+        assert_eq!(neigh.mac, MacAddr::new([2; 6]));
+        Ok(())
     }
 
     #[test]
-    fn add_arp_uses_inet_family_and_gateway_ip() {
+    fn add_arp_uses_inet_family_and_gateway_ip() -> TestResult {
         let mut dp = MockDatapath::new();
-        let dev = VxlanDevice::ensure(&mut dp, &attrs()).expect("ensure");
+        let dev = VxlanDevice::ensure(&mut dp, &attrs()?)?;
         let n = Neighbor {
             mac: MacAddr::new([2; 6]),
-            ip: v4("10.42.1.0"),
+            ip: v4("10.42.1.0")?,
         };
-        dev.add_arp(&mut dp, &n).expect("arp");
-        match dp.ops.last().expect("op") {
-            Op::NeighSet(neigh) => {
-                assert_eq!(neigh.family, crate::netlink::AF_INET);
-                assert_eq!(neigh.ip, v4("10.42.1.0"));
-            }
-            other => panic!("expected NeighSet, got {other:?}"),
-        }
+        dev.add_arp(&mut dp, &n)?;
+        let last = last_op(&dp)?;
+        let Op::NeighSet(neigh) = last else {
+            return Err(format!("expected NeighSet, got {last:?}").into());
+        };
+        assert_eq!(neigh.family, crate::netlink::AF_INET);
+        assert_eq!(neigh.ip, v4("10.42.1.0")?);
+        Ok(())
     }
 
     #[test]
-    fn del_fdb_and_arp_emit_neigh_del() {
+    fn del_fdb_and_arp_emit_neigh_del() -> TestResult {
         let mut dp = MockDatapath::new();
-        let dev = VxlanDevice::ensure(&mut dp, &attrs()).expect("ensure");
+        let dev = VxlanDevice::ensure(&mut dp, &attrs()?)?;
         let n = Neighbor {
             mac: MacAddr::new([2; 6]),
-            ip: v4("192.168.1.2"),
+            ip: v4("192.168.1.2")?,
         };
-        dev.del_fdb(&mut dp, &n).expect("del fdb");
+        dev.del_fdb(&mut dp, &n)?;
         dev.del_arp(
             &mut dp,
             &Neighbor {
                 mac: MacAddr::new([2; 6]),
-                ip: v4("10.42.1.0"),
+                ip: v4("10.42.1.0")?,
             },
-        )
-        .expect("del arp");
+        )?;
         assert!(matches!(dp.ops[dp.ops.len() - 2], Op::NeighDel(_)));
         assert!(matches!(dp.ops[dp.ops.len() - 1], Op::NeighDel(_)));
+        Ok(())
     }
 }
