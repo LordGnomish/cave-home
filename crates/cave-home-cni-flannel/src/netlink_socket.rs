@@ -69,7 +69,7 @@ impl NetlinkSocket {
         Ok(Self { fd, seq: 0 })
     }
 
-    fn next_seq(&mut self) -> u32 {
+    const fn next_seq(&mut self) -> u32 {
         self.seq = self.seq.wrapping_add(1);
         self.seq
     }
