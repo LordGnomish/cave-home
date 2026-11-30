@@ -127,15 +127,17 @@ mod tests {
     use super::*;
     use std::str::FromStr;
 
-    fn cidr(s: &str) -> Cidr {
-        Cidr::from_str(s).expect("cidr")
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn cidr(s: &str) -> TestResult<Cidr> {
+        Ok(Cidr::from_str(s)?)
     }
 
     #[test]
-    fn renders_flannel_defaults_with_gateway_subnet() {
+    fn renders_flannel_defaults_with_gateway_subnet() -> TestResult {
         let env = SubnetEnv {
-            network: cidr("10.42.0.0/16"),
-            subnet: cidr("10.42.1.0/24"),
+            network: cidr("10.42.0.0/16")?,
+            subnet: cidr("10.42.1.0/24")?,
             mtu: 1450,
             ipmasq: false,
         };
@@ -147,32 +149,35 @@ mod tests {
              FLANNEL_MTU=1450\n\
              FLANNEL_IPMASQ=false\n"
         );
+        Ok(())
     }
 
     #[test]
-    fn parse_round_trips_through_canonical_subnet() {
+    fn parse_round_trips_through_canonical_subnet() -> TestResult {
         let env = SubnetEnv {
-            network: cidr("10.42.0.0/16"),
-            subnet: cidr("10.42.1.0/24"),
+            network: cidr("10.42.0.0/16")?,
+            subnet: cidr("10.42.1.0/24")?,
             mtu: 1450,
             ipmasq: true,
         };
-        let parsed = SubnetEnv::parse(&env.render()).expect("parse");
+        let parsed = SubnetEnv::parse(&env.render())?;
         // FLANNEL_SUBNET=10.42.1.1/24 canonicalises back to 10.42.1.0/24.
         assert_eq!(parsed, env);
+        Ok(())
     }
 
     #[test]
-    fn parse_tolerates_unknown_keys_and_blank_lines() {
+    fn parse_tolerates_unknown_keys_and_blank_lines() -> TestResult {
         let body = "FLANNEL_NETWORK=10.42.0.0/16\n\
                     \n\
                     FLANNEL_SUBNET=10.42.2.1/24\n\
                     FLANNEL_IPV6_NETWORK=fd00::/48\n\
                     FLANNEL_MTU=1450\n\
                     FLANNEL_IPMASQ=true\n";
-        let env = SubnetEnv::parse(body).expect("parse");
-        assert_eq!(env.subnet, cidr("10.42.2.0/24"));
+        let env = SubnetEnv::parse(body)?;
+        assert_eq!(env.subnet, cidr("10.42.2.0/24")?);
         assert!(env.ipmasq);
+        Ok(())
     }
 
     #[test]
