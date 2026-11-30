@@ -243,21 +243,25 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
 
     #[test]
-    fn mac_round_trips() {
-        let m = MacAddr::from_str("0a:1b:2c:3d:4e:5f").expect("mac");
+    fn mac_round_trips() -> TestResult {
+        let m = MacAddr::from_str("0a:1b:2c:3d:4e:5f")?;
         assert_eq!(m.octets(), [0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f]);
         assert_eq!(m.to_string(), "0a:1b:2c:3d:4e:5f");
+        Ok(())
     }
 
     #[test]
-    fn mac_round_trips_uppercase_to_lowercase() {
-        let m = MacAddr::from_str("AA:BB:CC:DD:EE:FF").expect("mac");
+    fn mac_round_trips_uppercase_to_lowercase() -> TestResult {
+        let m = MacAddr::from_str("AA:BB:CC:DD:EE:FF")?;
         assert_eq!(m.to_string(), "aa:bb:cc:dd:ee:ff");
+        Ok(())
     }
 
     #[test]
@@ -324,35 +328,37 @@ mod tests {
     }
 
     #[test]
-    fn node_data_public_ip_is_common() {
+    fn node_data_public_ip_is_common() -> TestResult {
         let mac = MacAddr::new([1, 2, 3, 4, 5, 6]);
         let d = NodeBackendData::Vxlan {
-            public_ip: v4("192.168.1.10"),
+            public_ip: v4("192.168.1.10")?,
             vtep_mac: mac,
         };
-        assert_eq!(d.public_ip(), v4("192.168.1.10"));
+        assert_eq!(d.public_ip(), v4("192.168.1.10")?);
+        Ok(())
     }
 
     #[test]
-    fn node_data_matches_backend_type() {
+    fn node_data_matches_backend_type() -> TestResult {
         let vx = NodeBackendData::Vxlan {
-            public_ip: v4("192.168.1.10"),
+            public_ip: v4("192.168.1.10")?,
             vtep_mac: MacAddr::new([1, 2, 3, 4, 5, 6]),
         };
         assert!(vx.matches(&BackendConfig::Vxlan(VxlanConfig::default())));
         assert!(!vx.matches(&BackendConfig::HostGw));
 
         let hg = NodeBackendData::HostGw {
-            public_ip: v4("192.168.1.11"),
+            public_ip: v4("192.168.1.11")?,
         };
         assert!(hg.matches(&BackendConfig::HostGw));
         assert!(!hg.matches(&BackendConfig::Vxlan(VxlanConfig::default())));
 
         let wg = NodeBackendData::Wireguard {
-            public_ip: v4("192.168.1.12"),
+            public_ip: v4("192.168.1.12")?,
             public_key: "abc=".to_owned(),
         };
         assert!(wg.matches(&BackendConfig::Wireguard(WireguardConfig::default())));
+        Ok(())
     }
 
     #[test]

@@ -203,155 +203,172 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn ipam24() -> PodIpam {
-        PodIpam::new(Cidr::from_str("10.42.5.0/24").expect("c")).expect("ipam")
+    fn ipam24() -> TestResult<PodIpam> {
+        Ok(PodIpam::new(Cidr::from_str("10.42.5.0/24")?)?)
     }
 
     #[test]
-    fn reserves_network_and_gateway() {
-        let ip = ipam24();
-        assert_eq!(ip.gateway(), v4("10.42.5.1"));
-        assert!(ip.is_reserved(v4("10.42.5.0")));
-        assert!(ip.is_reserved(v4("10.42.5.1")));
-        assert!(!ip.is_reserved(v4("10.42.5.2")));
+    fn reserves_network_and_gateway() -> TestResult {
+        let ip = ipam24()?;
+        assert_eq!(ip.gateway(), v4("10.42.5.1")?);
+        assert!(ip.is_reserved(v4("10.42.5.0")?));
+        assert!(ip.is_reserved(v4("10.42.5.1")?));
+        assert!(!ip.is_reserved(v4("10.42.5.2")?));
+        Ok(())
     }
 
     #[test]
-    fn usable_capacity_excludes_reserved() {
+    fn usable_capacity_excludes_reserved() -> TestResult {
         // /24 = 256 addresses; minus network + gateway = 254 usable.
-        assert_eq!(ipam24().usable_capacity(), 254);
+        assert_eq!(ipam24()?.usable_capacity(), 254);
+        Ok(())
     }
 
     #[test]
-    fn allocate_starts_at_first_host() {
-        let mut ip = ipam24();
-        assert_eq!(ip.allocate().expect("a"), v4("10.42.5.2"));
-        assert_eq!(ip.allocate().expect("b"), v4("10.42.5.3"));
+    fn allocate_starts_at_first_host() -> TestResult {
+        let mut ip = ipam24()?;
+        assert_eq!(ip.allocate()?, v4("10.42.5.2")?);
+        assert_eq!(ip.allocate()?, v4("10.42.5.3")?);
         assert_eq!(ip.assigned_count(), 2);
+        Ok(())
     }
 
     #[test]
-    fn allocate_skips_reserved_gateway() {
-        let mut ip = ipam24();
-        let first = ip.allocate().expect("a");
+    fn allocate_skips_reserved_gateway() -> TestResult {
+        let mut ip = ipam24()?;
+        let first = ip.allocate()?;
         assert_ne!(first, ip.gateway());
         assert_ne!(first, ip.subnet().network());
+        Ok(())
     }
 
     #[test]
-    fn free_returns_address_to_pool() {
-        let mut ip = ipam24();
-        let a = ip.allocate().expect("a");
-        ip.allocate().expect("b");
-        ip.free(a).expect("free");
+    fn free_returns_address_to_pool() -> TestResult {
+        let mut ip = ipam24()?;
+        let a = ip.allocate()?;
+        ip.allocate()?;
+        ip.free(a)?;
         assert_eq!(ip.assigned_count(), 1);
         // The freed lowest address is handed back out next.
-        assert_eq!(ip.allocate().expect("c"), a);
+        assert_eq!(ip.allocate()?, a);
+        Ok(())
     }
 
     #[test]
-    fn free_unassigned_errors() {
-        let mut ip = ipam24();
+    fn free_unassigned_errors() -> TestResult {
+        let mut ip = ipam24()?;
         assert_eq!(
-            ip.free(v4("10.42.5.50")),
-            Err(IpamError::NotAssigned(v4("10.42.5.50")))
+            ip.free(v4("10.42.5.50")?),
+            Err(IpamError::NotAssigned(v4("10.42.5.50")?))
         );
+        Ok(())
     }
 
     #[test]
-    fn assign_specific_address() {
-        let mut ip = ipam24();
-        ip.assign(v4("10.42.5.100")).expect("assign");
-        assert!(ip.is_assigned(v4("10.42.5.100")));
+    fn assign_specific_address() -> TestResult {
+        let mut ip = ipam24()?;
+        ip.assign(v4("10.42.5.100")?)?;
+        assert!(ip.is_assigned(v4("10.42.5.100")?));
+        Ok(())
     }
 
     #[test]
-    fn assign_reserved_rejected() {
-        let mut ip = ipam24();
+    fn assign_reserved_rejected() -> TestResult {
+        let mut ip = ipam24()?;
         assert_eq!(
-            ip.assign(v4("10.42.5.0")),
-            Err(IpamError::Reserved(v4("10.42.5.0")))
+            ip.assign(v4("10.42.5.0")?),
+            Err(IpamError::Reserved(v4("10.42.5.0")?))
         );
         assert_eq!(
-            ip.assign(v4("10.42.5.1")),
-            Err(IpamError::Reserved(v4("10.42.5.1")))
+            ip.assign(v4("10.42.5.1")?),
+            Err(IpamError::Reserved(v4("10.42.5.1")?))
         );
+        Ok(())
     }
 
     #[test]
-    fn assign_out_of_range_rejected() {
-        let mut ip = ipam24();
+    fn assign_out_of_range_rejected() -> TestResult {
+        let mut ip = ipam24()?;
         assert_eq!(
-            ip.assign(v4("10.42.6.5")),
-            Err(IpamError::OutOfRange(v4("10.42.6.5")))
+            ip.assign(v4("10.42.6.5")?),
+            Err(IpamError::OutOfRange(v4("10.42.6.5")?))
         );
+        Ok(())
     }
 
     #[test]
-    fn assign_duplicate_rejected() {
-        let mut ip = ipam24();
-        ip.assign(v4("10.42.5.7")).expect("first");
+    fn assign_duplicate_rejected() -> TestResult {
+        let mut ip = ipam24()?;
+        ip.assign(v4("10.42.5.7")?)?;
         assert_eq!(
-            ip.assign(v4("10.42.5.7")),
-            Err(IpamError::AlreadyAssigned(v4("10.42.5.7")))
+            ip.assign(v4("10.42.5.7")?),
+            Err(IpamError::AlreadyAssigned(v4("10.42.5.7")?))
         );
+        Ok(())
     }
 
     #[test]
-    fn detects_full_subnet() {
+    fn detects_full_subnet() -> TestResult {
         // /29 = 8 addresses, minus network + gateway = 6 usable.
-        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/29").expect("c")).expect("ipam");
+        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/29")?)?;
         assert_eq!(ip.usable_capacity(), 6);
         for _ in 0..6 {
-            ip.allocate().expect("alloc");
+            ip.allocate()?;
         }
         assert!(ip.is_full());
         assert_eq!(ip.allocate(), Err(IpamError::SubnetFull(ip.subnet())));
+        Ok(())
     }
 
     #[test]
-    fn full_clears_after_free() {
-        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/30").expect("c")).expect("ipam");
+    fn full_clears_after_free() -> TestResult {
+        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/30")?)?;
         // /30 = 4 addresses, minus network + gateway = 2 usable.
         assert_eq!(ip.usable_capacity(), 2);
-        let a = ip.allocate().expect("a");
-        ip.allocate().expect("b");
+        let a = ip.allocate()?;
+        ip.allocate()?;
         assert!(ip.is_full());
-        ip.free(a).expect("free");
+        ip.free(a)?;
         assert!(!ip.is_full());
-        assert_eq!(ip.allocate().expect("c"), a);
+        assert_eq!(ip.allocate()?, a);
+        Ok(())
     }
 
     #[test]
-    fn subnet_too_small_for_hosts() {
+    fn subnet_too_small_for_hosts() -> TestResult {
         // /31 = 2 addresses: network + gateway, no room for a pod.
         assert!(matches!(
-            PodIpam::new(Cidr::from_str("10.42.5.0/31").expect("c")),
+            PodIpam::new(Cidr::from_str("10.42.5.0/31")?),
             Err(IpamError::NoUsableHosts(_))
         ));
+        Ok(())
     }
 
     #[test]
-    fn top_of_block_is_usable() {
+    fn top_of_block_is_usable() -> TestResult {
         // flannel host-local treats the last address (.255 in a /24) as a
         // usable host; only .0 and the gateway are reserved.
-        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.248/29").expect("c")).expect("ipam");
+        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.248/29")?)?;
         let mut last = ip.subnet().network();
         for _ in 0..ip.usable_capacity() {
-            last = ip.allocate().expect("alloc");
+            last = ip.allocate()?;
         }
-        assert_eq!(last, v4("10.42.5.255"));
+        assert_eq!(last, v4("10.42.5.255")?);
+        Ok(())
     }
 
     #[test]
-    fn works_for_v6_subnet() {
-        let mut ip = PodIpam::new(Cidr::from_str("fd00::/120").expect("c")).expect("ipam");
+    fn works_for_v6_subnet() -> TestResult {
+        let mut ip = PodIpam::new(Cidr::from_str("fd00::/120")?)?;
         // /120 = 256 addresses, minus network + gateway = 254 usable.
         assert_eq!(ip.usable_capacity(), 254);
-        let first = ip.allocate().expect("a");
-        assert_eq!(first, IpAddr::from_str("fd00::2").expect("v6"));
+        let first = ip.allocate()?;
+        assert_eq!(first, IpAddr::from_str("fd00::2")?);
+        Ok(())
     }
 }

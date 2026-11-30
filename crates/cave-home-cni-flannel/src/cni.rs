@@ -169,107 +169,120 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn ipam() -> PodIpam {
-        PodIpam::new(Cidr::from_str("10.42.5.0/24").expect("c")).expect("ipam")
+    fn ipam() -> TestResult<PodIpam> {
+        Ok(PodIpam::new(Cidr::from_str("10.42.5.0/24")?)?)
     }
 
     #[test]
-    fn add_allocates_and_builds_result() {
-        let mut ip = ipam();
-        let dns = [v4("8.8.8.8")];
-        let res = cni_add(&mut ip, &dns).expect("add");
-        assert_eq!(res.ip.address, v4("10.42.5.2"));
+    fn add_allocates_and_builds_result() -> TestResult {
+        let mut ip = ipam()?;
+        let dns = [v4("8.8.8.8")?];
+        let res = cni_add(&mut ip, &dns)?;
+        assert_eq!(res.ip.address, v4("10.42.5.2")?);
         assert_eq!(res.ip.prefix_len, 24);
         assert_eq!(res.ip.address_cidr_string(), "10.42.5.2/24");
-        assert_eq!(res.ip.gateway, v4("10.42.5.1"));
-        assert_eq!(res.dns, vec![v4("8.8.8.8")]);
+        assert_eq!(res.ip.gateway, v4("10.42.5.1")?);
+        assert_eq!(res.dns, vec![v4("8.8.8.8")?]);
+        Ok(())
     }
 
     #[test]
-    fn add_result_carries_default_route_via_gateway() {
-        let mut ip = ipam();
-        let res = cni_add(&mut ip, &[]).expect("add");
+    fn add_result_carries_default_route_via_gateway() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_add(&mut ip, &[])?;
         assert_eq!(res.routes.len(), 1);
-        assert_eq!(res.routes[0].dest, Cidr::from_str("0.0.0.0/0").expect("c"));
-        assert_eq!(res.routes[0].gateway, Some(v4("10.42.5.1")));
+        assert_eq!(res.routes[0].dest, Cidr::from_str("0.0.0.0/0")?);
+        assert_eq!(res.routes[0].gateway, Some(v4("10.42.5.1")?));
+        Ok(())
     }
 
     #[test]
-    fn add_uses_subnet_gateway_as_first_usable() {
-        let mut ip = ipam();
-        let res = cni_add(&mut ip, &[]).expect("add");
+    fn add_uses_subnet_gateway_as_first_usable() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_add(&mut ip, &[])?;
         // Gateway is .1, first pod is .2.
-        assert_eq!(res.ip.gateway, v4("10.42.5.1"));
-        assert_eq!(res.ip.network().expect("net").network(), v4("10.42.5.0"));
+        assert_eq!(res.ip.gateway, v4("10.42.5.1")?);
+        assert_eq!(res.ip.network()?.network(), v4("10.42.5.0")?);
+        Ok(())
     }
 
     #[test]
-    fn sequential_adds_get_distinct_addresses() {
-        let mut ip = ipam();
-        let a = cni_add(&mut ip, &[]).expect("a");
-        let b = cni_add(&mut ip, &[]).expect("b");
-        assert_eq!(a.ip.address, v4("10.42.5.2"));
-        assert_eq!(b.ip.address, v4("10.42.5.3"));
+    fn sequential_adds_get_distinct_addresses() -> TestResult {
+        let mut ip = ipam()?;
+        let a = cni_add(&mut ip, &[])?;
+        let b = cni_add(&mut ip, &[])?;
+        assert_eq!(a.ip.address, v4("10.42.5.2")?);
+        assert_eq!(b.ip.address, v4("10.42.5.3")?);
+        Ok(())
     }
 
     #[test]
-    fn add_specific_assigns_requested() {
-        let mut ip = ipam();
-        let res = cni_add_specific(&mut ip, v4("10.42.5.77"), &[]).expect("add");
-        assert_eq!(res.ip.address, v4("10.42.5.77"));
+    fn add_specific_assigns_requested() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_add_specific(&mut ip, v4("10.42.5.77")?, &[])?;
+        assert_eq!(res.ip.address, v4("10.42.5.77")?);
         assert_eq!(res.ip.address_cidr_string(), "10.42.5.77/24");
-        assert!(ip.is_assigned(v4("10.42.5.77")));
+        assert!(ip.is_assigned(v4("10.42.5.77")?));
+        Ok(())
     }
 
     #[test]
-    fn add_specific_reserved_errors() {
-        let mut ip = ipam();
-        let err = cni_add_specific(&mut ip, v4("10.42.5.1"), &[]).unwrap_err();
-        assert!(matches!(err, CniError::Ipam(IpamError::Reserved(_))));
+    fn add_specific_reserved_errors() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_add_specific(&mut ip, v4("10.42.5.1")?, &[]);
+        assert!(matches!(res, Err(CniError::Ipam(IpamError::Reserved(_)))));
+        Ok(())
     }
 
     #[test]
-    fn del_frees_address() {
-        let mut ip = ipam();
-        let res = cni_add(&mut ip, &[]).expect("add");
+    fn del_frees_address() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_add(&mut ip, &[])?;
         let addr = res.ip.address;
         assert!(ip.is_assigned(addr));
-        cni_del(&mut ip, addr).expect("del");
+        cni_del(&mut ip, addr)?;
         assert!(!ip.is_assigned(addr));
+        Ok(())
     }
 
     #[test]
-    fn del_is_idempotent() {
-        let mut ip = ipam();
+    fn del_is_idempotent() -> TestResult {
+        let mut ip = ipam()?;
         // Deleting a never-assigned address is not an error (CNI spec).
-        cni_del(&mut ip, v4("10.42.5.99")).expect("idempotent del");
+        cni_del(&mut ip, v4("10.42.5.99")?)?;
+        Ok(())
     }
 
     #[test]
-    fn del_out_of_range_errors() {
-        let mut ip = ipam();
-        let err = cni_del(&mut ip, v4("10.99.0.5")).unwrap_err();
-        assert!(matches!(err, CniError::Ipam(IpamError::OutOfRange(_))));
+    fn del_out_of_range_errors() -> TestResult {
+        let mut ip = ipam()?;
+        let res = cni_del(&mut ip, v4("10.99.0.5")?);
+        assert!(matches!(res, Err(CniError::Ipam(IpamError::OutOfRange(_)))));
+        Ok(())
     }
 
     #[test]
-    fn add_then_del_then_readd_reuses_address() {
-        let mut ip = ipam();
-        let first = cni_add(&mut ip, &[]).expect("add");
-        cni_del(&mut ip, first.ip.address).expect("del");
-        let again = cni_add(&mut ip, &[]).expect("re-add");
+    fn add_then_del_then_readd_reuses_address() -> TestResult {
+        let mut ip = ipam()?;
+        let first = cni_add(&mut ip, &[])?;
+        cni_del(&mut ip, first.ip.address)?;
+        let again = cni_add(&mut ip, &[])?;
         assert_eq!(first.ip.address, again.ip.address);
+        Ok(())
     }
 
     #[test]
-    fn add_propagates_subnet_full() {
-        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/30").expect("c")).expect("ipam");
-        cni_add(&mut ip, &[]).expect("a");
-        cni_add(&mut ip, &[]).expect("b");
-        let err = cni_add(&mut ip, &[]).unwrap_err();
-        assert!(matches!(err, CniError::Ipam(IpamError::SubnetFull(_))));
+    fn add_propagates_subnet_full() -> TestResult {
+        let mut ip = PodIpam::new(Cidr::from_str("10.42.5.0/30")?)?;
+        cni_add(&mut ip, &[])?;
+        cni_add(&mut ip, &[])?;
+        let res = cni_add(&mut ip, &[]);
+        assert!(matches!(res, Err(CniError::Ipam(IpamError::SubnetFull(_)))));
+        Ok(())
     }
 }

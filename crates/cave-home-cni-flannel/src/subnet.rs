@@ -255,13 +255,15 @@ mod tests {
     use super::*;
     use std::str::FromStr;
 
-    fn mgr() -> SubnetManager {
-        SubnetManager::new(Cidr::from_str("10.42.0.0/16").expect("c"), 24).expect("mgr")
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn mgr() -> TestResult<SubnetManager> {
+        Ok(SubnetManager::new(Cidr::from_str("10.42.0.0/16")?, 24)?)
     }
 
     #[test]
-    fn rejects_non_longer_node_prefix() {
-        let cluster = Cidr::from_str("10.42.0.0/24").expect("c");
+    fn rejects_non_longer_node_prefix() -> TestResult {
+        let cluster = Cidr::from_str("10.42.0.0/24")?;
         assert_eq!(
             SubnetManager::new(cluster, 24).err(),
             Some(SubnetError::PrefixNotLonger {
@@ -273,106 +275,116 @@ mod tests {
             SubnetManager::new(cluster, 16),
             Err(SubnetError::PrefixNotLonger { .. })
         ));
+        Ok(())
     }
 
     #[test]
-    fn capacity_is_number_of_subnets() {
-        assert_eq!(mgr().capacity(), 256);
-        let m = SubnetManager::new(Cidr::from_str("10.0.0.0/8").expect("c"), 16).expect("m");
+    fn capacity_is_number_of_subnets() -> TestResult {
+        assert_eq!(mgr()?.capacity(), 256);
+        let m = SubnetManager::new(Cidr::from_str("10.0.0.0/8")?, 16)?;
         assert_eq!(m.capacity(), 256);
+        Ok(())
     }
 
     #[test]
-    fn allocate_hands_out_lowest_free_subnet() {
-        let mut m = mgr();
-        let a = m.allocate("node-a").expect("a");
-        let b = m.allocate("node-b").expect("b");
-        assert_eq!(a.subnet, Cidr::from_str("10.42.0.0/24").expect("c"));
-        assert_eq!(b.subnet, Cidr::from_str("10.42.1.0/24").expect("c"));
+    fn allocate_hands_out_lowest_free_subnet() -> TestResult {
+        let mut m = mgr()?;
+        let a = m.allocate("node-a")?;
+        let b = m.allocate("node-b")?;
+        assert_eq!(a.subnet, Cidr::from_str("10.42.0.0/24")?);
+        assert_eq!(b.subnet, Cidr::from_str("10.42.1.0/24")?);
         assert_eq!(m.leased_count(), 2);
+        Ok(())
     }
 
     #[test]
-    fn allocate_is_idempotent_per_node() {
-        let mut m = mgr();
-        let first = m.allocate("node-a").expect("first");
-        let again = m.allocate("node-a").expect("again");
+    fn allocate_is_idempotent_per_node() -> TestResult {
+        let mut m = mgr()?;
+        let first = m.allocate("node-a")?;
+        let again = m.allocate("node-a")?;
         assert_eq!(first, again);
         assert_eq!(m.leased_count(), 1);
+        Ok(())
     }
 
     #[test]
-    fn release_frees_the_subnet_for_reuse() {
-        let mut m = mgr();
-        let a = m.allocate("node-a").expect("a");
-        m.allocate("node-b").expect("b");
-        let released = m.release("node-a").expect("rel");
+    fn release_frees_the_subnet_for_reuse() -> TestResult {
+        let mut m = mgr()?;
+        let a = m.allocate("node-a")?;
+        m.allocate("node-b")?;
+        let released = m.release("node-a")?;
         assert_eq!(released, a);
         assert_eq!(m.leased_count(), 1);
         // The freed lowest subnet is handed back out to the next node.
-        let c = m.allocate("node-c").expect("c");
+        let c = m.allocate("node-c")?;
         assert_eq!(c.subnet, a.subnet);
+        Ok(())
     }
 
     #[test]
-    fn release_unknown_node_errors() {
-        let mut m = mgr();
+    fn release_unknown_node_errors() -> TestResult {
+        let mut m = mgr()?;
         assert_eq!(
             m.release("ghost"),
             Err(SubnetError::NoSuchLease("ghost".to_owned()))
         );
+        Ok(())
     }
 
     #[test]
-    fn detects_exhaustion() {
+    fn detects_exhaustion() -> TestResult {
         // Tiny cluster: /30 carved into /32 → 4 subnets.
-        let mut m = SubnetManager::new(Cidr::from_str("10.99.0.0/30").expect("c"), 32).expect("m");
+        let mut m = SubnetManager::new(Cidr::from_str("10.99.0.0/30")?, 32)?;
         assert_eq!(m.capacity(), 4);
         for i in 0..4 {
-            m.allocate(&format!("node-{i}")).expect("alloc");
+            m.allocate(&format!("node-{i}"))?;
         }
         assert!(m.is_exhausted());
         assert_eq!(m.allocate("node-5"), Err(SubnetError::Exhausted));
+        Ok(())
     }
 
     #[test]
-    fn exhaustion_clears_after_release() {
-        let mut m = SubnetManager::new(Cidr::from_str("10.99.0.0/31").expect("c"), 32).expect("m");
+    fn exhaustion_clears_after_release() -> TestResult {
+        let mut m = SubnetManager::new(Cidr::from_str("10.99.0.0/31")?, 32)?;
         assert_eq!(m.capacity(), 2);
-        m.allocate("a").expect("a");
-        m.allocate("b").expect("b");
+        m.allocate("a")?;
+        m.allocate("b")?;
         assert!(m.is_exhausted());
-        m.release("a").expect("rel");
+        m.release("a")?;
         assert!(!m.is_exhausted());
-        let c = m.allocate("c").expect("c");
+        let c = m.allocate("c")?;
         assert_eq!(c.subnet.network(), m.cluster_cidr().network());
+        Ok(())
     }
 
     #[test]
-    fn reserve_pins_a_specific_subnet() {
-        let mut m = mgr();
-        let want = Cidr::from_str("10.42.50.0/24").expect("c");
-        let lease = m.reserve("node-a", want).expect("reserve");
+    fn reserve_pins_a_specific_subnet() -> TestResult {
+        let mut m = mgr()?;
+        let want = Cidr::from_str("10.42.50.0/24")?;
+        let lease = m.reserve("node-a", want)?;
         assert_eq!(lease.subnet, want);
         // A later free allocation must skip the reserved subnet.
-        let other = m.allocate("node-b").expect("b");
-        assert_eq!(other.subnet, Cidr::from_str("10.42.0.0/24").expect("c"));
+        let other = m.allocate("node-b")?;
+        assert_eq!(other.subnet, Cidr::from_str("10.42.0.0/24")?);
+        Ok(())
     }
 
     #[test]
-    fn reserve_is_idempotent_for_same_node() {
-        let mut m = mgr();
-        let want = Cidr::from_str("10.42.7.0/24").expect("c");
-        let a = m.reserve("node-a", want).expect("a");
-        let b = m.reserve("node-a", want).expect("b");
+    fn reserve_is_idempotent_for_same_node() -> TestResult {
+        let mut m = mgr()?;
+        let want = Cidr::from_str("10.42.7.0/24")?;
+        let a = m.reserve("node-a", want)?;
+        let b = m.reserve("node-a", want)?;
         assert_eq!(a, b);
+        Ok(())
     }
 
     #[test]
-    fn reserve_rejects_subnet_held_by_other() {
-        let mut m = mgr();
-        let want = Cidr::from_str("10.42.7.0/24").expect("c");
-        m.reserve("node-a", want).expect("a");
+    fn reserve_rejects_subnet_held_by_other() -> TestResult {
+        let mut m = mgr()?;
+        let want = Cidr::from_str("10.42.7.0/24")?;
+        m.reserve("node-a", want)?;
         assert_eq!(
             m.reserve("node-b", want),
             Err(SubnetError::SubnetTaken {
@@ -380,46 +392,48 @@ mod tests {
                 by: "node-a".to_owned()
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn reserve_rejects_subnet_outside_cluster() {
-        let mut m = mgr();
-        let bad = Cidr::from_str("10.43.0.0/24").expect("c");
+    fn reserve_rejects_subnet_outside_cluster() -> TestResult {
+        let mut m = mgr()?;
+        let bad = Cidr::from_str("10.43.0.0/24")?;
         assert_eq!(
             m.reserve("node-a", bad),
             Err(SubnetError::NotInCluster(bad))
         );
+        Ok(())
     }
 
     #[test]
-    fn reserve_rejects_wrong_prefix_length() {
-        let mut m = mgr();
-        let bad = Cidr::from_str("10.42.0.0/25").expect("c");
+    fn reserve_rejects_wrong_prefix_length() -> TestResult {
+        let mut m = mgr()?;
+        let bad = Cidr::from_str("10.42.0.0/25")?;
         assert_eq!(
             m.reserve("node-a", bad),
             Err(SubnetError::NotInCluster(bad))
         );
+        Ok(())
     }
 
     #[test]
-    fn node_subnet_map_reflects_leases() {
-        let mut m = mgr();
-        m.allocate("node-a").expect("a");
-        m.allocate("node-b").expect("b");
+    fn node_subnet_map_reflects_leases() -> TestResult {
+        let mut m = mgr()?;
+        m.allocate("node-a")?;
+        m.allocate("node-b")?;
         let map = m.node_subnet_map();
         assert_eq!(map.len(), 2);
-        assert_eq!(
-            map.get("node-a"),
-            Some(&Cidr::from_str("10.42.0.0/24").expect("c"))
-        );
+        assert_eq!(map.get("node-a"), Some(&Cidr::from_str("10.42.0.0/24")?));
+        Ok(())
     }
 
     #[test]
-    fn lease_for_returns_held_subnet() {
-        let mut m = mgr();
-        m.allocate("node-a").expect("a");
+    fn lease_for_returns_held_subnet() -> TestResult {
+        let mut m = mgr()?;
+        m.allocate("node-a")?;
         assert!(m.lease_for("node-a").is_some());
         assert!(m.lease_for("node-z").is_none());
+        Ok(())
     }
 }

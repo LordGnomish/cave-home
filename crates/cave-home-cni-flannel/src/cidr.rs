@@ -326,27 +326,31 @@ mod tests {
     use super::*;
     use std::str::FromStr;
 
-    fn v4(s: &str) -> IpAddr {
-        IpAddr::V4(Ipv4Addr::from_str(s).expect("test v4"))
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn v4(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V4(Ipv4Addr::from_str(s)?))
     }
-    fn v6(s: &str) -> IpAddr {
-        IpAddr::V6(Ipv6Addr::from_str(s).expect("test v6"))
+    fn v6(s: &str) -> TestResult<IpAddr> {
+        Ok(IpAddr::V6(Ipv6Addr::from_str(s)?))
     }
 
     #[test]
-    fn parses_and_canonicalises_v4_network() {
+    fn parses_and_canonicalises_v4_network() -> TestResult {
         // Host bits set in input must be cleared in the canonical network.
-        let c = Cidr::from_str("10.42.7.99/16").expect("parse");
-        assert_eq!(c.network(), v4("10.42.0.0"));
+        let c = Cidr::from_str("10.42.7.99/16")?;
+        assert_eq!(c.network(), v4("10.42.0.0")?);
         assert_eq!(c.prefix_len(), 16);
         assert!(c.is_ipv4());
+        Ok(())
     }
 
     #[test]
-    fn parses_v6_and_canonicalises() {
-        let c = Cidr::from_str("fd00:cafe:1234:5678::abcd/64").expect("parse");
-        assert_eq!(c.network(), v6("fd00:cafe:1234:5678::"));
+    fn parses_v6_and_canonicalises() -> TestResult {
+        let c = Cidr::from_str("fd00:cafe:1234:5678::abcd/64")?;
+        assert_eq!(c.network(), v6("fd00:cafe:1234:5678::")?);
         assert!(c.is_ipv6());
+        Ok(())
     }
 
     #[test]
@@ -371,177 +375,180 @@ mod tests {
     }
 
     #[test]
-    fn rejects_overlong_prefix_v4() {
+    fn rejects_overlong_prefix_v4() -> TestResult {
         assert_eq!(
-            Cidr::new(v4("10.0.0.0"), 33),
+            Cidr::new(v4("10.0.0.0")?, 33),
             Err(CidrError::PrefixTooLong {
                 prefix: 33,
                 max: 32
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn rejects_overlong_prefix_v6() {
+    fn rejects_overlong_prefix_v6() -> TestResult {
         assert_eq!(
-            Cidr::new(v6("fd00::"), 129),
+            Cidr::new(v6("fd00::")?, 129),
             Err(CidrError::PrefixTooLong {
                 prefix: 129,
                 max: 128
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn netmask_v4_is_correct() {
+    fn netmask_v4_is_correct() -> TestResult {
         assert_eq!(
-            Cidr::new(v4("10.42.0.0"), 24).expect("c").netmask(),
-            v4("255.255.255.0")
+            Cidr::new(v4("10.42.0.0")?, 24)?.netmask(),
+            v4("255.255.255.0")?
         );
         assert_eq!(
-            Cidr::new(v4("10.0.0.0"), 16).expect("c").netmask(),
-            v4("255.255.0.0")
+            Cidr::new(v4("10.0.0.0")?, 16)?.netmask(),
+            v4("255.255.0.0")?
         );
+        assert_eq!(Cidr::new(v4("0.0.0.0")?, 0)?.netmask(), v4("0.0.0.0")?);
         assert_eq!(
-            Cidr::new(v4("0.0.0.0"), 0).expect("c").netmask(),
-            v4("0.0.0.0")
+            Cidr::new(v4("1.2.3.4")?, 32)?.netmask(),
+            v4("255.255.255.255")?
         );
-        assert_eq!(
-            Cidr::new(v4("1.2.3.4"), 32).expect("c").netmask(),
-            v4("255.255.255.255")
-        );
+        Ok(())
     }
 
     #[test]
-    fn netmask_v6_is_correct() {
+    fn netmask_v6_is_correct() -> TestResult {
         assert_eq!(
-            Cidr::new(v6("fd00::"), 64).expect("c").netmask(),
-            v6("ffff:ffff:ffff:ffff::")
+            Cidr::new(v6("fd00::")?, 64)?.netmask(),
+            v6("ffff:ffff:ffff:ffff::")?
         );
+        Ok(())
     }
 
     #[test]
-    fn contains_respects_boundaries_v4() {
-        let net = Cidr::from_str("10.42.0.0/16").expect("c");
-        assert!(net.contains(v4("10.42.0.0")));
-        assert!(net.contains(v4("10.42.255.255")));
-        assert!(net.contains(v4("10.42.7.1")));
-        assert!(!net.contains(v4("10.43.0.0")));
-        assert!(!net.contains(v4("10.41.255.255")));
+    fn contains_respects_boundaries_v4() -> TestResult {
+        let net = Cidr::from_str("10.42.0.0/16")?;
+        assert!(net.contains(v4("10.42.0.0")?));
+        assert!(net.contains(v4("10.42.255.255")?));
+        assert!(net.contains(v4("10.42.7.1")?));
+        assert!(!net.contains(v4("10.43.0.0")?));
+        assert!(!net.contains(v4("10.41.255.255")?));
+        Ok(())
     }
 
     #[test]
-    fn contains_respects_boundaries_v6() {
-        let net = Cidr::from_str("fd00:cafe::/32").expect("c");
-        assert!(net.contains(v6("fd00:cafe::1")));
-        assert!(net.contains(v6("fd00:cafe:ffff:ffff::")));
-        assert!(!net.contains(v6("fd00:cafd::1")));
+    fn contains_respects_boundaries_v6() -> TestResult {
+        let net = Cidr::from_str("fd00:cafe::/32")?;
+        assert!(net.contains(v6("fd00:cafe::1")?));
+        assert!(net.contains(v6("fd00:cafe:ffff:ffff::")?));
+        assert!(!net.contains(v6("fd00:cafd::1")?));
+        Ok(())
     }
 
     #[test]
-    fn contains_family_mismatch_is_false() {
-        let net = Cidr::from_str("10.0.0.0/8").expect("c");
-        assert!(!net.contains(v6("fd00::1")));
+    fn contains_family_mismatch_is_false() -> TestResult {
+        let net = Cidr::from_str("10.0.0.0/8")?;
+        assert!(!net.contains(v6("fd00::1")?));
+        Ok(())
     }
 
     #[test]
-    fn address_count_v4() {
-        assert_eq!(
-            Cidr::from_str("10.42.0.0/24").expect("c").address_count(),
-            256
-        );
-        assert_eq!(
-            Cidr::from_str("10.0.0.0/16").expect("c").address_count(),
-            65_536
-        );
-        assert_eq!(Cidr::from_str("1.2.3.4/32").expect("c").address_count(), 1);
+    fn address_count_v4() -> TestResult {
+        assert_eq!(Cidr::from_str("10.42.0.0/24")?.address_count(), 256);
+        assert_eq!(Cidr::from_str("10.0.0.0/16")?.address_count(), 65_536);
+        assert_eq!(Cidr::from_str("1.2.3.4/32")?.address_count(), 1);
+        Ok(())
     }
 
     #[test]
-    fn address_count_v6_saturates() {
+    fn address_count_v6_saturates() -> TestResult {
         // /0 of v6 is 2^128 which does not fit in u128 → saturate.
-        assert_eq!(
-            Cidr::from_str("::/0").expect("c").address_count(),
-            u128::MAX
-        );
-        assert_eq!(
-            Cidr::from_str("fd00::/120").expect("c").address_count(),
-            256
-        );
+        assert_eq!(Cidr::from_str("::/0")?.address_count(), u128::MAX);
+        assert_eq!(Cidr::from_str("fd00::/120")?.address_count(), 256);
+        Ok(())
     }
 
     #[test]
-    fn subnets_split_16_into_24s() {
-        let parent = Cidr::from_str("10.42.0.0/16").expect("c");
-        let subs: Vec<Cidr> = parent.subnets(24).expect("split").collect();
+    fn subnets_split_16_into_24s() -> TestResult {
+        let parent = Cidr::from_str("10.42.0.0/16")?;
+        let subs: Vec<Cidr> = parent.subnets(24)?.collect();
         assert_eq!(subs.len(), 256);
-        assert_eq!(subs[0], Cidr::from_str("10.42.0.0/24").expect("c"));
-        assert_eq!(subs[1], Cidr::from_str("10.42.1.0/24").expect("c"));
-        assert_eq!(subs[255], Cidr::from_str("10.42.255.0/24").expect("c"));
+        assert_eq!(subs[0], Cidr::from_str("10.42.0.0/24")?);
+        assert_eq!(subs[1], Cidr::from_str("10.42.1.0/24")?);
+        assert_eq!(subs[255], Cidr::from_str("10.42.255.0/24")?);
         // Every subnet is contained in the parent and disjoint from siblings.
         for s in &subs {
             assert!(parent.contains(s.network()));
         }
+        Ok(())
     }
 
     #[test]
-    fn subnets_same_prefix_yields_self_only() {
-        let parent = Cidr::from_str("10.42.3.0/24").expect("c");
-        let subs: Vec<Cidr> = parent.subnets(24).expect("split").collect();
+    fn subnets_same_prefix_yields_self_only() -> TestResult {
+        let parent = Cidr::from_str("10.42.3.0/24")?;
+        let subs: Vec<Cidr> = parent.subnets(24)?.collect();
         assert_eq!(subs, vec![parent]);
+        Ok(())
     }
 
     #[test]
-    fn subnets_reject_shorter_prefix() {
-        let parent = Cidr::from_str("10.42.0.0/24").expect("c");
+    fn subnets_reject_shorter_prefix() -> TestResult {
+        let parent = Cidr::from_str("10.42.0.0/24")?;
         assert!(parent.subnets(16).is_err());
+        Ok(())
     }
 
     #[test]
-    fn subnets_reject_overlong_prefix() {
-        let parent = Cidr::from_str("10.42.0.0/24").expect("c");
+    fn subnets_reject_overlong_prefix() -> TestResult {
+        let parent = Cidr::from_str("10.42.0.0/24")?;
         assert!(parent.subnets(33).is_err());
+        Ok(())
     }
 
     #[test]
-    fn subnets_v6_split() {
-        let parent = Cidr::from_str("fd00::/126").expect("c");
-        let subs: Vec<Cidr> = parent.subnets(128).expect("split").collect();
+    fn subnets_v6_split() -> TestResult {
+        let parent = Cidr::from_str("fd00::/126")?;
+        let subs: Vec<Cidr> = parent.subnets(128)?.collect();
         assert_eq!(subs.len(), 4);
-        assert_eq!(subs[0].network(), v6("fd00::"));
-        assert_eq!(subs[3].network(), v6("fd00::3"));
+        assert_eq!(subs[0].network(), v6("fd00::")?);
+        assert_eq!(subs[3].network(), v6("fd00::3")?);
+        Ok(())
     }
 
     #[test]
-    fn nth_address_within_block() {
-        let net = Cidr::from_str("10.42.5.0/24").expect("c");
-        assert_eq!(net.nth_address(0).expect("0"), v4("10.42.5.0"));
-        assert_eq!(net.nth_address(1).expect("1"), v4("10.42.5.1"));
-        assert_eq!(net.nth_address(255).expect("255"), v4("10.42.5.255"));
+    fn nth_address_within_block() -> TestResult {
+        let net = Cidr::from_str("10.42.5.0/24")?;
+        assert_eq!(net.nth_address(0)?, v4("10.42.5.0")?);
+        assert_eq!(net.nth_address(1)?, v4("10.42.5.1")?);
+        assert_eq!(net.nth_address(255)?, v4("10.42.5.255")?);
         assert!(net.nth_address(256).is_err());
+        Ok(())
     }
 
     #[test]
-    fn overlaps_detects_nesting() {
-        let big = Cidr::from_str("10.42.0.0/16").expect("c");
-        let small = Cidr::from_str("10.42.3.0/24").expect("c");
-        let other = Cidr::from_str("10.43.0.0/16").expect("c");
+    fn overlaps_detects_nesting() -> TestResult {
+        let big = Cidr::from_str("10.42.0.0/16")?;
+        let small = Cidr::from_str("10.42.3.0/24")?;
+        let other = Cidr::from_str("10.43.0.0/16")?;
         assert!(big.overlaps(&small));
         assert!(small.overlaps(&big));
         assert!(!big.overlaps(&other));
+        Ok(())
     }
 
     #[test]
-    fn subnet_iter_size_hint_is_exact() {
-        let parent = Cidr::from_str("10.42.0.0/16").expect("c");
-        let it = parent.subnets(24).expect("split");
+    fn subnet_iter_size_hint_is_exact() -> TestResult {
+        let parent = Cidr::from_str("10.42.0.0/16")?;
+        let it = parent.subnets(24)?;
         assert_eq!(it.size_hint(), (256, Some(256)));
+        Ok(())
     }
 
     #[test]
-    fn equal_networks_compare_equal_regardless_of_host_bits() {
-        let a = Cidr::new(v4("10.42.7.3"), 24).expect("a");
-        let b = Cidr::new(v4("10.42.7.200"), 24).expect("b");
+    fn equal_networks_compare_equal_regardless_of_host_bits() -> TestResult {
+        let a = Cidr::new(v4("10.42.7.3")?, 24)?;
+        let b = Cidr::new(v4("10.42.7.200")?, 24)?;
         assert_eq!(a, b);
+        Ok(())
     }
 }
