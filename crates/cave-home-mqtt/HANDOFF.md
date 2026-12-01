@@ -46,10 +46,10 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **92** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+5** e2e socket
-  tests (TCP, TLS handshake, WebSocket, QoS 1 round-trip, persistent
-  session over the wire). 97 total.
+- ✅ `cargo test -p cave-home-mqtt` — **244** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+27** runtime
+  tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
+  QoS 1 round-trip, persistent session over the wire). 271 total.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
   level-4 / reserved-bit / unknown-property / malformed-frame rejections).
 - ✅ QoS 0/1/2 round-trip tests (both the in-core router and over real
