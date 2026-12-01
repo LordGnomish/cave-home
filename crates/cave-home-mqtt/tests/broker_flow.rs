@@ -12,8 +12,10 @@ use bytes::Bytes;
 use cave_home_mqtt::broker::auth::{AclAction, Authenticator};
 use cave_home_mqtt::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
+use cave_home_mqtt::codec::encode_packet;
 use cave_home_mqtt::metrics::BrokerMetrics;
-use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt::packet::{Packet, QoS};
+use cave_home_mqtt::v5::codec::decode_v5;
 use cave_home_mqtt::v5::packet::{
     AuthV5, ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PubRelV5,
     PublishV5, RetainHandling, SubAckV5, SubscribeV5, SubscriptionV5, UnsubAckV5, UnsubscribeV5,
@@ -1375,6 +1377,102 @@ fn a_disconnect_with_any_other_reason_currently_discards_the_will_too() {
         assert_eq!(b.handle("dier", disconnect(reason)), [], "{reason:?}");
         assert_eq!(b.network_disconnect("dier"), [], "{reason:?}");
     }
+}
+
+/// Everything the broker sends from the moment `dier` (connected with
+/// `connect_packet`) sends `packet` until its network connection has been
+/// torn down.
+fn sent_after_disconnect(connect_packet: ConnectV5, packet: PacketV5) -> Vec<Action> {
+    let mut b = watched_broker();
+    b.connect(connect_packet);
+    let mut actions = b.handle("dier", packet);
+    actions.extend(b.network_disconnect("dier"));
+    actions
+}
+
+#[test]
+fn only_a_normal_disconnect_discards_the_will() {
+    // MQTT 5.0 §3.14.4 [MQTT-3.14.4-3]: on reason code 0x00 the server
+    // discards the will without publishing it.
+    assert_eq!(
+        sent_after_disconnect(
+            dier(QoS::AtLeastOnce, false),
+            disconnect(ReasonCode::Success)
+        ),
+        []
+    );
+    // No other reason code deletes it, so §3.1.2.5 [MQTT-3.1.2-8] has it
+    // published once the connection is closed: 0x04 asks for exactly that,
+    // the others are the error codes of Table 3-10 that a client may send.
+    for reason in [
+        ReasonCode::DisconnectWithWill,
+        ReasonCode::UnspecifiedError,
+        ReasonCode::MalformedPacket,
+        ReasonCode::ProtocolError,
+        ReasonCode::ImplementationSpecificError,
+        ReasonCode::TopicNameInvalid,
+        ReasonCode::ReceiveMaximumExceeded,
+    ] {
+        assert_eq!(
+            sent_after_disconnect(dier(QoS::AtLeastOnce, false), disconnect(reason)),
+            [deliver("watcher", will_message(1))],
+            "{reason:?}"
+        );
+    }
+}
+
+#[test]
+fn a_v311_disconnect_discards_the_will() -> TestResult {
+    // MQTT 3.1.1 §3.14.4 [MQTT-3.14.4-3]: a DISCONNECT has no reason code
+    // and always discards the will. The broker reads with the 5.0 decoder,
+    // to which the same two bytes are a DISCONNECT with remaining length 0,
+    // that is reason code 0x00 (MQTT 5.0 §3.14.2.1).
+    let frame = encode_packet(&Packet::Disconnect)?;
+    let (packet, _) = decode_v5(&frame)?;
+    assert_eq!(packet, disconnect(ReasonCode::Success));
+    assert_eq!(
+        sent_after_disconnect(dier(QoS::AtLeastOnce, false), packet),
+        []
+    );
+    Ok(())
+}
+
+/// `dier` with a will delayed by 30 seconds (§3.1.3.2.2) and a session that
+/// outlives the connection, so that the delay is not cut short by the end
+/// of the session.
+fn delayed_dier() -> ConnectV5 {
+    ConnectV5 {
+        will: Some(Will {
+            topic: "home/dier/status".to_owned(),
+            payload: Bytes::from_static(b"offline"),
+            qos: QoS::AtLeastOnce,
+            retain: false,
+            properties: vec![Property::WillDelayInterval(30)],
+        }),
+        ..connect("dier", true, 300)
+    }
+}
+
+#[test]
+fn a_delayed_will_fares_after_a_disconnect_as_it_does_on_connection_loss() {
+    // Whatever the broker does with a Will Delay Interval when the
+    // connection is lost (today it publishes at once), it does the same
+    // after a DISCONNECT that leaves the will in place.
+    let mut lost = watched_broker();
+    lost.connect(delayed_dier());
+    let on_connection_loss = lost.network_disconnect("dier");
+    for reason in [ReasonCode::DisconnectWithWill, ReasonCode::UnspecifiedError] {
+        assert_eq!(
+            sent_after_disconnect(delayed_dier(), disconnect(reason)),
+            on_connection_loss,
+            "{reason:?}"
+        );
+    }
+    // A normal disconnection deletes a delayed will like any other.
+    assert_eq!(
+        sent_after_disconnect(delayed_dier(), disconnect(ReasonCode::Success)),
+        []
+    );
 }
 
 #[test]
