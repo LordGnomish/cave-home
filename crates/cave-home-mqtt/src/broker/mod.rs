@@ -589,9 +589,15 @@ impl Broker {
     // ---- DISCONNECT / network teardown -----------------------------------
 
     fn on_disconnect(&mut self, client_id: &str, d: &DisconnectV5) -> Vec<Action> {
-        // §3.14.4 — a normal DISCONNECT discards the Will unless the client
-        // explicitly asks to publish it (reason 0x04).
-        if d.reason_code != ReasonCode::DisconnectWithWill {
+        // MQTT 5.0 §3.14.4 [MQTT-3.14.4-3]: only reason code 0x00 (Normal
+        // disconnection) discards the Will without publishing it. After any
+        // other reason code (0x04 Disconnect with Will Message, or an error
+        // code such as 0x80) the Will stays stored and is published when the
+        // network connection closes (§3.1.2.5 [MQTT-3.1.2-8], [MQTT-3.1.2-10]).
+        // An MQTT 3.1.1 DISCONNECT has no reason code and always discards the
+        // Will (3.1.1 §3.14.4 [MQTT-3.14.4-3]); its empty body decodes as
+        // 0x00 (5.0 §3.14.2.1).
+        if d.reason_code == ReasonCode::Success {
             self.wills.remove(client_id);
         }
         self.detach(client_id);

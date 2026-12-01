@@ -1365,7 +1365,9 @@ fn disconnect_with_will_keeps_the_will_for_the_network_teardown() {
 }
 
 #[test]
-fn a_disconnect_with_any_other_reason_currently_discards_the_will_too() {
+fn a_disconnect_with_any_other_reason_keeps_the_will_for_the_network_teardown_too() {
+    // [MQTT-3.14.4-3] deletes the will on reason code 0x00 only; the last
+    // two codes are ones Table 3-10 reserves for the server.
     for reason in [
         ReasonCode::UnspecifiedError,
         ReasonCode::ProtocolError,
@@ -1375,6 +1377,12 @@ fn a_disconnect_with_any_other_reason_currently_discards_the_will_too() {
         let mut b = watched_broker();
         b.connect(dier(QoS::AtLeastOnce, false));
         assert_eq!(b.handle("dier", disconnect(reason)), [], "{reason:?}");
+        assert_eq!(
+            b.network_disconnect("dier"),
+            [deliver("watcher", will_message(1))],
+            "{reason:?}"
+        );
+        // ... and it is published only once.
         assert_eq!(b.network_disconnect("dier"), [], "{reason:?}");
     }
 }
