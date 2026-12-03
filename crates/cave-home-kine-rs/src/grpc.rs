@@ -1161,7 +1161,14 @@ fn status(err: KineError) -> Status {
         | KineError::NegativeLimit { .. }
         | KineError::NegativeRevision { .. }
         | KineError::InvalidLeaseId
-        | KineError::InvalidTtl { .. } => Code::InvalidArgument,
+        | KineError::InvalidTtl { .. }
+        // The decision core's Txn validation errors (`crate::txn::apply`). The
+        // gRPC Txn handler evaluates compares against the SQL backend and does
+        // not call `apply`, so neither reaches this mapping today; etcd reports
+        // a malformed txn request as InvalidArgument
+        // (`rpctypes.ErrGRPCDuplicateKey`).
+        | KineError::TxnCompareTypeMismatch
+        | KineError::TxnDuplicateKey => Code::InvalidArgument,
         KineError::Backend { .. } => Code::Internal,
     };
     Status::new(code, err.to_string())
