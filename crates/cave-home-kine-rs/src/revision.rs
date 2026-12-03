@@ -101,6 +101,8 @@ impl Clock {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn fresh_clock_starts_at_zero() {
         assert_eq!(Clock::new().current(), 0);
@@ -117,20 +119,22 @@ mod tests {
     }
 
     #[test]
-    fn resolve_current_returns_head() {
+    fn resolve_current_returns_head() -> TestResult {
         let mut c = Clock::new();
         c.next();
         c.next();
-        assert_eq!(c.resolve_read(CURRENT).unwrap(), 2);
+        assert_eq!(c.resolve_read(CURRENT)?, 2);
+        Ok(())
     }
 
     #[test]
-    fn resolve_past_revision_is_passed_through() {
+    fn resolve_past_revision_is_passed_through() -> TestResult {
         let mut c = Clock::new();
         for _ in 0..5 {
             c.next();
         }
-        assert_eq!(c.resolve_read(3).unwrap(), 3);
+        assert_eq!(c.resolve_read(3)?, 3);
+        Ok(())
     }
 
     #[test]

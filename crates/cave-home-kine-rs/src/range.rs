@@ -267,161 +267,179 @@ pub fn prefix_successor(prefix: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn seeded() -> Store {
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn seeded() -> TestResult<Store> {
         let mut s = Store::new();
-        s.create(b"/reg/a", b"1", 0).unwrap();
-        s.create(b"/reg/b", b"2", 0).unwrap();
-        s.create(b"/reg/c", b"3", 0).unwrap();
-        s.create(b"/other/x", b"9", 0).unwrap();
-        s
+        s.create(b"/reg/a", b"1", 0)?;
+        s.create(b"/reg/b", b"2", 0)?;
+        s.create(b"/reg/c", b"3", 0)?;
+        s.create(b"/other/x", b"9", 0)?;
+        Ok(s)
     }
 
     #[test]
-    fn point_get_returns_single_key() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::key(b"/reg/b")).unwrap();
+    fn point_get_returns_single_key() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::key(b"/reg/b"))?;
         assert_eq!(resp.kvs.len(), 1);
         assert_eq!(resp.kvs[0].value, b"2");
         assert_eq!(resp.count, 1);
         assert!(!resp.more);
+        Ok(())
     }
 
     #[test]
-    fn point_get_missing_key_is_empty() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::key(b"/reg/zzz")).unwrap();
-        assert!(resp.kvs.is_empty());
+    fn point_get_missing_key_is_empty() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::key(b"/reg/zzz"))?;
+        assert_eq!(resp.kvs, []);
         assert_eq!(resp.count, 0);
+        Ok(())
     }
 
     #[test]
-    fn prefix_scan_selects_only_the_subtree_sorted() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::prefix(b"/reg/")).unwrap();
+    fn prefix_scan_selects_only_the_subtree_sorted() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::prefix(b"/reg/"))?;
         let keys: Vec<_> = resp.kvs.iter().map(|r| r.key.clone()).collect();
         assert_eq!(
             keys,
             vec![b"/reg/a".to_vec(), b"/reg/b".to_vec(), b"/reg/c".to_vec()]
         );
         assert_eq!(resp.count, 3);
+        Ok(())
     }
 
     #[test]
-    fn prefix_scan_excludes_sibling_subtrees() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::prefix(b"/reg/")).unwrap();
+    fn prefix_scan_excludes_sibling_subtrees() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::prefix(b"/reg/"))?;
         assert!(!resp.kvs.iter().any(|r| r.key == b"/other/x"));
+        Ok(())
     }
 
     #[test]
-    fn explicit_interval_is_half_open() {
-        let s = seeded();
+    fn explicit_interval_is_half_open() -> TestResult {
+        let s = seeded()?;
         // [/reg/a, /reg/c) -> a, b but NOT c (exclusive end)
-        let resp = execute(&s, &RangeRequest::interval(b"/reg/a", b"/reg/c")).unwrap();
+        let resp = execute(&s, &RangeRequest::interval(b"/reg/a", b"/reg/c"))?;
         let keys: Vec<_> = resp.kvs.iter().map(|r| r.key.clone()).collect();
         assert_eq!(keys, vec![b"/reg/a".to_vec(), b"/reg/b".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn all_keys_returns_everything_live() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::all()).unwrap();
+    fn all_keys_returns_everything_live() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::all())?;
         assert_eq!(resp.count, 4);
+        Ok(())
     }
 
     #[test]
-    fn deleted_keys_are_absent_from_current_view() {
-        let mut s = seeded();
-        s.delete(b"/reg/b").unwrap();
-        let resp = execute(&s, &RangeRequest::prefix(b"/reg/")).unwrap();
+    fn deleted_keys_are_absent_from_current_view() -> TestResult {
+        let mut s = seeded()?;
+        s.delete(b"/reg/b")?;
+        let resp = execute(&s, &RangeRequest::prefix(b"/reg/"))?;
         let keys: Vec<_> = resp.kvs.iter().map(|r| r.key.clone()).collect();
         assert_eq!(keys, vec![b"/reg/a".to_vec(), b"/reg/c".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_sees_old_value() {
+    fn historical_read_sees_old_value() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // rev 1
-        s.update(b"k", b"v2", 0).unwrap(); // rev 2
-        let now = execute(&s, &RangeRequest::key(b"k")).unwrap();
+        s.create(b"k", b"v1", 0)?; // rev 1
+        s.update(b"k", b"v2", 0)?; // rev 2
+        let now = execute(&s, &RangeRequest::key(b"k"))?;
         assert_eq!(now.kvs[0].value, b"v2");
-        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1)).unwrap();
+        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1))?;
         assert_eq!(past.kvs[0].value, b"v1");
         assert_eq!(past.revision, 1);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_before_create_is_empty() {
+    fn historical_read_before_create_is_empty() -> TestResult {
         let mut s = Store::new();
-        s.create(b"first", b"x", 0).unwrap(); // rev 1
-        s.create(b"k", b"v", 0).unwrap(); //      rev 2
-        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1)).unwrap();
+        s.create(b"first", b"x", 0)?; // rev 1
+        s.create(b"k", b"v", 0)?; //      rev 2
+        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1))?;
         assert!(past.kvs.is_empty(), "k did not exist at rev 1");
+        Ok(())
     }
 
     #[test]
-    fn historical_read_sees_key_as_live_before_its_delete() {
+    fn historical_read_sees_key_as_live_before_its_delete() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap(); // rev 1
-        s.delete(b"k").unwrap(); //          rev 2
-        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1)).unwrap();
+        s.create(b"k", b"v", 0)?; // rev 1
+        s.delete(b"k")?; //          rev 2
+        let past = execute(&s, &RangeRequest::key(b"k").at_revision(1))?;
         assert_eq!(past.kvs.len(), 1);
         assert_eq!(past.kvs[0].value, b"v");
-        let now = execute(&s, &RangeRequest::key(b"k")).unwrap();
-        assert!(now.kvs.is_empty());
+        let now = execute(&s, &RangeRequest::key(b"k"))?;
+        assert_eq!(now.kvs, []);
+        Ok(())
     }
 
     #[test]
-    fn limit_truncates_and_sets_more() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::prefix(b"/reg/").with_limit(2)).unwrap();
+    fn limit_truncates_and_sets_more() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::prefix(b"/reg/").with_limit(2))?;
         assert_eq!(resp.kvs.len(), 2);
         assert!(resp.more);
         assert_eq!(resp.count, 3, "count reflects pre-limit total");
         // limit respects sort order: first two keys
         assert_eq!(resp.kvs[0].key, b"/reg/a");
         assert_eq!(resp.kvs[1].key, b"/reg/b");
+        Ok(())
     }
 
     #[test]
-    fn limit_at_or_above_count_clears_more() {
-        let s = seeded();
-        let resp = execute(&s, &RangeRequest::prefix(b"/reg/").with_limit(3)).unwrap();
+    fn limit_at_or_above_count_clears_more() -> TestResult {
+        let s = seeded()?;
+        let resp = execute(&s, &RangeRequest::prefix(b"/reg/").with_limit(3))?;
         assert_eq!(resp.kvs.len(), 3);
         assert!(!resp.more);
+        Ok(())
     }
 
     #[test]
-    fn negative_limit_is_rejected() {
-        let s = seeded();
+    fn negative_limit_is_rejected() -> TestResult {
+        let s = seeded()?;
         let req = RangeRequest::key(b"/reg/a").with_limit(-1);
         assert_eq!(
             execute(&s, &req),
             Err(KineError::NegativeLimit { limit: -1 })
         );
+        Ok(())
     }
 
     #[test]
-    fn empty_key_point_get_is_rejected() {
-        let s = seeded();
+    fn empty_key_point_get_is_rejected() -> TestResult {
+        let s = seeded()?;
         assert_eq!(
             execute(&s, &RangeRequest::key(b"")),
             Err(KineError::EmptyKey)
         );
+        Ok(())
     }
 
     #[test]
-    fn inverted_interval_is_rejected() {
-        let s = seeded();
+    fn inverted_interval_is_rejected() -> TestResult {
+        let s = seeded()?;
         let req = RangeRequest::interval(b"/reg/c", b"/reg/a");
         assert_eq!(execute(&s, &req), Err(KineError::InvalidRange));
+        Ok(())
     }
 
     #[test]
-    fn equal_interval_bounds_are_rejected() {
-        let s = seeded();
+    fn equal_interval_bounds_are_rejected() -> TestResult {
+        let s = seeded()?;
         let req = RangeRequest::interval(b"/reg/a", b"/reg/a");
         assert_eq!(execute(&s, &req), Err(KineError::InvalidRange));
+        Ok(())
     }
 
     #[test]

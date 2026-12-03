@@ -127,158 +127,167 @@ mod tests {
     use super::*;
     use crate::range::{RangeRequest, execute};
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn compaction_drops_superseded_values_but_keeps_current() {
+    fn compaction_drops_superseded_values_but_keeps_current() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // rev 1
-        s.update(b"k", b"v2", 0).unwrap(); // rev 2
-        s.update(b"k", b"v3", 0).unwrap(); // rev 3
-        let report = compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?; // rev 1
+        s.update(b"k", b"v2", 0)?; // rev 2
+        s.update(b"k", b"v3", 0)?; // rev 3
+        let report = compact(&mut s, 2)?;
         // rev1 and rev2 superseded by rev3 -> rev1 (<=2, not latest) dropped.
         assert_eq!(report.compacted, 2);
         assert!(report.removed >= 1);
         // current value survives
-        let resp = execute(&s, &RangeRequest::key(b"k")).unwrap();
+        let resp = execute(&s, &RangeRequest::key(b"k"))?;
         assert_eq!(resp.kvs[0].value, b"v3");
+        Ok(())
     }
 
     #[test]
-    fn compaction_keeps_a_live_row_even_if_below_floor() {
+    fn compaction_keeps_a_live_row_even_if_below_floor() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // rev 1, never updated again
-        s.create(b"other", b"o", 0).unwrap(); // rev 2
-        compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?; // rev 1, never updated again
+        s.create(b"other", b"o", 0)?; // rev 2
+        compact(&mut s, 2)?;
         // k's only row is rev1 (<= floor 2) but it is live -> must survive.
-        let resp = execute(&s, &RangeRequest::key(b"k")).unwrap();
+        let resp = execute(&s, &RangeRequest::key(b"k"))?;
         assert_eq!(resp.kvs[0].value, b"v1");
+        Ok(())
     }
 
     #[test]
-    fn compaction_removes_tombstone_at_or_below_floor() {
+    fn compaction_removes_tombstone_at_or_below_floor() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // rev 1
-        s.delete(b"k").unwrap(); //           rev 2 tombstone (latest row)
-        let report = compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?; // rev 1
+        s.delete(b"k")?; //           rev 2 tombstone (latest row)
+        let report = compact(&mut s, 2)?;
         // Both the value and the tombstone are <= 2; the key is gone.
         assert_eq!(report.remaining, 0);
-        let resp = execute(&s, &RangeRequest::key(b"k")).unwrap();
-        assert!(resp.kvs.is_empty());
+        let resp = execute(&s, &RangeRequest::key(b"k"))?;
+        assert_eq!(resp.kvs, []);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_below_compacted_floor_is_rejected() {
+    fn historical_read_below_compacted_floor_is_rejected() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // 1
-        s.update(b"k", b"v2", 0).unwrap(); // 2
-        s.update(b"k", b"v3", 0).unwrap(); // 3
-        compact(&mut s, 2).unwrap();
-        let err = execute(&s, &RangeRequest::key(b"k").at_revision(1)).unwrap_err();
+        s.create(b"k", b"v1", 0)?; // 1
+        s.update(b"k", b"v2", 0)?; // 2
+        s.update(b"k", b"v3", 0)?; // 3
+        compact(&mut s, 2)?;
+        let err = execute(&s, &RangeRequest::key(b"k").at_revision(1)).err();
         assert_eq!(
             err,
-            KineError::Compacted {
+            Some(KineError::Compacted {
                 requested: 1,
                 compacted: 2
-            }
+            })
         );
+        Ok(())
     }
 
     #[test]
-    fn read_at_or_above_floor_still_works_after_compaction() {
+    fn read_at_or_above_floor_still_works_after_compaction() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.update(b"k", b"v3", 0).unwrap();
-        compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.update(b"k", b"v3", 0)?;
+        compact(&mut s, 2)?;
         // current read fine
-        assert_eq!(
-            execute(&s, &RangeRequest::key(b"k")).unwrap().kvs[0].value,
-            b"v3"
-        );
+        assert_eq!(execute(&s, &RangeRequest::key(b"k"))?.kvs[0].value, b"v3");
         // read at exactly the floor fine
         assert!(execute(&s, &RangeRequest::key(b"k").at_revision(2)).is_ok());
+        Ok(())
     }
 
     #[test]
-    fn compaction_must_move_forward() {
+    fn compaction_must_move_forward() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        compact(&mut s, 2).unwrap();
-        let err = compact(&mut s, 2).unwrap_err();
+        s.create(b"k", b"v", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        compact(&mut s, 2)?;
+        let err = compact(&mut s, 2).err();
         assert_eq!(
             err,
-            KineError::CompactionNotForward {
+            Some(KineError::CompactionNotForward {
                 requested: 2,
                 current: 2
-            }
+            })
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_rejects_future_revision() {
+    fn compaction_rejects_future_revision() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap();
-        let err = compact(&mut s, 50).unwrap_err();
+        s.create(b"k", b"v", 0)?;
+        let err = compact(&mut s, 50).err();
         assert_eq!(
             err,
-            KineError::CompactFutureRevision {
+            Some(KineError::CompactFutureRevision {
                 requested: 50,
                 current: 1
-            }
+            })
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_rejects_negative_revision() {
+    fn compaction_rejects_negative_revision() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap();
+        s.create(b"k", b"v", 0)?;
         assert_eq!(
             compact(&mut s, -1),
             Err(KineError::NegativeRevision { revision: -1 })
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_keeps_only_the_latest_generation_after_a_recreate() {
+    fn compaction_keeps_only_the_latest_generation_after_a_recreate() -> TestResult {
         // A key's full life-cycle: created, deleted (tombstone), recreated.
         // Compacting at the recreate revision must drop BOTH the superseded
         // first value and its tombstone, leaving only the live new generation.
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap(); // rev 1  PUT (gen 1)
-        s.delete(b"k").unwrap(); //           rev 2  DELETE (tombstone)
-        s.create(b"k", b"v2", 0).unwrap(); // rev 3  PUT (gen 2, the live one)
-        let report = compact(&mut s, 3).unwrap();
+        s.create(b"k", b"v1", 0)?; // rev 1  PUT (gen 1)
+        s.delete(b"k")?; //           rev 2  DELETE (tombstone)
+        s.create(b"k", b"v2", 0)?; // rev 3  PUT (gen 2, the live one)
+        let report = compact(&mut s, 3)?;
         // Only the rev-3 live row survives; rev 1 and rev 2 are gone.
         assert_eq!(report.remaining, 1);
         assert_eq!(report.removed, 2);
-        let resp = execute(&s, &RangeRequest::key(b"k")).unwrap();
+        let resp = execute(&s, &RangeRequest::key(b"k"))?;
         assert_eq!(resp.kvs.len(), 1);
         assert_eq!(resp.kvs[0].value, b"v2");
         assert_eq!(
             resp.kvs[0].create_revision, 3,
             "the new generation's create rev"
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_report_revision_equals_the_target() {
+    fn compaction_report_revision_equals_the_target() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.update(b"k", b"v3", 0).unwrap();
-        let report = compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.update(b"k", b"v3", 0)?;
+        let report = compact(&mut s, 2)?;
         assert_eq!(report.compacted, 2, "compact returns the floor it set");
+        Ok(())
     }
 
     #[test]
-    fn re_compaction_at_the_same_revision_is_idempotently_rejected() {
+    fn re_compaction_at_the_same_revision_is_idempotently_rejected() -> TestResult {
         // etcd treats a second compact at (or below) the floor as ErrCompacted:
         // the work is already done, so the call is rejected rather than redone.
         let mut s = Store::new();
-        s.create(b"k", b"v1", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.update(b"k", b"v3", 0).unwrap();
-        let first = compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v1", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.update(b"k", b"v3", 0)?;
+        let first = compact(&mut s, 2)?;
         assert_eq!(first.compacted, 2);
         let removed_first = first.removed;
         // A repeat at the same revision is rejected and removes nothing more.
@@ -291,23 +300,21 @@ mod tests {
         );
         // And the surviving state is untouched by the rejected second call.
         assert!(removed_first >= 1);
-        assert_eq!(
-            execute(&s, &RangeRequest::key(b"k")).unwrap().kvs[0].value,
-            b"v3"
-        );
+        assert_eq!(execute(&s, &RangeRequest::key(b"k"))?.kvs[0].value, b"v3");
+        Ok(())
     }
 
     #[test]
-    fn compaction_below_the_existing_floor_is_rejected() {
+    fn compaction_below_the_existing_floor_is_rejected() -> TestResult {
         let mut s = Store::new();
         for v in [b"v1", b"v2", b"v3", b"v4"] {
             if v == b"v1" {
-                s.create(b"k", v, 0).unwrap();
+                s.create(b"k", v, 0)?;
             } else {
-                s.update(b"k", v, 0).unwrap();
+                s.update(b"k", v, 0)?;
             }
         } // revs 1..=4
-        compact(&mut s, 3).unwrap();
+        compact(&mut s, 3)?;
         // A compact to rev 2, now below the floor of 3, is rejected (not forward).
         assert_eq!(
             compact(&mut s, 2),
@@ -316,19 +323,21 @@ mod tests {
                 current: 3
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn current_revision_is_unaffected_by_compaction() {
+    fn current_revision_is_unaffected_by_compaction() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.update(b"k", b"v3", 0).unwrap();
-        compact(&mut s, 2).unwrap();
+        s.create(b"k", b"v", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.update(b"k", b"v3", 0)?;
+        compact(&mut s, 2)?;
         assert_eq!(
             s.current_revision(),
             3,
             "compaction never rewinds the clock"
         );
+        Ok(())
     }
 }

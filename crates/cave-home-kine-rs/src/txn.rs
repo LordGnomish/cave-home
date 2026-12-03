@@ -534,27 +534,36 @@ fn prefix_upper(prefix: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
+    use crate::store::{Row, Store};
 
-    fn seeded() -> Store {
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn seeded() -> TestResult<Store> {
         let mut s = Store::new();
-        s.create(b"/k/a", b"va", 0).unwrap(); // rev 1
-        s.create(b"/k/b", b"vb", 0).unwrap(); // rev 2
-        s
+        s.create(b"/k/a", b"va", 0)?; // rev 1
+        s.create(b"/k/b", b"vb", 0)?; // rev 2
+        Ok(s)
+    }
+
+    /// The live row of `key`, or an error naming the key.
+    fn live<'a>(s: &'a Store, key: &[u8]) -> TestResult<&'a Row> {
+        s.get_live(key)
+            .ok_or_else(|| format!("{} has no live row", String::from_utf8_lossy(key)).into())
     }
 
     #[test]
-    fn empty_compare_list_always_succeeds() {
+    fn empty_compare_list_always_succeeds() -> TestResult {
         let mut s = Store::new();
         let txn = Txn::when(vec![]).and_then(vec![TxnOp::put(b"/k/x", b"1")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(resp.succeeded);
-        assert_eq!(s.get_live(b"/k/x").unwrap().value, b"1");
+        assert_eq!(live(&s, b"/k/x")?.value, b"1");
+        Ok(())
     }
 
     #[test]
-    fn mod_revision_guard_runs_success_when_matched() {
-        let mut s = seeded(); // /k/a at mod_revision 1
+    fn mod_revision_guard_runs_success_when_matched() -> TestResult {
+        let mut s = seeded()?; // /k/a at mod_revision 1
         let txn = Txn::when(vec![Compare::mod_revision(
             b"/k/a",
             CompareResult::Equal,
@@ -562,19 +571,20 @@ mod tests {
         )])
         .and_then(vec![TxnOp::put(b"/k/a", b"va2")])
         .or_else(vec![TxnOp::get(b"/k/a")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(resp.succeeded);
-        assert_eq!(s.get_live(b"/k/a").unwrap().value, b"va2");
+        assert_eq!(live(&s, b"/k/a")?.value, b"va2");
         // the put took the next revision (3) and is reported.
-        match &resp.responses[0] {
-            TxnOpResponse::Put { revision } => assert_eq!(*revision, 3),
-            other => panic!("expected Put response, got {other:?}"),
-        }
+        let TxnOpResponse::Put { revision } = &resp.responses[0] else {
+            return Err(format!("expected Put response, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(*revision, 3);
+        Ok(())
     }
 
     #[test]
-    fn mod_revision_guard_runs_failure_when_stale() {
-        let mut s = seeded();
+    fn mod_revision_guard_runs_failure_when_stale() -> TestResult {
+        let mut s = seeded()?;
         // Guard on a stale revision: success put must NOT run, failure get does.
         let txn = Txn::when(vec![Compare::mod_revision(
             b"/k/a",
@@ -583,18 +593,19 @@ mod tests {
         )])
         .and_then(vec![TxnOp::put(b"/k/a", b"clobber")])
         .or_else(vec![TxnOp::get(b"/k/a")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(!resp.succeeded);
-        assert_eq!(s.get_live(b"/k/a").unwrap().value, b"va", "value untouched");
+        assert_eq!(live(&s, b"/k/a")?.value, b"va", "value untouched");
         assert_eq!(s.current_revision(), 2, "no write happened");
-        match &resp.responses[0] {
-            TxnOpResponse::Range(r) => assert_eq!(r.kvs[0].value, b"va"),
-            other => panic!("expected Range response, got {other:?}"),
-        }
+        let TxnOpResponse::Range(r) = &resp.responses[0] else {
+            return Err(format!("expected Range response, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(r.kvs[0].value, b"va");
+        Ok(())
     }
 
     #[test]
-    fn create_revision_zero_is_the_create_if_absent_idiom() {
+    fn create_revision_zero_is_the_create_if_absent_idiom() -> TestResult {
         let mut s = Store::new();
         // "create if absent": create_revision == 0 holds only for a missing key.
         let txn = Txn::when(vec![Compare::create_revision(
@@ -603,14 +614,15 @@ mod tests {
             0,
         )])
         .and_then(vec![TxnOp::put(b"/k/new", b"first")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(resp.succeeded);
-        assert_eq!(s.get_live(b"/k/new").unwrap().value, b"first");
+        assert_eq!(live(&s, b"/k/new")?.value, b"first");
+        Ok(())
     }
 
     #[test]
-    fn create_if_absent_fails_when_key_exists() {
-        let mut s = seeded();
+    fn create_if_absent_fails_when_key_exists() -> TestResult {
+        let mut s = seeded()?;
         let txn = Txn::when(vec![Compare::create_revision(
             b"/k/a",
             CompareResult::Equal,
@@ -618,164 +630,176 @@ mod tests {
         )])
         .and_then(vec![TxnOp::put(b"/k/a", b"clobber")])
         .or_else(vec![TxnOp::get(b"/k/a")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(!resp.succeeded, "key exists, so create_revision != 0");
-        assert_eq!(s.get_live(b"/k/a").unwrap().value, b"va");
+        assert_eq!(live(&s, b"/k/a")?.value, b"va");
+        Ok(())
     }
 
     #[test]
-    fn version_compare_counts_writes_in_the_generation() {
+    fn version_compare_counts_writes_in_the_generation() -> TestResult {
         let mut s = Store::new();
-        s.create(b"/k/a", b"1", 0).unwrap(); // version 1
-        s.update(b"/k/a", b"2", 0).unwrap(); // version 2
+        s.create(b"/k/a", b"1", 0)?; // version 1
+        s.update(b"/k/a", b"2", 0)?; // version 2
         let hit = Txn::when(vec![Compare::version(b"/k/a", CompareResult::Equal, 2)]);
-        assert!(apply(&mut s.clone(), &hit).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &hit)?.succeeded);
         let miss = Txn::when(vec![Compare::version(b"/k/a", CompareResult::Equal, 1)]);
-        assert!(!apply(&mut s, &miss).unwrap().succeeded);
+        assert!(!apply(&mut s, &miss)?.succeeded);
+        Ok(())
     }
 
     #[test]
-    fn greater_and_less_operators_on_mod_revision() {
-        let mut s = seeded(); // /k/a mod_revision 1
+    fn greater_and_less_operators_on_mod_revision() -> TestResult {
+        let mut s = seeded()?; // /k/a mod_revision 1
         let gt = Txn::when(vec![Compare::mod_revision(
             b"/k/a",
             CompareResult::Greater,
             0,
         )]);
-        assert!(apply(&mut s.clone(), &gt).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &gt)?.succeeded);
         let lt = Txn::when(vec![Compare::mod_revision(b"/k/a", CompareResult::Less, 5)]);
-        assert!(apply(&mut s.clone(), &lt).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &lt)?.succeeded);
         let not_lt = Txn::when(vec![Compare::mod_revision(b"/k/a", CompareResult::Less, 1)]);
-        assert!(!apply(&mut s, &not_lt).unwrap().succeeded);
+        assert!(!apply(&mut s, &not_lt)?.succeeded);
+        Ok(())
     }
 
     #[test]
-    fn value_equal_and_not_equal_compare() {
-        let mut s = seeded();
+    fn value_equal_and_not_equal_compare() -> TestResult {
+        let mut s = seeded()?;
         let eq = Txn::when(vec![Compare::value(b"/k/a", CompareResult::Equal, b"va")]);
-        assert!(apply(&mut s.clone(), &eq).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &eq)?.succeeded);
         let ne = Txn::when(vec![Compare::value(
             b"/k/a",
             CompareResult::NotEqual,
             b"zz",
         )]);
-        assert!(apply(&mut s.clone(), &ne).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &ne)?.succeeded);
         let wrong = Txn::when(vec![Compare::value(b"/k/a", CompareResult::Equal, b"zz")]);
-        assert!(!apply(&mut s, &wrong).unwrap().succeeded);
+        assert!(!apply(&mut s, &wrong)?.succeeded);
+        Ok(())
     }
 
     #[test]
-    fn lease_compare_reads_the_attached_lease() {
+    fn lease_compare_reads_the_attached_lease() -> TestResult {
         let mut s = Store::new();
-        s.create(b"/k/a", b"v", 42).unwrap();
+        s.create(b"/k/a", b"v", 42)?;
         let hit = Txn::when(vec![Compare::lease(b"/k/a", CompareResult::Equal, 42)]);
-        assert!(apply(&mut s.clone(), &hit).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &hit)?.succeeded);
         let miss = Txn::when(vec![Compare::lease(b"/k/a", CompareResult::Equal, 0)]);
-        assert!(!apply(&mut s, &miss).unwrap().succeeded);
+        assert!(!apply(&mut s, &miss)?.succeeded);
+        Ok(())
     }
 
     #[test]
-    fn compares_are_anded_together() {
-        let mut s = seeded();
+    fn compares_are_anded_together() -> TestResult {
+        let mut s = seeded()?;
         let both_true = Txn::when(vec![
             Compare::mod_revision(b"/k/a", CompareResult::Equal, 1),
             Compare::value(b"/k/b", CompareResult::Equal, b"vb"),
         ]);
-        assert!(apply(&mut s.clone(), &both_true).unwrap().succeeded);
+        assert!(apply(&mut s.clone(), &both_true)?.succeeded);
         let one_false = Txn::when(vec![
             Compare::mod_revision(b"/k/a", CompareResult::Equal, 1),
             Compare::value(b"/k/b", CompareResult::Equal, b"WRONG"),
         ]);
-        assert!(!apply(&mut s, &one_false).unwrap().succeeded);
+        assert!(!apply(&mut s, &one_false)?.succeeded);
+        Ok(())
     }
 
     #[test]
-    fn success_branch_range_op_returns_a_range_response() {
-        let mut s = seeded();
+    fn success_branch_range_op_returns_a_range_response() -> TestResult {
+        let mut s = seeded()?;
         let txn =
             Txn::when(vec![]).and_then(vec![TxnOp::range(crate::RangeRequest::prefix(b"/k/"))]);
-        let resp = apply(&mut s, &txn).unwrap();
-        match &resp.responses[0] {
-            TxnOpResponse::Range(r) => assert_eq!(r.count, 2),
-            other => panic!("expected Range, got {other:?}"),
-        }
+        let resp = apply(&mut s, &txn)?;
+        let TxnOpResponse::Range(r) = &resp.responses[0] else {
+            return Err(format!("expected Range, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(r.count, 2);
+        Ok(())
     }
 
     #[test]
-    fn delete_op_removes_key_and_reports_count() {
-        let mut s = seeded();
+    fn delete_op_removes_key_and_reports_count() -> TestResult {
+        let mut s = seeded()?;
         let txn = Txn::when(vec![]).and_then(vec![TxnOp::delete(b"/k/a")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(s.get_live(b"/k/a").is_none());
-        match &resp.responses[0] {
-            TxnOpResponse::DeleteRange { deleted, .. } => assert_eq!(*deleted, 1),
-            other => panic!("expected DeleteRange, got {other:?}"),
-        }
+        let TxnOpResponse::DeleteRange { deleted, .. } = &resp.responses[0] else {
+            return Err(format!("expected DeleteRange, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(*deleted, 1);
+        Ok(())
     }
 
     #[test]
-    fn delete_prefix_removes_the_subtree_and_counts_all() {
-        let mut s = seeded();
-        s.create(b"/other/z", b"z", 0).unwrap();
+    fn delete_prefix_removes_the_subtree_and_counts_all() -> TestResult {
+        let mut s = seeded()?;
+        s.create(b"/other/z", b"z", 0)?;
         let txn = Txn::when(vec![]).and_then(vec![TxnOp::delete_prefix(b"/k/")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(s.get_live(b"/k/a").is_none());
         assert!(s.get_live(b"/k/b").is_none());
         assert!(
             s.get_live(b"/other/z").is_some(),
             "sibling subtree untouched"
         );
-        match &resp.responses[0] {
-            TxnOpResponse::DeleteRange { deleted, .. } => assert_eq!(*deleted, 2),
-            other => panic!("expected DeleteRange, got {other:?}"),
-        }
+        let TxnOpResponse::DeleteRange { deleted, .. } = &resp.responses[0] else {
+            return Err(format!("expected DeleteRange, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(*deleted, 2);
+        Ok(())
     }
 
     #[test]
-    fn deleting_an_absent_key_reports_zero() {
+    fn deleting_an_absent_key_reports_zero() -> TestResult {
         let mut s = Store::new();
         let txn = Txn::when(vec![]).and_then(vec![TxnOp::delete(b"/k/ghost")]);
-        let resp = apply(&mut s, &txn).unwrap();
-        match &resp.responses[0] {
-            TxnOpResponse::DeleteRange { deleted, .. } => assert_eq!(*deleted, 0),
-            other => panic!("expected DeleteRange, got {other:?}"),
-        }
+        let resp = apply(&mut s, &txn)?;
+        let TxnOpResponse::DeleteRange { deleted, .. } = &resp.responses[0] else {
+            return Err(format!("expected DeleteRange, got {:?}", resp.responses[0]).into());
+        };
+        assert_eq!(*deleted, 0);
         assert_eq!(
             s.current_revision(),
             0,
             "no-op delete does not bump revision"
         );
+        Ok(())
     }
 
     #[test]
-    fn failure_branch_never_applies_success_writes() {
-        let mut s = seeded();
+    fn failure_branch_never_applies_success_writes() -> TestResult {
+        let mut s = seeded()?;
         let txn = Txn::when(vec![Compare::version(b"/k/a", CompareResult::Equal, 99)])
             .and_then(vec![TxnOp::put(b"/k/a", b"x"), TxnOp::delete(b"/k/b")])
             .or_else(vec![]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(!resp.succeeded);
         assert!(
             resp.responses.is_empty(),
             "empty failure branch ran nothing"
         );
-        assert_eq!(s.get_live(b"/k/a").unwrap().value, b"va");
+        assert_eq!(live(&s, b"/k/a")?.value, b"va");
         assert!(s.get_live(b"/k/b").is_some());
         assert_eq!(s.current_revision(), 2, "no success write leaked");
+        Ok(())
     }
 
     #[test]
-    fn response_header_revision_reflects_the_post_txn_store() {
-        let mut s = seeded(); // revision 2
+    fn response_header_revision_reflects_the_post_txn_store() -> TestResult {
+        let mut s = seeded()?; // revision 2
         let txn = Txn::when(vec![]).and_then(vec![TxnOp::put(b"/k/c", b"vc")]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert_eq!(resp.revision, 3);
         assert_eq!(s.current_revision(), 3);
+        Ok(())
     }
 
     #[test]
-    fn compare_operand_type_mismatch_is_rejected() {
-        let mut s = seeded();
+    fn compare_operand_type_mismatch_is_rejected() -> TestResult {
+        let mut s = seeded()?;
         // A value target with an integer operand is malformed.
         let bad = Txn::when(vec![Compare {
             key: b"/k/a".to_vec(),
@@ -784,11 +808,12 @@ mod tests {
             operand: CompareOperand::Int(1),
         }]);
         assert_eq!(apply(&mut s, &bad), Err(KineError::TxnCompareTypeMismatch));
+        Ok(())
     }
 
     #[test]
-    fn integer_target_with_bytes_operand_is_rejected() {
-        let mut s = seeded();
+    fn integer_target_with_bytes_operand_is_rejected() -> TestResult {
+        let mut s = seeded()?;
         let bad = Txn::when(vec![Compare {
             key: b"/k/a".to_vec(),
             target: CompareTarget::ModRevision,
@@ -796,6 +821,7 @@ mod tests {
             operand: CompareOperand::Bytes(b"1".to_vec()),
         }]);
         assert_eq!(apply(&mut s, &bad), Err(KineError::TxnCompareTypeMismatch));
+        Ok(())
     }
 
     #[test]
@@ -807,23 +833,25 @@ mod tests {
     }
 
     #[test]
-    fn put_and_delete_of_the_same_key_in_one_branch_is_rejected() {
-        let mut s = seeded();
+    fn put_and_delete_of_the_same_key_in_one_branch_is_rejected() -> TestResult {
+        let mut s = seeded()?;
         let txn =
             Txn::when(vec![]).and_then(vec![TxnOp::put(b"/k/a", b"1"), TxnOp::delete(b"/k/a")]);
         assert_eq!(apply(&mut s, &txn), Err(KineError::TxnDuplicateKey));
+        Ok(())
     }
 
     #[test]
-    fn empty_compare_key_is_rejected() {
-        let mut s = seeded();
+    fn empty_compare_key_is_rejected() -> TestResult {
+        let mut s = seeded()?;
         let bad = Txn::when(vec![Compare::mod_revision(b"", CompareResult::Equal, 1)]);
         assert_eq!(apply(&mut s, &bad), Err(KineError::EmptyKey));
+        Ok(())
     }
 
     #[test]
-    fn a_read_only_txn_does_not_advance_the_revision() {
-        let mut s = seeded();
+    fn a_read_only_txn_does_not_advance_the_revision() -> TestResult {
+        let mut s = seeded()?;
         let txn = Txn::when(vec![Compare::mod_revision(
             b"/k/a",
             CompareResult::Equal,
@@ -833,30 +861,32 @@ mod tests {
             TxnOp::get(b"/k/a"),
             TxnOp::range(RangeRequest::prefix(b"/k/")),
         ]);
-        let resp = apply(&mut s, &txn).unwrap();
+        let resp = apply(&mut s, &txn)?;
         assert!(resp.succeeded);
         assert_eq!(s.current_revision(), 2, "pure reads keep the revision");
         assert_eq!(resp.responses.len(), 2);
+        Ok(())
     }
 
     // A multi-write success branch takes SEQUENTIAL revisions — kine's
     // one-row-one-revision model (NOT etcd's single-revision-per-txn, which
     // kine never exercises). Documented in the module header + parity manifest.
     #[test]
-    fn multi_write_branch_takes_sequential_revisions_kine_model() {
+    fn multi_write_branch_takes_sequential_revisions_kine_model() -> TestResult {
         let mut s = Store::new(); // revision 0
         let txn =
             Txn::when(vec![]).and_then(vec![TxnOp::put(b"/k/a", b"1"), TxnOp::put(b"/k/b", b"2")]);
-        let resp = apply(&mut s, &txn).unwrap();
-        let revs: Vec<_> = resp
+        let resp = apply(&mut s, &txn)?;
+        let revs = resp
             .responses
             .iter()
             .map(|r| match r {
-                TxnOpResponse::Put { revision } => *revision,
-                _ => panic!("expected puts"),
+                TxnOpResponse::Put { revision } => Ok(*revision),
+                other => Err(format!("expected puts, got {other:?}").into()),
             })
-            .collect();
+            .collect::<TestResult<Vec<_>>>()?;
         assert_eq!(revs, vec![1, 2]);
         assert_eq!(resp.revision, 2);
+        Ok(())
     }
 }
