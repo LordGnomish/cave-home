@@ -629,7 +629,7 @@ mod tests {
     // a future edit cannot silently desync a backend's parameter binding from
     // the SQL it issues.
 
-    /// The `?`-placeholder count for a SQLite query is the bind-parameter count.
+    /// The `?`-placeholder count for a `SQLite` query is the bind-parameter count.
     fn sqlite_binds(sql: &str) -> usize {
         sql.matches('?').count()
     }
