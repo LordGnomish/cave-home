@@ -1188,8 +1188,10 @@ mod tests {
     use super::*;
     use crate::range::prefix_successor;
 
-    fn server() -> KineServer {
-        KineServer::new(SqliteStore::open_in_memory().unwrap())
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn server() -> TestResult<KineServer> {
+        Ok(KineServer::new(SqliteStore::open_in_memory()?))
     }
 
     fn put_req(key: &[u8], value: &[u8]) -> PutRequest {
@@ -1218,121 +1220,132 @@ mod tests {
         }
     }
 
+    /// The key/value an event carries, or an error if it has none.
+    fn kv(event: &Event) -> TestResult<&KeyValue> {
+        event.kv.as_ref().ok_or_else(|| "event without kv".into())
+    }
+
+    /// The first event whose kv was written at `revision`. Errors if an event
+    /// before it has no kv, or if no event matches.
+    fn event_at(events: &[Event], revision: i64) -> TestResult<&Event> {
+        for event in events {
+            if kv(event)?.mod_revision == revision {
+                return Ok(event);
+            }
+        }
+        Err(format!("no event at revision {revision}").into())
+    }
+
     #[tokio::test]
-    async fn put_then_range_round_trips_value_and_revision() {
-        let s = server();
+    async fn put_then_range_round_trips_value_and_revision() -> TestResult {
+        let s = server()?;
         let put = s
             .put(Request::new(put_req(b"/k", b"v1")))
-            .await
-            .unwrap()
+            .await?
             .into_inner();
-        assert_eq!(put.header.unwrap().revision, 1);
+        assert_eq!(put.header.ok_or("put response has no header")?.revision, 1);
 
-        let resp = s
-            .range(Request::new(point(b"/k")))
-            .await
-            .unwrap()
-            .into_inner();
+        let resp = s.range(Request::new(point(b"/k"))).await?.into_inner();
         assert_eq!(resp.kvs.len(), 1);
         assert_eq!(resp.kvs[0].value, b"v1");
         assert_eq!(resp.kvs[0].mod_revision, 1);
         assert_eq!(resp.kvs[0].create_revision, 1);
-        assert_eq!(resp.header.unwrap().revision, 1);
+        assert_eq!(
+            resp.header.ok_or("range response has no header")?.revision,
+            1
+        );
         assert_eq!(resp.count, 1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn range_prefix_returns_subtree_sorted_with_count() {
-        let s = server();
-        s.put(Request::new(put_req(b"/reg/a", b"1"))).await.unwrap();
-        s.put(Request::new(put_req(b"/reg/b", b"2"))).await.unwrap();
-        s.put(Request::new(put_req(b"/other", b"9"))).await.unwrap();
-        let resp = s
-            .range(Request::new(prefix(b"/reg/")))
-            .await
-            .unwrap()
-            .into_inner();
+    async fn range_prefix_returns_subtree_sorted_with_count() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/reg/a", b"1"))).await?;
+        s.put(Request::new(put_req(b"/reg/b", b"2"))).await?;
+        s.put(Request::new(put_req(b"/other", b"9"))).await?;
+        let resp = s.range(Request::new(prefix(b"/reg/"))).await?.into_inner();
         let keys: Vec<_> = resp.kvs.iter().map(|kv| kv.key.clone()).collect();
         assert_eq!(keys, vec![b"/reg/a".to_vec(), b"/reg/b".to_vec()]);
         assert_eq!(resp.count, 2);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn put_with_prev_kv_returns_the_replaced_value() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v1"))).await.unwrap();
+    async fn put_with_prev_kv_returns_the_replaced_value() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v1"))).await?;
         let mut req = put_req(b"/k", b"v2");
         req.prev_kv = true;
-        let resp = s.put(Request::new(req)).await.unwrap().into_inner();
-        assert_eq!(resp.prev_kv.unwrap().value, b"v1");
+        let resp = s.put(Request::new(req)).await?.into_inner();
+        assert_eq!(
+            resp.prev_kv.ok_or("put response has no prev_kv")?.value,
+            b"v1"
+        );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn put_ignore_value_keeps_existing_value_updates_lease() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"keep"))).await.unwrap();
+    async fn put_ignore_value_keeps_existing_value_updates_lease() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"keep"))).await?;
         let mut req = put_req(b"/k", b"");
         req.ignore_value = true;
         req.lease = 42;
-        s.put(Request::new(req)).await.unwrap();
-        let resp = s
-            .range(Request::new(point(b"/k")))
-            .await
-            .unwrap()
-            .into_inner();
+        s.put(Request::new(req)).await?;
+        let resp = s.range(Request::new(point(b"/k"))).await?.into_inner();
         assert_eq!(resp.kvs[0].value, b"keep");
         assert_eq!(resp.kvs[0].lease, 42);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn delete_range_tombstones_and_counts() {
-        let s = server();
-        s.put(Request::new(put_req(b"/reg/a", b"1"))).await.unwrap();
-        s.put(Request::new(put_req(b"/reg/b", b"2"))).await.unwrap();
+    async fn delete_range_tombstones_and_counts() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/reg/a", b"1"))).await?;
+        s.put(Request::new(put_req(b"/reg/b", b"2"))).await?;
         let del = DeleteRangeRequest {
             key: b"/reg/".to_vec(),
             range_end: prefix_successor(b"/reg/"),
             prev_kv: true,
         };
-        let resp = s
-            .delete_range(Request::new(del))
-            .await
-            .unwrap()
-            .into_inner();
+        let resp = s.delete_range(Request::new(del)).await?.into_inner();
         assert_eq!(resp.deleted, 2);
         assert_eq!(resp.prev_kvs.len(), 2);
         assert_eq!(
             s.range(Request::new(prefix(b"/reg/")))
-                .await
-                .unwrap()
+                .await?
                 .into_inner()
                 .count,
             0
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn range_at_compacted_revision_is_out_of_range() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v1"))).await.unwrap(); // 1
-        s.put(Request::new(put_req(b"/k", b"v2"))).await.unwrap(); // 2
-        s.put(Request::new(put_req(b"/k", b"v3"))).await.unwrap(); // 3
+    async fn range_at_compacted_revision_is_out_of_range() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v1"))).await?; // 1
+        s.put(Request::new(put_req(b"/k", b"v2"))).await?; // 2
+        s.put(Request::new(put_req(b"/k", b"v3"))).await?; // 3
         s.compact(Request::new(CompactionRequest {
             revision: 2,
             physical: true,
         }))
-        .await
-        .unwrap();
+        .await?;
         let mut at1 = point(b"/k");
         at1.revision = 1;
-        let err = s.range(Request::new(at1)).await.unwrap_err();
+        let Err(err) = s.range(Request::new(at1)).await else {
+            return Err("a read below the compacted floor succeeded".into());
+        };
         assert_eq!(err.code(), Code::OutOfRange);
         assert!(err.message().contains("compacted"));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn txn_create_if_absent_runs_success_branch() {
-        let s = server();
+    async fn txn_create_if_absent_runs_success_branch() -> TestResult {
+        let s = server()?;
         // etcd's create idiom: compare create_revision == 0 (key absent).
         let txn = TxnRequest {
             compare: vec![Compare {
@@ -1347,25 +1360,19 @@ mod tests {
             }],
             failure: Vec::new(),
         };
-        let resp = s.txn(Request::new(txn)).await.unwrap().into_inner();
+        let resp = s.txn(Request::new(txn)).await?.into_inner();
         assert!(resp.succeeded);
         assert_eq!(
-            s.range(Request::new(point(b"/k")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs[0]
-                .value,
+            s.range(Request::new(point(b"/k"))).await?.into_inner().kvs[0].value,
             b"created"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn txn_create_if_absent_takes_failure_branch_when_present() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"already")))
-            .await
-            .unwrap();
+    async fn txn_create_if_absent_takes_failure_branch_when_present() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"already"))).await?;
         let txn = TxnRequest {
             compare: vec![Compare {
                 result: CompareResult::Equal as i32,
@@ -1381,24 +1388,20 @@ mod tests {
                 request: Some(request_op::Request::RequestRange(point(b"/k"))),
             }],
         };
-        let resp = s.txn(Request::new(txn)).await.unwrap().into_inner();
+        let resp = s.txn(Request::new(txn)).await?.into_inner();
         assert!(!resp.succeeded);
         // failure branch ran a range, value unchanged
         assert_eq!(
-            s.range(Request::new(point(b"/k")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs[0]
-                .value,
+            s.range(Request::new(point(b"/k"))).await?.into_inner().kvs[0].value,
             b"already"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn txn_compare_and_swap_on_mod_revision() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v1"))).await.unwrap(); // mod 1
+    async fn txn_compare_and_swap_on_mod_revision() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v1"))).await?; // mod 1
         // CAS: if mod_revision == 1 then put v2.
         let txn = TxnRequest {
             compare: vec![Compare {
@@ -1413,336 +1416,328 @@ mod tests {
             }],
             failure: Vec::new(),
         };
-        let resp = s.txn(Request::new(txn)).await.unwrap().into_inner();
+        let resp = s.txn(Request::new(txn)).await?.into_inner();
         assert!(resp.succeeded);
         assert_eq!(
-            s.range(Request::new(point(b"/k")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs[0]
-                .value,
+            s.range(Request::new(point(b"/k"))).await?.into_inner().kvs[0].value,
             b"v2"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn count_only_returns_count_without_kvs() {
-        let s = server();
-        s.put(Request::new(put_req(b"/reg/a", b"1"))).await.unwrap();
-        s.put(Request::new(put_req(b"/reg/b", b"2"))).await.unwrap();
+    async fn count_only_returns_count_without_kvs() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/reg/a", b"1"))).await?;
+        s.put(Request::new(put_req(b"/reg/b", b"2"))).await?;
         let mut req = prefix(b"/reg/");
         req.count_only = true;
-        let resp = s.range(Request::new(req)).await.unwrap().into_inner();
+        let resp = s.range(Request::new(req)).await?.into_inner();
         assert_eq!(resp.count, 2);
-        assert!(resp.kvs.is_empty());
+        assert_eq!(resp.kvs, []);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn keys_only_strips_values() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"secret")))
-            .await
-            .unwrap();
+    async fn keys_only_strips_values() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"secret"))).await?;
         let mut req = point(b"/k");
         req.keys_only = true;
-        let resp = s.range(Request::new(req)).await.unwrap().into_inner();
+        let resp = s.range(Request::new(req)).await?.into_inner();
         assert_eq!(resp.kvs[0].key, b"/k");
-        assert!(resp.kvs[0].value.is_empty());
+        assert_eq!(resp.kvs[0].value, b"");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn empty_key_put_is_invalid_argument() {
-        let s = server();
-        let err = s.put(Request::new(put_req(b"", b"v"))).await.unwrap_err();
+    async fn empty_key_put_is_invalid_argument() -> TestResult {
+        let s = server()?;
+        let Err(err) = s.put(Request::new(put_req(b"", b"v"))).await else {
+            return Err("a put with an empty key succeeded".into());
+        };
         assert_eq!(err.code(), Code::InvalidArgument);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn maintenance_status_reports_etcd_version_and_header() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v"))).await.unwrap();
-        let resp = s
-            .status(Request::new(StatusRequest {}))
-            .await
-            .unwrap()
-            .into_inner();
+    async fn maintenance_status_reports_etcd_version_and_header() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v"))).await?;
+        let resp = s.status(Request::new(StatusRequest {})).await?.into_inner();
         assert_eq!(resp.version, ETCD_VERSION);
-        assert_eq!(resp.header.unwrap().revision, 1);
+        assert_eq!(
+            resp.header.ok_or("status response has no header")?.revision,
+            1
+        );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn handlers_record_live_metrics() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v"))).await.unwrap(); // ok put
-        s.put(Request::new(put_req(b"", b"x"))).await.unwrap_err(); // failed put (empty key)
-        s.range(Request::new(point(b"/k"))).await.unwrap(); // ok range
+    async fn handlers_record_live_metrics() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v"))).await?; // ok put
+        if s.put(Request::new(put_req(b"", b"x"))).await.is_ok() {
+            return Err("a put with an empty key succeeded".into());
+        } // failed put (empty key)
+        s.range(Request::new(point(b"/k"))).await?; // ok range
         s.compact(Request::new(CompactionRequest {
             revision: 1,
             physical: true,
         }))
-        .await
-        .unwrap();
+        .await?;
 
         let out = s.metrics().render();
         assert!(out.contains("kine_request_total{operation=\"put\"} 2"));
         assert!(out.contains("kine_request_errors_total{operation=\"put\"} 1"));
         assert!(out.contains("kine_request_total{operation=\"range\"} 1"));
         assert!(out.contains("kine_compaction_runs_total 1"));
+        Ok(())
     }
 
     /// A server whose lease clock is the shared `now` cell — lets a test drive
     /// lease expiry / keep-alive renewal deterministically without sleeping.
-    fn server_with_clock() -> (KineServer, Arc<std::sync::atomic::AtomicI64>) {
+    fn server_with_clock() -> TestResult<(KineServer, Arc<std::sync::atomic::AtomicI64>)> {
         let now = Arc::new(std::sync::atomic::AtomicI64::new(0));
         let n = Arc::clone(&now);
         let clock: super::ClockFn = Arc::new(move || n.load(std::sync::atomic::Ordering::Relaxed));
-        (
-            KineServer::with_clock(SqliteStore::open_in_memory().unwrap(), clock),
+        Ok((
+            KineServer::with_clock(SqliteStore::open_in_memory()?, clock),
             now,
-        )
+        ))
     }
 
     #[tokio::test]
-    async fn lease_grant_allocates_an_id_when_zero_and_echoes_ttl() {
-        let s = server();
-        let resp = s.do_lease_grant(30, 0).await.unwrap();
+    async fn lease_grant_allocates_an_id_when_zero_and_echoes_ttl() -> TestResult {
+        let s = server()?;
+        let resp = s.do_lease_grant(30, 0).await?;
         assert_ne!(resp.id, 0, "server allocates a non-zero lease id");
         assert_eq!(resp.ttl, 30);
-        assert!(resp.error.is_empty());
+        assert_eq!(resp.error, "");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_grant_honours_an_explicit_id() {
-        let s = server();
-        let resp = s.do_lease_grant(30, 42).await.unwrap();
+    async fn lease_grant_honours_an_explicit_id() -> TestResult {
+        let s = server()?;
+        let resp = s.do_lease_grant(30, 42).await?;
         assert_eq!(resp.id, 42);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_grant_rejects_non_positive_ttl() {
-        let s = server();
-        let err = s.do_lease_grant(0, 0).await.unwrap_err();
+    async fn lease_grant_rejects_non_positive_ttl() -> TestResult {
+        let s = server()?;
+        let Err(err) = s.do_lease_grant(0, 0).await else {
+            return Err("a lease grant with TTL 0 succeeded".into());
+        };
         assert_eq!(err.code(), Code::InvalidArgument);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_revoke_deletes_every_key_attached_to_the_lease() {
-        let s = server();
-        s.do_lease_grant(100, 5).await.unwrap();
+    async fn lease_revoke_deletes_every_key_attached_to_the_lease() -> TestResult {
+        let s = server()?;
+        s.do_lease_grant(100, 5).await?;
         let mut p = put_req(b"/k1", b"v1");
         p.lease = 5;
-        s.put(Request::new(p)).await.unwrap();
+        s.put(Request::new(p)).await?;
         let mut p2 = put_req(b"/k2", b"v2");
         p2.lease = 5;
-        s.put(Request::new(p2)).await.unwrap();
-        s.put(Request::new(put_req(b"/free", b"x"))).await.unwrap(); // no lease
+        s.put(Request::new(p2)).await?;
+        s.put(Request::new(put_req(b"/free", b"x"))).await?; // no lease
 
-        s.do_lease_revoke(5).await.unwrap();
-        assert!(
-            s.range(Request::new(point(b"/k1")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs
-                .is_empty()
+        s.do_lease_revoke(5).await?;
+        assert_eq!(
+            s.range(Request::new(point(b"/k1"))).await?.into_inner().kvs,
+            []
         );
-        assert!(
-            s.range(Request::new(point(b"/k2")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs
-                .is_empty()
+        assert_eq!(
+            s.range(Request::new(point(b"/k2"))).await?.into_inner().kvs,
+            []
         );
         // the unleased key is untouched
         assert_eq!(
             s.range(Request::new(point(b"/free")))
-                .await
-                .unwrap()
+                .await?
                 .into_inner()
                 .kvs[0]
                 .value,
             b"x"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_revoke_of_unknown_lease_is_not_found() {
-        let s = server();
-        let err = s.do_lease_revoke(999).await.unwrap_err();
+    async fn lease_revoke_of_unknown_lease_is_not_found() -> TestResult {
+        let s = server()?;
+        let Err(err) = s.do_lease_revoke(999).await else {
+            return Err("revoking an unknown lease succeeded".into());
+        };
         assert_eq!(err.code(), Code::NotFound);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_time_to_live_reports_remaining_granted_and_keys() {
-        let (s, now) = server_with_clock();
-        s.do_lease_grant(100, 7).await.unwrap(); // granted at now=0
+    async fn lease_time_to_live_reports_remaining_granted_and_keys() -> TestResult {
+        let (s, now) = server_with_clock()?;
+        s.do_lease_grant(100, 7).await?; // granted at now=0
         let mut p = put_req(b"/owned", b"v");
         p.lease = 7;
-        s.put(Request::new(p)).await.unwrap();
+        s.put(Request::new(p)).await?;
 
         now.store(30, std::sync::atomic::Ordering::Relaxed);
-        let resp = s.do_lease_time_to_live(7, true).await.unwrap();
+        let resp = s.do_lease_time_to_live(7, true).await?;
         assert_eq!(resp.id, 7);
         assert_eq!(resp.granted_ttl, 100);
         assert_eq!(resp.ttl, 70, "remaining = granted - elapsed");
         assert_eq!(resp.keys, vec![b"/owned".to_vec()]);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_time_to_live_of_unknown_lease_reports_negative_ttl() {
-        let s = server();
-        let resp = s.do_lease_time_to_live(404, false).await.unwrap();
+    async fn lease_time_to_live_of_unknown_lease_reports_negative_ttl() -> TestResult {
+        let s = server()?;
+        let resp = s.do_lease_time_to_live(404, false).await?;
         assert_eq!(resp.ttl, -1, "etcd signals a missing lease with TTL -1");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_keep_alive_renews_the_ttl_and_postpones_expiry() {
-        let (s, now) = server_with_clock();
-        s.do_lease_grant(10, 3).await.unwrap(); // expires at 10
+    async fn lease_keep_alive_renews_the_ttl_and_postpones_expiry() -> TestResult {
+        let (s, now) = server_with_clock()?;
+        s.do_lease_grant(10, 3).await?; // expires at 10
         now.store(8, std::sync::atomic::Ordering::Relaxed);
-        let ka = s.do_keep_alive(3).await.unwrap();
+        let ka = s.do_keep_alive(3).await?;
         assert_eq!(ka.id, 3);
         assert_eq!(ka.ttl, 10);
         // renewed at 8 -> now expires at 18; at t=12 still alive with ~6s left
         now.store(12, std::sync::atomic::Ordering::Relaxed);
-        let ttl = s.do_lease_time_to_live(3, false).await.unwrap();
+        let ttl = s.do_lease_time_to_live(3, false).await?;
         assert_eq!(ttl.ttl, 6);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn lease_keep_alive_of_missing_lease_returns_zero_ttl() {
-        let s = server();
-        let ka = s.do_keep_alive(123).await.unwrap();
+    async fn lease_keep_alive_of_missing_lease_returns_zero_ttl() -> TestResult {
+        let s = server()?;
+        let ka = s.do_keep_alive(123).await?;
         assert_eq!(ka.ttl, 0, "etcd keep-alive of a dead lease yields TTL 0");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn compact_retaining_drops_old_history_keeping_recent_revisions() {
-        let s = server();
+    async fn compact_retaining_drops_old_history_keeping_recent_revisions() -> TestResult {
+        let s = server()?;
         for i in 0..6 {
             s.put(Request::new(put_req(b"/k", format!("v{i}").as_bytes())))
-                .await
-                .unwrap();
+                .await?;
         } // revisions 1..=6, current value v5
         // retain the last 2 revisions -> compact floor moves to 4.
         let report = s
             .compact_retaining(2)
-            .await
-            .unwrap()
-            .expect("compaction ran");
+            .await?
+            .ok_or("compaction did not run")?;
         assert_eq!(report.compacted, 4);
         // current state intact
         assert_eq!(
-            s.range(Request::new(point(b"/k")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs[0]
-                .value,
+            s.range(Request::new(point(b"/k"))).await?.into_inner().kvs[0].value,
             b"v5"
         );
         // a read below the new floor is now compacted-out
         let mut at1 = point(b"/k");
         at1.revision = 1;
-        let err = s.range(Request::new(at1)).await.unwrap_err();
+        let Err(err) = s.range(Request::new(at1)).await else {
+            return Err("a read below the new floor succeeded".into());
+        };
         assert_eq!(err.code(), Code::OutOfRange);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn compact_retaining_is_a_noop_when_nothing_is_old_enough() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v"))).await.unwrap(); // rev 1
+    async fn compact_retaining_is_a_noop_when_nothing_is_old_enough() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v"))).await?; // rev 1
         // retaining 1000 revisions on a 1-revision store: target <= 0 -> skip.
-        assert!(s.compact_retaining(1000).await.unwrap().is_none());
+        assert!(s.compact_retaining(1000).await?.is_none());
+        Ok(())
     }
 
     #[tokio::test]
-    async fn reap_expired_leases_deletes_their_keys_and_forgets_them() {
-        let (s, now) = server_with_clock();
-        s.do_lease_grant(10, 5).await.unwrap(); // expires at 10
+    async fn reap_expired_leases_deletes_their_keys_and_forgets_them() -> TestResult {
+        let (s, now) = server_with_clock()?;
+        s.do_lease_grant(10, 5).await?; // expires at 10
         let mut p = put_req(b"/owned", b"v");
         p.lease = 5;
-        s.put(Request::new(p)).await.unwrap();
+        s.put(Request::new(p)).await?;
 
         now.store(10, std::sync::atomic::Ordering::Relaxed); // TTL elapsed
-        let deleted = s.reap_expired_leases().await.unwrap();
+        let deleted = s.reap_expired_leases().await?;
         assert_eq!(deleted, 1, "the expired lease's one key is reaped");
-        assert!(
+        assert_eq!(
             s.range(Request::new(point(b"/owned")))
-                .await
-                .unwrap()
+                .await?
                 .into_inner()
-                .kvs
-                .is_empty()
+                .kvs,
+            []
         );
         // the lease is gone from the registry
-        assert_eq!(s.do_lease_time_to_live(5, false).await.unwrap().ttl, -1);
+        assert_eq!(s.do_lease_time_to_live(5, false).await?.ttl, -1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn reap_leaves_unexpired_leases_alone() {
-        let (s, now) = server_with_clock();
-        s.do_lease_grant(100, 5).await.unwrap();
+    async fn reap_leaves_unexpired_leases_alone() -> TestResult {
+        let (s, now) = server_with_clock()?;
+        s.do_lease_grant(100, 5).await?;
         let mut p = put_req(b"/owned", b"v");
         p.lease = 5;
-        s.put(Request::new(p)).await.unwrap();
+        s.put(Request::new(p)).await?;
         now.store(50, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(s.reap_expired_leases().await.unwrap(), 0);
+        assert_eq!(s.reap_expired_leases().await?, 0);
         assert_eq!(
             s.range(Request::new(point(b"/owned")))
-                .await
-                .unwrap()
+                .await?
                 .into_inner()
                 .kvs
                 .len(),
             1
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn maintenance_status_reports_a_real_db_size() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v"))).await.unwrap();
-        let resp = s
-            .status(Request::new(StatusRequest {}))
-            .await
-            .unwrap()
-            .into_inner();
+    async fn maintenance_status_reports_a_real_db_size() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v"))).await?;
+        let resp = s.status(Request::new(StatusRequest {})).await?.into_inner();
         assert!(resp.db_size > 0, "status carries the real datastore size");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn defragment_rpc_rebuilds_and_returns_a_header() {
-        let s = server();
+    async fn defragment_rpc_rebuilds_and_returns_a_header() -> TestResult {
+        let s = server()?;
         for i in 0..50 {
             s.put(Request::new(put_req(b"/k", format!("v{i}").as_bytes())))
-                .await
-                .unwrap();
+                .await?;
         }
         s.compact(Request::new(CompactionRequest {
             revision: 40,
             physical: true,
         }))
-        .await
-        .unwrap();
+        .await?;
         let resp = s
             .defragment(Request::new(super::etcdserverpb::DefragmentRequest {}))
-            .await
-            .unwrap()
+            .await?
             .into_inner();
         assert!(resp.header.is_some());
         // data still readable after the rebuild
         assert_eq!(
-            s.range(Request::new(point(b"/k")))
-                .await
-                .unwrap()
-                .into_inner()
-                .kvs[0]
-                .value,
+            s.range(Request::new(point(b"/k"))).await?.into_inner().kvs[0].value,
             b"v49"
         );
+        Ok(())
     }
 
     fn watch_create(prefix_key: &[u8], start_revision: i64) -> WatchCreateRequest {
@@ -1758,69 +1753,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn watch_stream_emits_created_then_replays_historical_events() {
+    async fn watch_stream_emits_created_then_replays_historical_events() -> TestResult {
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/a", b"1"))).await.unwrap(); // rev 1 PUT
-        s.put(Request::new(put_req(b"/ns/b", b"2"))).await.unwrap(); // rev 2 PUT
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/a", b"1"))).await?; // rev 1 PUT
+        s.put(Request::new(put_req(b"/ns/b", b"2"))).await?; // rev 2 PUT
         let del = DeleteRangeRequest {
             key: b"/ns/a".to_vec(),
             range_end: Vec::new(),
             prev_kv: false,
         };
-        s.delete_range(Request::new(del)).await.unwrap(); //            rev 3 DELETE /ns/a
+        s.delete_range(Request::new(del)).await?; //            rev 3 DELETE /ns/a
 
         let mut stream = Box::pin(s.watch_stream(watch_create(b"/ns/", 1)));
 
-        let created = stream.next().await.unwrap().unwrap();
+        let created = stream.next().await.ok_or("watch stream ended")??;
         assert!(created.created);
         assert_eq!(created.watch_id, 7);
-        assert!(created.events.is_empty());
+        assert_eq!(created.events, []);
 
-        let batch = stream.next().await.unwrap().unwrap();
-        let revs: Vec<_> = batch
+        let batch = stream.next().await.ok_or("watch stream ended")??;
+        let revs = batch
             .events
             .iter()
-            .map(|e| e.kv.as_ref().unwrap().mod_revision)
-            .collect();
+            .map(|e| kv(e).map(|kv| kv.mod_revision))
+            .collect::<TestResult<Vec<_>>>()?;
         assert_eq!(revs, vec![1, 2, 3], "all changes since rev 1, in order");
         assert_eq!(batch.events[0].r#type, EventType::Put as i32);
         assert_eq!(batch.events[2].r#type, EventType::Delete as i32);
-        assert_eq!(batch.events[2].kv.as_ref().unwrap().key, b"/ns/a");
+        assert_eq!(kv(&batch.events[2])?.key, b"/ns/a");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_stream_attaches_prev_kv_on_update_but_not_on_create() {
+    async fn watch_stream_attaches_prev_kv_on_update_but_not_on_create() -> TestResult {
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/k", b"v1"))).await.unwrap(); // rev 1 create
-        s.put(Request::new(put_req(b"/ns/k", b"v2"))).await.unwrap(); // rev 2 update (old v1)
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/k", b"v1"))).await?; // rev 1 create
+        s.put(Request::new(put_req(b"/ns/k", b"v2"))).await?; // rev 2 update (old v1)
 
         let mut create = watch_create(b"/ns/", 1); // replay rev 1.. with prev_kv
         create.prev_kv = true;
         let mut stream = Box::pin(s.watch_stream(create));
-        let _created = stream.next().await.unwrap().unwrap();
-        let batch = stream.next().await.unwrap().unwrap();
+        let _created = stream.next().await.ok_or("watch stream ended")??;
+        let batch = stream.next().await.ok_or("watch stream ended")??;
 
-        let ev_create = batch
-            .events
-            .iter()
-            .find(|e| e.kv.as_ref().unwrap().mod_revision == 1)
-            .unwrap();
+        let ev_create = event_at(&batch.events, 1)?;
         assert!(ev_create.prev_kv.is_none(), "a create has no previous kv");
-        let ev_update = batch
-            .events
-            .iter()
-            .find(|e| e.kv.as_ref().unwrap().mod_revision == 2)
-            .unwrap();
-        assert_eq!(ev_update.prev_kv.as_ref().unwrap().value, b"v1");
+        let ev_update = event_at(&batch.events, 2)?;
+        assert_eq!(
+            ev_update
+                .prev_kv
+                .as_ref()
+                .ok_or("the update event has no prev_kv")?
+                .value,
+            b"v1"
+        );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_stream_cancel_request_ends_with_a_canceled_response() {
+    async fn watch_stream_cancel_request_ends_with_a_canceled_response() -> TestResult {
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/k", b"v"))).await.unwrap();
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/k", b"v"))).await?;
         let cancel = WatchRequest {
             request_union: Some(watch_request::RequestUnion::CancelRequest(
                 super::etcdserverpb::WatchCancelRequest { watch_id: 7 },
@@ -1829,11 +1825,11 @@ mod tests {
         let inbound = tokio_stream::iter(vec![Ok::<_, Status>(cancel)]);
         let mut stream = Box::pin(s.watch_stream_with(watch_create(b"/ns/", 1), inbound));
 
-        let created = stream.next().await.unwrap().unwrap();
+        let created = stream.next().await.ok_or("watch stream ended")??;
         assert!(created.created);
         // Drain until the cancellation marker arrives, then the stream ends.
         let canceled = loop {
-            let r = stream.next().await.unwrap().unwrap();
+            let r = stream.next().await.ok_or("watch stream ended")??;
             if r.canceled {
                 break r;
             }
@@ -1844,110 +1840,116 @@ mod tests {
             stream.next().await.is_none(),
             "stream terminates after cancel"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_stream_progress_notify_emits_an_empty_progress_response_when_idle() {
+    async fn watch_stream_progress_notify_emits_an_empty_progress_response_when_idle() -> TestResult
+    {
         use tokio_stream::StreamExt;
-        let s = server(); // empty store: no events will ever fire
+        let s = server()?; // empty store: no events will ever fire
         let inbound = tokio_stream::iter(Vec::<Result<WatchRequest, Status>>::new());
         let mut create = watch_create(b"/ns/", 0); // from now; nothing happens
         create.progress_notify = true;
         let mut stream = Box::pin(s.watch_stream_with(create, inbound));
 
-        let created = stream.next().await.unwrap().unwrap();
+        let created = stream.next().await.ok_or("watch stream ended")??;
         assert!(created.created);
         // A progress notification: not created, not canceled, no events, carries
         // the current revision so the watcher can advance its checkpoint.
-        let progress = stream.next().await.unwrap().unwrap();
+        let progress = stream.next().await.ok_or("watch stream ended")??;
         assert!(!progress.created);
         assert!(!progress.canceled);
-        assert!(progress.events.is_empty());
+        assert_eq!(progress.events, []);
         assert_eq!(progress.watch_id, 7);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_stream_filters_to_its_prefix() {
+    async fn watch_stream_filters_to_its_prefix() -> TestResult {
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/x", b"1"))).await.unwrap();
-        s.put(Request::new(put_req(b"/other", b"2"))).await.unwrap();
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/x", b"1"))).await?;
+        s.put(Request::new(put_req(b"/other", b"2"))).await?;
         let mut stream = Box::pin(s.watch_stream(watch_create(b"/ns/", 1)));
-        let _created = stream.next().await.unwrap().unwrap();
-        let batch = stream.next().await.unwrap().unwrap();
-        let keys: Vec<_> = batch
+        let _created = stream.next().await.ok_or("watch stream ended")??;
+        let batch = stream.next().await.ok_or("watch stream ended")??;
+        let keys = batch
             .events
             .iter()
-            .map(|e| e.kv.as_ref().unwrap().key.clone())
-            .collect();
+            .map(|e| kv(e).map(|kv| kv.key.clone()))
+            .collect::<TestResult<Vec<_>>>()?;
         assert_eq!(keys, vec![b"/ns/x".to_vec()]);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_noput_filter_drops_put_events_keeps_deletes() {
+    async fn watch_noput_filter_drops_put_events_keeps_deletes() -> TestResult {
         use super::etcdserverpb::watch_create_request::FilterType;
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/a", b"1"))).await.unwrap(); // rev 1 PUT
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/a", b"1"))).await?; // rev 1 PUT
         let del = DeleteRangeRequest {
             key: b"/ns/a".to_vec(),
             range_end: Vec::new(),
             prev_kv: false,
         };
-        s.delete_range(Request::new(del)).await.unwrap(); //            rev 2 DELETE
+        s.delete_range(Request::new(del)).await?; //            rev 2 DELETE
 
         let mut create = watch_create(b"/ns/", 1);
         create.filters = vec![FilterType::Noput as i32];
         let mut stream = Box::pin(s.watch_stream(create));
-        let _created = stream.next().await.unwrap().unwrap();
-        let batch = stream.next().await.unwrap().unwrap();
+        let _created = stream.next().await.ok_or("watch stream ended")??;
+        let batch = stream.next().await.ok_or("watch stream ended")??;
         // NOPUT filters out the PUT (rev 1); only the DELETE (rev 2) survives.
         assert_eq!(batch.events.len(), 1);
         assert_eq!(batch.events[0].r#type, EventType::Delete as i32);
-        assert_eq!(batch.events[0].kv.as_ref().unwrap().mod_revision, 2);
+        assert_eq!(kv(&batch.events[0])?.mod_revision, 2);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_nodelete_filter_drops_delete_events_keeps_puts() {
+    async fn watch_nodelete_filter_drops_delete_events_keeps_puts() -> TestResult {
         use super::etcdserverpb::watch_create_request::FilterType;
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/a", b"1"))).await.unwrap(); // rev 1 PUT
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/a", b"1"))).await?; // rev 1 PUT
         let del = DeleteRangeRequest {
             key: b"/ns/a".to_vec(),
             range_end: Vec::new(),
             prev_kv: false,
         };
-        s.delete_range(Request::new(del)).await.unwrap(); //            rev 2 DELETE
+        s.delete_range(Request::new(del)).await?; //            rev 2 DELETE
 
         let mut create = watch_create(b"/ns/", 1);
         create.filters = vec![FilterType::Nodelete as i32];
         let mut stream = Box::pin(s.watch_stream(create));
-        let _created = stream.next().await.unwrap().unwrap();
-        let batch = stream.next().await.unwrap().unwrap();
+        let _created = stream.next().await.ok_or("watch stream ended")??;
+        let batch = stream.next().await.ok_or("watch stream ended")??;
         // NODELETE filters out the DELETE (rev 2); only the PUT (rev 1) survives.
         assert_eq!(batch.events.len(), 1);
         assert_eq!(batch.events[0].r#type, EventType::Put as i32);
-        assert_eq!(batch.events[0].kv.as_ref().unwrap().mod_revision, 1);
+        assert_eq!(kv(&batch.events[0])?.mod_revision, 1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_both_filters_drop_every_event() {
+    async fn watch_both_filters_drop_every_event() -> TestResult {
         use super::etcdserverpb::watch_create_request::FilterType;
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/a", b"1"))).await.unwrap();
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/a", b"1"))).await?;
         let del = DeleteRangeRequest {
             key: b"/ns/a".to_vec(),
             range_end: Vec::new(),
             prev_kv: false,
         };
-        s.delete_range(Request::new(del)).await.unwrap();
+        s.delete_range(Request::new(del)).await?;
 
         let mut create = watch_create(b"/ns/", 1);
         create.filters = vec![FilterType::Noput as i32, FilterType::Nodelete as i32];
         let mut stream = Box::pin(s.watch_stream(create));
-        let _created = stream.next().await.unwrap().unwrap();
+        let _created = stream.next().await.ok_or("watch stream ended")??;
         // No event response is ever produced because every change is filtered out;
         // assert the next message (if any within a short window) is never a batch.
         let next = tokio::time::timeout(Duration::from_millis(250), stream.next()).await;
@@ -1955,103 +1957,115 @@ mod tests {
             next.is_err(),
             "no event batch is emitted when both filters are set"
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn compact_at_or_below_floor_is_out_of_range_compacted() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v1"))).await.unwrap(); // 1
-        s.put(Request::new(put_req(b"/k", b"v2"))).await.unwrap(); // 2
-        s.put(Request::new(put_req(b"/k", b"v3"))).await.unwrap(); // 3
+    async fn compact_at_or_below_floor_is_out_of_range_compacted() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v1"))).await?; // 1
+        s.put(Request::new(put_req(b"/k", b"v2"))).await?; // 2
+        s.put(Request::new(put_req(b"/k", b"v3"))).await?; // 3
         s.compact(Request::new(CompactionRequest {
             revision: 2,
             physical: true,
         }))
-        .await
-        .unwrap();
+        .await?;
         // Re-compacting at the floor (or below it) is etcd's ErrCompacted, which
         // surfaces as gRPC OutOfRange — NOT InvalidArgument.
-        let err = s
+        let Err(err) = s
             .compact(Request::new(CompactionRequest {
                 revision: 2,
                 physical: true,
             }))
             .await
-            .unwrap_err();
+        else {
+            return Err("re-compacting at the floor succeeded".into());
+        };
         assert_eq!(err.code(), Code::OutOfRange, "re-compact is ErrCompacted");
         assert!(err.message().contains("compacted"));
 
-        let err_below = s
+        let Err(err_below) = s
             .compact(Request::new(CompactionRequest {
                 revision: 1,
                 physical: true,
             }))
             .await
-            .unwrap_err();
+        else {
+            return Err("compacting below the floor succeeded".into());
+        };
         assert_eq!(err_below.code(), Code::OutOfRange);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn compact_above_current_revision_is_future_rev_out_of_range() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v"))).await.unwrap(); // current rev 1
+    async fn compact_above_current_revision_is_future_rev_out_of_range() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v"))).await?; // current rev 1
         // etcd's ErrFutureRev when compacting a revision the store hasn't reached;
         // it surfaces as gRPC OutOfRange.
-        let err = s
+        let Err(err) = s
             .compact(Request::new(CompactionRequest {
                 revision: 99,
                 physical: true,
             }))
             .await
-            .unwrap_err();
+        else {
+            return Err("compacting a future revision succeeded".into());
+        };
         assert_eq!(
             err.code(),
             Code::OutOfRange,
             "future-rev compact is OutOfRange"
         );
         assert!(err.message().contains("future"));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn compact_response_header_carries_the_current_revision() {
-        let s = server();
-        s.put(Request::new(put_req(b"/k", b"v1"))).await.unwrap(); // 1
-        s.put(Request::new(put_req(b"/k", b"v2"))).await.unwrap(); // 2
-        s.put(Request::new(put_req(b"/k", b"v3"))).await.unwrap(); // 3
+    async fn compact_response_header_carries_the_current_revision() -> TestResult {
+        let s = server()?;
+        s.put(Request::new(put_req(b"/k", b"v1"))).await?; // 1
+        s.put(Request::new(put_req(b"/k", b"v2"))).await?; // 2
+        s.put(Request::new(put_req(b"/k", b"v3"))).await?; // 3
         let resp = s
             .compact(Request::new(CompactionRequest {
                 revision: 2,
                 physical: true,
             }))
-            .await
-            .unwrap()
+            .await?
             .into_inner();
         // etcd stamps the compaction response header with the store's *current*
         // revision (3), not the compacted floor (2): compaction never rewinds.
-        assert_eq!(resp.header.unwrap().revision, 3);
+        assert_eq!(
+            resp.header
+                .ok_or("compaction response has no header")?
+                .revision,
+            3
+        );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn watch_below_compacted_floor_is_canceled_with_compact_revision() {
+    async fn watch_below_compacted_floor_is_canceled_with_compact_revision() -> TestResult {
         use tokio_stream::StreamExt;
-        let s = server();
-        s.put(Request::new(put_req(b"/ns/k", b"v1"))).await.unwrap(); // 1
-        s.put(Request::new(put_req(b"/ns/k", b"v2"))).await.unwrap(); // 2
-        s.put(Request::new(put_req(b"/ns/k", b"v3"))).await.unwrap(); // 3
+        let s = server()?;
+        s.put(Request::new(put_req(b"/ns/k", b"v1"))).await?; // 1
+        s.put(Request::new(put_req(b"/ns/k", b"v2"))).await?; // 2
+        s.put(Request::new(put_req(b"/ns/k", b"v3"))).await?; // 3
         s.compact(Request::new(CompactionRequest {
             revision: 2,
             physical: true,
         }))
-        .await
-        .unwrap();
+        .await?;
 
         // A watch from rev 1 (below the compacted floor 2) cannot be served:
         // etcd answers with a canceled response carrying compact_revision, not a
         // stream error.
         let mut stream = Box::pin(s.watch_stream(watch_create(b"/ns/", 1)));
-        let created = stream.next().await.unwrap().unwrap();
+        let created = stream.next().await.ok_or("watch stream ended")??;
         assert!(created.created);
-        let canceled = stream.next().await.unwrap().unwrap();
+        let canceled = stream.next().await.ok_or("watch stream ended")??;
         assert!(canceled.canceled);
         assert_eq!(
             canceled.compact_revision, 2,
@@ -2062,5 +2076,6 @@ mod tests {
             stream.next().await.is_none(),
             "stream terminates after a compacted cancel"
         );
+        Ok(())
     }
 }
