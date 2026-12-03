@@ -582,8 +582,10 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn store() -> SqliteStore {
-        SqliteStore::open_in_memory().unwrap()
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn store() -> TestResult<SqliteStore> {
+        Ok(SqliteStore::open_in_memory()?)
     }
 
     /// A unique temp-file path for an on-disk test store, removed if it lingers.
@@ -600,208 +602,218 @@ mod tests {
     }
 
     #[test]
-    fn create_then_range_returns_value_at_revision_one() {
-        let mut s = store();
-        assert_eq!(s.create(b"/reg/a", b"1", 0).unwrap(), Some(1));
-        let resp = s.range(&RangeRequest::key(b"/reg/a")).unwrap();
+    fn create_then_range_returns_value_at_revision_one() -> TestResult {
+        let mut s = store()?;
+        assert_eq!(s.create(b"/reg/a", b"1", 0)?, Some(1));
+        let resp = s.range(&RangeRequest::key(b"/reg/a"))?;
         assert_eq!(resp.kvs.len(), 1);
         assert_eq!(resp.kvs[0].value, b"1");
         assert_eq!(resp.kvs[0].create_revision, 1);
         assert_eq!(resp.kvs[0].mod_revision, 1);
+        Ok(())
     }
 
     #[test]
-    fn create_is_rejected_when_live_row_exists() {
-        let mut s = store();
-        s.create(b"a", b"1", 0).unwrap();
-        assert_eq!(s.create(b"a", b"2", 0).unwrap(), None);
-        assert_eq!(
-            s.range(&RangeRequest::key(b"a")).unwrap().kvs[0].value,
-            b"1"
-        );
-        assert_eq!(s.current_revision().unwrap(), 1);
+    fn create_is_rejected_when_live_row_exists() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 0)?;
+        assert_eq!(s.create(b"a", b"2", 0)?, None);
+        assert_eq!(s.range(&RangeRequest::key(b"a"))?.kvs[0].value, b"1");
+        assert_eq!(s.current_revision()?, 1);
+        Ok(())
     }
 
     #[test]
-    fn update_keeps_create_revision_and_advances_mod_revision() {
-        let mut s = store();
-        s.create(b"a", b"1", 0).unwrap();
-        assert_eq!(s.update(b"a", b"2", 0).unwrap(), Some(2));
-        let row = &s.range(&RangeRequest::key(b"a")).unwrap().kvs[0];
+    fn update_keeps_create_revision_and_advances_mod_revision() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 0)?;
+        assert_eq!(s.update(b"a", b"2", 0)?, Some(2));
+        let row = &s.range(&RangeRequest::key(b"a"))?.kvs[0];
         assert_eq!(row.create_revision, 1);
         assert_eq!(row.mod_revision, 2);
         assert_eq!(row.value, b"2");
+        Ok(())
     }
 
     #[test]
-    fn update_absent_key_is_a_noop() {
-        let mut s = store();
-        assert_eq!(s.update(b"ghost", b"x", 0).unwrap(), None);
-        assert_eq!(s.current_revision().unwrap(), 0);
+    fn update_absent_key_is_a_noop() -> TestResult {
+        let mut s = store()?;
+        assert_eq!(s.update(b"ghost", b"x", 0)?, None);
+        assert_eq!(s.current_revision()?, 0);
+        Ok(())
     }
 
     #[test]
-    fn put_creates_then_updates() {
-        let mut s = store();
-        assert_eq!(s.put(b"a", b"1", 0).unwrap(), 1);
-        assert_eq!(s.put(b"a", b"2", 0).unwrap(), 2);
-        let row = &s.range(&RangeRequest::key(b"a")).unwrap().kvs[0];
+    fn put_creates_then_updates() -> TestResult {
+        let mut s = store()?;
+        assert_eq!(s.put(b"a", b"1", 0)?, 1);
+        assert_eq!(s.put(b"a", b"2", 0)?, 2);
+        let row = &s.range(&RangeRequest::key(b"a"))?.kvs[0];
         assert_eq!(row.create_revision, 1);
         assert_eq!(row.mod_revision, 2);
         assert_eq!(row.value, b"2");
+        Ok(())
     }
 
     #[test]
-    fn delete_tombstones_and_hides_the_key() {
-        let mut s = store();
-        s.create(b"a", b"1", 0).unwrap();
-        assert_eq!(s.delete(b"a").unwrap(), Some(2));
-        assert!(s.range(&RangeRequest::key(b"a")).unwrap().kvs.is_empty());
+    fn delete_tombstones_and_hides_the_key() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 0)?;
+        assert_eq!(s.delete(b"a")?, Some(2));
+        assert_eq!(s.range(&RangeRequest::key(b"a"))?.kvs, []);
+        Ok(())
     }
 
     #[test]
-    fn delete_absent_key_is_a_noop() {
-        let mut s = store();
-        assert_eq!(s.delete(b"ghost").unwrap(), None);
-        assert_eq!(s.current_revision().unwrap(), 0);
+    fn delete_absent_key_is_a_noop() -> TestResult {
+        let mut s = store()?;
+        assert_eq!(s.delete(b"ghost")?, None);
+        assert_eq!(s.current_revision()?, 0);
+        Ok(())
     }
 
     #[test]
-    fn recreate_after_delete_starts_a_new_generation() {
-        let mut s = store();
-        s.create(b"a", b"1", 0).unwrap(); // 1
-        s.delete(b"a").unwrap(); //          2
-        assert_eq!(s.create(b"a", b"3", 0).unwrap(), Some(3));
-        let row = &s.range(&RangeRequest::key(b"a")).unwrap().kvs[0];
+    fn recreate_after_delete_starts_a_new_generation() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 0)?; // 1
+        s.delete(b"a")?; //          2
+        assert_eq!(s.create(b"a", b"3", 0)?, Some(3));
+        let row = &s.range(&RangeRequest::key(b"a"))?.kvs[0];
         assert_eq!(row.create_revision, 3, "fresh generation");
         assert_eq!(row.mod_revision, 3);
         assert_eq!(row.value, b"3");
+        Ok(())
     }
 
     #[test]
-    fn revision_is_monotonic_across_mixed_ops() {
-        let mut s = store();
-        s.create(b"a", b"1", 0).unwrap();
-        s.put(b"b", b"2", 0).unwrap();
-        s.update(b"a", b"1b", 0).unwrap();
-        s.delete(b"b").unwrap();
-        assert_eq!(s.current_revision().unwrap(), 4);
+    fn revision_is_monotonic_across_mixed_ops() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 0)?;
+        s.put(b"b", b"2", 0)?;
+        s.update(b"a", b"1b", 0)?;
+        s.delete(b"b")?;
+        assert_eq!(s.current_revision()?, 4);
+        Ok(())
     }
 
     #[test]
-    fn empty_key_is_rejected_on_every_mutation() {
-        let mut s = store();
+    fn empty_key_is_rejected_on_every_mutation() -> TestResult {
+        let mut s = store()?;
         assert_eq!(s.create(b"", b"1", 0), Err(KineError::EmptyKey));
         assert_eq!(s.update(b"", b"1", 0), Err(KineError::EmptyKey));
         assert_eq!(s.put(b"", b"1", 0), Err(KineError::EmptyKey));
         assert_eq!(s.delete(b""), Err(KineError::EmptyKey));
+        Ok(())
     }
 
     #[test]
-    fn lease_is_stored_on_the_row() {
-        let mut s = store();
-        s.create(b"a", b"1", 77).unwrap();
-        assert_eq!(s.range(&RangeRequest::key(b"a")).unwrap().kvs[0].lease, 77);
+    fn lease_is_stored_on_the_row() -> TestResult {
+        let mut s = store()?;
+        s.create(b"a", b"1", 77)?;
+        assert_eq!(s.range(&RangeRequest::key(b"a"))?.kvs[0].lease, 77);
+        Ok(())
     }
 
-    fn seeded() -> SqliteStore {
-        let mut s = store();
-        s.create(b"/reg/a", b"1", 0).unwrap();
-        s.create(b"/reg/b", b"2", 0).unwrap();
-        s.create(b"/reg/c", b"3", 0).unwrap();
-        s.create(b"/other/x", b"9", 0).unwrap();
-        s
+    fn seeded() -> TestResult<SqliteStore> {
+        let mut s = store()?;
+        s.create(b"/reg/a", b"1", 0)?;
+        s.create(b"/reg/b", b"2", 0)?;
+        s.create(b"/reg/c", b"3", 0)?;
+        s.create(b"/other/x", b"9", 0)?;
+        Ok(s)
     }
 
     #[test]
-    fn point_get_missing_key_is_empty() {
-        let s = seeded();
-        let resp = s.range(&RangeRequest::key(b"/reg/zzz")).unwrap();
-        assert!(resp.kvs.is_empty());
+    fn point_get_missing_key_is_empty() -> TestResult {
+        let s = seeded()?;
+        let resp = s.range(&RangeRequest::key(b"/reg/zzz"))?;
+        assert_eq!(resp.kvs, []);
         assert_eq!(resp.count, 0);
+        Ok(())
     }
 
     #[test]
-    fn prefix_scan_selects_only_the_subtree_sorted() {
-        let s = seeded();
-        let resp = s.range(&RangeRequest::prefix(b"/reg/")).unwrap();
+    fn prefix_scan_selects_only_the_subtree_sorted() -> TestResult {
+        let s = seeded()?;
+        let resp = s.range(&RangeRequest::prefix(b"/reg/"))?;
         assert_eq!(
             keys(&resp),
             vec![b"/reg/a".to_vec(), b"/reg/b".to_vec(), b"/reg/c".to_vec()]
         );
         assert_eq!(resp.count, 3);
+        Ok(())
     }
 
     #[test]
-    fn prefix_scan_excludes_sibling_subtrees() {
-        let s = seeded();
-        let resp = s.range(&RangeRequest::prefix(b"/reg/")).unwrap();
+    fn prefix_scan_excludes_sibling_subtrees() -> TestResult {
+        let s = seeded()?;
+        let resp = s.range(&RangeRequest::prefix(b"/reg/"))?;
         assert!(!resp.kvs.iter().any(|r| r.key == b"/other/x"));
+        Ok(())
     }
 
     #[test]
-    fn explicit_interval_is_half_open() {
-        let s = seeded();
-        let resp = s
-            .range(&RangeRequest::interval(b"/reg/a", b"/reg/c"))
-            .unwrap();
+    fn explicit_interval_is_half_open() -> TestResult {
+        let s = seeded()?;
+        let resp = s.range(&RangeRequest::interval(b"/reg/a", b"/reg/c"))?;
         assert_eq!(keys(&resp), vec![b"/reg/a".to_vec(), b"/reg/b".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn all_keys_returns_everything_live() {
-        let s = seeded();
-        assert_eq!(s.range(&RangeRequest::all()).unwrap().count, 4);
+    fn all_keys_returns_everything_live() -> TestResult {
+        let s = seeded()?;
+        assert_eq!(s.range(&RangeRequest::all())?.count, 4);
+        Ok(())
     }
 
     #[test]
-    fn deleted_keys_are_absent_from_current_view() {
-        let mut s = seeded();
-        s.delete(b"/reg/b").unwrap();
-        let resp = s.range(&RangeRequest::prefix(b"/reg/")).unwrap();
+    fn deleted_keys_are_absent_from_current_view() -> TestResult {
+        let mut s = seeded()?;
+        s.delete(b"/reg/b")?;
+        let resp = s.range(&RangeRequest::prefix(b"/reg/"))?;
         assert_eq!(keys(&resp), vec![b"/reg/a".to_vec(), b"/reg/c".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_sees_old_value() {
-        let mut s = store();
-        s.create(b"k", b"v1", 0).unwrap(); // 1
-        s.update(b"k", b"v2", 0).unwrap(); // 2
-        assert_eq!(
-            s.range(&RangeRequest::key(b"k")).unwrap().kvs[0].value,
-            b"v2"
-        );
-        let past = s.range(&RangeRequest::key(b"k").at_revision(1)).unwrap();
+    fn historical_read_sees_old_value() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v1", 0)?; // 1
+        s.update(b"k", b"v2", 0)?; // 2
+        assert_eq!(s.range(&RangeRequest::key(b"k"))?.kvs[0].value, b"v2");
+        let past = s.range(&RangeRequest::key(b"k").at_revision(1))?;
         assert_eq!(past.kvs[0].value, b"v1");
         assert_eq!(past.revision, 1);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_before_create_is_empty() {
-        let mut s = store();
-        s.create(b"first", b"x", 0).unwrap(); // 1
-        s.create(b"k", b"v", 0).unwrap(); //      2
-        let past = s.range(&RangeRequest::key(b"k").at_revision(1)).unwrap();
-        assert!(past.kvs.is_empty());
+    fn historical_read_before_create_is_empty() -> TestResult {
+        let mut s = store()?;
+        s.create(b"first", b"x", 0)?; // 1
+        s.create(b"k", b"v", 0)?; //      2
+        let past = s.range(&RangeRequest::key(b"k").at_revision(1))?;
+        assert_eq!(past.kvs, []);
+        Ok(())
     }
 
     #[test]
-    fn limit_truncates_and_sets_more_with_full_count() {
-        let s = seeded();
-        let resp = s
-            .range(&RangeRequest::prefix(b"/reg/").with_limit(2))
-            .unwrap();
+    fn limit_truncates_and_sets_more_with_full_count() -> TestResult {
+        let s = seeded()?;
+        let resp = s.range(&RangeRequest::prefix(b"/reg/").with_limit(2))?;
         assert_eq!(resp.kvs.len(), 2);
         assert!(resp.more);
         assert_eq!(resp.count, 3);
         assert_eq!(resp.kvs[0].key, b"/reg/a");
         assert_eq!(resp.kvs[1].key, b"/reg/b");
+        Ok(())
     }
 
     #[test]
-    fn future_revision_read_is_rejected() {
-        let mut s = store();
-        s.create(b"k", b"v", 0).unwrap();
+    fn future_revision_read_is_rejected() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v", 0)?;
         assert_eq!(
             s.range(&RangeRequest::key(b"k").at_revision(99)),
             Err(KineError::FutureRevision {
@@ -809,93 +821,96 @@ mod tests {
                 current: 1
             })
         );
+        Ok(())
     }
 
-    fn history() -> SqliteStore {
-        let mut s = store();
-        s.create(b"/a", b"1", 0).unwrap(); // 1 PUT
-        s.create(b"/b", b"2", 0).unwrap(); // 2 PUT
-        s.update(b"/a", b"1b", 0).unwrap(); // 3 PUT
-        s.delete(b"/b").unwrap(); //           4 DELETE
-        s
+    fn history() -> TestResult<SqliteStore> {
+        let mut s = store()?;
+        s.create(b"/a", b"1", 0)?; // 1 PUT
+        s.create(b"/b", b"2", 0)?; // 2 PUT
+        s.update(b"/a", b"1b", 0)?; // 3 PUT
+        s.delete(b"/b")?; //           4 DELETE
+        Ok(s)
     }
 
     #[test]
-    fn watch_from_zero_replays_all_changes_in_order() {
-        let s = history();
-        let evs = s.watch_after(&RangeRequest::all(), 0).unwrap();
+    fn watch_from_zero_replays_all_changes_in_order() -> TestResult {
+        let s = history()?;
+        let evs = s.watch_after(&RangeRequest::all(), 0)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![1, 2, 3, 4]);
+        Ok(())
     }
 
     #[test]
-    fn watch_classifies_put_and_delete() {
-        let s = history();
-        let evs = s.watch_after(&RangeRequest::all(), 0).unwrap();
+    fn watch_classifies_put_and_delete() -> TestResult {
+        let s = history()?;
+        let evs = s.watch_after(&RangeRequest::all(), 0)?;
         assert_eq!(evs[0].kind, EventKind::Put);
         assert_eq!(evs[3].kind, EventKind::Delete);
         assert_eq!(evs[3].key, b"/b");
-        assert!(evs[3].value.is_empty());
+        assert_eq!(evs[3].value, b"");
+        Ok(())
     }
 
     #[test]
-    fn watch_starts_strictly_after_start_revision() {
-        let s = history();
-        let evs = s.watch_after(&RangeRequest::all(), 2).unwrap();
+    fn watch_starts_strictly_after_start_revision() -> TestResult {
+        let s = history()?;
+        let evs = s.watch_after(&RangeRequest::all(), 2)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![3, 4]);
+        Ok(())
     }
 
     #[test]
-    fn watch_filters_to_a_prefix() {
-        let mut s = store();
-        s.create(b"/ns/x", b"1", 0).unwrap();
-        s.create(b"/other", b"2", 0).unwrap();
-        s.create(b"/ns/y", b"3", 0).unwrap();
-        let evs = s.watch_after(&RangeRequest::prefix(b"/ns/"), 0).unwrap();
+    fn watch_filters_to_a_prefix() -> TestResult {
+        let mut s = store()?;
+        s.create(b"/ns/x", b"1", 0)?;
+        s.create(b"/other", b"2", 0)?;
+        s.create(b"/ns/y", b"3", 0)?;
+        let evs = s.watch_after(&RangeRequest::prefix(b"/ns/"), 0)?;
         let ks: Vec<_> = evs.iter().map(|e| e.key.clone()).collect();
         assert_eq!(ks, vec![b"/ns/x".to_vec(), b"/ns/y".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn compaction_drops_superseded_values_but_keeps_current() {
-        let mut s = store();
-        s.create(b"k", b"v1", 0).unwrap(); // 1
-        s.update(b"k", b"v2", 0).unwrap(); // 2
-        s.update(b"k", b"v3", 0).unwrap(); // 3
-        let report = s.compact(2).unwrap();
+    fn compaction_drops_superseded_values_but_keeps_current() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v1", 0)?; // 1
+        s.update(b"k", b"v2", 0)?; // 2
+        s.update(b"k", b"v3", 0)?; // 3
+        let report = s.compact(2)?;
         assert_eq!(report.compacted, 2);
         assert!(report.removed >= 1);
-        assert_eq!(
-            s.range(&RangeRequest::key(b"k")).unwrap().kvs[0].value,
-            b"v3"
-        );
+        assert_eq!(s.range(&RangeRequest::key(b"k"))?.kvs[0].value, b"v3");
+        Ok(())
     }
 
     #[test]
-    fn compaction_removes_tombstone_at_or_below_floor() {
-        let mut s = store();
-        s.create(b"k", b"v1", 0).unwrap(); // 1
-        s.delete(b"k").unwrap(); //           2 tombstone
-        s.compact(2).unwrap();
-        assert!(s.range(&RangeRequest::key(b"k")).unwrap().kvs.is_empty());
+    fn compaction_removes_tombstone_at_or_below_floor() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v1", 0)?; // 1
+        s.delete(b"k")?; //           2 tombstone
+        s.compact(2)?;
+        assert_eq!(s.range(&RangeRequest::key(b"k"))?.kvs, []);
         // physically gone
         let n: i64 = s
             .conn
             .query_row("SELECT COUNT(*) FROM kine WHERE name = 'k'", [], |r| {
                 r.get(0)
-            })
-            .unwrap();
+            })?;
         assert_eq!(n, 0);
+        Ok(())
     }
 
     #[test]
-    fn historical_read_below_compacted_floor_is_rejected() {
-        let mut s = store();
-        s.create(b"k", b"v1", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.update(b"k", b"v3", 0).unwrap();
-        s.compact(2).unwrap();
+    fn historical_read_below_compacted_floor_is_rejected() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v1", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.update(b"k", b"v3", 0)?;
+        s.compact(2)?;
         assert_eq!(
             s.range(&RangeRequest::key(b"k").at_revision(1)),
             Err(KineError::Compacted {
@@ -903,14 +918,15 @@ mod tests {
                 compacted: 2
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_must_move_forward() {
-        let mut s = store();
-        s.create(b"k", b"v", 0).unwrap();
-        s.update(b"k", b"v2", 0).unwrap();
-        s.compact(2).unwrap();
+    fn compaction_must_move_forward() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v", 0)?;
+        s.update(b"k", b"v2", 0)?;
+        s.compact(2)?;
         assert_eq!(
             s.compact(2),
             Err(KineError::CompactionNotForward {
@@ -918,12 +934,13 @@ mod tests {
                 current: 2
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn compaction_rejects_future_revision() {
-        let mut s = store();
-        s.create(b"k", b"v", 0).unwrap();
+    fn compaction_rejects_future_revision() -> TestResult {
+        let mut s = store()?;
+        s.create(b"k", b"v", 0)?;
         assert_eq!(
             s.compact(50),
             Err(KineError::CompactFutureRevision {
@@ -931,10 +948,11 @@ mod tests {
                 current: 1
             })
         );
+        Ok(())
     }
 
     #[test]
-    fn data_survives_close_and_reopen_on_disk() {
+    fn data_survives_close_and_reopen_on_disk() -> TestResult {
         // The anti-stub proof: write through one handle, drop it, reopen the
         // SAME file, and read the data back from real storage.
         static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -943,105 +961,105 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         {
-            let mut s = SqliteStore::open(&path).unwrap();
-            s.create(b"/reg/persisted", b"durable", 0).unwrap();
-            s.update(b"/reg/persisted", b"durable2", 0).unwrap();
-            assert_eq!(s.current_revision().unwrap(), 2);
+            let mut s = SqliteStore::open(&path)?;
+            s.create(b"/reg/persisted", b"durable", 0)?;
+            s.update(b"/reg/persisted", b"durable2", 0)?;
+            assert_eq!(s.current_revision()?, 2);
         } // handle dropped, connection closed
 
-        let s = SqliteStore::open(&path).unwrap();
-        let resp = s.range(&RangeRequest::key(b"/reg/persisted")).unwrap();
+        let s = SqliteStore::open(&path)?;
+        let resp = s.range(&RangeRequest::key(b"/reg/persisted"))?;
         assert_eq!(resp.kvs[0].value, b"durable2");
         assert_eq!(resp.kvs[0].create_revision, 1);
         assert_eq!(resp.kvs[0].mod_revision, 2);
-        assert_eq!(s.current_revision().unwrap(), 2);
+        assert_eq!(s.current_revision()?, 2);
 
         drop(s);
         let _ = std::fs::remove_file(&path);
+        Ok(())
     }
 
     #[test]
-    fn keys_with_lease_lists_only_matching_live_keys() {
-        let mut s = store();
-        s.create(b"/a", b"1", 7).unwrap(); // lease 7
-        s.create(b"/b", b"2", 7).unwrap(); // lease 7
-        s.create(b"/c", b"3", 9).unwrap(); // lease 9
-        s.create(b"/d", b"4", 0).unwrap(); // no lease
-        let mut got = s.keys_with_lease(7).unwrap();
+    fn keys_with_lease_lists_only_matching_live_keys() -> TestResult {
+        let mut s = store()?;
+        s.create(b"/a", b"1", 7)?; // lease 7
+        s.create(b"/b", b"2", 7)?; // lease 7
+        s.create(b"/c", b"3", 9)?; // lease 9
+        s.create(b"/d", b"4", 0)?; // no lease
+        let mut got = s.keys_with_lease(7)?;
         got.sort();
         assert_eq!(got, vec![b"/a".to_vec(), b"/b".to_vec()]);
-        assert_eq!(s.keys_with_lease(9).unwrap(), vec![b"/c".to_vec()]);
-        assert!(s.keys_with_lease(123).unwrap().is_empty());
+        assert_eq!(s.keys_with_lease(9)?, vec![b"/c".to_vec()]);
+        assert_eq!(s.keys_with_lease(123)?, Vec::<Vec<u8>>::new());
+        Ok(())
     }
 
     #[test]
-    fn keys_with_lease_ignores_tombstoned_keys() {
-        let mut s = store();
-        s.create(b"/a", b"1", 7).unwrap();
-        s.delete(b"/a").unwrap(); // tombstone — no longer attached
-        assert!(s.keys_with_lease(7).unwrap().is_empty());
+    fn keys_with_lease_ignores_tombstoned_keys() -> TestResult {
+        let mut s = store()?;
+        s.create(b"/a", b"1", 7)?;
+        s.delete(b"/a")?; // tombstone — no longer attached
+        assert_eq!(s.keys_with_lease(7)?, Vec::<Vec<u8>>::new());
+        Ok(())
     }
 
     #[test]
-    fn revoke_lease_keys_tombstones_all_attached_keys() {
-        let mut s = store();
-        s.create(b"/a", b"1", 7).unwrap();
-        s.create(b"/b", b"2", 7).unwrap();
-        s.create(b"/c", b"3", 0).unwrap();
-        let deleted = s.revoke_lease_keys(7).unwrap();
+    fn revoke_lease_keys_tombstones_all_attached_keys() -> TestResult {
+        let mut s = store()?;
+        s.create(b"/a", b"1", 7)?;
+        s.create(b"/b", b"2", 7)?;
+        s.create(b"/c", b"3", 0)?;
+        let deleted = s.revoke_lease_keys(7)?;
         assert_eq!(deleted, 2, "both lease-7 keys revoked");
-        assert!(s.range(&RangeRequest::key(b"/a")).unwrap().kvs.is_empty());
-        assert!(s.range(&RangeRequest::key(b"/b")).unwrap().kvs.is_empty());
+        assert_eq!(s.range(&RangeRequest::key(b"/a"))?.kvs, []);
+        assert_eq!(s.range(&RangeRequest::key(b"/b"))?.kvs, []);
         // the unleased key is untouched
-        assert_eq!(
-            s.range(&RangeRequest::key(b"/c")).unwrap().kvs[0].value,
-            b"3"
-        );
+        assert_eq!(s.range(&RangeRequest::key(b"/c"))?.kvs[0].value, b"3");
+        Ok(())
     }
 
     #[test]
-    fn revoke_lease_keys_for_no_lease_is_a_noop() {
-        let mut s = store();
-        s.create(b"/a", b"1", 0).unwrap();
-        assert_eq!(s.revoke_lease_keys(0).unwrap(), 0);
-        assert_eq!(s.range(&RangeRequest::key(b"/a")).unwrap().kvs.len(), 1);
+    fn revoke_lease_keys_for_no_lease_is_a_noop() -> TestResult {
+        let mut s = store()?;
+        s.create(b"/a", b"1", 0)?;
+        assert_eq!(s.revoke_lease_keys(0)?, 0);
+        assert_eq!(s.range(&RangeRequest::key(b"/a"))?.kvs.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn db_size_is_positive_and_grows_with_writes() {
-        let mut s = SqliteStore::open(&tmp_path("dbsize")).unwrap();
-        let empty = s.db_size().unwrap();
+    fn db_size_is_positive_and_grows_with_writes() -> TestResult {
+        let mut s = SqliteStore::open(&tmp_path("dbsize"))?;
+        let empty = s.db_size()?;
         assert!(empty > 0, "an initialised db occupies pages");
         for i in 0..200 {
-            s.put(format!("/reg/{i}").as_bytes(), &vec![b'x'; 256], 0)
-                .unwrap();
+            s.put(format!("/reg/{i}").as_bytes(), &vec![b'x'; 256], 0)?;
         }
-        assert!(s.db_size().unwrap() > empty, "writes grow the file");
+        assert!(s.db_size()? > empty, "writes grow the file");
+        Ok(())
     }
 
     #[test]
-    fn defragment_reclaims_space_after_compaction_and_keeps_data() {
-        let mut s = SqliteStore::open(&tmp_path("defrag")).unwrap();
+    fn defragment_reclaims_space_after_compaction_and_keeps_data() -> TestResult {
+        let mut s = SqliteStore::open(&tmp_path("defrag"))?;
         // Churn one key through many revisions so most rows become superseded.
         for i in 0..500 {
-            s.put(b"/hot", format!("v{i}").as_bytes(), 0).unwrap();
+            s.put(b"/hot", format!("v{i}").as_bytes(), 0)?;
         }
-        s.put(b"/keep", b"final", 0).unwrap();
-        let before = s.db_size().unwrap();
-        let current = s.current_revision().unwrap();
-        s.compact(current - 1).unwrap(); // drop all superseded history
-        let reclaimed = s.defragment().unwrap();
-        let after = s.db_size().unwrap();
+        s.put(b"/keep", b"final", 0)?;
+        let before = s.db_size()?;
+        let current = s.current_revision()?;
+        s.compact(current - 1)?; // drop all superseded history
+        let reclaimed = s.defragment()?;
+        let after = s.db_size()?;
         assert!(after <= before, "VACUUM never grows the file");
         assert!(reclaimed >= 0);
         // the surviving live rows are intact after the rebuild
+        assert_eq!(s.range(&RangeRequest::key(b"/hot"))?.kvs[0].value, b"v499");
         assert_eq!(
-            s.range(&RangeRequest::key(b"/hot")).unwrap().kvs[0].value,
-            b"v499"
-        );
-        assert_eq!(
-            s.range(&RangeRequest::key(b"/keep")).unwrap().kvs[0].value,
+            s.range(&RangeRequest::key(b"/keep"))?.kvs[0].value,
             b"final"
         );
+        Ok(())
     }
 }

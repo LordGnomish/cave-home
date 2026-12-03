@@ -23,26 +23,30 @@ use cave_home_kine_rs::sqlite::SqliteStore;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
 /// Boot the kine server on an ephemeral port; return its `http://` URL.
-async fn boot() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let server = KineServer::new(SqliteStore::open_in_memory().unwrap());
+async fn boot() -> TestResult<String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = KineServer::new(SqliteStore::open_in_memory()?);
     let kv = server.kv();
     let watch = server.watch();
     let maint = server.maintenance();
     let lease = server.lease();
     tokio::spawn(async move {
-        tonic::transport::Server::builder()
+        let outcome = tonic::transport::Server::builder()
             .add_service(kv)
             .add_service(watch)
             .add_service(maint)
             .add_service(lease)
             .serve_with_incoming(TcpListenerStream::new(listener))
-            .await
-            .unwrap();
+            .await;
+        if let Err(e) = outcome {
+            eprintln!("kine test server stopped: {e}");
+        }
     });
-    format!("http://{addr}")
+    Ok(format!("http://{addr}"))
 }
 
 fn put(key: &[u8], value: &[u8]) -> PutRequest {
@@ -72,29 +76,26 @@ fn prefix(p: &[u8]) -> RangeRequest {
 }
 
 #[tokio::test]
-async fn apiserver_style_put_list_delete_flow_over_the_wire() {
-    let url = boot().await;
-    let mut kv = KvClient::connect(url).await.unwrap();
+async fn apiserver_style_put_list_delete_flow_over_the_wire() -> TestResult {
+    let url = boot().await?;
+    let mut kv = KvClient::connect(url).await?;
 
     // The apiserver writes registry objects...
-    kv.put(put(b"/registry/pods/default/a", b"podA"))
-        .await
-        .unwrap();
-    kv.put(put(b"/registry/pods/default/b", b"podB"))
-        .await
-        .unwrap();
+    kv.put(put(b"/registry/pods/default/a", b"podA")).await?;
+    kv.put(put(b"/registry/pods/default/b", b"podB")).await?;
     let put_c = kv
         .put(put(b"/registry/pods/default/c", b"podC"))
-        .await
-        .unwrap()
+        .await?
         .into_inner();
-    assert_eq!(put_c.header.unwrap().revision, 3);
+    assert_eq!(
+        put_c.header.ok_or("put response has no header")?.revision,
+        3
+    );
 
     // ...then LISTs the namespace by prefix (informer initial list).
     let list = kv
         .range(prefix(b"/registry/pods/default/"))
-        .await
-        .unwrap()
+        .await?
         .into_inner();
     assert_eq!(list.count, 3);
     let keys: Vec<_> = list.kvs.iter().map(|kv| kv.key.clone()).collect();
@@ -110,8 +111,7 @@ async fn apiserver_style_put_list_delete_flow_over_the_wire() {
     // A point GET returns the single object.
     let got = kv
         .range(point(b"/registry/pods/default/b"))
-        .await
-        .unwrap()
+        .await?
         .into_inner();
     assert_eq!(got.kvs[0].value, b"podB");
 
@@ -122,27 +122,26 @@ async fn apiserver_style_put_list_delete_flow_over_the_wire() {
             range_end: Vec::new(),
             prev_kv: true,
         })
-        .await
-        .unwrap()
+        .await?
         .into_inner();
     assert_eq!(del.deleted, 1);
     assert_eq!(del.prev_kvs[0].value, b"podB");
 
     // The namespace now lists two objects.
-    assert_eq!(
-        kv.range(prefix(b"/registry/pods/default/"))
-            .await
-            .unwrap()
-            .into_inner()
-            .count,
-        2
-    );
+    let remaining = kv
+        .range(prefix(b"/registry/pods/default/"))
+        .await?
+        .into_inner()
+        .count;
+    drop(kv);
+    assert_eq!(remaining, 2);
+    Ok(())
 }
 
 #[tokio::test]
-async fn txn_guarded_create_over_the_wire() {
-    let url = boot().await;
-    let mut kv = KvClient::connect(url).await.unwrap();
+async fn txn_guarded_create_over_the_wire() -> TestResult {
+    let url = boot().await?;
+    let mut kv = KvClient::connect(url).await?;
 
     // etcd create idiom: Txn { if create_revision(key)==0 then Put }.
     let make_create = || TxnRequest {
@@ -163,27 +162,25 @@ async fn txn_guarded_create_over_the_wire() {
     };
 
     // First create succeeds.
-    assert!(kv.txn(make_create()).await.unwrap().into_inner().succeeded);
+    assert!(kv.txn(make_create()).await?.into_inner().succeeded);
     // Second create sees create_revision != 0 and fails the guard.
-    assert!(!kv.txn(make_create()).await.unwrap().into_inner().succeeded);
+    assert!(!kv.txn(make_create()).await?.into_inner().succeeded);
     // Value is the first writer's.
-    let got = kv
-        .range(point(b"/registry/leases/x"))
-        .await
-        .unwrap()
-        .into_inner();
+    let got = kv.range(point(b"/registry/leases/x")).await?.into_inner();
+    drop(kv);
     assert_eq!(got.kvs[0].value, b"held");
+    Ok(())
 }
 
 #[tokio::test]
-async fn watch_stream_delivers_historical_events_over_the_wire() {
+async fn watch_stream_delivers_historical_events_over_the_wire() -> TestResult {
     use tokio_stream::StreamExt;
-    let url = boot().await;
-    let mut kv = KvClient::connect(url.clone()).await.unwrap();
-    kv.put(put(b"/registry/cm/a", b"1")).await.unwrap(); // rev 1
-    kv.put(put(b"/registry/cm/b", b"2")).await.unwrap(); // rev 2
+    let url = boot().await?;
+    let mut kv = KvClient::connect(url.clone()).await?;
+    kv.put(put(b"/registry/cm/a", b"1")).await?; // rev 1
+    kv.put(put(b"/registry/cm/b", b"2")).await?; // rev 2
+    drop(kv);
 
-    let mut watch = WatchClient::connect(url).await.unwrap();
     let create = WatchRequest {
         request_union: Some(
             cave_home_kine_rs::grpc::etcdserverpb::watch_request::RequestUnion::CreateRequest(
@@ -200,50 +197,58 @@ async fn watch_stream_delivers_historical_events_over_the_wire() {
         ),
     };
     let outbound = tokio_stream::once(create);
-    let mut inbound = watch.watch(outbound).await.unwrap().into_inner();
+    let mut inbound = WatchClient::connect(url)
+        .await?
+        .watch(outbound)
+        .await?
+        .into_inner();
 
-    let created = inbound.next().await.unwrap().unwrap();
+    let created = inbound.next().await.ok_or("watch stream ended")??;
     assert!(created.created);
-    let batch = inbound.next().await.unwrap().unwrap();
-    let revs: Vec<_> = batch
+    let batch = inbound.next().await.ok_or("watch stream ended")??;
+    let revs = batch
         .events
         .iter()
-        .map(|e| e.kv.as_ref().unwrap().mod_revision)
-        .collect();
+        .map(|e| e.kv.as_ref().map(|kv| kv.mod_revision))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("event without kv")?;
     assert_eq!(revs, vec![1, 2]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn maintenance_status_over_the_wire() {
-    let url = boot().await;
-    let mut maint = MaintenanceClient::connect(url).await.unwrap();
-    let status = maint.status(StatusRequest {}).await.unwrap().into_inner();
+async fn maintenance_status_over_the_wire() -> TestResult {
+    let url = boot().await?;
+    let status = MaintenanceClient::connect(url)
+        .await?
+        .status(StatusRequest {})
+        .await?
+        .into_inner();
     assert!(status.version.starts_with("3."));
+    Ok(())
 }
 
 #[tokio::test]
-async fn lease_attached_key_is_deleted_on_revoke_over_the_wire() {
+async fn lease_attached_key_is_deleted_on_revoke_over_the_wire() -> TestResult {
     // The control-plane idiom: the apiserver grants a lease, attaches an object
     // to it (e.g. a control-plane masterlease / event TTL), then revokes it.
-    let url = boot().await;
-    let mut lease = LeaseClient::connect(url.clone()).await.unwrap();
-    let mut kv = KvClient::connect(url).await.unwrap();
+    let url = boot().await?;
+    let mut lease = LeaseClient::connect(url.clone()).await?;
+    let mut kv = KvClient::connect(url).await?;
 
     let grant = lease
         .lease_grant(LeaseGrantRequest { ttl: 60, id: 0 })
-        .await
-        .unwrap()
+        .await?
         .into_inner();
     assert_ne!(grant.id, 0, "server allocated a lease id");
     assert_eq!(grant.ttl, 60);
 
     let mut p = put(b"/registry/masterleases/node-a", b"holder");
     p.lease = grant.id;
-    kv.put(p).await.unwrap();
+    kv.put(p).await?;
     assert_eq!(
         kv.range(point(b"/registry/masterleases/node-a"))
-            .await
-            .unwrap()
+            .await?
             .into_inner()
             .count,
         1
@@ -255,8 +260,7 @@ async fn lease_attached_key_is_deleted_on_revoke_over_the_wire() {
             id: grant.id,
             keys: true,
         })
-        .await
-        .unwrap()
+        .await?
         .into_inner();
     assert_eq!(ttl.granted_ttl, 60);
     assert!(
@@ -268,25 +272,27 @@ async fn lease_attached_key_is_deleted_on_revoke_over_the_wire() {
     // Revoking the lease deletes its attached key in one shot.
     lease
         .lease_revoke(LeaseRevokeRequest { id: grant.id })
-        .await
-        .unwrap();
-    assert_eq!(
-        kv.range(point(b"/registry/masterleases/node-a"))
-            .await
-            .unwrap()
-            .into_inner()
-            .count,
-        0
-    );
+        .await?;
+    drop(lease);
+    let remaining = kv
+        .range(point(b"/registry/masterleases/node-a"))
+        .await?
+        .into_inner()
+        .count;
+    drop(kv);
+    assert_eq!(remaining, 0);
+    Ok(())
 }
 
 #[tokio::test]
-async fn watch_cancel_over_the_wire_terminates_the_stream() {
+async fn watch_cancel_over_the_wire_terminates_the_stream() -> TestResult {
     use std::time::Duration;
     use tokio_stream::StreamExt;
-    let url = boot().await;
-    let mut kv = KvClient::connect(url.clone()).await.unwrap();
-    kv.put(put(b"/registry/cm/a", b"1")).await.unwrap();
+    let url = boot().await?;
+    KvClient::connect(url.clone())
+        .await?
+        .put(put(b"/registry/cm/a", b"1"))
+        .await?;
 
     let create = WatchRequest {
         request_union: Some(
@@ -317,15 +323,18 @@ async fn watch_cancel_over_the_wire_terminates_the_stream() {
         yield cancel;
     };
 
-    let mut watch = WatchClient::connect(url).await.unwrap();
-    let mut inbound = watch.watch(outbound).await.unwrap().into_inner();
-    let created = inbound.next().await.unwrap().unwrap();
+    let mut inbound = WatchClient::connect(url)
+        .await?
+        .watch(outbound)
+        .await?
+        .into_inner();
+    let created = inbound.next().await.ok_or("watch stream ended")??;
     assert!(created.created);
 
     // Drain until the server acknowledges the cancellation, then the stream ends.
     let mut canceled = false;
     while let Some(resp) = inbound.next().await {
-        let resp = resp.unwrap();
+        let resp = resp?;
         if resp.canceled {
             assert_eq!(resp.watch_id, 9);
             canceled = true;
@@ -333,32 +342,31 @@ async fn watch_cancel_over_the_wire_terminates_the_stream() {
         }
     }
     assert!(canceled, "server sent a canceled marker");
+    Ok(())
 }
 
 #[tokio::test]
-async fn compact_then_defragment_over_the_wire_preserves_current_state() {
-    let url = boot().await;
-    let mut kv = KvClient::connect(url.clone()).await.unwrap();
+async fn compact_then_defragment_over_the_wire_preserves_current_state() -> TestResult {
+    let url = boot().await?;
+    let mut kv = KvClient::connect(url.clone()).await?;
     for i in 0..20 {
         kv.put(put(b"/registry/churn", format!("v{i}").as_bytes()))
-            .await
-            .unwrap();
+            .await?;
     }
     kv.compact(CompactionRequest {
         revision: 15,
         physical: true,
     })
-    .await
-    .unwrap();
+    .await?;
 
-    let mut maint = MaintenanceClient::connect(url).await.unwrap();
-    maint.defragment(DefragmentRequest {}).await.unwrap();
+    MaintenanceClient::connect(url)
+        .await?
+        .defragment(DefragmentRequest {})
+        .await?;
 
     // The live value survives the compaction + rebuild.
-    let got = kv
-        .range(point(b"/registry/churn"))
-        .await
-        .unwrap()
-        .into_inner();
+    let got = kv.range(point(b"/registry/churn")).await?.into_inner();
+    drop(kv);
     assert_eq!(got.kvs[0].value, b"v19");
+    Ok(())
 }

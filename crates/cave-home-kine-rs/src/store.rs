@@ -257,105 +257,122 @@ impl Store {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// The live row of `key`, or an error naming the key.
+    fn live<'a>(s: &'a Store, key: &[u8]) -> TestResult<&'a Row> {
+        s.get_live(key)
+            .ok_or_else(|| format!("{} has no live row", String::from_utf8_lossy(key)).into())
+    }
+
     #[test]
-    fn create_then_get_live_returns_value() {
+    fn create_then_get_live_returns_value() -> TestResult {
         let mut s = Store::new();
-        let rev = s.create(b"a", b"1", 0).unwrap();
+        let rev = s.create(b"a", b"1", 0)?;
         assert_eq!(rev, Some(1));
-        let row = s.get_live(b"a").unwrap();
+        let row = live(&s, b"a")?;
         assert_eq!(row.value, b"1");
         assert_eq!(row.create_revision, 1);
         assert_eq!(row.mod_revision, 1);
+        Ok(())
     }
 
     #[test]
-    fn create_is_rejected_when_live_row_exists() {
+    fn create_is_rejected_when_live_row_exists() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap();
-        assert_eq!(s.create(b"a", b"2", 0).unwrap(), None);
+        s.create(b"a", b"1", 0)?;
+        assert_eq!(s.create(b"a", b"2", 0)?, None);
         // value unchanged, revision did not advance from the no-op create
-        assert_eq!(s.get_live(b"a").unwrap().value, b"1");
+        assert_eq!(live(&s, b"a")?.value, b"1");
         assert_eq!(s.current_revision(), 1);
+        Ok(())
     }
 
     #[test]
-    fn update_keeps_create_revision_and_advances_mod_revision() {
+    fn update_keeps_create_revision_and_advances_mod_revision() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap();
-        let rev = s.update(b"a", b"2", 0).unwrap();
+        s.create(b"a", b"1", 0)?;
+        let rev = s.update(b"a", b"2", 0)?;
         assert_eq!(rev, Some(2));
-        let row = s.get_live(b"a").unwrap();
+        let row = live(&s, b"a")?;
         assert_eq!(row.create_revision, 1, "create_revision survives an update");
         assert_eq!(row.mod_revision, 2);
         assert_eq!(row.value, b"2");
+        Ok(())
     }
 
     #[test]
-    fn update_absent_key_is_a_noop() {
+    fn update_absent_key_is_a_noop() -> TestResult {
         let mut s = Store::new();
-        assert_eq!(s.update(b"ghost", b"x", 0).unwrap(), None);
+        assert_eq!(s.update(b"ghost", b"x", 0)?, None);
         assert_eq!(s.current_revision(), 0);
+        Ok(())
     }
 
     #[test]
-    fn delete_writes_a_tombstone_and_hides_the_key() {
+    fn delete_writes_a_tombstone_and_hides_the_key() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap();
-        let rev = s.delete(b"a").unwrap();
+        s.create(b"a", b"1", 0)?;
+        let rev = s.delete(b"a")?;
         assert_eq!(rev, Some(2));
         assert!(s.get_live(b"a").is_none(), "deleted key has no live row");
         // tombstone row is present in the log
-        let last = s.rows().last().unwrap();
+        let last = s.rows().last().ok_or("the row log is empty")?;
         assert!(last.deleted);
         assert_eq!(last.mod_revision, 2);
+        Ok(())
     }
 
     #[test]
-    fn delete_absent_key_is_a_noop() {
+    fn delete_absent_key_is_a_noop() -> TestResult {
         let mut s = Store::new();
-        assert_eq!(s.delete(b"ghost").unwrap(), None);
+        assert_eq!(s.delete(b"ghost")?, None);
         assert_eq!(s.current_revision(), 0);
+        Ok(())
     }
 
     #[test]
-    fn recreate_after_delete_starts_a_new_generation() {
+    fn recreate_after_delete_starts_a_new_generation() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap(); // rev 1
-        s.delete(b"a").unwrap(); //           rev 2 tombstone
-        let rev = s.create(b"a", b"3", 0).unwrap(); // rev 3, new generation
+        s.create(b"a", b"1", 0)?; // rev 1
+        s.delete(b"a")?; //           rev 2 tombstone
+        let rev = s.create(b"a", b"3", 0)?; // rev 3, new generation
         assert_eq!(rev, Some(3));
-        let row = s.get_live(b"a").unwrap();
+        let row = live(&s, b"a")?;
         assert_eq!(
             row.create_revision, 3,
             "recreated key gets a fresh create_revision"
         );
         assert_eq!(row.mod_revision, 3);
+        Ok(())
     }
 
     #[test]
-    fn revision_is_monotonic_across_mixed_ops() {
+    fn revision_is_monotonic_across_mixed_ops() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap();
-        s.put(b"b", b"2", 0).unwrap();
-        s.update(b"a", b"1b", 0).unwrap();
-        s.delete(b"b").unwrap();
+        s.create(b"a", b"1", 0)?;
+        s.put(b"b", b"2", 0)?;
+        s.update(b"a", b"1b", 0)?;
+        s.delete(b"b")?;
         assert_eq!(s.current_revision(), 4);
         let revs: Vec<_> = s.rows().iter().map(|r| r.mod_revision).collect();
         assert_eq!(revs, vec![1, 2, 3, 4]);
         for w in revs.windows(2) {
             assert!(w[0] < w[1]);
         }
+        Ok(())
     }
 
     #[test]
-    fn put_creates_or_updates() {
+    fn put_creates_or_updates() -> TestResult {
         let mut s = Store::new();
-        assert_eq!(s.put(b"a", b"1", 0).unwrap(), 1);
-        assert_eq!(s.put(b"a", b"2", 0).unwrap(), 2);
-        let row = s.get_live(b"a").unwrap();
+        assert_eq!(s.put(b"a", b"1", 0)?, 1);
+        assert_eq!(s.put(b"a", b"2", 0)?, 2);
+        let row = live(&s, b"a")?;
         assert_eq!(row.create_revision, 1);
         assert_eq!(row.mod_revision, 2);
         assert_eq!(row.value, b"2");
+        Ok(())
     }
 
     #[test]
@@ -368,19 +385,21 @@ mod tests {
     }
 
     #[test]
-    fn current_state_view_lists_only_live_keys() {
+    fn current_state_view_lists_only_live_keys() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 0).unwrap();
-        s.create(b"b", b"2", 0).unwrap();
-        s.create(b"c", b"3", 0).unwrap();
-        s.delete(b"b").unwrap();
+        s.create(b"a", b"1", 0)?;
+        s.create(b"b", b"2", 0)?;
+        s.create(b"c", b"3", 0)?;
+        s.delete(b"b")?;
         assert_eq!(s.live_keys(), vec![b"a".to_vec(), b"c".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn lease_is_stored_on_the_row() {
+    fn lease_is_stored_on_the_row() -> TestResult {
         let mut s = Store::new();
-        s.create(b"a", b"1", 77).unwrap();
-        assert_eq!(s.get_live(b"a").unwrap().lease, 77);
+        s.create(b"a", b"1", 77)?;
+        assert_eq!(live(&s, b"a")?.lease, 77);
+        Ok(())
     }
 }

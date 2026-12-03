@@ -107,14 +107,17 @@ pub const fn resolve_read(requested: Revision, header: Revision) -> Result<Revis
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn key_str_rejects_empty_and_non_utf8() {
+    fn key_str_rejects_empty_and_non_utf8() -> TestResult {
         assert_eq!(key_str(b""), Err(KineError::EmptyKey));
         assert!(matches!(
             key_str(&[0xff, 0xfe]),
             Err(KineError::Backend { .. })
         ));
-        assert_eq!(key_str(b"/reg/a").unwrap(), "/reg/a");
+        assert_eq!(key_str(b"/reg/a")?, "/reg/a");
+        Ok(())
     }
 
     #[test]

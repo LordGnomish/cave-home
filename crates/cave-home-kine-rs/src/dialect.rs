@@ -376,6 +376,8 @@ impl Dialect {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn driver_parse_roundtrips_known_names() {
         assert_eq!(Driver::parse("sqlite"), Some(Driver::Sqlite));
@@ -542,7 +544,7 @@ mod tests {
     #[test]
     fn index_sqls_create_the_name_index() {
         let ix = Dialect::new(Driver::Sqlite).index_sqls();
-        assert!(!ix.is_empty());
+        assert_ne!(ix, Vec::<String>::new());
         assert!(ix.iter().any(|s| s.contains("name")));
         assert!(ix.iter().all(|s| s.to_uppercase().contains("INDEX")));
     }
@@ -627,7 +629,7 @@ mod tests {
     // a future edit cannot silently desync a backend's parameter binding from
     // the SQL it issues.
 
-    /// The `?`-placeholder count for a SQLite query is the bind-parameter count.
+    /// The `?`-placeholder count for a `SQLite` query is the bind-parameter count.
     fn sqlite_binds(sql: &str) -> usize {
         sql.matches('?').count()
     }
@@ -740,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn postgres_placeholder_numbering_has_no_gaps() {
+    fn postgres_placeholder_numbering_has_no_gaps() -> TestResult {
         // For every Postgres query, the $N set is exactly {1..=max} — contiguous,
         // which is what the driver's positional bind relies on.
         let d = Dialect::new(Driver::Postgres);
@@ -760,13 +762,14 @@ mod tests {
                 .collect();
             nums.sort_unstable();
             nums.dedup();
-            let max = *nums.last().unwrap();
+            let max = *nums.last().ok_or("no $N placeholder")?;
             assert_eq!(
                 nums,
                 (1..=max).collect::<Vec<_>>(),
                 "non-contiguous $N in: {sql}"
             );
         }
+        Ok(())
     }
 
     #[test]

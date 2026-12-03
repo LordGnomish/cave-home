@@ -147,114 +147,126 @@ mod tests {
     use super::*;
     use crate::compact::compact;
 
-    fn history() -> Store {
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn history() -> TestResult<Store> {
         let mut s = Store::new();
-        s.create(b"/a", b"1", 0).unwrap(); // rev 1 PUT /a
-        s.create(b"/b", b"2", 0).unwrap(); // rev 2 PUT /b
-        s.update(b"/a", b"1b", 0).unwrap(); // rev 3 PUT /a
-        s.delete(b"/b").unwrap(); //           rev 4 DELETE /b
-        s
+        s.create(b"/a", b"1", 0)?; // rev 1 PUT /a
+        s.create(b"/b", b"2", 0)?; // rev 2 PUT /b
+        s.update(b"/a", b"1b", 0)?; // rev 3 PUT /a
+        s.delete(b"/b")?; //           rev 4 DELETE /b
+        Ok(s)
     }
 
     #[test]
-    fn watch_from_zero_replays_all_changes_in_order() {
-        let s = history();
-        let evs = watch(&s, &RangeRequest::all(), 0).unwrap();
+    fn watch_from_zero_replays_all_changes_in_order() -> TestResult {
+        let s = history()?;
+        let evs = watch(&s, &RangeRequest::all(), 0)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![1, 2, 3, 4], "events ordered by revision");
+        Ok(())
     }
 
     #[test]
-    fn watch_classifies_put_and_delete() {
-        let s = history();
-        let evs = watch(&s, &RangeRequest::all(), 0).unwrap();
+    fn watch_classifies_put_and_delete() -> TestResult {
+        let s = history()?;
+        let evs = watch(&s, &RangeRequest::all(), 0)?;
         assert_eq!(evs[0].kind, EventKind::Put);
         assert_eq!(evs[3].kind, EventKind::Delete);
         assert_eq!(evs[3].key, b"/b");
-        assert!(evs[3].value.is_empty());
+        assert_eq!(evs[3].value, b"");
+        Ok(())
     }
 
     #[test]
-    fn watch_starts_strictly_after_start_revision() {
-        let s = history();
+    fn watch_starts_strictly_after_start_revision() -> TestResult {
+        let s = history()?;
         // start at rev 2 -> only rev 3 and 4 replayed
-        let evs = watch(&s, &RangeRequest::all(), 2).unwrap();
+        let evs = watch(&s, &RangeRequest::all(), 2)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![3, 4]);
+        Ok(())
     }
 
     #[test]
-    fn watch_filters_to_a_single_key() {
-        let s = history();
-        let evs = watch(&s, &RangeRequest::key(b"/a"), 0).unwrap();
+    fn watch_filters_to_a_single_key() -> TestResult {
+        let s = history()?;
+        let evs = watch(&s, &RangeRequest::key(b"/a"), 0)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![1, 3], "only /a events");
         assert!(evs.iter().all(|e| e.key == b"/a"));
+        Ok(())
     }
 
     #[test]
-    fn watch_filters_to_a_prefix() {
+    fn watch_filters_to_a_prefix() -> TestResult {
         let mut s = Store::new();
-        s.create(b"/ns/x", b"1", 0).unwrap(); // 1
-        s.create(b"/other", b"2", 0).unwrap(); // 2
-        s.create(b"/ns/y", b"3", 0).unwrap(); // 3
-        let evs = watch(&s, &RangeRequest::prefix(b"/ns/"), 0).unwrap();
+        s.create(b"/ns/x", b"1", 0)?; // 1
+        s.create(b"/other", b"2", 0)?; // 2
+        s.create(b"/ns/y", b"3", 0)?; // 3
+        let evs = watch(&s, &RangeRequest::prefix(b"/ns/"), 0)?;
         let keys: Vec<_> = evs.iter().map(|e| e.key.clone()).collect();
         assert_eq!(keys, vec![b"/ns/x".to_vec(), b"/ns/y".to_vec()]);
+        Ok(())
     }
 
     #[test]
-    fn watch_event_carries_create_revision_for_recreate_detection() {
+    fn watch_event_carries_create_revision_for_recreate_detection() -> TestResult {
         let mut s = Store::new();
-        s.create(b"k", b"v", 0).unwrap(); // 1 create_rev 1
-        s.delete(b"k").unwrap(); //          2
-        s.create(b"k", b"v2", 0).unwrap(); // 3 create_rev 3
-        let evs = watch(&s, &RangeRequest::key(b"k"), 0).unwrap();
+        s.create(b"k", b"v", 0)?; // 1 create_rev 1
+        s.delete(b"k")?; //          2
+        s.create(b"k", b"v2", 0)?; // 3 create_rev 3
+        let evs = watch(&s, &RangeRequest::key(b"k"), 0)?;
         assert_eq!(evs[0].create_revision, 1);
         assert_eq!(
             evs[2].create_revision, 3,
             "recreate has a new create_revision"
         );
+        Ok(())
     }
 
     #[test]
-    fn watch_below_compacted_floor_is_rejected() {
-        let mut s = history();
-        compact(&mut s, 2).unwrap();
-        let err = watch(&s, &RangeRequest::all(), 1).unwrap_err();
+    fn watch_below_compacted_floor_is_rejected() -> TestResult {
+        let mut s = history()?;
+        compact(&mut s, 2)?;
+        let err = watch(&s, &RangeRequest::all(), 1).err();
         assert_eq!(
             err,
-            KineError::Compacted {
+            Some(KineError::Compacted {
                 requested: 1,
                 compacted: 2
-            }
+            })
         );
+        Ok(())
     }
 
     #[test]
-    fn watch_at_or_above_floor_is_allowed_after_compaction() {
-        let mut s = history();
-        compact(&mut s, 2).unwrap();
-        let evs = watch(&s, &RangeRequest::all(), 2).unwrap();
+    fn watch_at_or_above_floor_is_allowed_after_compaction() -> TestResult {
+        let mut s = history()?;
+        compact(&mut s, 2)?;
+        let evs = watch(&s, &RangeRequest::all(), 2)?;
         let revs: Vec<_> = evs.iter().map(|e| e.revision).collect();
         assert_eq!(revs, vec![3, 4]);
+        Ok(())
     }
 
     #[test]
-    fn watch_rejects_negative_start_revision() {
-        let s = history();
+    fn watch_rejects_negative_start_revision() -> TestResult {
+        let s = history()?;
         assert_eq!(
             watch(&s, &RangeRequest::all(), -1),
             Err(KineError::NegativeRevision { revision: -1 })
         );
+        Ok(())
     }
 
     #[test]
-    fn watch_rejects_empty_key_filter() {
-        let s = history();
+    fn watch_rejects_empty_key_filter() -> TestResult {
+        let s = history()?;
         assert_eq!(
             watch(&s, &RangeRequest::key(b""), 0),
             Err(KineError::EmptyKey)
         );
+        Ok(())
     }
 }

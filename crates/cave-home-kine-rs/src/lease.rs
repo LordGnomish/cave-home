@@ -168,6 +168,8 @@ mod tests {
     use super::*;
     use crate::range::{RangeRequest, execute};
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn grant_rejects_zero_lease_id() {
         let mut t = LeaseTable::new();
@@ -200,105 +202,96 @@ mod tests {
     }
 
     #[test]
-    fn expired_lists_only_elapsed_leases() {
+    fn expired_lists_only_elapsed_leases() -> TestResult {
         let mut t = LeaseTable::new();
-        t.grant(1, 10, 0).unwrap(); // expires at 10
-        t.grant(2, 100, 0).unwrap(); // expires at 100
+        t.grant(1, 10, 0)?; // expires at 10
+        t.grant(2, 100, 0)?; // expires at 100
         assert_eq!(t.expired(10), vec![1]);
         assert_eq!(t.expired(100), vec![1, 2]);
         assert_eq!(t.expired(5), Vec::<i64>::new());
+        Ok(())
     }
 
     #[test]
-    fn renewing_a_lease_extends_its_expiry() {
+    fn renewing_a_lease_extends_its_expiry() -> TestResult {
         let mut t = LeaseTable::new();
-        t.grant(1, 10, 0).unwrap(); // expires at 10
-        t.grant(1, 10, 8).unwrap(); // renewed: now expires at 18
+        t.grant(1, 10, 0)?; // expires at 10
+        t.grant(1, 10, 8)?; // renewed: now expires at 18
         assert!(!t.expired(10).contains(&1));
         assert!(t.expired(18).contains(&1));
+        Ok(())
     }
 
     #[test]
-    fn expire_deletes_keys_attached_to_the_lease() {
+    fn expire_deletes_keys_attached_to_the_lease() -> TestResult {
         let mut store = Store::new();
-        store.create(b"/a", b"1", 7).unwrap(); // lease 7
-        store.create(b"/b", b"2", 7).unwrap(); // lease 7
-        store.create(b"/c", b"3", 0).unwrap(); // no lease
+        store.create(b"/a", b"1", 7)?; // lease 7
+        store.create(b"/b", b"2", 7)?; // lease 7
+        store.create(b"/c", b"3", 0)?; // no lease
         let mut t = LeaseTable::new();
-        t.grant(7, 10, 0).unwrap();
+        t.grant(7, 10, 0)?;
 
         let report = t.expire(&mut store, 10);
         assert_eq!(report, vec![(7, 2)], "both lease-7 keys deleted");
         // lease-owned keys gone, unleased key survives
-        assert!(
-            execute(&store, &RangeRequest::key(b"/a"))
-                .unwrap()
-                .kvs
-                .is_empty()
-        );
-        assert!(
-            execute(&store, &RangeRequest::key(b"/b"))
-                .unwrap()
-                .kvs
-                .is_empty()
-        );
+        assert_eq!(execute(&store, &RangeRequest::key(b"/a"))?.kvs, []);
+        assert_eq!(execute(&store, &RangeRequest::key(b"/b"))?.kvs, []);
         assert_eq!(
-            execute(&store, &RangeRequest::key(b"/c")).unwrap().kvs[0].value,
+            execute(&store, &RangeRequest::key(b"/c"))?.kvs[0].value,
             b"3"
         );
         // lease removed from the table
         assert!(t.get(7).is_none());
+        Ok(())
     }
 
     #[test]
-    fn expire_leaves_unexpired_leases_and_their_keys_alone() {
+    fn expire_leaves_unexpired_leases_and_their_keys_alone() -> TestResult {
         let mut store = Store::new();
-        store.create(b"/a", b"1", 7).unwrap();
+        store.create(b"/a", b"1", 7)?;
         let mut t = LeaseTable::new();
-        t.grant(7, 100, 0).unwrap();
+        t.grant(7, 100, 0)?;
         let report = t.expire(&mut store, 5);
-        assert!(report.is_empty());
+        assert_eq!(report, []);
         assert_eq!(
-            execute(&store, &RangeRequest::key(b"/a")).unwrap().kvs[0].value,
+            execute(&store, &RangeRequest::key(b"/a"))?.kvs[0].value,
             b"1"
         );
         assert_eq!(t.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn expiry_deletion_bumps_revision_and_is_watchable() {
+    fn expiry_deletion_bumps_revision_and_is_watchable() -> TestResult {
         use crate::watch::{EventKind, watch};
         let mut store = Store::new();
-        store.create(b"/a", b"1", 7).unwrap(); // rev 1
+        store.create(b"/a", b"1", 7)?; // rev 1
         let mut t = LeaseTable::new();
-        t.grant(7, 10, 0).unwrap();
+        t.grant(7, 10, 0)?;
         t.expire(&mut store, 10); // rev 2 tombstone
         assert_eq!(store.current_revision(), 2);
-        let evs = watch(&store, &RangeRequest::key(b"/a"), 1).unwrap();
+        let evs = watch(&store, &RangeRequest::key(b"/a"), 1)?;
         assert_eq!(evs.len(), 1);
         assert_eq!(evs[0].kind, EventKind::Delete);
+        Ok(())
     }
 
     #[test]
-    fn revoke_removes_lease_from_table() {
+    fn revoke_removes_lease_from_table() -> TestResult {
         let mut t = LeaseTable::new();
-        t.grant(3, 10, 0).unwrap();
+        t.grant(3, 10, 0)?;
         assert!(t.revoke(3).is_some());
         assert!(t.is_empty());
         assert!(t.revoke(3).is_none());
+        Ok(())
     }
 
     #[test]
-    fn revoke_keys_ignores_no_lease_sentinel() {
+    fn revoke_keys_ignores_no_lease_sentinel() -> TestResult {
         let mut store = Store::new();
-        store.create(b"/a", b"1", 0).unwrap();
+        store.create(b"/a", b"1", 0)?;
         assert_eq!(revoke_keys(&mut store, 0), 0);
-        assert_eq!(
-            execute(&store, &RangeRequest::key(b"/a"))
-                .unwrap()
-                .kvs
-                .len(),
-            1
-        );
+        assert_eq!(execute(&store, &RangeRequest::key(b"/a"))?.kvs.len(), 1);
+        Ok(())
     }
 }
