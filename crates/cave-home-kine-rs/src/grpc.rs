@@ -2078,4 +2078,69 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn status_maps_every_kine_error_to_its_grpc_code_and_keeps_the_message() {
+        // One row per KineError variant. The two Txn rows are the decision
+        // core's validation errors; no handler produces them yet.
+        let table = [
+            (
+                KineError::Compacted {
+                    requested: 1,
+                    compacted: 2,
+                },
+                Code::OutOfRange,
+            ),
+            (
+                KineError::FutureRevision {
+                    requested: 9,
+                    current: 1,
+                },
+                Code::OutOfRange,
+            ),
+            (
+                KineError::CompactionNotForward {
+                    requested: 2,
+                    current: 2,
+                },
+                Code::OutOfRange,
+            ),
+            (
+                KineError::CompactFutureRevision {
+                    requested: 50,
+                    current: 1,
+                },
+                Code::OutOfRange,
+            ),
+            (KineError::EmptyKey, Code::InvalidArgument),
+            (KineError::InvalidRange, Code::InvalidArgument),
+            (
+                KineError::NegativeLimit { limit: -1 },
+                Code::InvalidArgument,
+            ),
+            (
+                KineError::NegativeRevision { revision: -1 },
+                Code::InvalidArgument,
+            ),
+            (KineError::InvalidLeaseId, Code::InvalidArgument),
+            (
+                KineError::InvalidTtl { ttl_seconds: 0 },
+                Code::InvalidArgument,
+            ),
+            (KineError::TxnCompareTypeMismatch, Code::InvalidArgument),
+            (KineError::TxnDuplicateKey, Code::InvalidArgument),
+            (
+                KineError::Backend {
+                    message: "disk I/O error".to_string(),
+                },
+                Code::Internal,
+            ),
+        ];
+        for (err, code) in table {
+            let message = err.to_string();
+            let mapped = status(err);
+            assert_eq!(mapped.code(), code, "{message}");
+            assert_eq!(mapped.message(), message);
+        }
+    }
 }
