@@ -32,11 +32,11 @@ impl Requirement {
     #[must_use]
     pub fn matches(&self, labels: &BTreeMap<String, String>) -> bool {
         match self {
-            Self::Equals(k, v) => labels.get(k).map(|x| x == v).unwrap_or(false),
+            Self::Equals(k, v) => labels.get(k).is_some_and(|x| x == v),
             // k8s: `key!=value` is true when key is absent OR has a different value.
-            Self::NotEquals(k, v) => labels.get(k).map(|x| x != v).unwrap_or(true),
-            Self::In(k, set) => labels.get(k).map(|x| set.contains(x)).unwrap_or(false),
-            Self::NotIn(k, set) => labels.get(k).map(|x| !set.contains(x)).unwrap_or(true),
+            Self::NotEquals(k, v) => labels.get(k).is_none_or(|x| x != v),
+            Self::In(k, set) => labels.get(k).is_some_and(|x| set.contains(x)),
+            Self::NotIn(k, set) => labels.get(k).is_none_or(|x| !set.contains(x)),
             Self::Exists(k) => labels.contains_key(k),
             Self::NotExists(k) => !labels.contains_key(k),
         }

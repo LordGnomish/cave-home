@@ -107,16 +107,11 @@ fn internal(msg: impl std::fmt::Display) -> Status {
 #[allow(clippy::cast_sign_loss)] // kine revisions are monotonic and non-negative
 impl Backend for KineBackend {
     fn create(&mut self, key: &str, value: &[u8]) -> Result<u64> {
-        match self
-            .store
+        self.store
             .create(key.as_bytes(), value, 0)
             .map_err(internal)?
-        {
-            Some(rev) => Ok(rev as u64),
-            None => Err(Status::already_exists(format!(
-                "key {key:?} already exists"
-            ))),
-        }
+            .map(|rev| rev as u64)
+            .ok_or_else(|| Status::already_exists(format!("key {key:?} already exists")))
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -124,14 +119,11 @@ impl Backend for KineBackend {
     }
 
     fn update(&mut self, key: &str, value: &[u8]) -> Result<u64> {
-        match self
-            .store
+        self.store
             .update(key.as_bytes(), value, 0)
             .map_err(internal)?
-        {
-            Some(rev) => Ok(rev as u64),
-            None => Err(Status::not_found(format!("key {key:?} not found"))),
-        }
+            .map(|rev| rev as u64)
+            .ok_or_else(|| Status::not_found(format!("key {key:?} not found")))
     }
 
     fn delete(&mut self, key: &str) -> Result<bool> {

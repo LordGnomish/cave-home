@@ -169,7 +169,7 @@ impl ApiServer {
 
         // 1. Authentication.
         let user = self.authn.authenticate(req)?;
-        event.user = user.name.clone();
+        event.user.clone_from(&user.name);
 
         // 1b. Non-resource API-surface endpoints (discovery + version) sit behind
         //     authn but are not RBAC resource requests.

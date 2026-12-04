@@ -221,7 +221,7 @@ impl Request {
     /// The raw query string (after the first `?`), empty if none.
     #[must_use]
     pub fn query(&self) -> &str {
-        self.target.split_once('?').map(|(_, q)| q).unwrap_or("")
+        self.target.split_once('?').map_or("", |(_, q)| q)
     }
 
     /// Decoded `(key, value)` query pairs (percent + `+` decoding).

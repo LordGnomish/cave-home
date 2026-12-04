@@ -243,8 +243,10 @@ fn kind_value(request: &AdmissionRequest) -> Value {
     let (group, version) = source
         .and_then(|o| o.get("apiVersion"))
         .and_then(Value::as_str)
-        .map(split_api_version)
-        .unwrap_or((request.gvr.group.clone(), request.gvr.version.clone()));
+        .map_or_else(
+            || (request.gvr.group.clone(), request.gvr.version.clone()),
+            split_api_version,
+        );
     obj([
         ("group", Value::from(group)),
         ("version", Value::from(version)),
@@ -311,10 +313,7 @@ impl AdmissionResponse {
     /// denial defaults to `Forbidden` (403).
     #[must_use]
     pub fn into_status(self) -> Status {
-        let reason = self
-            .code
-            .map(reason_from_code)
-            .unwrap_or(StatusReason::Forbidden);
+        let reason = self.code.map_or(StatusReason::Forbidden, reason_from_code);
         let message = self
             .message
             .unwrap_or_else(|| "admission webhook denied the request".to_string());
@@ -742,10 +741,7 @@ fn parse_http_url(url: &str) -> std::result::Result<(String, u16, String), Webho
     let rest = url
         .strip_prefix("http://")
         .ok_or_else(|| WebhookError::new(format!("unsupported webhook URL scheme: {url:?}")))?;
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
+    let (authority, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) => (
             h.to_string(),

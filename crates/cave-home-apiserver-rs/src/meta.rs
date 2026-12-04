@@ -170,9 +170,8 @@ pub fn write_meta(object: &mut Value, meta: &ObjectMeta) {
     if object.as_object().is_none() {
         *object = Value::object();
     }
-    let root = match object.as_object_mut() {
-        Some(m) => m,
-        None => return,
+    let Some(root) = object.as_object_mut() else {
+        return;
     };
     let md = root
         .entry("metadata".to_string())

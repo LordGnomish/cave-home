@@ -150,12 +150,8 @@ impl Server {
     /// A fatal accept error.
     pub fn run(&self) -> io::Result<()> {
         for conn in self.listener.incoming() {
-            match conn {
-                Ok(mut stream) => {
-                    let _ = serve_stream(&mut stream, &self.app);
-                }
-                Err(e) => return Err(e),
-            }
+            let mut stream = conn?;
+            let _ = serve_stream(&mut stream, &self.app);
         }
         Ok(())
     }

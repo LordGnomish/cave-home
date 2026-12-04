@@ -10,6 +10,7 @@
 //! `parity.manifest.toml`).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Mutex;
 
 /// Thread-safe request metrics. Shared (`Arc`) across the server's connection
@@ -68,15 +69,17 @@ impl Metrics {
         out.push_str("# TYPE apiserver_request_total counter\n");
         if let Ok(m) = self.requests.lock() {
             for ((verb, code), count) in m.iter() {
-                out.push_str(&format!(
-                    "apiserver_request_total{{verb=\"{verb}\",code=\"{code}\"}} {count}\n"
-                ));
+                // Writing into a `String` cannot fail; ignore the `fmt::Result`.
+                let _ = writeln!(
+                    out,
+                    "apiserver_request_total{{verb=\"{verb}\",code=\"{code}\"}} {count}"
+                );
             }
         }
         out.push_str("# HELP apiserver_current_inflight_requests Number of requests currently being served.\n");
         out.push_str("# TYPE apiserver_current_inflight_requests gauge\n");
-        let inflight = self.inflight.lock().map(|g| *g).unwrap_or(0);
-        out.push_str(&format!("apiserver_current_inflight_requests {inflight}\n"));
+        let inflight = self.inflight.lock().map_or(0, |g| *g);
+        let _ = writeln!(out, "apiserver_current_inflight_requests {inflight}");
         out
     }
 }

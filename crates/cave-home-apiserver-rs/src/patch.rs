@@ -80,10 +80,7 @@ pub fn apply_merge_patch(target: &Value, patch: &Value) -> Value {
                 if v.is_null() {
                     out.remove(k);
                 } else {
-                    let merged = match out.get(k) {
-                        Some(existing) => apply_merge_patch(existing, v),
-                        None => apply_merge_patch(&Value::Null, v),
-                    };
+                    let merged = apply_merge_patch(out.get(k).unwrap_or(&Value::Null), v);
                     out.insert(k.clone(), merged);
                 }
             }

@@ -153,8 +153,7 @@ impl MutatingPlugin for DefaultFields {
                         let needs_ns = m
                             .get("namespace")
                             .and_then(Value::as_str)
-                            .map(str::is_empty)
-                            .unwrap_or(true);
+                            .is_none_or(str::is_empty);
                         if needs_ns {
                             let ns = if request.namespace.is_empty() {
                                 "default".to_string()
@@ -229,8 +228,7 @@ impl ValidatingPlugin for RequireName {
             .as_ref()
             .and_then(|o| o.pointer("metadata.name"))
             .and_then(Value::as_str)
-            .map(|s| !s.is_empty())
-            .unwrap_or(false);
+            .is_some_and(|s| !s.is_empty());
         if has_name {
             Ok(())
         } else {

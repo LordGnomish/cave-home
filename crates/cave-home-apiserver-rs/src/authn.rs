@@ -70,13 +70,13 @@ impl TokenAuthenticator {
 
 impl Authenticator for TokenAuthenticator {
     fn authenticate(&self, req: &Request) -> Result<Option<UserInfo>> {
-        match bearer_token(req) {
-            None => Ok(None),
-            Some(tok) => match self.tokens.get(tok) {
-                Some(user) => Ok(Some(user.clone())),
-                None => Err(Status::unauthorized("invalid bearer token")),
-            },
-        }
+        let Some(tok) = bearer_token(req) else {
+            return Ok(None);
+        };
+        self.tokens
+            .get(tok)
+            .map(|user| Some(user.clone()))
+            .ok_or_else(|| Status::unauthorized("invalid bearer token"))
     }
 }
 
@@ -103,8 +103,7 @@ impl RequestHeaderAuthenticator {
 impl Authenticator for RequestHeaderAuthenticator {
     fn authenticate(&self, req: &Request) -> Result<Option<UserInfo>> {
         match req.headers.get("x-remote-user") {
-            None => Ok(None),
-            Some(name) if name.is_empty() => Ok(None),
+            None | Some("") => Ok(None),
             Some(name) => {
                 let groups = req
                     .headers

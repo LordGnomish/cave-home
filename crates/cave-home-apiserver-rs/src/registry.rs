@@ -150,12 +150,7 @@ impl Registry {
             )));
         }
         let key = store_key(&m.namespace, &m.name);
-        if self
-            .stores
-            .get(gvr)
-            .map(|s| s.contains_key(&key))
-            .unwrap_or(false)
-        {
+        if self.stores.get(gvr).is_some_and(|s| s.contains_key(&key)) {
             return Err(Status::already_exists(format!(
                 "{} \"{}\" already exists",
                 gvr.resource, m.name
@@ -426,10 +421,7 @@ impl Registry {
                 s.values()
                     .filter(|o| {
                         let m = meta::read_meta(o);
-                        opts.namespace
-                            .as_ref()
-                            .map(|ns| &m.namespace == ns)
-                            .unwrap_or(true)
+                        opts.namespace.as_ref().is_none_or(|ns| &m.namespace == ns)
                             && opts.label_selector.matches(&m.labels)
                             && opts.field_selector.matches(o)
                     })
