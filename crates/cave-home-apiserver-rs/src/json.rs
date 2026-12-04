@@ -15,6 +15,8 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
+use crate::num::{f64_to_i64, i64_to_f64};
+
 /// A JSON value. Objects use a `BTreeMap` so iteration/serialization is
 /// deterministic (important for stable test assertions and stable diffs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,32 +33,32 @@ pub enum Value {
     /// JSON string.
     String(String),
     /// JSON array.
-    Array(Vec<Value>),
+    Array(Vec<Self>),
     /// JSON object (sorted keys).
-    Object(BTreeMap<String, Value>),
+    Object(BTreeMap<String, Self>),
 }
 
 impl Value {
     /// Build an empty object.
     #[must_use]
-    pub fn object() -> Self {
-        Value::Object(BTreeMap::new())
+    pub const fn object() -> Self {
+        Self::Object(BTreeMap::new())
     }
 
     /// Borrow as object map.
     #[must_use]
-    pub fn as_object(&self) -> Option<&BTreeMap<String, Value>> {
+    pub const fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
         match self {
-            Value::Object(m) => Some(m),
+            Self::Object(m) => Some(m),
             _ => None,
         }
     }
 
     /// Mutably borrow as object map.
     #[must_use]
-    pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Value>> {
+    pub const fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Self>> {
         match self {
-            Value::Object(m) => Some(m),
+            Self::Object(m) => Some(m),
             _ => None,
         }
     }
@@ -65,45 +67,45 @@ impl Value {
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Value::String(s) => Some(s.as_str()),
+            Self::String(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
     /// Borrow as array.
     #[must_use]
-    pub fn as_array(&self) -> Option<&[Value]> {
+    pub fn as_array(&self) -> Option<&[Self]> {
         match self {
-            Value::Array(a) => Some(a.as_slice()),
+            Self::Array(a) => Some(a.as_slice()),
             _ => None,
         }
     }
 
     /// Borrow as bool.
     #[must_use]
-    pub fn as_bool(&self) -> Option<bool> {
+    pub const fn as_bool(&self) -> Option<bool> {
         match self {
-            Value::Bool(b) => Some(*b),
+            Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
     /// True for JSON null.
     #[must_use]
-    pub fn is_null(&self) -> bool {
-        matches!(self, Value::Null)
+    pub const fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
     }
 
     /// Look up a key on an object.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    pub fn get(&self, key: &str) -> Option<&Self> {
         self.as_object().and_then(|m| m.get(key))
     }
 
     /// Resolve a dotted path (`a.b.c`) against nested objects. Returns `None`
     /// at the first non-object/missing segment. Used by field selectors.
     #[must_use]
-    pub fn pointer(&self, path: &str) -> Option<&Value> {
+    pub fn pointer(&self, path: &str) -> Option<&Self> {
         let mut cur = self;
         for seg in path.split('.') {
             cur = cur.get(seg)?;
@@ -113,8 +115,8 @@ impl Value {
 
     /// Set `key` to `value` on an object, creating object-ness if needed is
     /// **not** done here — caller must ensure self is an object.
-    pub fn insert(&mut self, key: impl Into<String>, value: Value) {
-        if let Value::Object(m) = self {
+    pub fn insert(&mut self, key: impl Into<String>, value: Self) {
+        if let Self::Object(m) = self {
             m.insert(key.into(), value);
         }
     }
@@ -131,12 +133,12 @@ impl Value {
 
     fn write_json(&self, out: &mut String) -> fmt::Result {
         match self {
-            Value::Null => out.write_str("null"),
-            Value::Bool(true) => out.write_str("true"),
-            Value::Bool(false) => out.write_str("false"),
-            Value::Number(n) => {
+            Self::Null => out.write_str("null"),
+            Self::Bool(true) => out.write_str("true"),
+            Self::Bool(false) => out.write_str("false"),
+            Self::Number(n) => {
                 if n.fract() == 0.0 && n.is_finite() && n.abs() < 9e15 {
-                    write!(out, "{}", *n as i64)
+                    write!(out, "{}", f64_to_i64(*n))
                 } else if n.is_finite() {
                     write!(out, "{n}")
                 } else {
@@ -144,8 +146,8 @@ impl Value {
                     out.write_str("null")
                 }
             }
-            Value::String(s) => write_json_string(s, out),
-            Value::Array(a) => {
+            Self::String(s) => write_json_string(s, out),
+            Self::Array(a) => {
                 out.write_char('[')?;
                 for (i, v) in a.iter().enumerate() {
                     if i > 0 {
@@ -155,7 +157,7 @@ impl Value {
                 }
                 out.write_char(']')
             }
-            Value::Object(m) => {
+            Self::Object(m) => {
                 out.write_char('{')?;
                 for (i, (k, v)) in m.iter().enumerate() {
                     if i > 0 {
@@ -189,27 +191,27 @@ fn write_json_string(s: &str, out: &mut String) -> fmt::Result {
 
 impl From<&str> for Value {
     fn from(s: &str) -> Self {
-        Value::String(s.to_string())
+        Self::String(s.to_string())
     }
 }
 impl From<String> for Value {
     fn from(s: String) -> Self {
-        Value::String(s)
+        Self::String(s)
     }
 }
 impl From<bool> for Value {
     fn from(b: bool) -> Self {
-        Value::Bool(b)
+        Self::Bool(b)
     }
 }
 impl From<i64> for Value {
     fn from(n: i64) -> Self {
-        Value::Number(n as f64)
+        Self::Number(i64_to_f64(n))
     }
 }
 impl From<f64> for Value {
     fn from(n: f64) -> Self {
-        Value::Number(n)
+        Self::Number(n)
     }
 }
 
@@ -822,30 +824,34 @@ impl<'a> ValueParser<'a> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn parse_primitives() {
-        assert_eq!(Value::parse("null").unwrap(), Value::Null);
-        assert_eq!(Value::parse("true").unwrap(), Value::Bool(true));
-        assert_eq!(Value::parse("false").unwrap(), Value::Bool(false));
-        assert_eq!(Value::parse("42").unwrap(), Value::Number(42.0));
-        assert_eq!(Value::parse("-3.5e2").unwrap(), Value::Number(-350.0));
-        assert_eq!(Value::parse("\"hi\"").unwrap(), Value::from("hi"));
+    fn parse_primitives() -> TestResult {
+        assert_eq!(Value::parse("null")?, Value::Null);
+        assert_eq!(Value::parse("true")?, Value::Bool(true));
+        assert_eq!(Value::parse("false")?, Value::Bool(false));
+        assert_eq!(Value::parse("42")?, Value::Number(42.0));
+        assert_eq!(Value::parse("-3.5e2")?, Value::Number(-350.0));
+        assert_eq!(Value::parse("\"hi\"")?, Value::from("hi"));
+        Ok(())
     }
 
     #[test]
-    fn parse_string_escapes() {
+    fn parse_string_escapes() -> TestResult {
         assert_eq!(
-            Value::parse(r#""a\"b\nc\t\\""#).unwrap(),
+            Value::parse(r#""a\"b\nc\t\\""#)?,
             Value::from("a\"b\nc\t\\")
         );
-        assert_eq!(Value::parse(r#""Aé""#).unwrap(), Value::from("Aé"));
+        assert_eq!(Value::parse(r#""Aé""#)?, Value::from("Aé"));
         // surrogate pair → 😀
-        assert_eq!(Value::parse(r#""😀""#).unwrap(), Value::from("😀"));
+        assert_eq!(Value::parse(r#""😀""#)?, Value::from("😀"));
+        Ok(())
     }
 
     #[test]
-    fn parse_array_and_object_with_whitespace() {
-        let v = Value::parse("  [1, 2, 3]  ").unwrap();
+    fn parse_array_and_object_with_whitespace() -> TestResult {
+        let v = Value::parse("  [1, 2, 3]  ")?;
         assert_eq!(
             v,
             Value::Array(vec![
@@ -854,14 +860,15 @@ mod tests {
                 Value::from(3_i64)
             ])
         );
-        let o = Value::parse("{\n  \"b\": 2,\n  \"a\": \"x\"\n}").unwrap();
+        let o = Value::parse("{\n  \"b\": 2,\n  \"a\": \"x\"\n}")?;
         assert_eq!(o, obj([("a", Value::from("x")), ("b", Value::from(2_i64))]));
+        Ok(())
     }
 
     #[test]
-    fn parse_nested_pod_roundtrips_through_serialize() {
+    fn parse_nested_pod_roundtrips_through_serialize() -> TestResult {
         let src = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx","namespace":"default"},"spec":{"containers":[{"image":"nginx:latest","name":"web"}]}}"#;
-        let v = Value::parse(src).unwrap();
+        let v = Value::parse(src)?;
         // canonical re-serialization must round-trip exactly (keys already sorted).
         assert_eq!(v.to_json_string(), src);
         assert_eq!(
@@ -874,6 +881,7 @@ mod tests {
                 .map(<[_]>::len),
             Some(1)
         );
+        Ok(())
     }
 
     #[test]
@@ -887,9 +895,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_empty_containers() {
-        assert_eq!(Value::parse("[]").unwrap(), Value::Array(vec![]));
-        assert_eq!(Value::parse("{}").unwrap(), Value::object());
+    fn parse_empty_containers() -> TestResult {
+        assert_eq!(Value::parse("[]")?, Value::Array(vec![]));
+        assert_eq!(Value::parse("{}")?, Value::object());
+        Ok(())
     }
 
     #[test]
@@ -920,62 +929,68 @@ mod tests {
     // --- parser (request-body decode) ---------------------------------------
 
     #[test]
-    fn parse_literals() {
-        assert_eq!(parse("null").expect("null"), Value::Null);
-        assert_eq!(parse("true").expect("true"), Value::Bool(true));
-        assert_eq!(parse("false").expect("false"), Value::Bool(false));
+    fn parse_literals() -> TestResult {
+        assert_eq!(parse("null")?, Value::Null);
+        assert_eq!(parse("true")?, Value::Bool(true));
+        assert_eq!(parse("false")?, Value::Bool(false));
+        Ok(())
     }
 
     #[test]
-    fn parse_numbers() {
-        assert_eq!(parse("42").expect("int"), Value::from(42_i64));
-        assert_eq!(parse("-7").expect("neg"), Value::from(-7_i64));
-        assert_eq!(parse("1.5").expect("float"), Value::from(1.5_f64));
-        assert_eq!(parse("1e3").expect("exp"), Value::from(1000.0_f64));
-        assert_eq!(parse("-2.5e-1").expect("exp2"), Value::from(-0.25_f64));
+    fn parse_numbers() -> TestResult {
+        assert_eq!(parse("42")?, Value::from(42_i64));
+        assert_eq!(parse("-7")?, Value::from(-7_i64));
+        assert_eq!(parse("1.5")?, Value::from(1.5_f64));
+        assert_eq!(parse("1e3")?, Value::from(1000.0_f64));
+        assert_eq!(parse("-2.5e-1")?, Value::from(-0.25_f64));
+        Ok(())
     }
 
     #[test]
-    fn parse_strings_with_escapes() {
-        assert_eq!(parse(r#""hi""#).expect("s"), Value::from("hi"));
-        assert_eq!(parse(r#""a\"b\nc""#).expect("esc"), Value::from("a\"b\nc"));
-        assert_eq!(parse(r#""A""#).expect("u"), Value::from("A"));
-        assert_eq!(
-            parse(r#""tab\there""#).expect("t"),
-            Value::from("tab\there")
-        );
+    fn parse_strings_with_escapes() -> TestResult {
+        assert_eq!(parse(r#""hi""#)?, Value::from("hi"));
+        assert_eq!(parse(r#""a\"b\nc""#)?, Value::from("a\"b\nc"));
+        assert_eq!(parse(r#""A""#)?, Value::from("A"));
+        assert_eq!(parse(r#""tab\there""#)?, Value::from("tab\there"));
+        Ok(())
     }
 
     #[test]
-    fn parse_array_and_object_nested() {
-        let v = parse(r#"{"a":[1,2,{"b":true}],"c":null}"#).expect("nested");
+    fn parse_array_and_object_nested() -> TestResult {
+        let v = parse(r#"{"a":[1,2,{"b":true}],"c":null}"#)?;
         assert_eq!(
             v.pointer("a").and_then(Value::as_array).map(<[_]>::len),
             Some(3)
         );
         assert_eq!(v.pointer("c"), Some(&Value::Null));
         // index 2 of array is an object {b:true}
-        let third = &v.pointer("a").and_then(Value::as_array).unwrap()[2];
+        let third = &v
+            .pointer("a")
+            .and_then(Value::as_array)
+            .ok_or("a is not an array")?[2];
         assert_eq!(third.pointer("b"), Some(&Value::Bool(true)));
+        Ok(())
     }
 
     #[test]
-    fn parse_ignores_surrounding_whitespace() {
-        assert_eq!(parse("  \n\t {\r\n }  ").expect("ws"), Value::object());
+    fn parse_ignores_surrounding_whitespace() -> TestResult {
+        assert_eq!(parse("  \n\t {\r\n }  ")?, Value::object());
+        Ok(())
     }
 
     #[test]
-    fn parse_round_trips_to_json_string() {
+    fn parse_round_trips_to_json_string() -> TestResult {
         for raw in [
             r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx","namespace":"default"},"spec":{"replicas":3}}"#,
-            r#"[1,2,3]"#,
+            r"[1,2,3]",
             r#"{"nested":{"deep":{"x":[true,false,null]}}}"#,
         ] {
-            let v = parse(raw).expect("parse");
+            let v = parse(raw)?;
             let s = v.to_json_string();
-            let v2 = parse(&s).expect("reparse");
+            let v2 = parse(&s)?;
             assert_eq!(v, v2, "round-trip for {raw}");
         }
+        Ok(())
     }
 
     #[test]
@@ -991,5 +1006,84 @@ mod tests {
         assert!(parse("[1,]").is_err());
         assert!(parse("").is_err());
         assert!(parse("tru").is_err());
+    }
+
+    // --- pinned number conversions ------------------------------------------
+
+    #[test]
+    fn number_rendering_is_pinned_for_integral_fractional_and_special_values() {
+        let cases: [(f64, &str); 17] = [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (42.0, "42"),
+            (-7.0, "-7"),
+            (1e15, "1000000000000000"),
+            (-1e15, "-1000000000000000"),
+            (8_999_999_999_999_999.0, "8999999999999999"),
+            (-8_999_999_999_999_999.0, "-8999999999999999"),
+            // From 9e15 on the value is written by `f64`'s `Display`.
+            (9e15, "9000000000000000"),
+            (1e16, "10000000000000000"),
+            (1e21, "1000000000000000000000"),
+            (1.5, "1.5"),
+            (-0.25, "-0.25"),
+            (1e-7, "0.0000001"),
+            (f64::NAN, "null"),
+            (f64::INFINITY, "null"),
+            (f64::NEG_INFINITY, "null"),
+        ];
+        for (number, expected) in cases {
+            assert_eq!(
+                Value::Number(number).to_json_string(),
+                expected,
+                "number {number:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn integers_become_the_nearest_float_ties_to_even() -> TestResult {
+        let cases: [(i64, f64); 12] = [
+            (0, 0.0),
+            (1, 1.0),
+            (-1, -1.0),
+            (42, 42.0),
+            (-86_400, -86_400.0),
+            (9_007_199_254_740_992, 9_007_199_254_740_992.0),
+            // 2^53 + 1 is halfway between two floats: the even one is below.
+            (9_007_199_254_740_993, 9_007_199_254_740_992.0),
+            (9_007_199_254_740_994, 9_007_199_254_740_994.0),
+            // 2^53 + 3 is halfway again: the even one is above.
+            (9_007_199_254_740_995, 9_007_199_254_740_996.0),
+            (-9_007_199_254_740_993, -9_007_199_254_740_992.0),
+            (i64::MAX, 9_223_372_036_854_775_808.0),
+            (i64::MIN, -9_223_372_036_854_775_808.0),
+        ];
+        for (integer, expected) in cases {
+            let Value::Number(number) = Value::from(integer) else {
+                return Err(format!("{integer} did not become a number").into());
+            };
+            assert_eq!(number.to_bits(), expected.to_bits(), "integer {integer}");
+        }
+        // Beyond 9e15 the float is written by `Display` (shortest digits that
+        // read back as the same `f64`), not as the original integer.
+        assert_eq!(
+            Value::from(i64::MAX).to_json_string(),
+            "9223372036854776000"
+        );
+        assert_eq!(
+            Value::from(i64::MIN).to_json_string(),
+            "-9223372036854776000"
+        );
+        // The same holds for parsed documents: 2^53 + 1 comes back as 2^53.
+        assert_eq!(
+            parse("9007199254740993")?.to_json_string(),
+            "9007199254740992"
+        );
+        assert_eq!(
+            Value::parse("-9007199254740993")?.to_json_string(),
+            "-9007199254740992"
+        );
+        Ok(())
     }
 }

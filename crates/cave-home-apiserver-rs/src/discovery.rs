@@ -3,7 +3,8 @@
 //!
 //! Behavioural reference: Kubernetes API conventions and the documented
 //! discovery endpoints. This is a clean-room reimplementation of the *documented*
-//! shapes computed over the static built-in RESTMapper kind table ([`crate::gvk`]):
+//! shapes computed over the static built-in `RESTMapper` kind table
+//! ([`crate::gvk`]):
 //!
 //! - `/api`  → the legacy core-group version list (`APIVersions`): `["v1"]`;
 //! - `/apis` → the non-core group list (`APIGroupList`): one [`ApiGroup`] per
@@ -16,7 +17,7 @@
 //!   the kind, and the standard verb set.
 //!
 //! Subresource discovery (`pods/status`, `pods/log`), CRD-contributed groups,
-//! the aggregated-discovery (`APIGroupDiscoveryList`) document and OpenAPI v3
+//! the aggregated-discovery (`APIGroupDiscoveryList`) document and `OpenAPI` v3
 //! are deferred (see `parity.manifest.toml`).
 
 use crate::gvk;
@@ -159,6 +160,8 @@ pub fn api_resources(group: &str, version: &str) -> Vec<ApiResource> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn core_api_versions_is_v1() {
         assert_eq!(api_versions(), vec!["v1".to_string()]);
@@ -174,32 +177,41 @@ mod tests {
     }
 
     #[test]
-    fn api_groups_report_preferred_version() {
+    fn api_groups_report_preferred_version() -> TestResult {
         let apps = api_groups()
             .into_iter()
             .find(|g| g.name == "apps")
-            .expect("apps group");
+            .ok_or("the apps group is not listed")?;
         assert_eq!(apps.preferred_version.version, "v1");
         assert_eq!(apps.preferred_version.group_version, "apps/v1");
         assert!(apps.versions.iter().any(|v| v.group_version == "apps/v1"));
+        Ok(())
     }
 
     #[test]
-    fn core_resources_include_pods_with_metadata() {
+    fn core_resources_include_pods_with_metadata() -> TestResult {
         let res = api_resources("", "v1");
-        let pod = res.iter().find(|r| r.name == "pods").expect("pods");
+        let pod = res
+            .iter()
+            .find(|r| r.name == "pods")
+            .ok_or("pods is not listed")?;
         assert_eq!(pod.kind, "Pod");
         assert_eq!(pod.singular_name, "pod");
         assert!(pod.namespaced);
         assert_eq!(pod.group, "");
         assert_eq!(pod.version, "v1");
+        Ok(())
     }
 
     #[test]
-    fn cluster_scoped_resources_are_flagged() {
+    fn cluster_scoped_resources_are_flagged() -> TestResult {
         let res = api_resources("", "v1");
-        let node = res.iter().find(|r| r.name == "nodes").expect("nodes");
+        let node = res
+            .iter()
+            .find(|r| r.name == "nodes")
+            .ok_or("nodes is not listed")?;
         assert!(!node.namespaced);
+        Ok(())
     }
 
     #[test]
@@ -214,9 +226,12 @@ mod tests {
     }
 
     #[test]
-    fn resources_carry_the_standard_verb_set() {
+    fn resources_carry_the_standard_verb_set() -> TestResult {
         let res = api_resources("", "v1");
-        let pod = res.iter().find(|r| r.name == "pods").expect("pods");
+        let pod = res
+            .iter()
+            .find(|r| r.name == "pods")
+            .ok_or("pods is not listed")?;
         for v in [
             "get",
             "list",
@@ -229,12 +244,16 @@ mod tests {
         ] {
             assert!(pod.verbs.iter().any(|x| x == v), "missing verb {v}");
         }
+        Ok(())
     }
 
     #[test]
     fn unknown_group_version_has_no_resources() {
-        assert!(api_resources("nope.example.com", "v9").is_empty());
-        assert!(api_resources("", "v2").is_empty());
+        assert_eq!(
+            api_resources("nope.example.com", "v9"),
+            [] as [ApiResource; 0]
+        );
+        assert_eq!(api_resources("", "v2"), [] as [ApiResource; 0]);
     }
 
     #[test]

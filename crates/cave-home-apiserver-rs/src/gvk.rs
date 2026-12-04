@@ -217,7 +217,7 @@ const KINDS: &[KindEntry] = &[
     },
 ];
 
-/// Map a GVR to its GVK (RESTMapper `KindFor`). Returns `None` for unknown
+/// Map a GVR to its GVK (`RESTMapper` `KindFor`). Returns `None` for unknown
 /// resources.
 #[must_use]
 pub fn kind_for(gvr: &GroupVersionResource) -> Option<GroupVersionKind> {
@@ -227,7 +227,7 @@ pub fn kind_for(gvr: &GroupVersionResource) -> Option<GroupVersionKind> {
         .map(|e| GroupVersionKind::new(e.group, e.version, e.kind))
 }
 
-/// Map a GVK to its GVR (RESTMapper `ResourceFor`). Returns `None` for unknown
+/// Map a GVK to its GVR (`RESTMapper` `ResourceFor`). Returns `None` for unknown
 /// kinds.
 #[must_use]
 pub fn resource_for(gvk: &GroupVersionKind) -> Option<GroupVersionResource> {
@@ -271,11 +271,12 @@ pub struct RegisteredKind {
 
 /// One registered resource, exposed for API discovery (`/api/v1`,
 /// `/apis/{group}/{version}`): its plural name, CamelCase kind, and scope.
+///
 /// Same table as [`RegisteredKind`]; this is the shape the single-binary
 /// transport layer consumes.
 pub type ResourceInfo = RegisteredKind;
 
-/// All registered built-in kinds (the static RESTMapper table). Used by the
+/// All registered built-in kinds (the static `RESTMapper` table). Used by the
 /// discovery surface to enumerate served groups/versions/resources.
 #[must_use]
 pub fn registered() -> Vec<RegisteredKind> {
@@ -315,6 +316,8 @@ pub fn registered_group_versions() -> Vec<(&'static str, &'static str)> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn core_api_version_omits_group() {
         let gvk = GroupVersionKind::new("", "v1", "Pod");
@@ -346,12 +349,12 @@ mod tests {
     }
 
     #[test]
-    fn registered_resources_includes_core_and_grouped() {
+    fn registered_resources_includes_core_and_grouped() -> TestResult {
         let all = registered_resources();
         let pods = all
             .iter()
             .find(|r| r.resource == "pods")
-            .expect("pods registered");
+            .ok_or("pods is not registered")?;
         assert_eq!(
             (pods.group, pods.version, pods.kind, pods.namespaced),
             ("", "v1", "Pod", true)
@@ -359,12 +362,13 @@ mod tests {
         let nodes = all
             .iter()
             .find(|r| r.resource == "nodes")
-            .expect("nodes registered");
+            .ok_or("nodes is not registered")?;
         assert!(!nodes.namespaced, "nodes are cluster-scoped");
         assert!(
             all.iter()
                 .any(|r| r.group == "apps" && r.resource == "deployments")
         );
+        Ok(())
     }
 
     #[test]

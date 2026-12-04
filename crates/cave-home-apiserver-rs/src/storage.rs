@@ -40,9 +40,11 @@ pub fn registry_key(gvr: &GroupVersionResource, namespace: &str, name: &str) -> 
 }
 
 /// The KV operations the apiserver storage layer needs, each returning the
-/// store revision (→ `resourceVersion`). This is the seam: the in-memory
-/// registry is the default, [`KineBackend`] the persistent binding, and a real
-/// remote kine over gRPC would implement the same trait.
+/// store revision (→ `resourceVersion`).
+///
+/// This is the seam: the in-memory registry is the default, [`KineBackend`] the
+/// persistent binding, and a real remote kine over gRPC would implement the
+/// same trait.
 pub trait Backend {
     /// Conditionally insert `value` at `key` (fails `AlreadyExists` if a live
     /// row exists). Returns the new revision.
@@ -105,16 +107,11 @@ fn internal(msg: impl std::fmt::Display) -> Status {
 #[allow(clippy::cast_sign_loss)] // kine revisions are monotonic and non-negative
 impl Backend for KineBackend {
     fn create(&mut self, key: &str, value: &[u8]) -> Result<u64> {
-        match self
-            .store
+        self.store
             .create(key.as_bytes(), value, 0)
             .map_err(internal)?
-        {
-            Some(rev) => Ok(rev as u64),
-            None => Err(Status::already_exists(format!(
-                "key {key:?} already exists"
-            ))),
-        }
+            .map(|rev| rev as u64)
+            .ok_or_else(|| Status::already_exists(format!("key {key:?} already exists")))
     }
 
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
@@ -122,14 +119,11 @@ impl Backend for KineBackend {
     }
 
     fn update(&mut self, key: &str, value: &[u8]) -> Result<u64> {
-        match self
-            .store
+        self.store
             .update(key.as_bytes(), value, 0)
             .map_err(internal)?
-        {
-            Some(rev) => Ok(rev as u64),
-            None => Err(Status::not_found(format!("key {key:?} not found"))),
-        }
+            .map(|rev| rev as u64)
+            .ok_or_else(|| Status::not_found(format!("key {key:?} not found")))
     }
 
     fn delete(&mut self, key: &str) -> Result<bool> {
@@ -170,6 +164,8 @@ mod tests {
     use super::*;
     use crate::gvk::GroupVersionResource;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn pods() -> GroupVersionResource {
         GroupVersionResource::new("", "v1", "pods")
     }
@@ -193,73 +189,102 @@ mod tests {
     }
 
     #[test]
-    fn create_then_get_round_trips() {
+    fn create_then_get_round_trips() -> TestResult {
         let mut b = KineBackend::new();
         let key = registry_key(&pods(), "default", "nginx");
-        let rev = b.create(&key, b"{\"kind\":\"Pod\"}").expect("create");
+        let rev = b.create(&key, b"{\"kind\":\"Pod\"}")?;
         assert!(rev >= 1);
-        assert_eq!(
-            b.get(&key).expect("get").as_deref(),
-            Some(&b"{\"kind\":\"Pod\"}"[..])
-        );
+        assert_eq!(b.get(&key)?.as_deref(), Some(&b"{\"kind\":\"Pod\"}"[..]));
         assert_eq!(b.revision(), rev);
+        Ok(())
     }
 
     #[test]
-    fn create_duplicate_is_already_exists() {
+    fn create_duplicate_is_already_exists() -> TestResult {
         let mut b = KineBackend::new();
         let key = registry_key(&pods(), "default", "nginx");
-        b.create(&key, b"a").expect("first");
-        let err = b.create(&key, b"b").expect_err("dup");
+        b.create(&key, b"a")?;
+        let Err(err) = b.create(&key, b"b") else {
+            return Err("a second create of the same key succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::AlreadyExists);
+        Ok(())
     }
 
     #[test]
-    fn update_changes_value_and_bumps_revision() {
+    fn update_changes_value_and_bumps_revision() -> TestResult {
         let mut b = KineBackend::new();
         let key = registry_key(&pods(), "default", "nginx");
-        let r1 = b.create(&key, b"v1").expect("create");
-        let r2 = b.update(&key, b"v2").expect("update");
+        let r1 = b.create(&key, b"v1")?;
+        let r2 = b.update(&key, b"v2")?;
         assert!(r2 > r1);
-        assert_eq!(b.get(&key).expect("get").as_deref(), Some(&b"v2"[..]));
+        assert_eq!(b.get(&key)?.as_deref(), Some(&b"v2"[..]));
+        Ok(())
     }
 
     #[test]
-    fn update_missing_is_not_found() {
+    fn update_missing_is_not_found() -> TestResult {
         let mut b = KineBackend::new();
-        let err = b
-            .update("/registry/pods/default/ghost", b"x")
-            .expect_err("missing");
+        let Err(err) = b.update("/registry/pods/default/ghost", b"x") else {
+            return Err("updating a missing key succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::NotFound);
+        Ok(())
     }
 
     #[test]
-    fn delete_removes_live_row() {
+    fn delete_removes_live_row() -> TestResult {
         let mut b = KineBackend::new();
         let key = registry_key(&pods(), "default", "nginx");
-        b.create(&key, b"v").expect("create");
-        assert!(b.delete(&key).expect("delete"));
-        assert!(b.get(&key).expect("get").is_none());
+        b.create(&key, b"v")?;
+        assert!(b.delete(&key)?);
+        assert!(b.get(&key)?.is_none());
         // Deleting again reports no live row removed.
-        assert!(!b.delete(&key).expect("delete2"));
+        assert!(!b.delete(&key)?);
+        Ok(())
     }
 
     #[test]
-    fn list_by_prefix_returns_sorted_live_rows() {
+    fn list_by_prefix_returns_sorted_live_rows() -> TestResult {
         let mut b = KineBackend::new();
-        b.create(&registry_key(&pods(), "default", "b"), b"B")
-            .expect("b");
-        b.create(&registry_key(&pods(), "default", "a"), b"A")
-            .expect("a");
-        b.create(&registry_key(&pods(), "other", "c"), b"C")
-            .expect("c");
-        let in_default = b.list("/registry/pods/default").expect("list");
+        b.create(&registry_key(&pods(), "default", "b"), b"B")?;
+        b.create(&registry_key(&pods(), "default", "a"), b"A")?;
+        b.create(&registry_key(&pods(), "other", "c"), b"C")?;
+        let in_default = b.list("/registry/pods/default")?;
         let keys: Vec<&str> = in_default.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             keys,
             vec!["/registry/pods/default/a", "/registry/pods/default/b"]
         );
         // The whole-resource prefix sees all three.
-        assert_eq!(b.list("/registry/pods").expect("all").len(), 3);
+        assert_eq!(b.list("/registry/pods")?.len(), 3);
+        Ok(())
+    }
+
+    // --- pinned revisions and error statuses ---------------------------------
+
+    #[test]
+    fn create_and_update_return_the_new_revision_or_a_pinned_status() {
+        let mut b = KineBackend::new();
+        assert_eq!(b.revision(), 0);
+        assert_eq!(b.create("/registry/pods/default/a", b"1"), Ok(1));
+        assert_eq!(b.create("/registry/pods/default/b", b"1"), Ok(2));
+        assert_eq!(
+            b.create("/registry/pods/default/a", b"2"),
+            Err(Status::already_exists(
+                "key \"/registry/pods/default/a\" already exists"
+            ))
+        );
+        assert_eq!(b.update("/registry/pods/default/a", b"3"), Ok(3));
+        assert_eq!(
+            b.update("/registry/pods/default/ghost", b"x"),
+            Err(Status::not_found(
+                "key \"/registry/pods/default/ghost\" not found"
+            ))
+        );
+        // The rejected create and update consumed no revision and wrote nothing.
+        assert_eq!(b.revision(), 3);
+        assert_eq!(b.get("/registry/pods/default/a"), Ok(Some(b"3".to_vec())));
+        assert_eq!(b.get("/registry/pods/default/ghost"), Ok(None));
     }
 }

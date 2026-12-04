@@ -70,13 +70,13 @@ impl TokenAuthenticator {
 
 impl Authenticator for TokenAuthenticator {
     fn authenticate(&self, req: &Request) -> Result<Option<UserInfo>> {
-        match bearer_token(req) {
-            None => Ok(None),
-            Some(tok) => match self.tokens.get(tok) {
-                Some(user) => Ok(Some(user.clone())),
-                None => Err(Status::unauthorized("invalid bearer token")),
-            },
-        }
+        let Some(tok) = bearer_token(req) else {
+            return Ok(None);
+        };
+        self.tokens
+            .get(tok)
+            .map(|user| Some(user.clone()))
+            .ok_or_else(|| Status::unauthorized("invalid bearer token"))
     }
 }
 
@@ -95,7 +95,7 @@ pub struct RequestHeaderAuthenticator;
 impl RequestHeaderAuthenticator {
     /// A new authenticator.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 }
@@ -103,8 +103,7 @@ impl RequestHeaderAuthenticator {
 impl Authenticator for RequestHeaderAuthenticator {
     fn authenticate(&self, req: &Request) -> Result<Option<UserInfo>> {
         match req.headers.get("x-remote-user") {
-            None => Ok(None),
-            Some(name) if name.is_empty() => Ok(None),
+            None | Some("") => Ok(None),
             Some(name) => {
                 let groups = req
                     .headers
@@ -140,10 +139,12 @@ impl Authenticator for AnonymousAuthenticator {
     }
 }
 
-/// An ordered chain of authenticators. The first to recognize a credential wins;
-/// a presented-but-invalid credential short-circuits with `401`. If no
-/// authenticator produces an identity, the request is treated as anonymous when
-/// `allow_anonymous` is set, otherwise rejected `401`.
+/// An ordered chain of authenticators.
+///
+/// The first to recognize a credential wins; a presented-but-invalid
+/// credential short-circuits with `401`. If no authenticator produces an
+/// identity, the request is treated as anonymous when `allow_anonymous` is
+/// set, otherwise rejected `401`.
 #[derive(Default)]
 pub struct AuthenticatorChain {
     delegates: Vec<Box<dyn Authenticator>>,
@@ -166,7 +167,7 @@ impl AuthenticatorChain {
 
     /// Enable/disable the anonymous fallthrough (builder style).
     #[must_use]
-    pub fn allow_anonymous(mut self, allow: bool) -> Self {
+    pub const fn allow_anonymous(mut self, allow: bool) -> Self {
         self.allow_anonymous = allow;
         self
     }
@@ -218,13 +219,15 @@ mod tests {
     use crate::rbac::UserInfo;
     use crate::status::StatusReason;
 
-    fn req_with_auth(value: &str) -> Request {
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn req_with_auth(value: &str) -> TestResult<Request> {
         let raw = format!("GET /api/v1/pods HTTP/1.1\r\nAuthorization: {value}\r\n\r\n");
-        Request::parse(raw.as_bytes()).expect("parse")
+        Ok(Request::parse(raw.as_bytes())?)
     }
 
-    fn req_no_auth() -> Request {
-        Request::parse(b"GET /api/v1/pods HTTP/1.1\r\n\r\n").expect("parse")
+    fn req_no_auth() -> TestResult<Request> {
+        Ok(Request::parse(b"GET /api/v1/pods HTTP/1.1\r\n\r\n")?)
     }
 
     #[test]
@@ -234,128 +237,131 @@ mod tests {
     }
 
     #[test]
-    fn token_authenticator_accepts_valid_bearer() {
+    fn token_authenticator_accepts_valid_bearer() -> TestResult {
         let auth = TokenAuthenticator::new().with_token(
             "s3cret",
             UserInfo::new("admin").with_groups(&["system:masters"]),
         );
         let user = auth
-            .authenticate(&req_with_auth("Bearer s3cret"))
-            .expect("ok")
-            .expect("some");
+            .authenticate(&req_with_auth("Bearer s3cret")?)?
+            .ok_or("the token authenticator had no opinion")?;
         assert_eq!(user.name, "admin");
         assert_eq!(user.groups, vec!["system:masters".to_string()]);
+        Ok(())
     }
 
     #[test]
-    fn token_authenticator_no_header_is_no_opinion() {
+    fn token_authenticator_no_header_is_no_opinion() -> TestResult {
         let auth = TokenAuthenticator::new().with_token("t", UserInfo::new("u"));
-        assert!(auth.authenticate(&req_no_auth()).expect("ok").is_none());
+        assert!(auth.authenticate(&req_no_auth()?)?.is_none());
+        Ok(())
     }
 
     #[test]
-    fn token_authenticator_unknown_token_is_401() {
+    fn token_authenticator_unknown_token_is_401() -> TestResult {
         let auth = TokenAuthenticator::new().with_token("good", UserInfo::new("u"));
-        let err = auth
-            .authenticate(&req_with_auth("Bearer bad"))
-            .expect_err("401");
+        let Err(err) = auth.authenticate(&req_with_auth("Bearer bad")?) else {
+            return Err("an unknown token was accepted".into());
+        };
         assert_eq!(err.code, 401);
         assert_eq!(err.reason, StatusReason::Unauthorized);
+        Ok(())
     }
 
     #[test]
-    fn token_authenticator_non_bearer_scheme_is_no_opinion() {
+    fn token_authenticator_non_bearer_scheme_is_no_opinion() -> TestResult {
         let auth = TokenAuthenticator::new().with_token("t", UserInfo::new("u"));
         // A Basic credential is simply not handled by the token authenticator.
-        assert!(
-            auth.authenticate(&req_with_auth("Basic abc"))
-                .expect("ok")
-                .is_none()
-        );
+        assert!(auth.authenticate(&req_with_auth("Basic abc")?)?.is_none());
+        Ok(())
     }
 
     #[test]
-    fn request_header_authenticator_reads_user_and_groups() {
+    fn request_header_authenticator_reads_user_and_groups() -> TestResult {
         let raw = "GET /api/v1/pods HTTP/1.1\r\nX-Remote-User: alice\r\nX-Remote-Group: system:masters\r\nX-Remote-Group: dev\r\n\r\n";
-        let req = Request::parse(raw.as_bytes()).expect("parse");
+        let req = Request::parse(raw.as_bytes())?;
         let user = RequestHeaderAuthenticator
-            .authenticate(&req)
-            .expect("ok")
-            .expect("some");
+            .authenticate(&req)?
+            .ok_or("the request-header authenticator had no opinion")?;
         assert_eq!(user.name, "alice");
         assert_eq!(
             user.groups,
             vec!["system:masters".to_string(), "dev".to_string()]
         );
+        Ok(())
     }
 
     #[test]
-    fn request_header_authenticator_no_header_is_no_opinion() {
+    fn request_header_authenticator_no_header_is_no_opinion() -> TestResult {
         assert!(
             RequestHeaderAuthenticator
-                .authenticate(&req_no_auth())
-                .expect("ok")
+                .authenticate(&req_no_auth()?)?
                 .is_none()
         );
+        Ok(())
     }
 
     #[test]
-    fn anonymous_authenticator_yields_system_anonymous() {
+    fn anonymous_authenticator_yields_system_anonymous() -> TestResult {
         let user = AnonymousAuthenticator
-            .authenticate(&req_no_auth())
-            .expect("ok")
-            .expect("some");
+            .authenticate(&req_no_auth()?)?
+            .ok_or("the anonymous authenticator had no opinion")?;
         assert_eq!(user.name, "system:anonymous");
         assert_eq!(user.groups, vec!["system:unauthenticated".to_string()]);
+        Ok(())
     }
 
     #[test]
-    fn chain_valid_token_wins() {
+    fn chain_valid_token_wins() -> TestResult {
         let chain = AuthenticatorChain::new()
             .with(Box::new(
                 TokenAuthenticator::new().with_token("k", UserInfo::new("node")),
             ))
             .allow_anonymous(true);
-        let user = chain
-            .authenticate(&req_with_auth("Bearer k"))
-            .expect("authn");
+        let user = chain.authenticate(&req_with_auth("Bearer k")?)?;
         assert_eq!(user.name, "node");
+        Ok(())
     }
 
     #[test]
-    fn chain_no_creds_falls_through_to_anonymous_when_enabled() {
+    fn chain_no_creds_falls_through_to_anonymous_when_enabled() -> TestResult {
         let chain = AuthenticatorChain::new()
             .with(Box::new(
                 TokenAuthenticator::new().with_token("k", UserInfo::new("node")),
             ))
             .allow_anonymous(true);
-        let user = chain.authenticate(&req_no_auth()).expect("anon");
+        let user = chain.authenticate(&req_no_auth()?)?;
         assert_eq!(user.name, "system:anonymous");
+        Ok(())
     }
 
     #[test]
-    fn chain_no_creds_is_401_when_anonymous_disabled() {
+    fn chain_no_creds_is_401_when_anonymous_disabled() -> TestResult {
         let chain = AuthenticatorChain::new()
             .with(Box::new(
                 TokenAuthenticator::new().with_token("k", UserInfo::new("node")),
             ))
             .allow_anonymous(false);
-        let err = chain.authenticate(&req_no_auth()).expect_err("401");
+        let Err(err) = chain.authenticate(&req_no_auth()?) else {
+            return Err("a request without credentials was accepted".into());
+        };
         assert_eq!(err.code, 401);
+        Ok(())
     }
 
     #[test]
-    fn chain_invalid_token_short_circuits_401() {
+    fn chain_invalid_token_short_circuits_401() -> TestResult {
         let chain = AuthenticatorChain::new()
             .with(Box::new(
                 TokenAuthenticator::new().with_token("k", UserInfo::new("node")),
             ))
             .allow_anonymous(true);
         // Even with anonymous enabled, a *presented* bad token is a hard 401.
-        let err = chain
-            .authenticate(&req_with_auth("Bearer wrong"))
-            .expect_err("401");
+        let Err(err) = chain.authenticate(&req_with_auth("Bearer wrong")?) else {
+            return Err("an invalid token was accepted".into());
+        };
         assert_eq!(err.code, 401);
+        Ok(())
     }
 
     // --- implicit system:authenticated group --------------------------------
@@ -364,73 +370,130 @@ mod tests {
     // built-in group grant all logged-in users.
 
     #[test]
-    fn chain_adds_system_authenticated_group_to_authenticated_user() {
+    fn chain_adds_system_authenticated_group_to_authenticated_user() -> TestResult {
         let chain = AuthenticatorChain::new().with(Box::new(
             TokenAuthenticator::new().with_token("k", UserInfo::new("alice")),
         ));
-        let user = chain
-            .authenticate(&req_with_auth("Bearer k"))
-            .expect("authn");
+        let user = chain.authenticate(&req_with_auth("Bearer k")?)?;
         assert_eq!(user.name, "alice");
         assert!(
             user.groups.contains(&"system:authenticated".to_string()),
             "groups: {:?}",
             user.groups
         );
+        Ok(())
     }
 
     #[test]
-    fn chain_preserves_authenticator_groups_and_appends_authenticated() {
+    fn chain_preserves_authenticator_groups_and_appends_authenticated() -> TestResult {
         let chain = AuthenticatorChain::new().with(Box::new(
             TokenAuthenticator::new().with_token("k", UserInfo::new("alice").with_groups(&["dev"])),
         ));
-        let user = chain
-            .authenticate(&req_with_auth("Bearer k"))
-            .expect("authn");
+        let user = chain.authenticate(&req_with_auth("Bearer k")?)?;
         assert!(user.groups.contains(&"dev".to_string()));
         assert!(user.groups.contains(&"system:authenticated".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn chain_does_not_duplicate_system_authenticated() {
+    fn chain_does_not_duplicate_system_authenticated() -> TestResult {
         // An authenticator that already lists the group must not get a duplicate.
         let chain = AuthenticatorChain::new().with(Box::new(TokenAuthenticator::new().with_token(
             "k",
             UserInfo::new("alice").with_groups(&["system:authenticated"]),
         )));
-        let user = chain
-            .authenticate(&req_with_auth("Bearer k"))
-            .expect("authn");
+        let user = chain.authenticate(&req_with_auth("Bearer k")?)?;
         let count = user
             .groups
             .iter()
             .filter(|g| *g == "system:authenticated")
             .count();
         assert_eq!(count, 1, "groups: {:?}", user.groups);
+        Ok(())
     }
 
     #[test]
-    fn chain_does_not_add_authenticated_to_anonymous() {
+    fn chain_does_not_add_authenticated_to_anonymous() -> TestResult {
         // The anonymous fallthrough stays `system:unauthenticated` only.
         let chain = AuthenticatorChain::new()
             .with(Box::new(
                 TokenAuthenticator::new().with_token("k", UserInfo::new("node")),
             ))
             .allow_anonymous(true);
-        let user = chain.authenticate(&req_no_auth()).expect("anon");
+        let user = chain.authenticate(&req_no_auth()?)?;
         assert_eq!(user.name, "system:anonymous");
         assert!(!user.groups.contains(&"system:authenticated".to_string()));
         assert!(user.groups.contains(&"system:unauthenticated".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn anonymous_authenticator_delegate_is_not_marked_authenticated() {
+    fn anonymous_authenticator_delegate_is_not_marked_authenticated() -> TestResult {
         // If AnonymousAuthenticator is wired as a delegate (it always returns an
         // identity), the system:anonymous user it yields must NOT be tagged
         // system:authenticated — it is recognised as the anonymous identity.
         let chain = AuthenticatorChain::new().with(Box::new(AnonymousAuthenticator));
-        let user = chain.authenticate(&req_no_auth()).expect("anon");
+        let user = chain.authenticate(&req_no_auth()?)?;
         assert_eq!(user.name, "system:anonymous");
         assert!(!user.groups.contains(&"system:authenticated".to_string()));
+        Ok(())
+    }
+
+    // --- pinned authenticator outcomes ---------------------------------------
+
+    fn req_with_headers(headers: &str) -> TestResult<Request> {
+        let raw = format!("GET /api/v1/pods HTTP/1.1\r\n{headers}\r\n");
+        Ok(Request::parse(raw.as_bytes())?)
+    }
+
+    #[test]
+    fn token_authenticator_outcomes_are_pinned() -> TestResult {
+        let admin = UserInfo::new("admin").with_groups(&["system:masters"]);
+        let auth = TokenAuthenticator::new().with_token("s3cret", admin.clone());
+        let outcome = |headers: &str| -> TestResult<Result<Option<UserInfo>>> {
+            Ok(auth.authenticate(&req_with_headers(headers)?))
+        };
+        // No credential this authenticator handles: no opinion.
+        assert_eq!(outcome("")?, Ok(None));
+        assert_eq!(outcome("Authorization: Basic s3cret\r\n")?, Ok(None));
+        assert_eq!(outcome("Authorization: Bearer \r\n")?, Ok(None));
+        // A known token, with either spelling of the scheme.
+        assert_eq!(
+            outcome("Authorization: Bearer s3cret\r\n")?,
+            Ok(Some(admin.clone()))
+        );
+        assert_eq!(
+            outcome("Authorization: bearer  s3cret \r\n")?,
+            Ok(Some(admin))
+        );
+        // A presented but unknown token is a hard 401.
+        assert_eq!(
+            outcome("Authorization: Bearer wrong\r\n")?,
+            Err(Status::unauthorized("invalid bearer token"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn request_header_authenticator_ignores_an_empty_user() -> TestResult {
+        let outcome = |headers: &str| -> TestResult<Result<Option<UserInfo>>> {
+            Ok(RequestHeaderAuthenticator.authenticate(&req_with_headers(headers)?))
+        };
+        assert_eq!(outcome("X-Remote-Group: dev\r\n")?, Ok(None));
+        // An empty user name is no identity, even with groups present.
+        assert_eq!(
+            outcome("X-Remote-User:\r\nX-Remote-Group: dev\r\n")?,
+            Ok(None)
+        );
+        assert_eq!(outcome("X-Remote-User:   \r\n")?, Ok(None));
+        assert_eq!(
+            outcome("X-Remote-User: alice\r\n")?,
+            Ok(Some(UserInfo::new("alice")))
+        );
+        assert_eq!(
+            outcome("X-Remote-User: alice\r\nX-Remote-Group: dev\r\nX-Remote-Group: ops\r\n")?,
+            Ok(Some(UserInfo::new("alice").with_groups(&["dev", "ops"])))
+        );
+        Ok(())
     }
 }

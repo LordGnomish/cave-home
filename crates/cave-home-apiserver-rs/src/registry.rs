@@ -75,7 +75,7 @@ fn store_key(namespace: &str, name: &str) -> String {
 /// monotonic resourceVersion counter and a bounded watch-event history.
 #[derive(Debug, Default)]
 pub struct Registry {
-    /// gvr -> (store_key -> object)
+    /// gvr -> (`store_key` -> object)
     stores: BTreeMap<GroupVersionResource, BTreeMap<String, Value>>,
     /// Monotonic resourceVersion counter (shared across all resources, as in
     /// upstream where it derives from a single etcd revision).
@@ -95,11 +95,11 @@ impl Registry {
 
     /// The current global resourceVersion.
     #[must_use]
-    pub fn resource_version(&self) -> u64 {
+    pub const fn resource_version(&self) -> u64 {
         self.rv
     }
 
-    fn next_rv(&mut self) -> u64 {
+    const fn next_rv(&mut self) -> u64 {
         self.rv += 1;
         self.rv
     }
@@ -150,12 +150,7 @@ impl Registry {
             )));
         }
         let key = store_key(&m.namespace, &m.name);
-        if self
-            .stores
-            .get(gvr)
-            .map(|s| s.contains_key(&key))
-            .unwrap_or(false)
-        {
+        if self.stores.get(gvr).is_some_and(|s| s.contains_key(&key)) {
             return Err(Status::already_exists(format!(
                 "{} \"{}\" already exists",
                 gvr.resource, m.name
@@ -318,7 +313,7 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_merge_patch(&existing, patch_doc);
-        self.apply_patched(gvr, namespace, name, existing, patched)
+        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
     }
 
     /// PATCH with an RFC 6902 JSON Patch op list.
@@ -334,23 +329,26 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_json_patch(&existing, ops)?;
-        self.apply_patched(gvr, namespace, name, existing, patched)
+        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
     }
 
+    /// Store `patched` in place of `existing`: keep the stored uid, take the
+    /// next resourceVersion, bump the generation if the spec changed, and
+    /// record a Modified event. Returns the object as stored.
     fn apply_patched(
         &mut self,
         gvr: &GroupVersionResource,
         namespace: &str,
         name: &str,
-        existing: Value,
+        existing: &Value,
         mut patched: Value,
-    ) -> Result<Value> {
-        let current = meta::read_meta(&existing);
+    ) -> Value {
+        let current = meta::read_meta(existing);
         let rv = self.next_rv();
         let mut new_meta = meta::read_meta(&patched);
-        new_meta.uid = current.uid.clone();
+        new_meta.uid.clone_from(&current.uid);
         new_meta.resource_version = rv.to_string();
-        new_meta.generation = if meta::spec_changed(&existing, &patched) {
+        new_meta.generation = if meta::spec_changed(existing, &patched) {
             current.generation + 1
         } else {
             current.generation
@@ -362,7 +360,7 @@ impl Registry {
             .or_default()
             .insert(key, patched.clone());
         self.record(gvr, WatchEventKind::Modified, patched.clone(), rv);
-        Ok(patched)
+        patched
     }
 
     /// DELETE: finalizer-aware. If finalizers remain, the object is *not*
@@ -426,10 +424,7 @@ impl Registry {
                 s.values()
                     .filter(|o| {
                         let m = meta::read_meta(o);
-                        opts.namespace
-                            .as_ref()
-                            .map(|ns| &m.namespace == ns)
-                            .unwrap_or(true)
+                        opts.namespace.as_ref().is_none_or(|ns| &m.namespace == ns)
                             && opts.label_selector.matches(&m.labels)
                             && opts.field_selector.matches(o)
                     })
@@ -512,6 +507,8 @@ mod tests {
     use super::*;
     use crate::json::obj;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn pods() -> GroupVersionResource {
         GroupVersionResource::new("", "v1", "pods")
     }
@@ -524,30 +521,37 @@ mod tests {
     }
 
     #[test]
-    fn create_assigns_rv_uid_generation() {
+    fn create_assigns_rv_uid_generation() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "nginx")).expect("create");
+        let created = r.create(&pods(), pod("default", "nginx"))?;
         let m = meta::read_meta(&created);
         assert_eq!(m.resource_version, "1");
         assert_eq!(m.generation, 1);
         assert!(m.uid.starts_with("uid-"));
+        Ok(())
     }
 
     #[test]
-    fn create_duplicate_is_already_exists() {
+    fn create_duplicate_is_already_exists() -> TestResult {
         let mut r = Registry::new();
-        r.create(&pods(), pod("default", "nginx")).expect("first");
-        let err = r.create(&pods(), pod("default", "nginx")).expect_err("dup");
+        r.create(&pods(), pod("default", "nginx"))?;
+        let Err(err) = r.create(&pods(), pod("default", "nginx")) else {
+            return Err("a second create of the same name succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::AlreadyExists);
         assert_eq!(err.code, 409);
+        Ok(())
     }
 
     #[test]
-    fn get_missing_is_not_found() {
+    fn get_missing_is_not_found() -> TestResult {
         let r = Registry::new();
-        let err = r.get(&pods(), "default", "ghost").expect_err("missing");
+        let Err(err) = r.get(&pods(), "default", "ghost") else {
+            return Err("a missing object was found".into());
+        };
         assert_eq!(err.reason, StatusReason::NotFound);
         assert_eq!(err.code, 404);
+        Ok(())
     }
 
     #[test]
@@ -555,17 +559,17 @@ mod tests {
         let r = Registry::new();
         let gvr = GroupVersionResource::new("x.io", "v1", "widgets");
         assert_eq!(
-            r.get(&gvr, "default", "a").unwrap_err().reason,
-            StatusReason::NotFound
+            r.get(&gvr, "default", "a").map_err(|e| e.reason),
+            Err(StatusReason::NotFound)
         );
     }
 
     #[test]
-    fn update_with_stale_rv_conflicts() {
+    fn update_with_stale_rv_conflicts() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "nginx")).expect("create");
+        let created = r.create(&pods(), pod("default", "nginx"))?;
         // Stale: pretend client still holds rv "0".
-        let mut stale = created.clone();
+        let mut stale = created;
         meta::write_meta(
             &mut stale,
             &ObjectMeta {
@@ -575,43 +579,48 @@ mod tests {
                 ..ObjectMeta::default()
             },
         );
-        let err = r.update(&pods(), stale).expect_err("conflict");
+        let Err(err) = r.update(&pods(), stale) else {
+            return Err("an update with a stale resourceVersion succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::Conflict);
         assert_eq!(err.code, 409);
+        Ok(())
     }
 
     #[test]
-    fn update_with_current_rv_succeeds_and_bumps_rv() {
+    fn update_with_current_rv_succeeds_and_bumps_rv() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "nginx")).expect("create");
-        let updated = r.update(&pods(), created).expect("update");
+        let created = r.create(&pods(), pod("default", "nginx"))?;
+        let updated = r.update(&pods(), created)?;
         let m = meta::read_meta(&updated);
         assert_eq!(m.resource_version, "2");
+        Ok(())
     }
 
     #[test]
-    fn generation_bumps_only_on_spec_change() {
+    fn generation_bumps_only_on_spec_change() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "d");
         o.insert("spec", obj([("replicas", Value::from(1_i64))]));
-        let created = r.create(&pods(), o).expect("create");
+        let created = r.create(&pods(), o)?;
         assert_eq!(meta::read_meta(&created).generation, 1);
 
         // status-only change: no generation bump.
-        let mut same_spec = created.clone();
+        let mut same_spec = created;
         same_spec.insert("status", obj([("ready", Value::from(true))]));
-        let u1 = r.update(&pods(), same_spec).expect("update1");
+        let u1 = r.update(&pods(), same_spec)?;
         assert_eq!(meta::read_meta(&u1).generation, 1);
 
         // spec change: generation bumps.
-        let mut new_spec = u1.clone();
+        let mut new_spec = u1;
         new_spec.insert("spec", obj([("replicas", Value::from(3_i64))]));
-        let u2 = r.update(&pods(), new_spec).expect("update2");
+        let u2 = r.update(&pods(), new_spec)?;
         assert_eq!(meta::read_meta(&u2).generation, 2);
+        Ok(())
     }
 
     #[test]
-    fn delete_with_finalizers_sets_deletion_timestamp_and_keeps_object() {
+    fn delete_with_finalizers_sets_deletion_timestamp_and_keeps_object() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "p");
         o.insert(
@@ -625,8 +634,8 @@ mod tests {
                 ),
             ]),
         );
-        r.create(&pods(), o).expect("create");
-        let (obj_after, removed) = r.delete(&pods(), "default", "p").expect("delete");
+        r.create(&pods(), o)?;
+        let (obj_after, removed) = r.delete(&pods(), "default", "p")?;
         assert!(
             !removed,
             "object must NOT be removed while finalizers present"
@@ -634,10 +643,11 @@ mod tests {
         assert!(meta::read_meta(&obj_after).is_being_deleted());
         // Still gettable.
         assert!(r.get(&pods(), "default", "p").is_ok());
+        Ok(())
     }
 
     #[test]
-    fn delete_after_finalizers_cleared_removes_object() {
+    fn delete_after_finalizers_cleared_removes_object() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "p");
         o.insert(
@@ -651,49 +661,49 @@ mod tests {
                 ),
             ]),
         );
-        let created = r.create(&pods(), o).expect("create");
-        r.delete(&pods(), "default", "p").expect("mark");
+        let created = r.create(&pods(), o)?;
+        r.delete(&pods(), "default", "p")?;
 
         // Controller clears finalizers via update.
-        let mut cleared = r.get(&pods(), "default", "p").expect("get");
+        let mut cleared = r.get(&pods(), "default", "p")?;
         let mut m = meta::read_meta(&cleared);
         m.finalizers.clear();
-        m.resource_version =
-            meta::read_meta(&r.get(&pods(), "default", "p").unwrap()).resource_version;
+        m.resource_version = meta::read_meta(&r.get(&pods(), "default", "p")?).resource_version;
         let _ = created;
         meta::write_meta(&mut cleared, &m);
-        r.update(&pods(), cleared).expect("clear finalizers");
+        r.update(&pods(), cleared)?;
 
-        let (_, removed) = r.delete(&pods(), "default", "p").expect("final delete");
+        let (_, removed) = r.delete(&pods(), "default", "p")?;
         assert!(removed);
         assert!(r.get(&pods(), "default", "p").is_err());
+        Ok(())
     }
 
     #[test]
-    fn delete_without_finalizers_removes_immediately() {
+    fn delete_without_finalizers_removes_immediately() -> TestResult {
         let mut r = Registry::new();
-        r.create(&pods(), pod("default", "p")).expect("create");
-        let (_, removed) = r.delete(&pods(), "default", "p").expect("delete");
+        r.create(&pods(), pod("default", "p"))?;
+        let (_, removed) = r.delete(&pods(), "default", "p")?;
         assert!(removed);
         assert!(r.get(&pods(), "default", "p").is_err());
+        Ok(())
     }
 
     #[test]
-    fn patch_merge_updates_field() {
+    fn patch_merge_updates_field() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "p");
         o.insert("spec", obj([("replicas", Value::from(1_i64))]));
-        r.create(&pods(), o).expect("create");
+        r.create(&pods(), o)?;
         let patch = obj([("spec", obj([("replicas", Value::from(5_i64))]))]);
-        let out = r
-            .patch_merge(&pods(), "default", "p", &patch)
-            .expect("patch");
+        let out = r.patch_merge(&pods(), "default", "p", &patch)?;
         assert_eq!(out.pointer("spec.replicas"), Some(&Value::from(5_i64)));
         assert_eq!(meta::read_meta(&out).generation, 2);
+        Ok(())
     }
 
     #[test]
-    fn list_filters_by_label_selector() {
+    fn list_filters_by_label_selector() -> TestResult {
         let mut r = Registry::new();
         let mut a = pod("default", "a");
         a.insert(
@@ -704,85 +714,96 @@ mod tests {
                 ("labels", obj([("app", Value::from("web"))])),
             ]),
         );
-        r.create(&pods(), a).expect("a");
-        r.create(&pods(), pod("default", "b")).expect("b");
+        r.create(&pods(), a)?;
+        r.create(&pods(), pod("default", "b"))?;
 
-        let mut opts = ListOptions::default();
-        opts.label_selector = LabelSelector::parse("app=web").expect("sel");
-        let res = r.list(&pods(), &opts).expect("list");
+        let opts = ListOptions {
+            label_selector: LabelSelector::parse("app=web")?,
+            ..ListOptions::default()
+        };
+        let res = r.list(&pods(), &opts)?;
         assert_eq!(res.items.len(), 1);
         assert_eq!(meta::read_meta(&res.items[0]).name, "a");
+        Ok(())
     }
 
     #[test]
-    fn list_filters_by_field_selector_namespace() {
+    fn list_filters_by_field_selector_namespace() -> TestResult {
         let mut r = Registry::new();
-        r.create(&pods(), pod("ns1", "a")).expect("a");
-        r.create(&pods(), pod("ns2", "b")).expect("b");
-        let mut opts = ListOptions::default();
-        opts.field_selector = FieldSelector::parse("metadata.namespace=ns1").expect("fs");
-        let res = r.list(&pods(), &opts).expect("list");
+        r.create(&pods(), pod("ns1", "a"))?;
+        r.create(&pods(), pod("ns2", "b"))?;
+        let opts = ListOptions {
+            field_selector: FieldSelector::parse("metadata.namespace=ns1")?,
+            ..ListOptions::default()
+        };
+        let res = r.list(&pods(), &opts)?;
         assert_eq!(res.items.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn list_pagination_with_limit_and_continue() {
+    fn list_pagination_with_limit_and_continue() -> TestResult {
         let mut r = Registry::new();
         for n in ["a", "b", "c", "d", "e"] {
-            r.create(&pods(), pod("default", n)).expect("create");
+            r.create(&pods(), pod("default", n))?;
         }
         let mut opts = ListOptions {
             limit: 2,
             ..ListOptions::default()
         };
-        let page1 = r.list(&pods(), &opts).expect("page1");
+        let page1 = r.list(&pods(), &opts)?;
         assert_eq!(page1.items.len(), 2);
         assert_eq!(meta::read_meta(&page1.items[0]).name, "a");
-        let token = page1.continue_token.clone().expect("more pages");
+        let token = page1
+            .continue_token
+            .ok_or("the first page has no continue token")?;
 
         opts.continue_token = Some(token);
-        let page2 = r.list(&pods(), &opts).expect("page2");
+        let page2 = r.list(&pods(), &opts)?;
         assert_eq!(page2.items.len(), 2);
         assert_eq!(meta::read_meta(&page2.items[0]).name, "c");
 
-        opts.continue_token = page2.continue_token.clone();
-        let page3 = r.list(&pods(), &opts).expect("page3");
+        opts.continue_token = page2.continue_token;
+        let page3 = r.list(&pods(), &opts)?;
         assert_eq!(page3.items.len(), 1);
         assert!(page3.continue_token.is_none());
+        Ok(())
     }
 
     #[test]
-    fn list_namespace_scoping() {
+    fn list_namespace_scoping() -> TestResult {
         let mut r = Registry::new();
-        r.create(&pods(), pod("ns1", "a")).expect("a");
-        r.create(&pods(), pod("ns2", "b")).expect("b");
+        r.create(&pods(), pod("ns1", "a"))?;
+        r.create(&pods(), pod("ns2", "b"))?;
         let opts = ListOptions {
             namespace: Some("ns1".into()),
             ..ListOptions::default()
         };
-        let res = r.list(&pods(), &opts).expect("list");
+        let res = r.list(&pods(), &opts)?;
         assert_eq!(res.items.len(), 1);
         assert_eq!(meta::read_meta(&res.items[0]).namespace, "ns1");
+        Ok(())
     }
 
     #[test]
-    fn watch_replays_events_after_rv() {
+    fn watch_replays_events_after_rv() -> TestResult {
         let mut r = Registry::new();
-        r.create(&pods(), pod("default", "a")).expect("a"); // rv 1
-        r.create(&pods(), pod("default", "b")).expect("b"); // rv 2
-        let events = r.watch_since(&pods(), 1).expect("watch");
+        r.create(&pods(), pod("default", "a"))?; // rv 1
+        r.create(&pods(), pod("default", "b"))?; // rv 2
+        let events = r.watch_since(&pods(), 1)?;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, WatchEventKind::Added);
         assert_eq!(events[0].resource_version, 2);
+        Ok(())
     }
 
     #[test]
-    fn watch_includes_modify_and_delete() {
+    fn watch_includes_modify_and_delete() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "a")).expect("a"); // rv1
-        r.update(&pods(), created).expect("u"); // rv2
-        r.delete(&pods(), "default", "a").expect("d"); // rv3
-        let events = r.watch_since(&pods(), 0).expect("watch");
+        let created = r.create(&pods(), pod("default", "a"))?; // rv1
+        r.update(&pods(), created)?; // rv2
+        r.delete(&pods(), "default", "a")?; // rv3
+        let events = r.watch_since(&pods(), 0)?;
         let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
         assert_eq!(
             kinds,
@@ -792,32 +813,34 @@ mod tests {
                 WatchEventKind::Deleted
             ]
         );
+        Ok(())
     }
 
     #[test]
-    fn create_rejects_missing_name() {
+    fn create_rejects_missing_name() -> TestResult {
         let mut r = Registry::new();
-        let err = r
-            .create(&pods(), obj([("metadata", Value::object())]))
-            .expect_err("no name");
+        let Err(err) = r.create(&pods(), obj([("metadata", Value::object())])) else {
+            return Err("a create without a name succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::Invalid);
+        Ok(())
     }
 
     // --- /status subresource semantics (Kubernetes API conventions) ---------
 
     #[test]
-    fn update_status_persists_only_status_and_ignores_spec() {
+    fn update_status_persists_only_status_and_ignores_spec() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "web");
         o.insert("spec", obj([("replicas", Value::from(1_i64))]));
-        let created = r.create(&pods(), o).expect("create"); // rv1, gen1
+        let created = r.create(&pods(), o)?; // rv1, gen1
 
         // A status write that ALSO tries to change spec: spec must be ignored.
-        let mut submit = created.clone();
+        let mut submit = created;
         submit.insert("spec", obj([("replicas", Value::from(99_i64))]));
         submit.insert("status", obj([("readyReplicas", Value::from(1_i64))]));
 
-        let out = r.update_status(&pods(), submit).expect("update_status");
+        let out = r.update_status(&pods(), submit)?;
         // Spec is preserved from the stored object, not the client's submission.
         assert_eq!(out.pointer("spec.replicas"), Some(&Value::from(1_i64)));
         // Status is taken from the submission.
@@ -825,29 +848,31 @@ mod tests {
             out.pointer("status.readyReplicas"),
             Some(&Value::from(1_i64))
         );
+        Ok(())
     }
 
     #[test]
-    fn update_status_bumps_rv_but_never_generation() {
+    fn update_status_bumps_rv_but_never_generation() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "web");
         o.insert("spec", obj([("replicas", Value::from(2_i64))]));
-        let created = r.create(&pods(), o).expect("create"); // rv1 gen1
+        let created = r.create(&pods(), o)?; // rv1 gen1
         assert_eq!(meta::read_meta(&created).generation, 1);
 
-        let mut submit = created.clone();
+        let mut submit = created;
         submit.insert("status", obj([("ready", Value::from(true))]));
-        let out = r.update_status(&pods(), submit).expect("update_status");
+        let out = r.update_status(&pods(), submit)?;
         let m = meta::read_meta(&out);
         assert_eq!(m.resource_version, "2"); // rv bumped
         assert_eq!(m.generation, 1); // generation NOT bumped by a status write
+        Ok(())
     }
 
     #[test]
-    fn update_status_with_stale_rv_conflicts() {
+    fn update_status_with_stale_rv_conflicts() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "web")).expect("create");
-        let mut stale = created.clone();
+        let created = r.create(&pods(), pod("default", "web"))?;
+        let mut stale = created;
         meta::write_meta(
             &mut stale,
             &ObjectMeta {
@@ -858,31 +883,187 @@ mod tests {
             },
         );
         stale.insert("status", obj([("ready", Value::from(true))]));
-        let err = r.update_status(&pods(), stale).expect_err("conflict");
+        let Err(err) = r.update_status(&pods(), stale) else {
+            return Err("a status update with a stale resourceVersion succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::Conflict);
         assert_eq!(err.code, 409);
+        Ok(())
     }
 
     #[test]
-    fn update_status_on_missing_object_is_not_found() {
+    fn update_status_on_missing_object_is_not_found() -> TestResult {
         let mut r = Registry::new();
         let mut o = pod("default", "ghost");
         o.insert("status", obj([("ready", Value::from(true))]));
-        let err = r.update_status(&pods(), o).expect_err("missing");
+        let Err(err) = r.update_status(&pods(), o) else {
+            return Err("a status update of a missing object succeeded".into());
+        };
         assert_eq!(err.reason, StatusReason::NotFound);
         assert_eq!(err.code, 404);
+        Ok(())
     }
 
     #[test]
-    fn update_status_emits_modified_watch_event() {
+    fn update_status_emits_modified_watch_event() -> TestResult {
         let mut r = Registry::new();
-        let created = r.create(&pods(), pod("default", "web")).expect("create"); // rv1 Added
-        let mut submit = created.clone();
+        let created = r.create(&pods(), pod("default", "web"))?; // rv1 Added
+        let mut submit = created;
         submit.insert("status", obj([("ready", Value::from(true))]));
-        r.update_status(&pods(), submit).expect("update_status"); // rv2 Modified
-        let events = r.watch_since(&pods(), 1).expect("watch");
+        r.update_status(&pods(), submit)?; // rv2 Modified
+        let events = r.watch_since(&pods(), 1)?;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, WatchEventKind::Modified);
         assert_eq!(events[0].resource_version, 2);
+        Ok(())
+    }
+
+    // --- pinned duplicate detection, list scoping and patch bookkeeping -----
+
+    /// `namespace/name` of every item, in list order.
+    fn keys(items: &[Value]) -> Vec<String> {
+        items
+            .iter()
+            .map(|o| {
+                let m = meta::read_meta(o);
+                format!("{}/{}", m.namespace, m.name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_duplicate_is_the_same_name_in_the_same_namespace_and_resource() -> TestResult {
+        let mut r = Registry::new();
+        let services = GroupVersionResource::new("", "v1", "services");
+        r.create(&pods(), pod("default", "nginx"))?;
+        // Same name elsewhere is not a duplicate.
+        r.create(&pods(), pod("other", "nginx"))?;
+        r.create(&services, pod("default", "nginx"))?;
+        assert_eq!(
+            r.create(&pods(), pod("default", "nginx")),
+            Err(Status::already_exists("pods \"nginx\" already exists"))
+        );
+        assert_eq!(
+            r.create(&services, pod("default", "nginx")),
+            Err(Status::already_exists("services \"nginx\" already exists"))
+        );
+        // A rejected create consumes no resourceVersion.
+        assert_eq!(r.resource_version(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn list_scopes_by_namespace_and_orders_by_namespace_then_name() -> TestResult {
+        let mut r = Registry::new();
+        for (ns, name) in [("b", "z"), ("a", "y"), ("a", "x"), ("b", "w")] {
+            r.create(&pods(), pod(ns, name))?;
+        }
+        let everywhere = r.list(&pods(), &ListOptions::default())?;
+        assert_eq!(keys(&everywhere.items), ["a/x", "a/y", "b/w", "b/z"]);
+        assert_eq!(everywhere.resource_version, 4);
+        assert_eq!(everywhere.continue_token, None);
+
+        let scoped = |namespace: &str| ListOptions {
+            namespace: Some(namespace.to_string()),
+            ..ListOptions::default()
+        };
+        assert_eq!(keys(&r.list(&pods(), &scoped("a"))?.items), ["a/x", "a/y"]);
+        assert_eq!(keys(&r.list(&pods(), &scoped("b"))?.items), ["b/w", "b/z"]);
+        assert_eq!(
+            keys(&r.list(&pods(), &scoped("missing"))?.items),
+            Vec::<String>::new()
+        );
+        // A resource nothing was ever stored for lists as empty.
+        let services = GroupVersionResource::new("", "v1", "services");
+        assert_eq!(r.list(&services, &scoped("a"))?.items, Vec::<Value>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn patch_keeps_the_uid_and_bumps_generation_only_on_a_spec_change() -> TestResult {
+        let mut r = Registry::new();
+        let mut o = pod("default", "p");
+        o.insert("spec", obj([("replicas", Value::from(1_i64))]));
+        r.create(&pods(), o)?; // rv 1, generation 1
+
+        // A metadata-only merge patch: the forged uid is discarded.
+        let forged = obj([(
+            "metadata",
+            obj([
+                ("uid", Value::from("forged")),
+                ("labels", obj([("a", Value::from("b"))])),
+            ]),
+        )]);
+        let merged = r.patch_merge(&pods(), "default", "p", &forged)?;
+        assert_eq!(
+            merged.to_json_string(),
+            r#"{"metadata":{"generation":1,"labels":{"a":"b"},"name":"p","namespace":"default","resourceVersion":"2","uid":"uid-00000001"},"spec":{"replicas":1}}"#
+        );
+
+        // A JSON patch that changes the spec bumps the generation.
+        let ops = [PatchOp::Replace {
+            path: "/spec/replicas".into(),
+            value: Value::from(5_i64),
+        }];
+        let patched = r.patch_json(&pods(), "default", "p", &ops)?;
+        assert_eq!(
+            patched.to_json_string(),
+            r#"{"metadata":{"generation":2,"labels":{"a":"b"},"name":"p","namespace":"default","resourceVersion":"3","uid":"uid-00000001"},"spec":{"replicas":5}}"#
+        );
+
+        // Both patches are stored and replayed as Modified events.
+        assert_eq!(r.get(&pods(), "default", "p")?, patched);
+        assert_eq!(
+            r.watch_since(&pods(), 1)?,
+            vec![
+                WatchEvent {
+                    kind: WatchEventKind::Modified,
+                    object: merged,
+                    resource_version: 2,
+                },
+                WatchEvent {
+                    kind: WatchEventKind::Modified,
+                    object: patched,
+                    resource_version: 3,
+                },
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn patch_of_a_missing_object_or_a_failing_json_patch_changes_nothing() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "p"))?;
+        assert_eq!(
+            r.patch_merge(&pods(), "default", "ghost", &Value::object()),
+            Err(Status::not_found("pods \"ghost\" not found"))
+        );
+        let ops = [PatchOp::Remove {
+            path: "/spec".into(),
+        }];
+        assert_eq!(
+            r.patch_json(&pods(), "default", "p", &ops),
+            Err(Status::invalid("remove target \"/spec\" does not exist"))
+        );
+        assert_eq!(r.resource_version(), 1);
+        assert_eq!(r.watch_since(&pods(), 1)?, Vec::<WatchEvent>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_that_renames_the_object_keeps_its_original_store_key() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "p"))?;
+        let rename = obj([("metadata", obj([("name", Value::from("q"))]))]);
+        let out = r.patch_merge(&pods(), "default", "p", &rename)?;
+        assert_eq!(meta::read_meta(&out).name, "q");
+        // Still addressed by the name it was created under.
+        assert_eq!(r.get(&pods(), "default", "p")?, out);
+        assert_eq!(
+            r.get(&pods(), "default", "q"),
+            Err(Status::not_found("pods \"q\" not found"))
+        );
+        Ok(())
     }
 }

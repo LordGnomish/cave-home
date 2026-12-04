@@ -37,39 +37,41 @@ pub enum StatusReason {
 impl StatusReason {
     /// The canonical HTTP status code for this reason.
     #[must_use]
-    pub fn code(self) -> u16 {
+    pub const fn code(self) -> u16 {
         match self {
-            StatusReason::BadRequest => 400,
-            StatusReason::Unauthorized => 401,
-            StatusReason::Forbidden => 403,
-            StatusReason::NotFound => 404,
-            StatusReason::MethodNotAllowed => 405,
-            StatusReason::AlreadyExists | StatusReason::Conflict => 409,
-            StatusReason::Invalid => 422,
-            StatusReason::InternalError => 500,
+            Self::BadRequest => 400,
+            Self::Unauthorized => 401,
+            Self::Forbidden => 403,
+            Self::NotFound => 404,
+            Self::MethodNotAllowed => 405,
+            Self::AlreadyExists | Self::Conflict => 409,
+            Self::Invalid => 422,
+            Self::InternalError => 500,
         }
     }
 
     /// The wire token (the `reason` field value).
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            StatusReason::NotFound => "NotFound",
-            StatusReason::AlreadyExists => "AlreadyExists",
-            StatusReason::Conflict => "Conflict",
-            StatusReason::Invalid => "Invalid",
-            StatusReason::BadRequest => "BadRequest",
-            StatusReason::Unauthorized => "Unauthorized",
-            StatusReason::Forbidden => "Forbidden",
-            StatusReason::MethodNotAllowed => "MethodNotAllowed",
-            StatusReason::InternalError => "InternalError",
+            Self::NotFound => "NotFound",
+            Self::AlreadyExists => "AlreadyExists",
+            Self::Conflict => "Conflict",
+            Self::Invalid => "Invalid",
+            Self::BadRequest => "BadRequest",
+            Self::Unauthorized => "Unauthorized",
+            Self::Forbidden => "Forbidden",
+            Self::MethodNotAllowed => "MethodNotAllowed",
+            Self::InternalError => "InternalError",
         }
     }
 }
 
-/// A failed-request status (`status: "Failure"`). Returned as the `Err` variant
-/// from every REST operation; carries the reason, derived HTTP code and a
-/// human-readable message. No panics: this is the universal error type.
+/// A failed-request status (`status: "Failure"`).
+///
+/// Returned as the `Err` variant from every REST operation; carries the reason,
+/// derived HTTP code and a human-readable message. No panics: this is the
+/// universal error type.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Status {
     /// Machine reason.
@@ -97,7 +99,7 @@ impl Status {
         Self::new(StatusReason::NotFound, message)
     }
 
-    /// 409 AlreadyExists helper.
+    /// 409 `AlreadyExists` helper.
     #[must_use]
     pub fn already_exists(message: impl Into<String>) -> Self {
         Self::new(StatusReason::AlreadyExists, message)
@@ -115,7 +117,7 @@ impl Status {
         Self::new(StatusReason::Invalid, message)
     }
 
-    /// 400 BadRequest helper.
+    /// 400 `BadRequest` helper.
     #[must_use]
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusReason::BadRequest, message)

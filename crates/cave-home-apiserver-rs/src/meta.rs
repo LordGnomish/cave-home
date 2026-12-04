@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::json::Value;
+use crate::num::f64_to_i64;
 
 /// A reference to an owning object (`metadata.ownerReferences[*]`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,7 +63,7 @@ pub struct ObjectMeta {
 impl ObjectMeta {
     /// True if a deletion has been requested (deletionTimestamp set).
     #[must_use]
-    pub fn is_being_deleted(&self) -> bool {
+    pub const fn is_being_deleted(&self) -> bool {
         self.deletion_timestamp.is_some()
     }
 
@@ -93,7 +94,7 @@ pub fn read_meta(object: &Value) -> ObjectMeta {
     let generation = m
         .and_then(|m| m.get("generation"))
         .and_then(|v| match v {
-            Value::Number(n) => Some(*n as i64),
+            Value::Number(n) => Some(f64_to_i64(*n)),
             _ => None,
         })
         .unwrap_or(0);
@@ -161,15 +162,16 @@ fn read_owner_ref(v: &Value) -> OwnerReference {
 }
 
 /// Write the metadata fields the server controls back into an object value
-/// tree, creating `metadata` if absent. Only server-managed fields are touched
-/// (resourceVersion, generation, uid, deletionTimestamp, finalizers).
+/// tree, creating `metadata` if absent.
+///
+/// Only server-managed fields are touched (resourceVersion, generation, uid,
+/// deletionTimestamp, finalizers).
 pub fn write_meta(object: &mut Value, meta: &ObjectMeta) {
     if object.as_object().is_none() {
         *object = Value::object();
     }
-    let root = match object.as_object_mut() {
-        Some(m) => m,
-        None => return,
+    let Some(root) = object.as_object_mut() else {
+        return;
     };
     let md = root
         .entry("metadata".to_string())
@@ -216,8 +218,10 @@ pub fn spec_of(object: &Value) -> Option<&Value> {
 }
 
 /// Decide whether a generation bump is required: the spec changed between the
-/// old and new object. Per the documented contract, `.metadata.generation` is
-/// bumped only on spec mutations (not on status/metadata-only updates).
+/// old and new object.
+///
+/// Per the documented contract, `.metadata.generation` is bumped only on spec
+/// mutations (not on status/metadata-only updates).
 #[must_use]
 pub fn spec_changed(old: &Value, new: &Value) -> bool {
     spec_of(old) != spec_of(new)
@@ -313,5 +317,104 @@ mod tests {
         let m = read_meta(&object);
         assert_eq!(m.owner_references.len(), 1);
         assert_eq!(m.controller_owner().map(|o| o.name.as_str()), Some("rs-1"));
+    }
+
+    // --- pinned generation conversion and metadata write-back ---------------
+
+    #[test]
+    fn generation_is_truncated_toward_zero_and_saturated() {
+        let cases: [(Value, i64); 16] = [
+            (Value::Number(3.0), 3),
+            (Value::Number(3.9), 3),
+            (Value::Number(-3.9), -3),
+            (Value::Number(0.999), 0),
+            (Value::Number(-0.0), 0),
+            (
+                Value::Number(9_007_199_254_740_992.0),
+                9_007_199_254_740_992,
+            ),
+            (
+                Value::Number(9_223_372_036_854_774_784.0),
+                9_223_372_036_854_774_784,
+            ),
+            (Value::Number(9_223_372_036_854_775_808.0), i64::MAX),
+            (Value::Number(-9_223_372_036_854_775_808.0), i64::MIN),
+            (Value::Number(1e300), i64::MAX),
+            (Value::Number(-1e300), i64::MIN),
+            (Value::Number(f64::INFINITY), i64::MAX),
+            (Value::Number(f64::NEG_INFINITY), i64::MIN),
+            (Value::Number(f64::NAN), 0),
+            // Only JSON numbers count: anything else reads as generation 0.
+            (Value::from("3"), 0),
+            (Value::Bool(true), 0),
+        ];
+        for (generation, expected) in cases {
+            let object = obj([("metadata", obj([("generation", generation.clone())]))]);
+            assert_eq!(
+                read_meta(&object).generation,
+                expected,
+                "generation {generation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_meta_replaces_a_non_object_root_or_metadata() {
+        let meta = ObjectMeta {
+            name: "p".into(),
+            namespace: "ns".into(),
+            uid: "u".into(),
+            resource_version: "7".into(),
+            generation: 2,
+            deletion_timestamp: Some("t".into()),
+            finalizers: vec!["f".into()],
+            ..ObjectMeta::default()
+        };
+        for root in [
+            Value::Null,
+            Value::from("scalar"),
+            Value::Array(vec![Value::from(1_i64)]),
+            Value::object(),
+            obj([("metadata", Value::from("scalar"))]),
+            obj([("metadata", Value::Null)]),
+        ] {
+            let mut object = root.clone();
+            write_meta(&mut object, &meta);
+            assert_eq!(
+                object.to_json_string(),
+                r#"{"metadata":{"deletionTimestamp":"t","finalizers":["f"],"generation":2,"name":"p","namespace":"ns","resourceVersion":"7","uid":"u"}}"#,
+                "root {root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_meta_touches_only_the_server_managed_fields() {
+        let mut object = obj([
+            (
+                "metadata",
+                obj([
+                    ("deletionTimestamp", Value::from("old")),
+                    ("finalizers", Value::Array(vec![Value::from("old")])),
+                    ("labels", obj([("a", Value::from("b"))])),
+                    ("namespace", Value::from("kept")),
+                    ("uid", Value::from("kept")),
+                ]),
+            ),
+            ("spec", obj([("x", Value::from(1_i64))])),
+        ]);
+        // An empty namespace / uid is not written, an absent deletionTimestamp
+        // and an empty finalizer list are removed.
+        write_meta(
+            &mut object,
+            &ObjectMeta {
+                name: "q".into(),
+                ..ObjectMeta::default()
+            },
+        );
+        assert_eq!(
+            object.to_json_string(),
+            r#"{"metadata":{"generation":0,"labels":{"a":"b"},"name":"q","namespace":"kept","resourceVersion":"","uid":"kept"},"spec":{"x":1}}"#
+        );
     }
 }
