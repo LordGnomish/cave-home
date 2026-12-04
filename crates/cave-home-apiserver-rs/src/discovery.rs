@@ -3,7 +3,8 @@
 //!
 //! Behavioural reference: Kubernetes API conventions and the documented
 //! discovery endpoints. This is a clean-room reimplementation of the *documented*
-//! shapes computed over the static built-in RESTMapper kind table ([`crate::gvk`]):
+//! shapes computed over the static built-in `RESTMapper` kind table
+//! ([`crate::gvk`]):
 //!
 //! - `/api`  → the legacy core-group version list (`APIVersions`): `["v1"]`;
 //! - `/apis` → the non-core group list (`APIGroupList`): one [`ApiGroup`] per
@@ -16,7 +17,7 @@
 //!   the kind, and the standard verb set.
 //!
 //! Subresource discovery (`pods/status`, `pods/log`), CRD-contributed groups,
-//! the aggregated-discovery (`APIGroupDiscoveryList`) document and OpenAPI v3
+//! the aggregated-discovery (`APIGroupDiscoveryList`) document and `OpenAPI` v3
 //! are deferred (see `parity.manifest.toml`).
 
 use crate::gvk;

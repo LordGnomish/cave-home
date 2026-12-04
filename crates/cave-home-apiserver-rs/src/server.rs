@@ -37,8 +37,10 @@ fn content_length(req: &Request) -> usize {
 }
 
 /// Read one complete HTTP/1.1 request from `stream`: the header block (to the
-/// blank line) and then exactly `Content-Length` body bytes. Returns `Ok(None)`
-/// on a clean EOF before any bytes arrive (peer closed without a request).
+/// blank line) and then exactly `Content-Length` body bytes.
+///
+/// Returns `Ok(None)` on a clean EOF before any bytes arrive (peer closed
+/// without a request).
 ///
 /// # Errors
 /// `UnexpectedEof` if the stream ends mid-message, or `InvalidData` if the bytes

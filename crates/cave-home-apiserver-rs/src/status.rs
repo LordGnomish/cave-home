@@ -67,9 +67,11 @@ impl StatusReason {
     }
 }
 
-/// A failed-request status (`status: "Failure"`). Returned as the `Err` variant
-/// from every REST operation; carries the reason, derived HTTP code and a
-/// human-readable message. No panics: this is the universal error type.
+/// A failed-request status (`status: "Failure"`).
+///
+/// Returned as the `Err` variant from every REST operation; carries the reason,
+/// derived HTTP code and a human-readable message. No panics: this is the
+/// universal error type.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Status {
     /// Machine reason.
@@ -97,7 +99,7 @@ impl Status {
         Self::new(StatusReason::NotFound, message)
     }
 
-    /// 409 AlreadyExists helper.
+    /// 409 `AlreadyExists` helper.
     #[must_use]
     pub fn already_exists(message: impl Into<String>) -> Self {
         Self::new(StatusReason::AlreadyExists, message)
@@ -115,7 +117,7 @@ impl Status {
         Self::new(StatusReason::Invalid, message)
     }
 
-    /// 400 BadRequest helper.
+    /// 400 `BadRequest` helper.
     #[must_use]
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusReason::BadRequest, message)

@@ -161,8 +161,10 @@ fn read_owner_ref(v: &Value) -> OwnerReference {
 }
 
 /// Write the metadata fields the server controls back into an object value
-/// tree, creating `metadata` if absent. Only server-managed fields are touched
-/// (resourceVersion, generation, uid, deletionTimestamp, finalizers).
+/// tree, creating `metadata` if absent.
+///
+/// Only server-managed fields are touched (resourceVersion, generation, uid,
+/// deletionTimestamp, finalizers).
 pub fn write_meta(object: &mut Value, meta: &ObjectMeta) {
     if object.as_object().is_none() {
         *object = Value::object();
@@ -216,8 +218,10 @@ pub fn spec_of(object: &Value) -> Option<&Value> {
 }
 
 /// Decide whether a generation bump is required: the spec changed between the
-/// old and new object. Per the documented contract, `.metadata.generation` is
-/// bumped only on spec mutations (not on status/metadata-only updates).
+/// old and new object.
+///
+/// Per the documented contract, `.metadata.generation` is bumped only on spec
+/// mutations (not on status/metadata-only updates).
 #[must_use]
 pub fn spec_changed(old: &Value, new: &Value) -> bool {
     spec_of(old) != spec_of(new)

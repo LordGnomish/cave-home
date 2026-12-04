@@ -173,9 +173,10 @@ impl MutatingPlugin for DefaultFields {
 }
 
 /// Validating: reject objects targeting a namespace that does not exist, and
-/// reject any mutation in a namespace that is terminating. Models the
-/// documented NamespaceLifecycle admission controller. The set of live /
-/// terminating namespaces is supplied by the caller (resolved from the
+/// reject any mutation in a namespace that is terminating.
+///
+/// Models the documented `NamespaceLifecycle` admission controller. The set of
+/// live / terminating namespaces is supplied by the caller (resolved from the
 /// registry) to keep this plugin pure.
 pub struct NamespaceExists {
     /// Namespaces that currently exist and are active.

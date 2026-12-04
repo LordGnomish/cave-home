@@ -140,10 +140,12 @@ impl Authenticator for AnonymousAuthenticator {
     }
 }
 
-/// An ordered chain of authenticators. The first to recognize a credential wins;
-/// a presented-but-invalid credential short-circuits with `401`. If no
-/// authenticator produces an identity, the request is treated as anonymous when
-/// `allow_anonymous` is set, otherwise rejected `401`.
+/// An ordered chain of authenticators.
+///
+/// The first to recognize a credential wins; a presented-but-invalid
+/// credential short-circuits with `401`. If no authenticator produces an
+/// identity, the request is treated as anonymous when `allow_anonymous` is
+/// set, otherwise rejected `401`.
 #[derive(Default)]
 pub struct AuthenticatorChain {
     delegates: Vec<Box<dyn Authenticator>>,

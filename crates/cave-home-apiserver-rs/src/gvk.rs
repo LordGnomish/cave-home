@@ -217,7 +217,7 @@ const KINDS: &[KindEntry] = &[
     },
 ];
 
-/// Map a GVR to its GVK (RESTMapper `KindFor`). Returns `None` for unknown
+/// Map a GVR to its GVK (`RESTMapper` `KindFor`). Returns `None` for unknown
 /// resources.
 #[must_use]
 pub fn kind_for(gvr: &GroupVersionResource) -> Option<GroupVersionKind> {
@@ -227,7 +227,7 @@ pub fn kind_for(gvr: &GroupVersionResource) -> Option<GroupVersionKind> {
         .map(|e| GroupVersionKind::new(e.group, e.version, e.kind))
 }
 
-/// Map a GVK to its GVR (RESTMapper `ResourceFor`). Returns `None` for unknown
+/// Map a GVK to its GVR (`RESTMapper` `ResourceFor`). Returns `None` for unknown
 /// kinds.
 #[must_use]
 pub fn resource_for(gvk: &GroupVersionKind) -> Option<GroupVersionResource> {
@@ -271,11 +271,12 @@ pub struct RegisteredKind {
 
 /// One registered resource, exposed for API discovery (`/api/v1`,
 /// `/apis/{group}/{version}`): its plural name, CamelCase kind, and scope.
+///
 /// Same table as [`RegisteredKind`]; this is the shape the single-binary
 /// transport layer consumes.
 pub type ResourceInfo = RegisteredKind;
 
-/// All registered built-in kinds (the static RESTMapper table). Used by the
+/// All registered built-in kinds (the static `RESTMapper` table). Used by the
 /// discovery surface to enumerate served groups/versions/resources.
 #[must_use]
 pub fn registered() -> Vec<RegisteredKind> {

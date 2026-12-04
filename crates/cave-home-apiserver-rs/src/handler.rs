@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The apiserver request handler: the chain that turns an [`crate::http::Request`]
-//! into an [`crate::http::Response`] by routing it through
+//! The apiserver request handler.
+//!
+//! The chain that turns an [`crate::http::Request`] into an
+//! [`crate::http::Response`] by routing it through
 //! authentication → authorization → admission → storage, then encoding the
 //! result (object, list, or `metav1.Status`) as JSON.
 //!
@@ -40,10 +42,11 @@ pub enum Authorization {
     Rbac(RbacAuthorizer),
 }
 
-/// The apiserver: the storage registry plus the authn/authz pipeline. A single
-/// [`ApiServer::handle`] call runs the full chain for one request and returns
-/// the encoded [`Response`]. Mutation requires `&mut self` because the in-memory
-/// registry is the storage backend.
+/// The apiserver: the storage registry plus the authn/authz pipeline.
+///
+/// A single [`ApiServer::handle`] call runs the full chain for one request and
+/// returns the encoded [`Response`]. Mutation requires `&mut self` because the
+/// in-memory registry is the storage backend.
 pub struct ApiServer {
     /// The backing storage registry.
     pub registry: Registry,
@@ -660,8 +663,8 @@ fn resource_list_response(group: &str, version: &str) -> Response {
     )
 }
 
-/// Build the minimal OpenAPI v2 (Swagger 2.0) document: one collection path and
-/// one item path per registered kind, each listing the verbs it serves. Full
+/// Build the minimal `OpenAPI` v2 (Swagger 2.0) document: one collection path
+/// and one item path per registered kind, each listing the verbs it serves. Full
 /// per-field schema `definitions` are deferred (see `parity.manifest.toml`); the
 /// served surface is honest about which paths + verbs exist.
 fn openapi_v2_object() -> Value {

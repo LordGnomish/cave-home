@@ -7,8 +7,8 @@
 //! (`MutatingWebhookConfiguration` / `ValidatingWebhookConfiguration`): the
 //! apiserver POSTs an `AdmissionReview` carrying the operation + object to the
 //! webhook endpoint; the webhook answers with `response.allowed` (+ an optional
-//! `status` on denial) and, for mutating webhooks, a base64-encoded JSONPatch in
-//! `response.patch`. The `failurePolicy` (`Fail` / `Ignore`) decides what a
+//! `status` on denial) and, for mutating webhooks, a base64-encoded `JSONPatch`
+//! in `response.patch`. The `failurePolicy` (`Fail` / `Ignore`) decides what a
 //! transport error means.
 //!
 //! The HTTP call itself is a **seam** ([`WebhookClient`]) so the admission
@@ -288,7 +288,7 @@ pub struct AdmissionResponse {
     pub code: Option<u16>,
     /// The denial `status.message`, if any.
     pub message: Option<String>,
-    /// Decoded JSONPatch operations from a mutating webhook (`patchType:
+    /// Decoded `JSONPatch` operations from a mutating webhook (`patchType:
     /// JSONPatch`), if any.
     pub json_patch: Option<Vec<PatchOp>>,
 }
@@ -340,7 +340,7 @@ fn reason_from_code(code: u16) -> StatusReason {
 /// # Errors
 /// [`StatusReason::InternalError`] if the body is not parseable JSON, lacks a
 /// `response`, or echoes a `uid` that does not match `expected_uid` (a webhook
-/// protocol violation), or if a returned JSONPatch is malformed.
+/// protocol violation), or if a returned `JSONPatch` is malformed.
 pub fn parse_admission_response(body: &[u8], expected_uid: &str) -> Result<AdmissionResponse> {
     let text = std::str::from_utf8(body).map_err(|_| {
         Status::new(
@@ -394,7 +394,7 @@ pub fn parse_admission_response(body: &[u8], expected_uid: &str) -> Result<Admis
     })
 }
 
-/// Decode a mutating webhook's `patch` (base64 JSONPatch) when `patchType` is
+/// Decode a mutating webhook's `patch` (base64 `JSONPatch`) when `patchType` is
 /// `JSONPatch`. Other patch types are ignored (no mutation applied).
 fn decode_patch(response: &Value) -> Result<Option<Vec<PatchOp>>> {
     let patch_type = response.get("patchType").and_then(Value::as_str);
@@ -542,8 +542,8 @@ impl ValidatingPlugin for WebhookValidatingPlugin {
     }
 }
 
-/// A mutating admission webhook: it may reject, or accept and return a JSONPatch
-/// that is applied to the object in place.
+/// A mutating admission webhook: it may reject, or accept and return a
+/// `JSONPatch` that is applied to the object in place.
 pub struct WebhookMutatingPlugin {
     config: WebhookConfig,
 }

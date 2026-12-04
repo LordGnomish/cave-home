@@ -75,7 +75,7 @@ fn store_key(namespace: &str, name: &str) -> String {
 /// monotonic resourceVersion counter and a bounded watch-event history.
 #[derive(Debug, Default)]
 pub struct Registry {
-    /// gvr -> (store_key -> object)
+    /// gvr -> (`store_key` -> object)
     stores: BTreeMap<GroupVersionResource, BTreeMap<String, Value>>,
     /// Monotonic resourceVersion counter (shared across all resources, as in
     /// upstream where it derives from a single etcd revision).

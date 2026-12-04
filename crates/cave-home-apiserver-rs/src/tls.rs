@@ -124,8 +124,10 @@ fn inject_client_identity(req: &mut Request, peer: Option<&[CertificateDer<'_>]>
 }
 
 /// Terminate TLS on `tcp`, then serve exactly one request through the apiserver
-/// over the encrypted stream (mirroring [`crate::server::serve_stream`]). A
-/// verified client certificate is turned into the front-proxy identity headers.
+/// over the encrypted stream (mirroring [`crate::server::serve_stream`]).
+///
+/// A verified client certificate is turned into the front-proxy identity
+/// headers.
 ///
 /// # Errors
 /// Handshake or per-connection I/O errors.

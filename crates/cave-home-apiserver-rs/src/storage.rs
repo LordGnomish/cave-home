@@ -40,9 +40,11 @@ pub fn registry_key(gvr: &GroupVersionResource, namespace: &str, name: &str) -> 
 }
 
 /// The KV operations the apiserver storage layer needs, each returning the
-/// store revision (→ `resourceVersion`). This is the seam: the in-memory
-/// registry is the default, [`KineBackend`] the persistent binding, and a real
-/// remote kine over gRPC would implement the same trait.
+/// store revision (→ `resourceVersion`).
+///
+/// This is the seam: the in-memory registry is the default, [`KineBackend`] the
+/// persistent binding, and a real remote kine over gRPC would implement the
+/// same trait.
 pub trait Backend {
     /// Conditionally insert `value` at `key` (fails `AlreadyExists` if a live
     /// row exists). Returns the new revision.

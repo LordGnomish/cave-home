@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Authorization — RBAC (Role / ClusterRole / RoleBinding / ClusterRoleBinding).
+//! Authorization — RBAC (Role / `ClusterRole` / `RoleBinding` /
+//! `ClusterRoleBinding`).
 //!
 //! Behavioural reference: Kubernetes docs "Using RBAC Authorization" and the
 //! documented RBAC matching contract. This is a clean-room reimplementation of
@@ -15,25 +16,27 @@
 //!   non-resource rules match URL paths with an optional trailing `*`;
 //! - a [`Role`] is namespaced, a [`ClusterRole`] is cluster-wide; bindings
 //!   ([`RoleBinding`] / [`ClusterRoleBinding`]) attach a rule-holder to a set of
-//!   [`Subject`]s (User / Group / ServiceAccount);
+//!   [`Subject`]s (User / Group / `ServiceAccount`);
 //! - the [`RbacAuthorizer`] is **additive**: it returns [`Decision::Allow`] if
 //!   any applicable rule matches, otherwise [`Decision::NoOpinion`] (RBAC never
 //!   emits an explicit Deny — the surrounding authorizer chain turns a final
-//!   NoOpinion into a 403). A ClusterRoleBinding grants cluster-wide (every
-//!   namespace, cluster-scoped resources, and non-resource URLs); a RoleBinding
-//!   grants only namespaced *resource* access within its own namespace, even
-//!   when it references a ClusterRole.
+//!   `NoOpinion` into a 403). A `ClusterRoleBinding` grants cluster-wide (every
+//!   namespace, cluster-scoped resources, and non-resource URLs); a
+//!   `RoleBinding` grants only namespaced *resource* access within its own
+//!   namespace, even when it references a `ClusterRole`.
 //!
-//! Aggregated ClusterRoles, the Node authorizer, and the dynamic
+//! Aggregated `ClusterRoles`, the Node authorizer, and the dynamic
 //! webhook/SubjectAccessReview surfaces are deferred (see `parity.manifest.toml`).
 
 use crate::status::{Result, Status};
 
-/// The authorizer's verdict. RBAC is purely additive: it only ever returns
-/// [`Decision::Allow`] (a rule matched) or [`Decision::NoOpinion`] (nothing
-/// matched — the chain falls through to the next authorizer, or to a default
-/// deny). [`Decision::Deny`] exists for completeness of the chain contract but
-/// is never produced by this authorizer.
+/// The authorizer's verdict.
+///
+/// RBAC is purely additive: it only ever returns [`Decision::Allow`] (a rule
+/// matched) or [`Decision::NoOpinion`] (nothing matched — the chain falls
+/// through to the next authorizer, or to a default deny). [`Decision::Deny`]
+/// exists for completeness of the chain contract but is never produced by this
+/// authorizer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
     /// A rule explicitly grants the request.
@@ -47,7 +50,7 @@ pub enum Decision {
 /// The authenticated identity a request carries.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct UserInfo {
-    /// The user name (for a ServiceAccount this is
+    /// The user name (for a `ServiceAccount` this is
     /// `system:serviceaccount:<namespace>:<name>`).
     pub name: String,
     /// The groups the user belongs to.
@@ -72,9 +75,11 @@ impl UserInfo {
     }
 }
 
-/// The attributes of a single request to authorize. Either a *resource* request
-/// (apiGroup / resource / subresource / namespace / name) or a *non-resource*
-/// request (a raw URL `path`), distinguished by `resource_request`.
+/// The attributes of a single request to authorize.
+///
+/// Either a *resource* request (apiGroup / resource / subresource / namespace /
+/// name) or a *non-resource* request (a raw URL `path`), distinguished by
+/// `resource_request`.
 #[derive(Clone, Debug, Default)]
 pub struct Attributes {
     /// The authenticated caller.
@@ -152,8 +157,10 @@ impl Attributes {
     }
 }
 
-/// A single grant. A rule is either a *resource* rule (verbs × apiGroups ×
-/// resources, optionally narrowed by `resource_names`) or a *non-resource* rule
+/// A single grant.
+///
+/// A rule is either a *resource* rule (verbs × apiGroups × resources,
+/// optionally narrowed by `resource_names`) or a *non-resource* rule
 /// (verbs × `non_resource_urls`). The two forms are kept on one struct to mirror
 /// the documented `PolicyRule`; a given rule normally populates only one form.
 #[derive(Clone, Debug, Default)]
@@ -241,9 +248,9 @@ pub enum SubjectKind {
 pub struct Subject {
     /// Subject kind.
     pub kind: SubjectKind,
-    /// User name, group name, or ServiceAccount name.
+    /// User name, group name, or `ServiceAccount` name.
     pub name: String,
-    /// Namespace (ServiceAccount subjects only).
+    /// Namespace (`ServiceAccount` subjects only).
     pub namespace: String,
 }
 
@@ -357,18 +364,19 @@ pub struct RoleBinding {
     pub name: String,
     /// Subjects granted the referenced role.
     pub subjects: Vec<Subject>,
-    /// The Role or ClusterRole whose rules are granted.
+    /// The Role or `ClusterRole` whose rules are granted.
     pub role_ref: RoleRef,
 }
 
-/// Binds subjects to a ClusterRole cluster-wide.
+/// Binds subjects to a `ClusterRole` cluster-wide.
 #[derive(Clone, Debug)]
 pub struct ClusterRoleBinding {
     /// Binding name.
     pub name: String,
-    /// Subjects granted the referenced ClusterRole.
+    /// Subjects granted the referenced `ClusterRole`.
     pub subjects: Vec<Subject>,
-    /// The ClusterRole whose rules are granted (a Role ref is meaningless here).
+    /// The `ClusterRole` whose rules are granted (a Role ref is meaningless
+    /// here).
     pub role_ref: RoleRef,
 }
 

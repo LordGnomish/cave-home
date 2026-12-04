@@ -11,20 +11,20 @@
 //! semantics of a Kubernetes API server — the *brain* that decides what a verb
 //! does, not the wire plumbing:
 //!
-//! - [`gvk`]      — `GroupVersionKind` / `GroupVersionResource` + RESTMapper.
+//! - [`gvk`]      — `GroupVersionKind` / `GroupVersionResource` + `RESTMapper`.
 //! - [`path`]     — the REST URL grammar (parse + build, namespaced/cluster).
 //! - [`meta`]     — `ObjectMeta`: resourceVersion, generation, finalizers,
 //!   `deletionTimestamp`, ownerReferences.
 //! - [`selector`] — label + field selector parsing and matching.
 //! - [`patch`]    — JSON Merge Patch (RFC 7396) + JSON Patch (RFC 6902).
 //! - [`registry`] — the in-memory store with full verb semantics: create
-//!   (AlreadyExists), get (NotFound), list (selectors + pagination),
+//!   (`AlreadyExists`), get (`NotFound`), list (selectors + pagination),
 //!   update/patch (optimistic concurrency → Conflict), finalizer-aware delete,
 //!   watch replay.
 //! - [`admission`]— two-phase (mutating → validating) admission pipeline with a
 //!   couple of built-in rules.
 //! - [`rbac`]     — the additive RBAC authorizer: Role/ClusterRole +
-//!   RoleBinding/ClusterRoleBinding rule matching → Allow / NoOpinion.
+//!   RoleBinding/ClusterRoleBinding rule matching → Allow / `NoOpinion`.
 //! - [`discovery`]— the discovery surface: served groups/versions/resources
 //!   (`APIVersions` / `APIGroupList` / `APIResourceList`) over the kind table.
 //! - [`status`]   — the `metav1.Status` error model (code / reason / message).
@@ -67,7 +67,7 @@
 //! call mechanism are now implemented (the latter two std-only; TLS behind the
 //! off-by-default `tls` feature). Still deferred and enumerated in
 //! `parity.manifest.toml`: HTTP/2, HTTP keep-alive, OIDC / service-account-JWT
-//! authenticators, the Node authorizer / SubjectAccessReview, the
+//! authenticators, the Node authorizer / `SubjectAccessReview`, the
 //! `*WebhookConfiguration` registration objects, CRDs, API aggregation, and
 //! wiring [`Backend`] in as the registry's persistence layer.
 //!
