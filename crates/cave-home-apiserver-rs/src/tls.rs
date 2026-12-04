@@ -228,61 +228,56 @@ mod tests {
     const CLIENT_CERT: &[u8] = include_bytes!("../tests/fixtures/client.crt");
     const CLIENT_KEY: &[u8] = include_bytes!("../tests/fixtures/client.key");
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     /// A client config trusting our test CA (no client cert).
-    fn client_config_plain() -> Arc<ClientConfig> {
+    fn client_config_plain() -> TestResult<Arc<ClientConfig>> {
         let mut roots = RootCertStore::empty();
-        for ca in load_certs(CA_CERT).expect("ca") {
-            roots.add(ca).expect("add ca");
+        for ca in load_certs(CA_CERT)? {
+            roots.add(ca)?;
         }
-        Arc::new(
+        Ok(Arc::new(
             ClientConfig::builder_with_provider(ring_provider())
-                .with_safe_default_protocol_versions()
-                .expect("versions")
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
-        )
+        ))
     }
 
     /// A client config that also presents the `alice` client certificate (mTLS).
-    fn client_config_mtls() -> Arc<ClientConfig> {
+    fn client_config_mtls() -> TestResult<Arc<ClientConfig>> {
         let mut roots = RootCertStore::empty();
-        for ca in load_certs(CA_CERT).expect("ca") {
-            roots.add(ca).expect("add ca");
+        for ca in load_certs(CA_CERT)? {
+            roots.add(ca)?;
         }
-        Arc::new(
+        Ok(Arc::new(
             ClientConfig::builder_with_provider(ring_provider())
-                .with_safe_default_protocol_versions()
-                .expect("versions")
+                .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
-                .with_client_auth_cert(
-                    load_certs(CLIENT_CERT).expect("cert"),
-                    load_private_key(CLIENT_KEY).expect("key"),
-                )
-                .expect("client auth"),
-        )
+                .with_client_auth_cert(load_certs(CLIENT_CERT)?, load_private_key(CLIENT_KEY)?)?,
+        ))
     }
 
     /// Open one TLS connection to `addr` with `config`, send `raw`, and read the
     /// whole plaintext response (tolerating an unclean TCP close at EOF).
-    fn tls_call(addr: SocketAddr, config: Arc<ClientConfig>, raw: &str) -> String {
-        let server_name = ServerName::try_from("127.0.0.1").expect("server name");
-        let conn = ClientConnection::new(config, server_name).expect("client conn");
-        let sock = TcpStream::connect(addr).expect("connect");
+    fn tls_call(addr: SocketAddr, config: Arc<ClientConfig>, raw: &str) -> TestResult<String> {
+        let server_name = ServerName::try_from("127.0.0.1")?;
+        let conn = ClientConnection::new(config, server_name)?;
+        let sock = TcpStream::connect(addr)?;
         let mut tls = StreamOwned::new(conn, sock);
-        tls.write_all(raw.as_bytes()).expect("write");
-        tls.flush().expect("flush");
+        tls.write_all(raw.as_bytes())?;
+        tls.flush()?;
         let mut out = Vec::new();
         let mut buf = [0u8; 4096];
-        loop {
-            match tls.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => out.extend_from_slice(&buf[..n]),
-                // A `close`-without-close_notify surfaces as an error after the
-                // body has been delivered; treat it as end of stream.
-                Err(_) => break,
+        // A `close`-without-close_notify surfaces as an error after the body
+        // has been delivered; treat it, like a clean EOF, as end of stream.
+        while let Ok(n) = tls.read(&mut buf) {
+            if n == 0 {
+                break;
             }
+            out.extend_from_slice(&buf[..n]);
         }
-        String::from_utf8_lossy(&out).into_owned()
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
     fn get(path: &str) -> String {
@@ -290,30 +285,32 @@ mod tests {
     }
 
     #[test]
-    fn loads_server_cert_and_key() {
-        assert_eq!(load_certs(SERVER_CERT).expect("certs").len(), 1);
-        load_private_key(SERVER_KEY).expect("key");
+    fn loads_server_cert_and_key() -> TestResult {
+        assert_eq!(load_certs(SERVER_CERT)?.len(), 1);
+        load_private_key(SERVER_KEY)?;
         // A PEM with no key is a clean error, not a panic.
         assert!(load_private_key(CA_CERT).is_err());
+        Ok(())
     }
 
     #[test]
-    fn tls_handshake_and_request_roundtrip() {
+    fn tls_handshake_and_request_roundtrip() -> TestResult {
         let app = Arc::new(Mutex::new(ApiServer::new()));
-        let config = server_config(SERVER_CERT, SERVER_KEY).expect("server config");
-        let server = TlsServer::bind("127.0.0.1:0", app, config).expect("bind");
-        let addr = server.local_addr().expect("addr");
+        let config = server_config(SERVER_CERT, SERVER_KEY)?;
+        let server = TlsServer::bind("127.0.0.1:0", app, config)?;
+        let addr = server.local_addr()?;
 
-        let worker = std::thread::spawn(move || server.serve_once().expect("serve_once"));
-        let resp = tls_call(addr, client_config_plain(), &get("/healthz"));
-        worker.join().expect("worker");
+        let worker = std::thread::spawn(move || server.serve_once());
+        let resp = tls_call(addr, client_config_plain()?, &get("/healthz"))?;
+        worker.join().map_err(|_| "the server thread panicked")??;
 
         assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "resp: {resp}");
         assert!(resp.ends_with("ok"), "resp: {resp}");
+        Ok(())
     }
 
     #[test]
-    fn mtls_client_cert_becomes_the_authenticated_identity() {
+    fn mtls_client_cert_becomes_the_authenticated_identity() -> TestResult {
         // The apiserver trusts ONLY the front-proxy headers the terminator
         // injects from the verified cert; anonymous is disabled.
         let audit = Arc::new(MemoryAuditSink::new());
@@ -326,53 +323,51 @@ mod tests {
             .with_audit(audit.clone());
         let app = Arc::new(Mutex::new(app));
 
-        let config = server_config_mtls(SERVER_CERT, SERVER_KEY, CA_CERT).expect("mtls config");
-        let server = TlsServer::bind("127.0.0.1:0", app, config).expect("bind");
-        let addr = server.local_addr().expect("addr");
+        let config = server_config_mtls(SERVER_CERT, SERVER_KEY, CA_CERT)?;
+        let server = TlsServer::bind("127.0.0.1:0", app, config)?;
+        let addr = server.local_addr()?;
 
-        let worker = std::thread::spawn(move || server.serve_once().expect("serve_once"));
+        let worker = std::thread::spawn(move || server.serve_once());
         let resp = tls_call(
             addr,
-            client_config_mtls(),
+            client_config_mtls()?,
             &get("/api/v1/namespaces/default/pods"),
-        );
-        worker.join().expect("worker");
+        )?;
+        worker.join().map_err(|_| "the server thread panicked")??;
 
         // The list succeeds (authenticated) and the recorded identity is the
         // client certificate subject CN, not system:anonymous.
         assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "resp: {resp}");
         let events = audit.events();
-        let user = events.last().expect("an audit event");
+        let user = events.last().ok_or("no audit event was recorded")?;
         assert_eq!(user.user, "alice");
+        Ok(())
     }
 
     #[test]
-    fn mtls_rejects_client_without_certificate() {
+    fn mtls_rejects_client_without_certificate() -> TestResult {
         // A plain (cert-less) client must fail the handshake against an mTLS
         // server, so the server-side serve_once returns an error rather than a
         // 200. We assert the connection yields no valid HTTP response.
         let app = Arc::new(Mutex::new(ApiServer::new()));
-        let config = server_config_mtls(SERVER_CERT, SERVER_KEY, CA_CERT).expect("mtls config");
-        let server = TlsServer::bind("127.0.0.1:0", app, config).expect("bind");
-        let addr = server.local_addr().expect("addr");
+        let config = server_config_mtls(SERVER_CERT, SERVER_KEY, CA_CERT)?;
+        let server = TlsServer::bind("127.0.0.1:0", app, config)?;
+        let addr = server.local_addr()?;
 
-        let worker = std::thread::spawn(move || {
-            // The handshake fails (no client cert): serve_once surfaces an error.
-            server
-                .serve_once()
-                .expect_err("handshake without client cert must fail")
-        });
-        let resp = tls_call(addr, client_config_plain(), &get("/healthz"));
-        worker.join().expect("worker");
+        let worker = std::thread::spawn(move || server.serve_once());
+        let resp = tls_call(addr, client_config_plain()?, &get("/healthz"))?;
+        // The handshake fails (no client cert): serve_once surfaces an error.
+        let Err(_handshake_error) = worker.join().map_err(|_| "the server thread panicked")? else {
+            return Err("handshake without client cert must fail".into());
+        };
         assert!(
             !resp.contains("200 OK"),
             "cert-less client must not be served: {resp}"
         );
+        Ok(())
     }
 
     // --- pinned accept loop ---------------------------------------------------
-
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
     fn run_keeps_serving_after_a_failed_handshake() -> TestResult {
@@ -394,7 +389,7 @@ mod tests {
         let _ = plain.read_to_end(&mut answer);
         assert!(!String::from_utf8_lossy(&answer).contains("200 OK"));
 
-        let resp = tls_call(addr, client_config_plain(), &get("/healthz"));
+        let resp = tls_call(addr, client_config_plain()?, &get("/healthz"))?;
         assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "resp: {resp}");
         assert!(resp.ends_with("ok"), "resp: {resp}");
         Ok(())
