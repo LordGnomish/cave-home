@@ -313,7 +313,7 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_merge_patch(&existing, patch_doc);
-        self.apply_patched(gvr, namespace, name, existing, patched)
+        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
     }
 
     /// PATCH with an RFC 6902 JSON Patch op list.
@@ -329,23 +329,26 @@ impl Registry {
     ) -> Result<Value> {
         let existing = self.get(gvr, namespace, name)?;
         let patched = patch::apply_json_patch(&existing, ops)?;
-        self.apply_patched(gvr, namespace, name, existing, patched)
+        Ok(self.apply_patched(gvr, namespace, name, &existing, patched))
     }
 
+    /// Store `patched` in place of `existing`: keep the stored uid, take the
+    /// next resourceVersion, bump the generation if the spec changed, and
+    /// record a Modified event. Returns the object as stored.
     fn apply_patched(
         &mut self,
         gvr: &GroupVersionResource,
         namespace: &str,
         name: &str,
-        existing: Value,
+        existing: &Value,
         mut patched: Value,
-    ) -> Result<Value> {
-        let current = meta::read_meta(&existing);
+    ) -> Value {
+        let current = meta::read_meta(existing);
         let rv = self.next_rv();
         let mut new_meta = meta::read_meta(&patched);
-        new_meta.uid = current.uid.clone();
+        new_meta.uid.clone_from(&current.uid);
         new_meta.resource_version = rv.to_string();
-        new_meta.generation = if meta::spec_changed(&existing, &patched) {
+        new_meta.generation = if meta::spec_changed(existing, &patched) {
             current.generation + 1
         } else {
             current.generation
@@ -357,7 +360,7 @@ impl Registry {
             .or_default()
             .insert(key, patched.clone());
         self.record(gvr, WatchEventKind::Modified, patched.clone(), rv);
-        Ok(patched)
+        patched
     }
 
     /// DELETE: finalizer-aware. If finalizers remain, the object is *not*
