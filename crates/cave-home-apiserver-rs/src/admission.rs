@@ -408,4 +408,122 @@ mod tests {
         let out = chain.run(r).expect("admit");
         assert_eq!(out.namespace, "default");
     }
+
+    // --- pinned decision tables of the built-in plugins ----------------------
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// Run `DefaultFields` on a create and return the object's JSON plus the
+    /// request namespace afterwards.
+    fn defaulted(
+        namespaced: bool,
+        request_namespace: &str,
+        object: Value,
+    ) -> TestResult<(String, String)> {
+        let mut r = req(Operation::Create, request_namespace, Some(object));
+        DefaultFields { namespaced }.admit(&mut r)?;
+        let json = r.object.as_ref().map(Value::to_json_string);
+        Ok((json.ok_or("the object was removed")?, r.namespace))
+    }
+
+    #[test]
+    fn default_fields_fills_only_a_missing_or_empty_namespace() -> TestResult {
+        let with_namespace =
+            |namespace: Value| obj([("metadata", obj([("namespace", namespace)]))]);
+        let pinned = |json: &str, namespace: &str| (json.to_string(), namespace.to_string());
+
+        // Absent, empty or non-string: defaulted from the request, else "default".
+        assert_eq!(
+            defaulted(true, "", obj([("metadata", Value::object())]))?,
+            pinned(r#"{"metadata":{"namespace":"default"}}"#, "default")
+        );
+        assert_eq!(
+            defaulted(true, "web", with_namespace(Value::from("")))?,
+            pinned(r#"{"metadata":{"namespace":"web"}}"#, "web")
+        );
+        assert_eq!(
+            defaulted(true, "", with_namespace(Value::from(7_i64)))?,
+            pinned(r#"{"metadata":{"namespace":"default"}}"#, "default")
+        );
+        // A non-empty namespace on the object is kept, and so is the request's.
+        assert_eq!(
+            defaulted(true, "web", with_namespace(Value::from("kept")))?,
+            pinned(r#"{"metadata":{"namespace":"kept"}}"#, "web")
+        );
+        // A non-object body or metadata is replaced by an object first.
+        assert_eq!(
+            defaulted(true, "", Value::from("scalar"))?,
+            pinned(r#"{"metadata":{"namespace":"default"}}"#, "default")
+        );
+        assert_eq!(
+            defaulted(true, "", obj([("metadata", Value::Null)]))?,
+            pinned(r#"{"metadata":{"namespace":"default"}}"#, "default")
+        );
+        // Cluster-scoped resources get the metadata object but no namespace.
+        assert_eq!(
+            defaulted(false, "", Value::object())?,
+            pinned(r#"{"metadata":{}}"#, "")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn default_fields_leaves_updates_deletes_and_absent_objects_alone() -> TestResult {
+        let plugin = DefaultFields { namespaced: true };
+        for operation in [Operation::Update, Operation::Delete] {
+            let mut r = req(operation, "", Some(Value::from("scalar")));
+            plugin.admit(&mut r)?;
+            assert_eq!(r.object, Some(Value::from("scalar")), "{operation:?}");
+            assert_eq!(r.namespace, "", "{operation:?}");
+        }
+        let mut r = req(Operation::Create, "", None);
+        plugin.admit(&mut r)?;
+        assert_eq!(r.object, None);
+        assert_eq!(r.namespace, "");
+        Ok(())
+    }
+
+    #[test]
+    fn require_name_accepts_only_a_non_empty_string_name() {
+        let named = |name: Value| Some(obj([("metadata", obj([("name", name)]))]));
+        let rejected = Err(Status::invalid("metadata.name is required"));
+        let cases: [(Operation, Option<Value>, Result<()>); 8] = [
+            (Operation::Create, named(Value::from("p")), Ok(())),
+            (Operation::Update, named(Value::from("p")), Ok(())),
+            (Operation::Create, named(Value::from("")), rejected.clone()),
+            (
+                Operation::Create,
+                named(Value::from(7_i64)),
+                rejected.clone(),
+            ),
+            (Operation::Create, Some(Value::object()), rejected.clone()),
+            (Operation::Create, None, rejected.clone()),
+            (Operation::Update, None, rejected),
+            // A delete carries no object and is never checked.
+            (Operation::Delete, None, Ok(())),
+        ];
+        for (operation, object, expected) in cases {
+            let r = req(operation, "default", object);
+            assert_eq!(RequireName.validate(&r), expected, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn built_in_plugin_names_are_pinned() {
+        assert_eq!(DefaultFields { namespaced: true }.name(), "DefaultFields");
+        assert_eq!(RequireName.name(), "RequireName");
+        let lifecycle = NamespaceExists {
+            active: vec![],
+            terminating: vec![],
+        };
+        assert_eq!(lifecycle.name(), "NamespaceLifecycle");
+        let chain = AdmissionChain::new()
+            .with_validating(Box::new(RequireName))
+            .with_validating(Box::new(lifecycle))
+            .with_mutating(Box::new(DefaultFields { namespaced: false }));
+        assert_eq!(
+            chain.plugin_order(),
+            ["DefaultFields", "RequireName", "NamespaceLifecycle"]
+        );
+    }
 }

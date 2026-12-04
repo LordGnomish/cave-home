@@ -585,4 +585,25 @@ mod tests {
         // A streaming head must NOT advertise a content-length.
         assert!(!text.to_ascii_lowercase().contains("content-length"));
     }
+
+    // --- pinned target splitting ---------------------------------------------
+
+    #[test]
+    fn path_and_query_split_at_the_first_question_mark() -> Result<(), HttpError> {
+        let cases: [(&str, &str, &str); 6] = [
+            ("/api/v1/pods", "/api/v1/pods", ""),
+            ("/api/v1/pods?", "/api/v1/pods", ""),
+            ("/api/v1/pods?watch=1", "/api/v1/pods", "watch=1"),
+            ("/a?x=1?y=2", "/a", "x=1?y=2"),
+            ("?x=1", "", "x=1"),
+            ("*", "*", ""),
+        ];
+        for (target, path, query) in cases {
+            let raw = format!("GET {target} HTTP/1.1\r\n\r\n");
+            let req = Request::parse(raw.as_bytes())?;
+            assert_eq!(req.path(), path, "path of {target}");
+            assert_eq!(req.query(), query, "query of {target}");
+        }
+        Ok(())
+    }
 }

@@ -314,4 +314,103 @@ mod tests {
         assert_eq!(m.owner_references.len(), 1);
         assert_eq!(m.controller_owner().map(|o| o.name.as_str()), Some("rs-1"));
     }
+
+    // --- pinned generation conversion and metadata write-back ---------------
+
+    #[test]
+    fn generation_is_truncated_toward_zero_and_saturated() {
+        let cases: [(Value, i64); 16] = [
+            (Value::Number(3.0), 3),
+            (Value::Number(3.9), 3),
+            (Value::Number(-3.9), -3),
+            (Value::Number(0.999), 0),
+            (Value::Number(-0.0), 0),
+            (
+                Value::Number(9_007_199_254_740_992.0),
+                9_007_199_254_740_992,
+            ),
+            (
+                Value::Number(9_223_372_036_854_774_784.0),
+                9_223_372_036_854_774_784,
+            ),
+            (Value::Number(9_223_372_036_854_775_808.0), i64::MAX),
+            (Value::Number(-9_223_372_036_854_775_808.0), i64::MIN),
+            (Value::Number(1e300), i64::MAX),
+            (Value::Number(-1e300), i64::MIN),
+            (Value::Number(f64::INFINITY), i64::MAX),
+            (Value::Number(f64::NEG_INFINITY), i64::MIN),
+            (Value::Number(f64::NAN), 0),
+            // Only JSON numbers count: anything else reads as generation 0.
+            (Value::from("3"), 0),
+            (Value::Bool(true), 0),
+        ];
+        for (generation, expected) in cases {
+            let object = obj([("metadata", obj([("generation", generation.clone())]))]);
+            assert_eq!(
+                read_meta(&object).generation,
+                expected,
+                "generation {generation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_meta_replaces_a_non_object_root_or_metadata() {
+        let meta = ObjectMeta {
+            name: "p".into(),
+            namespace: "ns".into(),
+            uid: "u".into(),
+            resource_version: "7".into(),
+            generation: 2,
+            deletion_timestamp: Some("t".into()),
+            finalizers: vec!["f".into()],
+            ..ObjectMeta::default()
+        };
+        for root in [
+            Value::Null,
+            Value::from("scalar"),
+            Value::Array(vec![Value::from(1_i64)]),
+            Value::object(),
+            obj([("metadata", Value::from("scalar"))]),
+            obj([("metadata", Value::Null)]),
+        ] {
+            let mut object = root.clone();
+            write_meta(&mut object, &meta);
+            assert_eq!(
+                object.to_json_string(),
+                r#"{"metadata":{"deletionTimestamp":"t","finalizers":["f"],"generation":2,"name":"p","namespace":"ns","resourceVersion":"7","uid":"u"}}"#,
+                "root {root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_meta_touches_only_the_server_managed_fields() {
+        let mut object = obj([
+            (
+                "metadata",
+                obj([
+                    ("deletionTimestamp", Value::from("old")),
+                    ("finalizers", Value::Array(vec![Value::from("old")])),
+                    ("labels", obj([("a", Value::from("b"))])),
+                    ("namespace", Value::from("kept")),
+                    ("uid", Value::from("kept")),
+                ]),
+            ),
+            ("spec", obj([("x", Value::from(1_i64))])),
+        ]);
+        // An empty namespace / uid is not written, an absent deletionTimestamp
+        // and an empty finalizer list are removed.
+        write_meta(
+            &mut object,
+            &ObjectMeta {
+                name: "q".into(),
+                ..ObjectMeta::default()
+            },
+        );
+        assert_eq!(
+            object.to_json_string(),
+            r#"{"metadata":{"generation":0,"labels":{"a":"b"},"name":"q","namespace":"kept","resourceVersion":"","uid":"kept"},"spec":{"x":1}}"#
+        );
+    }
 }

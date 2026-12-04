@@ -1367,4 +1367,258 @@ mod tests {
         plugin.validate(&deploy_create()).expect("allowed");
         assert_eq!(client.requests().len(), 2);
     }
+
+    // --- pinned review codec, status mapping, base64 and URL parsing --------
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// The `status.code` a webhook response with the JSON literal `code` yields.
+    fn response_code(code: &str) -> TestResult<Option<u16>> {
+        let body =
+            format!(r#"{{"response":{{"uid":"u","allowed":false,"status":{{"code":{code}}}}}}}"#);
+        Ok(parse_admission_response(body.as_bytes(), "u")?.code)
+    }
+
+    #[test]
+    fn response_status_code_is_truncated_and_saturated_to_u16() -> TestResult {
+        let cases: [(&str, Option<u16>); 13] = [
+            ("403", Some(403)),
+            ("403.9", Some(403)),
+            ("0.99", Some(0)),
+            ("0", Some(0)),
+            ("-0.0", Some(0)),
+            ("-1", Some(0)),
+            ("-70000", Some(0)),
+            ("65535", Some(65535)),
+            ("65535.9", Some(65535)),
+            ("65536", Some(65535)),
+            ("70000", Some(65535)),
+            // Overflows `f64` to infinity when parsed.
+            ("1e999", Some(65535)),
+            // Only a JSON number is a code.
+            (r#""403""#, None),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(response_code(code)?, expected, "code {code}");
+        }
+        let no_status = parse_admission_response(br#"{"response":{"allowed":false}}"#, "u")?;
+        assert_eq!(no_status.code, None);
+        assert_eq!(no_status.message, None);
+        Ok(())
+    }
+
+    #[test]
+    fn denial_status_follows_the_code_and_defaults_to_forbidden() {
+        let cases: [(Option<u16>, StatusReason, u16); 11] = [
+            (None, StatusReason::Forbidden, 403),
+            (Some(400), StatusReason::BadRequest, 400),
+            (Some(401), StatusReason::Unauthorized, 401),
+            (Some(403), StatusReason::Forbidden, 403),
+            (Some(404), StatusReason::NotFound, 404),
+            (Some(405), StatusReason::MethodNotAllowed, 405),
+            (Some(409), StatusReason::Conflict, 409),
+            (Some(422), StatusReason::Invalid, 422),
+            (Some(500), StatusReason::InternalError, 500),
+            (Some(0), StatusReason::InternalError, 500),
+            (Some(65535), StatusReason::InternalError, 500),
+        ];
+        for (code, reason, http_code) in cases {
+            let response = AdmissionResponse {
+                allowed: false,
+                code,
+                message: None,
+                json_patch: None,
+            };
+            assert_eq!(
+                response.into_status(),
+                Status {
+                    reason,
+                    code: http_code,
+                    message: "admission webhook denied the request".to_string(),
+                },
+                "code {code:?}"
+            );
+        }
+        let with_message = AdmissionResponse {
+            allowed: false,
+            code: Some(422),
+            message: Some("bad pod".to_string()),
+            json_patch: None,
+        };
+        assert_eq!(with_message.into_status(), Status::invalid("bad pod"));
+    }
+
+    #[test]
+    fn review_json_is_pinned_and_the_kind_block_prefers_the_object() {
+        assert_eq!(
+            build_admission_review("uid-1", &create_request("nginx")).to_json_string(),
+            r#"{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"kind":{"group":"","kind":"Pod","version":"v1"},"namespace":"default","object":{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx"}},"oldObject":null,"operation":"CREATE","resource":{"group":"","resource":"pods","version":"v1"},"uid":"uid-1"}}"#
+        );
+
+        let kind_block = |request: &AdmissionRequest| {
+            build_admission_review("u", request)
+                .pointer("request.kind")
+                .map(Value::to_json_string)
+        };
+        let apps = GroupVersionResource::new("apps", "v1", "deployments");
+        let bare = obj([("metadata", obj([("name", Value::from("web"))]))]);
+        let typed = |api_version: &str, kind: &str| {
+            obj([
+                ("apiVersion", Value::from(api_version)),
+                ("kind", Value::from(kind)),
+            ])
+        };
+        let request = |object: Option<Value>, old_object: Option<Value>| AdmissionRequest {
+            gvr: apps.clone(),
+            operation: Operation::Delete,
+            namespace: "default".to_string(),
+            object,
+            old_object,
+        };
+
+        // No apiVersion on the object: group and version come from the resource.
+        assert_eq!(
+            kind_block(&request(Some(bare), None)).as_deref(),
+            Some(r#"{"group":"apps","kind":"","version":"v1"}"#)
+        );
+        // No object at all (nothing to read a kind from).
+        assert_eq!(
+            kind_block(&request(None, None)).as_deref(),
+            Some(r#"{"group":"apps","kind":"","version":"v1"}"#)
+        );
+        // The object's own apiVersion wins over the resource's group/version.
+        assert_eq!(
+            kind_block(&request(Some(typed("v1", "Pod")), None)).as_deref(),
+            Some(r#"{"group":"","kind":"Pod","version":"v1"}"#)
+        );
+        assert_eq!(
+            kind_block(&request(Some(typed("batch/v1beta1", "CronJob")), None)).as_deref(),
+            Some(r#"{"group":"batch","kind":"CronJob","version":"v1beta1"}"#)
+        );
+        // On delete the old object is the source.
+        assert_eq!(
+            kind_block(&request(None, Some(typed("apps/v1", "Deployment")))).as_deref(),
+            Some(r#"{"group":"apps","kind":"Deployment","version":"v1"}"#)
+        );
+    }
+
+    #[test]
+    fn base64_matches_the_rfc_4648_vectors() {
+        let vectors: [(&[u8], &str); 7] = [
+            (b"", ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+        ];
+        for (raw, encoded) in vectors {
+            assert_eq!(b64_encode(raw), encoded, "encode {raw:?}");
+            assert_eq!(
+                b64_decode(encoded).as_deref(),
+                Some(raw),
+                "decode {encoded}"
+            );
+        }
+        assert_eq!(b64_encode(&[0xfb, 0xff, 0xfe]), "+//+");
+        assert_eq!(b64_decode("+//+"), Some(vec![0xfb, 0xff, 0xfe]));
+    }
+
+    #[test]
+    fn base64_round_trips_every_byte_value_and_decodes_leniently() {
+        let all: Vec<u8> = (0..=u8::MAX).collect();
+        let encoded = b64_encode(&all);
+        assert_eq!(encoded.len(), 344);
+        assert!(encoded.starts_with("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwd"));
+        assert!(encoded.ends_with("+fr7/P3+/w=="));
+        assert_eq!(b64_decode(&encoded), Some(all));
+
+        // Padding is optional, ASCII whitespace is skipped.
+        assert_eq!(b64_decode("Zm9vYg"), Some(b"foob".to_vec()));
+        assert_eq!(b64_decode("Zm9v\r\nYm Fy\t"), Some(b"foobar".to_vec()));
+        // A lone symbol carries fewer than eight bits: no byte comes out.
+        assert_eq!(b64_decode("Z"), Some(Vec::new()));
+        assert_eq!(b64_decode("===="), Some(Vec::new()));
+        // Any symbol outside the standard alphabet fails the whole input.
+        assert_eq!(b64_decode("Zm9-"), None);
+        assert_eq!(b64_decode("Zm9_"), None);
+        assert_eq!(b64_decode("Zm\u{e9}v"), None);
+    }
+
+    #[test]
+    fn mock_client_records_every_request_in_order() -> TestResult {
+        let always = MockWebhookClient::always(b"ok".to_vec());
+        assert_eq!(always.requests(), Vec::<Vec<u8>>::new());
+        assert_eq!(always.post("http://a", b"one")?, b"ok");
+        assert_eq!(always.post("http://b", b"two")?, b"ok");
+        assert_eq!(always.requests(), vec![b"one".to_vec(), b"two".to_vec()]);
+
+        // A failing transport still records the request it was given.
+        let failing = MockWebhookClient::failing("boom");
+        assert_eq!(
+            failing.post("http://a", b"x"),
+            Err(WebhookError::new("boom"))
+        );
+        assert_eq!(failing.requests(), vec![b"x".to_vec()]);
+        Ok(())
+    }
+
+    #[test]
+    fn mock_client_does_not_hold_its_request_log_while_the_responder_runs() -> TestResult {
+        // The responder reads the request log of the client it belongs to. That
+        // only works because `post` records the request and releases the log
+        // before it calls the responder (which is also why a responder that
+        // fails cannot leave the log locked or poisoned).
+        let slot: Arc<std::sync::OnceLock<Arc<MockWebhookClient>>> = Arc::default();
+        let seen = Arc::clone(&slot);
+        let client = Arc::new(MockWebhookClient::new(move |_| {
+            let recorded = seen.get().map_or(0, |c| c.requests().len());
+            Ok(recorded.to_string().into_bytes())
+        }));
+        if slot.set(Arc::clone(&client)).is_err() {
+            return Err("the client slot was already filled".into());
+        }
+        assert_eq!(client.post("http://a", b"one")?, b"1");
+        assert_eq!(client.post("http://a", b"two")?, b"2");
+        assert_eq!(client.requests(), vec![b"one".to_vec(), b"two".to_vec()]);
+        Ok(())
+    }
+
+    #[test]
+    fn http_url_parsing_defaults_and_errors_are_pinned() {
+        let parsed = |url: &str| parse_http_url(url).map_err(|e| e.message);
+        assert_eq!(
+            parsed("http://h:8443"),
+            Ok(("h".to_string(), 8443, "/".to_string()))
+        );
+        assert_eq!(
+            parsed("http://h.example:1/a/b?c=d"),
+            Ok(("h.example".to_string(), 1, "/a/b?c=d".to_string()))
+        );
+        assert_eq!(
+            parsed("http://h/"),
+            Ok(("h".to_string(), 80, "/".to_string()))
+        );
+        assert_eq!(
+            parsed("ftp://h/x"),
+            Err(r#"unsupported webhook URL scheme: "ftp://h/x""#.to_string())
+        );
+        assert_eq!(
+            parsed("http://h:notaport/x"),
+            Err(r#"invalid port in "http://h:notaport/x""#.to_string())
+        );
+        assert_eq!(
+            parsed("http://h:70000/"),
+            Err(r#"invalid port in "http://h:70000/""#.to_string())
+        );
+        assert_eq!(
+            parsed("http://:80/x"),
+            Err(r#"empty host in "http://:80/x""#.to_string())
+        );
+        assert_eq!(
+            parsed("http:///x"),
+            Err(r#"empty host in "http:///x""#.to_string())
+        );
+    }
 }

@@ -304,4 +304,40 @@ mod tests {
 
         worker.join().expect("worker");
     }
+
+    // --- pinned accept loop ---------------------------------------------------
+
+    /// Send `raw` on a fresh connection, half-close it, and read to EOF.
+    fn exchange(addr: SocketAddr, raw: &[u8]) -> io::Result<Vec<u8>> {
+        let mut conn = TcpStream::connect(addr)?;
+        conn.write_all(raw)?;
+        conn.shutdown(std::net::Shutdown::Write)?;
+        let mut resp = Vec::new();
+        conn.read_to_end(&mut resp)?;
+        Ok(resp)
+    }
+
+    #[test]
+    fn run_keeps_serving_after_connections_that_fail() -> io::Result<()> {
+        let app = Arc::new(Mutex::new(ApiServer::new()));
+        let server = Server::bind("127.0.0.1:0", app)?;
+        let addr = server.local_addr()?;
+        // The accept loop only returns on a fatal accept error; the thread is
+        // left behind and ends with the test process.
+        std::thread::spawn(move || server.run());
+
+        // A peer that closes without a request, and one whose request is cut
+        // off mid-line: neither gets a response, neither stops the loop.
+        assert_eq!(exchange(addr, b"")?, b"");
+        assert_eq!(exchange(addr, b"GET /healthz HTT")?, b"");
+        // A request that is not HTTP at all.
+        assert_eq!(exchange(addr, b"nonsense\r\n\r\n")?, b"");
+
+        let response = exchange(addr, b"GET /healthz HTTP/1.1\r\nhost: test\r\n\r\n")?;
+        assert_eq!(
+            String::from_utf8_lossy(&response),
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok"
+        );
+        Ok(())
+    }
 }

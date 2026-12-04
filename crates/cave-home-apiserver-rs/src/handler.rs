@@ -1891,4 +1891,42 @@ mod tests {
         assert_eq!(v.pointer("spec.replicas"), Some(&Value::from(1_i64)));
         assert_eq!(v.pointer("status.phase"), Some(&Value::from("Running")));
     }
+
+    // --- pinned audit identity ------------------------------------------------
+
+    #[test]
+    fn audit_records_the_authenticated_user_or_none_before_authentication() {
+        let sink = Arc::new(MemoryAuditSink::new());
+        let mut s = rbac_server().with_audit(sink.clone());
+        // Authenticated and authorized, authenticated but forbidden, rejected
+        // at authentication, and a probe that never authenticates.
+        s.handle(&req_auth(
+            "GET",
+            "/api/v1/namespaces/default/pods",
+            "alice-token",
+            "",
+        ));
+        s.handle(&req_auth(
+            "DELETE",
+            "/api/v1/namespaces/default/pods/x",
+            "alice-token",
+            "",
+        ));
+        s.handle(&req_auth("GET", "/api/v1/pods", "bogus", ""));
+        s.handle(&req("GET", "/healthz", "text/plain", ""));
+        let recorded: Vec<(String, String, u16)> = sink
+            .events()
+            .into_iter()
+            .map(|e| (e.user, e.verb, e.response_code))
+            .collect();
+        assert_eq!(
+            recorded,
+            [
+                ("alice".to_string(), "list".to_string(), 200),
+                ("alice".to_string(), "delete".to_string(), 403),
+                (String::new(), "get".to_string(), 401),
+                (String::new(), "get".to_string(), 200),
+            ]
+        );
+    }
 }

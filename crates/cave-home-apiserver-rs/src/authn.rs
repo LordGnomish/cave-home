@@ -433,4 +433,64 @@ mod tests {
         assert_eq!(user.name, "system:anonymous");
         assert!(!user.groups.contains(&"system:authenticated".to_string()));
     }
+
+    // --- pinned authenticator outcomes ---------------------------------------
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    fn req_with_headers(headers: &str) -> TestResult<Request> {
+        let raw = format!("GET /api/v1/pods HTTP/1.1\r\n{headers}\r\n");
+        Ok(Request::parse(raw.as_bytes())?)
+    }
+
+    #[test]
+    fn token_authenticator_outcomes_are_pinned() -> TestResult {
+        let admin = UserInfo::new("admin").with_groups(&["system:masters"]);
+        let auth = TokenAuthenticator::new().with_token("s3cret", admin.clone());
+        let outcome = |headers: &str| -> TestResult<Result<Option<UserInfo>>> {
+            Ok(auth.authenticate(&req_with_headers(headers)?))
+        };
+        // No credential this authenticator handles: no opinion.
+        assert_eq!(outcome("")?, Ok(None));
+        assert_eq!(outcome("Authorization: Basic s3cret\r\n")?, Ok(None));
+        assert_eq!(outcome("Authorization: Bearer \r\n")?, Ok(None));
+        // A known token, with either spelling of the scheme.
+        assert_eq!(
+            outcome("Authorization: Bearer s3cret\r\n")?,
+            Ok(Some(admin.clone()))
+        );
+        assert_eq!(
+            outcome("Authorization: bearer  s3cret \r\n")?,
+            Ok(Some(admin))
+        );
+        // A presented but unknown token is a hard 401.
+        assert_eq!(
+            outcome("Authorization: Bearer wrong\r\n")?,
+            Err(Status::unauthorized("invalid bearer token"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn request_header_authenticator_ignores_an_empty_user() -> TestResult {
+        let outcome = |headers: &str| -> TestResult<Result<Option<UserInfo>>> {
+            Ok(RequestHeaderAuthenticator.authenticate(&req_with_headers(headers)?))
+        };
+        assert_eq!(outcome("X-Remote-Group: dev\r\n")?, Ok(None));
+        // An empty user name is no identity, even with groups present.
+        assert_eq!(
+            outcome("X-Remote-User:\r\nX-Remote-Group: dev\r\n")?,
+            Ok(None)
+        );
+        assert_eq!(outcome("X-Remote-User:   \r\n")?, Ok(None));
+        assert_eq!(
+            outcome("X-Remote-User: alice\r\n")?,
+            Ok(Some(UserInfo::new("alice")))
+        );
+        assert_eq!(
+            outcome("X-Remote-User: alice\r\nX-Remote-Group: dev\r\nX-Remote-Group: ops\r\n")?,
+            Ok(Some(UserInfo::new("alice").with_groups(&["dev", "ops"])))
+        );
+        Ok(())
+    }
 }

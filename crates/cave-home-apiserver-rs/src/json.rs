@@ -992,4 +992,85 @@ mod tests {
         assert!(parse("").is_err());
         assert!(parse("tru").is_err());
     }
+
+    // --- pinned number conversions ------------------------------------------
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn number_rendering_is_pinned_for_integral_fractional_and_special_values() {
+        let cases: [(f64, &str); 17] = [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (42.0, "42"),
+            (-7.0, "-7"),
+            (1e15, "1000000000000000"),
+            (-1e15, "-1000000000000000"),
+            (8_999_999_999_999_999.0, "8999999999999999"),
+            (-8_999_999_999_999_999.0, "-8999999999999999"),
+            // From 9e15 on the value is written by `f64`'s `Display`.
+            (9e15, "9000000000000000"),
+            (1e16, "10000000000000000"),
+            (1e21, "1000000000000000000000"),
+            (1.5, "1.5"),
+            (-0.25, "-0.25"),
+            (1e-7, "0.0000001"),
+            (f64::NAN, "null"),
+            (f64::INFINITY, "null"),
+            (f64::NEG_INFINITY, "null"),
+        ];
+        for (number, expected) in cases {
+            assert_eq!(
+                Value::Number(number).to_json_string(),
+                expected,
+                "number {number:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn integers_become_the_nearest_float_ties_to_even() -> TestResult {
+        let cases: [(i64, f64); 12] = [
+            (0, 0.0),
+            (1, 1.0),
+            (-1, -1.0),
+            (42, 42.0),
+            (-86_400, -86_400.0),
+            (9_007_199_254_740_992, 9_007_199_254_740_992.0),
+            // 2^53 + 1 is halfway between two floats: the even one is below.
+            (9_007_199_254_740_993, 9_007_199_254_740_992.0),
+            (9_007_199_254_740_994, 9_007_199_254_740_994.0),
+            // 2^53 + 3 is halfway again: the even one is above.
+            (9_007_199_254_740_995, 9_007_199_254_740_996.0),
+            (-9_007_199_254_740_993, -9_007_199_254_740_992.0),
+            (i64::MAX, 9_223_372_036_854_775_808.0),
+            (i64::MIN, -9_223_372_036_854_775_808.0),
+        ];
+        for (integer, expected) in cases {
+            let Value::Number(number) = Value::from(integer) else {
+                return Err(format!("{integer} did not become a number").into());
+            };
+            assert_eq!(number.to_bits(), expected.to_bits(), "integer {integer}");
+        }
+        // Beyond 9e15 the float is written by `Display` (shortest digits that
+        // read back as the same `f64`), not as the original integer.
+        assert_eq!(
+            Value::from(i64::MAX).to_json_string(),
+            "9223372036854776000"
+        );
+        assert_eq!(
+            Value::from(i64::MIN).to_json_string(),
+            "-9223372036854776000"
+        );
+        // The same holds for parsed documents: 2^53 + 1 comes back as 2^53.
+        assert_eq!(
+            parse("9007199254740993")?.to_json_string(),
+            "9007199254740992"
+        );
+        assert_eq!(
+            Value::parse("-9007199254740993")?.to_json_string(),
+            "-9007199254740992"
+        );
+        Ok(())
+    }
 }

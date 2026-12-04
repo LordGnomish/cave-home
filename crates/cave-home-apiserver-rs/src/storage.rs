@@ -262,4 +262,31 @@ mod tests {
         // The whole-resource prefix sees all three.
         assert_eq!(b.list("/registry/pods").expect("all").len(), 3);
     }
+
+    // --- pinned revisions and error statuses ---------------------------------
+
+    #[test]
+    fn create_and_update_return_the_new_revision_or_a_pinned_status() {
+        let mut b = KineBackend::new();
+        assert_eq!(b.revision(), 0);
+        assert_eq!(b.create("/registry/pods/default/a", b"1"), Ok(1));
+        assert_eq!(b.create("/registry/pods/default/b", b"1"), Ok(2));
+        assert_eq!(
+            b.create("/registry/pods/default/a", b"2"),
+            Err(Status::already_exists(
+                "key \"/registry/pods/default/a\" already exists"
+            ))
+        );
+        assert_eq!(b.update("/registry/pods/default/a", b"3"), Ok(3));
+        assert_eq!(
+            b.update("/registry/pods/default/ghost", b"x"),
+            Err(Status::not_found(
+                "key \"/registry/pods/default/ghost\" not found"
+            ))
+        );
+        // The rejected create and update consumed no revision and wrote nothing.
+        assert_eq!(b.revision(), 3);
+        assert_eq!(b.get("/registry/pods/default/a"), Ok(Some(b"3".to_vec())));
+        assert_eq!(b.get("/registry/pods/default/ghost"), Ok(None));
+    }
 }

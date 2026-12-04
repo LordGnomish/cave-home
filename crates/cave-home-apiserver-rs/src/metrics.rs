@@ -118,4 +118,39 @@ mod tests {
                 .contains("apiserver_current_inflight_requests 1")
         );
     }
+
+    // --- pinned exposition text ----------------------------------------------
+
+    #[test]
+    fn prometheus_text_is_pinned_byte_for_byte() {
+        let m = Metrics::new();
+        assert_eq!(
+            m.to_prometheus(),
+            "# HELP apiserver_request_total Counter of apiserver requests broken out by verb and response code.\n\
+             # TYPE apiserver_request_total counter\n\
+             # HELP apiserver_current_inflight_requests Number of requests currently being served.\n\
+             # TYPE apiserver_current_inflight_requests gauge\n\
+             apiserver_current_inflight_requests 0\n"
+        );
+
+        m.record_request("get", 404);
+        m.record_request("create", 201);
+        m.record_request("get", 200);
+        m.record_request("create", 201);
+        m.dec_inflight();
+        m.dec_inflight();
+        m.inc_inflight();
+        // Samples are ordered by verb, then by code.
+        assert_eq!(
+            m.to_prometheus(),
+            "# HELP apiserver_request_total Counter of apiserver requests broken out by verb and response code.\n\
+             # TYPE apiserver_request_total counter\n\
+             apiserver_request_total{verb=\"create\",code=\"201\"} 2\n\
+             apiserver_request_total{verb=\"get\",code=\"200\"} 1\n\
+             apiserver_request_total{verb=\"get\",code=\"404\"} 1\n\
+             # HELP apiserver_current_inflight_requests Number of requests currently being served.\n\
+             # TYPE apiserver_current_inflight_requests gauge\n\
+             apiserver_current_inflight_requests -1\n"
+        );
+    }
 }

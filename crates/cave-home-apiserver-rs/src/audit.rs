@@ -192,4 +192,48 @@ mod tests {
         assert_eq!(sink.len(), 2);
         assert_eq!(sink.events()[1].request_uri, "/api/v1/pods");
     }
+
+    // --- pinned object reference and event JSON ------------------------------
+
+    #[test]
+    fn set_resource_overwrites_every_object_reference_field() {
+        let mut e = AuditEvent::started("PUT", "/x");
+        e.set_resource(&ResourcePath {
+            group: "apps".into(),
+            version: "v1".into(),
+            namespace: "web".into(),
+            resource: "deployments".into(),
+            name: "site".into(),
+            subresource: "status".into(),
+        });
+        assert_eq!(
+            e.to_json().to_json_string(),
+            r#"{"apiVersion":"audit.k8s.io/v1","kind":"Event","objectRef":{"apiGroup":"apps","name":"site","namespace":"web","resource":"deployments","subresource":"status"},"requestURI":"/x","responseStatus":{"code":0},"stage":"ResponseComplete","user":{"username":""},"verb":"put"}"#
+        );
+
+        // A second path replaces all five fields, including the ones it leaves
+        // empty.
+        e.set_resource(&ResourcePath {
+            group: String::new(),
+            version: "v1".into(),
+            namespace: String::new(),
+            resource: "nodes".into(),
+            name: String::new(),
+            subresource: String::new(),
+        });
+        assert_eq!(
+            e,
+            AuditEvent {
+                stage: "ResponseComplete".into(),
+                verb: "put".into(),
+                resource: "nodes".into(),
+                request_uri: "/x".into(),
+                ..AuditEvent::default()
+            }
+        );
+        assert_eq!(
+            e.to_json().pointer("objectRef").map(Value::to_json_string),
+            Some(r#"{"apiGroup":"","resource":"nodes"}"#.to_string())
+        );
+    }
 }

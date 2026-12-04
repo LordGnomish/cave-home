@@ -372,4 +372,34 @@ mod tests {
             "cert-less client must not be served: {resp}"
         );
     }
+
+    // --- pinned accept loop ---------------------------------------------------
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn run_keeps_serving_after_a_failed_handshake() -> TestResult {
+        let app = Arc::new(Mutex::new(ApiServer::new()));
+        let server = TlsServer::bind("127.0.0.1:0", app, server_config(SERVER_CERT, SERVER_KEY)?)?;
+        let addr = server.local_addr()?;
+        // The accept loop only returns on a fatal accept error; the thread is
+        // left behind and ends with the test process.
+        std::thread::spawn(move || server.run());
+
+        // A peer that speaks plain HTTP instead of TLS fails the handshake. It
+        // is not served, and the loop goes on to the next connection.
+        let mut plain = TcpStream::connect(addr)?;
+        plain.write_all(get("/healthz").as_bytes())?;
+        plain.shutdown(std::net::Shutdown::Write)?;
+        let mut answer = Vec::new();
+        // Whether the read ends in EOF, a TLS alert or a reset is up to the
+        // peer; only what it must not contain is pinned.
+        let _ = plain.read_to_end(&mut answer);
+        assert!(!String::from_utf8_lossy(&answer).contains("200 OK"));
+
+        let resp = tls_call(addr, client_config_plain(), &get("/healthz"));
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "resp: {resp}");
+        assert!(resp.ends_with("ok"), "resp: {resp}");
+        Ok(())
+    }
 }

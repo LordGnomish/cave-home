@@ -472,4 +472,39 @@ mod tests {
         );
         assert!(ops_from_json(&Value::Array(vec![obj([("op", Value::from("add"))])])).is_err());
     }
+
+    // --- pinned merge of members the target does not have --------------------
+
+    #[test]
+    fn merge_patch_builds_missing_members_and_drops_their_nulls() {
+        let target = obj([
+            ("scalar", Value::from(1_i64)),
+            ("kept", obj([("x", Value::from(1_i64))])),
+        ]);
+        let patch = obj([
+            // Absent in the target: created, minus the null members.
+            (
+                "new",
+                obj([(
+                    "inner",
+                    obj([("gone", Value::Null), ("e", Value::from(2_i64))]),
+                )]),
+            ),
+            // A non-object target member is replaced by the patch object.
+            ("scalar", obj([("gone", Value::Null)])),
+            // An existing object is merged member by member.
+            ("kept", obj([("y", Value::from(2_i64))])),
+            // Deleting what is not there is a no-op.
+            ("absent", Value::Null),
+        ]);
+        assert_eq!(
+            apply_merge_patch(&target, &patch).to_json_string(),
+            r#"{"kept":{"x":1,"y":2},"new":{"inner":{"e":2}},"scalar":{}}"#
+        );
+        // A non-object target is treated as an empty object.
+        assert_eq!(
+            apply_merge_patch(&Value::from("text"), &patch).to_json_string(),
+            r#"{"kept":{"y":2},"new":{"inner":{"e":2}},"scalar":{}}"#
+        );
+    }
 }

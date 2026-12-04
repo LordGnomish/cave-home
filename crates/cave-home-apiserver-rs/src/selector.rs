@@ -337,4 +337,44 @@ mod tests {
     fn field_selector_rejects_bare_key() {
         assert!(FieldSelector::parse("metadata.name").is_err());
     }
+
+    // --- pinned requirement truth table -------------------------------------
+
+    #[test]
+    fn every_requirement_kind_is_pinned_for_absent_matching_and_other_values() {
+        let absent = labels(&[]);
+        let matching = labels(&[("k", "v")]);
+        let other = labels(&[("k", "x")]);
+        let set = vec!["v".to_string(), "w".to_string()];
+        // Expected results for a label map without the key, with `k=v`, and
+        // with `k=x`.
+        let cases: [(Requirement, [bool; 3]); 6] = [
+            (
+                Requirement::Equals("k".into(), "v".into()),
+                [false, true, false],
+            ),
+            (
+                Requirement::NotEquals("k".into(), "v".into()),
+                [true, false, true],
+            ),
+            (
+                Requirement::In("k".into(), set.clone()),
+                [false, true, false],
+            ),
+            (Requirement::NotIn("k".into(), set), [true, false, true]),
+            (Requirement::Exists("k".into()), [false, true, true]),
+            (Requirement::NotExists("k".into()), [true, false, false]),
+        ];
+        for (requirement, expected) in cases {
+            assert_eq!(
+                [
+                    requirement.matches(&absent),
+                    requirement.matches(&matching),
+                    requirement.matches(&other),
+                ],
+                expected,
+                "{requirement:?}"
+            );
+        }
+    }
 }

@@ -885,4 +885,155 @@ mod tests {
         assert_eq!(events[0].kind, WatchEventKind::Modified);
         assert_eq!(events[0].resource_version, 2);
     }
+
+    // --- pinned duplicate detection, list scoping and patch bookkeeping -----
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// `namespace/name` of every item, in list order.
+    fn keys(items: &[Value]) -> Vec<String> {
+        items
+            .iter()
+            .map(|o| {
+                let m = meta::read_meta(o);
+                format!("{}/{}", m.namespace, m.name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_duplicate_is_the_same_name_in_the_same_namespace_and_resource() -> TestResult {
+        let mut r = Registry::new();
+        let services = GroupVersionResource::new("", "v1", "services");
+        r.create(&pods(), pod("default", "nginx"))?;
+        // Same name elsewhere is not a duplicate.
+        r.create(&pods(), pod("other", "nginx"))?;
+        r.create(&services, pod("default", "nginx"))?;
+        assert_eq!(
+            r.create(&pods(), pod("default", "nginx")),
+            Err(Status::already_exists("pods \"nginx\" already exists"))
+        );
+        assert_eq!(
+            r.create(&services, pod("default", "nginx")),
+            Err(Status::already_exists("services \"nginx\" already exists"))
+        );
+        // A rejected create consumes no resourceVersion.
+        assert_eq!(r.resource_version(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn list_scopes_by_namespace_and_orders_by_namespace_then_name() -> TestResult {
+        let mut r = Registry::new();
+        for (ns, name) in [("b", "z"), ("a", "y"), ("a", "x"), ("b", "w")] {
+            r.create(&pods(), pod(ns, name))?;
+        }
+        let everywhere = r.list(&pods(), &ListOptions::default())?;
+        assert_eq!(keys(&everywhere.items), ["a/x", "a/y", "b/w", "b/z"]);
+        assert_eq!(everywhere.resource_version, 4);
+        assert_eq!(everywhere.continue_token, None);
+
+        let scoped = |namespace: &str| ListOptions {
+            namespace: Some(namespace.to_string()),
+            ..ListOptions::default()
+        };
+        assert_eq!(keys(&r.list(&pods(), &scoped("a"))?.items), ["a/x", "a/y"]);
+        assert_eq!(keys(&r.list(&pods(), &scoped("b"))?.items), ["b/w", "b/z"]);
+        assert_eq!(
+            keys(&r.list(&pods(), &scoped("missing"))?.items),
+            Vec::<String>::new()
+        );
+        // A resource nothing was ever stored for lists as empty.
+        let services = GroupVersionResource::new("", "v1", "services");
+        assert_eq!(r.list(&services, &scoped("a"))?.items, Vec::<Value>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn patch_keeps_the_uid_and_bumps_generation_only_on_a_spec_change() -> TestResult {
+        let mut r = Registry::new();
+        let mut o = pod("default", "p");
+        o.insert("spec", obj([("replicas", Value::from(1_i64))]));
+        r.create(&pods(), o)?; // rv 1, generation 1
+
+        // A metadata-only merge patch: the forged uid is discarded.
+        let forged = obj([(
+            "metadata",
+            obj([
+                ("uid", Value::from("forged")),
+                ("labels", obj([("a", Value::from("b"))])),
+            ]),
+        )]);
+        let merged = r.patch_merge(&pods(), "default", "p", &forged)?;
+        assert_eq!(
+            merged.to_json_string(),
+            r#"{"metadata":{"generation":1,"labels":{"a":"b"},"name":"p","namespace":"default","resourceVersion":"2","uid":"uid-00000001"},"spec":{"replicas":1}}"#
+        );
+
+        // A JSON patch that changes the spec bumps the generation.
+        let ops = [PatchOp::Replace {
+            path: "/spec/replicas".into(),
+            value: Value::from(5_i64),
+        }];
+        let patched = r.patch_json(&pods(), "default", "p", &ops)?;
+        assert_eq!(
+            patched.to_json_string(),
+            r#"{"metadata":{"generation":2,"labels":{"a":"b"},"name":"p","namespace":"default","resourceVersion":"3","uid":"uid-00000001"},"spec":{"replicas":5}}"#
+        );
+
+        // Both patches are stored and replayed as Modified events.
+        assert_eq!(r.get(&pods(), "default", "p")?, patched);
+        assert_eq!(
+            r.watch_since(&pods(), 1)?,
+            vec![
+                WatchEvent {
+                    kind: WatchEventKind::Modified,
+                    object: merged,
+                    resource_version: 2,
+                },
+                WatchEvent {
+                    kind: WatchEventKind::Modified,
+                    object: patched,
+                    resource_version: 3,
+                },
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn patch_of_a_missing_object_or_a_failing_json_patch_changes_nothing() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "p"))?;
+        assert_eq!(
+            r.patch_merge(&pods(), "default", "ghost", &Value::object()),
+            Err(Status::not_found("pods \"ghost\" not found"))
+        );
+        let ops = [PatchOp::Remove {
+            path: "/spec".into(),
+        }];
+        assert_eq!(
+            r.patch_json(&pods(), "default", "p", &ops),
+            Err(Status::invalid("remove target \"/spec\" does not exist"))
+        );
+        assert_eq!(r.resource_version(), 1);
+        assert_eq!(r.watch_since(&pods(), 1)?, Vec::<WatchEvent>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_that_renames_the_object_keeps_its_original_store_key() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "p"))?;
+        let rename = obj([("metadata", obj([("name", Value::from("q"))]))]);
+        let out = r.patch_merge(&pods(), "default", "p", &rename)?;
+        assert_eq!(meta::read_meta(&out).name, "q");
+        // Still addressed by the name it was created under.
+        assert_eq!(r.get(&pods(), "default", "p")?, out);
+        assert_eq!(
+            r.get(&pods(), "default", "q"),
+            Err(Status::not_found("pods \"q\" not found"))
+        );
+        Ok(())
+    }
 }
