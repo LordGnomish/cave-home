@@ -18,7 +18,7 @@
 //! TLS-backed client (the `tls` feature provides the stream type).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::admission::{AdmissionRequest, MutatingPlugin, Operation, ValidatingPlugin};
 use crate::json::{self, Value, obj};
@@ -704,16 +704,23 @@ impl MockWebhookClient {
     /// The recorded request bodies, in order.
     #[must_use]
     pub fn requests(&self) -> Vec<Vec<u8>> {
-        self.requests.lock().expect("requests lock").clone()
+        self.log().clone()
+    }
+
+    /// Lock the request log.
+    ///
+    /// The guard is only ever held for one `push` or one `clone`, never while
+    /// the responder runs, so a failing responder cannot poison the lock. A
+    /// poisoned lock would still hold a valid log; it is recovered, as the
+    /// socket loop does for the shared server ([`crate::server::serve_stream`]).
+    fn log(&self) -> MutexGuard<'_, Vec<Vec<u8>>> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl WebhookClient for MockWebhookClient {
     fn post(&self, _url: &str, body: &[u8]) -> std::result::Result<Vec<u8>, WebhookError> {
-        self.requests
-            .lock()
-            .expect("requests lock")
-            .push(body.to_vec());
+        self.log().push(body.to_vec());
         (self.responder)(body)
     }
 }
