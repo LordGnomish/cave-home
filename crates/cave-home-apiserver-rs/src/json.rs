@@ -31,32 +31,32 @@ pub enum Value {
     /// JSON string.
     String(String),
     /// JSON array.
-    Array(Vec<Value>),
+    Array(Vec<Self>),
     /// JSON object (sorted keys).
-    Object(BTreeMap<String, Value>),
+    Object(BTreeMap<String, Self>),
 }
 
 impl Value {
     /// Build an empty object.
     #[must_use]
-    pub fn object() -> Self {
-        Value::Object(BTreeMap::new())
+    pub const fn object() -> Self {
+        Self::Object(BTreeMap::new())
     }
 
     /// Borrow as object map.
     #[must_use]
-    pub fn as_object(&self) -> Option<&BTreeMap<String, Value>> {
+    pub const fn as_object(&self) -> Option<&BTreeMap<String, Self>> {
         match self {
-            Value::Object(m) => Some(m),
+            Self::Object(m) => Some(m),
             _ => None,
         }
     }
 
     /// Mutably borrow as object map.
     #[must_use]
-    pub fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Value>> {
+    pub const fn as_object_mut(&mut self) -> Option<&mut BTreeMap<String, Self>> {
         match self {
-            Value::Object(m) => Some(m),
+            Self::Object(m) => Some(m),
             _ => None,
         }
     }
@@ -65,45 +65,45 @@ impl Value {
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Value::String(s) => Some(s.as_str()),
+            Self::String(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
     /// Borrow as array.
     #[must_use]
-    pub fn as_array(&self) -> Option<&[Value]> {
+    pub fn as_array(&self) -> Option<&[Self]> {
         match self {
-            Value::Array(a) => Some(a.as_slice()),
+            Self::Array(a) => Some(a.as_slice()),
             _ => None,
         }
     }
 
     /// Borrow as bool.
     #[must_use]
-    pub fn as_bool(&self) -> Option<bool> {
+    pub const fn as_bool(&self) -> Option<bool> {
         match self {
-            Value::Bool(b) => Some(*b),
+            Self::Bool(b) => Some(*b),
             _ => None,
         }
     }
 
     /// True for JSON null.
     #[must_use]
-    pub fn is_null(&self) -> bool {
-        matches!(self, Value::Null)
+    pub const fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
     }
 
     /// Look up a key on an object.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    pub fn get(&self, key: &str) -> Option<&Self> {
         self.as_object().and_then(|m| m.get(key))
     }
 
     /// Resolve a dotted path (`a.b.c`) against nested objects. Returns `None`
     /// at the first non-object/missing segment. Used by field selectors.
     #[must_use]
-    pub fn pointer(&self, path: &str) -> Option<&Value> {
+    pub fn pointer(&self, path: &str) -> Option<&Self> {
         let mut cur = self;
         for seg in path.split('.') {
             cur = cur.get(seg)?;
@@ -113,8 +113,8 @@ impl Value {
 
     /// Set `key` to `value` on an object, creating object-ness if needed is
     /// **not** done here — caller must ensure self is an object.
-    pub fn insert(&mut self, key: impl Into<String>, value: Value) {
-        if let Value::Object(m) = self {
+    pub fn insert(&mut self, key: impl Into<String>, value: Self) {
+        if let Self::Object(m) = self {
             m.insert(key.into(), value);
         }
     }
@@ -131,10 +131,10 @@ impl Value {
 
     fn write_json(&self, out: &mut String) -> fmt::Result {
         match self {
-            Value::Null => out.write_str("null"),
-            Value::Bool(true) => out.write_str("true"),
-            Value::Bool(false) => out.write_str("false"),
-            Value::Number(n) => {
+            Self::Null => out.write_str("null"),
+            Self::Bool(true) => out.write_str("true"),
+            Self::Bool(false) => out.write_str("false"),
+            Self::Number(n) => {
                 if n.fract() == 0.0 && n.is_finite() && n.abs() < 9e15 {
                     write!(out, "{}", *n as i64)
                 } else if n.is_finite() {
@@ -144,8 +144,8 @@ impl Value {
                     out.write_str("null")
                 }
             }
-            Value::String(s) => write_json_string(s, out),
-            Value::Array(a) => {
+            Self::String(s) => write_json_string(s, out),
+            Self::Array(a) => {
                 out.write_char('[')?;
                 for (i, v) in a.iter().enumerate() {
                     if i > 0 {
@@ -155,7 +155,7 @@ impl Value {
                 }
                 out.write_char(']')
             }
-            Value::Object(m) => {
+            Self::Object(m) => {
                 out.write_char('{')?;
                 for (i, (k, v)) in m.iter().enumerate() {
                     if i > 0 {
@@ -189,27 +189,27 @@ fn write_json_string(s: &str, out: &mut String) -> fmt::Result {
 
 impl From<&str> for Value {
     fn from(s: &str) -> Self {
-        Value::String(s.to_string())
+        Self::String(s.to_string())
     }
 }
 impl From<String> for Value {
     fn from(s: String) -> Self {
-        Value::String(s)
+        Self::String(s)
     }
 }
 impl From<bool> for Value {
     fn from(b: bool) -> Self {
-        Value::Bool(b)
+        Self::Bool(b)
     }
 }
 impl From<i64> for Value {
     fn from(n: i64) -> Self {
-        Value::Number(n as f64)
+        Self::Number(n as f64)
     }
 }
 impl From<f64> for Value {
     fn from(n: f64) -> Self {
-        Value::Number(n)
+        Self::Number(n)
     }
 }
 

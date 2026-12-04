@@ -95,7 +95,7 @@ pub struct RequestHeaderAuthenticator;
 impl RequestHeaderAuthenticator {
     /// A new authenticator.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 }
@@ -168,7 +168,7 @@ impl AuthenticatorChain {
 
     /// Enable/disable the anonymous fallthrough (builder style).
     #[must_use]
-    pub fn allow_anonymous(mut self, allow: bool) -> Self {
+    pub const fn allow_anonymous(mut self, allow: bool) -> Self {
         self.allow_anonymous = allow;
         self
     }

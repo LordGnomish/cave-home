@@ -129,7 +129,7 @@ pub struct DefaultFields {
 }
 
 impl MutatingPlugin for DefaultFields {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "DefaultFields"
     }
 
@@ -186,7 +186,7 @@ pub struct NamespaceExists {
 }
 
 impl ValidatingPlugin for NamespaceExists {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "NamespaceLifecycle"
     }
 
@@ -216,7 +216,7 @@ impl ValidatingPlugin for NamespaceExists {
 pub struct RequireName;
 
 impl ValidatingPlugin for RequireName {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "RequireName"
     }
 

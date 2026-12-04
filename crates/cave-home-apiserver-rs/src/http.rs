@@ -37,14 +37,14 @@ impl Method {
     #[must_use]
     pub fn parse(s: &str) -> Self {
         match s {
-            "GET" => Method::Get,
-            "POST" => Method::Post,
-            "PUT" => Method::Put,
-            "PATCH" => Method::Patch,
-            "DELETE" => Method::Delete,
-            "HEAD" => Method::Head,
-            "OPTIONS" => Method::Options,
-            other => Method::Other(other.to_string()),
+            "GET" => Self::Get,
+            "POST" => Self::Post,
+            "PUT" => Self::Put,
+            "PATCH" => Self::Patch,
+            "DELETE" => Self::Delete,
+            "HEAD" => Self::Head,
+            "OPTIONS" => Self::Options,
+            other => Self::Other(other.to_string()),
         }
     }
 
@@ -52,14 +52,14 @@ impl Method {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
-            Method::Get => "GET",
-            Method::Post => "POST",
-            Method::Put => "PUT",
-            Method::Patch => "PATCH",
-            Method::Delete => "DELETE",
-            Method::Head => "HEAD",
-            Method::Options => "OPTIONS",
-            Method::Other(s) => s.as_str(),
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+            Self::Head => "HEAD",
+            Self::Options => "OPTIONS",
+            Self::Other(s) => s.as_str(),
         }
     }
 }
@@ -203,7 +203,7 @@ impl Request {
             headers.insert(k.trim(), v.trim());
         }
 
-        Ok(Request {
+        Ok(Self {
             method: Method::parse(method),
             target: target.to_string(),
             version: version.to_string(),
@@ -366,14 +366,14 @@ pub fn encode_chunk(data: &[u8]) -> Vec<u8> {
 
 /// The terminating zero-length chunk.
 #[must_use]
-pub fn last_chunk() -> &'static [u8] {
+pub const fn last_chunk() -> &'static [u8] {
     b"0\r\n\r\n"
 }
 
 /// The canonical HTTP reason phrase for a status code (the subset the apiserver
 /// emits). Unknown codes fall back to a generic phrase by class.
 #[must_use]
-pub fn reason_phrase(code: u16) -> &'static str {
+pub const fn reason_phrase(code: u16) -> &'static str {
     match code {
         200 => "OK",
         201 => "Created",
@@ -439,7 +439,7 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn hex_val(b: u8) -> Option<u8> {
+const fn hex_val(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),

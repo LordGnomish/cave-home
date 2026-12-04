@@ -95,11 +95,11 @@ impl Registry {
 
     /// The current global resourceVersion.
     #[must_use]
-    pub fn resource_version(&self) -> u64 {
+    pub const fn resource_version(&self) -> u64 {
         self.rv
     }
 
-    fn next_rv(&mut self) -> u64 {
+    const fn next_rv(&mut self) -> u64 {
         self.rv += 1;
         self.rv
     }

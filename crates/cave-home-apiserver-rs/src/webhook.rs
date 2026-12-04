@@ -213,7 +213,7 @@ impl WebhookRules {
 // ---------------------------------------------------------------------------
 
 /// The wire token for an [`Operation`].
-fn operation_token(op: Operation) -> &'static str {
+const fn operation_token(op: Operation) -> &'static str {
     match op {
         Operation::Create => "CREATE",
         Operation::Update => "UPDATE",
@@ -296,7 +296,7 @@ pub struct AdmissionResponse {
 impl AdmissionResponse {
     /// A bare "allowed, no mutation" response (used by `Ignore` failure policy).
     #[must_use]
-    pub fn allow() -> Self {
+    pub const fn allow() -> Self {
         Self {
             allowed: true,
             code: None,
@@ -322,7 +322,7 @@ impl AdmissionResponse {
 }
 
 /// Map an HTTP status code back to the closest [`StatusReason`].
-fn reason_from_code(code: u16) -> StatusReason {
+const fn reason_from_code(code: u16) -> StatusReason {
     match code {
         400 => StatusReason::BadRequest,
         401 => StatusReason::Unauthorized,
@@ -509,7 +509,7 @@ impl WebhookValidatingPlugin {
 
     /// Set the failure policy (builder style).
     #[must_use]
-    pub fn with_failure_policy(mut self, policy: FailurePolicy) -> Self {
+    pub const fn with_failure_policy(mut self, policy: FailurePolicy) -> Self {
         self.config.failure_policy = policy;
         self
     }
@@ -564,7 +564,7 @@ impl WebhookMutatingPlugin {
 
     /// Set the failure policy (builder style).
     #[must_use]
-    pub fn with_failure_policy(mut self, policy: FailurePolicy) -> Self {
+    pub const fn with_failure_policy(mut self, policy: FailurePolicy) -> Self {
         self.config.failure_policy = policy;
         self
     }
@@ -636,7 +636,7 @@ pub fn b64_encode(data: &[u8]) -> String {
 /// `None` on an invalid symbol or a malformed length.
 #[must_use]
 pub fn b64_decode(input: &str) -> Option<Vec<u8>> {
-    fn val(c: u8) -> Option<u8> {
+    const fn val(c: u8) -> Option<u8> {
         match c {
             b'A'..=b'Z' => Some(c - b'A'),
             b'a'..=b'z' => Some(c - b'a' + 26),
@@ -731,7 +731,7 @@ pub struct HttpWebhookClient;
 impl HttpWebhookClient {
     /// A new client.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self
     }
 }

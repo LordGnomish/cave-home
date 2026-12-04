@@ -62,7 +62,7 @@ pub struct ObjectMeta {
 impl ObjectMeta {
     /// True if a deletion has been requested (deletionTimestamp set).
     #[must_use]
-    pub fn is_being_deleted(&self) -> bool {
+    pub const fn is_being_deleted(&self) -> bool {
         self.deletion_timestamp.is_some()
     }
 
