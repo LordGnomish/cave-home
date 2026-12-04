@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::json::Value;
+use crate::num::f64_to_i64;
 
 /// A reference to an owning object (`metadata.ownerReferences[*]`).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -93,7 +94,7 @@ pub fn read_meta(object: &Value) -> ObjectMeta {
     let generation = m
         .and_then(|m| m.get("generation"))
         .and_then(|v| match v {
-            Value::Number(n) => Some(*n as i64),
+            Value::Number(n) => Some(f64_to_i64(*n)),
             _ => None,
         })
         .unwrap_or(0);

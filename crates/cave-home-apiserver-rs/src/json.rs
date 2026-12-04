@@ -15,6 +15,8 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
+use crate::num::{f64_to_i64, i64_to_f64};
+
 /// A JSON value. Objects use a `BTreeMap` so iteration/serialization is
 /// deterministic (important for stable test assertions and stable diffs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -136,7 +138,7 @@ impl Value {
             Self::Bool(false) => out.write_str("false"),
             Self::Number(n) => {
                 if n.fract() == 0.0 && n.is_finite() && n.abs() < 9e15 {
-                    write!(out, "{}", *n as i64)
+                    write!(out, "{}", f64_to_i64(*n))
                 } else if n.is_finite() {
                     write!(out, "{n}")
                 } else {
@@ -204,7 +206,7 @@ impl From<bool> for Value {
 }
 impl From<i64> for Value {
     fn from(n: i64) -> Self {
-        Self::Number(n as f64)
+        Self::Number(i64_to_f64(n))
     }
 }
 impl From<f64> for Value {

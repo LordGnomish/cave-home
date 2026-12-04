@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::admission::{AdmissionRequest, MutatingPlugin, Operation, ValidatingPlugin};
 use crate::json::{self, Value, obj};
+use crate::num::{f64_to_u16, low_u8};
 use crate::patch::{self, PatchOp};
 use crate::status::{Result, Status, StatusReason};
 
@@ -376,7 +377,7 @@ pub fn parse_admission_response(body: &[u8], expected_uid: &str) -> Result<Admis
         .unwrap_or(false);
     let status = response.get("status");
     let code = status.and_then(|s| s.get("code")).and_then(|c| match c {
-        Value::Number(n) => Some(*n as u16),
+        Value::Number(n) => Some(f64_to_u16(*n)),
         _ => None,
     });
     let message = status
@@ -653,12 +654,12 @@ pub fn b64_decode(input: &str) -> Option<Vec<u8>> {
         if c == b'=' || c.is_ascii_whitespace() {
             continue;
         }
-        let v = val(c)? as u32;
+        let v = u32::from(val(c)?);
         acc = (acc << 6) | v;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
+            out.push(low_u8(acc >> bits));
         }
     }
     Some(out)

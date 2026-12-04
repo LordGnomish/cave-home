@@ -109,6 +109,7 @@ pub mod http;
 pub mod json;
 pub mod meta;
 pub mod metrics;
+mod num;
 pub mod patch;
 pub mod path;
 pub mod rbac;
