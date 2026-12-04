@@ -271,6 +271,8 @@ mod tests {
     use super::*;
     use crate::json::obj;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn merge_patch_adds_and_overwrites() {
         let target = obj([("a", Value::from(1_i64)), ("b", Value::from("x"))]);
@@ -291,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_patch_recurses_into_objects() {
+    fn merge_patch_recurses_into_objects() -> TestResult {
         let target = obj([(
             "metadata",
             obj([("labels", obj([("app", Value::from("nginx"))]))]),
@@ -301,9 +303,12 @@ mod tests {
             obj([("labels", obj([("tier", Value::from("web"))]))]),
         )]);
         let out = apply_merge_patch(&target, &patch);
-        let labels = out.pointer("metadata.labels").expect("labels");
+        let labels = out
+            .pointer("metadata.labels")
+            .ok_or("the merged object has no metadata.labels")?;
         assert_eq!(labels.get("app"), Some(&Value::from("nginx")));
         assert_eq!(labels.get("tier"), Some(&Value::from("web")));
+        Ok(())
     }
 
     #[test]
@@ -314,46 +319,51 @@ mod tests {
     }
 
     #[test]
-    fn json_patch_replace_existing() {
+    fn json_patch_replace_existing() -> TestResult {
         let target = obj([("spec", obj([("replicas", Value::from(1_i64))]))]);
         let ops = vec![PatchOp::Replace {
             path: "/spec/replicas".into(),
             value: Value::from(3_i64),
         }];
-        let out = apply_json_patch(&target, &ops).expect("patch");
+        let out = apply_json_patch(&target, &ops)?;
         assert_eq!(out.pointer("spec.replicas"), Some(&Value::from(3_i64)));
+        Ok(())
     }
 
     #[test]
-    fn json_patch_replace_missing_is_invalid() {
+    fn json_patch_replace_missing_is_invalid() -> TestResult {
         let target = obj([("spec", Value::object())]);
         let ops = vec![PatchOp::Replace {
             path: "/spec/replicas".into(),
             value: Value::from(3_i64),
         }];
-        let err = apply_json_patch(&target, &ops).expect_err("should fail");
+        let Err(err) = apply_json_patch(&target, &ops) else {
+            return Err("replacing a missing member succeeded".into());
+        };
         assert_eq!(err.reason, crate::status::StatusReason::Invalid);
+        Ok(())
     }
 
     #[test]
-    fn json_patch_add_and_remove() {
+    fn json_patch_add_and_remove() -> TestResult {
         let target = obj([("metadata", obj([("name", Value::from("p"))]))]);
         let ops = vec![PatchOp::Add {
             path: "/metadata/labels".into(),
             value: obj([("a", Value::from("b"))]),
         }];
-        let out = apply_json_patch(&target, &ops).expect("add");
+        let out = apply_json_patch(&target, &ops)?;
         assert_eq!(out.pointer("metadata.labels.a"), Some(&Value::from("b")));
 
         let remove = vec![PatchOp::Remove {
             path: "/metadata/name".into(),
         }];
-        let out2 = apply_json_patch(&out, &remove).expect("remove");
+        let out2 = apply_json_patch(&out, &remove)?;
         assert!(out2.pointer("metadata.name").is_none());
+        Ok(())
     }
 
     #[test]
-    fn json_patch_array_append_and_index() {
+    fn json_patch_array_append_and_index() -> TestResult {
         let target = obj([("items", Value::Array(vec![Value::from(1_i64)]))]);
         let ops = vec![
             PatchOp::Add {
@@ -365,11 +375,12 @@ mod tests {
                 value: Value::from(0_i64),
             },
         ];
-        let out = apply_json_patch(&target, &ops).expect("patch");
+        let out = apply_json_patch(&target, &ops)?;
         assert_eq!(
             out.get("items").and_then(Value::as_array),
             Some([Value::from(0_i64), Value::from(1_i64), Value::from(2_i64)].as_slice())
         );
+        Ok(())
     }
 
     #[test]
@@ -388,31 +399,33 @@ mod tests {
     }
 
     #[test]
-    fn pointer_unescapes_tilde_and_slash() {
+    fn pointer_unescapes_tilde_and_slash() -> TestResult {
         let target = obj([("a/b~c", Value::from(1_i64))]);
         let ops = vec![PatchOp::Replace {
             path: "/a~1b~0c".into(),
             value: Value::from(2_i64),
         }];
-        let out = apply_json_patch(&target, &ops).expect("patch");
+        let out = apply_json_patch(&target, &ops)?;
         assert_eq!(out.get("a/b~c"), Some(&Value::from(2_i64)));
+        Ok(())
     }
 
     #[test]
-    fn whole_document_replace_with_empty_pointer() {
+    fn whole_document_replace_with_empty_pointer() -> TestResult {
         let target = obj([("a", Value::from(1_i64))]);
         let ops = vec![PatchOp::Add {
             path: String::new(),
             value: Value::from("whole"),
         }];
-        let out = apply_json_patch(&target, &ops).expect("patch");
+        let out = apply_json_patch(&target, &ops)?;
         assert_eq!(out, Value::from("whole"));
+        Ok(())
     }
 
     // --- ops_from_json (decode an RFC 6902 op array from a request body) -----
 
     #[test]
-    fn ops_from_json_decodes_all_op_kinds() {
+    fn ops_from_json_decodes_all_op_kinds() -> TestResult {
         let doc = crate::json::parse(
             r#"[
                 {"op":"add","path":"/metadata/labels/x","value":"1"},
@@ -420,9 +433,8 @@ mod tests {
                 {"op":"remove","path":"/status"},
                 {"op":"test","path":"/kind","value":"Pod"}
             ]"#,
-        )
-        .expect("json");
-        let ops = ops_from_json(&doc).expect("ops");
+        )?;
+        let ops = ops_from_json(&doc)?;
         assert_eq!(ops.len(), 4);
         assert_eq!(
             ops[0],
@@ -451,6 +463,7 @@ mod tests {
                 value: Value::from("Pod")
             }
         );
+        Ok(())
     }
 
     #[test]

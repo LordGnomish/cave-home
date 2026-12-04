@@ -824,30 +824,34 @@ impl<'a> ValueParser<'a> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn parse_primitives() {
-        assert_eq!(Value::parse("null").unwrap(), Value::Null);
-        assert_eq!(Value::parse("true").unwrap(), Value::Bool(true));
-        assert_eq!(Value::parse("false").unwrap(), Value::Bool(false));
-        assert_eq!(Value::parse("42").unwrap(), Value::Number(42.0));
-        assert_eq!(Value::parse("-3.5e2").unwrap(), Value::Number(-350.0));
-        assert_eq!(Value::parse("\"hi\"").unwrap(), Value::from("hi"));
+    fn parse_primitives() -> TestResult {
+        assert_eq!(Value::parse("null")?, Value::Null);
+        assert_eq!(Value::parse("true")?, Value::Bool(true));
+        assert_eq!(Value::parse("false")?, Value::Bool(false));
+        assert_eq!(Value::parse("42")?, Value::Number(42.0));
+        assert_eq!(Value::parse("-3.5e2")?, Value::Number(-350.0));
+        assert_eq!(Value::parse("\"hi\"")?, Value::from("hi"));
+        Ok(())
     }
 
     #[test]
-    fn parse_string_escapes() {
+    fn parse_string_escapes() -> TestResult {
         assert_eq!(
-            Value::parse(r#""a\"b\nc\t\\""#).unwrap(),
+            Value::parse(r#""a\"b\nc\t\\""#)?,
             Value::from("a\"b\nc\t\\")
         );
-        assert_eq!(Value::parse(r#""Aé""#).unwrap(), Value::from("Aé"));
+        assert_eq!(Value::parse(r#""Aé""#)?, Value::from("Aé"));
         // surrogate pair → 😀
-        assert_eq!(Value::parse(r#""😀""#).unwrap(), Value::from("😀"));
+        assert_eq!(Value::parse(r#""😀""#)?, Value::from("😀"));
+        Ok(())
     }
 
     #[test]
-    fn parse_array_and_object_with_whitespace() {
-        let v = Value::parse("  [1, 2, 3]  ").unwrap();
+    fn parse_array_and_object_with_whitespace() -> TestResult {
+        let v = Value::parse("  [1, 2, 3]  ")?;
         assert_eq!(
             v,
             Value::Array(vec![
@@ -856,14 +860,15 @@ mod tests {
                 Value::from(3_i64)
             ])
         );
-        let o = Value::parse("{\n  \"b\": 2,\n  \"a\": \"x\"\n}").unwrap();
+        let o = Value::parse("{\n  \"b\": 2,\n  \"a\": \"x\"\n}")?;
         assert_eq!(o, obj([("a", Value::from("x")), ("b", Value::from(2_i64))]));
+        Ok(())
     }
 
     #[test]
-    fn parse_nested_pod_roundtrips_through_serialize() {
+    fn parse_nested_pod_roundtrips_through_serialize() -> TestResult {
         let src = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx","namespace":"default"},"spec":{"containers":[{"image":"nginx:latest","name":"web"}]}}"#;
-        let v = Value::parse(src).unwrap();
+        let v = Value::parse(src)?;
         // canonical re-serialization must round-trip exactly (keys already sorted).
         assert_eq!(v.to_json_string(), src);
         assert_eq!(
@@ -876,6 +881,7 @@ mod tests {
                 .map(<[_]>::len),
             Some(1)
         );
+        Ok(())
     }
 
     #[test]
@@ -889,9 +895,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_empty_containers() {
-        assert_eq!(Value::parse("[]").unwrap(), Value::Array(vec![]));
-        assert_eq!(Value::parse("{}").unwrap(), Value::object());
+    fn parse_empty_containers() -> TestResult {
+        assert_eq!(Value::parse("[]")?, Value::Array(vec![]));
+        assert_eq!(Value::parse("{}")?, Value::object());
+        Ok(())
     }
 
     #[test]
@@ -922,62 +929,68 @@ mod tests {
     // --- parser (request-body decode) ---------------------------------------
 
     #[test]
-    fn parse_literals() {
-        assert_eq!(parse("null").expect("null"), Value::Null);
-        assert_eq!(parse("true").expect("true"), Value::Bool(true));
-        assert_eq!(parse("false").expect("false"), Value::Bool(false));
+    fn parse_literals() -> TestResult {
+        assert_eq!(parse("null")?, Value::Null);
+        assert_eq!(parse("true")?, Value::Bool(true));
+        assert_eq!(parse("false")?, Value::Bool(false));
+        Ok(())
     }
 
     #[test]
-    fn parse_numbers() {
-        assert_eq!(parse("42").expect("int"), Value::from(42_i64));
-        assert_eq!(parse("-7").expect("neg"), Value::from(-7_i64));
-        assert_eq!(parse("1.5").expect("float"), Value::from(1.5_f64));
-        assert_eq!(parse("1e3").expect("exp"), Value::from(1000.0_f64));
-        assert_eq!(parse("-2.5e-1").expect("exp2"), Value::from(-0.25_f64));
+    fn parse_numbers() -> TestResult {
+        assert_eq!(parse("42")?, Value::from(42_i64));
+        assert_eq!(parse("-7")?, Value::from(-7_i64));
+        assert_eq!(parse("1.5")?, Value::from(1.5_f64));
+        assert_eq!(parse("1e3")?, Value::from(1000.0_f64));
+        assert_eq!(parse("-2.5e-1")?, Value::from(-0.25_f64));
+        Ok(())
     }
 
     #[test]
-    fn parse_strings_with_escapes() {
-        assert_eq!(parse(r#""hi""#).expect("s"), Value::from("hi"));
-        assert_eq!(parse(r#""a\"b\nc""#).expect("esc"), Value::from("a\"b\nc"));
-        assert_eq!(parse(r#""A""#).expect("u"), Value::from("A"));
-        assert_eq!(
-            parse(r#""tab\there""#).expect("t"),
-            Value::from("tab\there")
-        );
+    fn parse_strings_with_escapes() -> TestResult {
+        assert_eq!(parse(r#""hi""#)?, Value::from("hi"));
+        assert_eq!(parse(r#""a\"b\nc""#)?, Value::from("a\"b\nc"));
+        assert_eq!(parse(r#""A""#)?, Value::from("A"));
+        assert_eq!(parse(r#""tab\there""#)?, Value::from("tab\there"));
+        Ok(())
     }
 
     #[test]
-    fn parse_array_and_object_nested() {
-        let v = parse(r#"{"a":[1,2,{"b":true}],"c":null}"#).expect("nested");
+    fn parse_array_and_object_nested() -> TestResult {
+        let v = parse(r#"{"a":[1,2,{"b":true}],"c":null}"#)?;
         assert_eq!(
             v.pointer("a").and_then(Value::as_array).map(<[_]>::len),
             Some(3)
         );
         assert_eq!(v.pointer("c"), Some(&Value::Null));
         // index 2 of array is an object {b:true}
-        let third = &v.pointer("a").and_then(Value::as_array).unwrap()[2];
+        let third = &v
+            .pointer("a")
+            .and_then(Value::as_array)
+            .ok_or("a is not an array")?[2];
         assert_eq!(third.pointer("b"), Some(&Value::Bool(true)));
+        Ok(())
     }
 
     #[test]
-    fn parse_ignores_surrounding_whitespace() {
-        assert_eq!(parse("  \n\t {\r\n }  ").expect("ws"), Value::object());
+    fn parse_ignores_surrounding_whitespace() -> TestResult {
+        assert_eq!(parse("  \n\t {\r\n }  ")?, Value::object());
+        Ok(())
     }
 
     #[test]
-    fn parse_round_trips_to_json_string() {
+    fn parse_round_trips_to_json_string() -> TestResult {
         for raw in [
             r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx","namespace":"default"},"spec":{"replicas":3}}"#,
-            r#"[1,2,3]"#,
+            r"[1,2,3]",
             r#"{"nested":{"deep":{"x":[true,false,null]}}}"#,
         ] {
-            let v = parse(raw).expect("parse");
+            let v = parse(raw)?;
             let s = v.to_json_string();
-            let v2 = parse(&s).expect("reparse");
+            let v2 = parse(&s)?;
             assert_eq!(v, v2, "round-trip for {raw}");
         }
+        Ok(())
     }
 
     #[test]
@@ -996,8 +1009,6 @@ mod tests {
     }
 
     // --- pinned number conversions ------------------------------------------
-
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     #[test]
     fn number_rendering_is_pinned_for_integral_fractional_and_special_values() {

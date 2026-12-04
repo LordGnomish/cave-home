@@ -230,6 +230,8 @@ mod tests {
     use super::*;
     use crate::json::obj;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
             .iter()
@@ -238,8 +240,8 @@ mod tests {
     }
 
     #[test]
-    fn parse_equality_and_inequality() {
-        let s = LabelSelector::parse("app=nginx,tier!=db").expect("parse");
+    fn parse_equality_and_inequality() -> TestResult {
+        let s = LabelSelector::parse("app=nginx,tier!=db")?;
         assert_eq!(
             s.requirements,
             vec![
@@ -247,11 +249,12 @@ mod tests {
                 Requirement::NotEquals("tier".into(), "db".into()),
             ]
         );
+        Ok(())
     }
 
     #[test]
-    fn parse_set_based_in() {
-        let s = LabelSelector::parse("env in (prod, staging)").expect("parse");
+    fn parse_set_based_in() -> TestResult {
+        let s = LabelSelector::parse("env in (prod, staging)")?;
         assert_eq!(
             s.requirements,
             vec![Requirement::In(
@@ -259,11 +262,12 @@ mod tests {
                 vec!["prod".into(), "staging".into()]
             )]
         );
+        Ok(())
     }
 
     #[test]
-    fn parse_exists_and_not_exists() {
-        let s = LabelSelector::parse("ready,!broken").expect("parse");
+    fn parse_exists_and_not_exists() -> TestResult {
+        let s = LabelSelector::parse("ready,!broken")?;
         assert_eq!(
             s.requirements,
             vec![
@@ -271,47 +275,53 @@ mod tests {
                 Requirement::NotExists("broken".into())
             ]
         );
+        Ok(())
     }
 
     #[test]
-    fn equals_matches() {
-        let s = LabelSelector::parse("app=nginx").expect("parse");
+    fn equals_matches() -> TestResult {
+        let s = LabelSelector::parse("app=nginx")?;
         assert!(s.matches(&labels(&[("app", "nginx")])));
         assert!(!s.matches(&labels(&[("app", "redis")])));
         assert!(!s.matches(&labels(&[])));
+        Ok(())
     }
 
     #[test]
-    fn not_equals_matches_when_absent() {
-        let s = LabelSelector::parse("tier!=db").expect("parse");
+    fn not_equals_matches_when_absent() -> TestResult {
+        let s = LabelSelector::parse("tier!=db")?;
         assert!(s.matches(&labels(&[])));
         assert!(s.matches(&labels(&[("tier", "web")])));
         assert!(!s.matches(&labels(&[("tier", "db")])));
+        Ok(())
     }
 
     #[test]
-    fn in_and_notin_match() {
-        let in_sel = LabelSelector::parse("env in (prod,staging)").expect("parse");
+    fn in_and_notin_match() -> TestResult {
+        let in_sel = LabelSelector::parse("env in (prod,staging)")?;
         assert!(in_sel.matches(&labels(&[("env", "prod")])));
         assert!(!in_sel.matches(&labels(&[("env", "dev")])));
-        let notin = LabelSelector::parse("env notin (prod,staging)").expect("parse");
+        let notin = LabelSelector::parse("env notin (prod,staging)")?;
         assert!(notin.matches(&labels(&[("env", "dev")])));
         assert!(notin.matches(&labels(&[])));
         assert!(!notin.matches(&labels(&[("env", "prod")])));
+        Ok(())
     }
 
     #[test]
-    fn exists_matches() {
-        let s = LabelSelector::parse("ready,!broken").expect("parse");
+    fn exists_matches() -> TestResult {
+        let s = LabelSelector::parse("ready,!broken")?;
         assert!(s.matches(&labels(&[("ready", "true")])));
         assert!(!s.matches(&labels(&[("ready", "true"), ("broken", "x")])));
+        Ok(())
     }
 
     #[test]
-    fn conjunction_requires_all() {
-        let s = LabelSelector::parse("app=nginx,env in (prod),!debug").expect("parse");
+    fn conjunction_requires_all() -> TestResult {
+        let s = LabelSelector::parse("app=nginx,env in (prod),!debug")?;
         assert!(s.matches(&labels(&[("app", "nginx"), ("env", "prod")])));
         assert!(!s.matches(&labels(&[("app", "nginx"), ("env", "dev")])));
+        Ok(())
     }
 
     #[test]
@@ -322,15 +332,16 @@ mod tests {
     }
 
     #[test]
-    fn field_selector_matches_dotted_path() {
+    fn field_selector_matches_dotted_path() -> TestResult {
         let object = obj([(
             "metadata",
             obj([("namespace", crate::json::Value::from("default"))]),
         )]);
-        let s = FieldSelector::parse("metadata.namespace=default").expect("parse");
+        let s = FieldSelector::parse("metadata.namespace=default")?;
         assert!(s.matches(&object));
-        let s2 = FieldSelector::parse("metadata.namespace!=default").expect("parse");
+        let s2 = FieldSelector::parse("metadata.namespace!=default")?;
         assert!(!s2.matches(&object));
+        Ok(())
     }
 
     #[test]

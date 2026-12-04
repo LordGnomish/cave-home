@@ -819,6 +819,26 @@ mod tests {
     use std::io::Write;
     use std::net::TcpListener;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// What a helper thread returns (the error has to cross the thread).
+    type ThreadResult = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// Parse the `AdmissionReview` request a mock webhook was sent. A body that
+    /// is not a review is reported as a transport failure.
+    fn review_of(body: &[u8]) -> std::result::Result<Value, WebhookError> {
+        let text = std::str::from_utf8(body).map_err(|e| WebhookError::new(e.to_string()))?;
+        json::parse(text).map_err(|e| WebhookError::new(e.to_string()))
+    }
+
+    /// The correlation uid of an `AdmissionReview` request.
+    fn uid_of(review: &Value) -> std::result::Result<&str, WebhookError> {
+        review
+            .pointer("request.uid")
+            .and_then(Value::as_str)
+            .ok_or_else(|| WebhookError::new("the review request carries no uid"))
+    }
+
     fn create_request(name: &str) -> AdmissionRequest {
         AdmissionRequest {
             gvr: GroupVersionResource::new("", "v1", "pods"),
@@ -894,15 +914,15 @@ mod tests {
     }
 
     #[test]
-    fn kind_block_derives_group_version_from_api_version() {
+    fn kind_block_derives_group_version_from_api_version() -> TestResult {
         let mut req = create_request("x");
         req.object
             .as_mut()
-            .unwrap()
+            .ok_or("the request has no object")?
             .insert("apiVersion", Value::from("apps/v1"));
         req.object
             .as_mut()
-            .unwrap()
+            .ok_or("the request has no object")?
             .insert("kind", Value::from("Deployment"));
         req.gvr = GroupVersionResource::new("apps", "v1", "deployments");
         let review = build_admission_review("u", &req);
@@ -916,6 +936,7 @@ mod tests {
                 .and_then(Value::as_str),
             Some("v1")
         );
+        Ok(())
     }
 
     #[test]
@@ -945,63 +966,63 @@ mod tests {
     }
 
     #[test]
-    fn parse_allowed_response() {
+    fn parse_allowed_response() -> TestResult {
         let body = review_response("uid-1", true, vec![]);
-        let parsed = parse_admission_response(&body, "uid-1").expect("parse");
+        let parsed = parse_admission_response(&body, "uid-1")?;
         assert!(parsed.allowed);
         assert!(parsed.json_patch.is_none());
+        Ok(())
     }
 
     #[test]
-    fn parse_denied_response_maps_code_to_reason() {
+    fn parse_denied_response_maps_code_to_reason() -> TestResult {
         let status = obj([
             ("code", Value::from(403_i64)),
             ("message", Value::from("nope")),
         ]);
         let body = review_response("uid-1", false, vec![("status", status)]);
-        let parsed = parse_admission_response(&body, "uid-1").expect("parse");
+        let parsed = parse_admission_response(&body, "uid-1")?;
         assert!(!parsed.allowed);
         let status = parsed.into_status();
         assert_eq!(status.reason, StatusReason::Forbidden);
         assert_eq!(status.code, 403);
         assert_eq!(status.message, "nope");
+        Ok(())
     }
 
     #[test]
-    fn parse_rejects_uid_mismatch() {
+    fn parse_rejects_uid_mismatch() -> TestResult {
         let body = review_response("other-uid", true, vec![]);
-        let err = parse_admission_response(&body, "uid-1").expect_err("mismatch");
+        let Err(err) = parse_admission_response(&body, "uid-1") else {
+            return Err("a response echoing another uid was accepted".into());
+        };
         assert_eq!(err.reason, StatusReason::InternalError);
+        Ok(())
     }
 
     #[test]
-    fn validating_plugin_allows() {
+    fn validating_plugin_allows() -> TestResult {
         let client = Arc::new(MockWebhookClient::new(|body| {
             // Echo the uid from the request to keep correlation honest.
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             Ok(review_response(uid, true, vec![]))
         }));
         let plugin =
             WebhookValidatingPlugin::new("policy.example.com", "http://unused", client.clone());
-        plugin.validate(&create_request("nginx")).expect("allowed");
+        plugin.validate(&create_request("nginx"))?;
         // The webhook actually received an AdmissionReview.
         let recorded = client.requests();
         assert_eq!(recorded.len(), 1);
         assert!(String::from_utf8_lossy(&recorded[0]).contains("\"kind\":\"AdmissionReview\""));
+        Ok(())
     }
 
     #[test]
-    fn validating_plugin_denies_with_message() {
+    fn validating_plugin_denies_with_message() -> TestResult {
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             let status = obj([
                 ("code", Value::from(422_i64)),
                 ("message", Value::from("bad pod")),
@@ -1009,20 +1030,20 @@ mod tests {
             Ok(review_response(uid, false, vec![("status", status)]))
         }));
         let plugin = WebhookValidatingPlugin::new("policy", "http://unused", client);
-        let err = plugin.validate(&create_request("nginx")).expect_err("deny");
+        let Err(err) = plugin.validate(&create_request("nginx")) else {
+            return Err("the webhook's denial was not reported".into());
+        };
         assert_eq!(err.reason, StatusReason::Invalid);
         assert_eq!(err.message, "bad pod");
+        Ok(())
     }
 
     #[test]
-    fn mutating_plugin_applies_json_patch() {
+    fn mutating_plugin_applies_json_patch() -> TestResult {
         // Webhook injects a label via JSONPatch.
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             let ops = Value::Array(vec![obj([
                 ("op", Value::from("add")),
                 ("path", Value::from("/metadata/labels")),
@@ -1040,39 +1061,41 @@ mod tests {
         }));
         let plugin = WebhookMutatingPlugin::new("mutate", "http://unused", client);
         let mut req = create_request("nginx");
-        plugin.admit(&mut req).expect("admit");
+        plugin.admit(&mut req)?;
         let label = req
             .object
             .as_ref()
             .and_then(|o| o.pointer("metadata.labels.injected"))
             .and_then(Value::as_str);
         assert_eq!(label, Some("true"));
+        Ok(())
     }
 
     #[test]
-    fn failure_policy_ignore_allows_on_transport_error() {
+    fn failure_policy_ignore_allows_on_transport_error() -> TestResult {
         let client = Arc::new(MockWebhookClient::failing("connection refused"));
         let plugin = WebhookValidatingPlugin::new("flaky", "http://unused", client)
             .with_failure_policy(FailurePolicy::Ignore);
-        plugin.validate(&create_request("nginx")).expect("ignored");
+        plugin.validate(&create_request("nginx"))?;
+        Ok(())
     }
 
     #[test]
-    fn failure_policy_fail_rejects_on_transport_error() {
+    fn failure_policy_fail_rejects_on_transport_error() -> TestResult {
         let client = Arc::new(MockWebhookClient::failing("connection refused"));
         let plugin = WebhookValidatingPlugin::new("strict", "http://unused", client);
-        let err = plugin.validate(&create_request("nginx")).expect_err("fail");
+        let Err(err) = plugin.validate(&create_request("nginx")) else {
+            return Err("a transport failure was ignored under the Fail policy".into());
+        };
         assert_eq!(err.reason, StatusReason::InternalError);
+        Ok(())
     }
 
     #[test]
-    fn webhook_plugs_into_admission_chain() {
+    fn webhook_plugs_into_admission_chain() -> TestResult {
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             // Deny anything named "forbidden".
             let name = review
                 .pointer("request.object.metadata.name")
@@ -1098,23 +1121,25 @@ mod tests {
             client,
         )));
         assert!(chain.run(create_request("ok")).is_ok());
-        let err = chain.run(create_request("forbidden")).expect_err("deny");
+        let Err(err) = chain.run(create_request("forbidden")) else {
+            return Err("the chain admitted a request the webhook denies".into());
+        };
         assert_eq!(err.reason, StatusReason::Forbidden);
+        Ok(())
     }
 
     #[test]
-    fn http_client_posts_to_a_real_listener() {
+    fn http_client_posts_to_a_real_listener() -> TestResult {
         // A one-shot HTTP server that returns a canned allowed AdmissionReview.
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let worker = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let worker = std::thread::spawn(move || -> ThreadResult {
+            let (mut stream, _) = listener.accept()?;
             // Drain the full request (head + Content-Length body) before
             // answering, so the client never sees a reset mid-write.
-            let req = crate::server::read_request(&mut stream)
-                .expect("io")
-                .expect("request");
-            let parsed = json::parse(std::str::from_utf8(&req.body).expect("utf8")).expect("json");
+            let req = crate::server::read_request(&mut stream)?
+                .ok_or("the client closed without sending a request")?;
+            let parsed = json::parse(std::str::from_utf8(&req.body)?)?;
             let uid = parsed
                 .pointer("request.uid")
                 .and_then(Value::as_str)
@@ -1125,34 +1150,32 @@ mod tests {
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(&body).unwrap();
-            stream.flush().unwrap();
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body)?;
+            stream.flush()?;
+            Ok(())
         });
 
         let url = format!("http://127.0.0.1:{}/validate", addr.port());
         let plugin = WebhookValidatingPlugin::new("real", url, Arc::new(HttpWebhookClient::new()));
-        plugin
-            .validate(&create_request("nginx"))
-            .expect("allowed over real HTTP");
-        worker.join().expect("worker");
+        plugin.validate(&create_request("nginx"))?;
+        worker
+            .join()
+            .map_err(|_| "the webhook thread panicked")?
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     #[test]
-    fn parse_http_url_splits_host_port_path() {
+    fn parse_http_url_splits_host_port_path() -> TestResult {
         assert_eq!(
-            parse_http_url("http://h:8443/x").unwrap(),
+            parse_http_url("http://h:8443/x")?,
             ("h".into(), 8443, "/x".into())
         );
-        assert_eq!(
-            parse_http_url("http://h/x").unwrap(),
-            ("h".into(), 80, "/x".into())
-        );
-        assert_eq!(
-            parse_http_url("http://h").unwrap(),
-            ("h".into(), 80, "/".into())
-        );
+        assert_eq!(parse_http_url("http://h/x")?, ("h".into(), 80, "/x".into()));
+        assert_eq!(parse_http_url("http://h")?, ("h".into(), 80, "/".into()));
         assert!(parse_http_url("https://h/x").is_err());
+        Ok(())
     }
 
     // --- RuleWithOperations matching ---------------------------------------
@@ -1217,15 +1240,12 @@ mod tests {
     }
 
     #[test]
-    fn validating_plugin_skips_call_when_no_rule_matches() {
+    fn validating_plugin_skips_call_when_no_rule_matches() -> TestResult {
         // The webhook would DENY everything, but the request does not match its
         // rules (UPDATE-only), so the plugin must not call it and must allow.
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             Ok(review_response(uid, false, vec![]))
         }));
         let plugin = WebhookValidatingPlugin::new("deny-updates", "http://unused", client.clone())
@@ -1236,24 +1256,26 @@ mod tests {
                 &["pods"],
             )]));
         // A CREATE is not selected -> allowed without calling the webhook.
-        plugin
-            .validate(&create_request("x"))
-            .expect("allowed (skipped)");
-        assert!(client.requests().is_empty(), "webhook must not be called");
+        plugin.validate(&create_request("x"))?;
+        assert_eq!(
+            client.requests(),
+            [] as [Vec<u8>; 0],
+            "webhook must not be called"
+        );
         // An UPDATE *is* selected -> the webhook is called and denies.
-        let err = plugin.validate(&update_request()).expect_err("denied");
+        let Err(err) = plugin.validate(&update_request()) else {
+            return Err("an update the webhook denies was allowed".into());
+        };
         assert_eq!(err.reason, StatusReason::Forbidden);
         assert_eq!(client.requests().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn mutating_plugin_skips_call_when_no_rule_matches() {
+    fn mutating_plugin_skips_call_when_no_rule_matches() -> TestResult {
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             let ops = Value::Array(vec![obj([
                 ("op", Value::from("add")),
                 ("path", Value::from("/metadata/labels")),
@@ -1279,17 +1301,17 @@ mod tests {
                 )]));
         // A core/v1 pod create is not selected -> object is left untouched.
         let mut pod = create_request("x");
-        plugin.admit(&mut pod).expect("admit");
+        plugin.admit(&mut pod)?;
         assert!(
             pod.object
                 .as_ref()
                 .and_then(|o| o.pointer("metadata.labels.injected"))
                 .is_none()
         );
-        assert!(client.requests().is_empty());
+        assert_eq!(client.requests(), [] as [Vec<u8>; 0]);
         // A deployment create IS selected -> label injected.
         let mut deploy = deploy_create();
-        plugin.admit(&mut deploy).expect("admit");
+        plugin.admit(&mut deploy)?;
         assert_eq!(
             deploy
                 .object
@@ -1298,13 +1320,14 @@ mod tests {
                 .and_then(Value::as_str),
             Some("true")
         );
+        Ok(())
     }
 
     #[test]
-    fn object_selector_gates_on_object_labels() {
+    fn object_selector_gates_on_object_labels() -> TestResult {
         use crate::selector::LabelSelector;
         // The webhook only wants objects labelled app=web.
-        let sel = LabelSelector::parse("app=web").expect("selector");
+        let sel = LabelSelector::parse("app=web")?;
         let rules = WebhookRules::new(vec![RuleWithOperations::new(
             &["*"],
             &["*"],
@@ -1315,29 +1338,31 @@ mod tests {
 
         // A pod with the matching label is selected.
         let mut labelled = create_request("web");
-        labelled.object.as_mut().unwrap().insert(
-            "metadata",
-            obj([
-                ("name", Value::from("web")),
-                ("labels", obj([("app", Value::from("web"))])),
-            ]),
-        );
+        labelled
+            .object
+            .as_mut()
+            .ok_or("the request has no object")?
+            .insert(
+                "metadata",
+                obj([
+                    ("name", Value::from("web")),
+                    ("labels", obj([("app", Value::from("web"))])),
+                ]),
+            );
         assert!(rules.matches(&labelled));
 
         // A pod without the label is not selected, even though the rule's
         // operation/group/resource axes all match.
         assert!(!rules.matches(&create_request("db")));
+        Ok(())
     }
 
     #[test]
-    fn validating_plugin_object_selector_skips_unselected_object() {
+    fn validating_plugin_object_selector_skips_unselected_object() -> TestResult {
         use crate::selector::LabelSelector;
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             Ok(review_response(uid, false, vec![]))
         }));
         let rules = WebhookRules::new(vec![RuleWithOperations::new(
@@ -1346,35 +1371,32 @@ mod tests {
             &["*"],
             &["*"],
         )])
-        .with_object_selector(LabelSelector::parse("app=web").expect("sel"));
+        .with_object_selector(LabelSelector::parse("app=web")?);
         let plugin = WebhookValidatingPlugin::new("deny-web", "http://unused", client.clone())
             .with_rules(rules);
         // No matching label -> not selected -> allowed without a call.
-        plugin.validate(&create_request("db")).expect("allowed");
-        assert!(client.requests().is_empty());
+        plugin.validate(&create_request("db"))?;
+        assert_eq!(client.requests(), [] as [Vec<u8>; 0]);
+        Ok(())
     }
 
     #[test]
-    fn plugin_without_rules_matches_all_requests() {
+    fn plugin_without_rules_matches_all_requests() -> TestResult {
         // Backwards-compatible default: a plugin with no configured rules fires
         // on every request (the existing behaviour the chain relied on).
         let client = Arc::new(MockWebhookClient::new(|body| {
-            let review = json::parse(std::str::from_utf8(body).unwrap()).unwrap();
-            let uid = review
-                .pointer("request.uid")
-                .and_then(Value::as_str)
-                .unwrap();
+            let review = review_of(body)?;
+            let uid = uid_of(&review)?;
             Ok(review_response(uid, true, vec![]))
         }));
         let plugin = WebhookValidatingPlugin::new("all", "http://unused", client.clone());
-        plugin.validate(&create_request("x")).expect("allowed");
-        plugin.validate(&deploy_create()).expect("allowed");
+        plugin.validate(&create_request("x"))?;
+        plugin.validate(&deploy_create())?;
         assert_eq!(client.requests().len(), 2);
+        Ok(())
     }
 
     // --- pinned review codec, status mapping, base64 and URL parsing --------
-
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     /// The `status.code` a webhook response with the JSON literal `code` yields.
     fn response_code(code: &str) -> TestResult<Option<u16>> {

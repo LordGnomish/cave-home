@@ -180,9 +180,11 @@ fn finish(
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn parse_core_namespaced_named() {
-        let p = parse("/api/v1/namespaces/default/pods/nginx").expect("parse");
+    fn parse_core_namespaced_named() -> TestResult {
+        let p = parse("/api/v1/namespaces/default/pods/nginx")?;
         assert_eq!(p.group, "");
         assert_eq!(p.version, "v1");
         assert_eq!(p.namespace, "default");
@@ -190,70 +192,78 @@ mod tests {
         assert_eq!(p.name, "nginx");
         assert!(p.is_named());
         assert!(p.is_namespaced());
+        Ok(())
     }
 
     #[test]
-    fn parse_core_collection_all_namespaces() {
-        let p = parse("/api/v1/pods").expect("parse");
+    fn parse_core_collection_all_namespaces() -> TestResult {
+        let p = parse("/api/v1/pods")?;
         assert_eq!(p.namespace, "");
         assert_eq!(p.resource, "pods");
         assert!(!p.is_named());
+        Ok(())
     }
 
     #[test]
-    fn parse_grouped_named() {
-        let p = parse("/apis/apps/v1/namespaces/web/deployments/site").expect("parse");
+    fn parse_grouped_named() -> TestResult {
+        let p = parse("/apis/apps/v1/namespaces/web/deployments/site")?;
         assert_eq!(p.group, "apps");
         assert_eq!(p.version, "v1");
         assert_eq!(p.namespace, "web");
         assert_eq!(p.resource, "deployments");
         assert_eq!(p.name, "site");
+        Ok(())
     }
 
     #[test]
-    fn parse_cluster_scoped_named() {
-        let p = parse("/api/v1/nodes/worker-1").expect("parse");
+    fn parse_cluster_scoped_named() -> TestResult {
+        let p = parse("/api/v1/nodes/worker-1")?;
         assert_eq!(p.resource, "nodes");
         assert_eq!(p.name, "worker-1");
         assert!(!p.is_namespaced());
+        Ok(())
     }
 
     #[test]
-    fn parse_single_namespace_object() {
-        let p = parse("/api/v1/namespaces/kube-system").expect("parse");
+    fn parse_single_namespace_object() -> TestResult {
+        let p = parse("/api/v1/namespaces/kube-system")?;
         assert_eq!(p.resource, "namespaces");
         assert_eq!(p.name, "kube-system");
         assert_eq!(p.namespace, "");
+        Ok(())
     }
 
     #[test]
-    fn parse_namespaces_collection() {
+    fn parse_namespaces_collection() -> TestResult {
         // `/api/v1/namespaces` lists the namespaces resource itself — it must not
         // be mistaken for the `namespaces/{ns}` scoping prefix.
-        let p = parse("/api/v1/namespaces").expect("parse");
+        let p = parse("/api/v1/namespaces")?;
         assert_eq!(p.resource, "namespaces");
         assert_eq!(p.name, "");
         assert_eq!(p.namespace, "");
         assert!(!p.is_named());
+        Ok(())
     }
 
     #[test]
-    fn parse_namespaced_pods_collection_still_scopes() {
+    fn parse_namespaced_pods_collection_still_scopes() -> TestResult {
         // The scoping form keeps working: a resource after the namespace name.
-        let p = parse("/api/v1/namespaces/default/pods").expect("parse");
+        let p = parse("/api/v1/namespaces/default/pods")?;
         assert_eq!(p.namespace, "default");
         assert_eq!(p.resource, "pods");
         assert_eq!(p.name, "");
+        Ok(())
     }
 
     #[test]
-    fn parse_subresource() {
-        let p = parse("/apis/apps/v1/namespaces/web/deployments/site/status").expect("parse");
+    fn parse_subresource() -> TestResult {
+        let p = parse("/apis/apps/v1/namespaces/web/deployments/site/status")?;
         assert_eq!(p.subresource, "status");
+        Ok(())
     }
 
     #[test]
-    fn build_round_trips_parse() {
+    fn build_round_trips_parse() -> TestResult {
         for raw in [
             "/api/v1/namespaces/default/pods/nginx",
             "/api/v1/pods",
@@ -261,30 +271,40 @@ mod tests {
             "/api/v1/nodes/worker-1",
             "/apis/apps/v1/namespaces/web/deployments/site/status",
         ] {
-            let p = parse(raw).expect("parse");
+            let p = parse(raw)?;
             assert_eq!(p.to_path(), raw, "round-trip for {raw}");
         }
+        Ok(())
     }
 
     #[test]
-    fn unknown_resource_is_not_found() {
-        let err = parse("/apis/example.com/v1/widgets").expect_err("should fail");
+    fn unknown_resource_is_not_found() -> TestResult {
+        let Err(err) = parse("/apis/example.com/v1/widgets") else {
+            return Err("an unregistered resource was accepted".into());
+        };
         assert_eq!(err.reason, StatusReason::NotFound);
         assert_eq!(err.code, 404);
+        Ok(())
     }
 
     #[test]
-    fn cluster_scoped_with_namespace_is_bad_request() {
-        let err = parse("/api/v1/namespaces/default/nodes/n1").expect_err("should fail");
+    fn cluster_scoped_with_namespace_is_bad_request() -> TestResult {
+        let Err(err) = parse("/api/v1/namespaces/default/nodes/n1") else {
+            return Err("a namespaced path to a cluster-scoped resource was accepted".into());
+        };
         assert_eq!(err.reason, StatusReason::BadRequest);
+        Ok(())
     }
 
     #[test]
     fn bad_prefix_is_bad_request() {
         assert_eq!(
-            parse("/foo/v1/pods").unwrap_err().reason,
-            StatusReason::BadRequest
+            parse("/foo/v1/pods").map_err(|e| e.reason),
+            Err(StatusReason::BadRequest)
         );
-        assert_eq!(parse("/api").unwrap_err().reason, StatusReason::BadRequest);
+        assert_eq!(
+            parse("/api").map_err(|e| e.reason),
+            Err(StatusReason::BadRequest)
+        );
     }
 }

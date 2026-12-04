@@ -452,24 +452,28 @@ const fn hex_val(b: u8) -> Option<u8> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn parse_simple_get() {
+    fn parse_simple_get() -> TestResult {
         let raw = b"GET /api/v1/pods HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        let req = Request::parse(raw).expect("parse");
+        let req = Request::parse(raw)?;
         assert_eq!(req.method, Method::Get);
         assert_eq!(req.target, "/api/v1/pods");
         assert_eq!(req.version, "HTTP/1.1");
         assert_eq!(req.headers.get("host"), Some("localhost"));
-        assert!(req.body.is_empty());
+        assert_eq!(req.body, [] as [u8; 0]);
+        Ok(())
     }
 
     #[test]
-    fn parse_post_with_body() {
+    fn parse_post_with_body() -> TestResult {
         let raw = b"POST /api/v1/namespaces/default/pods HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n{\"kind\":\"x\"}\n";
-        let req = Request::parse(raw).expect("parse");
+        let req = Request::parse(raw)?;
         assert_eq!(req.method, Method::Post);
         assert_eq!(req.headers.get("content-type"), Some("application/json"));
         assert_eq!(req.body, b"{\"kind\":\"x\"}\n");
+        Ok(())
     }
 
     #[test]
@@ -480,32 +484,34 @@ mod tests {
         h.insert("x-remote-user", "alice");
         assert_eq!(h.get_all("X-Remote-Group"), vec!["system:masters", "dev"]);
         assert_eq!(h.remove_all("x-remote-group"), 2);
-        assert!(h.get_all("x-remote-group").is_empty());
+        assert_eq!(h.get_all("x-remote-group"), [] as [&str; 0]);
         assert_eq!(h.get("x-remote-user"), Some("alice"));
     }
 
     #[test]
-    fn header_lookup_is_case_insensitive() {
+    fn header_lookup_is_case_insensitive() -> TestResult {
         let raw = b"GET / HTTP/1.1\r\nAuthorization: Bearer t0ken\r\n\r\n";
-        let req = Request::parse(raw).expect("parse");
+        let req = Request::parse(raw)?;
         assert_eq!(req.headers.get("AUTHORIZATION"), Some("Bearer t0ken"));
         assert_eq!(req.headers.get("authorization"), Some("Bearer t0ken"));
         assert_eq!(req.headers.get("missing"), None);
+        Ok(())
     }
 
     #[test]
-    fn path_and_query_split() {
+    fn path_and_query_split() -> TestResult {
         let raw = b"GET /api/v1/pods?watch=true&resourceVersion=7 HTTP/1.1\r\n\r\n";
-        let req = Request::parse(raw).expect("parse");
+        let req = Request::parse(raw)?;
         assert_eq!(req.path(), "/api/v1/pods");
         assert_eq!(req.query(), "watch=true&resourceVersion=7");
+        Ok(())
     }
 
     #[test]
-    fn query_pairs_percent_decoded() {
+    fn query_pairs_percent_decoded() -> TestResult {
         let raw =
             b"GET /api/v1/pods?labelSelector=app%3Dweb%2Ctier%3Dfront&limit=5 HTTP/1.1\r\n\r\n";
-        let req = Request::parse(raw).expect("parse");
+        let req = Request::parse(raw)?;
         let pairs = req.query_pairs();
         assert_eq!(
             req.query_get("labelSelector").as_deref(),
@@ -513,6 +519,7 @@ mod tests {
         );
         assert_eq!(req.query_get("limit").as_deref(), Some("5"));
         assert_eq!(pairs.len(), 2);
+        Ok(())
     }
 
     #[test]
@@ -531,14 +538,15 @@ mod tests {
     }
 
     #[test]
-    fn response_serializes_status_headers_body() {
+    fn response_serializes_status_headers_body() -> TestResult {
         let resp = Response::new(200).with_body("application/json", b"{\"ok\":true}".to_vec());
         let bytes = resp.to_bytes();
-        let text = String::from_utf8(bytes).expect("utf8");
+        let text = String::from_utf8(bytes)?;
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "got: {text}");
         assert!(text.contains("content-type: application/json\r\n"));
         assert!(text.contains("content-length: 11\r\n"));
         assert!(text.ends_with("\r\n\r\n{\"ok\":true}"));
+        Ok(())
     }
 
     #[test]
@@ -560,30 +568,32 @@ mod tests {
     }
 
     #[test]
-    fn chunked_response_to_bytes_streams_and_terminates() {
+    fn chunked_response_to_bytes_streams_and_terminates() -> TestResult {
         let mut body = Vec::new();
         body.extend_from_slice(&encode_chunk(b"{\"type\":\"ADDED\"}\n"));
         let resp = Response::chunked_json(body);
         assert!(resp.chunked);
-        let text = String::from_utf8(resp.to_bytes()).expect("utf8");
+        let text = String::from_utf8(resp.to_bytes())?;
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(text.contains("transfer-encoding: chunked\r\n"));
         assert!(text.contains("content-type: application/json\r\n"));
         assert!(text.ends_with("0\r\n\r\n"), "got tail: {text:?}");
         assert!(!text.to_ascii_lowercase().contains("content-length"));
+        Ok(())
     }
 
     #[test]
-    fn streaming_response_headers_use_chunked() {
+    fn streaming_response_headers_use_chunked() -> TestResult {
         let head = Response::new(200)
             .header("content-type", "application/json")
             .streaming_head();
-        let text = String::from_utf8(head).expect("utf8");
+        let text = String::from_utf8(head)?;
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(text.contains("transfer-encoding: chunked\r\n"));
         assert!(text.ends_with("\r\n\r\n"));
         // A streaming head must NOT advertise a content-length.
         assert!(!text.to_ascii_lowercase().contains("content-length"));
+        Ok(())
     }
 
     // --- pinned target splitting ---------------------------------------------

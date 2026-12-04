@@ -316,6 +316,8 @@ pub fn registered_group_versions() -> Vec<(&'static str, &'static str)> {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
     fn core_api_version_omits_group() {
         let gvk = GroupVersionKind::new("", "v1", "Pod");
@@ -347,12 +349,12 @@ mod tests {
     }
 
     #[test]
-    fn registered_resources_includes_core_and_grouped() {
+    fn registered_resources_includes_core_and_grouped() -> TestResult {
         let all = registered_resources();
         let pods = all
             .iter()
             .find(|r| r.resource == "pods")
-            .expect("pods registered");
+            .ok_or("pods is not registered")?;
         assert_eq!(
             (pods.group, pods.version, pods.kind, pods.namespaced),
             ("", "v1", "Pod", true)
@@ -360,12 +362,13 @@ mod tests {
         let nodes = all
             .iter()
             .find(|r| r.resource == "nodes")
-            .expect("nodes registered");
+            .ok_or("nodes is not registered")?;
         assert!(!nodes.namespaced, "nodes are cluster-scoped");
         assert!(
             all.iter()
                 .any(|r| r.group == "apps" && r.resource == "deployments")
         );
+        Ok(())
     }
 
     #[test]

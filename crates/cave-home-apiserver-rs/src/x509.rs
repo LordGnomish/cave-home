@@ -168,19 +168,23 @@ mod tests {
     /// `O=system:masters, O=dev, CN=alice`.
     const CLIENT_DER: &[u8] = include_bytes!("../tests/fixtures/client.der");
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn extracts_common_name_as_user() {
-        let id = subject_identity(CLIENT_DER).expect("parse subject");
+    fn extracts_common_name_as_user() -> TestResult {
+        let id = subject_identity(CLIENT_DER).ok_or("the fixture has no subject identity")?;
         assert_eq!(id.name, "alice");
+        Ok(())
     }
 
     #[test]
-    fn extracts_organizations_as_groups_in_order() {
-        let id = subject_identity(CLIENT_DER).expect("parse subject");
+    fn extracts_organizations_as_groups_in_order() -> TestResult {
+        let id = subject_identity(CLIENT_DER).ok_or("the fixture has no subject identity")?;
         assert_eq!(
             id.groups,
             vec!["system:masters".to_string(), "dev".to_string()]
         );
+        Ok(())
     }
 
     #[test]
@@ -192,18 +196,19 @@ mod tests {
     }
 
     #[test]
-    fn read_tlv_handles_short_and_long_form() {
+    fn read_tlv_handles_short_and_long_form() -> TestResult {
         // Short form: tag 0x02 (INTEGER), len 1, value 0x07.
-        let t = read_tlv(&[0x02, 0x01, 0x07]).expect("short");
+        let t = read_tlv(&[0x02, 0x01, 0x07]).ok_or("the short form was rejected")?;
         assert_eq!(t.tag, 0x02);
         assert_eq!(t.value, &[0x07]);
         assert_eq!(t.len, 3);
         // Long form: 0x81 => one length byte = 0x02, then two value bytes.
-        let t = read_tlv(&[0x04, 0x81, 0x02, 0xaa, 0xbb]).expect("long");
+        let t = read_tlv(&[0x04, 0x81, 0x02, 0xaa, 0xbb]).ok_or("the long form was rejected")?;
         assert_eq!(t.value, &[0xaa, 0xbb]);
         assert_eq!(t.len, 5);
         // Indefinite form (0x80) is illegal in DER.
         assert!(read_tlv(&[0x30, 0x80, 0x00]).is_none());
+        Ok(())
     }
 
     #[test]

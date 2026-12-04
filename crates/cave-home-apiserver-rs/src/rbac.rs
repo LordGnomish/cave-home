@@ -582,6 +582,8 @@ mod tests {
     use super::*;
     use crate::status::StatusReason;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn alice() -> UserInfo {
         UserInfo::new("alice")
     }
@@ -917,15 +919,18 @@ mod tests {
     // ----- conversion to a Status ------------------------------------------
 
     #[test]
-    fn authorize_or_forbid_maps_decision_to_status() {
+    fn authorize_or_forbid_maps_decision_to_status() -> TestResult {
         let az = single_cluster_grant(PolicyRule::resource_rule(&[""], &["pods"], &["get"]));
         let ok = Attributes::resource(alice(), "get", "", "pods", "default", "p");
         assert!(az.authorize_or_forbid(&ok).is_ok());
 
         let denied = Attributes::resource(alice(), "delete", "", "pods", "default", "p");
-        let err = az.authorize_or_forbid(&denied).expect_err("forbidden");
+        let Err(err) = az.authorize_or_forbid(&denied) else {
+            return Err("a verb the rule does not grant was allowed".into());
+        };
         assert_eq!(err.reason, StatusReason::Forbidden);
         assert_eq!(err.code, 403);
+        Ok(())
     }
 
     // ----- helper -----------------------------------------------------------

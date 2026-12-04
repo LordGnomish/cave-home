@@ -163,6 +163,8 @@ mod tests {
     use std::io::Cursor;
     use std::net::TcpStream;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     /// An in-memory duplex stream: reads drain `input`, writes accumulate in
     /// `output`. Lets us exercise [`serve_stream`] without a socket.
     struct MockStream {
@@ -186,46 +188,49 @@ mod tests {
     }
 
     #[test]
-    fn read_request_parses_buffered_message() {
+    fn read_request_parses_buffered_message() -> TestResult {
         let raw =
             b"POST /api/v1/namespaces/default/pods HTTP/1.1\r\ncontent-length: 5\r\n\r\nhello";
         let mut cur = Cursor::new(raw.to_vec());
-        let req = read_request(&mut cur).expect("io").expect("some");
+        let req = read_request(&mut cur)?.ok_or("no request was read")?;
         assert_eq!(req.path(), "/api/v1/namespaces/default/pods");
         assert_eq!(req.body, b"hello");
+        Ok(())
     }
 
     #[test]
-    fn read_request_clean_eof_is_none() {
+    fn read_request_clean_eof_is_none() -> TestResult {
         let mut cur = Cursor::new(Vec::new());
-        assert!(read_request(&mut cur).expect("io").is_none());
+        assert!(read_request(&mut cur)?.is_none());
+        Ok(())
     }
 
     #[test]
-    fn serve_stream_writes_handler_response() {
+    fn serve_stream_writes_handler_response() -> TestResult {
         let app = Mutex::new(ApiServer::new());
         let raw = b"GET /healthz HTTP/1.1\r\n\r\n";
         let mut stream = MockStream {
             input: Cursor::new(raw.to_vec()),
             output: Vec::new(),
         };
-        serve_stream(&mut stream, &app).expect("serve");
-        let text = String::from_utf8(stream.output).expect("utf8");
+        serve_stream(&mut stream, &app)?;
+        let text = String::from_utf8(stream.output)?;
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(text.to_ascii_lowercase().contains("connection: close"));
         assert!(text.ends_with("ok"));
+        Ok(())
     }
 
     // --- real TCP integration: a kubectl-style REST session -----------------
 
     /// Open a fresh connection, send `raw`, and read the whole response to EOF.
-    fn http_call(addr: SocketAddr, raw: &str) -> String {
-        let mut conn = TcpStream::connect(addr).expect("connect");
-        conn.write_all(raw.as_bytes()).expect("write");
-        conn.flush().expect("flush");
+    fn http_call(addr: SocketAddr, raw: &str) -> io::Result<String> {
+        let mut conn = TcpStream::connect(addr)?;
+        conn.write_all(raw.as_bytes())?;
+        conn.flush()?;
         let mut resp = Vec::new();
-        conn.read_to_end(&mut resp).expect("read");
-        String::from_utf8_lossy(&resp).into_owned()
+        conn.read_to_end(&mut resp)?;
+        Ok(String::from_utf8_lossy(&resp).into_owned())
     }
 
     fn get(path: &str) -> String {
@@ -240,22 +245,23 @@ mod tests {
     }
 
     #[test]
-    fn kubectl_style_rest_session_over_tcp() {
+    fn kubectl_style_rest_session_over_tcp() -> TestResult {
         let app = Arc::new(Mutex::new(ApiServer::new()));
-        let server = Server::bind("127.0.0.1:0", app).expect("bind");
-        let addr = server.local_addr().expect("addr");
+        let server = Server::bind("127.0.0.1:0", app)?;
+        let addr = server.local_addr()?;
 
         // Serve 5 connections (create, get, list, watch, delete) on a worker.
-        let worker = std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || -> io::Result<()> {
             for _ in 0..5 {
-                server.serve_once().expect("serve_once");
+                server.serve_once()?;
             }
+            Ok(())
         });
 
         // 1. Create a pod (POST collection → 201).
         let pod =
             r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"nginx","namespace":"default"}}"#;
-        let created = http_call(addr, &post("/api/v1/namespaces/default/pods", pod));
+        let created = http_call(addr, &post("/api/v1/namespaces/default/pods", pod))?;
         assert!(
             created.starts_with("HTTP/1.1 201 Created\r\n"),
             "create: {created}"
@@ -264,19 +270,19 @@ mod tests {
         assert!(created.contains(r#""resourceVersion":"1""#));
 
         // 2. Get it back (200).
-        let got = http_call(addr, &get("/api/v1/namespaces/default/pods/nginx"));
+        let got = http_call(addr, &get("/api/v1/namespaces/default/pods/nginx"))?;
         assert!(got.starts_with("HTTP/1.1 200 OK\r\n"), "get: {got}");
         assert!(got.contains(r#""name":"nginx""#));
 
         // 3. List the collection (200, PodList).
-        let listed = http_call(addr, &get("/api/v1/namespaces/default/pods"));
+        let listed = http_call(addr, &get("/api/v1/namespaces/default/pods"))?;
         assert!(listed.contains(r#""kind":"PodList""#), "list: {listed}");
 
         // 4. Watch the collection from rv 0 (chunked stream with an ADDED event).
         let watched = http_call(
             addr,
             &get("/api/v1/namespaces/default/pods?watch=true&resourceVersion=0"),
-        );
+        )?;
         assert!(
             watched.contains("transfer-encoding: chunked"),
             "watch head: {watched}"
@@ -286,21 +292,22 @@ mod tests {
             "watch body: {watched}"
         );
         assert!(
-            watched.trim_end().ends_with("0"),
+            watched.trim_end().ends_with('0'),
             "watch terminator: {watched:?}"
         );
 
         // 5. Delete it (200).
         let deleted = http_call(
             addr,
-            &format!("DELETE /api/v1/namespaces/default/pods/nginx HTTP/1.1\r\nhost: test\r\n\r\n"),
-        );
+            "DELETE /api/v1/namespaces/default/pods/nginx HTTP/1.1\r\nhost: test\r\n\r\n",
+        )?;
         assert!(
             deleted.starts_with("HTTP/1.1 200 OK\r\n"),
             "delete: {deleted}"
         );
 
-        worker.join().expect("worker");
+        worker.join().map_err(|_| "the server thread panicked")??;
+        Ok(())
     }
 
     // --- pinned accept loop ---------------------------------------------------

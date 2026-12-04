@@ -156,11 +156,13 @@ mod tests {
     use crate::json::Value;
     use crate::path;
 
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
     #[test]
-    fn audit_event_to_json_shape() {
+    fn audit_event_to_json_shape() -> TestResult {
         let mut e = AuditEvent::started("POST", "/api/v1/namespaces/default/pods");
         e.user = "alice".to_string();
-        e.set_resource(&path::parse("/api/v1/namespaces/default/pods/nginx").expect("parse"));
+        e.set_resource(&path::parse("/api/v1/namespaces/default/pods/nginx")?);
         e.verb = "create".to_string();
         e.response_code = 201;
         let v = e.to_json();
@@ -181,6 +183,7 @@ mod tests {
             v.pointer("responseStatus.code"),
             Some(&Value::from(201_i64))
         );
+        Ok(())
     }
 
     #[test]

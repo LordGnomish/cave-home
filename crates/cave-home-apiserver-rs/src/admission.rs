@@ -241,7 +241,9 @@ impl ValidatingPlugin for RequireName {
 mod tests {
     use super::*;
     use crate::json::obj;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn req(op: Operation, ns: &str, object: Option<Value>) -> AdmissionRequest {
         AdmissionRequest {
@@ -263,57 +265,65 @@ mod tests {
             self.tag
         }
         fn admit(&self, _r: &mut AdmissionRequest) -> Result<()> {
-            self.log.lock().expect("log lock").push(self.tag);
+            self.log
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(self.tag);
             Ok(())
         }
     }
 
     #[test]
-    fn default_fields_sets_namespace_on_create() {
+    fn default_fields_sets_namespace_on_create() -> TestResult {
         let plugin = DefaultFields { namespaced: true };
         let mut r = req(
             Operation::Create,
             "",
             Some(obj([("metadata", obj([("name", Value::from("p"))]))])),
         );
-        plugin.admit(&mut r).expect("admit");
+        plugin.admit(&mut r)?;
         let ns = r
             .object
             .as_ref()
-            .unwrap()
+            .ok_or("the object was removed")?
             .pointer("metadata.namespace")
             .and_then(Value::as_str);
         assert_eq!(ns, Some("default"));
         assert_eq!(r.namespace, "default");
+        Ok(())
     }
 
     #[test]
-    fn default_fields_respects_request_namespace() {
+    fn default_fields_respects_request_namespace() -> TestResult {
         let plugin = DefaultFields { namespaced: true };
         let mut r = req(
             Operation::Create,
             "web",
             Some(obj([("metadata", obj([("name", Value::from("p"))]))])),
         );
-        plugin.admit(&mut r).expect("admit");
+        plugin.admit(&mut r)?;
         let ns = r
             .object
             .as_ref()
-            .unwrap()
+            .ok_or("the object was removed")?
             .pointer("metadata.namespace")
             .and_then(Value::as_str);
         assert_eq!(ns, Some("web"));
+        Ok(())
     }
 
     #[test]
-    fn namespace_exists_rejects_missing_namespace() {
+    fn namespace_exists_rejects_missing_namespace() -> TestResult {
         let plugin = NamespaceExists {
             active: vec!["default".into()],
             terminating: vec![],
         };
         let r = req(Operation::Create, "ghost", Some(Value::object()));
-        let err = plugin.validate(&r).expect_err("reject");
+        let Err(err) = plugin.validate(&r) else {
+            return Err("a create in a missing namespace was accepted".into());
+        };
         assert_eq!(err.reason, crate::status::StatusReason::NotFound);
+        Ok(())
     }
 
     #[test]
@@ -327,14 +337,17 @@ mod tests {
     }
 
     #[test]
-    fn namespace_terminating_is_rejected() {
+    fn namespace_terminating_is_rejected() -> TestResult {
         let plugin = NamespaceExists {
             active: vec![],
             terminating: vec!["dying".into()],
         };
         let r = req(Operation::Create, "dying", Some(Value::object()));
-        let err = plugin.validate(&r).expect_err("reject");
+        let Err(err) = plugin.validate(&r) else {
+            return Err("a create in a terminating namespace was accepted".into());
+        };
         assert_eq!(err.reason, crate::status::StatusReason::Conflict);
+        Ok(())
     }
 
     #[test]
@@ -349,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn chain_runs_mutating_before_validating_in_order() {
+    fn chain_runs_mutating_before_validating_in_order() -> TestResult {
         let log = Arc::new(Mutex::new(Vec::new()));
         let chain = AdmissionChain::new()
             .with_mutating(Box::new(Recorder {
@@ -366,13 +379,17 @@ mod tests {
             "default",
             Some(obj([("metadata", obj([("name", Value::from("p"))]))])),
         );
-        chain.run(r).expect("admit");
-        assert_eq!(*log.lock().expect("log"), vec!["m1", "m2"]);
+        chain.run(r)?;
+        assert_eq!(
+            *log.lock().unwrap_or_else(PoisonError::into_inner),
+            vec!["m1", "m2"]
+        );
         assert_eq!(chain.plugin_order(), vec!["m1", "m2", "RequireName"]);
+        Ok(())
     }
 
     #[test]
-    fn chain_short_circuits_on_validating_reject() {
+    fn chain_short_circuits_on_validating_reject() -> TestResult {
         let chain = AdmissionChain::new()
             .with_mutating(Box::new(DefaultFields { namespaced: true }))
             .with_validating(Box::new(NamespaceExists {
@@ -386,12 +403,15 @@ mod tests {
             "ghost",
             Some(obj([("metadata", obj([("name", Value::from("p"))]))])),
         );
-        let err = chain.run(r).expect_err("reject");
+        let Err(err) = chain.run(r) else {
+            return Err("a create in a missing namespace passed the chain".into());
+        };
         assert_eq!(err.reason, crate::status::StatusReason::NotFound);
+        Ok(())
     }
 
     #[test]
-    fn chain_mutation_is_visible_to_validation() {
+    fn chain_mutation_is_visible_to_validation() -> TestResult {
         // DefaultFields sets namespace=default; NamespaceExists then sees it.
         let chain = AdmissionChain::new()
             .with_mutating(Box::new(DefaultFields { namespaced: true }))
@@ -404,13 +424,12 @@ mod tests {
             "",
             Some(obj([("metadata", obj([("name", Value::from("p"))]))])),
         );
-        let out = chain.run(r).expect("admit");
+        let out = chain.run(r)?;
         assert_eq!(out.namespace, "default");
+        Ok(())
     }
 
     // --- pinned decision tables of the built-in plugins ----------------------
-
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     /// Run `DefaultFields` on a create and return the object's JSON plus the
     /// request namespace afterwards.
