@@ -43,14 +43,12 @@ fn self_signed(
 }
 
 /// A rustls client config that trusts exactly the given server certificate.
-/// The crypto provider is pinned to `ring` so the test does not depend on a
-/// process-wide default provider being installed.
+/// The crypto provider is the one rustls selects from its crate features
+/// (`ring`, the only one this workspace enables).
 fn client_config(server_cert: CertificateDer<'static>) -> ClientConfig {
     let mut roots = RootCertStore::empty();
     roots.add(server_cert).expect("add trust anchor");
-    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("default protocol versions")
+    ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth()
 }

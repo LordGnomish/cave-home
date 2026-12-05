@@ -150,9 +150,10 @@ pub fn load_server_config(cfg: &TlsConfig) -> Result<Arc<ServerConfig>, TlsError
     let certs = load_certs(&cfg.cert)?;
     let key = load_key(&cfg.key)?;
 
-    // Pin the crypto provider to ring so this is independent of any process
-    // default-provider installation order.
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
     let builder = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Rustls(e.to_string()))?;
@@ -229,6 +230,25 @@ mod tests {
         assert!(!cfg.is_mutual());
         // A server-auth config builds from a valid leaf cert + key.
         load_server_config(&cfg)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_server_config_offers_the_ring_provider_defaults() -> TestResult {
+        let dir = tmpdir()?;
+        let (cert, key) = self_signed(&dir, &["localhost"])?;
+        let config = load_server_config(&TlsConfig::new(cert, key))?;
+        let provider = config.crypto_provider();
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, ring_groups);
+        assert_eq!(
+            provider.cipher_suites,
+            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+        );
         Ok(())
     }
 

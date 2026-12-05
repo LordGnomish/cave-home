@@ -359,7 +359,10 @@ fn insecure_rustls_config() -> Result<Arc<rustls::ClientConfig>> {
         }
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(rustls::ClientConfig::builder().crypto_provider());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?
@@ -380,6 +383,23 @@ mod tests {
 
     fn config() -> ClientConfig {
         ClientConfig::new("192.168.1.10", AuthMethod::basic("user", "pass"))
+    }
+
+    #[test]
+    fn the_insecure_tls_config_offers_the_ring_provider_defaults() -> Result<()> {
+        let config = insecure_rustls_config()?;
+        let provider = config.crypto_provider();
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, ring_groups);
+        assert_eq!(
+            provider.cipher_suites,
+            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+        );
+        Ok(())
     }
 
     #[test]

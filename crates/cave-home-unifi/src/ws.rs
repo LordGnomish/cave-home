@@ -444,21 +444,27 @@ mod real {
         use rustls::client::danger::{
             HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
         };
-        use rustls::crypto::{ring, verify_tls12_signature, verify_tls13_signature};
+        use rustls::crypto::{
+            WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
+        };
         use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
         use rustls::{DigitallySignedStruct, Error, SignatureScheme};
 
         #[derive(Debug)]
         pub struct NoVerify {
-            schemes: Vec<SignatureScheme>,
+            algorithms: WebPkiSupportedAlgorithms,
         }
 
         impl NoVerify {
             pub fn new() -> Self {
+                // The provider rustls selects from its crate features: ring,
+                // the only one this workspace enables (the same provider the
+                // connector's own config is built with).
+                // `ring::default_provider()` is deprecated since rustls 0.23.48.
                 Self {
-                    schemes: ring::default_provider()
-                        .signature_verification_algorithms
-                        .supported_schemes(),
+                    algorithms: rustls::ClientConfig::builder()
+                        .crypto_provider()
+                        .signature_verification_algorithms,
                 }
             }
         }
@@ -481,12 +487,7 @@ mod real {
                 cert: &CertificateDer<'_>,
                 dss: &DigitallySignedStruct,
             ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls12_signature(
-                    message,
-                    cert,
-                    dss,
-                    &ring::default_provider().signature_verification_algorithms,
-                )
+                verify_tls12_signature(message, cert, dss, &self.algorithms)
             }
 
             fn verify_tls13_signature(
@@ -495,17 +496,48 @@ mod real {
                 cert: &CertificateDer<'_>,
                 dss: &DigitallySignedStruct,
             ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls13_signature(
-                    message,
-                    cert,
-                    dss,
-                    &ring::default_provider().signature_verification_algorithms,
-                )
+                verify_tls13_signature(message, cert, dss, &self.algorithms)
             }
 
             fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-                self.schemes.clone()
+                self.algorithms.supported_schemes()
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::TungsteniteConnector;
+        use super::no_verify::NoVerify;
+        use rustls::client::danger::ServerCertVerifier;
+
+        #[test]
+        fn the_connector_offers_the_ring_provider_defaults() {
+            let connector = TungsteniteConnector::new();
+            let provider = connector.tls.crypto_provider();
+            let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+            let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+                .iter()
+                .map(|g| g.name())
+                .collect();
+            assert_eq!(groups, ring_groups);
+            assert_eq!(
+                provider.cipher_suites,
+                rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+            );
+        }
+
+        #[test]
+        fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider() {
+            let connector = TungsteniteConnector::new();
+            let provider_schemes = connector
+                .tls
+                .crypto_provider()
+                .signature_verification_algorithms
+                .supported_schemes();
+            let schemes = NoVerify::new().supported_verify_schemes();
+            assert_ne!(schemes, Vec::<rustls::SignatureScheme>::new());
+            assert_eq!(schemes, provider_schemes);
         }
     }
 }

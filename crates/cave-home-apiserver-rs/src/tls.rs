@@ -35,10 +35,16 @@ fn to_io<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-/// The `ring` crypto provider this crate builds every rustls config with.
+/// The crypto provider this crate builds every rustls config with: the one
+/// rustls selects from its crate features, which is `ring` — the only provider
+/// feature this crate enables.
+///
+/// `rustls::crypto::ring::default_provider()` is deprecated since rustls
+/// 0.23.48; the default builder is the remaining public route to the same
+/// provider.
 #[must_use]
 pub fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::clone(ServerConfig::builder().crypto_provider())
 }
 
 /// Parse every PEM `CERTIFICATE` block from `pem`.
@@ -290,6 +296,24 @@ mod tests {
         load_private_key(SERVER_KEY)?;
         // A PEM with no key is a clean error, not a panic.
         assert!(load_private_key(CA_CERT).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn every_config_offers_the_ring_provider_defaults() -> TestResult {
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        let config = server_config(SERVER_CERT, SERVER_KEY)?;
+        for provider in [ring_provider(), Arc::clone(config.crypto_provider())] {
+            let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+            assert_eq!(groups, ring_groups);
+            assert_eq!(
+                provider.cipher_suites,
+                rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+            );
+        }
         Ok(())
     }
 
