@@ -160,7 +160,10 @@ impl ResolvesServerCert for SniResolver {
 /// # Errors
 /// [`TlsError::Sign`] if the protocol-version set is rejected by the provider.
 pub fn server_config(resolver: Arc<SniResolver>) -> Result<ServerConfig, TlsError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
     let mut cfg = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Sign(e.to_string()))?

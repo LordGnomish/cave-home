@@ -359,7 +359,10 @@ fn insecure_rustls_config() -> Result<Arc<rustls::ClientConfig>> {
         }
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(rustls::ClientConfig::builder().crypto_provider());
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?

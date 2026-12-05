@@ -150,9 +150,10 @@ pub fn load_server_config(cfg: &TlsConfig) -> Result<Arc<ServerConfig>, TlsError
     let certs = load_certs(&cfg.cert)?;
     let key = load_key(&cfg.key)?;
 
-    // Pin the crypto provider to ring so this is independent of any process
-    // default-provider installation order.
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
     let builder = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Rustls(e.to_string()))?;

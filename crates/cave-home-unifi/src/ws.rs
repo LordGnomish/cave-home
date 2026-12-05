@@ -444,21 +444,27 @@ mod real {
         use rustls::client::danger::{
             HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
         };
-        use rustls::crypto::{ring, verify_tls12_signature, verify_tls13_signature};
+        use rustls::crypto::{
+            WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
+        };
         use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
         use rustls::{DigitallySignedStruct, Error, SignatureScheme};
 
         #[derive(Debug)]
         pub struct NoVerify {
-            schemes: Vec<SignatureScheme>,
+            algorithms: WebPkiSupportedAlgorithms,
         }
 
         impl NoVerify {
             pub fn new() -> Self {
+                // The provider rustls selects from its crate features: ring,
+                // the only one this workspace enables (the same provider the
+                // connector's own config is built with).
+                // `ring::default_provider()` is deprecated since rustls 0.23.48.
                 Self {
-                    schemes: ring::default_provider()
-                        .signature_verification_algorithms
-                        .supported_schemes(),
+                    algorithms: rustls::ClientConfig::builder()
+                        .crypto_provider()
+                        .signature_verification_algorithms,
                 }
             }
         }
@@ -481,12 +487,7 @@ mod real {
                 cert: &CertificateDer<'_>,
                 dss: &DigitallySignedStruct,
             ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls12_signature(
-                    message,
-                    cert,
-                    dss,
-                    &ring::default_provider().signature_verification_algorithms,
-                )
+                verify_tls12_signature(message, cert, dss, &self.algorithms)
             }
 
             fn verify_tls13_signature(
@@ -495,16 +496,11 @@ mod real {
                 cert: &CertificateDer<'_>,
                 dss: &DigitallySignedStruct,
             ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls13_signature(
-                    message,
-                    cert,
-                    dss,
-                    &ring::default_provider().signature_verification_algorithms,
-                )
+                verify_tls13_signature(message, cert, dss, &self.algorithms)
             }
 
             fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-                self.schemes.clone()
+                self.algorithms.supported_schemes()
             }
         }
     }

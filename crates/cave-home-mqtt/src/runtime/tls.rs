@@ -24,7 +24,10 @@ pub fn acceptor_from_pem(cert_pem: &str, key_pem: &str) -> io::Result<TlsAccepto
     let key = rustls_pemfile::private_key(&mut BufReader::new(key_pem.as_bytes()))?
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "no private key in PEM"))?;
 
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    // The provider rustls selects from its crate features: ring, the only one
+    // this workspace enables. `ring::default_provider()` is deprecated since
+    // rustls 0.23.48; the default builder is the remaining public route to it.
+    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| io::Error::new(ErrorKind::InvalidInput, e.to_string()))?
