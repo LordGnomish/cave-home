@@ -508,6 +508,42 @@ mod real {
             }
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::TungsteniteConnector;
+        use super::no_verify::NoVerify;
+        use rustls::client::danger::ServerCertVerifier;
+
+        #[test]
+        fn the_connector_offers_the_ring_provider_defaults() {
+            let connector = TungsteniteConnector::new();
+            let provider = connector.tls.crypto_provider();
+            let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+            let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+                .iter()
+                .map(|g| g.name())
+                .collect();
+            assert_eq!(groups, ring_groups);
+            assert_eq!(
+                provider.cipher_suites,
+                rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+            );
+        }
+
+        #[test]
+        fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider() {
+            let connector = TungsteniteConnector::new();
+            let provider_schemes = connector
+                .tls
+                .crypto_provider()
+                .signature_verification_algorithms
+                .supported_schemes();
+            let schemes = NoVerify::new().supported_verify_schemes();
+            assert_ne!(schemes, Vec::<rustls::SignatureScheme>::new());
+            assert_eq!(schemes, provider_schemes);
+        }
+    }
 }
 
 #[cfg(test)]

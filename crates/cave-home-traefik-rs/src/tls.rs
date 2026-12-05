@@ -259,4 +259,22 @@ mod tests {
         assert!(cfg.alpn_protocols.iter().any(|p| p == b"http/1.1"));
         Ok(())
     }
+
+    #[test]
+    fn server_config_offers_the_ring_provider_defaults() -> TestResult {
+        let r = Arc::new(SniResolver::new(Some(cert_for("cave.local")?)));
+        let cfg = server_config(r)?;
+        let provider = cfg.crypto_provider();
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, ring_groups);
+        assert_eq!(
+            provider.cipher_suites,
+            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+        );
+        Ok(())
+    }
 }

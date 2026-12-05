@@ -233,6 +233,25 @@ mod tests {
     }
 
     #[test]
+    fn the_server_config_offers_the_ring_provider_defaults() -> TestResult {
+        let dir = tmpdir()?;
+        let (cert, key) = self_signed(&dir, &["localhost"])?;
+        let config = load_server_config(&TlsConfig::new(cert, key))?;
+        let provider = config.crypto_provider();
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, ring_groups);
+        assert_eq!(
+            provider.cipher_suites,
+            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+        );
+        Ok(())
+    }
+
+    #[test]
     fn loads_a_mutual_tls_config_with_a_client_ca() -> TestResult {
         let dir = tmpdir()?;
         let (cert, key) = self_signed(&dir, &["localhost"])?;

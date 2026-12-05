@@ -383,6 +383,23 @@ mod tests {
     }
 
     #[test]
+    fn the_insecure_tls_config_offers_the_ring_provider_defaults() -> Result<()> {
+        let config = insecure_rustls_config()?;
+        let provider = config.crypto_provider();
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups, ring_groups);
+        assert_eq!(
+            provider.cipher_suites,
+            rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+        );
+        Ok(())
+    }
+
+    #[test]
     fn client_builds_from_config() {
         let client = FreeAtHomeClient::new(config()).expect("client");
         assert_eq!(client.config().host(), "192.168.1.10");

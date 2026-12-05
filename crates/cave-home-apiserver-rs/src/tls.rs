@@ -294,6 +294,24 @@ mod tests {
     }
 
     #[test]
+    fn every_config_offers_the_ring_provider_defaults() -> TestResult {
+        let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        let config = server_config(SERVER_CERT, SERVER_KEY)?;
+        for provider in [ring_provider(), Arc::clone(config.crypto_provider())] {
+            let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+            assert_eq!(groups, ring_groups);
+            assert_eq!(
+                provider.cipher_suites,
+                rustls::crypto::ring::DEFAULT_CIPHER_SUITES
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn tls_handshake_and_request_roundtrip() -> TestResult {
         let app = Arc::new(Mutex::new(ApiServer::new()));
         let config = server_config(SERVER_CERT, SERVER_KEY)?;
