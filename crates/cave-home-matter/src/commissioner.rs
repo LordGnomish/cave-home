@@ -126,8 +126,7 @@ impl Commissioner {
             iterations: 10_000,
             salt: vec![0xAB; 16],
         };
-        let mut commissioner_pase =
-            PaseSession::new_initiator(setup_payload.passcode, params.clone())?;
+        let mut commissioner_pase = PaseSession::new_initiator(setup_payload.passcode, params)?;
         device_pase.wait_for_establishment()?;
         commissioner_pase.pair(&mut device_pase)?;
 
@@ -143,16 +142,13 @@ impl Commissioner {
             icac_public_key: None,
             noc_public_key: derive_device_noc(self.cfg.admin_noc_public_key, device_node_id),
         };
-        let pending = self.fabrics.add_pending(fabric.clone());
-        let fabric_index = match pending {
-            Ok(idx) => match self.fabrics.commit_pending() {
-                Ok(committed) => committed,
-                Err(e) => {
-                    self.fabrics.revert_pending();
-                    return Err(e);
-                }
-            },
-            Err(e) => return Err(e),
+        self.fabrics.add_pending(fabric.clone())?;
+        let fabric_index = match self.fabrics.commit_pending() {
+            Ok(committed) => committed,
+            Err(e) => {
+                self.fabrics.revert_pending();
+                return Err(e);
+            }
         };
 
         // 3. NetworkCommissioning — Thread is the credential-required path.
