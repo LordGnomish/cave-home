@@ -21,10 +21,14 @@ use crate::fabric::NodeId;
 
 /// Common shape for all cluster clients.
 ///
-/// # Upstream: src/app/CommandSender.cpp::CommandSender (operationally)
+/// # Upstream: `src/app/CommandSender.cpp::CommandSender` (operationally)
 pub trait ClusterClient {
     /// Cluster ID — used by the dispatcher.
     fn cluster_id(&self) -> u32;
     /// Trigger a no-op refresh of the client's cached attribute state.
+    ///
+    /// # Errors
+    /// An implementation may fail when it cannot refresh its cache; the
+    /// clients in this crate never do.
     fn refresh(&self, node: NodeId) -> Result<()>;
 }

@@ -21,11 +21,11 @@ use crate::fabric::{FabricIndex, NodeId};
 
 /// Privilege levels.
 ///
-/// # Upstream: src/access/Privilege.h::Privilege
+/// # Upstream: `src/access/Privilege.h::Privilege`
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Privilege {
     View = 1,
-    /// ProxyView is a Privilege; here we collapse it into View for Phase 1.
+    /// `ProxyView` is a Privilege; here we collapse it into View for Phase 1.
     Operate = 3,
     Manage = 4,
     Administer = 5,
@@ -33,7 +33,7 @@ pub enum Privilege {
 
 /// Authentication mode through which a subject is being checked.
 ///
-/// # Upstream: src/access/AuthMode.h::AuthMode
+/// # Upstream: `src/access/AuthMode.h::AuthMode`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthMode {
     /// PASE — commissioning-mode subject (only valid pre-commit).
@@ -46,23 +46,27 @@ pub enum AuthMode {
 
 /// An ACL entry — chip's per-fabric list of who can do what.
 ///
-/// # Upstream: src/access/AccessControl.cpp::Entry
+/// # Upstream: `src/access/AccessControl.cpp::Entry`
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Entry {
     pub fabric_index: FabricIndex,
     pub privilege: Privilege,
     pub auth_mode: AuthMode,
-    /// Empty subjects + CASE/Group → wildcard for that auth_mode.
-    /// CASE entries require at least one subject (NodeId).
+    /// Empty subjects + CASE/Group → wildcard for that `auth_mode`.
+    /// CASE entries require at least one subject (`NodeId`).
     pub subjects: BTreeSet<NodeId>,
     /// Empty targets → wildcard (any cluster/endpoint).
     pub targets: Vec<Target>,
 }
 
 impl Entry {
-    /// Spec validation rules from the AclEntry.cpp validate() path.
+    /// Spec validation rules from the AclEntry.cpp `validate()` path.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::Entry::Validate
+    /// # Upstream: `src/access/AccessControl.cpp::Entry::Validate`
+    ///
+    /// # Errors
+    /// [`MatterError::Fabric`] if a CASE entry below `Administer`, or a Group
+    /// entry, has no subjects.
     pub fn validate(&self) -> Result<()> {
         match self.auth_mode {
             AuthMode::Case
@@ -82,7 +86,7 @@ impl Entry {
 
 /// Target tuple — restricts an ACL entry to a cluster/endpoint/device-type.
 ///
-/// # Upstream: src/access/AccessControl.cpp::Entry::Target
+/// # Upstream: `src/access/AccessControl.cpp::Entry::Target`
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Target {
     pub cluster: Option<u32>,
@@ -92,7 +96,7 @@ pub struct Target {
 
 impl Target {
     #[must_use]
-    pub fn matches(&self, cluster: u32, endpoint: u16) -> bool {
+    pub const fn matches(&self, cluster: u32, endpoint: u16) -> bool {
         match (self.cluster, self.endpoint) {
             (Some(c), _) if c != cluster => false,
             (_, Some(e)) if e != endpoint => false,
@@ -118,7 +122,7 @@ pub struct RequestPath {
 
 /// In-memory ACL store.
 ///
-/// # Upstream: src/access/AccessControl.cpp::AccessControl
+/// # Upstream: `src/access/AccessControl.cpp::AccessControl`
 #[derive(Debug, Default)]
 pub struct AccessControl {
     entries: Mutex<Vec<Entry>>,
@@ -132,7 +136,10 @@ impl AccessControl {
 
     /// Append an entry after validation.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::AccessControl::CreateEntry
+    /// # Upstream: `src/access/AccessControl.cpp::AccessControl::CreateEntry`
+    ///
+    /// # Errors
+    /// Whatever [`Entry::validate`] reports; the entry is not stored then.
     pub fn create_entry(&self, entry: Entry) -> Result<()> {
         entry.validate()?;
         self.entries.lock().push(entry);
@@ -160,7 +167,12 @@ impl AccessControl {
 
     /// Decide an authorization request.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::AccessControl::Check
+    /// # Upstream: `src/access/AccessControl.cpp::AccessControl::Check`
+    ///
+    /// # Errors
+    /// [`MatterError::AccessDenied`] unless an entry of the subject's fabric and
+    /// auth mode matches the subject and the path and carries at least the
+    /// required privilege.
     pub fn check(
         &self,
         subject: SubjectDescriptor,
@@ -193,6 +205,7 @@ impl AccessControl {
                 return Ok(());
             }
         }
+        drop(entries);
         Err(MatterError::AccessDenied)
     }
 
@@ -205,6 +218,8 @@ impl AccessControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn case_admin(fabric: u8) -> Entry {
         Entry {
@@ -240,7 +255,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestAclValidate
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestAclValidate`
     #[test]
     fn entry_validate_rejects_no_subjects_for_case() {
         let mut e = case_view(1, 42);
@@ -251,50 +266,47 @@ mod tests {
         assert!(case_admin(1).validate().is_ok());
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestCheck
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck`
     #[test]
-    fn check_allows_admin_view() {
+    fn check_allows_admin_view() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("admin can view");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)
-            .expect("admin can operate");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Administer)
-            .expect("admin can administer");
+        ac.create_entry(case_admin(1))?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Administer)?;
+        Ok(())
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege`
     #[test]
-    fn check_denies_view_only_doing_operate() {
+    fn check_denies_view_only_doing_operate() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_view(1, 0x42)).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("view ok");
-        let err = ac
-            .check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)
-            .expect_err("operate must be denied");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(case_view(1, 0x42))?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        let Err(err) = ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate) else {
+            return Err("operate must be denied".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn check_filters_by_fabric() {
+    fn check_filters_by_fabric() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        let err = ac
-            .check(subj(2, 0x42), req(0x0006, 1), Privilege::View)
-            .expect_err("other fabric must deny");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(case_admin(1))?;
+        let Err(err) = ac.check(subj(2, 0x42), req(0x0006, 1), Privilege::View) else {
+            return Err("other fabric must deny".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn check_filters_by_target_cluster() {
+    fn check_filters_by_target_cluster() -> TestResult {
         let mut e = case_admin(1);
         e.targets.push(Target {
             cluster: Some(0x0006),
@@ -302,25 +314,75 @@ mod tests {
             device_type: None,
         });
         let ac = AccessControl::new();
-        ac.create_entry(e).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("matching cluster ok");
-        let err = ac
-            .check(subj(1, 0x42), req(0x0008, 1), Privilege::View)
-            .expect_err("non-matching cluster must deny");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(e)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        let Err(err) = ac.check(subj(1, 0x42), req(0x0008, 1), Privilege::View) else {
+            return Err("non-matching cluster must deny".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn entries_for_fabric_filters() {
+    fn entries_for_fabric_filters() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        ac.create_entry(case_admin(2)).expect("create");
+        ac.create_entry(case_admin(1))?;
+        ac.create_entry(case_admin(2))?;
         assert_eq!(ac.entries_for_fabric(FabricIndex(1)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(2)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(3)).len(), 0);
+        Ok(())
+    }
+
+    // --- Pinning test: the decision for each filter and privilege ----------
+
+    #[test]
+    fn pin_check_privilege_ladder_and_filters() -> TestResult {
+        let ac = AccessControl::new();
+        let mut manage = case_view(1, 0x42);
+        manage.privilege = Privilege::Manage;
+        manage.targets.push(Target {
+            cluster: Some(0x0006),
+            endpoint: Some(2),
+            device_type: None,
+        });
+        ac.create_entry(manage)?;
+        let path = req(0x0006, 2);
+        for allowed in [Privilege::View, Privilege::Operate, Privilege::Manage] {
+            ac.check(subj(1, 0x42), path, allowed)?;
+        }
+        let group_subject = SubjectDescriptor {
+            auth_mode: AuthMode::Group,
+            ..subj(1, 0x42)
+        };
+        for (subject, request, required) in [
+            (subj(1, 0x42), path, Privilege::Administer),
+            (subj(1, 0x43), path, Privilege::View),
+            (subj(2, 0x42), path, Privilege::View),
+            (subj(1, 0x42), req(0x0006, 1), Privilege::View),
+            (subj(1, 0x42), req(0x0008, 2), Privilege::View),
+            (group_subject, path, Privilege::View),
+        ] {
+            assert!(
+                matches!(
+                    ac.check(subject, request, required),
+                    Err(MatterError::AccessDenied)
+                ),
+                "{subject:?} {request:?} {required:?}"
+            );
+        }
+        // A later entry grants what the first one does not.
+        ac.create_entry(case_admin(1))?;
+        ac.check(subj(1, 0x43), req(0x0008, 9), Privilege::Administer)?;
+        assert_eq!(ac.len(), 2);
+        ac.reset();
+        assert!(ac.is_empty());
+        assert!(matches!(
+            ac.check(subj(1, 0x42), path, Privilege::View),
+            Err(MatterError::AccessDenied)
+        ));
+        Ok(())
     }
 }

@@ -3,8 +3,8 @@
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/ota-requestor/DefaultOTARequestor.cpp
 //!
-//! Phase 1 ports the requestor state machine: QueryImage ->
-//! ApplyUpdate -> Notify. The BDX bulk transfer that fetches the
+//! Phase 1 ports the requestor state machine: `QueryImage` ->
+//! `ApplyUpdate` -> Notify. The BDX bulk transfer that fetches the
 //! image bytes is `[[unmapped]] phase-1b`.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use crate::fabric::NodeId;
 
 /// OTA Requestor lifecycle states.
 ///
-/// # Upstream: src/app/clusters/ota-requestor/OTARequestorInterface.h::OTAUpdateStateEnum
+/// # Upstream: `src/app/clusters/ota-requestor/OTARequestorInterface.h::OTAUpdateStateEnum`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OtaState {
     Unknown,
@@ -43,7 +43,7 @@ pub struct OtaTarget {
 
 /// OTA Requestor cluster client.
 ///
-/// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::DefaultOTARequestor
+/// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::DefaultOTARequestor`
 #[derive(Debug, Default)]
 pub struct OtaRequestor {
     state: Mutex<BTreeMap<NodeId, OtaTarget>>,
@@ -71,14 +71,19 @@ impl OtaRequestor {
         );
     }
 
-    /// Trigger an immediate QueryImage on the device.
+    /// Trigger an immediate `QueryImage` on the device.
     ///
-    /// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::TriggerImmediateQuery
+    /// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::TriggerImmediateQuery`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered,
+    /// [`MatterError::IncorrectState`] unless the target is idle, delayed or in
+    /// the unknown state.
     pub fn trigger_immediate_query(&self, node_id: NodeId) -> Result<OtaTarget> {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if !matches!(
             t.state,
             OtaState::Idle | OtaState::Delayed | OtaState::Unknown
@@ -90,15 +95,20 @@ impl OtaRequestor {
         }
         t.state = OtaState::Querying;
         t.last_query_count = t.last_query_count.saturating_add(1);
-        Ok(t.clone())
+        let snapshot = t.clone();
+        drop(s);
+        Ok(snapshot)
     }
 
-    /// Record the device's QueryImageResponse — feeds available_version.
+    /// Record the device's `QueryImageResponse` — feeds `available_version`.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered.
     pub fn record_query_response(&self, node_id: NodeId, version: u32) -> Result<()> {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if version <= t.current_version {
             t.state = OtaState::Idle;
             t.available_version = None;
@@ -106,17 +116,23 @@ impl OtaRequestor {
         }
         t.state = OtaState::Downloading;
         t.available_version = Some(version);
+        drop(s);
         Ok(())
     }
 
     /// Apply the previously-downloaded update.
     ///
-    /// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::ApplyUpdate
+    /// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::ApplyUpdate`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered,
+    /// [`MatterError::IncorrectState`] unless the target is downloading an
+    /// available version.
     pub fn apply_update(&self, node_id: NodeId) -> Result<OtaTarget> {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if !matches!(t.state, OtaState::Downloading) {
             return Err(MatterError::IncorrectState(format!(
                 "cannot apply from {:?}",
@@ -132,16 +148,22 @@ impl OtaRequestor {
         t.last_apply_count = t.last_apply_count.saturating_add(1);
         t.current_version = target_version;
         t.available_version = None;
-        Ok(t.clone())
+        let snapshot = t.clone();
+        drop(s);
+        Ok(snapshot)
     }
 
-    /// NotifyUpdateApplied — transitions back to Idle.
+    /// `NotifyUpdateApplied` — transitions back to Idle.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered.
     pub fn notify_update_applied(&self, node_id: NodeId) -> Result<()> {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         t.state = OtaState::Idle;
+        drop(s);
         Ok(())
     }
 
@@ -160,42 +182,47 @@ impl OtaRequestor {
 mod tests {
     use super::*;
 
-    /// # Upstream: src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage`
     #[test]
-    fn trigger_immediate_query_records_attempt() {
+    fn trigger_immediate_query_records_attempt() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 1);
-        let target = r.trigger_immediate_query(NodeId(1)).expect("query");
+        let target = r.trigger_immediate_query(NodeId(1))?;
         assert_eq!(target.state, OtaState::Querying);
         assert_eq!(target.last_query_count, 1);
+        Ok(())
     }
 
-    /// # Upstream: src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate
+    /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate`
     #[test]
-    fn apply_update_transitions_state() {
+    fn apply_update_transitions_state() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 1);
-        r.trigger_immediate_query(NodeId(1)).expect("query");
-        r.record_query_response(NodeId(1), 2).expect("response");
-        let after_apply = r.apply_update(NodeId(1)).expect("apply");
+        r.trigger_immediate_query(NodeId(1))?;
+        r.record_query_response(NodeId(1), 2)?;
+        let after_apply = r.apply_update(NodeId(1))?;
         assert_eq!(after_apply.state, OtaState::Applying);
         assert_eq!(after_apply.current_version, 2);
         assert_eq!(after_apply.last_apply_count, 1);
-        r.notify_update_applied(NodeId(1)).expect("notify");
-        let final_state = r.target(NodeId(1)).expect("target");
+        r.notify_update_applied(NodeId(1))?;
+        let final_state = r.target(NodeId(1)).ok_or("target")?;
         assert_eq!(final_state.state, OtaState::Idle);
         assert_eq!(final_state.current_version, 2);
+        Ok(())
     }
 
     #[test]
-    fn query_response_lower_version_does_not_download() {
+    fn query_response_lower_version_does_not_download() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 5);
-        r.trigger_immediate_query(NodeId(1)).expect("query");
-        r.record_query_response(NodeId(1), 4).expect("response");
-        let target = r.target(NodeId(1)).expect("target");
+        r.trigger_immediate_query(NodeId(1))?;
+        r.record_query_response(NodeId(1), 4)?;
+        let target = r.target(NodeId(1)).ok_or("target")?;
         assert_eq!(target.state, OtaState::Idle);
         assert!(target.available_version.is_none());
+        Ok(())
     }
 
     #[test]
@@ -209,5 +236,87 @@ mod tests {
     fn unknown_target_errors() {
         let r = OtaRequestor::new();
         assert!(r.trigger_immediate_query(NodeId(99)).is_err());
+    }
+
+    // --- Pinning tests: state snapshots, error variants and texts -----------
+
+    #[test]
+    fn pin_unknown_target_error_texts() -> TestResult {
+        let r = OtaRequestor::new();
+        let want = "ota target NodeId(7)";
+        let Err(MatterError::NotFound(msg)) = r.trigger_immediate_query(NodeId(7)) else {
+            return Err("an unknown target was queried".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.record_query_response(NodeId(7), 1) else {
+            return Err("a response for an unknown target was recorded".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.apply_update(NodeId(7)) else {
+            return Err("an unknown target was updated".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.notify_update_applied(NodeId(7)) else {
+            return Err("an unknown target was notified".into());
+        };
+        assert_eq!(msg, want);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_state_machine_snapshots_and_state_error_texts() -> TestResult {
+        let r = OtaRequestor::new();
+        r.register(NodeId(1), 5);
+        let queried = r.trigger_immediate_query(NodeId(1))?;
+        assert_eq!(
+            queried,
+            OtaTarget {
+                node_id: NodeId(1),
+                state: OtaState::Querying,
+                current_version: 5,
+                available_version: None,
+                last_query_count: 1,
+                last_apply_count: 0,
+            }
+        );
+        assert_eq!(r.target(NodeId(1)), Some(queried));
+        let Err(MatterError::IncorrectState(msg)) = r.trigger_immediate_query(NodeId(1)) else {
+            return Err("a second query was accepted while querying".into());
+        };
+        assert_eq!(msg, "cannot query in state Querying");
+
+        // The same version is not an update.
+        r.record_query_response(NodeId(1), 5)?;
+        assert_eq!(
+            r.target(NodeId(1)).map(|t| (t.state, t.available_version)),
+            Some((OtaState::Idle, None))
+        );
+        let Err(MatterError::IncorrectState(msg)) = r.apply_update(NodeId(1)) else {
+            return Err("an update was applied without a download".into());
+        };
+        assert_eq!(msg, "cannot apply from Idle");
+
+        r.record_query_response(NodeId(1), 6)?;
+        assert_eq!(
+            r.target(NodeId(1)).map(|t| (t.state, t.available_version)),
+            Some((OtaState::Downloading, Some(6)))
+        );
+        let applied = r.apply_update(NodeId(1))?;
+        assert_eq!(
+            applied,
+            OtaTarget {
+                node_id: NodeId(1),
+                state: OtaState::Applying,
+                current_version: 6,
+                available_version: None,
+                last_query_count: 1,
+                last_apply_count: 1,
+            }
+        );
+        assert_eq!(r.target(NodeId(1)), Some(applied));
+        r.notify_update_applied(NodeId(1))?;
+        assert_eq!(r.target(NodeId(1)).map(|t| t.state), Some(OtaState::Idle));
+        assert_eq!(r.iter_targets().len(), 1);
+        Ok(())
     }
 }

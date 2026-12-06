@@ -8,16 +8,17 @@
 //! Certificate) signed by the household's ICAC + Root CA. Phase 1
 //! ports the Sigma1 / Sigma2 / Sigma3 exchange shape and the
 //! `DeriveSecureSession` step verbatim; the certificate validation
-//! is currently a structural check (matching FabricId + RCAC public
+//! is currently a structural check (matching `FabricId` + RCAC public
 //! key) rather than a full X.509 chain build — see
 //! `[[unmapped]] attestation_verifier` for the Phase 1b upgrade.
 
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
+use hmac::Mac;
 use sha2::Sha256;
 
 use crate::error::{MatterError, Result};
 use crate::fabric::{FabricId, NodeId};
+use crate::mac::hmac_sha256;
 
 const SESSION_KEY_BYTES: usize = 16;
 
@@ -31,7 +32,7 @@ pub struct CaseSessionKeys {
 
 /// Operational identity used by both peers.
 ///
-/// # Upstream: src/credentials/CHIPCertFromX509.cpp::ChipCertificateData (subset)
+/// # Upstream: `src/credentials/CHIPCertFromX509.cpp::ChipCertificateData` (subset)
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationalCredentials {
     pub fabric_id: FabricId,
@@ -43,6 +44,11 @@ pub struct OperationalCredentials {
 }
 
 impl OperationalCredentials {
+    /// Check that the identity can take part in a handshake.
+    ///
+    /// # Errors
+    /// [`MatterError::Fabric`] if the fabric id or the node id is 0,
+    /// [`MatterError::Crypto`] if the root CA public key is all zeros.
     pub fn validate(&self) -> Result<()> {
         if self.fabric_id.0 == 0 {
             return Err(MatterError::Fabric("fabric id must not be 0".into()));
@@ -59,7 +65,7 @@ impl OperationalCredentials {
 
 /// CASE session state machine.
 ///
-/// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession
+/// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession`
 #[derive(Debug)]
 pub struct CaseSession {
     role: Role,
@@ -78,6 +84,9 @@ pub enum Role {
 
 impl CaseSession {
     /// Construct an initiator-side CASE session.
+    ///
+    /// # Errors
+    /// Whatever [`OperationalCredentials::validate`] reports.
     pub fn new_initiator(creds: OperationalCredentials) -> Result<Self> {
         creds.validate()?;
         Ok(Self {
@@ -90,6 +99,9 @@ impl CaseSession {
     }
 
     /// Construct a responder-side CASE session.
+    ///
+    /// # Errors
+    /// Whatever [`OperationalCredentials::validate`] reports.
     pub fn new_responder(creds: OperationalCredentials) -> Result<Self> {
         creds.validate()?;
         Ok(Self {
@@ -103,8 +115,9 @@ impl CaseSession {
 
     /// Initiator -> Sigma1.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1
-    pub fn send_sigma1(&self) -> Sigma1 {
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1`
+    #[must_use]
+    pub const fn send_sigma1(&self) -> Sigma1 {
         Sigma1 {
             initiator_random: self.initiator_random,
             initiator_fabric_id: self.creds.fabric_id,
@@ -115,8 +128,12 @@ impl CaseSession {
 
     /// Responder consumes Sigma1, emits Sigma2.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma1
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma1`
     /// + `SendSigma2`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not a responder,
+    /// [`MatterError::Fabric`] if Sigma1 names another fabric.
     pub fn handle_sigma1(&mut self, msg: &Sigma1) -> Result<Sigma2> {
         if self.role != Role::Responder {
             return Err(MatterError::IncorrectState(
@@ -139,7 +156,10 @@ impl CaseSession {
 
     /// Initiator handles Sigma2, emits Sigma3.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma2
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma2`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not an initiator.
     pub fn handle_sigma2(&mut self, msg: &Sigma2) -> Result<Sigma3> {
         if self.role != Role::Initiator {
             return Err(MatterError::IncorrectState(
@@ -160,7 +180,13 @@ impl CaseSession {
 
     /// Responder handles Sigma3, derives session keys.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma3
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma3`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not a responder,
+    /// [`MatterError::Fabric`] if `initiator_root_ca` is not this household's
+    /// root CA, [`MatterError::Handshake`] if the signature does not verify,
+    /// [`MatterError::Crypto`] if the key derivation fails.
     pub fn handle_sigma3(
         &mut self,
         msg: &Sigma3,
@@ -187,11 +213,14 @@ impl CaseSession {
             return Err(MatterError::Handshake("Sigma3 signature mismatch".into()));
         }
         let keys = self.derive_secure_session()?;
-        self.keys = Some(keys);
-        Ok(self.keys.as_ref().expect("populated"))
+        Ok(self.keys.insert(keys))
     }
 
     /// Initiator-side finalisation (after sending Sigma3).
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not an initiator,
+    /// [`MatterError::Crypto`] if the key derivation fails.
     pub fn finalize_initiator(&mut self) -> Result<&CaseSessionKeys> {
         if self.role != Role::Initiator {
             return Err(MatterError::IncorrectState(
@@ -199,13 +228,15 @@ impl CaseSession {
             ));
         }
         let keys = self.derive_secure_session()?;
-        self.keys = Some(keys);
-        Ok(self.keys.as_ref().expect("populated"))
+        Ok(self.keys.insert(keys))
     }
 
     /// Derive the per-direction CASE session keys.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::DeriveSecureSession
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::DeriveSecureSession`
+    ///
+    /// # Errors
+    /// [`MatterError::Crypto`] if the HKDF expansion fails.
     pub fn derive_secure_session(&self) -> Result<CaseSessionKeys> {
         let mut ikm = Vec::with_capacity(96);
         ikm.extend_from_slice(&self.initiator_random);
@@ -229,7 +260,8 @@ impl CaseSession {
         Ok(s)
     }
 
-    pub fn keys(&self) -> Option<&CaseSessionKeys> {
+    #[must_use]
+    pub const fn keys(&self) -> Option<&CaseSessionKeys> {
         self.keys.as_ref()
     }
 }
@@ -263,10 +295,8 @@ fn random_32() -> [u8; 32] {
     out
 }
 
-type HmacSha256 = Hmac<Sha256>;
-
 fn hmac_sign(domain: &[u8], key: &[u8; 32], a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
-    let mut mac = HmacSha256::new_from_slice(key).expect("hmac key");
+    let mut mac = hmac_sha256(key);
     mac.update(domain);
     mac.update(a);
     mac.update(b);
@@ -279,6 +309,8 @@ fn hmac_sign(domain: &[u8], key: &[u8; 32], a: &[u8; 32], b: &[u8; 32]) -> [u8; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
     fn pair() -> (OperationalCredentials, OperationalCredentials) {
         let root = [7u8; 32];
@@ -302,63 +334,63 @@ mod tests {
         )
     }
 
-    /// # Upstream: src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest
+    /// # Upstream: `src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest`
     #[test]
-    fn case_handshake_derives_matching_keys() {
+    fn case_handshake_derives_matching_keys() -> TestResult {
         let (ic, rc) = pair();
-        let mut initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let mut initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         // Force matching randoms for the deterministic equality assertion.
         responder.responder_random = [9u8; 32];
 
         let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1).expect("sigma2");
-        let s3 = initiator.handle_sigma2(&s2).expect("sigma3");
+        let s2 = responder.handle_sigma1(&s1)?;
+        let s3 = initiator.handle_sigma2(&s2)?;
         let initiator_root = initiator.creds.root_ca_public_key;
-        let r_keys = responder
-            .handle_sigma3(&s3, &initiator_root)
-            .expect("rkeys")
-            .clone();
-        let i_keys = initiator.finalize_initiator().expect("ikeys").clone();
+        let r_keys = responder.handle_sigma3(&s3, &initiator_root)?.clone();
+        let i_keys = initiator.finalize_initiator()?.clone();
         assert_eq!(i_keys.i2r_key, r_keys.i2r_key);
         assert_eq!(i_keys.r2i_key, r_keys.r2i_key);
         assert_eq!(i_keys.attestation_challenge, r_keys.attestation_challenge);
+        Ok(())
     }
 
     #[test]
-    fn case_rejects_fabric_id_mismatch() {
+    fn case_rejects_fabric_id_mismatch() -> TestResult {
         let (ic, mut rc) = pair();
         rc.fabric_id = FabricId(2);
-        let initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         responder.responder_random = [9u8; 32];
         let s1 = initiator.send_sigma1();
-        let err = responder.handle_sigma1(&s1).expect_err("must reject");
-        match err {
-            MatterError::Fabric(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = responder.handle_sigma1(&s1) else {
+            return Err("must reject".into());
+        };
+        let MatterError::Fabric(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn case_rejects_root_ca_mismatch() {
+    fn case_rejects_root_ca_mismatch() -> TestResult {
         let (ic, mut rc) = pair();
         rc.root_ca_public_key = [3u8; 32];
-        let mut initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let mut initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         responder.responder_random = [9u8; 32];
 
         let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1).expect("sigma2");
-        let s3 = initiator.handle_sigma2(&s2).expect("sigma3");
+        let s2 = responder.handle_sigma1(&s1)?;
+        let s3 = initiator.handle_sigma2(&s2)?;
         let initiator_root = initiator.creds.root_ca_public_key;
-        let err = responder
-            .handle_sigma3(&s3, &initiator_root)
-            .expect_err("must reject");
-        match err {
-            MatterError::Fabric(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = responder.handle_sigma3(&s3, &initiator_root) else {
+            return Err("must reject".into());
+        };
+        let MatterError::Fabric(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
@@ -370,5 +402,89 @@ mod tests {
             root_ca_public_key: [2; 32],
         };
         assert!(creds.validate().is_err());
+    }
+
+    // --- Pinning tests: literal signature and key bytes, error texts ---------
+
+    /// Both ends of [`pair`] with fixed randoms, after Sigma1 and Sigma2.
+    fn fixed_handshake() -> TestResult<(CaseSession, CaseSession, Sigma3)> {
+        let (ic, rc) = pair();
+        let mut initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
+        initiator.initiator_random = [5; 32];
+        responder.responder_random = [9; 32];
+        let s1 = initiator.send_sigma1();
+        let s2 = responder.handle_sigma1(&s1)?;
+        let s3 = initiator.handle_sigma2(&s2)?;
+        Ok((initiator, responder, s3))
+    }
+
+    #[test]
+    fn pin_fixed_randoms_give_literal_signature_and_keys() -> TestResult {
+        let (mut initiator, mut responder, s3) = fixed_handshake()?;
+        assert_eq!(
+            hex::encode(s3.initiator_signature),
+            "fcbbb0e2f5b57f0fe74c44c1c9ea307ee2e0c9ede3d21a04029ec86b57c6561a"
+        );
+        assert_eq!(responder.keys(), None);
+        let responder_keys = responder.handle_sigma3(&s3, &[7; 32])?.clone();
+        assert_eq!(
+            hex::encode(responder_keys.i2r_key),
+            "97fd828082bb87d5d21255c4c6f1fcd1"
+        );
+        assert_eq!(
+            hex::encode(responder_keys.r2i_key),
+            "07d775b713fc2b9e2695f003af95e3a9"
+        );
+        assert_eq!(
+            hex::encode(responder_keys.attestation_challenge),
+            "ae1758ef9cb1229f131958057a3f64d1"
+        );
+        assert_eq!(responder.keys(), Some(&responder_keys));
+        assert_eq!(initiator.keys(), None);
+        let initiator_keys = initiator.finalize_initiator()?.clone();
+        assert_eq!(initiator_keys, responder_keys);
+        assert_eq!(initiator.keys(), Some(&initiator_keys));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_hmac_sign_literal_bytes() {
+        let mut key = [0u8; 32];
+        for (slot, value) in key.iter_mut().zip(1u8..) {
+            *slot = value;
+        }
+        assert_eq!(
+            hex::encode(hmac_sign(b"domain", &key, &[0x11; 32], &[0x22; 32])),
+            "59d88f18574bc89022bcabf57676467e48517fd0599a7347655411009e16a45c"
+        );
+    }
+
+    #[test]
+    fn pin_sigma3_error_variants_and_texts() -> TestResult {
+        let (mut initiator, mut responder, s3) = fixed_handshake()?;
+        let mut tampered = s3.clone();
+        tampered.initiator_signature[31] ^= 1;
+        let Err(MatterError::Handshake(msg)) = responder.handle_sigma3(&tampered, &[7; 32]) else {
+            return Err("a tampered Sigma3 was accepted".into());
+        };
+        assert_eq!(msg, "Sigma3 signature mismatch");
+        let Err(MatterError::Fabric(msg)) = responder.handle_sigma3(&s3, &[8; 32]) else {
+            return Err("a foreign root CA was accepted".into());
+        };
+        assert_eq!(
+            msg,
+            "Sigma3 initiator's root CA does not match the household"
+        );
+        assert_eq!(responder.keys(), None);
+        let Err(MatterError::IncorrectState(msg)) = initiator.handle_sigma3(&s3, &[7; 32]) else {
+            return Err("an initiator handled Sigma3".into());
+        };
+        assert_eq!(msg, "handle_sigma3 needs responder");
+        let Err(MatterError::IncorrectState(msg)) = responder.finalize_initiator() else {
+            return Err("a responder finalised as initiator".into());
+        };
+        assert_eq!(msg, "finalize needs initiator");
+        Ok(())
     }
 }

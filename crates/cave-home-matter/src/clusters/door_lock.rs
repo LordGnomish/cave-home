@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! DoorLock cluster (0x0101) client.
+//! `DoorLock` cluster (0x0101) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/door-lock-server/door-lock-server.cpp
 
@@ -16,7 +16,7 @@ pub const CLUSTER_ID: u32 = 0x0101;
 
 /// Door lock state.
 ///
-/// # Upstream: src/app/clusters/door-lock-server/door-lock-server.h::DlLockState
+/// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.h::DlLockState`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DoorLockState {
     NotFullyLocked,
@@ -24,7 +24,7 @@ pub enum DoorLockState {
     Unlocked,
 }
 
-/// DoorLock client.
+/// `DoorLock` client.
 #[derive(Debug, Default)]
 pub struct DoorLockClient {
     state: Mutex<BTreeMap<NodeId, DoorLockState>>,
@@ -38,7 +38,11 @@ impl DoorLockClient {
 
     /// `LockDoor` command.
     ///
-    /// # Upstream: src/app/clusters/door-lock-server/door-lock-server.cpp::lockDoor
+    /// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.cpp::lockDoor`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if a PIN is given that is not 4 to 10
+    /// ASCII digits.
     pub fn lock_door(&self, node: NodeId, pin: Option<&[u8]>) -> Result<DoorLockState> {
         Self::validate_pin(pin)?;
         self.state.lock().insert(node, DoorLockState::Locked);
@@ -47,7 +51,11 @@ impl DoorLockClient {
 
     /// `UnlockDoor` command.
     ///
-    /// # Upstream: src/app/clusters/door-lock-server/door-lock-server.cpp::unlockDoor
+    /// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.cpp::unlockDoor`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if a PIN is given that is not 4 to 10
+    /// ASCII digits.
     pub fn unlock_door(&self, node: NodeId, pin: Option<&[u8]>) -> Result<DoorLockState> {
         Self::validate_pin(pin)?;
         self.state.lock().insert(node, DoorLockState::Unlocked);
@@ -55,12 +63,15 @@ impl DoorLockClient {
     }
 
     /// Read the cached lock state.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if no command or report has been seen for `node`.
     pub fn read_state(&self, node: NodeId) -> Result<DoorLockState> {
         self.state
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("door lock {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("door lock {node:?}")))
     }
 
     /// Manufacturer-side update.
@@ -76,7 +87,7 @@ impl DoorLockClient {
                     p.len()
                 )));
             }
-            if !p.iter().all(|b| b.is_ascii_digit()) {
+            if !p.iter().all(u8::is_ascii_digit) {
                 return Err(MatterError::InvalidArgument(
                     "PIN must be ASCII digits".into(),
                 ));
@@ -99,18 +110,18 @@ impl ClusterClient for DoorLockClient {
 mod tests {
     use super::*;
 
-    /// # Upstream: src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+    /// # Upstream: `src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor`
     #[test]
-    fn lock_door_transitions_state() {
+    fn lock_door_transitions_state() -> TestResult {
         let c = DoorLockClient::new();
         let n = NodeId(1);
-        assert_eq!(c.lock_door(n, None).expect("lock"), DoorLockState::Locked);
-        assert_eq!(c.read_state(n).expect("read"), DoorLockState::Locked);
-        assert_eq!(
-            c.unlock_door(n, None).expect("unlock"),
-            DoorLockState::Unlocked
-        );
-        assert_eq!(c.read_state(n).expect("read"), DoorLockState::Unlocked);
+        assert_eq!(c.lock_door(n, None)?, DoorLockState::Locked);
+        assert_eq!(c.read_state(n)?, DoorLockState::Locked);
+        assert_eq!(c.unlock_door(n, None)?, DoorLockState::Unlocked);
+        assert_eq!(c.read_state(n)?, DoorLockState::Unlocked);
+        Ok(())
     }
 
     #[test]
@@ -129,13 +140,46 @@ mod tests {
     }
 
     #[test]
-    fn report_state_overrides_internal_view() {
+    fn report_state_overrides_internal_view() -> TestResult {
         let c = DoorLockClient::new();
         let n = NodeId(7);
         c.report_state(n, DoorLockState::NotFullyLocked);
-        assert_eq!(
-            c.read_state(n).expect("read"),
-            DoorLockState::NotFullyLocked
-        );
+        assert_eq!(c.read_state(n)?, DoorLockState::NotFullyLocked);
+        Ok(())
+    }
+
+    // --- Pinning test: PIN validation boundaries, error variants and texts --
+
+    #[test]
+    fn pin_pin_validation_boundaries_and_error_texts() -> TestResult {
+        let c = DoorLockClient::new();
+        let n = NodeId(1);
+        let accepted: [&[u8]; 3] = [b"0000", b"9999999999", b"0123456789"];
+        for pin in accepted {
+            assert_eq!(c.lock_door(n, Some(pin))?, DoorLockState::Locked);
+        }
+        // `/` and `:` are the bytes on either side of the ASCII digits.
+        let rejected: [(&[u8], &str); 7] = [
+            (b"", "PIN length 0 not in [4,10]"),
+            (b"123", "PIN length 3 not in [4,10]"),
+            (b"12345678901", "PIN length 11 not in [4,10]"),
+            (b"12a4", "PIN must be ASCII digits"),
+            (b"123/", "PIN must be ASCII digits"),
+            (b":234", "PIN must be ASCII digits"),
+            (b"12\xb24", "PIN must be ASCII digits"),
+        ];
+        for (pin, want) in rejected {
+            let Err(MatterError::InvalidArgument(msg)) = c.unlock_door(n, Some(pin)) else {
+                return Err(format!("PIN {pin:?} was accepted").into());
+            };
+            assert_eq!(msg, want, "{pin:?}");
+        }
+        // A rejected command leaves the state alone.
+        assert_eq!(c.read_state(n)?, DoorLockState::Locked);
+        let Err(MatterError::NotFound(msg)) = c.read_state(NodeId(2)) else {
+            return Err("an unknown lock has a state".into());
+        };
+        assert_eq!(msg, "door lock NodeId(2)");
+        Ok(())
     }
 }

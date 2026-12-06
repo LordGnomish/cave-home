@@ -4,8 +4,8 @@
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/transport/raw/UDP.cpp
 //!
 //! Phase 1 wraps `tokio::net::UdpSocket` and exposes the chip-side
-//! Send/Receive surface verbatim. The Matter framing (message header
-//! + counter + nonce) is the responsibility of higher layers
+//! Send/Receive surface verbatim. The Matter framing (message header +
+//! counter + nonce) is the responsibility of higher layers
 //! (`MessageHeader.cpp`), which Phase 1 leaves to the secure-channel
 //! crypto in `pase.rs` / `case.rs`.
 
@@ -20,12 +20,12 @@ use crate::transport::Transport;
 
 /// Matter operational port — `kCHIPPort`.
 ///
-/// # Upstream: src/lib/core/CHIPConfig.h::kChipPort
+/// # Upstream: `src/lib/core/CHIPConfig.h::kChipPort`
 pub const MATTER_PORT: u16 = 5540;
 
 /// Default Matter multicast address for IPv6 commissioner discovery.
 ///
-/// # Upstream: src/transport/raw/UDP.h::kIPv6AllNodesAddress
+/// # Upstream: `src/transport/raw/UDP.h::kIPv6AllNodesAddress`
 pub const MATTER_MCAST_V6: &str = "ff05::1";
 
 /// UDP transport.
@@ -37,7 +37,10 @@ pub struct UdpTransport {
 impl UdpTransport {
     /// Bind to `local_addr` (typically `[::]:5540`).
     ///
-    /// # Upstream: src/transport/raw/UDP.cpp::UDP::Init
+    /// # Upstream: `src/transport/raw/UDP.cpp::UDP::Init`
+    ///
+    /// # Errors
+    /// [`MatterError::Transport`] if the socket cannot be bound to `local_addr`.
     pub async fn bind(local_addr: &str) -> Result<Self> {
         let socket = UdpSocket::bind(local_addr)
             .await
@@ -49,6 +52,9 @@ impl UdpTransport {
     }
 
     /// Local bound address.
+    ///
+    /// # Errors
+    /// [`MatterError::Transport`] if the socket's address cannot be read.
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.socket
             .local_addr()
@@ -86,29 +92,30 @@ impl Transport for UdpTransport {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[tokio::test]
-    async fn udp_send_recv_round_trip() {
-        let server = UdpTransport::bind("127.0.0.1:0")
-            .await
-            .expect("bind server");
-        let client = UdpTransport::bind("127.0.0.1:0")
-            .await
-            .expect("bind client");
-        let server_addr = server.local_addr().expect("local").to_string();
+    async fn udp_send_recv_round_trip() -> TestResult {
+        let server = UdpTransport::bind("127.0.0.1:0").await?;
+        let client = UdpTransport::bind("127.0.0.1:0").await?;
+        let server_addr = server.local_addr()?.to_string();
         let payload = b"hello matter";
-        client.send(&server_addr, payload).await.expect("send");
-        let (peer, got) = server.recv().await.expect("recv");
+        client.send(&server_addr, payload).await?;
+        let (peer, got) = server.recv().await?;
         assert_eq!(got, payload);
         assert!(peer.contains("127.0.0.1"));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn udp_send_rejects_bad_addr() {
-        let s = UdpTransport::bind("127.0.0.1:0").await.expect("bind");
-        let err = s.send("not-an-addr", b"x").await.expect_err("must fail");
-        match err {
-            MatterError::Transport(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+    async fn udp_send_rejects_bad_addr() -> TestResult {
+        let s = UdpTransport::bind("127.0.0.1:0").await?;
+        let Err(err) = s.send("not-an-addr", b"x").await else {
+            return Err("must fail".into());
+        };
+        let MatterError::Transport(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 }

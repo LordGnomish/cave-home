@@ -28,32 +28,38 @@ use crate::transport::Transport;
 
 /// chip's BLE Matter service UUID — informational here.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_SVC_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_SVC_ID`
 pub const MATTER_SERVICE_UUID: &str = "0000FFF6-0000-1000-8000-00805F9B34FB";
 
 /// chip's commissioning RX characteristic UUID.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_CHAR_1_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_CHAR_1_ID`
 pub const MATTER_RX_CHAR_UUID: &str = "18EE2EF5-263D-4559-959F-4F9C429F9D11";
 
 /// chip's commissioning TX characteristic UUID.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_CHAR_2_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_CHAR_2_ID`
 pub const MATTER_TX_CHAR_UUID: &str = "18EE2EF5-263D-4559-959F-4F9C429F9D12";
 
 /// Minimum supported MTU for BTP — chip's `CHIP_BLE_DEFAULT_MTU`.
 pub const BTP_DEFAULT_MTU: u16 = 23;
 
-/// Address of an in-memory BLE peer (analogue of a real BD_ADDR).
+/// Address of an in-memory BLE peer (analogue of a real `BD_ADDR`).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct BleAddr(pub String);
+
+/// A frame in flight: the sender's address and the payload.
+type Frame = (String, Vec<u8>);
+
+/// The inbox of every connected peer, by peer address.
+type PeerMap = HashMap<String, mpsc::Sender<Frame>>;
 
 /// In-memory BLE transport — bi-directional channel keyed by peer addr.
 pub struct BleTransport {
     addr: BleAddr,
-    inbox_tx: mpsc::Sender<(String, Vec<u8>)>,
-    inbox_rx: tokio::sync::Mutex<mpsc::Receiver<(String, Vec<u8>)>>,
-    peers: Arc<Mutex<HashMap<String, mpsc::Sender<(String, Vec<u8>)>>>>,
+    inbox_tx: mpsc::Sender<Frame>,
+    inbox_rx: tokio::sync::Mutex<mpsc::Receiver<Frame>>,
+    peers: Arc<Mutex<PeerMap>>,
 }
 
 impl BleTransport {
@@ -70,14 +76,14 @@ impl BleTransport {
     }
 
     /// Inspect our advertised address.
-    pub fn local_addr(&self) -> &BleAddr {
+    pub const fn local_addr(&self) -> &BleAddr {
         &self.addr
     }
 
     /// Pair two transports so they can exchange BTP frames. After
     /// `connect`, sending to the other peer's addr will arrive at its
     /// `recv`.
-    pub fn connect(&self, other: &BleTransport) {
+    pub fn connect(&self, other: &Self) {
         self.peers
             .lock()
             .insert(other.addr.0.clone(), other.inbox_tx.clone());
@@ -120,41 +126,45 @@ impl Transport for BleTransport {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[tokio::test]
-    async fn ble_in_memory_round_trip() {
+    async fn ble_in_memory_round_trip() -> TestResult {
         let commissioner = BleTransport::new("commissioner-addr");
         let device = BleTransport::new("device-addr");
         commissioner.connect(&device);
 
-        commissioner
-            .send("device-addr", b"sigma1")
-            .await
-            .expect("send");
-        let (peer, frame) = device.recv().await.expect("recv");
+        commissioner.send("device-addr", b"sigma1").await?;
+        let (peer, frame) = device.recv().await?;
         assert_eq!(peer, "commissioner-addr");
         assert_eq!(frame, b"sigma1");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn ble_send_to_unknown_peer_errors() {
+    async fn ble_send_to_unknown_peer_errors() -> TestResult {
         let t = BleTransport::new("a");
-        let err = t.send("b", b"x").await.expect_err("must fail");
-        match err {
-            MatterError::Transport(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = t.send("b", b"x").await else {
+            return Err("must fail".into());
+        };
+        let MatterError::Transport(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[tokio::test]
-    async fn ble_send_rejects_oversized_frame() {
+    async fn ble_send_rejects_oversized_frame() -> TestResult {
         let a = BleTransport::new("a");
         let b = BleTransport::new("b");
         a.connect(&b);
         let big = vec![0u8; usize::from(BTP_DEFAULT_MTU) * 16 + 1];
-        let err = a.send("b", &big).await.expect_err("oversized must fail");
-        match err {
-            MatterError::Transport(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = a.send("b", &big).await else {
+            return Err("oversized must fail".into());
+        };
+        let MatterError::Transport(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 }

@@ -4,8 +4,8 @@
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/controller/CHIPDeviceControllerFactory.cpp
 //!
 //! The Controller bundles the long-lived pieces of state a commissioner
-//! needs (FabricTable, AccessControl, GroupDataProvider,
-//! NetworkCommissioningClient) and exposes a single ergonomic façade
+//! needs (`FabricTable`, `AccessControl`, `GroupDataProvider`,
+//! `NetworkCommissioningClient`) and exposes a single ergonomic façade
 //! that downstream crates (`cave-home-cli`, `cave-home-portal`,
 //! `cave-home-binary`) compose with.
 //!
@@ -18,8 +18,8 @@
 //! - Construct a `Controller` from a `CommissionerConfig`.
 //! - Drive `pair` / `unpair` through the embedded `Commissioner`.
 //! - List paired devices (read-through to `Commissioner::paired`).
-//! - Provide handles to the cluster clients (OnOff, Level, Color,
-//!   Thermostat, DoorLock, WindowCovering, NetworkCommissioning) for callers that want
+//! - Provide handles to the cluster clients (`OnOff`, Level, Color,
+//!   Thermostat, `DoorLock`, `WindowCovering`, `NetworkCommissioning`) for callers that want
 //!   to invoke operational commands.
 //!
 //! Out of Phase 1: subscription engine, mDNS discovery, OTA-provider
@@ -45,7 +45,7 @@ use crate::setup_payload::SetupPayload;
 
 /// Top-level façade over the Matter commissioner + cluster clients.
 ///
-/// # Upstream: src/controller/CHIPDeviceControllerFactory.cpp::Controller
+/// # Upstream: `src/controller/CHIPDeviceControllerFactory.cpp::Controller`
 pub struct Controller {
     commissioner: Commissioner,
     fabrics: Arc<FabricTable>,
@@ -57,7 +57,7 @@ pub struct Controller {
 impl Controller {
     /// Build a controller with all long-lived state pre-wired.
     ///
-    /// # Upstream: src/controller/CHIPDeviceControllerFactory.cpp::CreateDeviceController
+    /// # Upstream: `src/controller/CHIPDeviceControllerFactory.cpp::CreateDeviceController`
     pub fn new(
         cfg: CommissionerConfig,
         fabrics: Arc<FabricTable>,
@@ -82,37 +82,37 @@ impl Controller {
 
     /// Read-only access to the embedded commissioner.
     #[must_use]
-    pub fn commissioner(&self) -> &Commissioner {
+    pub const fn commissioner(&self) -> &Commissioner {
         &self.commissioner
     }
 
-    /// Read-only access to the FabricTable.
+    /// Read-only access to the `FabricTable`.
     #[must_use]
-    pub fn fabrics(&self) -> &Arc<FabricTable> {
+    pub const fn fabrics(&self) -> &Arc<FabricTable> {
         &self.fabrics
     }
 
-    /// Read-only access to the AccessControl list.
+    /// Read-only access to the `AccessControl` list.
     #[must_use]
-    pub fn acl(&self) -> &Arc<AccessControl> {
+    pub const fn acl(&self) -> &Arc<AccessControl> {
         &self.acl
     }
 
-    /// Read-only access to the GroupDataProvider.
+    /// Read-only access to the `GroupDataProvider`.
     #[must_use]
-    pub fn groups(&self) -> &Arc<GroupDataProvider> {
+    pub const fn groups(&self) -> &Arc<GroupDataProvider> {
         &self.groups
     }
 
-    /// Read-only access to the NetworkCommissioningClient (Thread / Wi-Fi).
+    /// Read-only access to the `NetworkCommissioningClient` (Thread / Wi-Fi).
     #[must_use]
-    pub fn network(&self) -> &Arc<NetworkCommissioningClient> {
+    pub const fn network(&self) -> &Arc<NetworkCommissioningClient> {
         &self.network
     }
 
     /// Drive a pairing through the commissioner.
     ///
-    /// # Upstream: src/controller/CHIPDeviceController.cpp::DeviceController::PairDevice
+    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceController::PairDevice`
     ///
     /// # Errors
     /// Propagates any error from the underlying commissioner —
@@ -126,19 +126,19 @@ impl Controller {
         self.commissioner.pair_device(setup_payload, device_pase)
     }
 
-    /// Build a fresh OnOff cluster client.
+    /// Build a fresh `OnOff` cluster client.
     #[must_use]
     pub fn on_off_client(&self) -> OnOffClient {
         OnOffClient::new()
     }
 
-    /// Build a fresh LevelControl cluster client.
+    /// Build a fresh `LevelControl` cluster client.
     #[must_use]
     pub fn level_control_client(&self) -> LevelControlClient {
         LevelControlClient::new()
     }
 
-    /// Build a fresh ColorControl cluster client.
+    /// Build a fresh `ColorControl` cluster client.
     #[must_use]
     pub fn color_control_client(&self) -> ColorControlClient {
         ColorControlClient::new()
@@ -150,13 +150,13 @@ impl Controller {
         ThermostatClient::new()
     }
 
-    /// Build a fresh DoorLock cluster client.
+    /// Build a fresh `DoorLock` cluster client.
     #[must_use]
     pub fn door_lock_client(&self) -> DoorLockClient {
         DoorLockClient::new()
     }
 
-    /// Build a fresh WindowCovering cluster client (roller shutters / blinds).
+    /// Build a fresh `WindowCovering` cluster client (roller shutters / blinds).
     #[must_use]
     pub fn window_covering_client(&self) -> WindowCoveringClient {
         WindowCoveringClient::new()
