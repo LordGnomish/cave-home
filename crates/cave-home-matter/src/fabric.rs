@@ -174,10 +174,18 @@ impl FabricTable {
         self.state.lock().committed.get(&index).cloned()
     }
 
-    /// Iterate over committed fabrics.
+    /// Iterate over committed fabrics, in index order.
+    ///
+    /// The iterator owns a snapshot taken under the lock: fabrics committed
+    /// or deleted afterwards do not show up in it.
     ///
     /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::FabricIterator`
-    pub fn iter(&self) -> Vec<FabricInfo> {
+    pub fn iter(&self) -> std::vec::IntoIter<FabricInfo> {
+        self.snapshot().into_iter()
+    }
+
+    /// The committed fabrics as they are now, in index order.
+    fn snapshot(&self) -> Vec<FabricInfo> {
         self.state.lock().committed.values().cloned().collect()
     }
 
@@ -188,6 +196,16 @@ impl FabricTable {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl IntoIterator for &FabricTable {
+    type Item = FabricInfo;
+    type IntoIter = std::vec::IntoIter<FabricInfo>;
+
+    /// Same snapshot as [`FabricTable::iter`].
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
@@ -250,7 +268,7 @@ mod tests {
         }
         let fabrics = table.iter();
         assert_eq!(fabrics.len(), 3);
-        let mut ids: Vec<u64> = fabrics.iter().map(|f| f.fabric_id.0).collect();
+        let mut ids: Vec<u64> = fabrics.map(|f| f.fabric_id.0).collect();
         ids.sort();
         assert_eq!(ids, vec![1, 2, 3]);
     }
@@ -300,7 +318,7 @@ mod tests {
         assert_eq!(table.commit_pending()?, FabricIndex(3));
         // Iteration is in index order.
         let mut seen = Vec::new();
-        for fabric in table.iter() {
+        for fabric in &table {
             seen.push((fabric.index, fabric.fabric_id));
         }
         assert_eq!(
