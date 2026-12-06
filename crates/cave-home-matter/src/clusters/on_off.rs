@@ -67,7 +67,9 @@ impl OnOffClient {
         let mut s = self.state.lock();
         let entry = s.entry(node).or_insert(false);
         *entry = !*entry;
-        Ok(*entry)
+        let now_on = *entry;
+        drop(s);
+        Ok(now_on)
     }
 
     /// Read the cached `OnOff` attribute.

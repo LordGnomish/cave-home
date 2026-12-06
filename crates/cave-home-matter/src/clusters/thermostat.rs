@@ -95,7 +95,9 @@ impl ThermostatClient {
                 self.max_centi_c,
             );
         }
-        Ok(*entry)
+        let updated = *entry;
+        drop(s);
+        Ok(updated)
     }
 
     /// Read the cached state.
@@ -120,6 +122,7 @@ impl ThermostatClient {
             .get_mut(&node)
             .ok_or_else(|| MatterError::NotFound(format!("thermostat {node:?}")))?;
         entry.local_temperature_centi_c = centi_c;
+        drop(s);
         Ok(())
     }
 }

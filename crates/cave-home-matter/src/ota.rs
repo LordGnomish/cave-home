@@ -95,7 +95,9 @@ impl OtaRequestor {
         }
         t.state = OtaState::Querying;
         t.last_query_count = t.last_query_count.saturating_add(1);
-        Ok(t.clone())
+        let snapshot = t.clone();
+        drop(s);
+        Ok(snapshot)
     }
 
     /// Record the device's `QueryImageResponse` — feeds `available_version`.
@@ -114,6 +116,7 @@ impl OtaRequestor {
         }
         t.state = OtaState::Downloading;
         t.available_version = Some(version);
+        drop(s);
         Ok(())
     }
 
@@ -145,7 +148,9 @@ impl OtaRequestor {
         t.last_apply_count = t.last_apply_count.saturating_add(1);
         t.current_version = target_version;
         t.available_version = None;
-        Ok(t.clone())
+        let snapshot = t.clone();
+        drop(s);
+        Ok(snapshot)
     }
 
     /// `NotifyUpdateApplied` — transitions back to Idle.
@@ -158,6 +163,7 @@ impl OtaRequestor {
             .get_mut(&node_id)
             .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         t.state = OtaState::Idle;
+        drop(s);
         Ok(())
     }
 

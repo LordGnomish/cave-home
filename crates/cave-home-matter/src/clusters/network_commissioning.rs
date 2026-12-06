@@ -114,6 +114,7 @@ impl NetworkCommissioningClient {
             MatterError::NotFound(format!("no Thread dataset added for {node:?}"))
         })?;
         entry.connected = true;
+        drop(s);
         Ok(())
     }
 

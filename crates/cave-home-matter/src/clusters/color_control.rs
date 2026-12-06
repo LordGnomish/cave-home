@@ -56,6 +56,7 @@ impl ColorControlClient {
         let entry = s.entry(node).or_default();
         entry.hue = hue;
         entry.saturation = saturation;
+        drop(s);
         Ok(())
     }
 
@@ -80,6 +81,7 @@ impl ColorControlClient {
         let mut s = self.state.lock();
         let entry = s.entry(node).or_default();
         entry.color_temp_mireds = mireds;
+        drop(s);
         Ok(())
     }
 

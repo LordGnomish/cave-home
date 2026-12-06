@@ -100,7 +100,9 @@ impl WindowCoveringClient {
         let mut map = self.state.lock();
         let entry = map.entry(node).or_default();
         entry.status = OperationalStatus::Stopped;
-        Ok(*entry)
+        let updated = *entry;
+        drop(map);
+        Ok(updated)
     }
 
     /// `GoToLiftPercentage` command — move the lift to an absolute target.
@@ -116,7 +118,9 @@ impl WindowCoveringClient {
         let entry = map.entry(node).or_default();
         entry.status = Self::direction(entry.lift_percent100ths, percent100ths);
         entry.lift_percent100ths = percent100ths;
-        Ok(*entry)
+        let updated = *entry;
+        drop(map);
+        Ok(updated)
     }
 
     /// `GoToTiltPercentage` command — move the tilt to an absolute target.
@@ -132,7 +136,9 @@ impl WindowCoveringClient {
         let entry = map.entry(node).or_default();
         entry.status = Self::direction(entry.tilt_percent100ths, percent100ths);
         entry.tilt_percent100ths = percent100ths;
-        Ok(*entry)
+        let updated = *entry;
+        drop(map);
+        Ok(updated)
     }
 
     /// Read the cached covering state.

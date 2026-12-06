@@ -127,6 +127,7 @@ impl FabricTable {
         fabric.index = FabricIndex(s.next_index);
         let idx = fabric.index;
         s.pending = Some(fabric);
+        drop(s);
         Ok(idx)
     }
 
@@ -143,6 +144,7 @@ impl FabricTable {
         })?;
         let idx = fabric.index;
         s.committed.insert(idx, fabric);
+        drop(s);
         Ok(idx)
     }
 

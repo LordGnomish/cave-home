@@ -217,7 +217,11 @@ impl Commissioner {
             .position(|p| p.node_id == node_id)
             .ok_or_else(|| MatterError::NotFound(format!("paired device {node_id:?}")))?;
         let device = paired.remove(pos);
-        self.fabrics.delete_fabric(device.fabric_index)?;
+        // The fabric row goes while the paired list is still locked, so a
+        // reader of the list never sees the removal half done.
+        let deleted = self.fabrics.delete_fabric(device.fabric_index);
+        drop(paired);
+        deleted?;
         Ok(device)
     }
 

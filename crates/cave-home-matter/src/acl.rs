@@ -205,6 +205,7 @@ impl AccessControl {
                 return Ok(());
             }
         }
+        drop(entries);
         Err(MatterError::AccessDenied)
     }
 
