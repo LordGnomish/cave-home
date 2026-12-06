@@ -92,7 +92,7 @@ impl RendezvousInformationFlags {
     pub const NFC: u8 = 1 << 4;
 
     #[must_use]
-    pub fn has(self, flag: u8) -> bool {
+    pub const fn has(self, flag: u8) -> bool {
         self.0 & flag == flag
     }
 }
@@ -205,6 +205,7 @@ pub fn base38_decode(input: &str) -> Result<Vec<u8>> {
 /// Encode bytes -> chip-flavoured Base38.
 ///
 /// # Upstream: `src/setup_payload/Base38.cpp::Base38Encode`
+#[must_use]
 pub fn base38_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len() * 5 / 3 + 1);
     let mut i = 0;
@@ -463,7 +464,7 @@ struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    const fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, bit_pos: 0 }
     }
     fn read(&mut self, width: u8) -> u32 {
@@ -485,7 +486,7 @@ struct BitWriter {
 }
 
 impl BitWriter {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             bytes: Vec::new(),
             bit_pos: 0,

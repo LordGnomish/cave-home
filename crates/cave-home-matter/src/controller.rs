@@ -82,31 +82,31 @@ impl Controller {
 
     /// Read-only access to the embedded commissioner.
     #[must_use]
-    pub fn commissioner(&self) -> &Commissioner {
+    pub const fn commissioner(&self) -> &Commissioner {
         &self.commissioner
     }
 
     /// Read-only access to the `FabricTable`.
     #[must_use]
-    pub fn fabrics(&self) -> &Arc<FabricTable> {
+    pub const fn fabrics(&self) -> &Arc<FabricTable> {
         &self.fabrics
     }
 
     /// Read-only access to the `AccessControl` list.
     #[must_use]
-    pub fn acl(&self) -> &Arc<AccessControl> {
+    pub const fn acl(&self) -> &Arc<AccessControl> {
         &self.acl
     }
 
     /// Read-only access to the `GroupDataProvider`.
     #[must_use]
-    pub fn groups(&self) -> &Arc<GroupDataProvider> {
+    pub const fn groups(&self) -> &Arc<GroupDataProvider> {
         &self.groups
     }
 
     /// Read-only access to the `NetworkCommissioningClient` (Thread / Wi-Fi).
     #[must_use]
-    pub fn network(&self) -> &Arc<NetworkCommissioningClient> {
+    pub const fn network(&self) -> &Arc<NetworkCommissioningClient> {
         &self.network
     }
 

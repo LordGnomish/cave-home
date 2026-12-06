@@ -115,7 +115,8 @@ impl CaseSession {
     /// Initiator -> Sigma1.
     ///
     /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1`
-    pub fn send_sigma1(&self) -> Sigma1 {
+    #[must_use]
+    pub const fn send_sigma1(&self) -> Sigma1 {
         Sigma1 {
             initiator_random: self.initiator_random,
             initiator_fabric_id: self.creds.fabric_id,
@@ -260,7 +261,8 @@ impl CaseSession {
         Ok(s)
     }
 
-    pub fn keys(&self) -> Option<&CaseSessionKeys> {
+    #[must_use]
+    pub const fn keys(&self) -> Option<&CaseSessionKeys> {
         self.keys.as_ref()
     }
 }

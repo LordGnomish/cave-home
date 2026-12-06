@@ -96,7 +96,7 @@ pub struct Target {
 
 impl Target {
     #[must_use]
-    pub fn matches(&self, cluster: u32, endpoint: u16) -> bool {
+    pub const fn matches(&self, cluster: u32, endpoint: u16) -> bool {
         match (self.cluster, self.endpoint) {
             (Some(c), _) if c != cluster => false,
             (_, Some(e)) if e != endpoint => false,

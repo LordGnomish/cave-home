@@ -70,7 +70,7 @@ pub struct Commissioner {
 
 impl Commissioner {
     /// Build a commissioner.
-    pub fn new(
+    pub const fn new(
         cfg: CommissionerConfig,
         fabrics: Arc<FabricTable>,
         acl: Arc<AccessControl>,

@@ -48,12 +48,18 @@ pub const BTP_DEFAULT_MTU: u16 = 23;
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct BleAddr(pub String);
 
+/// A frame in flight: the sender's address and the payload.
+type Frame = (String, Vec<u8>);
+
+/// The inbox of every connected peer, by peer address.
+type PeerMap = HashMap<String, mpsc::Sender<Frame>>;
+
 /// In-memory BLE transport — bi-directional channel keyed by peer addr.
 pub struct BleTransport {
     addr: BleAddr,
-    inbox_tx: mpsc::Sender<(String, Vec<u8>)>,
-    inbox_rx: tokio::sync::Mutex<mpsc::Receiver<(String, Vec<u8>)>>,
-    peers: Arc<Mutex<HashMap<String, mpsc::Sender<(String, Vec<u8>)>>>>,
+    inbox_tx: mpsc::Sender<Frame>,
+    inbox_rx: tokio::sync::Mutex<mpsc::Receiver<Frame>>,
+    peers: Arc<Mutex<PeerMap>>,
 }
 
 impl BleTransport {
@@ -70,14 +76,14 @@ impl BleTransport {
     }
 
     /// Inspect our advertised address.
-    pub fn local_addr(&self) -> &BleAddr {
+    pub const fn local_addr(&self) -> &BleAddr {
         &self.addr
     }
 
     /// Pair two transports so they can exchange BTP frames. After
     /// `connect`, sending to the other peer's addr will arrive at its
     /// `recv`.
-    pub fn connect(&self, other: &BleTransport) {
+    pub fn connect(&self, other: &Self) {
         self.peers
             .lock()
             .insert(other.addr.0.clone(), other.inbox_tx.clone());

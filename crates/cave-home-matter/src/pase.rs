@@ -141,7 +141,7 @@ impl PaseSession {
     /// a responder, [`MatterError::Handshake`] if the passcodes or the PBKDF
     /// parameters differ or a proof does not verify, [`MatterError::Crypto`] if
     /// the key derivation fails.
-    pub fn pair(&mut self, peer: &mut PaseSession) -> Result<&SessionKeys> {
+    pub fn pair(&mut self, peer: &mut Self) -> Result<&SessionKeys> {
         if self.role != Role::Initiator || peer.role != Role::Responder {
             return Err(MatterError::IncorrectState(
                 "pair() must be invoked initiator-on-responder".into(),
@@ -190,7 +190,8 @@ impl PaseSession {
     }
 
     /// Returns the derived session keys, once `pair` or `wait_for_establishment` succeeded.
-    pub fn session_keys(&self) -> Option<&SessionKeys> {
+    #[must_use]
+    pub const fn session_keys(&self) -> Option<&SessionKeys> {
         self.session_keys.as_ref()
     }
 
@@ -246,6 +247,7 @@ type HmacSha256 = Hmac<Sha256>;
 /// Build a Pake1/Pake2 commitment value.
 ///
 /// # Upstream: `src/crypto/CHIPCryptoPAL.cpp::Spake2p::ComputeW0W1`
+#[must_use]
 pub fn pake_commitment(
     domain_separator: &[u8],
     passcode: u32,
