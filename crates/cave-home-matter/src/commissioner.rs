@@ -131,7 +131,7 @@ impl Commissioner {
         commissioner_pase.pair(&mut device_pase)?;
 
         // 2. Assign the device a node id and add the fabric (pending then commit).
-        let device_node_id = self.allocate_node_id();
+        let device_node_id = self.allocate_node_id()?;
         let fabric = FabricInfo {
             index: FabricIndex(0),
             fabric_id: self.cfg.admin_fabric_id,
@@ -226,10 +226,14 @@ impl Commissioner {
         self.paired.lock().clone()
     }
 
-    fn allocate_node_id(&self) -> NodeId {
+    fn allocate_node_id(&self) -> Result<NodeId> {
         let mut n = self.next_node_id_inc.lock();
-        *n = n.checked_add(1).expect("node id counter overflow");
-        NodeId(0x1000_0000_0000_0000 | *n)
+        let next = n
+            .checked_add(1)
+            .ok_or_else(|| MatterError::Internal("node id counter overflow".into()))?;
+        *n = next;
+        drop(n);
+        Ok(NodeId(0x1000_0000_0000_0000 | next))
     }
 }
 
@@ -529,6 +533,31 @@ mod tests {
         assert_eq!(paired.node_id, NodeId(u64::MAX));
         let counter = *c.next_node_id_inc.lock();
         assert_eq!(counter, u64::MAX);
+        Ok(())
+    }
+
+    /// The counter cannot run out in practice (2^64 pairings). If it did,
+    /// pairing reports an internal error and stores nothing.
+    #[test]
+    fn node_id_counter_overflow_is_an_internal_error() -> TestResult {
+        let fabrics = Arc::new(FabricTable::new());
+        let c = Commissioner::new(
+            config(false),
+            Arc::clone(&fabrics),
+            Arc::new(AccessControl::new()),
+            Arc::new(NetworkCommissioningClient::new()),
+        );
+        *c.next_node_id_inc.lock() = u64::MAX;
+        let Err(MatterError::Internal(msg)) =
+            c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)
+        else {
+            return Err("pairing succeeded with an exhausted node id counter".into());
+        };
+        assert_eq!(msg, "node id counter overflow");
+        let counter = *c.next_node_id_inc.lock();
+        assert_eq!(counter, u64::MAX);
+        assert_eq!(fabrics.len(), 0);
+        assert_eq!(c.list_paired(), Vec::new());
         Ok(())
     }
 
