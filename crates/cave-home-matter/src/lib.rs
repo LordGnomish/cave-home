@@ -10,14 +10,14 @@
 //! - [`setup_payload`]  — QR code + manual pairing code parser.
 //! - [`pase`]           — PASE (Spake2+) session establishment.
 //! - [`case`]           — CASE operational session.
-//! - [`fabric`]         — FabricTable (households).
-//! - [`acl`]            — AccessControl + Privilege.
-//! - [`group_key`]      — GroupDataProvider (group keys).
+//! - [`fabric`]         — `FabricTable` (households).
+//! - [`acl`]            — `AccessControl` + Privilege.
+//! - [`group_key`]      — `GroupDataProvider` (group keys).
 //! - [`ota`]            — OTA-Requestor cluster client.
-//! - [`clusters`]       — OnOff, LevelControl, ColorControl, Thermostat,
-//!                        DoorLock, WindowCovering, NetworkCommissioning clients.
+//! - [`clusters`]       — `OnOff`, `LevelControl`, `ColorControl`, Thermostat,
+//!   `DoorLock`, `WindowCovering`, `NetworkCommissioning` clients.
 //! - [`transport`]      — UDP + BLE GATT commissioning transports.
-//! - [`commissioner`]   — DeviceCommissioner (pair / unpair).
+//! - [`commissioner`]   — `DeviceCommissioner` (pair / unpair).
 //! - [`controller`]     — top-level Controller composition.
 //! - [`error`]          — `MatterError`.
 //! - [`prelude`]        — re-exports for downstream crates.

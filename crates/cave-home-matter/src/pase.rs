@@ -3,7 +3,7 @@
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/protocols/secure_channel/PASESession.cpp
 //!
-//! Phase 1 port: protocol shape (PBKDFParamRequest → PBKDFParamResponse →
+//! Phase 1 port: protocol shape (`PBKDFParamRequest` → `PBKDFParamResponse` →
 //! Pake1 → Pake2 → Pake3) and the resulting `DeriveSecureSession` step
 //! are wired up; the **Spake2+ inner proof** is implemented with
 //! HMAC-SHA256 commitments and HKDF-SHA256 key expansion. This is a
@@ -27,19 +27,19 @@ use crate::error::{MatterError, Result};
 
 /// `kSpake2pIterationCount` upper bound, copied from upstream.
 ///
-/// # Upstream: src/protocols/secure_channel/PASESession.h::kSpake2p_Iteration_Count_Max
+/// # Upstream: `src/protocols/secure_channel/PASESession.h::kSpake2p_Iteration_Count_Max`
 pub const ITERATION_COUNT_MAX: u32 = 100_000;
 /// Minimum iteration count (PBKDF2 work factor).
 pub const ITERATION_COUNT_MIN: u32 = 1_000;
 
 /// Session-key length (bytes).
 ///
-/// # Upstream: src/crypto/CHIPCryptoPAL.h::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES
+/// # Upstream: `src/crypto/CHIPCryptoPAL.h::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES`
 pub const SESSION_KEY_BYTES: usize = 16;
 
-/// PBKDF parameters carried in PBKDFParamRequest / Response.
+/// PBKDF parameters carried in `PBKDFParamRequest` / Response.
 ///
-/// # Upstream: src/protocols/secure_channel/PASESession.cpp::PBKDFParameterSet
+/// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PBKDFParameterSet`
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PbkdfParameters {
     pub iterations: u32,
@@ -47,6 +47,12 @@ pub struct PbkdfParameters {
 }
 
 impl PbkdfParameters {
+    /// Check the parameters against the ranges of the spec.
+    ///
+    /// # Errors
+    /// [`MatterError::Handshake`] if the iteration count is outside
+    /// the range from [`ITERATION_COUNT_MIN`] to [`ITERATION_COUNT_MAX`], or the
+    /// salt is not 16 to 32 bytes long.
     pub fn validate(&self) -> Result<()> {
         if !(ITERATION_COUNT_MIN..=ITERATION_COUNT_MAX).contains(&self.iterations) {
             return Err(MatterError::Handshake(format!(
@@ -64,9 +70,9 @@ impl PbkdfParameters {
     }
 }
 
-/// Public state for a PASESession.
+/// Public state for a `PASESession`.
 ///
-/// # Upstream: src/protocols/secure_channel/PASESession.h::PASESession
+/// # Upstream: `src/protocols/secure_channel/PASESession.h::PASESession`
 #[derive(Debug)]
 pub struct PaseSession {
     role: Role,
@@ -93,7 +99,10 @@ pub struct SessionKeys {
 impl PaseSession {
     /// Construct an initiator role.
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::Pair
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::Pair`
+    ///
+    /// # Errors
+    /// Whatever [`PbkdfParameters::validate`] reports.
     pub fn new_initiator(passcode: u32, params: PbkdfParameters) -> Result<Self> {
         params.validate()?;
         Ok(Self {
@@ -106,7 +115,10 @@ impl PaseSession {
 
     /// Construct a responder role.
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::WaitForSessionEstablishment
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::WaitForSessionEstablishment`
+    ///
+    /// # Errors
+    /// Whatever [`PbkdfParameters::validate`] reports.
     pub fn new_responder(passcode: u32, params: PbkdfParameters) -> Result<Self> {
         params.validate()?;
         Ok(Self {
@@ -119,10 +131,16 @@ impl PaseSession {
 
     /// Drive a complete in-process PASE handshake between two endpoints.
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::Pair
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::Pair`
     /// (combined with `OnRcvdPBKDFParamRequest`, `HandlePake1`, `HandlePake2`,
     /// `HandlePake3` — Phase 1 runs them as a single function for
     /// commissioner-driven pairing).
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] unless `self` is an initiator and `peer`
+    /// a responder, [`MatterError::Handshake`] if the passcodes or the PBKDF
+    /// parameters differ or a proof does not verify, [`MatterError::Crypto`] if
+    /// the key derivation fails.
     pub fn pair(&mut self, peer: &mut PaseSession) -> Result<&SessionKeys> {
         if self.role != Role::Initiator || peer.role != Role::Responder {
             return Err(MatterError::IncorrectState(
@@ -176,9 +194,9 @@ impl PaseSession {
         self.session_keys.as_ref()
     }
 
-    /// Initiator-side request — emits a PBKDFParamRequest payload.
+    /// Initiator-side request — emits a `PBKDFParamRequest` payload.
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::SendPBKDFParamRequest
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::SendPBKDFParamRequest`
     #[must_use]
     pub fn send_pbkdf_param_request(&self) -> Vec<u8> {
         let mut v = Vec::with_capacity(8 + self.params.salt.len());
@@ -190,7 +208,10 @@ impl PaseSession {
 
     /// Responder-side wait — flips state to "ready for Pake1".
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::WaitForSessionEstablishment
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::WaitForSessionEstablishment`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not a responder.
     pub fn wait_for_establishment(&mut self) -> Result<()> {
         if self.role != Role::Responder {
             return Err(MatterError::IncorrectState(
@@ -200,11 +221,14 @@ impl PaseSession {
         Ok(())
     }
 
-    /// Direct DeriveSecureSession variant for the controller path that
+    /// Direct `DeriveSecureSession` variant for the controller path that
     /// already negotiated the shared secret out-of-band (used in
     /// integration tests).
     ///
-    /// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::DeriveSecureSession
+    /// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::DeriveSecureSession`
+    ///
+    /// # Errors
+    /// [`MatterError::Crypto`] if the HKDF expansion fails.
     pub fn derive_secure_session(&mut self, shared_secret: &[u8]) -> Result<&SessionKeys> {
         let keys = derive_secure_session(shared_secret, &self.params.salt)?;
         self.session_keys = Some(keys);
@@ -221,7 +245,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Build a Pake1/Pake2 commitment value.
 ///
-/// # Upstream: src/crypto/CHIPCryptoPAL.cpp::Spake2p::ComputeW0W1
+/// # Upstream: `src/crypto/CHIPCryptoPAL.cpp::Spake2p::ComputeW0W1`
 pub fn pake_commitment(
     domain_separator: &[u8],
     passcode: u32,
@@ -239,7 +263,7 @@ pub fn pake_commitment(
 
 /// Compute a peer-direction proof.
 ///
-/// # Upstream: src/crypto/CHIPCryptoPAL.cpp::Spake2p::ComputeAuthenticator
+/// # Upstream: `src/crypto/CHIPCryptoPAL.cpp::Spake2p::ComputeAuthenticator`
 fn pake_proof(direction: &[u8], a: &[u8; 32], b: &[u8; 32], passcode: u32) -> [u8; 32] {
     let mut mac = HmacSha256::new_from_slice(&passcode.to_le_bytes()).expect("hmac key");
     mac.update(direction);
@@ -269,7 +293,7 @@ fn verify_pake_proof(
 
 /// Combine commitments + passcode into a fixed-size shared secret.
 ///
-/// # Upstream: src/crypto/CHIPCryptoPAL.cpp::Spake2p::KeyConfirmation (combined with K_e expansion)
+/// # Upstream: `src/crypto/CHIPCryptoPAL.cpp::Spake2p::KeyConfirmation` (combined with `K_e` expansion)
 fn pake_shared_secret(a: &[u8; 32], b: &[u8; 32], passcode: u32) -> Vec<u8> {
     let mut mac = HmacSha256::new_from_slice(b"PAKE-K_e").expect("hmac key");
     mac.update(a);
@@ -280,7 +304,7 @@ fn pake_shared_secret(a: &[u8; 32], b: &[u8; 32], passcode: u32) -> Vec<u8> {
 
 /// HKDF-Expand the PAKE shared secret into three 16-byte keys.
 ///
-/// # Upstream: src/protocols/secure_channel/PASESession.cpp::PASESession::DeriveSecureSession
+/// # Upstream: `src/protocols/secure_channel/PASESession.cpp::PASESession::DeriveSecureSession`
 fn derive_secure_session(shared_secret: &[u8], salt: &[u8]) -> Result<SessionKeys> {
     let hk = Hkdf::<Sha256>::new(Some(salt), shared_secret);
     let mut okm = [0u8; SESSION_KEY_BYTES * 3];
@@ -320,7 +344,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/protocols/secure_channel/tests/TestPASESession.cpp::SecurePairingHandshakeTest
+    /// # Upstream: `src/protocols/secure_channel/tests/TestPASESession.cpp::SecurePairingHandshakeTest`
     #[test]
     fn pase_handshake_derives_matching_keys() {
         let params = fixture_params();

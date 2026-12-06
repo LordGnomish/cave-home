@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! ColorControl cluster (0x0300) client.
+//! `ColorControl` cluster (0x0300) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/color-control-server/color-control-server.cpp
 
@@ -22,7 +22,7 @@ pub struct ColorState {
     pub color_temp_mireds: u16,
 }
 
-/// ColorControl client.
+/// `ColorControl` client.
 #[derive(Debug, Default)]
 pub struct ColorControlClient {
     state: Mutex<BTreeMap<NodeId, ColorState>>,
@@ -36,7 +36,10 @@ impl ColorControlClient {
 
     /// Issue `MoveToHueAndSaturation`.
     ///
-    /// # Upstream: src/app/clusters/color-control-server/color-control-server.cpp::moveToHueAndSaturation
+    /// # Upstream: `src/app/clusters/color-control-server/color-control-server.cpp::moveToHueAndSaturation`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if `saturation` exceeds 254.
     pub fn move_to_hue_and_saturation(
         &self,
         node: NodeId,
@@ -58,7 +61,10 @@ impl ColorControlClient {
 
     /// Issue `MoveToColorTemperature`.
     ///
-    /// # Upstream: src/app/clusters/color-control-server/color-control-server.cpp::moveToColorTemperature
+    /// # Upstream: `src/app/clusters/color-control-server/color-control-server.cpp::moveToColorTemperature`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if `mireds` is outside `1..=0xFFEF`.
     pub fn move_to_color_temperature(
         &self,
         node: NodeId,
@@ -78,6 +84,9 @@ impl ColorControlClient {
     }
 
     /// Read the cached color state.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if no command has been issued for `node`.
     pub fn read_state(&self, node: NodeId) -> Result<ColorState> {
         self.state
             .lock()
@@ -102,7 +111,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/tests/cluster-objects/TestColorControl.cpp::TestMoveToHueAndSaturation
+    /// # Upstream: `src/app/tests/cluster-objects/TestColorControl.cpp::TestMoveToHueAndSaturation`
     #[test]
     fn move_to_hue_sat_records_target() {
         let c = ColorControlClient::new();

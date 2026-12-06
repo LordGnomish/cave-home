@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! LevelControl cluster (0x0008) client.
+//! `LevelControl` cluster (0x0008) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/level-control/level-control.cpp
 
@@ -18,7 +18,7 @@ pub const CLUSTER_ID: u32 = 0x0008;
 pub const LEVEL_MIN: u8 = 0;
 pub const LEVEL_MAX: u8 = 254;
 
-/// MoveToLevel command client.
+/// `MoveToLevel` command client.
 #[derive(Debug, Default)]
 pub struct LevelControlClient {
     state: Mutex<BTreeMap<NodeId, u8>>,
@@ -30,9 +30,12 @@ impl LevelControlClient {
         Self::default()
     }
 
-    /// Issue MoveToLevel.
+    /// Issue `MoveToLevel`.
     ///
-    /// # Upstream: src/app/clusters/level-control/level-control.cpp::moveToLevelHandler
+    /// # Upstream: `src/app/clusters/level-control/level-control.cpp::moveToLevelHandler`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if `level` exceeds [`LEVEL_MAX`].
     pub fn move_to_level(&self, node: NodeId, level: u8, _transition_time_ds: u16) -> Result<()> {
         if level > LEVEL_MAX {
             return Err(MatterError::InvalidArgument(format!(
@@ -44,6 +47,9 @@ impl LevelControlClient {
     }
 
     /// Read the cached level attribute.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if no level has been commanded for `node`.
     pub fn read_level(&self, node: NodeId) -> Result<u8> {
         self.state
             .lock()
@@ -68,7 +74,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/tests/cluster-objects/TestLevelControl.cpp::TestMoveToLevel
+    /// # Upstream: `src/app/tests/cluster-objects/TestLevelControl.cpp::TestMoveToLevel`
     #[test]
     fn move_to_level_records_target() {
         let c = LevelControlClient::new();

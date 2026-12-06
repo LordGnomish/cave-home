@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! DoorLock cluster (0x0101) client.
+//! `DoorLock` cluster (0x0101) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/door-lock-server/door-lock-server.cpp
 
@@ -16,7 +16,7 @@ pub const CLUSTER_ID: u32 = 0x0101;
 
 /// Door lock state.
 ///
-/// # Upstream: src/app/clusters/door-lock-server/door-lock-server.h::DlLockState
+/// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.h::DlLockState`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DoorLockState {
     NotFullyLocked,
@@ -24,7 +24,7 @@ pub enum DoorLockState {
     Unlocked,
 }
 
-/// DoorLock client.
+/// `DoorLock` client.
 #[derive(Debug, Default)]
 pub struct DoorLockClient {
     state: Mutex<BTreeMap<NodeId, DoorLockState>>,
@@ -38,7 +38,11 @@ impl DoorLockClient {
 
     /// `LockDoor` command.
     ///
-    /// # Upstream: src/app/clusters/door-lock-server/door-lock-server.cpp::lockDoor
+    /// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.cpp::lockDoor`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if a PIN is given that is not 4 to 10
+    /// ASCII digits.
     pub fn lock_door(&self, node: NodeId, pin: Option<&[u8]>) -> Result<DoorLockState> {
         Self::validate_pin(pin)?;
         self.state.lock().insert(node, DoorLockState::Locked);
@@ -47,7 +51,11 @@ impl DoorLockClient {
 
     /// `UnlockDoor` command.
     ///
-    /// # Upstream: src/app/clusters/door-lock-server/door-lock-server.cpp::unlockDoor
+    /// # Upstream: `src/app/clusters/door-lock-server/door-lock-server.cpp::unlockDoor`
+    ///
+    /// # Errors
+    /// [`MatterError::InvalidArgument`] if a PIN is given that is not 4 to 10
+    /// ASCII digits.
     pub fn unlock_door(&self, node: NodeId, pin: Option<&[u8]>) -> Result<DoorLockState> {
         Self::validate_pin(pin)?;
         self.state.lock().insert(node, DoorLockState::Unlocked);
@@ -55,6 +63,9 @@ impl DoorLockClient {
     }
 
     /// Read the cached lock state.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if no command or report has been seen for `node`.
     pub fn read_state(&self, node: NodeId) -> Result<DoorLockState> {
         self.state
             .lock()
@@ -101,7 +112,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor
+    /// # Upstream: `src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor`
     #[test]
     fn lock_door_transitions_state() {
         let c = DoorLockClient::new();

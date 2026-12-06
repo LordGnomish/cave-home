@@ -3,8 +3,8 @@
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/ota-requestor/DefaultOTARequestor.cpp
 //!
-//! Phase 1 ports the requestor state machine: QueryImage ->
-//! ApplyUpdate -> Notify. The BDX bulk transfer that fetches the
+//! Phase 1 ports the requestor state machine: `QueryImage` ->
+//! `ApplyUpdate` -> Notify. The BDX bulk transfer that fetches the
 //! image bytes is `[[unmapped]] phase-1b`.
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use crate::fabric::NodeId;
 
 /// OTA Requestor lifecycle states.
 ///
-/// # Upstream: src/app/clusters/ota-requestor/OTARequestorInterface.h::OTAUpdateStateEnum
+/// # Upstream: `src/app/clusters/ota-requestor/OTARequestorInterface.h::OTAUpdateStateEnum`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OtaState {
     Unknown,
@@ -43,7 +43,7 @@ pub struct OtaTarget {
 
 /// OTA Requestor cluster client.
 ///
-/// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::DefaultOTARequestor
+/// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::DefaultOTARequestor`
 #[derive(Debug, Default)]
 pub struct OtaRequestor {
     state: Mutex<BTreeMap<NodeId, OtaTarget>>,
@@ -71,9 +71,14 @@ impl OtaRequestor {
         );
     }
 
-    /// Trigger an immediate QueryImage on the device.
+    /// Trigger an immediate `QueryImage` on the device.
     ///
-    /// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::TriggerImmediateQuery
+    /// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::TriggerImmediateQuery`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered,
+    /// [`MatterError::IncorrectState`] unless the target is idle, delayed or in
+    /// the unknown state.
     pub fn trigger_immediate_query(&self, node_id: NodeId) -> Result<OtaTarget> {
         let mut s = self.state.lock();
         let t = s
@@ -93,7 +98,10 @@ impl OtaRequestor {
         Ok(t.clone())
     }
 
-    /// Record the device's QueryImageResponse — feeds available_version.
+    /// Record the device's `QueryImageResponse` — feeds `available_version`.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered.
     pub fn record_query_response(&self, node_id: NodeId, version: u32) -> Result<()> {
         let mut s = self.state.lock();
         let t = s
@@ -111,7 +119,12 @@ impl OtaRequestor {
 
     /// Apply the previously-downloaded update.
     ///
-    /// # Upstream: src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::ApplyUpdate
+    /// # Upstream: `src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::ApplyUpdate`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered,
+    /// [`MatterError::IncorrectState`] unless the target is downloading an
+    /// available version.
     pub fn apply_update(&self, node_id: NodeId) -> Result<OtaTarget> {
         let mut s = self.state.lock();
         let t = s
@@ -135,7 +148,10 @@ impl OtaRequestor {
         Ok(t.clone())
     }
 
-    /// NotifyUpdateApplied — transitions back to Idle.
+    /// `NotifyUpdateApplied` — transitions back to Idle.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not registered.
     pub fn notify_update_applied(&self, node_id: NodeId) -> Result<()> {
         let mut s = self.state.lock();
         let t = s
@@ -162,7 +178,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage
+    /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage`
     #[test]
     fn trigger_immediate_query_records_attempt() {
         let r = OtaRequestor::new();
@@ -172,7 +188,7 @@ mod tests {
         assert_eq!(target.last_query_count, 1);
     }
 
-    /// # Upstream: src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate
+    /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate`
     #[test]
     fn apply_update_transitions_state() {
         let r = OtaRequestor::new();

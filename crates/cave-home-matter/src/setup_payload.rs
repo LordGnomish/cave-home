@@ -19,17 +19,17 @@ use crate::error::{MatterError, Result};
 
 /// Reserved chip well-known QR prefix.
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::kQRCodePrefix
+/// # Upstream: `src/setup_payload/SetupPayload.h::kQRCodePrefix`
 pub const QR_CODE_PREFIX: &str = "MT:";
 
 /// Maximum supported version-byte value (3 bits).
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::kTotalPayloadDataSizeInBits
+/// # Upstream: `src/setup_payload/SetupPayload.h::kTotalPayloadDataSizeInBits`
 pub const VERSION_MAX: u8 = 0b111;
 
 /// VID/PID/Discriminator/Passcode field widths in the QR payload.
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h
+/// # Upstream: `src/setup_payload/SetupPayload.h`
 const VERSION_FIELD_BITS: u8 = 3;
 const VENDOR_ID_FIELD_BITS: u8 = 16;
 const PRODUCT_ID_FIELD_BITS: u8 = 16;
@@ -41,7 +41,7 @@ const PADDING_FIELD_BITS: u8 = 4;
 
 /// Total fixed payload size (bits).
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::kTotalPayloadDataSizeInBits
+/// # Upstream: `src/setup_payload/SetupPayload.h::kTotalPayloadDataSizeInBits`
 pub const TOTAL_PAYLOAD_DATA_SIZE_BITS: usize = (VERSION_FIELD_BITS
     + VENDOR_ID_FIELD_BITS
     + PRODUCT_ID_FIELD_BITS
@@ -53,7 +53,7 @@ pub const TOTAL_PAYLOAD_DATA_SIZE_BITS: usize = (VERSION_FIELD_BITS
 
 /// `CommissioningFlow` enum.
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::CommissioningFlow
+/// # Upstream: `src/setup_payload/SetupPayload.h::CommissioningFlow`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommissioningFlow {
     /// 0 — standard commissioning flow.
@@ -79,7 +79,7 @@ impl CommissioningFlow {
 
 /// Rendezvous (discovery) information bits.
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::RendezvousInformationFlag
+/// # Upstream: `src/setup_payload/SetupPayload.h::RendezvousInformationFlag`
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RendezvousInformationFlags(pub u8);
 
@@ -99,7 +99,7 @@ impl RendezvousInformationFlags {
 
 /// Fully-parsed setup payload.
 ///
-/// # Upstream: src/setup_payload/SetupPayload.h::SetupPayload
+/// # Upstream: `src/setup_payload/SetupPayload.h::SetupPayload`
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SetupPayload {
     pub version: u8,
@@ -114,7 +114,12 @@ pub struct SetupPayload {
 impl SetupPayload {
     /// Reject payloads that violate the spec's range rules.
     ///
-    /// # Upstream: src/setup_payload/SetupPayload.cpp::SetupPayload::isValidQRCodePayload
+    /// # Upstream: `src/setup_payload/SetupPayload.cpp::SetupPayload::isValidQRCodePayload`
+    ///
+    /// # Errors
+    /// [`MatterError::SetupPayloadParse`] if the version exceeds
+    /// [`VERSION_MAX`], the discriminator does not fit 12 bits, or the passcode
+    /// is 0, above 99999998 or one of the trivial values the spec forbids.
     pub fn validate(&self) -> Result<()> {
         if self.version > VERSION_MAX {
             return Err(MatterError::SetupPayloadParse(format!(
@@ -155,7 +160,11 @@ const BASE38_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.";
 
 /// Decode a base-38 chip QR payload back into bytes.
 ///
-/// # Upstream: src/setup_payload/Base38.cpp::Base38Decode
+/// # Upstream: `src/setup_payload/Base38.cpp::Base38Decode`
+///
+/// # Errors
+/// [`MatterError::SetupPayloadParse`] if `input` holds a character outside
+/// the Base38 alphabet or ends in a chunk of 1 or 3 characters.
 pub fn base38_decode(input: &str) -> Result<Vec<u8>> {
     // The chip encoding packs runs of 5 chars -> 3 bytes, 4 chars -> 2 bytes,
     // 2 chars -> 1 byte. Decode in those run lengths.
@@ -195,7 +204,7 @@ pub fn base38_decode(input: &str) -> Result<Vec<u8>> {
 
 /// Encode bytes -> chip-flavoured Base38.
 ///
-/// # Upstream: src/setup_payload/Base38.cpp::Base38Encode
+/// # Upstream: `src/setup_payload/Base38.cpp::Base38Encode`
 pub fn base38_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len() * 5 / 3 + 1);
     let mut i = 0;
@@ -227,7 +236,13 @@ pub fn base38_encode(input: &[u8]) -> String {
 
 /// Decode the QR `MT:....` form into a [`SetupPayload`].
 ///
-/// # Upstream: src/setup_payload/QRCodeSetupPayloadParser.cpp::QRCodeSetupPayloadParser::populatePayload
+/// # Upstream: `src/setup_payload/QRCodeSetupPayloadParser.cpp::QRCodeSetupPayloadParser::populatePayload`
+///
+/// # Errors
+/// [`MatterError::SetupPayloadParse`] if the `MT:` prefix is missing, the
+/// body is not Base38 or is shorter than the fixed payload, the
+/// commissioning flow is unknown, or the payload fails
+/// [`SetupPayload::validate`].
 pub fn parse_qr_payload(qr: &str) -> Result<SetupPayload> {
     let body = qr
         .strip_prefix(QR_CODE_PREFIX)
@@ -264,7 +279,10 @@ pub fn parse_qr_payload(qr: &str) -> Result<SetupPayload> {
 
 /// Encode a payload back to the QR string form. Test convenience.
 ///
-/// # Upstream: src/setup_payload/QRCodeSetupPayloadGenerator.cpp::payloadBase38Representation
+/// # Upstream: `src/setup_payload/QRCodeSetupPayloadGenerator.cpp::payloadBase38Representation`
+///
+/// # Errors
+/// Whatever [`SetupPayload::validate`] reports.
 pub fn encode_qr_payload(p: &SetupPayload) -> Result<String> {
     p.validate()?;
     let mut writer = BitWriter::new();
@@ -311,7 +329,12 @@ const MANUAL_LONG_LEN: usize = 21;
 ///
 /// Long (21 digits) appends VID + PID (5 digits each, padded leading zeros).
 ///
-/// # Upstream: src/setup_payload/ManualSetupPayloadParser.cpp::ManualSetupPayloadParser::populatePayload
+/// # Upstream: `src/setup_payload/ManualSetupPayloadParser.cpp::ManualSetupPayloadParser::populatePayload`
+///
+/// # Errors
+/// [`MatterError::SetupPayloadParse`] if `code` is not 11 or 21 ASCII
+/// digits, its Verhoeff check digit is wrong, the vendor or product id does
+/// not fit 16 bits, or the payload fails [`SetupPayload::validate`].
 pub fn parse_manual_pairing_code(code: &str) -> Result<SetupPayload> {
     if !code.chars().all(|c| c.is_ascii_digit()) {
         return Err(MatterError::SetupPayloadParse(
@@ -417,7 +440,7 @@ const VERHOEFF_INV: [u8; 10] = [0, 4, 3, 2, 1, 5, 6, 7, 8, 9];
 
 /// Verhoeff check digit over a digit-only ASCII string.
 ///
-/// # Upstream: src/setup_payload/Verhoeff.cpp::ComputeCheckChar
+/// # Upstream: `src/setup_payload/Verhoeff.cpp::ComputeCheckChar`
 #[must_use]
 pub fn verhoeff_compute_check(s: &str) -> u8 {
     let mut c = 0u8;
@@ -491,7 +514,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadRoundtrip
+    /// # Upstream: `src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadRoundtrip`
     #[test]
     fn qr_payload_round_trip() {
         let original = SetupPayload {
@@ -509,7 +532,7 @@ mod tests {
         assert_eq!(parsed, original);
     }
 
-    /// # Upstream: src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadParseFromQR
+    /// # Upstream: `src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadParseFromQR`
     #[test]
     fn parses_minimal_qr_payload() {
         let payload = SetupPayload {
@@ -550,7 +573,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/setup_payload/tests/TestBase38.cpp::TestBase38_EncodeDecode
+    /// # Upstream: `src/setup_payload/tests/TestBase38.cpp::TestBase38_EncodeDecode`
     #[test]
     fn base38_round_trip() {
         for input in [
@@ -565,7 +588,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/setup_payload/tests/TestVerhoeff.cpp::TestVerhoeff
+    /// # Upstream: `src/setup_payload/tests/TestVerhoeff.cpp::TestVerhoeff`
     #[test]
     fn verhoeff_known_vectors() {
         // The Verhoeff algorithm: appending the check digit must yield a
@@ -590,7 +613,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_ShortRepresentation
+    /// # Upstream: `src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_ShortRepresentation`
     #[test]
     fn parses_manual_pairing_code_short() {
         // Construct an 11-digit short manual code synthetically:
@@ -607,7 +630,7 @@ mod tests {
         assert_eq!(parsed.product_id, 0);
     }
 
-    /// # Upstream: src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_LongRepresentation
+    /// # Upstream: `src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_LongRepresentation`
     #[test]
     fn parses_manual_pairing_code_long() {
         let body_short = encode_manual_short(0b0011, 12_345_679);

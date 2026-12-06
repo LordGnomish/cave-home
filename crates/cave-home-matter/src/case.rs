@@ -8,7 +8,7 @@
 //! Certificate) signed by the household's ICAC + Root CA. Phase 1
 //! ports the Sigma1 / Sigma2 / Sigma3 exchange shape and the
 //! `DeriveSecureSession` step verbatim; the certificate validation
-//! is currently a structural check (matching FabricId + RCAC public
+//! is currently a structural check (matching `FabricId` + RCAC public
 //! key) rather than a full X.509 chain build — see
 //! `[[unmapped]] attestation_verifier` for the Phase 1b upgrade.
 
@@ -31,7 +31,7 @@ pub struct CaseSessionKeys {
 
 /// Operational identity used by both peers.
 ///
-/// # Upstream: src/credentials/CHIPCertFromX509.cpp::ChipCertificateData (subset)
+/// # Upstream: `src/credentials/CHIPCertFromX509.cpp::ChipCertificateData` (subset)
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationalCredentials {
     pub fabric_id: FabricId,
@@ -43,6 +43,11 @@ pub struct OperationalCredentials {
 }
 
 impl OperationalCredentials {
+    /// Check that the identity can take part in a handshake.
+    ///
+    /// # Errors
+    /// [`MatterError::Fabric`] if the fabric id or the node id is 0,
+    /// [`MatterError::Crypto`] if the root CA public key is all zeros.
     pub fn validate(&self) -> Result<()> {
         if self.fabric_id.0 == 0 {
             return Err(MatterError::Fabric("fabric id must not be 0".into()));
@@ -59,7 +64,7 @@ impl OperationalCredentials {
 
 /// CASE session state machine.
 ///
-/// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession
+/// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession`
 #[derive(Debug)]
 pub struct CaseSession {
     role: Role,
@@ -78,6 +83,9 @@ pub enum Role {
 
 impl CaseSession {
     /// Construct an initiator-side CASE session.
+    ///
+    /// # Errors
+    /// Whatever [`OperationalCredentials::validate`] reports.
     pub fn new_initiator(creds: OperationalCredentials) -> Result<Self> {
         creds.validate()?;
         Ok(Self {
@@ -90,6 +98,9 @@ impl CaseSession {
     }
 
     /// Construct a responder-side CASE session.
+    ///
+    /// # Errors
+    /// Whatever [`OperationalCredentials::validate`] reports.
     pub fn new_responder(creds: OperationalCredentials) -> Result<Self> {
         creds.validate()?;
         Ok(Self {
@@ -103,7 +114,7 @@ impl CaseSession {
 
     /// Initiator -> Sigma1.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::SendSigma1`
     pub fn send_sigma1(&self) -> Sigma1 {
         Sigma1 {
             initiator_random: self.initiator_random,
@@ -115,8 +126,12 @@ impl CaseSession {
 
     /// Responder consumes Sigma1, emits Sigma2.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma1
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma1`
     /// + `SendSigma2`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not a responder,
+    /// [`MatterError::Fabric`] if Sigma1 names another fabric.
     pub fn handle_sigma1(&mut self, msg: &Sigma1) -> Result<Sigma2> {
         if self.role != Role::Responder {
             return Err(MatterError::IncorrectState(
@@ -139,7 +154,10 @@ impl CaseSession {
 
     /// Initiator handles Sigma2, emits Sigma3.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma2
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma2`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not an initiator.
     pub fn handle_sigma2(&mut self, msg: &Sigma2) -> Result<Sigma3> {
         if self.role != Role::Initiator {
             return Err(MatterError::IncorrectState(
@@ -160,7 +178,13 @@ impl CaseSession {
 
     /// Responder handles Sigma3, derives session keys.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma3
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::HandleSigma3`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not a responder,
+    /// [`MatterError::Fabric`] if `initiator_root_ca` is not this household's
+    /// root CA, [`MatterError::Handshake`] if the signature does not verify,
+    /// [`MatterError::Crypto`] if the key derivation fails.
     pub fn handle_sigma3(
         &mut self,
         msg: &Sigma3,
@@ -192,6 +216,10 @@ impl CaseSession {
     }
 
     /// Initiator-side finalisation (after sending Sigma3).
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if this session is not an initiator,
+    /// [`MatterError::Crypto`] if the key derivation fails.
     pub fn finalize_initiator(&mut self) -> Result<&CaseSessionKeys> {
         if self.role != Role::Initiator {
             return Err(MatterError::IncorrectState(
@@ -205,7 +233,10 @@ impl CaseSession {
 
     /// Derive the per-direction CASE session keys.
     ///
-    /// # Upstream: src/protocols/secure_channel/CASESession.cpp::CASESession::DeriveSecureSession
+    /// # Upstream: `src/protocols/secure_channel/CASESession.cpp::CASESession::DeriveSecureSession`
+    ///
+    /// # Errors
+    /// [`MatterError::Crypto`] if the HKDF expansion fails.
     pub fn derive_secure_session(&self) -> Result<CaseSessionKeys> {
         let mut ikm = Vec::with_capacity(96);
         ikm.extend_from_slice(&self.initiator_random);
@@ -304,7 +335,7 @@ mod tests {
         )
     }
 
-    /// # Upstream: src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest
+    /// # Upstream: `src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest`
     #[test]
     fn case_handshake_derives_matching_keys() {
         let (ic, rc) = pair();

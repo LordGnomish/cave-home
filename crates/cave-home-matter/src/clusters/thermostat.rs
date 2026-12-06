@@ -16,7 +16,7 @@ pub const CLUSTER_ID: u32 = 0x0201;
 
 /// Mode argument for `SetpointRaiseLower`.
 ///
-/// # Upstream: src/app/clusters/thermostat-server/thermostat-server.h::SetpointRaiseLowerModeEnum
+/// # Upstream: `src/app/clusters/thermostat-server/thermostat-server.h::SetpointRaiseLowerModeEnum`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetpointMode {
     Heat,
@@ -66,7 +66,10 @@ impl ThermostatClient {
 
     /// `SetpointRaiseLower` — delta in 0.1°C.
     ///
-    /// # Upstream: src/app/clusters/thermostat-server/thermostat-server.cpp::setpointRaiseLower
+    /// # Upstream: `src/app/clusters/thermostat-server/thermostat-server.cpp::setpointRaiseLower`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node` is not registered.
     pub fn setpoint_raise_lower(
         &self,
         node: NodeId,
@@ -96,6 +99,9 @@ impl ThermostatClient {
     }
 
     /// Read the cached state.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node` is not registered.
     pub fn read_state(&self, node: NodeId) -> Result<ThermostatState> {
         self.state
             .lock()
@@ -105,6 +111,9 @@ impl ThermostatClient {
     }
 
     /// Report a new local temperature reading from the device.
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node` is not registered.
     pub fn record_local_temperature(&self, node: NodeId, centi_c: i16) -> Result<()> {
         let mut s = self.state.lock();
         let entry = s
@@ -134,7 +143,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/tests/cluster-objects/TestThermostat.cpp::TestSetpointRaiseLower
+    /// # Upstream: `src/app/tests/cluster-objects/TestThermostat.cpp::TestSetpointRaiseLower`
     #[test]
     fn setpoint_raise_lower_updates_setpoint() {
         let c = ThermostatClient::new();

@@ -12,7 +12,7 @@ use thiserror::Error;
 
 /// Top-level Matter error.
 ///
-/// # Upstream: src/lib/core/CHIPError.h::CHIP_ERROR
+/// # Upstream: `src/lib/core/CHIPError.h::CHIP_ERROR`
 #[derive(Debug, Error)]
 pub enum MatterError {
     /// `CHIP_ERROR_INVALID_ARGUMENT` (= 0x2f).
@@ -55,7 +55,7 @@ pub enum MatterError {
     #[error("handshake failed: {0}")]
     Handshake(String),
 
-    /// CHIP_ERROR_CRYPTO_ALGORITHM_NOT_SUPPORTED / verification failed.
+    /// `CHIP_ERROR_CRYPTO_ALGORITHM_NOT_SUPPORTED` / verification failed.
     #[error("crypto error: {0}")]
     Crypto(String),
 

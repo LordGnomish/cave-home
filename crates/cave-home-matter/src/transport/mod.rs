@@ -13,7 +13,7 @@ use async_trait::async_trait;
 
 /// Generic Matter transport — sends framed bytes to a peer.
 ///
-/// # Upstream: src/transport/raw/Base.h::Base
+/// # Upstream: `src/transport/raw/Base.h::Base`
 #[async_trait]
 pub trait Transport: Send + Sync {
     /// Send a frame to the named peer (BLE address or `ip:port`).

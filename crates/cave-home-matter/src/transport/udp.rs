@@ -4,8 +4,8 @@
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/transport/raw/UDP.cpp
 //!
 //! Phase 1 wraps `tokio::net::UdpSocket` and exposes the chip-side
-//! Send/Receive surface verbatim. The Matter framing (message header
-//! + counter + nonce) is the responsibility of higher layers
+//! Send/Receive surface verbatim. The Matter framing (message header +
+//! counter + nonce) is the responsibility of higher layers
 //! (`MessageHeader.cpp`), which Phase 1 leaves to the secure-channel
 //! crypto in `pase.rs` / `case.rs`.
 
@@ -20,12 +20,12 @@ use crate::transport::Transport;
 
 /// Matter operational port — `kCHIPPort`.
 ///
-/// # Upstream: src/lib/core/CHIPConfig.h::kChipPort
+/// # Upstream: `src/lib/core/CHIPConfig.h::kChipPort`
 pub const MATTER_PORT: u16 = 5540;
 
 /// Default Matter multicast address for IPv6 commissioner discovery.
 ///
-/// # Upstream: src/transport/raw/UDP.h::kIPv6AllNodesAddress
+/// # Upstream: `src/transport/raw/UDP.h::kIPv6AllNodesAddress`
 pub const MATTER_MCAST_V6: &str = "ff05::1";
 
 /// UDP transport.
@@ -37,7 +37,10 @@ pub struct UdpTransport {
 impl UdpTransport {
     /// Bind to `local_addr` (typically `[::]:5540`).
     ///
-    /// # Upstream: src/transport/raw/UDP.cpp::UDP::Init
+    /// # Upstream: `src/transport/raw/UDP.cpp::UDP::Init`
+    ///
+    /// # Errors
+    /// [`MatterError::Transport`] if the socket cannot be bound to `local_addr`.
     pub async fn bind(local_addr: &str) -> Result<Self> {
         let socket = UdpSocket::bind(local_addr)
             .await
@@ -49,6 +52,9 @@ impl UdpTransport {
     }
 
     /// Local bound address.
+    ///
+    /// # Errors
+    /// [`MatterError::Transport`] if the socket's address cannot be read.
     pub fn local_addr(&self) -> Result<SocketAddr> {
         self.socket
             .local_addr()

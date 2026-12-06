@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! DeviceCommissioner — the commissioner-side state machine.
+//! `DeviceCommissioner` — the commissioner-side state machine.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/controller/CHIPDeviceController.cpp
 //!
 //! The commissioner walks a paired device through:
 //! 1. Setup payload decode (QR or manual code).
 //! 2. PASE (Spake2+) over BLE.
-//! 3. AddNOC / FabricTable commit.
-//! 4. NetworkCommissioning (Thread / Wi-Fi).
+//! 3. `AddNOC` / `FabricTable` commit.
+//! 4. `NetworkCommissioning` (Thread / Wi-Fi).
 //! 5. CASE handshake on the operational network.
 //! 6. Per-cluster onboarding events.
 //!
@@ -56,9 +56,9 @@ pub struct CommissionerConfig {
     pub default_thread_dataset: Option<ThreadOperationalDataset>,
 }
 
-/// DeviceCommissioner.
+/// `DeviceCommissioner`.
 ///
-/// # Upstream: src/controller/CHIPDeviceController.cpp::DeviceCommissioner
+/// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner`
 pub struct Commissioner {
     cfg: CommissionerConfig,
     fabrics: Arc<FabricTable>,
@@ -88,7 +88,11 @@ impl Commissioner {
 
     /// Parse either a QR or manual pairing code.
     ///
-    /// # Upstream: src/controller/CHIPDeviceController.cpp::DeviceCommissioner::DecodeSetupPayload
+    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::DecodeSetupPayload`
+    ///
+    /// # Errors
+    /// [`MatterError::SetupPayloadParse`] if `code` is neither a valid QR
+    /// payload nor a valid manual pairing code.
     pub fn decode_setup_payload(code: &str) -> Result<SetupPayload> {
         if code.starts_with(QR_CODE_PREFIX) {
             parse_qr_payload(code)
@@ -98,13 +102,20 @@ impl Commissioner {
     }
 
     /// Pair a device. Drives:
-    /// PASE → AddNOC → NetworkCommissioning → CASE → ACL provisioning.
+    /// PASE → `AddNOC` → `NetworkCommissioning` → CASE → ACL provisioning.
     ///
     /// `device_pase` is the device-side counterpart needed so the
     /// in-process Phase 1 handshake can complete; in the production
     /// path it'd be replaced with the BLE-tunnelled remote half.
     ///
-    /// # Upstream: src/controller/CHIPDeviceController.cpp::DeviceCommissioner::PairDevice
+    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::PairDevice`
+    ///
+    /// # Errors
+    /// The first error of the sequence: from PASE ([`MatterError::Handshake`]
+    /// if the passcodes or PBKDF parameters differ, [`MatterError::IncorrectState`]
+    /// if `device_pase` is not a responder), from the fabric table if the fabric
+    /// cannot be staged or committed, from the network client if the default
+    /// Thread dataset is rejected, from CASE, or from the access control list.
     pub fn pair_device(
         &self,
         setup_payload: &SetupPayload,
@@ -194,7 +205,11 @@ impl Commissioner {
 
     /// Unpair a device — delete the fabric row.
     ///
-    /// # Upstream: src/controller/CHIPDeviceController.cpp::DeviceCommissioner::UnpairDevice
+    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::UnpairDevice`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if `node_id` is not paired, or if its fabric is
+    /// no longer in the fabric table.
     pub fn unpair_device(&self, node_id: NodeId) -> Result<PairedDevice> {
         let mut paired = self.paired.lock();
         let pos = paired
@@ -265,7 +280,7 @@ mod tests {
         )
     }
 
-    /// # Upstream: src/controller/tests/TestCommissioner.cpp::TestPairDevice
+    /// # Upstream: `src/controller/tests/TestCommissioner.cpp::TestPairDevice`
     #[test]
     fn pair_device_drives_pase_then_case() {
         let c = commissioner(true);

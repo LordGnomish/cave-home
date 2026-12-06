@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! WindowCovering cluster (0x0102) client.
+//! `WindowCovering` cluster (0x0102) client.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/window-covering-server/window-covering-server.cpp
 //!
@@ -29,7 +29,7 @@ pub const PERCENT100THS_MAX: u16 = 10000;
 
 /// Per-axis motion state.
 ///
-/// # Upstream: src/app/clusters/window-covering-server/window-covering-server.h::OperationalState
+/// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.h::OperationalState`
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum OperationalStatus {
     /// Covering is at rest (`OperationalState::Stall`).
@@ -56,7 +56,7 @@ pub struct CoveringState {
     pub status: OperationalStatus,
 }
 
-/// WindowCovering client.
+/// `WindowCovering` client.
 #[derive(Debug, Default)]
 pub struct WindowCoveringClient {
     state: Mutex<BTreeMap<NodeId, CoveringState>>,
@@ -70,21 +70,32 @@ impl WindowCoveringClient {
 
     /// `UpOrOpen` command — drive the lift fully open (0 %).
     ///
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen`
+    ///
+    /// # Errors
+    /// Never fails: the target is always in range. The `Result` is the shape
+    /// shared by the cluster commands.
     pub fn up_or_open(&self, node: NodeId) -> Result<CoveringState> {
         self.go_to_lift_percentage(node, 0)
     }
 
     /// `DownOrClose` command — drive the lift fully closed (100 %).
     ///
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose`
+    ///
+    /// # Errors
+    /// Never fails: the target is always in range. The `Result` is the shape
+    /// shared by the cluster commands.
     pub fn down_or_close(&self, node: NodeId) -> Result<CoveringState> {
         self.go_to_lift_percentage(node, PERCENT100THS_MAX)
     }
 
     /// `StopMotion` command — halt the covering, preserving position.
     ///
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion`
+    ///
+    /// # Errors
+    /// Never fails; the `Result` is the shape shared by the cluster commands.
     pub fn stop_motion(&self, node: NodeId) -> Result<CoveringState> {
         let mut map = self.state.lock();
         let entry = map.entry(node).or_default();
@@ -94,7 +105,7 @@ impl WindowCoveringClient {
 
     /// `GoToLiftPercentage` command — move the lift to an absolute target.
     ///
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage`
     ///
     /// # Errors
     /// [`MatterError::InvalidArgument`] if `percent100ths` exceeds
@@ -110,7 +121,7 @@ impl WindowCoveringClient {
 
     /// `GoToTiltPercentage` command — move the tilt to an absolute target.
     ///
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage`
     ///
     /// # Errors
     /// [`MatterError::InvalidArgument`] if `percent100ths` exceeds
@@ -177,7 +188,7 @@ mod tests {
 
     type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen`
     #[test]
     fn up_or_open_drives_toward_open() {
         let c = WindowCoveringClient::new();
@@ -189,7 +200,7 @@ mod tests {
         assert_eq!(st.status, OperationalStatus::Opening);
     }
 
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose`
     #[test]
     fn down_or_close_drives_toward_closed() {
         let c = WindowCoveringClient::new();
@@ -199,7 +210,7 @@ mod tests {
         assert_eq!(st.status, OperationalStatus::Closing);
     }
 
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage`
     #[test]
     fn go_to_lift_percentage_records_target() {
         let c = WindowCoveringClient::new();
@@ -230,7 +241,7 @@ mod tests {
         assert_eq!(st.status, OperationalStatus::Closing);
     }
 
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage`
     #[test]
     fn go_to_tilt_percentage_records_target() {
         let c = WindowCoveringClient::new();
@@ -239,7 +250,7 @@ mod tests {
         assert_eq!(st.tilt_percent100ths, 2500);
     }
 
-    /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion
+    /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion`
     #[test]
     fn stop_motion_halts_motion() {
         let c = WindowCoveringClient::new();

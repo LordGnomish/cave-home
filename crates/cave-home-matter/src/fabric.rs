@@ -3,7 +3,7 @@
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/credentials/FabricTable.cpp
 //!
-//! Hand-port of the FabricTable + FabricInfo + pending-commit
+//! Hand-port of the `FabricTable` + `FabricInfo` + pending-commit
 //! machinery. In Matter, a **fabric** is the set of devices an admin
 //! commissioner has paired together — cave-home calls this a
 //! **"Hane"** ("household") in user-facing UI per ADR-007.
@@ -19,26 +19,26 @@ use crate::error::{MatterError, Result};
 
 /// 64-bit Matter Fabric ID.
 ///
-/// # Upstream: src/lib/core/DataModelTypes.h::FabricId
+/// # Upstream: `src/lib/core/DataModelTypes.h::FabricId`
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FabricId(pub u64);
 
 /// 64-bit Matter Node ID.
 ///
-/// # Upstream: src/lib/core/DataModelTypes.h::NodeId
+/// # Upstream: `src/lib/core/DataModelTypes.h::NodeId`
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NodeId(pub u64);
 
 /// Per-fabric index used everywhere in the chip stack to dereference a
 /// specific household record.
 ///
-/// # Upstream: src/lib/core/DataModelTypes.h::FabricIndex
+/// # Upstream: `src/lib/core/DataModelTypes.h::FabricIndex`
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct FabricIndex(pub u8);
 
-/// FabricInfo subset used by Phase 1.
+/// `FabricInfo` subset used by Phase 1.
 ///
-/// # Upstream: src/credentials/FabricTable.h::FabricInfo
+/// # Upstream: `src/credentials/FabricTable.h::FabricInfo`
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FabricInfo {
     pub index: FabricIndex,
@@ -53,6 +53,10 @@ pub struct FabricInfo {
 
 impl FabricInfo {
     /// Validate cross-field consistency.
+    ///
+    /// # Errors
+    /// [`MatterError::Fabric`] if the fabric id or the node id is 0, or the root
+    /// CA public key is all zeros.
     pub fn validate(&self) -> Result<()> {
         if self.fabric_id.0 == 0 {
             return Err(MatterError::Fabric("fabric id must not be 0".into()));
@@ -67,9 +71,9 @@ impl FabricInfo {
     }
 }
 
-/// FabricTable — pending + committed fabrics.
+/// `FabricTable` — pending + committed fabrics.
 ///
-/// # Upstream: src/credentials/FabricTable.cpp::FabricTable
+/// # Upstream: `src/credentials/FabricTable.cpp::FabricTable`
 #[derive(Debug, Default)]
 pub struct FabricTable {
     state: Mutex<FabricTableState>,
@@ -92,7 +96,12 @@ impl FabricTable {
     /// Stage a new fabric for commit. Equivalent to upstream's
     /// `AddNewPendingFabric` step in NOC processing.
     ///
-    /// # Upstream: src/credentials/FabricTable.cpp::FabricTable::AddNewPendingFabric
+    /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::AddNewPendingFabric`
+    ///
+    /// # Errors
+    /// Whatever [`FabricInfo::validate`] reports, [`MatterError::IncorrectState`]
+    /// if another fabric is pending, [`MatterError::AlreadyExists`] if a
+    /// committed fabric has the same fabric id and node id.
     pub fn add_pending(&self, mut fabric: FabricInfo) -> Result<FabricIndex> {
         fabric.validate()?;
         let mut s = self.state.lock();
@@ -123,7 +132,10 @@ impl FabricTable {
 
     /// Promote the pending fabric to committed.
     ///
-    /// # Upstream: src/credentials/FabricTable.cpp::FabricTable::CommitPendingFabricData
+    /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::CommitPendingFabricData`
+    ///
+    /// # Errors
+    /// [`MatterError::IncorrectState`] if no fabric is pending.
     pub fn commit_pending(&self) -> Result<FabricIndex> {
         let mut s = self.state.lock();
         let fabric = s.pending.take().ok_or_else(|| {
@@ -136,7 +148,7 @@ impl FabricTable {
 
     /// Abort the pending fabric without committing.
     ///
-    /// # Upstream: src/credentials/FabricTable.cpp::FabricTable::RevertPendingFabricData
+    /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::RevertPendingFabricData`
     pub fn revert_pending(&self) {
         let mut s = self.state.lock();
         s.pending = None;
@@ -144,7 +156,10 @@ impl FabricTable {
 
     /// Delete a committed fabric.
     ///
-    /// # Upstream: src/credentials/FabricTable.cpp::FabricTable::Delete
+    /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::Delete`
+    ///
+    /// # Errors
+    /// [`MatterError::NotFound`] if no committed fabric has `index`.
     pub fn delete_fabric(&self, index: FabricIndex) -> Result<FabricInfo> {
         let mut s = self.state.lock();
         s.committed
@@ -159,7 +174,7 @@ impl FabricTable {
 
     /// Iterate over committed fabrics.
     ///
-    /// # Upstream: src/credentials/FabricTable.cpp::FabricTable::FabricIterator
+    /// # Upstream: `src/credentials/FabricTable.cpp::FabricTable::FabricIterator`
     pub fn iter(&self) -> Vec<FabricInfo> {
         self.state.lock().committed.values().cloned().collect()
     }
@@ -193,7 +208,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/credentials/tests/TestFabricTable.cpp::TestAddNocRoot
+    /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestAddNocRoot`
     #[test]
     fn add_pending_then_commit_persists_fabric() {
         let table = FabricTable::new();
@@ -209,7 +224,7 @@ mod tests {
         assert_eq!(got.fabric_id, FabricId(1));
     }
 
-    /// # Upstream: src/credentials/tests/TestFabricTable.cpp::TestDelete
+    /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestDelete`
     #[test]
     fn delete_fabric_removes_entry() {
         let table = FabricTable::new();
@@ -223,7 +238,7 @@ mod tests {
         assert!(table.delete_fabric(idx).is_err(), "double-delete must fail");
     }
 
-    /// # Upstream: src/credentials/tests/TestFabricTable.cpp::TestIterator
+    /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestIterator`
     #[test]
     fn iterator_visits_committed_fabrics() {
         let table = FabricTable::new();

@@ -21,11 +21,11 @@ use crate::fabric::{FabricIndex, NodeId};
 
 /// Privilege levels.
 ///
-/// # Upstream: src/access/Privilege.h::Privilege
+/// # Upstream: `src/access/Privilege.h::Privilege`
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Privilege {
     View = 1,
-    /// ProxyView is a Privilege; here we collapse it into View for Phase 1.
+    /// `ProxyView` is a Privilege; here we collapse it into View for Phase 1.
     Operate = 3,
     Manage = 4,
     Administer = 5,
@@ -33,7 +33,7 @@ pub enum Privilege {
 
 /// Authentication mode through which a subject is being checked.
 ///
-/// # Upstream: src/access/AuthMode.h::AuthMode
+/// # Upstream: `src/access/AuthMode.h::AuthMode`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthMode {
     /// PASE — commissioning-mode subject (only valid pre-commit).
@@ -46,23 +46,27 @@ pub enum AuthMode {
 
 /// An ACL entry — chip's per-fabric list of who can do what.
 ///
-/// # Upstream: src/access/AccessControl.cpp::Entry
+/// # Upstream: `src/access/AccessControl.cpp::Entry`
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Entry {
     pub fabric_index: FabricIndex,
     pub privilege: Privilege,
     pub auth_mode: AuthMode,
-    /// Empty subjects + CASE/Group → wildcard for that auth_mode.
-    /// CASE entries require at least one subject (NodeId).
+    /// Empty subjects + CASE/Group → wildcard for that `auth_mode`.
+    /// CASE entries require at least one subject (`NodeId`).
     pub subjects: BTreeSet<NodeId>,
     /// Empty targets → wildcard (any cluster/endpoint).
     pub targets: Vec<Target>,
 }
 
 impl Entry {
-    /// Spec validation rules from the AclEntry.cpp validate() path.
+    /// Spec validation rules from the AclEntry.cpp `validate()` path.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::Entry::Validate
+    /// # Upstream: `src/access/AccessControl.cpp::Entry::Validate`
+    ///
+    /// # Errors
+    /// [`MatterError::Fabric`] if a CASE entry below `Administer`, or a Group
+    /// entry, has no subjects.
     pub fn validate(&self) -> Result<()> {
         match self.auth_mode {
             AuthMode::Case
@@ -82,7 +86,7 @@ impl Entry {
 
 /// Target tuple — restricts an ACL entry to a cluster/endpoint/device-type.
 ///
-/// # Upstream: src/access/AccessControl.cpp::Entry::Target
+/// # Upstream: `src/access/AccessControl.cpp::Entry::Target`
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Target {
     pub cluster: Option<u32>,
@@ -118,7 +122,7 @@ pub struct RequestPath {
 
 /// In-memory ACL store.
 ///
-/// # Upstream: src/access/AccessControl.cpp::AccessControl
+/// # Upstream: `src/access/AccessControl.cpp::AccessControl`
 #[derive(Debug, Default)]
 pub struct AccessControl {
     entries: Mutex<Vec<Entry>>,
@@ -132,7 +136,10 @@ impl AccessControl {
 
     /// Append an entry after validation.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::AccessControl::CreateEntry
+    /// # Upstream: `src/access/AccessControl.cpp::AccessControl::CreateEntry`
+    ///
+    /// # Errors
+    /// Whatever [`Entry::validate`] reports; the entry is not stored then.
     pub fn create_entry(&self, entry: Entry) -> Result<()> {
         entry.validate()?;
         self.entries.lock().push(entry);
@@ -160,7 +167,12 @@ impl AccessControl {
 
     /// Decide an authorization request.
     ///
-    /// # Upstream: src/access/AccessControl.cpp::AccessControl::Check
+    /// # Upstream: `src/access/AccessControl.cpp::AccessControl::Check`
+    ///
+    /// # Errors
+    /// [`MatterError::AccessDenied`] unless an entry of the subject's fabric and
+    /// auth mode matches the subject and the path and carries at least the
+    /// required privilege.
     pub fn check(
         &self,
         subject: SubjectDescriptor,
@@ -242,7 +254,7 @@ mod tests {
         }
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestAclValidate
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestAclValidate`
     #[test]
     fn entry_validate_rejects_no_subjects_for_case() {
         let mut e = case_view(1, 42);
@@ -253,7 +265,7 @@ mod tests {
         assert!(case_admin(1).validate().is_ok());
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestCheck
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck`
     #[test]
     fn check_allows_admin_view() {
         let ac = AccessControl::new();
@@ -266,7 +278,7 @@ mod tests {
             .expect("admin can administer");
     }
 
-    /// # Upstream: src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege
+    /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege`
     #[test]
     fn check_denies_view_only_doing_operate() {
         let ac = AccessControl::new();

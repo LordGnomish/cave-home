@@ -28,23 +28,23 @@ use crate::transport::Transport;
 
 /// chip's BLE Matter service UUID — informational here.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_SVC_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_SVC_ID`
 pub const MATTER_SERVICE_UUID: &str = "0000FFF6-0000-1000-8000-00805F9B34FB";
 
 /// chip's commissioning RX characteristic UUID.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_CHAR_1_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_CHAR_1_ID`
 pub const MATTER_RX_CHAR_UUID: &str = "18EE2EF5-263D-4559-959F-4F9C429F9D11";
 
 /// chip's commissioning TX characteristic UUID.
 ///
-/// # Upstream: src/ble/BleUUID.cpp::CHIP_BLE_CHAR_2_ID
+/// # Upstream: `src/ble/BleUUID.cpp::CHIP_BLE_CHAR_2_ID`
 pub const MATTER_TX_CHAR_UUID: &str = "18EE2EF5-263D-4559-959F-4F9C429F9D12";
 
 /// Minimum supported MTU for BTP — chip's `CHIP_BLE_DEFAULT_MTU`.
 pub const BTP_DEFAULT_MTU: u16 = 23;
 
-/// Address of an in-memory BLE peer (analogue of a real BD_ADDR).
+/// Address of an in-memory BLE peer (analogue of a real `BD_ADDR`).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct BleAddr(pub String);
 
