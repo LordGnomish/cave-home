@@ -144,7 +144,7 @@ impl WindowCoveringClient {
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("window covering {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("window covering {node:?}")))
     }
 
     /// Accessory-side update of the cached state (motion completion report).

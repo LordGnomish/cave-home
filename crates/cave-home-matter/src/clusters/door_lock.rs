@@ -71,7 +71,7 @@ impl DoorLockClient {
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("door lock {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("door lock {node:?}")))
     }
 
     /// Manufacturer-side update.
@@ -87,7 +87,7 @@ impl DoorLockClient {
                     p.len()
                 )));
             }
-            if !p.iter().all(|b| b.is_ascii_digit()) {
+            if !p.iter().all(u8::is_ascii_digit) {
                 return Err(MatterError::InvalidArgument(
                     "PIN must be ASCII digits".into(),
                 ));

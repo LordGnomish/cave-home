@@ -164,7 +164,7 @@ impl FabricTable {
         let mut s = self.state.lock();
         s.committed
             .remove(&index)
-            .ok_or_else(|| MatterError::NotFound(format!("fabric index {:?}", index)))
+            .ok_or_else(|| MatterError::NotFound(format!("fabric index {index:?}")))
     }
 
     /// Lookup a fabric by index.

@@ -55,7 +55,7 @@ impl LevelControlClient {
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("level for {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("level for {node:?}")))
     }
 }
 

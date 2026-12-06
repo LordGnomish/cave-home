@@ -215,7 +215,7 @@ impl Commissioner {
         let pos = paired
             .iter()
             .position(|p| p.node_id == node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("paired device {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("paired device {node_id:?}")))?;
         let device = paired.remove(pos);
         self.fabrics.delete_fabric(device.fabric_index)?;
         Ok(device)

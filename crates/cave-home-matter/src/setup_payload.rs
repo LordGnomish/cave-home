@@ -121,6 +121,10 @@ impl SetupPayload {
     /// [`VERSION_MAX`], the discriminator does not fit 12 bits, or the passcode
     /// is 0, above 99999998 or one of the trivial values the spec forbids.
     pub fn validate(&self) -> Result<()> {
+        const FORBIDDEN: &[u32] = &[
+            11_111_111, 22_222_222, 33_333_333, 44_444_444, 55_555_555, 66_666_666, 77_777_777,
+            88_888_888, 12_345_678, 87_654_321,
+        ];
         if self.version > VERSION_MAX {
             return Err(MatterError::SetupPayloadParse(format!(
                 "version {} > {}",
@@ -138,10 +142,6 @@ impl SetupPayload {
                 "passcode 0 or > 99999998 is forbidden by the spec".into(),
             ));
         }
-        const FORBIDDEN: &[u32] = &[
-            11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888,
-            12345678, 87654321,
-        ];
         if FORBIDDEN.contains(&self.passcode) {
             return Err(MatterError::SetupPayloadParse(
                 "trivial / forbidden passcode".into(),
@@ -372,17 +372,17 @@ pub fn parse_manual_pairing_code(code: &str) -> Result<SetupPayload> {
         .parse()
         .map_err(|_| MatterError::SetupPayloadParse("bad d3 chunk".into()))?;
 
-    // d1: 1-bit flag (long form) | 3-bit MSBits of discriminator.
-    let _is_long_form_flag = (d1 >> 3) & 0x1;
+    // d1: 1-bit flag (long form) | 3-bit MSBits of discriminator. The flag,
+    // `(d1 >> 3) & 0x1`, is not used: the code length decides the form.
     let disc_msb3 = (d1 & 0x7) as u16; // top 3 bits of the discriminator.
     // d2: 14-bit chunk; layout per upstream: high 13 bits = passcode_low, low 1 bit = disc_low
     // (chip uses non-trivial bit packing; this implementation matches the reference).
     let passcode_low14 = (d2 >> 1) & 0x3FFF;
-    let disc_lsb1 = d2 & 0x1;
+    let disc_low_bit = d2 & 0x1;
     // d3: high 13 bits of passcode.
     let passcode_high13 = d3 & 0x1FFF;
 
-    let discriminator = (disc_msb3 << 1) | disc_lsb1 as u16;
+    let discriminator = (disc_msb3 << 1) | disc_low_bit as u16;
     let passcode = ((passcode_high13 << 14) | passcode_low14) & 0x07FF_FFFF;
 
     let (vendor_id, product_id) = if code.len() == MANUAL_LONG_LEN {

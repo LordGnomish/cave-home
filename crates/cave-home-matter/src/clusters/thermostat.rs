@@ -79,7 +79,7 @@ impl ThermostatClient {
         let mut s = self.state.lock();
         let entry = s
             .get_mut(&node)
-            .ok_or_else(|| MatterError::NotFound(format!("thermostat {:?}", node)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("thermostat {node:?}")))?;
         let delta_centi = i16::from(delta_tenths_c) * 10;
         if matches!(mode, SetpointMode::Heat | SetpointMode::Both) {
             entry.heating_setpoint_centi_c = clamp_setpoint(
@@ -107,7 +107,7 @@ impl ThermostatClient {
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("thermostat {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("thermostat {node:?}")))
     }
 
     /// Report a new local temperature reading from the device.
@@ -118,7 +118,7 @@ impl ThermostatClient {
         let mut s = self.state.lock();
         let entry = s
             .get_mut(&node)
-            .ok_or_else(|| MatterError::NotFound(format!("thermostat {:?}", node)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("thermostat {node:?}")))?;
         entry.local_temperature_centi_c = centi_c;
         Ok(())
     }

@@ -111,7 +111,7 @@ impl NetworkCommissioningClient {
     pub fn connect_network(&self, node: NodeId) -> Result<()> {
         let mut s = self.state.lock();
         let entry = s.get_mut(&node).ok_or_else(|| {
-            MatterError::NotFound(format!("no Thread dataset added for {:?}", node))
+            MatterError::NotFound(format!("no Thread dataset added for {node:?}"))
         })?;
         entry.connected = true;
         Ok(())
@@ -126,7 +126,7 @@ impl NetworkCommissioningClient {
             .lock()
             .get(&node)
             .cloned()
-            .ok_or_else(|| MatterError::NotFound(format!("node {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("node {node:?}")))
     }
 }
 

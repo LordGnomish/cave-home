@@ -92,7 +92,7 @@ impl ColorControlClient {
             .lock()
             .get(&node)
             .copied()
-            .ok_or_else(|| MatterError::NotFound(format!("color state for {:?}", node)))
+            .ok_or_else(|| MatterError::NotFound(format!("color state for {node:?}")))
     }
 }
 

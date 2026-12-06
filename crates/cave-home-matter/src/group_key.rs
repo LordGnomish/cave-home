@@ -139,9 +139,7 @@ impl GroupDataProvider {
             .lock()
             .groups
             .remove(&(fabric, group))
-            .ok_or_else(|| {
-                MatterError::NotFound(format!("group {:?} on fabric {:?}", group, fabric))
-            })
+            .ok_or_else(|| MatterError::NotFound(format!("group {group:?} on fabric {fabric:?}")))
     }
 
     /// Set / overwrite a key set.

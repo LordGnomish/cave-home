@@ -83,7 +83,7 @@ impl OtaRequestor {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if !matches!(
             t.state,
             OtaState::Idle | OtaState::Delayed | OtaState::Unknown
@@ -106,7 +106,7 @@ impl OtaRequestor {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if version <= t.current_version {
             t.state = OtaState::Idle;
             t.available_version = None;
@@ -129,7 +129,7 @@ impl OtaRequestor {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         if !matches!(t.state, OtaState::Downloading) {
             return Err(MatterError::IncorrectState(format!(
                 "cannot apply from {:?}",
@@ -156,7 +156,7 @@ impl OtaRequestor {
         let mut s = self.state.lock();
         let t = s
             .get_mut(&node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("ota target {:?}", node_id)))?;
+            .ok_or_else(|| MatterError::NotFound(format!("ota target {node_id:?}")))?;
         t.state = OtaState::Idle;
         Ok(())
     }
