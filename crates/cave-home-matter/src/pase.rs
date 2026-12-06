@@ -345,15 +345,14 @@ mod tests {
 
     /// # Upstream: `src/protocols/secure_channel/tests/TestPASESession.cpp::SecurePairingHandshakeTest`
     #[test]
-    fn pase_handshake_derives_matching_keys() {
+    fn pase_handshake_derives_matching_keys() -> TestResult {
         let params = fixture_params();
-        let mut commissioner =
-            PaseSession::new_initiator(20_202_021, params.clone()).expect("initiator");
-        let mut device = PaseSession::new_responder(20_202_021, params).expect("responder");
-        device.wait_for_establishment().expect("wait");
-        commissioner.pair(&mut device).expect("pair");
-        let ki = commissioner.session_keys().expect("initiator keys");
-        let kd = device.session_keys().expect("responder keys");
+        let mut commissioner = PaseSession::new_initiator(20_202_021, params.clone())?;
+        let mut device = PaseSession::new_responder(20_202_021, params)?;
+        device.wait_for_establishment()?;
+        commissioner.pair(&mut device)?;
+        let ki = commissioner.session_keys().ok_or("initiator keys")?;
+        let kd = device.session_keys().ok_or("responder keys")?;
         assert_eq!(ki.i2r_key, kd.i2r_key, "initiator->responder key mismatch");
         assert_eq!(ki.r2i_key, kd.r2i_key, "responder->initiator key mismatch");
         assert_ne!(ki.i2r_key, ki.r2i_key, "directional keys must differ");
@@ -361,20 +360,22 @@ mod tests {
             ki.attestation_challenge, kd.attestation_challenge,
             "attestation challenge mismatch"
         );
+        Ok(())
     }
 
     #[test]
-    fn pase_handshake_rejects_mismatched_passcode() {
+    fn pase_handshake_rejects_mismatched_passcode() -> TestResult {
         let params = fixture_params();
-        let mut commissioner =
-            PaseSession::new_initiator(20_202_021, params.clone()).expect("initiator");
-        let mut device = PaseSession::new_responder(00_000_001, params).expect("responder");
-        device.wait_for_establishment().expect("wait");
-        let err = commissioner.pair(&mut device).expect_err("must reject");
-        match err {
-            MatterError::Handshake(_) => {}
-            other => panic!("unexpected error: {other:?}"),
-        }
+        let mut commissioner = PaseSession::new_initiator(20_202_021, params.clone())?;
+        let mut device = PaseSession::new_responder(1, params)?;
+        device.wait_for_establishment()?;
+        let Err(err) = commissioner.pair(&mut device) else {
+            return Err("must reject".into());
+        };
+        let MatterError::Handshake(_) = err else {
+            return Err(format!("unexpected error: {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
@@ -396,13 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn pbkdf_param_request_round_trip_includes_salt() {
+    fn pbkdf_param_request_round_trip_includes_salt() -> TestResult {
         let params = fixture_params();
-        let s = PaseSession::new_initiator(20_202_021, params.clone()).expect("init");
+        let s = PaseSession::new_initiator(20_202_021, params.clone())?;
         let blob = s.send_pbkdf_param_request();
         assert!(blob.starts_with(b"PBKDF1"));
         let want_len = 6 + 4 + params.salt.len();
         assert_eq!(blob.len(), want_len);
+        Ok(())
     }
 
     // --- Pinning tests: literal MAC and key bytes, error variants and texts --

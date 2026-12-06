@@ -519,7 +519,7 @@ mod tests {
 
     /// # Upstream: `src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadRoundtrip`
     #[test]
-    fn qr_payload_round_trip() {
+    fn qr_payload_round_trip() -> TestResult {
         let original = SetupPayload {
             version: 0,
             vendor_id: 0xFFF1,
@@ -529,15 +529,16 @@ mod tests {
             discriminator: 0xF00,
             passcode: 20_202_021,
         };
-        let qr = encode_qr_payload(&original).expect("encode");
+        let qr = encode_qr_payload(&original)?;
         assert!(qr.starts_with(QR_CODE_PREFIX));
-        let parsed = parse_qr_payload(&qr).expect("parse");
+        let parsed = parse_qr_payload(&qr)?;
         assert_eq!(parsed, original);
+        Ok(())
     }
 
     /// # Upstream: `src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadParseFromQR`
     #[test]
-    fn parses_minimal_qr_payload() {
+    fn parses_minimal_qr_payload() -> TestResult {
         let payload = SetupPayload {
             version: 0,
             vendor_id: 0x1234,
@@ -549,8 +550,8 @@ mod tests {
             discriminator: 0xABC,
             passcode: 12_345_679,
         };
-        let qr = encode_qr_payload(&payload).expect("encode");
-        let parsed = parse_qr_payload(&qr).expect("parse");
+        let qr = encode_qr_payload(&payload)?;
+        let parsed = parse_qr_payload(&qr)?;
         assert_eq!(parsed.vendor_id, 0x1234);
         assert_eq!(parsed.product_id, 0x5678);
         assert_eq!(parsed.discriminator, 0xABC);
@@ -565,20 +566,24 @@ mod tests {
                 .rendezvous_information
                 .has(RendezvousInformationFlags::ON_NETWORK)
         );
+        Ok(())
     }
 
     #[test]
-    fn rejects_qr_without_mt_prefix() {
-        let err = parse_qr_payload("XX:ABCDEFGH").expect_err("must fail");
-        match err {
-            MatterError::SetupPayloadParse(msg) => assert!(msg.contains("prefix")),
-            other => panic!("unexpected error: {other:?}"),
-        }
+    fn rejects_qr_without_mt_prefix() -> TestResult {
+        let Err(err) = parse_qr_payload("XX:ABCDEFGH") else {
+            return Err("must fail".into());
+        };
+        let MatterError::SetupPayloadParse(msg) = err else {
+            return Err(format!("unexpected error: {err:?}").into());
+        };
+        assert!(msg.contains("prefix"));
+        Ok(())
     }
 
     /// # Upstream: `src/setup_payload/tests/TestBase38.cpp::TestBase38_EncodeDecode`
     #[test]
-    fn base38_round_trip() {
+    fn base38_round_trip() -> TestResult {
         for input in [
             &b"hello"[..],
             &b"\x00\x01\x02\x03"[..],
@@ -586,9 +591,10 @@ mod tests {
             &b"!"[..],
         ] {
             let encoded = base38_encode(input);
-            let decoded = base38_decode(&encoded).expect("decode");
+            let decoded = base38_decode(&encoded)?;
             assert_eq!(decoded, input, "encode/decode mismatch for {input:?}");
         }
+        Ok(())
     }
 
     /// # Upstream: `src/setup_payload/tests/TestVerhoeff.cpp::TestVerhoeff`
@@ -618,7 +624,7 @@ mod tests {
 
     /// # Upstream: `src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_ShortRepresentation`
     #[test]
-    fn parses_manual_pairing_code_short() {
+    fn parses_manual_pairing_code_short() -> TestResult {
         // Construct an 11-digit short manual code synthetically:
         //   discriminator = 0b1010 (only 4 bits in the manual short form),
         //   passcode      = 20202021.
@@ -626,47 +632,55 @@ mod tests {
         let check = verhoeff_compute_check(&body);
         let code = format!("{body}{check}");
         assert_eq!(code.len(), MANUAL_SHORT_LEN);
-        let parsed = parse_manual_pairing_code(&code).expect("parse");
+        let parsed = parse_manual_pairing_code(&code)?;
         assert_eq!(parsed.discriminator, 0b1010);
         assert_eq!(parsed.passcode, 20_202_021);
         assert_eq!(parsed.vendor_id, 0);
         assert_eq!(parsed.product_id, 0);
+        Ok(())
     }
 
     /// # Upstream: `src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_LongRepresentation`
     #[test]
-    fn parses_manual_pairing_code_long() {
+    fn parses_manual_pairing_code_long() -> TestResult {
         let body_short = encode_manual_short(0b0011, 12_345_679);
         let body = format!("{body_short}{:05}{:05}", 0xFFF1u16, 0x8001u16);
         let check = verhoeff_compute_check(&body);
         let code = format!("{body}{check}");
         assert_eq!(code.len(), MANUAL_LONG_LEN);
-        let parsed = parse_manual_pairing_code(&code).expect("parse");
+        let parsed = parse_manual_pairing_code(&code)?;
         assert_eq!(parsed.discriminator, 0b0011);
         assert_eq!(parsed.passcode, 12_345_679);
         assert_eq!(parsed.vendor_id, 0xFFF1);
         assert_eq!(parsed.product_id, 0x8001);
+        Ok(())
     }
 
     #[test]
-    fn manual_rejects_bad_verhoeff() {
+    fn manual_rejects_bad_verhoeff() -> TestResult {
         let body = encode_manual_short(0b0001, 11_111_119);
         let bad_check = (verhoeff_compute_check(&body) + 1) % 10;
         let code = format!("{body}{bad_check}");
-        let err = parse_manual_pairing_code(&code).expect_err("bad checksum must fail");
-        match err {
-            MatterError::SetupPayloadParse(msg) => assert!(msg.contains("Verhoeff")),
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = parse_manual_pairing_code(&code) else {
+            return Err("bad checksum must fail".into());
+        };
+        let MatterError::SetupPayloadParse(msg) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        assert!(msg.contains("Verhoeff"));
+        Ok(())
     }
 
     #[test]
-    fn manual_rejects_wrong_length() {
-        let err = parse_manual_pairing_code("12345").expect_err("must fail");
-        match err {
-            MatterError::SetupPayloadParse(msg) => assert!(msg.contains("11 or 21")),
-            other => panic!("unexpected error {other:?}"),
-        }
+    fn manual_rejects_wrong_length() -> TestResult {
+        let Err(err) = parse_manual_pairing_code("12345") else {
+            return Err("must fail".into());
+        };
+        let MatterError::SetupPayloadParse(msg) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        assert!(msg.contains("11 or 21"));
+        Ok(())
     }
 
     #[test]
@@ -687,11 +701,11 @@ mod tests {
     // src/setup_payload/ManualSetupPayloadGenerator.cpp.
     fn encode_manual_short(discriminator_4: u16, passcode_27: u32) -> String {
         let disc_msb3 = (discriminator_4 >> 1) & 0x7;
-        let disc_lsb1 = discriminator_4 & 0x1;
+        let disc_low_bit = discriminator_4 & 0x1;
         let passcode_low14 = passcode_27 & 0x3FFF;
         let passcode_high13 = (passcode_27 >> 14) & 0x1FFF;
         let d1 = u32::from(disc_msb3);
-        let d2 = (passcode_low14 << 1) | u32::from(disc_lsb1);
+        let d2 = (passcode_low14 << 1) | u32::from(disc_low_bit);
         let d3 = passcode_high13;
         format!("{d1:01}{d2:05}{d3:04}")
     }

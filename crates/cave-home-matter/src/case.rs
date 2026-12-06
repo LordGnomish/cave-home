@@ -336,61 +336,61 @@ mod tests {
 
     /// # Upstream: `src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest`
     #[test]
-    fn case_handshake_derives_matching_keys() {
+    fn case_handshake_derives_matching_keys() -> TestResult {
         let (ic, rc) = pair();
-        let mut initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let mut initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         // Force matching randoms for the deterministic equality assertion.
         responder.responder_random = [9u8; 32];
 
         let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1).expect("sigma2");
-        let s3 = initiator.handle_sigma2(&s2).expect("sigma3");
+        let s2 = responder.handle_sigma1(&s1)?;
+        let s3 = initiator.handle_sigma2(&s2)?;
         let initiator_root = initiator.creds.root_ca_public_key;
-        let r_keys = responder
-            .handle_sigma3(&s3, &initiator_root)
-            .expect("rkeys")
-            .clone();
-        let i_keys = initiator.finalize_initiator().expect("ikeys").clone();
+        let r_keys = responder.handle_sigma3(&s3, &initiator_root)?.clone();
+        let i_keys = initiator.finalize_initiator()?.clone();
         assert_eq!(i_keys.i2r_key, r_keys.i2r_key);
         assert_eq!(i_keys.r2i_key, r_keys.r2i_key);
         assert_eq!(i_keys.attestation_challenge, r_keys.attestation_challenge);
+        Ok(())
     }
 
     #[test]
-    fn case_rejects_fabric_id_mismatch() {
+    fn case_rejects_fabric_id_mismatch() -> TestResult {
         let (ic, mut rc) = pair();
         rc.fabric_id = FabricId(2);
-        let initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         responder.responder_random = [9u8; 32];
         let s1 = initiator.send_sigma1();
-        let err = responder.handle_sigma1(&s1).expect_err("must reject");
-        match err {
-            MatterError::Fabric(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = responder.handle_sigma1(&s1) else {
+            return Err("must reject".into());
+        };
+        let MatterError::Fabric(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn case_rejects_root_ca_mismatch() {
+    fn case_rejects_root_ca_mismatch() -> TestResult {
         let (ic, mut rc) = pair();
         rc.root_ca_public_key = [3u8; 32];
-        let mut initiator = CaseSession::new_initiator(ic).expect("initiator");
-        let mut responder = CaseSession::new_responder(rc).expect("responder");
+        let mut initiator = CaseSession::new_initiator(ic)?;
+        let mut responder = CaseSession::new_responder(rc)?;
         responder.responder_random = [9u8; 32];
 
         let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1).expect("sigma2");
-        let s3 = initiator.handle_sigma2(&s2).expect("sigma3");
+        let s2 = responder.handle_sigma1(&s1)?;
+        let s3 = initiator.handle_sigma2(&s2)?;
         let initiator_root = initiator.creds.root_ca_public_key;
-        let err = responder
-            .handle_sigma3(&s3, &initiator_root)
-            .expect_err("must reject");
-        match err {
-            MatterError::Fabric(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = responder.handle_sigma3(&s3, &initiator_root) else {
+            return Err("must reject".into());
+        };
+        let MatterError::Fabric(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
