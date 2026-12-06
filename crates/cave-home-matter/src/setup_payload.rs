@@ -489,6 +489,8 @@ impl BitWriter {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadRoundtrip
     #[test]
     fn qr_payload_round_trip() {
@@ -666,5 +668,321 @@ mod tests {
         let d2 = (passcode_low14 << 1) | u32::from(disc_lsb1);
         let d3 = passcode_high13;
         format!("{d1:01}{d2:05}{d3:04}")
+    }
+
+    // --- Pinning tests: literal bytes, parsed values and error texts ---------
+
+    fn sample_payload(
+        version: u8,
+        vendor_id: u16,
+        product_id: u16,
+        flow: CommissioningFlow,
+        rendezvous: u8,
+        discriminator: u16,
+        passcode: u32,
+    ) -> SetupPayload {
+        SetupPayload {
+            version,
+            vendor_id,
+            product_id,
+            commissioning_flow: flow,
+            rendezvous_information: RendezvousInformationFlags(rendezvous),
+            discriminator,
+            passcode,
+        }
+    }
+
+    /// A manual-code payload: only the discriminator and the passcode vary.
+    fn manual_payload(
+        vendor_id: u16,
+        product_id: u16,
+        discriminator: u16,
+        passcode: u32,
+    ) -> SetupPayload {
+        sample_payload(
+            0,
+            vendor_id,
+            product_id,
+            CommissioningFlow::Standard,
+            RendezvousInformationFlags::BLE,
+            discriminator,
+            passcode,
+        )
+    }
+
+    /// The text of a `SetupPayloadParse` error; anything else is a test failure.
+    fn parse_error_text<T: std::fmt::Debug>(result: Result<T>) -> TestResult<String> {
+        match result {
+            Err(MatterError::SetupPayloadParse(msg)) => Ok(msg),
+            other => Err(format!("expected a setup payload parse error, got {other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn pin_base38_decode_maps_every_alphabet_char_to_its_index() -> TestResult {
+        // One character followed by the zero digit is a 2-char chunk worth
+        // the character's index, which is the single decoded byte.
+        for (index, ch) in (0u8..).zip("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.".chars()) {
+            assert_eq!(base38_decode(&format!("{ch}0"))?, [index], "char {ch:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_base38_decode_literal_bytes() -> TestResult {
+        assert_eq!(
+            hex::encode(base38_decode("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.0")?),
+            "b6d281b53425b496c8b3f86bb25a0fb1bcb2b01e562fd6"
+        );
+        // A chunk worth more than its bytes can hold keeps the low bytes.
+        assert_eq!(hex::encode(base38_decode("..")?), "a3");
+        assert_eq!(hex::encode(base38_decode("....")?), "0fd1");
+        assert_eq!(hex::encode(base38_decode(".....")?), "5f08b9");
+        assert_eq!(base38_decode("")?, Vec::<u8>::new());
+        Ok(())
+    }
+
+    #[test]
+    fn pin_base38_decode_error_texts() -> TestResult {
+        for (input, want) in [
+            ("0!", "base38: invalid char '!'"),
+            ("a0", "base38: invalid char 'a'"),
+            ("0", "base38: invalid trailing chunk of 1 char(s)"),
+            ("000", "base38: invalid trailing chunk of 3 char(s)"),
+            ("00000000", "base38: invalid trailing chunk of 3 char(s)"),
+        ] {
+            assert_eq!(parse_error_text(base38_decode(input))?, want, "{input:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_base38_encode_literal_text() -> TestResult {
+        let bytes: Vec<u8> = (0..=10).collect();
+        assert_eq!(base38_encode(&bytes), "0-E207O.50ECM90NT10");
+        assert_eq!(base38_encode(&[0xff, 0xff, 0xff]), "PLS18");
+        assert_eq!(base38_encode(&[0xff, 0xff]), "NE71");
+        assert_eq!(base38_encode(&[0xff]), "R6");
+        assert_eq!(base38_encode(&[]), "");
+        assert_eq!(base38_decode("0-E207O.50ECM90NT10")?, bytes);
+        for byte in 0..=u8::MAX {
+            assert_eq!(base38_decode(&base38_encode(&[byte]))?, [byte]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_qr_literal_strings_round_trip() -> TestResult {
+        let cases = [
+            (
+                sample_payload(
+                    0,
+                    0xFFF1,
+                    0x8001,
+                    CommissioningFlow::Standard,
+                    2,
+                    0xF00,
+                    20_202_021,
+                ),
+                "MT:-24J042C00KA0648G00",
+            ),
+            // Every field at its largest valid value.
+            (
+                sample_payload(
+                    7,
+                    0xFFFF,
+                    0xFFFF,
+                    CommissioningFlow::Custom,
+                    0xFF,
+                    0xFFF,
+                    99_999_998,
+                ),
+                "MT:PLS18T5R181DQ36B420",
+            ),
+            // Every field at its smallest valid value.
+            (
+                sample_payload(0, 0, 0, CommissioningFlow::Standard, 0, 0, 1),
+                "MT:0000000000ID0000000",
+            ),
+            (
+                sample_payload(
+                    5,
+                    0x1234,
+                    0x5678,
+                    CommissioningFlow::UserActionRequired,
+                    0x15,
+                    0xABC,
+                    12_345_679,
+                ),
+                "MT:HS.163C244.ZG46Y900",
+            ),
+        ];
+        for (expected, qr) in cases {
+            assert_eq!(encode_qr_payload(&expected)?, qr);
+            assert_eq!(parse_qr_payload(qr)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_qr_parse_error_texts() -> TestResult {
+        for (qr, want) in [
+            // Commissioning flow 3, which the encoder cannot emit.
+            ("MT:-24J0UBG00KA0648G00", "unknown commissioning flow 3"),
+            ("MT:00000", "decoded 24 bits, expected at least 88"),
+            ("XX:ABCDEFGH", "missing 'MT:' prefix"),
+        ] {
+            assert_eq!(parse_error_text(parse_qr_payload(qr))?, want, "{qr:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_bit_writer_and_reader_literal_bytes() {
+        let mut writer = BitWriter::new();
+        writer.write(0b101, 3);
+        writer.write(0xFFFF_FFFF, 27);
+        writer.write(0x1234_5678, 32);
+        writer.write(0, 4);
+        writer.write(1, 1);
+        let bytes = writer.into_bytes();
+        assert_eq!(hex::encode(&bytes), "fdffff3f9e158d0404");
+        let mut reader = BitReader::new(&bytes);
+        assert_eq!(reader.read(3), 0b101);
+        assert_eq!(reader.read(27), 0x07FF_FFFF);
+        assert_eq!(reader.read(32), 0x1234_5678);
+        assert_eq!(reader.read(4), 0);
+        assert_eq!(reader.read(1), 1);
+        assert_eq!(reader.read(0), 0);
+    }
+
+    #[test]
+    fn pin_validate_rejects_each_forbidden_passcode() -> TestResult {
+        let forbidden = [
+            11_111_111_u32,
+            22_222_222,
+            33_333_333,
+            44_444_444,
+            55_555_555,
+            66_666_666,
+            77_777_777,
+            88_888_888,
+            12_345_678,
+            87_654_321,
+        ];
+        for passcode in forbidden {
+            let rejected = manual_payload(0, 0, 0, passcode);
+            assert_eq!(
+                parse_error_text(rejected.validate())?,
+                "trivial / forbidden passcode",
+                "{passcode}"
+            );
+            for neighbour in [passcode - 1, passcode + 1] {
+                assert!(
+                    manual_payload(0, 0, 0, neighbour).validate().is_ok(),
+                    "{neighbour}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_validate_range_error_texts() -> TestResult {
+        let flow = CommissioningFlow::Standard;
+        for (rejected, want) in [
+            (sample_payload(8, 0, 0, flow, 0, 0, 1), "version 8 > 7"),
+            (
+                sample_payload(0, 0, 0, flow, 0, 0x1000, 1),
+                "discriminator out of range",
+            ),
+            (
+                sample_payload(0, 0, 0, flow, 0, 0, 0),
+                "passcode 0 or > 99999998 is forbidden by the spec",
+            ),
+            (
+                sample_payload(0, 0, 0, flow, 0, 0, 99_999_999),
+                "passcode 0 or > 99999998 is forbidden by the spec",
+            ),
+        ] {
+            assert_eq!(parse_error_text(rejected.validate())?, want);
+        }
+        assert!(
+            sample_payload(7, 0xFFFF, 0xFFFF, flow, 0xFF, 0xFFF, 99_999_998)
+                .validate()
+                .is_ok()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pin_manual_codes_literal() -> TestResult {
+        assert_eq!(
+            parse_manual_pairing_code("50669324661")?,
+            manual_payload(0, 0, 11, 40_406_290)
+        );
+        assert_eq!(
+            parse_manual_pairing_code("146257150665529327693")?,
+            manual_payload(65_529, 32_769, 3, 24_681_048)
+        );
+        assert_eq!(
+            parse_manual_pairing_code("00000200003")?,
+            manual_payload(0, 0, 0, 1)
+        );
+        // A first digit of 8 or 9 carries the long-form flag bit, which the
+        // parser reads past: only its low three bits reach the discriminator.
+        assert_eq!(
+            parse_manual_pairing_code("89999999991")?,
+            manual_payload(0, 0, 1, 29_606_735)
+        );
+        let body = "9000020000";
+        let code = format!("{body}{}", verhoeff_compute_check(body));
+        assert_eq!(
+            parse_manual_pairing_code(&code)?,
+            manual_payload(0, 0, 2, 1)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pin_manual_code_error_texts() -> TestResult {
+        for (code, want) in [
+            ("1234567890a", "manual code must be ASCII digits"),
+            ("", "manual code must be 11 or 21 digits, got 0"),
+            (
+                "123456789012",
+                "manual code must be 11 or 21 digits, got 12",
+            ),
+            ("50669324662", "Verhoeff check failed: expected 1, got 2"),
+            ("000002000065536000010", "bad VID chunk"),
+            ("000002000000001655360", "bad PID chunk"),
+            (
+                "90000100001",
+                "passcode 0 or > 99999998 is forbidden by the spec",
+            ),
+        ] {
+            assert_eq!(
+                parse_error_text(parse_manual_pairing_code(code))?,
+                want,
+                "{code:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_verhoeff_literal_check_digits() {
+        for (digits, check) in [
+            ("", 0),
+            ("0", 4),
+            ("1", 5),
+            ("236", 3),
+            ("12345", 1),
+            ("9876543210", 2),
+            ("0000000000", 5),
+            ("12345678901234567890", 1),
+        ] {
+            assert_eq!(verhoeff_compute_check(digits), check, "{digits:?}");
+        }
     }
 }

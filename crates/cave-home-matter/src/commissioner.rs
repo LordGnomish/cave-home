@@ -231,6 +231,8 @@ fn derive_device_noc(admin_pk: [u8; 32], node: NodeId) -> [u8; 32] {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn config(default_thread: bool) -> CommissionerConfig {
         let dataset = if default_thread {
             Some(ThreadOperationalDataset {
@@ -367,5 +369,192 @@ mod tests {
         let qr = crate::setup_payload::encode_qr_payload(&p).expect("encode");
         let parsed = Commissioner::decode_setup_payload(&qr).expect("decode");
         assert_eq!(parsed, p);
+    }
+
+    // --- Pinning tests: allocated ids, stored rows, error variants and texts -
+
+    fn payload_with(passcode: u32) -> SetupPayload {
+        SetupPayload {
+            version: 0,
+            vendor_id: 0xFFF1,
+            product_id: 0x8001,
+            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
+            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
+                crate::setup_payload::RendezvousInformationFlags::BLE,
+            ),
+            discriminator: 0xF00,
+            passcode,
+        }
+    }
+
+    fn device_pase(passcode: u32) -> Result<PaseSession> {
+        PaseSession::new_responder(
+            passcode,
+            PbkdfParameters {
+                iterations: 10_000,
+                salt: vec![0xAB; 16],
+            },
+        )
+    }
+
+    #[test]
+    fn pin_pair_assigns_sequential_ids_and_stores_fabric_acl_and_network() -> TestResult {
+        let fabrics = Arc::new(FabricTable::new());
+        let acl = Arc::new(AccessControl::new());
+        let network = Arc::new(NetworkCommissioningClient::new());
+        let c = Commissioner::new(
+            config(true),
+            Arc::clone(&fabrics),
+            Arc::clone(&acl),
+            Arc::clone(&network),
+        );
+        let first = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        let second = c.pair_device(&payload_with(12_345_679), device_pase(12_345_679)?)?;
+        assert_eq!(
+            first,
+            PairedDevice {
+                fabric_index: FabricIndex(1),
+                node_id: NodeId(0x1000_0000_0000_0001),
+                vendor_id: 0xFFF1,
+                product_id: 0x8001,
+                fabric_label: "Cave Home".into(),
+            }
+        );
+        assert_eq!(second.fabric_index, FabricIndex(2));
+        assert_eq!(second.node_id, NodeId(0x1000_0000_0000_0002));
+        assert_eq!(c.list_paired(), vec![first.clone(), second]);
+
+        // The committed fabric row; the device NOC is the admin NOC key with
+        // the node id XORed into its first eight bytes.
+        let mut noc = [0xDD; 32];
+        noc[0] = 0xCD;
+        noc[7] = 0xDC;
+        assert_eq!(
+            fabrics.get(FabricIndex(1)),
+            Some(FabricInfo {
+                index: FabricIndex(1),
+                fabric_id: FabricId(1),
+                node_id: first.node_id,
+                vendor_id: 0xFFF1,
+                fabric_label: "Cave Home".into(),
+                root_ca_public_key: [0xCC; 32],
+                icac_public_key: None,
+                noc_public_key: noc,
+            })
+        );
+        assert_eq!(
+            acl.entries_for_fabric(FabricIndex(1)),
+            vec![Entry {
+                fabric_index: FabricIndex(1),
+                privilege: Privilege::Administer,
+                auth_mode: AuthMode::Case,
+                subjects: std::iter::once(NodeId(0x1000_0000_0000_0001)).collect(),
+                targets: Vec::new(),
+            }]
+        );
+        assert_eq!(acl.len(), 2);
+        assert!(network.read_state(first.node_id)?.connected);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_pair_while_a_fabric_is_pending_fails_and_uses_up_a_node_id() -> TestResult {
+        let fabrics = Arc::new(FabricTable::new());
+        let c = Commissioner::new(
+            config(false),
+            Arc::clone(&fabrics),
+            Arc::new(AccessControl::new()),
+            Arc::new(NetworkCommissioningClient::new()),
+        );
+        fabrics.add_pending(FabricInfo {
+            index: FabricIndex(0),
+            fabric_id: FabricId(9),
+            node_id: NodeId(9),
+            vendor_id: 0,
+            fabric_label: "pending".into(),
+            root_ca_public_key: [1; 32],
+            icac_public_key: None,
+            noc_public_key: [2; 32],
+        })?;
+        let Err(MatterError::IncorrectState(msg)) =
+            c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)
+        else {
+            return Err("pairing succeeded while another fabric was pending".into());
+        };
+        assert_eq!(msg, "another fabric is already pending");
+        assert_eq!(c.list_paired(), Vec::new());
+        // The foreign pending fabric is left in place and can be committed.
+        assert_eq!(fabrics.commit_pending()?, FabricIndex(1));
+        // The failed attempt used up node id 1, but no fabric index.
+        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        assert_eq!(paired.node_id, NodeId(0x1000_0000_0000_0002));
+        assert_eq!(paired.fabric_index, FabricIndex(2));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_passcode_mismatch_fails_before_a_node_id_is_allocated() -> TestResult {
+        let c = commissioner(false);
+        let Err(MatterError::Handshake(msg)) =
+            c.pair_device(&payload_with(11_111_119), device_pase(22_222_229)?)
+        else {
+            return Err("a passcode mismatch was accepted".into());
+        };
+        assert_eq!(msg, "passcode or PBKDF params mismatch");
+        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        assert_eq!(paired.node_id, NodeId(0x1000_0000_0000_0001));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_node_id_counter_reaches_its_last_value() -> TestResult {
+        let c = commissioner(false);
+        *c.next_node_id_inc.lock() = u64::MAX - 1;
+        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        assert_eq!(paired.node_id, NodeId(u64::MAX));
+        let counter = *c.next_node_id_inc.lock();
+        assert_eq!(counter, u64::MAX);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_unpair_removes_the_fabric_and_reports_what_is_missing() -> TestResult {
+        let fabrics = Arc::new(FabricTable::new());
+        let c = Commissioner::new(
+            config(false),
+            Arc::clone(&fabrics),
+            Arc::new(AccessControl::new()),
+            Arc::new(NetworkCommissioningClient::new()),
+        );
+        let Err(MatterError::NotFound(msg)) = c.unpair_device(NodeId(99)) else {
+            return Err("an unknown device was unpaired".into());
+        };
+        assert_eq!(msg, "paired device NodeId(99)");
+
+        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        assert_eq!(c.unpair_device(paired.node_id)?, paired);
+        assert_eq!(fabrics.get(paired.fabric_index), None);
+        assert_eq!(fabrics.len(), 0);
+
+        // When the fabric row is already gone the device still leaves the
+        // paired list, and the fabric table's error is returned.
+        let again = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
+        fabrics.delete_fabric(again.fabric_index)?;
+        let Err(MatterError::NotFound(msg)) = c.unpair_device(again.node_id) else {
+            return Err("unpairing succeeded without a fabric row".into());
+        };
+        assert_eq!(msg, "fabric index FabricIndex(2)");
+        assert_eq!(c.list_paired(), Vec::new());
+        Ok(())
+    }
+
+    #[test]
+    fn pin_derive_device_noc_xors_the_node_id_into_the_first_eight_bytes() {
+        let out = derive_device_noc([0xDD; 32], NodeId(0x0102_0304_0506_0708));
+        assert_eq!(
+            hex::encode(out),
+            "dcdfded9d8dbdad5dddddddddddddddddddddddddddddddddddddddddddddddd"
+        );
+        assert_eq!(derive_device_noc([0; 32], NodeId(0)), [0; 32]);
     }
 }

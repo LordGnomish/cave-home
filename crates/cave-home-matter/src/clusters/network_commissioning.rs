@@ -128,6 +128,8 @@ impl ClusterClient for NetworkCommissioningClient {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn dataset() -> ThreadOperationalDataset {
         ThreadOperationalDataset {
             network_name: "cave-home-Thread".into(),
@@ -185,5 +187,41 @@ mod tests {
         let mut d = dataset();
         d.master_key = [0; 16];
         assert!(d.validate().is_err());
+    }
+
+    // --- Pinning test: per-node state, error variants and texts -------------
+
+    #[test]
+    fn pin_connect_marks_only_the_named_node_and_error_texts() -> TestResult {
+        let c = NetworkCommissioningClient::new();
+        c.add_thread_network(NodeId(1), dataset())?;
+        c.add_thread_network(NodeId(2), dataset())?;
+        c.connect_network(NodeId(2))?;
+        assert_eq!(
+            c.read_state(NodeId(1))?,
+            ProvisioningState {
+                dataset: dataset(),
+                connected: false,
+            }
+        );
+        assert_eq!(
+            c.read_state(NodeId(2))?,
+            ProvisioningState {
+                dataset: dataset(),
+                connected: true,
+            }
+        );
+        let Err(MatterError::NotFound(msg)) = c.connect_network(NodeId(3)) else {
+            return Err("a node without a dataset was connected".into());
+        };
+        assert_eq!(msg, "no Thread dataset added for NodeId(3)");
+        let Err(MatterError::NotFound(msg)) = c.read_state(NodeId(3)) else {
+            return Err("an unknown node has a state".into());
+        };
+        assert_eq!(msg, "node NodeId(3)");
+        // Adding a dataset again resets the connected flag.
+        c.add_thread_network(NodeId(2), dataset())?;
+        assert!(!c.read_state(NodeId(2))?.connected);
+        Ok(())
     }
 }

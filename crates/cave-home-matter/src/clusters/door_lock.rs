@@ -99,6 +99,8 @@ impl ClusterClient for DoorLockClient {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor
     #[test]
     fn lock_door_transitions_state() {
@@ -137,5 +139,40 @@ mod tests {
             c.read_state(n).expect("read"),
             DoorLockState::NotFullyLocked
         );
+    }
+
+    // --- Pinning test: PIN validation boundaries, error variants and texts --
+
+    #[test]
+    fn pin_pin_validation_boundaries_and_error_texts() -> TestResult {
+        let c = DoorLockClient::new();
+        let n = NodeId(1);
+        let accepted: [&[u8]; 3] = [b"0000", b"9999999999", b"0123456789"];
+        for pin in accepted {
+            assert_eq!(c.lock_door(n, Some(pin))?, DoorLockState::Locked);
+        }
+        // `/` and `:` are the bytes on either side of the ASCII digits.
+        let rejected: [(&[u8], &str); 7] = [
+            (b"", "PIN length 0 not in [4,10]"),
+            (b"123", "PIN length 3 not in [4,10]"),
+            (b"12345678901", "PIN length 11 not in [4,10]"),
+            (b"12a4", "PIN must be ASCII digits"),
+            (b"123/", "PIN must be ASCII digits"),
+            (b":234", "PIN must be ASCII digits"),
+            (b"12\xb24", "PIN must be ASCII digits"),
+        ];
+        for (pin, want) in rejected {
+            let Err(MatterError::InvalidArgument(msg)) = c.unlock_door(n, Some(pin)) else {
+                return Err(format!("PIN {pin:?} was accepted").into());
+            };
+            assert_eq!(msg, want, "{pin:?}");
+        }
+        // A rejected command leaves the state alone.
+        assert_eq!(c.read_state(n)?, DoorLockState::Locked);
+        let Err(MatterError::NotFound(msg)) = c.read_state(NodeId(2)) else {
+            return Err("an unknown lock has a state".into());
+        };
+        assert_eq!(msg, "door lock NodeId(2)");
+        Ok(())
     }
 }

@@ -178,6 +178,8 @@ impl FabricTable {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn sample(fabric: u64, node: u64) -> FabricInfo {
         FabricInfo {
             index: FabricIndex(0),
@@ -266,5 +268,86 @@ mod tests {
         let table = FabricTable::new();
         table.add_pending(sample(1, 1)).expect("first");
         assert!(table.add_pending(sample(2, 2)).is_err());
+    }
+
+    // --- Pinning tests: index allocation, iteration order, error texts -------
+
+    #[test]
+    fn pin_indices_are_sequential_and_not_reused_after_a_revert() -> TestResult {
+        let table = FabricTable::new();
+        assert_eq!(table.add_pending(sample(1, 1))?, FabricIndex(1));
+        table.revert_pending();
+        assert_eq!(table.add_pending(sample(2, 2))?, FabricIndex(2));
+        assert_eq!(table.commit_pending()?, FabricIndex(2));
+        assert_eq!(table.add_pending(sample(3, 3))?, FabricIndex(3));
+        assert_eq!(table.commit_pending()?, FabricIndex(3));
+        // Iteration is in index order.
+        let mut seen = Vec::new();
+        for fabric in table.iter() {
+            seen.push((fabric.index, fabric.fabric_id));
+        }
+        assert_eq!(
+            seen,
+            vec![(FabricIndex(2), FabricId(2)), (FabricIndex(3), FabricId(3))]
+        );
+        assert_eq!(table.get(FabricIndex(1)), None);
+        assert_eq!(
+            table.get(FabricIndex(2)).map(|f| f.node_id),
+            Some(NodeId(2))
+        );
+        assert_eq!(table.len(), 2);
+        assert!(!table.is_empty());
+        Ok(())
+    }
+
+    /// Pins what the allocator does today, not what it should do: the index
+    /// counter saturates at 255, so the 256th fabric is handed index 255 again
+    /// and its commit replaces the row that was there.
+    #[test]
+    fn pin_index_allocation_saturates_at_255() -> TestResult {
+        let table = FabricTable::new();
+        for n in 1..=255 {
+            table.add_pending(sample(n, n))?;
+            table.commit_pending()?;
+        }
+        assert_eq!(table.len(), 255);
+        assert_eq!(
+            table.get(FabricIndex(255)).map(|f| f.fabric_id),
+            Some(FabricId(255))
+        );
+        assert_eq!(table.add_pending(sample(256, 256))?, FabricIndex(255));
+        assert_eq!(table.commit_pending()?, FabricIndex(255));
+        assert_eq!(table.len(), 255);
+        assert_eq!(
+            table.get(FabricIndex(255)).map(|f| f.fabric_id),
+            Some(FabricId(256))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pin_error_variants_and_texts() -> TestResult {
+        let table = FabricTable::new();
+        let Err(MatterError::IncorrectState(msg)) = table.commit_pending() else {
+            return Err("a commit without a pending fabric succeeded".into());
+        };
+        assert_eq!(msg, "no fabric pending; cannot commit");
+        table.add_pending(sample(1, 1))?;
+        let Err(MatterError::IncorrectState(msg)) = table.add_pending(sample(2, 2)) else {
+            return Err("a second pending fabric was accepted".into());
+        };
+        assert_eq!(msg, "another fabric is already pending");
+        table.commit_pending()?;
+        let Err(MatterError::AlreadyExists(msg)) = table.add_pending(sample(1, 1)) else {
+            return Err("a duplicate fabric was accepted".into());
+        };
+        assert_eq!(msg, "fabric FabricId(1) node NodeId(1) already committed");
+        let Err(MatterError::NotFound(msg)) = table.delete_fabric(FabricIndex(9)) else {
+            return Err("a missing fabric was deleted".into());
+        };
+        assert_eq!(msg, "fabric index FabricIndex(9)");
+        // Neither rejected attempt used up an index.
+        assert_eq!(table.add_pending(sample(2, 2))?, FabricIndex(2));
+        Ok(())
     }
 }

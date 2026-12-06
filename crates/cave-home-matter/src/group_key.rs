@@ -177,6 +177,8 @@ impl GroupDataProvider {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/credentials/tests/TestGroupDataProvider.cpp::TestKeySets
     #[test]
     fn set_and_get_group_keyset_round_trips() {
@@ -257,5 +259,25 @@ mod tests {
     fn remove_returns_not_found_for_missing() {
         let p = GroupDataProvider::new();
         assert!(p.remove_group_info(FabricIndex(99), GroupId(1)).is_err());
+    }
+
+    // --- Pinning test: error text -------------------------------------------
+
+    #[test]
+    fn pin_remove_group_info_returns_the_row_then_reports_it_missing() -> TestResult {
+        let p = GroupDataProvider::new();
+        let info = GroupInfo {
+            fabric: FabricIndex(99),
+            group: GroupId(1),
+            name: "Salon".into(),
+        };
+        p.set_group_info(info.clone())?;
+        assert_eq!(p.remove_group_info(FabricIndex(99), GroupId(1))?, info);
+        let Err(MatterError::NotFound(msg)) = p.remove_group_info(FabricIndex(99), GroupId(1))
+        else {
+            return Err("a removed group was removed again".into());
+        };
+        assert_eq!(msg, "group GroupId(1) on fabric FabricIndex(99)");
+        Ok(())
     }
 }

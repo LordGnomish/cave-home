@@ -100,6 +100,8 @@ impl ClusterClient for ColorControlClient {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/tests/cluster-objects/TestColorControl.cpp::TestMoveToHueAndSaturation
     #[test]
     fn move_to_hue_sat_records_target() {
@@ -130,5 +132,62 @@ mod tests {
     fn move_to_hue_sat_rejects_oversaturated() {
         let c = ColorControlClient::new();
         assert!(c.move_to_hue_and_saturation(NodeId(1), 0, 255, 0).is_err());
+    }
+
+    // --- Pinning tests: stored state, error variants and texts --------------
+
+    #[test]
+    fn pin_each_move_updates_only_its_own_attributes() -> TestResult {
+        let c = ColorControlClient::new();
+        let n = NodeId(1);
+        c.move_to_hue_and_saturation(n, 255, 254, 0)?;
+        c.move_to_color_temperature(n, 0xFFEF, 0)?;
+        assert_eq!(
+            c.read_state(n)?,
+            ColorState {
+                hue: 255,
+                saturation: 254,
+                color_temp_mireds: 0xFFEF,
+            }
+        );
+        c.move_to_color_temperature(n, 1, 0)?;
+        c.move_to_hue_and_saturation(n, 0, 0, 0)?;
+        assert_eq!(
+            c.read_state(n)?,
+            ColorState {
+                hue: 0,
+                saturation: 0,
+                color_temp_mireds: 1,
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pin_error_variants_and_texts() -> TestResult {
+        let c = ColorControlClient::new();
+        let Err(MatterError::InvalidArgument(msg)) =
+            c.move_to_hue_and_saturation(NodeId(1), 0, 255, 0)
+        else {
+            return Err("saturation 255 was accepted".into());
+        };
+        assert_eq!(msg, "saturation 255 > 254");
+        for mireds in [0, 0xFFF0, u16::MAX] {
+            let Err(MatterError::InvalidArgument(msg)) =
+                c.move_to_color_temperature(NodeId(1), mireds, 0)
+            else {
+                return Err(format!("{mireds} mireds was accepted").into());
+            };
+            assert_eq!(
+                msg,
+                format!("color temperature mireds {mireds} out of range")
+            );
+        }
+        // A rejected command creates no state.
+        let Err(MatterError::NotFound(msg)) = c.read_state(NodeId(1)) else {
+            return Err("a rejected command left state behind".into());
+        };
+        assert_eq!(msg, "color state for NodeId(1)");
+        Ok(())
     }
 }

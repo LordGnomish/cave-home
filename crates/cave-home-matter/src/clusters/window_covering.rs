@@ -175,6 +175,8 @@ mod tests {
     use crate::error::MatterError;
     use crate::fabric::NodeId;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen
     #[test]
     fn up_or_open_drives_toward_open() {
@@ -272,5 +274,83 @@ mod tests {
     fn cluster_id_is_window_covering() {
         use crate::clusters::ClusterClient;
         assert_eq!(WindowCoveringClient::new().cluster_id(), 0x0102);
+    }
+
+    // --- Pinning tests: returned and stored state, error texts --------------
+
+    fn covering(lift: u16, tilt: u16, status: OperationalStatus) -> CoveringState {
+        CoveringState {
+            lift_percent100ths: lift,
+            tilt_percent100ths: tilt,
+            status,
+        }
+    }
+
+    #[test]
+    fn pin_direction_and_returned_state_for_lift_and_tilt() -> TestResult {
+        let c = WindowCoveringClient::new();
+        let n = NodeId(1);
+        assert_eq!(
+            c.go_to_lift_percentage(n, PERCENT100THS_MAX)?,
+            covering(10_000, 0, OperationalStatus::Closing)
+        );
+        // Commanding the current position is no motion.
+        assert_eq!(
+            c.go_to_lift_percentage(n, PERCENT100THS_MAX)?,
+            covering(10_000, 0, OperationalStatus::Stopped)
+        );
+        assert_eq!(
+            c.go_to_tilt_percentage(n, 1)?,
+            covering(10_000, 1, OperationalStatus::Closing)
+        );
+        assert_eq!(
+            c.go_to_tilt_percentage(n, 0)?,
+            covering(10_000, 0, OperationalStatus::Opening)
+        );
+        assert_eq!(
+            c.go_to_tilt_percentage(n, 0)?,
+            covering(10_000, 0, OperationalStatus::Stopped)
+        );
+        assert_eq!(
+            c.go_to_lift_percentage(n, 9_999)?,
+            covering(9_999, 0, OperationalStatus::Opening)
+        );
+        assert_eq!(
+            c.read_state(n)?,
+            covering(9_999, 0, OperationalStatus::Opening)
+        );
+        assert_eq!(
+            c.stop_motion(n)?,
+            covering(9_999, 0, OperationalStatus::Stopped)
+        );
+        assert_eq!(
+            c.read_state(n)?,
+            covering(9_999, 0, OperationalStatus::Stopped)
+        );
+        // Stopping an unknown node creates the default state.
+        assert_eq!(c.stop_motion(NodeId(2))?, CoveringState::default());
+        assert_eq!(c.read_state(NodeId(2))?, CoveringState::default());
+        Ok(())
+    }
+
+    #[test]
+    fn pin_error_variants_and_texts() -> TestResult {
+        let c = WindowCoveringClient::new();
+        let Err(MatterError::InvalidArgument(msg)) = c.go_to_tilt_percentage(NodeId(1), 10_001)
+        else {
+            return Err("a tilt of 100.01 % was accepted".into());
+        };
+        assert_eq!(msg, "percent100ths 10001 > 10000");
+        let Err(MatterError::InvalidArgument(msg)) = c.go_to_lift_percentage(NodeId(1), u16::MAX)
+        else {
+            return Err("a lift of 655.35 % was accepted".into());
+        };
+        assert_eq!(msg, "percent100ths 65535 > 10000");
+        // A rejected command creates no state.
+        let Err(MatterError::NotFound(msg)) = c.read_state(NodeId(1)) else {
+            return Err("a rejected command left state behind".into());
+        };
+        assert_eq!(msg, "window covering NodeId(1)");
+        Ok(())
     }
 }

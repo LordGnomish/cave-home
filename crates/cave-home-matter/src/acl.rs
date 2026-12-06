@@ -206,6 +206,8 @@ impl AccessControl {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn case_admin(fabric: u8) -> Entry {
         Entry {
             fabric_index: FabricIndex(fabric),
@@ -322,5 +324,55 @@ mod tests {
         assert_eq!(ac.entries_for_fabric(FabricIndex(1)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(2)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(3)).len(), 0);
+    }
+
+    // --- Pinning test: the decision for each filter and privilege ----------
+
+    #[test]
+    fn pin_check_privilege_ladder_and_filters() -> TestResult {
+        let ac = AccessControl::new();
+        let mut manage = case_view(1, 0x42);
+        manage.privilege = Privilege::Manage;
+        manage.targets.push(Target {
+            cluster: Some(0x0006),
+            endpoint: Some(2),
+            device_type: None,
+        });
+        ac.create_entry(manage)?;
+        let path = req(0x0006, 2);
+        for allowed in [Privilege::View, Privilege::Operate, Privilege::Manage] {
+            ac.check(subj(1, 0x42), path, allowed)?;
+        }
+        let group_subject = SubjectDescriptor {
+            auth_mode: AuthMode::Group,
+            ..subj(1, 0x42)
+        };
+        for (subject, request, required) in [
+            (subj(1, 0x42), path, Privilege::Administer),
+            (subj(1, 0x43), path, Privilege::View),
+            (subj(2, 0x42), path, Privilege::View),
+            (subj(1, 0x42), req(0x0006, 1), Privilege::View),
+            (subj(1, 0x42), req(0x0008, 2), Privilege::View),
+            (group_subject, path, Privilege::View),
+        ] {
+            assert!(
+                matches!(
+                    ac.check(subject, request, required),
+                    Err(MatterError::AccessDenied)
+                ),
+                "{subject:?} {request:?} {required:?}"
+            );
+        }
+        // A later entry grants what the first one does not.
+        ac.create_entry(case_admin(1))?;
+        ac.check(subj(1, 0x43), req(0x0008, 9), Privilege::Administer)?;
+        assert_eq!(ac.len(), 2);
+        ac.reset();
+        assert!(ac.is_empty());
+        assert!(matches!(
+            ac.check(subj(1, 0x42), path, Privilege::View),
+            Err(MatterError::AccessDenied)
+        ));
+        Ok(())
     }
 }

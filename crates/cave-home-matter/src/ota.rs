@@ -160,6 +160,8 @@ impl OtaRequestor {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage
     #[test]
     fn trigger_immediate_query_records_attempt() {
@@ -209,5 +211,87 @@ mod tests {
     fn unknown_target_errors() {
         let r = OtaRequestor::new();
         assert!(r.trigger_immediate_query(NodeId(99)).is_err());
+    }
+
+    // --- Pinning tests: state snapshots, error variants and texts -----------
+
+    #[test]
+    fn pin_unknown_target_error_texts() -> TestResult {
+        let r = OtaRequestor::new();
+        let want = "ota target NodeId(7)";
+        let Err(MatterError::NotFound(msg)) = r.trigger_immediate_query(NodeId(7)) else {
+            return Err("an unknown target was queried".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.record_query_response(NodeId(7), 1) else {
+            return Err("a response for an unknown target was recorded".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.apply_update(NodeId(7)) else {
+            return Err("an unknown target was updated".into());
+        };
+        assert_eq!(msg, want);
+        let Err(MatterError::NotFound(msg)) = r.notify_update_applied(NodeId(7)) else {
+            return Err("an unknown target was notified".into());
+        };
+        assert_eq!(msg, want);
+        Ok(())
+    }
+
+    #[test]
+    fn pin_state_machine_snapshots_and_state_error_texts() -> TestResult {
+        let r = OtaRequestor::new();
+        r.register(NodeId(1), 5);
+        let queried = r.trigger_immediate_query(NodeId(1))?;
+        assert_eq!(
+            queried,
+            OtaTarget {
+                node_id: NodeId(1),
+                state: OtaState::Querying,
+                current_version: 5,
+                available_version: None,
+                last_query_count: 1,
+                last_apply_count: 0,
+            }
+        );
+        assert_eq!(r.target(NodeId(1)), Some(queried));
+        let Err(MatterError::IncorrectState(msg)) = r.trigger_immediate_query(NodeId(1)) else {
+            return Err("a second query was accepted while querying".into());
+        };
+        assert_eq!(msg, "cannot query in state Querying");
+
+        // The same version is not an update.
+        r.record_query_response(NodeId(1), 5)?;
+        assert_eq!(
+            r.target(NodeId(1)).map(|t| (t.state, t.available_version)),
+            Some((OtaState::Idle, None))
+        );
+        let Err(MatterError::IncorrectState(msg)) = r.apply_update(NodeId(1)) else {
+            return Err("an update was applied without a download".into());
+        };
+        assert_eq!(msg, "cannot apply from Idle");
+
+        r.record_query_response(NodeId(1), 6)?;
+        assert_eq!(
+            r.target(NodeId(1)).map(|t| (t.state, t.available_version)),
+            Some((OtaState::Downloading, Some(6)))
+        );
+        let applied = r.apply_update(NodeId(1))?;
+        assert_eq!(
+            applied,
+            OtaTarget {
+                node_id: NodeId(1),
+                state: OtaState::Applying,
+                current_version: 6,
+                available_version: None,
+                last_query_count: 1,
+                last_apply_count: 1,
+            }
+        );
+        assert_eq!(r.target(NodeId(1)), Some(applied));
+        r.notify_update_applied(NodeId(1))?;
+        assert_eq!(r.target(NodeId(1)).map(|t| t.state), Some(OtaState::Idle));
+        assert_eq!(r.iter_targets().len(), 1);
+        Ok(())
     }
 }

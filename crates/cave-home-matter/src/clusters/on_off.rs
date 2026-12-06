@@ -81,6 +81,8 @@ impl ClusterClient for OnOffClient {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/tests/cluster-objects/TestOnOff.cpp::TestCommandToggle
     #[test]
     fn toggle_flips_attribute() {
@@ -107,5 +109,21 @@ mod tests {
     fn read_before_command_returns_not_found() {
         let c = OnOffClient::new();
         assert!(c.read_on_off(NodeId(99)).is_err());
+    }
+
+    // --- Pinning test: toggle from the default, error text -------------------
+
+    #[test]
+    fn pin_toggle_on_an_unknown_node_starts_from_off() -> TestResult {
+        let c = OnOffClient::new();
+        assert!(c.toggle(NodeId(3))?);
+        assert!(c.read_on_off(NodeId(3))?);
+        assert!(!c.toggle(NodeId(3))?);
+        assert!(!c.read_on_off(NodeId(3))?);
+        let Err(MatterError::NotFound(msg)) = c.read_on_off(NodeId(4)) else {
+            return Err("an unknown node has an on-off state".into());
+        };
+        assert_eq!(msg, "on-off state for NodeId(4)");
+        Ok(())
     }
 }

@@ -308,6 +308,8 @@ pub struct Spake2pP256Sha256;
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     fn fixture_params() -> PbkdfParameters {
         PbkdfParameters {
             iterations: 10_000,
@@ -378,5 +380,179 @@ mod tests {
         assert!(blob.starts_with(b"PBKDF1"));
         let want_len = 6 + 4 + params.salt.len();
         assert_eq!(blob.len(), want_len);
+    }
+
+    // --- Pinning tests: literal MAC and key bytes, error variants and texts --
+
+    #[test]
+    fn pin_pake_commitment_literal_bytes_for_each_key_length() {
+        // The domain separator is the HMAC key. Lengths on both sides of the
+        // 64-byte SHA-256 block cover the zero-padded and the hashed key form.
+        let params = fixture_params();
+        let material: Vec<u8> = (1..=100).collect();
+        for (len, want) in [
+            (
+                0,
+                "1d75b0d1e9897a8dc737b349b9375cb1730fe2fc75779dc577b479d273decb24",
+            ),
+            (
+                1,
+                "1dfca2a33376cfbba2956008a6315e8c42154bed3c961729642c3a4739511dee",
+            ),
+            (
+                5,
+                "793561efc1cd72374dee791ea46b9401310a77a2f9bd5917cc03b66f281eb024",
+            ),
+            (
+                32,
+                "93a16c5d1732d17ee6d7cb35a2f540115cf5894077ea93e1c34254b0dff8c733",
+            ),
+            (
+                63,
+                "2ab2ccb6f41e86f372c469d29798df5b3e5dbac224bb77d34dc7528a159e36d0",
+            ),
+            (
+                64,
+                "077d053fa020a1a1399a5f04507f05ac26744c2757b50f7dd8b475253922bfea",
+            ),
+            (
+                65,
+                "47e109ef7984408e666d041143a8a28059653dce43ea56f5c0275bb5452f275e",
+            ),
+            (
+                100,
+                "7ad54a4f1db346ff42a1e0d110a6df307887c19ddfb2355d83d04ebe1a40ce9c",
+            ),
+        ] {
+            assert_eq!(
+                hex::encode(pake_commitment(&material[..len], 20_202_021, &params)),
+                want,
+                "key length {len}"
+            );
+        }
+        assert_eq!(
+            hex::encode(pake_commitment(b"Pake1", 20_202_021, &params)),
+            "557c81463ffbb2da15ef96fa7e98df9f38e31e7db6b47578627689ce2516cb02"
+        );
+        assert_eq!(
+            hex::encode(pake_commitment(b"Pake2", u32::MAX, &params)),
+            "d4bf20d7db247e92d1896375a9c0a4041429ed11069d36ba20b55047a40ffe7b"
+        );
+    }
+
+    #[test]
+    fn pin_pake_proof_and_shared_secret_literal_bytes() -> TestResult {
+        let a = [0x11; 32];
+        let b = [0x22; 32];
+        let proof = pake_proof(b"i->r", &a, &b, 20_202_021);
+        assert_eq!(
+            hex::encode(proof),
+            "2d133f850273793418d5c4e4aa3c06dd7894bbe79957bf4250065e9483f76ec6"
+        );
+        assert_eq!(
+            hex::encode(pake_proof(b"r->i", &a, &b, 0)),
+            "0d34e202fd7c24de985c1f32f7e32be893f3fae0c6c931de9a7da7b7d6197906"
+        );
+        assert_eq!(
+            hex::encode(pake_shared_secret(&a, &b, 20_202_021)),
+            "fef3b4e084111de3ba6ede2eb1663cf0878c4dd1d9c8402c642bc84d11a27460"
+        );
+        verify_pake_proof(b"i->r", &a, &b, 20_202_021, &proof)?;
+        // The other direction, another passcode, swapped commitments.
+        for (direction, first, second, passcode) in [
+            (&b"r->i"[..], &a, &b, 20_202_021),
+            (&b"i->r"[..], &a, &b, 20_202_022),
+            (&b"i->r"[..], &b, &a, 20_202_021),
+        ] {
+            let Err(MatterError::Handshake(msg)) =
+                verify_pake_proof(direction, first, second, passcode, &proof)
+            else {
+                return Err("a proof verified against the wrong inputs".into());
+            };
+            assert_eq!(msg, "PAKE proof verification failed");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pin_pair_derives_literal_session_keys() -> TestResult {
+        let params = fixture_params();
+        let mut commissioner = PaseSession::new_initiator(20_202_021, params.clone())?;
+        let mut device = PaseSession::new_responder(20_202_021, params)?;
+        let returned = commissioner.pair(&mut device)?.clone();
+        assert_eq!(
+            hex::encode(returned.i2r_key),
+            "ce12d8e9ad5bc86061bd8a93c912f24a"
+        );
+        assert_eq!(
+            hex::encode(returned.r2i_key),
+            "6537253f65c604fe0b89a803028904f6"
+        );
+        assert_eq!(
+            hex::encode(returned.attestation_challenge),
+            "02e06f7f2e7bbc86f2d32bfe4be1a683"
+        );
+        // Both ends store what the initiator was handed.
+        assert_eq!(commissioner.session_keys(), Some(&returned));
+        assert_eq!(device.session_keys(), Some(&returned));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_derive_secure_session_stores_and_returns_literal_keys() -> TestResult {
+        let mut session = PaseSession::new_initiator(20_202_021, fixture_params())?;
+        assert_eq!(session.session_keys(), None);
+        let returned = session.derive_secure_session(b"shared secret")?.clone();
+        assert_eq!(
+            hex::encode(returned.i2r_key),
+            "f19603b2356e9a32ef9db25988f2c627"
+        );
+        assert_eq!(
+            hex::encode(returned.r2i_key),
+            "426d11b02f59dd0016a1869d642ef589"
+        );
+        assert_eq!(
+            hex::encode(returned.attestation_challenge),
+            "298779e0d22f332a29c32b834a7d2fa0"
+        );
+        assert_eq!(session.session_keys(), Some(&returned));
+        // A second derivation replaces the stored keys.
+        let replaced = session.derive_secure_session(b"another secret")?.clone();
+        assert_ne!(replaced, returned);
+        assert_eq!(session.session_keys(), Some(&replaced));
+        Ok(())
+    }
+
+    #[test]
+    fn pin_pair_error_variants_and_texts() -> TestResult {
+        let params = fixture_params();
+        let mut initiator = PaseSession::new_initiator(20_202_021, params.clone())?;
+        let mut responder = PaseSession::new_responder(20_202_021, params.clone())?;
+        let Err(MatterError::IncorrectState(msg)) = responder.pair(&mut initiator) else {
+            return Err("a responder drove the handshake".into());
+        };
+        assert_eq!(msg, "pair() must be invoked initiator-on-responder");
+        let mut other = PaseSession::new_responder(20_202_022, params)?;
+        let Err(MatterError::Handshake(msg)) = initiator.pair(&mut other) else {
+            return Err("a passcode mismatch was accepted".into());
+        };
+        assert_eq!(msg, "passcode or PBKDF params mismatch");
+        assert_eq!(initiator.session_keys(), None);
+        assert_eq!(other.session_keys(), None);
+        let Err(MatterError::IncorrectState(msg)) = initiator.wait_for_establishment() else {
+            return Err("an initiator waited for establishment".into());
+        };
+        assert_eq!(msg, "wait_for_establishment is responder-only");
+        Ok(())
+    }
+
+    #[test]
+    fn pin_pbkdf_param_request_literal_bytes() -> TestResult {
+        let session = PaseSession::new_initiator(20_202_021, fixture_params())?;
+        assert_eq!(
+            hex::encode(session.send_pbkdf_param_request()),
+            "50424b44463110270000112233445566778899aabbccddeeff00"
+        );
+        Ok(())
     }
 }

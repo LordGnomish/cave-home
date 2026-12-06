@@ -66,6 +66,8 @@ impl ClusterClient for LevelControlClient {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     /// # Upstream: src/app/tests/cluster-objects/TestLevelControl.cpp::TestMoveToLevel
     #[test]
     fn move_to_level_records_target() {
@@ -83,5 +85,27 @@ mod tests {
             MatterError::InvalidArgument(_) => {}
             other => panic!("unexpected error {other:?}"),
         }
+    }
+
+    // --- Pinning test: level bounds, error variants and texts ---------------
+
+    #[test]
+    fn pin_level_bounds_and_error_texts() -> TestResult {
+        let c = LevelControlClient::new();
+        c.move_to_level(NodeId(1), LEVEL_MAX, u16::MAX)?;
+        assert_eq!(c.read_level(NodeId(1))?, 254);
+        c.move_to_level(NodeId(1), LEVEL_MIN, 0)?;
+        assert_eq!(c.read_level(NodeId(1))?, 0);
+        let Err(MatterError::InvalidArgument(msg)) = c.move_to_level(NodeId(1), 255, 0) else {
+            return Err("level 255 was accepted".into());
+        };
+        assert_eq!(msg, "level 255 > 254");
+        // The rejected command left the level alone.
+        assert_eq!(c.read_level(NodeId(1))?, 0);
+        let Err(MatterError::NotFound(msg)) = c.read_level(NodeId(2)) else {
+            return Err("an unknown node has a level".into());
+        };
+        assert_eq!(msg, "level for NodeId(2)");
+        Ok(())
     }
 }
