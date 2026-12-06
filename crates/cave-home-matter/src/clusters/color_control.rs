@@ -115,22 +115,24 @@ mod tests {
 
     /// # Upstream: `src/app/tests/cluster-objects/TestColorControl.cpp::TestMoveToHueAndSaturation`
     #[test]
-    fn move_to_hue_sat_records_target() {
+    fn move_to_hue_sat_records_target() -> TestResult {
         let c = ColorControlClient::new();
         let n = NodeId(1);
-        c.move_to_hue_and_saturation(n, 120, 200, 0).expect("move");
-        let st = c.read_state(n).expect("read");
+        c.move_to_hue_and_saturation(n, 120, 200, 0)?;
+        let st = c.read_state(n)?;
         assert_eq!(st.hue, 120);
         assert_eq!(st.saturation, 200);
+        Ok(())
     }
 
     #[test]
-    fn move_to_color_temperature_records_target() {
+    fn move_to_color_temperature_records_target() -> TestResult {
         let c = ColorControlClient::new();
         let n = NodeId(1);
-        c.move_to_color_temperature(n, 153, 0).expect("move"); // ~6500K
-        let st = c.read_state(n).expect("read");
+        c.move_to_color_temperature(n, 153, 0)?; // ~6500K
+        let st = c.read_state(n)?;
         assert_eq!(st.color_temp_mireds, 153);
+        Ok(())
     }
 
     #[test]

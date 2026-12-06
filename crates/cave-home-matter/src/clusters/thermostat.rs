@@ -148,7 +148,7 @@ mod tests {
 
     /// # Upstream: `src/app/tests/cluster-objects/TestThermostat.cpp::TestSetpointRaiseLower`
     #[test]
-    fn setpoint_raise_lower_updates_setpoint() {
+    fn setpoint_raise_lower_updates_setpoint() -> TestResult {
         let c = ThermostatClient::new();
         let n = NodeId(1);
         c.register(
@@ -159,15 +159,14 @@ mod tests {
                 local_temperature_centi_c: 2050,
             },
         );
-        let st = c
-            .setpoint_raise_lower(n, SetpointMode::Heat, 5)
-            .expect("raise");
+        let st = c.setpoint_raise_lower(n, SetpointMode::Heat, 5)?;
         assert_eq!(st.heating_setpoint_centi_c, 2150);
         assert_eq!(st.cooling_setpoint_centi_c, 2400);
+        Ok(())
     }
 
     #[test]
-    fn setpoint_clamps_to_household_range() {
+    fn setpoint_clamps_to_household_range() -> TestResult {
         let c = ThermostatClient::new();
         let n = NodeId(1);
         c.register(
@@ -178,11 +177,10 @@ mod tests {
                 local_temperature_centi_c: 0,
             },
         );
-        let st = c
-            .setpoint_raise_lower(n, SetpointMode::Both, 50)
-            .expect("raise");
+        let st = c.setpoint_raise_lower(n, SetpointMode::Both, 50)?;
         assert_eq!(st.heating_setpoint_centi_c, 3500);
         assert_eq!(st.cooling_setpoint_centi_c, 3500);
+        Ok(())
     }
 
     #[test]
@@ -195,13 +193,14 @@ mod tests {
     }
 
     #[test]
-    fn record_local_temperature_round_trips() {
+    fn record_local_temperature_round_trips() -> TestResult {
         let c = ThermostatClient::new();
         let n = NodeId(1);
         c.register(n, ThermostatState::default());
-        c.record_local_temperature(n, 2230).expect("record");
-        let st = c.read_state(n).expect("read");
+        c.record_local_temperature(n, 2230)?;
+        let st = c.read_state(n)?;
         assert_eq!(st.local_temperature_centi_c, 2230);
+        Ok(())
     }
 
     // --- Pinning tests: setpoint arithmetic at the edges, error texts -------

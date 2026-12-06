@@ -102,24 +102,26 @@ mod tests {
 
     /// # Upstream: `src/app/tests/cluster-objects/TestOnOff.cpp::TestCommandToggle`
     #[test]
-    fn toggle_flips_attribute() {
+    fn toggle_flips_attribute() -> TestResult {
         let c = OnOffClient::new();
         let n = NodeId(1);
-        c.off(n).expect("off");
-        assert!(!c.read_on_off(n).expect("read"));
-        assert!(c.toggle(n).expect("toggle"));
-        assert!(c.read_on_off(n).expect("read"));
-        assert!(!c.toggle(n).expect("toggle"));
+        c.off(n)?;
+        assert!(!c.read_on_off(n)?);
+        assert!(c.toggle(n)?);
+        assert!(c.read_on_off(n)?);
+        assert!(!c.toggle(n)?);
+        Ok(())
     }
 
     #[test]
-    fn on_off_round_trip() {
+    fn on_off_round_trip() -> TestResult {
         let c = OnOffClient::new();
         let n = NodeId(7);
-        c.on(n).expect("on");
-        assert!(c.read_on_off(n).expect("read"));
-        c.off(n).expect("off");
-        assert!(!c.read_on_off(n).expect("read"));
+        c.on(n)?;
+        assert!(c.read_on_off(n)?);
+        c.off(n)?;
+        assert!(!c.read_on_off(n)?);
+        Ok(())
     }
 
     #[test]

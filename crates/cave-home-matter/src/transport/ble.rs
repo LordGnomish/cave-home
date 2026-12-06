@@ -126,41 +126,45 @@ impl Transport for BleTransport {
 mod tests {
     use super::*;
 
+    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
     #[tokio::test]
-    async fn ble_in_memory_round_trip() {
+    async fn ble_in_memory_round_trip() -> TestResult {
         let commissioner = BleTransport::new("commissioner-addr");
         let device = BleTransport::new("device-addr");
         commissioner.connect(&device);
 
-        commissioner
-            .send("device-addr", b"sigma1")
-            .await
-            .expect("send");
-        let (peer, frame) = device.recv().await.expect("recv");
+        commissioner.send("device-addr", b"sigma1").await?;
+        let (peer, frame) = device.recv().await?;
         assert_eq!(peer, "commissioner-addr");
         assert_eq!(frame, b"sigma1");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn ble_send_to_unknown_peer_errors() {
+    async fn ble_send_to_unknown_peer_errors() -> TestResult {
         let t = BleTransport::new("a");
-        let err = t.send("b", b"x").await.expect_err("must fail");
-        match err {
-            MatterError::Transport(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = t.send("b", b"x").await else {
+            return Err("must fail".into());
+        };
+        let MatterError::Transport(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[tokio::test]
-    async fn ble_send_rejects_oversized_frame() {
+    async fn ble_send_rejects_oversized_frame() -> TestResult {
         let a = BleTransport::new("a");
         let b = BleTransport::new("b");
         a.connect(&b);
         let big = vec![0u8; usize::from(BTP_DEFAULT_MTU) * 16 + 1];
-        let err = a.send("b", &big).await.expect_err("oversized must fail");
-        match err {
-            MatterError::Transport(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = a.send("b", &big).await else {
+            return Err("oversized must fail".into());
+        };
+        let MatterError::Transport(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 }

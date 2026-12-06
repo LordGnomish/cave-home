@@ -114,16 +114,14 @@ mod tests {
 
     /// # Upstream: `src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor`
     #[test]
-    fn lock_door_transitions_state() {
+    fn lock_door_transitions_state() -> TestResult {
         let c = DoorLockClient::new();
         let n = NodeId(1);
-        assert_eq!(c.lock_door(n, None).expect("lock"), DoorLockState::Locked);
-        assert_eq!(c.read_state(n).expect("read"), DoorLockState::Locked);
-        assert_eq!(
-            c.unlock_door(n, None).expect("unlock"),
-            DoorLockState::Unlocked
-        );
-        assert_eq!(c.read_state(n).expect("read"), DoorLockState::Unlocked);
+        assert_eq!(c.lock_door(n, None)?, DoorLockState::Locked);
+        assert_eq!(c.read_state(n)?, DoorLockState::Locked);
+        assert_eq!(c.unlock_door(n, None)?, DoorLockState::Unlocked);
+        assert_eq!(c.read_state(n)?, DoorLockState::Unlocked);
+        Ok(())
     }
 
     #[test]
@@ -142,14 +140,12 @@ mod tests {
     }
 
     #[test]
-    fn report_state_overrides_internal_view() {
+    fn report_state_overrides_internal_view() -> TestResult {
         let c = DoorLockClient::new();
         let n = NodeId(7);
         c.report_state(n, DoorLockState::NotFullyLocked);
-        assert_eq!(
-            c.read_state(n).expect("read"),
-            DoorLockState::NotFullyLocked
-        );
+        assert_eq!(c.read_state(n)?, DoorLockState::NotFullyLocked);
+        Ok(())
     }
 
     // --- Pinning test: PIN validation boundaries, error variants and texts --

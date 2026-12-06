@@ -158,22 +158,24 @@ mod tests {
 
     /// # Upstream: `src/app/tests/network-commissioning/TestNetworkCommissioning.cpp::TestAddThreadNetwork`
     #[test]
-    fn add_thread_network_records_dataset() {
+    fn add_thread_network_records_dataset() -> TestResult {
         let c = NetworkCommissioningClient::new();
         let n = NodeId(1);
-        c.add_thread_network(n, dataset()).expect("add");
-        let st = c.read_state(n).expect("read");
+        c.add_thread_network(n, dataset())?;
+        let st = c.read_state(n)?;
         assert_eq!(st.dataset.network_name, "cave-home-Thread");
         assert!(!st.connected);
+        Ok(())
     }
 
     #[test]
-    fn connect_network_flips_flag() {
+    fn connect_network_flips_flag() -> TestResult {
         let c = NetworkCommissioningClient::new();
         let n = NodeId(1);
-        c.add_thread_network(n, dataset()).expect("add");
-        c.connect_network(n).expect("connect");
-        assert!(c.read_state(n).expect("read").connected);
+        c.add_thread_network(n, dataset())?;
+        c.connect_network(n)?;
+        assert!(c.read_state(n)?.connected);
+        Ok(())
     }
 
     #[test]

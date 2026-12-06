@@ -76,21 +76,24 @@ mod tests {
 
     /// # Upstream: `src/app/tests/cluster-objects/TestLevelControl.cpp::TestMoveToLevel`
     #[test]
-    fn move_to_level_records_target() {
+    fn move_to_level_records_target() -> TestResult {
         let c = LevelControlClient::new();
         let n = NodeId(1);
-        c.move_to_level(n, 128, 5).expect("move");
-        assert_eq!(c.read_level(n).expect("read"), 128);
+        c.move_to_level(n, 128, 5)?;
+        assert_eq!(c.read_level(n)?, 128);
+        Ok(())
     }
 
     #[test]
-    fn move_to_level_rejects_out_of_range() {
+    fn move_to_level_rejects_out_of_range() -> TestResult {
         let c = LevelControlClient::new();
-        let err = c.move_to_level(NodeId(1), 255, 0).expect_err("must reject");
-        match err {
-            MatterError::InvalidArgument(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = c.move_to_level(NodeId(1), 255, 0) else {
+            return Err("must reject".into());
+        };
+        let MatterError::InvalidArgument(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     // --- Pinning test: level bounds, error variants and texts ---------------

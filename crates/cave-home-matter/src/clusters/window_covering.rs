@@ -196,76 +196,82 @@ mod tests {
 
     /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen`
     #[test]
-    fn up_or_open_drives_toward_open() {
+    fn up_or_open_drives_toward_open() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(1);
         // Start fully closed, then command up/open.
-        c.down_or_close(n).expect("close");
-        let st = c.up_or_open(n).expect("open");
+        c.down_or_close(n)?;
+        let st = c.up_or_open(n)?;
         assert_eq!(st.lift_percent100ths, 0);
         assert_eq!(st.status, OperationalStatus::Opening);
+        Ok(())
     }
 
     /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose`
     #[test]
-    fn down_or_close_drives_toward_closed() {
+    fn down_or_close_drives_toward_closed() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(2);
-        let st = c.down_or_close(n).expect("close");
+        let st = c.down_or_close(n)?;
         assert_eq!(st.lift_percent100ths, PERCENT100THS_MAX);
         assert_eq!(st.status, OperationalStatus::Closing);
+        Ok(())
     }
 
     /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage`
     #[test]
-    fn go_to_lift_percentage_records_target() {
+    fn go_to_lift_percentage_records_target() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(3);
-        let st = c.go_to_lift_percentage(n, 5000).expect("go");
+        let st = c.go_to_lift_percentage(n, 5000)?;
         assert_eq!(st.lift_percent100ths, 5000);
-        assert_eq!(c.read_state(n).expect("read").lift_percent100ths, 5000);
+        assert_eq!(c.read_state(n)?.lift_percent100ths, 5000);
+        Ok(())
     }
 
     #[test]
-    fn go_to_lift_percentage_rejects_out_of_range() {
+    fn go_to_lift_percentage_rejects_out_of_range() -> TestResult {
         let c = WindowCoveringClient::new();
-        let err = c
-            .go_to_lift_percentage(NodeId(4), PERCENT100THS_MAX + 1)
-            .expect_err("must reject");
-        match err {
-            MatterError::InvalidArgument(_) => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        let Err(err) = c.go_to_lift_percentage(NodeId(4), PERCENT100THS_MAX + 1) else {
+            return Err("must reject".into());
+        };
+        let MatterError::InvalidArgument(_) = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn go_to_lift_percentage_direction_is_closing_when_increasing() {
+    fn go_to_lift_percentage_direction_is_closing_when_increasing() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(5);
         // Default is fully open (0); moving to 3000 closes.
-        let st = c.go_to_lift_percentage(n, 3000).expect("go");
+        let st = c.go_to_lift_percentage(n, 3000)?;
         assert_eq!(st.status, OperationalStatus::Closing);
+        Ok(())
     }
 
     /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage`
     #[test]
-    fn go_to_tilt_percentage_records_target() {
+    fn go_to_tilt_percentage_records_target() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(6);
-        let st = c.go_to_tilt_percentage(n, 2500).expect("go");
+        let st = c.go_to_tilt_percentage(n, 2500)?;
         assert_eq!(st.tilt_percent100ths, 2500);
+        Ok(())
     }
 
     /// # Upstream: `src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion`
     #[test]
-    fn stop_motion_halts_motion() {
+    fn stop_motion_halts_motion() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(7);
-        c.down_or_close(n).expect("close");
-        let st = c.stop_motion(n).expect("stop");
+        c.down_or_close(n)?;
+        let st = c.stop_motion(n)?;
         assert_eq!(st.status, OperationalStatus::Stopped);
         // Position is preserved across a stop.
         assert_eq!(st.lift_percent100ths, PERCENT100THS_MAX);
+        Ok(())
     }
 
     #[test]
@@ -275,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn report_state_overrides_internal_view() {
+    fn report_state_overrides_internal_view() -> TestResult {
         let c = WindowCoveringClient::new();
         let n = NodeId(8);
         let reported = CoveringState {
@@ -284,7 +290,8 @@ mod tests {
             status: OperationalStatus::Stopped,
         };
         c.report_state(n, reported);
-        assert_eq!(c.read_state(n).expect("read"), reported);
+        assert_eq!(c.read_state(n)?, reported);
+        Ok(())
     }
 
     #[test]
