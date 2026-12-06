@@ -268,48 +268,45 @@ mod tests {
 
     /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck`
     #[test]
-    fn check_allows_admin_view() {
+    fn check_allows_admin_view() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("admin can view");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)
-            .expect("admin can operate");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Administer)
-            .expect("admin can administer");
+        ac.create_entry(case_admin(1))?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Administer)?;
+        Ok(())
     }
 
     /// # Upstream: `src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege`
     #[test]
-    fn check_denies_view_only_doing_operate() {
+    fn check_denies_view_only_doing_operate() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_view(1, 0x42)).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("view ok");
-        let err = ac
-            .check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate)
-            .expect_err("operate must be denied");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(case_view(1, 0x42))?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        let Err(err) = ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::Operate) else {
+            return Err("operate must be denied".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn check_filters_by_fabric() {
+    fn check_filters_by_fabric() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        let err = ac
-            .check(subj(2, 0x42), req(0x0006, 1), Privilege::View)
-            .expect_err("other fabric must deny");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(case_admin(1))?;
+        let Err(err) = ac.check(subj(2, 0x42), req(0x0006, 1), Privilege::View) else {
+            return Err("other fabric must deny".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn check_filters_by_target_cluster() {
+    fn check_filters_by_target_cluster() -> TestResult {
         let mut e = case_admin(1);
         e.targets.push(Target {
             cluster: Some(0x0006),
@@ -317,26 +314,26 @@ mod tests {
             device_type: None,
         });
         let ac = AccessControl::new();
-        ac.create_entry(e).expect("create");
-        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)
-            .expect("matching cluster ok");
-        let err = ac
-            .check(subj(1, 0x42), req(0x0008, 1), Privilege::View)
-            .expect_err("non-matching cluster must deny");
-        match err {
-            MatterError::AccessDenied => {}
-            other => panic!("unexpected error {other:?}"),
-        }
+        ac.create_entry(e)?;
+        ac.check(subj(1, 0x42), req(0x0006, 1), Privilege::View)?;
+        let Err(err) = ac.check(subj(1, 0x42), req(0x0008, 1), Privilege::View) else {
+            return Err("non-matching cluster must deny".into());
+        };
+        let MatterError::AccessDenied = err else {
+            return Err(format!("unexpected error {err:?}").into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn entries_for_fabric_filters() {
+    fn entries_for_fabric_filters() -> TestResult {
         let ac = AccessControl::new();
-        ac.create_entry(case_admin(1)).expect("create");
-        ac.create_entry(case_admin(2)).expect("create");
+        ac.create_entry(case_admin(1))?;
+        ac.create_entry(case_admin(2))?;
         assert_eq!(ac.entries_for_fabric(FabricIndex(1)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(2)).len(), 1);
         assert_eq!(ac.entries_for_fabric(FabricIndex(3)).len(), 0);
+        Ok(())
     }
 
     // --- Pinning test: the decision for each filter and privilege ----------

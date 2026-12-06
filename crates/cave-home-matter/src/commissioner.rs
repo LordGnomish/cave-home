@@ -286,7 +286,7 @@ mod tests {
 
     /// # Upstream: `src/controller/tests/TestCommissioner.cpp::TestPairDevice`
     #[test]
-    fn pair_device_drives_pase_then_case() {
+    fn pair_device_drives_pase_then_case() -> TestResult {
         let c = commissioner(true);
         let payload = SetupPayload {
             version: 0,
@@ -305,16 +305,16 @@ mod tests {
                 iterations: 10_000,
                 salt: vec![0xAB; 16],
             },
-        )
-        .expect("device pase");
-        let paired = c.pair_device(&payload, device_pase).expect("pair");
+        )?;
+        let paired = c.pair_device(&payload, device_pase)?;
         assert_eq!(paired.vendor_id, 0xFFF1);
         assert_eq!(paired.fabric_label, "Cave Home");
         assert_eq!(c.list_paired().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn pair_device_then_unpair_removes_fabric() {
+    fn pair_device_then_unpair_removes_fabric() -> TestResult {
         let c = commissioner(false);
         let payload = SetupPayload {
             version: 0,
@@ -333,16 +333,16 @@ mod tests {
                 iterations: 10_000,
                 salt: vec![0xAB; 16],
             },
-        )
-        .expect("device pase");
-        let paired = c.pair_device(&payload, device_pase).expect("pair");
-        let removed = c.unpair_device(paired.node_id).expect("unpair");
+        )?;
+        let paired = c.pair_device(&payload, device_pase)?;
+        let removed = c.unpair_device(paired.node_id)?;
         assert_eq!(removed.node_id, paired.node_id);
         assert_eq!(c.list_paired().len(), 0);
+        Ok(())
     }
 
     #[test]
-    fn pair_rejects_passcode_mismatch() {
+    fn pair_rejects_passcode_mismatch() -> TestResult {
         let c = commissioner(false);
         let payload = SetupPayload {
             version: 0,
@@ -361,9 +361,9 @@ mod tests {
                 iterations: 10_000,
                 salt: vec![0xAB; 16],
             },
-        )
-        .expect("device pase");
+        )?;
         assert!(c.pair_device(&payload, device_pase).is_err());
+        Ok(())
     }
 
     #[test]
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[test]
-    fn decode_setup_payload_qr_round_trip() {
+    fn decode_setup_payload_qr_round_trip() -> TestResult {
         let p = SetupPayload {
             version: 0,
             vendor_id: 0xFFF1,
@@ -385,9 +385,10 @@ mod tests {
             discriminator: 0xF00,
             passcode: 20_202_021,
         };
-        let qr = crate::setup_payload::encode_qr_payload(&p).expect("encode");
-        let parsed = Commissioner::decode_setup_payload(&qr).expect("decode");
+        let qr = crate::setup_payload::encode_qr_payload(&p)?;
+        let parsed = Commissioner::decode_setup_payload(&qr)?;
         assert_eq!(parsed, p);
+        Ok(())
     }
 
     // --- Pinning tests: allocated ids, stored rows, error variants and texts -

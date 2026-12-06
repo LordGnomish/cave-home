@@ -194,7 +194,7 @@ mod tests {
 
     /// # Upstream: `src/credentials/tests/TestGroupDataProvider.cpp::TestKeySets`
     #[test]
-    fn set_and_get_group_keyset_round_trips() {
+    fn set_and_get_group_keyset_round_trips() -> TestResult {
         let p = GroupDataProvider::new();
         let ks = GroupKeySet {
             fabric: FabricIndex(1),
@@ -205,25 +205,27 @@ mod tests {
                 key: [0xAA; 16],
             }],
         };
-        p.set_group_key(ks.clone()).expect("set");
-        let got = p.get_group_key(FabricIndex(1), KeysetId(42)).expect("get");
+        p.set_group_key(ks.clone())?;
+        let got = p.get_group_key(FabricIndex(1), KeysetId(42)).ok_or("get")?;
         assert_eq!(got, ks);
+        Ok(())
     }
 
     /// # Upstream: `src/credentials/tests/TestGroupDataProvider.cpp::TestGroupInfo`
     #[test]
-    fn set_and_get_group_info_round_trips() {
+    fn set_and_get_group_info_round_trips() -> TestResult {
         let p = GroupDataProvider::new();
         let info = GroupInfo {
             fabric: FabricIndex(1),
             group: GroupId(0x0005),
             name: "Salon".into(),
         };
-        p.set_group_info(info.clone()).expect("set");
+        p.set_group_info(info.clone())?;
         assert_eq!(
             p.get_group_info(FabricIndex(1), GroupId(0x0005)),
             Some(info)
         );
+        Ok(())
     }
 
     #[test]
@@ -250,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn iter_filters_by_fabric() {
+    fn iter_filters_by_fabric() -> TestResult {
         let p = GroupDataProvider::new();
         for (f, g, n) in [
             (1u8, 0x10u16, "Salon"),
@@ -261,11 +263,11 @@ mod tests {
                 fabric: FabricIndex(f),
                 group: GroupId(g),
                 name: n.into(),
-            })
-            .expect("set");
+            })?;
         }
         assert_eq!(p.iter_groups(FabricIndex(1)).len(), 2);
         assert_eq!(p.iter_groups(FabricIndex(2)).len(), 1);
+        Ok(())
     }
 
     #[test]

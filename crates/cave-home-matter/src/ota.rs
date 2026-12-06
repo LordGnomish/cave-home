@@ -186,40 +186,43 @@ mod tests {
 
     /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage`
     #[test]
-    fn trigger_immediate_query_records_attempt() {
+    fn trigger_immediate_query_records_attempt() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 1);
-        let target = r.trigger_immediate_query(NodeId(1)).expect("query");
+        let target = r.trigger_immediate_query(NodeId(1))?;
         assert_eq!(target.state, OtaState::Querying);
         assert_eq!(target.last_query_count, 1);
+        Ok(())
     }
 
     /// # Upstream: `src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate`
     #[test]
-    fn apply_update_transitions_state() {
+    fn apply_update_transitions_state() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 1);
-        r.trigger_immediate_query(NodeId(1)).expect("query");
-        r.record_query_response(NodeId(1), 2).expect("response");
-        let after_apply = r.apply_update(NodeId(1)).expect("apply");
+        r.trigger_immediate_query(NodeId(1))?;
+        r.record_query_response(NodeId(1), 2)?;
+        let after_apply = r.apply_update(NodeId(1))?;
         assert_eq!(after_apply.state, OtaState::Applying);
         assert_eq!(after_apply.current_version, 2);
         assert_eq!(after_apply.last_apply_count, 1);
-        r.notify_update_applied(NodeId(1)).expect("notify");
-        let final_state = r.target(NodeId(1)).expect("target");
+        r.notify_update_applied(NodeId(1))?;
+        let final_state = r.target(NodeId(1)).ok_or("target")?;
         assert_eq!(final_state.state, OtaState::Idle);
         assert_eq!(final_state.current_version, 2);
+        Ok(())
     }
 
     #[test]
-    fn query_response_lower_version_does_not_download() {
+    fn query_response_lower_version_does_not_download() -> TestResult {
         let r = OtaRequestor::new();
         r.register(NodeId(1), 5);
-        r.trigger_immediate_query(NodeId(1)).expect("query");
-        r.record_query_response(NodeId(1), 4).expect("response");
-        let target = r.target(NodeId(1)).expect("target");
+        r.trigger_immediate_query(NodeId(1))?;
+        r.record_query_response(NodeId(1), 4)?;
+        let target = r.target(NodeId(1)).ok_or("target")?;
         assert_eq!(target.state, OtaState::Idle);
         assert!(target.available_version.is_none());
+        Ok(())
     }
 
     #[test]

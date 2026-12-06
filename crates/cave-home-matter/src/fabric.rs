@@ -230,47 +230,46 @@ mod tests {
 
     /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestAddNocRoot`
     #[test]
-    fn add_pending_then_commit_persists_fabric() {
+    fn add_pending_then_commit_persists_fabric() -> TestResult {
         let table = FabricTable::new();
-        let idx = table
-            .add_pending(sample(1, 0x1000_0000_0000_0001))
-            .expect("pending");
+        let idx = table.add_pending(sample(1, 0x1000_0000_0000_0001))?;
         assert_eq!(idx.0, 1, "first fabric index should be 1");
         assert_eq!(table.len(), 0, "still 0 until commit");
-        let committed = table.commit_pending().expect("commit");
+        let committed = table.commit_pending()?;
         assert_eq!(committed, idx);
         assert_eq!(table.len(), 1);
-        let got = table.get(idx).expect("get");
+        let got = table.get(idx).ok_or("get")?;
         assert_eq!(got.fabric_id, FabricId(1));
+        Ok(())
     }
 
     /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestDelete`
     #[test]
-    fn delete_fabric_removes_entry() {
+    fn delete_fabric_removes_entry() -> TestResult {
         let table = FabricTable::new();
-        table
-            .add_pending(sample(1, 0x1000_0000_0000_0001))
-            .expect("pending");
-        let idx = table.commit_pending().expect("commit");
-        let removed = table.delete_fabric(idx).expect("delete");
+        table.add_pending(sample(1, 0x1000_0000_0000_0001))?;
+        let idx = table.commit_pending()?;
+        let removed = table.delete_fabric(idx)?;
         assert_eq!(removed.fabric_id, FabricId(1));
         assert_eq!(table.len(), 0);
         assert!(table.delete_fabric(idx).is_err(), "double-delete must fail");
+        Ok(())
     }
 
     /// # Upstream: `src/credentials/tests/TestFabricTable.cpp::TestIterator`
     #[test]
-    fn iterator_visits_committed_fabrics() {
+    fn iterator_visits_committed_fabrics() -> TestResult {
         let table = FabricTable::new();
         for (f, n) in [(1u64, 0x10u64), (2, 0x20), (3, 0x30)] {
-            table.add_pending(sample(f, n)).expect("pending");
-            table.commit_pending().expect("commit");
+            table.add_pending(sample(f, n))?;
+            table.commit_pending()?;
         }
         let fabrics = table.iter();
         assert_eq!(fabrics.len(), 3);
         let mut ids: Vec<u64> = fabrics.map(|f| f.fabric_id.0).collect();
-        ids.sort();
+        ids.sort_unstable();
         assert_eq!(ids, vec![1, 2, 3]);
+        Ok(())
     }
 
     #[test]
@@ -282,27 +281,30 @@ mod tests {
     }
 
     #[test]
-    fn add_pending_rejects_duplicate_after_commit() {
+    fn add_pending_rejects_duplicate_after_commit() -> TestResult {
         let table = FabricTable::new();
-        table.add_pending(sample(1, 1)).expect("pending");
-        table.commit_pending().expect("commit");
+        table.add_pending(sample(1, 1))?;
+        table.commit_pending()?;
         assert!(table.add_pending(sample(1, 1)).is_err());
+        Ok(())
     }
 
     #[test]
-    fn revert_pending_drops_pending() {
+    fn revert_pending_drops_pending() -> TestResult {
         let table = FabricTable::new();
-        table.add_pending(sample(1, 1)).expect("pending");
+        table.add_pending(sample(1, 1))?;
         table.revert_pending();
         // Now we can add another.
-        table.add_pending(sample(2, 2)).expect("second pending");
+        table.add_pending(sample(2, 2))?;
+        Ok(())
     }
 
     #[test]
-    fn add_pending_rejects_concurrent_pending() {
+    fn add_pending_rejects_concurrent_pending() -> TestResult {
         let table = FabricTable::new();
-        table.add_pending(sample(1, 1)).expect("first");
+        table.add_pending(sample(1, 1))?;
         assert!(table.add_pending(sample(2, 2)).is_err());
+        Ok(())
     }
 
     // --- Pinning tests: index allocation, iteration order, error texts -------
