@@ -16,6 +16,7 @@
 //!   form and routes it through this parser.
 
 use crate::error::{MatterError, Result};
+use crate::num::{low_u8, low_u16};
 
 /// Reserved chip well-known QR prefix.
 ///
@@ -186,12 +187,13 @@ pub fn base38_decode(input: &str) -> Result<Vec<u8>> {
         let mut value: u32 = 0;
         for j in (0..chunk).rev() {
             let c = bytes[i + j];
-            let idx = BASE38_ALPHABET
-                .iter()
-                .position(|&a| a == c)
+            // The character's position in the alphabet, counted as a `u32`.
+            let idx = (0u32..)
+                .zip(BASE38_ALPHABET)
+                .find_map(|(index, &a)| (a == c).then_some(index))
                 .ok_or_else(|| {
                     MatterError::SetupPayloadParse(format!("base38: invalid char {:?}", c as char))
-                })? as u32;
+                })?;
             value = value * 38 + idx;
         }
         for k in 0..decoded_bytes {
@@ -257,12 +259,12 @@ pub fn parse_qr_payload(qr: &str) -> Result<SetupPayload> {
         )));
     }
     let mut reader = BitReader::new(&bytes);
-    let version = reader.read(VERSION_FIELD_BITS) as u8;
-    let vendor_id = reader.read(VENDOR_ID_FIELD_BITS) as u16;
-    let product_id = reader.read(PRODUCT_ID_FIELD_BITS) as u16;
-    let flow_bits = reader.read(COMMISSIONING_FLOW_FIELD_BITS) as u8;
-    let rendezvous = reader.read(RENDEZVOUS_INFO_FIELD_BITS) as u8;
-    let discriminator = reader.read(DISCRIMINATOR_FIELD_BITS) as u16;
+    let version = low_u8(reader.read(VERSION_FIELD_BITS));
+    let vendor_id = low_u16(reader.read(VENDOR_ID_FIELD_BITS));
+    let product_id = low_u16(reader.read(PRODUCT_ID_FIELD_BITS));
+    let flow_bits = low_u8(reader.read(COMMISSIONING_FLOW_FIELD_BITS));
+    let rendezvous = low_u8(reader.read(RENDEZVOUS_INFO_FIELD_BITS));
+    let discriminator = low_u16(reader.read(DISCRIMINATOR_FIELD_BITS));
     let passcode = reader.read(PASSCODE_FIELD_BITS);
 
     let payload = SetupPayload {

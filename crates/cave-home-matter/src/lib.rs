@@ -41,6 +41,7 @@ pub mod controller;
 pub mod error;
 pub mod fabric;
 pub mod group_key;
+mod num;
 pub mod ota;
 pub mod pase;
 pub mod prelude;
