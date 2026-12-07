@@ -17,8 +17,8 @@
 //! this file that calls the constructor.
 
 use cave_home_alarm::{
-    AlarmCommand, AlarmError, AlarmPanel, AlarmState, CodeCredential, ConfigError, PanelConfig,
-    Seconds, UserCode, Zone,
+    AfterSiren, AlarmCommand, AlarmError, AlarmPanel, AlarmState, CodeCredential, CodeToArm,
+    ConfigError, PanelConfig, Seconds, TripResponse, UserCode, Zone,
 };
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -63,10 +63,26 @@ const fn config_with_times(
         exit,
         entry,
         siren,
-        arm_requires_code,
-        home_instant,
-        night_instant,
-        stay_triggered,
+        if arm_requires_code {
+            CodeToArm::Required
+        } else {
+            CodeToArm::Optional
+        },
+        if home_instant {
+            TripResponse::Instant
+        } else {
+            TripResponse::EntryDelay
+        },
+        if night_instant {
+            TripResponse::Instant
+        } else {
+            TripResponse::EntryDelay
+        },
+        if stay_triggered {
+            AfterSiren::StayTriggered
+        } else {
+            AfterSiren::ReturnToArmed
+        },
     )
 }
 

@@ -326,7 +326,7 @@ impl AlarmPanel {
 mod tests {
     use super::*;
     use crate::code::CodeError;
-    use crate::config::ConfigError;
+    use crate::config::{AfterSiren, CodeToArm, ConfigError, TripResponse};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -341,7 +341,15 @@ mod tests {
 
     /// exit 10, entry 5, siren 20, code required, no instant, auto-return.
     fn standard_cfg() -> Result<PanelConfig, ConfigError> {
-        PanelConfig::new(10, 5, 20, true, false, false, false)
+        PanelConfig::new(
+            10,
+            5,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )
     }
 
     #[test]
@@ -408,7 +416,15 @@ mod tests {
 
     #[test]
     fn zero_exit_delay_arms_immediately() -> TestResult {
-        let cfg = PanelConfig::new(0, 5, 20, true, false, false, false)?;
+        let cfg = PanelConfig::new(
+            0,
+            5,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         assert_eq!(
             p.apply_with_code(AlarmCommand::ArmAway, &code("1379")?),
@@ -420,7 +436,15 @@ mod tests {
 
     #[test]
     fn zero_entry_delay_triggers_immediately_on_trip() -> TestResult {
-        let cfg = PanelConfig::new(10, 0, 20, true, false, false, false)?;
+        let cfg = PanelConfig::new(
+            10,
+            0,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         p.apply_with_code(AlarmCommand::ArmAway, &code("1379")?)?;
         p.tick(10);
@@ -431,7 +455,15 @@ mod tests {
     #[test]
     fn instant_home_zone_triggers_without_entry_delay() -> TestResult {
         // Home instant: an interior trip in home mode sounds immediately.
-        let cfg = PanelConfig::new(0, 30, 20, true, true, false, false)?;
+        let cfg = PanelConfig::new(
+            0,
+            30,
+            20,
+            CodeToArm::Required,
+            TripResponse::Instant,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         p.apply_with_code(AlarmCommand::ArmHome, &code("1379")?)?;
         assert_eq!(p.state(), AlarmState::ArmedHome);
@@ -441,7 +473,15 @@ mod tests {
 
     #[test]
     fn home_mode_bypasses_interior_motion_when_not_instant() -> TestResult {
-        let cfg = PanelConfig::new(0, 30, 20, true, false, false, false)?;
+        let cfg = PanelConfig::new(
+            0,
+            30,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         p.apply_with_code(AlarmCommand::ArmHome, &code("1379")?)?;
         // Interior motion in home mode (not instant) is bypassed: people move.
@@ -453,7 +493,15 @@ mod tests {
 
     #[test]
     fn instant_night_zone_triggers_without_entry_delay() -> TestResult {
-        let cfg = PanelConfig::new(0, 30, 20, true, false, true, false)?;
+        let cfg = PanelConfig::new(
+            0,
+            30,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::Instant,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         p.apply_with_code(AlarmCommand::ArmNight, &code("1379")?)?;
         assert_eq!(p.sensor_trip(Zone::Interior), AlarmState::Triggered);
@@ -475,7 +523,15 @@ mod tests {
 
     #[test]
     fn triggered_stays_when_config_says_stay() -> TestResult {
-        let cfg = PanelConfig::new(10, 5, 20, true, false, false, true)?;
+        let cfg = PanelConfig::new(
+            10,
+            5,
+            20,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::StayTriggered,
+        )?;
         let mut p = panel(cfg)?;
         p.apply_with_code(AlarmCommand::ArmAway, &code("1379")?)?;
         p.tick(10);
@@ -565,7 +621,15 @@ mod tests {
 
     #[test]
     fn code_optional_arm_when_configured() -> TestResult {
-        let cfg = PanelConfig::new(10, 5, 20, false, false, false, false)?;
+        let cfg = PanelConfig::new(
+            10,
+            5,
+            20,
+            CodeToArm::Optional,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         // arm_requires_code is false: code-free arm is accepted.
         assert_eq!(p.apply(AlarmCommand::ArmAway), Ok(AlarmState::Arming));
@@ -585,7 +649,15 @@ mod tests {
 
     #[test]
     fn disarm_without_code_always_refused() -> TestResult {
-        let cfg = PanelConfig::new(10, 5, 20, false, false, false, false)?;
+        let cfg = PanelConfig::new(
+            10,
+            5,
+            20,
+            CodeToArm::Optional,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         let mut p = panel(cfg)?;
         p.apply(AlarmCommand::ArmAway)?;
         p.tick(10);

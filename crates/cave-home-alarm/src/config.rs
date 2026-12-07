@@ -10,9 +10,12 @@
 //! - **trigger time** — how long the alarm sounds once triggered before it
 //!   settles back to its prior armed state.
 //! - **arm-requires-code** — whether arming needs a code (disarming always
-//!   does).
+//!   does): [`CodeToArm`].
 //! - **home/night instant** — whether the home and night modes skip the entry
-//!   delay (an instant interior/perimeter zone) and sound immediately.
+//!   delay (an instant interior/perimeter zone) and sound immediately:
+//!   [`TripResponse`], once for each of the two modes.
+//! - **stay triggered** — whether the alarm holds after the trigger time until
+//!   someone disarms it, instead of settling back: [`AfterSiren`].
 //!
 //! Times are whole seconds. The caller supplies elapsed time as integer
 //! seconds — this crate deliberately depends on no clock or time crate, so the
@@ -44,22 +47,91 @@ impl core::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Whether arming the panel needs a user code.
+///
+/// Disarming always needs one. This is the HA `alarm_control_panel`
+/// `code_arm_required` knob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CodeToArm {
+    /// An arm command is accepted only together with a valid code.
+    Required,
+    /// The household may arm without a code. A code that is presented anyway
+    /// is still checked.
+    Optional,
+}
+
+impl CodeToArm {
+    const fn is_required(self) -> bool {
+        matches!(self, Self::Required)
+    }
+}
+
+/// What a watched sensor trip does while the panel is armed in a given mode.
+///
+/// A panel has one of these for the home mode and one for the night mode; the
+/// away and vacation modes always run the entry delay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TripResponse {
+    /// The entry delay runs first (the panel sits in `Pending`), so a
+    /// returning household can disarm before the alarm sounds. In the home
+    /// mode this is for the perimeter only: interior motion is ignored.
+    EntryDelay,
+    /// The alarm sounds at once, without the entry delay: the mode is an
+    /// instant zone. Interior motion sounds it too, in the home mode as well.
+    Instant,
+}
+
+impl TripResponse {
+    const fn is_instant(self) -> bool {
+        matches!(self, Self::Instant)
+    }
+}
+
+/// What the panel does once the alarm has sounded for the trigger time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AfterSiren {
+    /// Return to the armed state the panel was in when the alarm went off.
+    /// An alarm raised while disarmed has no such state and stays triggered.
+    ReturnToArmed,
+    /// Stay in `Triggered` until a human disarms the panel.
+    StayTriggered,
+}
+
+impl AfterSiren {
+    const fn stays_triggered(self) -> bool {
+        matches!(self, Self::StayTriggered)
+    }
+}
+
 /// Validated timing + policy configuration for one alarm panel.
 ///
 /// Construct with [`PanelConfig::new`] (validated) — the fields are private so
 /// an out-of-range or silent-alarm configuration can never reach the machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct PanelConfig {
     exit_delay: Seconds,
     entry_delay: Seconds,
     trigger_time: Seconds,
-    arm_requires_code: bool,
-    home_instant: bool,
-    night_instant: bool,
-    /// If `true`, the alarm stays in `Triggered` after the siren time elapses
-    /// (a human must disarm it). If `false`, it auto-returns to the prior armed
-    /// state once the siren time is up.
-    stay_triggered: bool,
+    code_to_arm: CodeToArm,
+    home_trip: TripResponse,
+    night_trip: TripResponse,
+    after_siren: AfterSiren,
+}
+
+// Hand-written to keep the text this type printed while the four policies were
+// stored as `bool`s: they appear under the names of their predicates.
+impl core::fmt::Debug for PanelConfig {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PanelConfig")
+            .field("exit_delay", &self.exit_delay)
+            .field("entry_delay", &self.entry_delay)
+            .field("trigger_time", &self.trigger_time)
+            .field("arm_requires_code", &self.code_to_arm.is_required())
+            .field("home_instant", &self.home_trip.is_instant())
+            .field("night_instant", &self.night_trip.is_instant())
+            .field("stay_triggered", &self.after_siren.stays_triggered())
+            .finish()
+    }
 }
 
 impl PanelConfig {
@@ -69,6 +141,9 @@ impl PanelConfig {
 
     /// Validate and construct a panel configuration.
     ///
+    /// The three durations are whole seconds. `home_trip` and `night_trip` say
+    /// what a sensor trip does while armed in the home and in the night mode.
+    ///
     /// # Errors
     /// Returns [`ConfigError::ZeroTriggerTime`] if `trigger_time` is zero (a
     /// safety guard against a silent alarm) and [`ConfigError::DelayTooLong`]
@@ -77,10 +152,10 @@ impl PanelConfig {
         exit_delay: Seconds,
         entry_delay: Seconds,
         trigger_time: Seconds,
-        arm_requires_code: bool,
-        home_instant: bool,
-        night_instant: bool,
-        stay_triggered: bool,
+        code_to_arm: CodeToArm,
+        home_trip: TripResponse,
+        night_trip: TripResponse,
+        after_siren: AfterSiren,
     ) -> Result<Self, ConfigError> {
         if trigger_time == 0 {
             return Err(ConfigError::ZeroTriggerTime);
@@ -95,10 +170,10 @@ impl PanelConfig {
             exit_delay,
             entry_delay,
             trigger_time,
-            arm_requires_code,
-            home_instant,
-            night_instant,
-            stay_triggered,
+            code_to_arm,
+            home_trip,
+            night_trip,
+            after_siren,
         })
     }
 
@@ -111,14 +186,23 @@ impl PanelConfig {
         // These literals are all within range and trigger_time != 0, so this
         // construction cannot fail; fall back to the strictest config if the
         // invariant is ever broken, so the panel still works.
-        Self::new(60, 30, 240, true, false, false, false).unwrap_or(Self {
+        Self::new(
+            60,
+            30,
+            240,
+            CodeToArm::Required,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )
+        .unwrap_or(Self {
             exit_delay: 0,
             entry_delay: 0,
             trigger_time: 1,
-            arm_requires_code: true,
-            home_instant: true,
-            night_instant: true,
-            stay_triggered: true,
+            code_to_arm: CodeToArm::Required,
+            home_trip: TripResponse::Instant,
+            night_trip: TripResponse::Instant,
+            after_siren: AfterSiren::StayTriggered,
         })
     }
 
@@ -137,31 +221,55 @@ impl PanelConfig {
         self.trigger_time
     }
 
+    /// Whether arming needs a code.
+    #[must_use]
+    pub const fn code_to_arm(&self) -> CodeToArm {
+        self.code_to_arm
+    }
+
+    /// What a sensor trip does while armed in the home mode.
+    #[must_use]
+    pub const fn home_trip(&self) -> TripResponse {
+        self.home_trip
+    }
+
+    /// What a sensor trip does while armed in the night mode.
+    #[must_use]
+    pub const fn night_trip(&self) -> TripResponse {
+        self.night_trip
+    }
+
+    /// What the panel does once the alarm has sounded for the trigger time.
+    #[must_use]
+    pub const fn after_siren(&self) -> AfterSiren {
+        self.after_siren
+    }
+
     #[must_use]
     pub const fn arm_requires_code(&self) -> bool {
-        self.arm_requires_code
+        self.code_to_arm.is_required()
     }
 
     /// Whether a sensor trip while in the given armed state should sound the
     /// alarm immediately (instant zone) rather than running the entry delay.
     #[must_use]
     pub const fn is_instant_for(&self, instant_home: bool, instant_night: bool) -> bool {
-        (instant_home && self.home_instant) || (instant_night && self.night_instant)
+        (instant_home && self.home_instant()) || (instant_night && self.night_instant())
     }
 
     #[must_use]
     pub const fn home_instant(&self) -> bool {
-        self.home_instant
+        self.home_trip.is_instant()
     }
 
     #[must_use]
     pub const fn night_instant(&self) -> bool {
-        self.night_instant
+        self.night_trip.is_instant()
     }
 
     #[must_use]
     pub const fn stay_triggered(&self) -> bool {
-        self.stay_triggered
+        self.after_siren.stays_triggered()
     }
 }
 
@@ -174,7 +282,15 @@ mod tests {
     #[test]
     fn rejects_zero_trigger_time() {
         assert_eq!(
-            PanelConfig::new(60, 30, 0, true, false, false, false),
+            PanelConfig::new(
+                60,
+                30,
+                0,
+                CodeToArm::Required,
+                TripResponse::EntryDelay,
+                TripResponse::EntryDelay,
+                AfterSiren::ReturnToArmed
+            ),
             Err(ConfigError::ZeroTriggerTime)
         );
     }
@@ -186,10 +302,10 @@ mod tests {
                 PanelConfig::MAX_DELAY + 1,
                 30,
                 240,
-                true,
-                false,
-                false,
-                false
+                CodeToArm::Required,
+                TripResponse::EntryDelay,
+                TripResponse::EntryDelay,
+                AfterSiren::ReturnToArmed
             ),
             Err(ConfigError::DelayTooLong)
         );
@@ -198,10 +314,10 @@ mod tests {
                 60,
                 PanelConfig::MAX_DELAY + 1,
                 240,
-                true,
-                false,
-                false,
-                false
+                CodeToArm::Required,
+                TripResponse::EntryDelay,
+                TripResponse::EntryDelay,
+                AfterSiren::ReturnToArmed
             ),
             Err(ConfigError::DelayTooLong)
         );
@@ -210,10 +326,10 @@ mod tests {
                 60,
                 30,
                 PanelConfig::MAX_DELAY + 1,
-                true,
-                false,
-                false,
-                false
+                CodeToArm::Required,
+                TripResponse::EntryDelay,
+                TripResponse::EntryDelay,
+                AfterSiren::ReturnToArmed
             ),
             Err(ConfigError::DelayTooLong)
         );
@@ -222,7 +338,15 @@ mod tests {
     #[test]
     fn accepts_zero_exit_and_entry_delay() -> TestResult {
         // A 0-second exit/entry delay (arm/trip is instant) is legitimate.
-        let cfg = PanelConfig::new(0, 0, 240, false, false, false, false)?;
+        let cfg = PanelConfig::new(
+            0,
+            0,
+            240,
+            CodeToArm::Optional,
+            TripResponse::EntryDelay,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         assert_eq!(cfg.exit_delay(), 0);
         assert_eq!(cfg.entry_delay(), 0);
         Ok(())
@@ -240,7 +364,15 @@ mod tests {
 
     #[test]
     fn instant_zone_predicate() -> TestResult {
-        let cfg = PanelConfig::new(60, 30, 240, true, true, false, false)?;
+        let cfg = PanelConfig::new(
+            60,
+            30,
+            240,
+            CodeToArm::Required,
+            TripResponse::Instant,
+            TripResponse::EntryDelay,
+            AfterSiren::ReturnToArmed,
+        )?;
         assert!(
             cfg.is_instant_for(true, false),
             "home instant zone fires instantly"
@@ -251,5 +383,47 @@ mod tests {
         );
         assert!(!cfg.is_instant_for(false, false));
         Ok(())
+    }
+
+    #[test]
+    fn policies_read_back_as_given_and_agree_with_their_predicates() -> TestResult {
+        for code_to_arm in [CodeToArm::Required, CodeToArm::Optional] {
+            for home_trip in [TripResponse::EntryDelay, TripResponse::Instant] {
+                for night_trip in [TripResponse::EntryDelay, TripResponse::Instant] {
+                    for after_siren in [AfterSiren::ReturnToArmed, AfterSiren::StayTriggered] {
+                        let cfg = PanelConfig::new(
+                            60,
+                            30,
+                            240,
+                            code_to_arm,
+                            home_trip,
+                            night_trip,
+                            after_siren,
+                        )?;
+                        assert_eq!(cfg.code_to_arm(), code_to_arm);
+                        assert_eq!(cfg.home_trip(), home_trip);
+                        assert_eq!(cfg.night_trip(), night_trip);
+                        assert_eq!(cfg.after_siren(), after_siren);
+                        assert_eq!(cfg.arm_requires_code(), code_to_arm == CodeToArm::Required);
+                        assert_eq!(cfg.home_instant(), home_trip == TripResponse::Instant);
+                        assert_eq!(cfg.night_instant(), night_trip == TripResponse::Instant);
+                        assert_eq!(
+                            cfg.stay_triggered(),
+                            after_siren == AfterSiren::StayTriggered
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn residential_default_policies() {
+        let cfg = PanelConfig::residential_default();
+        assert_eq!(cfg.code_to_arm(), CodeToArm::Required);
+        assert_eq!(cfg.home_trip(), TripResponse::EntryDelay);
+        assert_eq!(cfg.night_trip(), TripResponse::EntryDelay);
+        assert_eq!(cfg.after_siren(), AfterSiren::ReturnToArmed);
     }
 }
