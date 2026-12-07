@@ -10,7 +10,7 @@
 //! `Modes` value directly or read one apart.
 
 use cave_home_audio_mopidy::{
-    Command, Modes, NextSong, ParseError, Playback, Tracklist, parse, status,
+    Command, Mode, Modes, NextSong, ParseError, Playback, Tracklist, parse, status,
 };
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -26,17 +26,22 @@ const SEED: u64 = 42;
 /// The toggle set with exactly the given toggles on, built directly.
 const fn modes_of(on: Toggles) -> Modes {
     let [random, repeat, single, consume] = on;
-    Modes {
-        random,
-        repeat,
-        single,
-        consume,
-    }
+    let mut modes = Modes::new();
+    modes.set(Mode::Random, random);
+    modes.set(Mode::Repeat, repeat);
+    modes.set(Mode::Single, single);
+    modes.set(Mode::Consume, consume);
+    modes
 }
 
 /// The four toggles of a set, read back.
 const fn toggles_of(modes: Modes) -> Toggles {
-    [modes.random, modes.repeat, modes.single, modes.consume]
+    [
+        modes.is_on(Mode::Random),
+        modes.is_on(Mode::Repeat),
+        modes.is_on(Mode::Single),
+        modes.is_on(Mode::Consume),
+    ]
 }
 
 /// Every combination of the four toggles: the last toggle alternates fastest,

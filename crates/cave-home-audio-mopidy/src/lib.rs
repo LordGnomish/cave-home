@@ -69,4 +69,4 @@ pub use label::Lang;
 pub use playback::{PlayState, Playback, PlaybackError};
 pub use response::{AckError, Response, ack, ok};
 pub use status::{current_song, playlist_info, status};
-pub use tracklist::{Modes, NextSong, QueueError, Song, Tracklist};
+pub use tracklist::{Mode, Modes, NextSong, QueueError, Song, Tracklist};

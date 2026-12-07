@@ -8,7 +8,7 @@
 
 use crate::playback::{PlayState, Playback};
 use crate::response::Response;
-use crate::tracklist::{Modes, Tracklist};
+use crate::tracklist::{Mode, Modes, Tracklist};
 
 fn flag(on: bool) -> u8 {
     u8::from(on)
@@ -24,10 +24,10 @@ pub fn status(playback: &Playback, tracklist: &Tracklist) -> String {
     let m: Modes = playback.modes();
     let mut r = Response::new();
     r.field("volume", playback.volume())
-        .field("repeat", flag(m.repeat))
-        .field("random", flag(m.random))
-        .field("single", flag(m.single))
-        .field("consume", flag(m.consume))
+        .field("repeat", flag(m.is_on(Mode::Repeat)))
+        .field("random", flag(m.is_on(Mode::Random)))
+        .field("single", flag(m.is_on(Mode::Single)))
+        .field("consume", flag(m.is_on(Mode::Consume)))
         .field("playlistlength", tracklist.len())
         .field("state", playback.state().as_mpd());
 

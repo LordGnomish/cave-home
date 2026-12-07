@@ -6,7 +6,7 @@
 //! the [`Tracklist`](crate::tracklist::Tracklist): the queue owns *which* songs
 //! exist, this type owns *what the player is doing* with them.
 
-use crate::tracklist::Modes;
+use crate::tracklist::{Mode, Modes};
 
 /// The transport state — MPD's `state` field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -177,19 +177,19 @@ impl Playback {
     }
 
     pub const fn set_random(&mut self, on: bool) {
-        self.modes.random = on;
+        self.modes.set(Mode::Random, on);
     }
 
     pub const fn set_repeat(&mut self, on: bool) {
-        self.modes.repeat = on;
+        self.modes.set(Mode::Repeat, on);
     }
 
     pub const fn set_single(&mut self, on: bool) {
-        self.modes.single = on;
+        self.modes.set(Mode::Single, on);
     }
 
     pub const fn set_consume(&mut self, on: bool) {
-        self.modes.consume = on;
+        self.modes.set(Mode::Consume, on);
     }
 }
 
@@ -286,9 +286,9 @@ mod tests {
         let mut p = Playback::new();
         p.set_random(true);
         p.set_consume(true);
-        assert!(p.modes().random);
-        assert!(p.modes().consume);
-        assert!(!p.modes().repeat);
-        assert!(!p.modes().single);
+        assert!(p.modes().is_on(Mode::Random));
+        assert!(p.modes().is_on(Mode::Consume));
+        assert!(!p.modes().is_on(Mode::Repeat));
+        assert!(!p.modes().is_on(Mode::Single));
     }
 }
