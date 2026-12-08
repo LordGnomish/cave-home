@@ -39,13 +39,22 @@
 //!
 //! ```
 //! use cave_home_alarm::{
-//!     AlarmCommand, AlarmPanel, AlarmState, CodeCredential, Lang, PanelConfig,
-//!     UserCode, Zone,
+//!     AfterSiren, AlarmCommand, AlarmPanel, AlarmState, CodeCredential, CodeToArm,
+//!     Lang, PanelConfig, TripResponse, UserCode, Zone,
 //! };
 //!
 //! // A panel: 30 s to leave, 20 s to disarm on return, 4-minute siren,
 //! // a code required to arm and disarm.
-//! let cfg = PanelConfig::new(30, 20, 240, true, false, false, false).unwrap();
+//! let cfg = PanelConfig::new(
+//!     30,
+//!     20,
+//!     240,
+//!     CodeToArm::Required,
+//!     TripResponse::EntryDelay,
+//!     TripResponse::EntryDelay,
+//!     AfterSiren::ReturnToArmed,
+//! )
+//! .unwrap();
 //! let code = UserCode::parse("1379").unwrap();
 //! let mut panel = AlarmPanel::new(cfg, CodeCredential::enroll(&code));
 //!
@@ -73,7 +82,7 @@ pub mod machine;
 pub mod state;
 
 pub use code::{CodeCredential, CodeError, CodeVerdict, UserCode};
-pub use config::{ConfigError, PanelConfig, Seconds};
+pub use config::{AfterSiren, CodeToArm, ConfigError, PanelConfig, Seconds, TripResponse};
 pub use label::Lang;
 pub use machine::{AlarmError, AlarmPanel, Zone};
 pub use state::{AlarmCommand, AlarmState};
