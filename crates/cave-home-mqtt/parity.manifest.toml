@@ -7,6 +7,10 @@
 #
 # Now shipping a working MQTT 5.0 broker:
 #   * Complete MQTT 3.1.1 control-packet wire codec (all 14 packet types).
+#   * MQTT 3.1.1 clients served next to 5.0 clients: the whole CONNECT
+#     (Will, user name, password), the checks a server owes a client's
+#     packets, and the mapping between 3.1.1 packets and the broker's 5.0
+#     packets (Clean Session, return codes, dropped properties).
 #   * Complete MQTT 5.0 codec: §2.2.2 properties (27 identifiers), §2.4
 #     reason codes, and all 15 v5 control packets incl. the new AUTH;
 #     CONNECT level 5, subscription options, compact ack forms.
@@ -56,8 +60,8 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 271     # 244 unit/integration + 27 behind feature `runtime` (framing + e2e socket tests)
-tdd_pairs               = 9       # failing-test commit precedes each impl commit
+test_count              = 331     # 273 unit/integration + 58 behind feature `runtime` (framing + e2e socket tests; CI's workspace build does not enable the feature)
+tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
 spec = "MQTT 3.1.1 §2.2.1 Control packet type"
@@ -102,6 +106,28 @@ ours = "src/packet.rs::{Unsubscribe,UnsubAck} + src/codec.rs::{encode,decode}_un
 [[spec_section]]
 spec = "MQTT 3.1.1 §3.12-§3.14 PINGREQ / PINGRESP / DISCONNECT — zero-length body"
 ours = "src/codec.rs::decode_empty + encode_packet/decode_packet dispatch"
+
+# ---- MQTT 3.1.1 on the server side ---------------------------------------
+
+[[spec_section]]
+spec = "MQTT 3.1.1 §3.1.2.1 protocol name / §3.1.2.2 protocol level — which protocol a connection's first frame asks for [MQTT-3.1.2-1] [MQTT-3.1.2-2]"
+ours = "src/v311/inbound.rs::{Opening,opening}"
+
+[[spec_section]]
+spec = "MQTT 3.1.1 §3.1 CONNECT in full — Connect Flags §3.1.2.3-§3.1.2.9, payload §3.1.3 (Will, user name, password), validation [MQTT-3.1.4-1]"
+ours = "src/v311/inbound.rs::{ConnectV311,WillV311,connect_packet}"
+
+[[spec_section]]
+spec = "MQTT 3.1.1 §3.1.2.4 Clean Session / §3.1.3.1 zero-length client identifier on the 5.0 session model (5.0 §3.1.2.4 Clean Start, §3.1.2.11.2 Session Expiry Interval)"
+ours = "src/v311/inbound.rs::ConnectV311::into_v5"
+
+[[spec_section]]
+spec = "MQTT 3.1.1 §2.2.2 reserved flags, §3.3-§3.14 packets a client sends, §4.7 Topic Names and Topic Filters, §4.8 protocol violations [MQTT-4.8.0-1]"
+ours = "src/v311/inbound.rs::{Violation,client_packet,frame_length}"
+
+[[spec_section]]
+spec = "MQTT 3.1.1 §3.2.2.3 CONNACK return codes, §3.9.3 SUBACK return codes, §3.3-§3.13 packets a server sends — from the broker's 5.0 packets, without properties and Reason Codes"
+ours = "src/v311/outbound.rs::{Outbound,server_packet,server_frame,connack_return_code,suback_return_code}"
 
 # ---- MQTT 5.0 ----------------------------------------------------------
 
@@ -148,6 +174,10 @@ ours = "src/broker/mod.rs::Broker"
 [[spec_section]]
 spec = "MQTT §2.1.4 packet framing over byte streams; TCP/TLS/WebSocket §6 listeners"
 ours = "src/runtime/{frame.rs,mod.rs,tls.rs,ws.rs} (feature `runtime`)"
+
+[[spec_section]]
+spec = "MQTT 3.1.1 clients on the TCP/TLS/WebSocket listeners: protocol version from the first frame, 3.1.1 frames in and out, close on protocol violation, MQTT-over-WebSocket §6 [MQTT-6.0.0-1] [MQTT-6.0.0-2]"
+ours = "src/runtime/v311.rs + src/runtime/frame.rs::read_frame (feature `runtime`)"
 
 [[unmapped]]
 area     = "Bridge runtime pump (reconnect/backoff, remote client loop)"
@@ -255,3 +285,21 @@ ours         = "src/bridge.rs::tests::*"
 [[spec_test]]
 designed_for = "End-to-end over real sockets: TCP CONNECT/CONNACK, QoS 1 pub/sub round-trip, persistent-session resume, TLS handshake (rustls), MQTT-over-WebSocket"
 ours         = "tests/runtime.rs::*"
+
+[[spec_test]]
+designed_for = "MQTT 3.1.1 clients over real sockets, bytes written out from the 3.1.1 packet layouts: CONNECT/CONNACK return codes 0x00/0x01/0x02/0x04, protocol names and levels, Clean Session / Session Present, QoS 0/1/2 both directions, DUP, retained, Will, SUBACK 0x00/0x01/0x02/0x80, UNSUBSCRIBE, 37 protocol violations, 3.1.1 next to 5.0 clients, TLS, WebSocket"
+ours         = "tests/runtime_v311.rs::*"
+
+# ---- MQTT 3.1.1 on the server side (default build) -----------------------
+
+[[spec_test]]
+designed_for = "MQTT 3.1.1 §3.1 CONNECT in full and what it forbids, §3.1.2.4 Clean Session mapping, §2.2.2/§3.3-§3.14/§4.7 checks on client packets, translation into the broker's 5.0 packets"
+ours         = "src/v311/inbound.rs::tests::*"
+
+[[spec_test]]
+designed_for = "MQTT 3.1.1 §3.2.2.3 / §3.9.3 return-code tables over every 5.0 Reason Code, 3.1.1 bytes of every packet a server sends, packets 3.1.1 cannot carry"
+ours         = "src/v311/outbound.rs::tests::*"
+
+[[spec_test]]
+designed_for = "MQTT 3.1.1 bytes through the broker decision core and back without sockets: session resume, return codes, QoS 2 handshakes, Will, SUBACK failure, protocol violations"
+ours         = "tests/v311_flow.rs::*"
