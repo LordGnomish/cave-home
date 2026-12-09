@@ -25,6 +25,7 @@ Mosquitto's EPL test suite).
 | Layer | Module | Notes |
 |-------|--------|-------|
 | 3.1.1 codec | `codec.rs`, `packet.rs` | all 14 control packets (pre-existing base) |
+| 3.1.1 server side | `v311/inbound.rs`, `v311/outbound.rs` | whole CONNECT (§3.1), the checks a server owes a client's packets, mapping to and from the broker's 5.0 packets — see **MQTT 3.1.1 clients** |
 | 5.0 properties | `v5/property.rs` | §2.2.2 — 27 identifiers, dup detection |
 | 5.0 reason codes | `v5/reason.rs` | §2.4 full table + error classification |
 | 5.0 wire types | `v5/wire.rs` | §1.5 cursor primitives |
@@ -37,7 +38,7 @@ Mosquitto's EPL test suite).
 | hooks | `broker/hooks.rs` | automation seam: observe + veto publish |
 | metrics | `metrics.rs` | counters/gauges + Prometheus exposition |
 | bridge | `bridge.rs` | Mosquitto `topic` directive parse + prefix mapping |
-| runtime | `runtime/*` (feature) | TCP + TLS (rustls/ring) + WebSocket (§6) |
+| runtime | `runtime/*` (feature) | TCP + TLS (rustls/ring) + WebSocket (§6); MQTT 5.0 and 3.1.1 clients side by side |
 
 The broker decision core is **I/O-free**: `Broker::{connect,handle,
 network_disconnect}` take packets and return `Action::{Send,Drop}` for
@@ -46,10 +47,12 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **244** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+27** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **273** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+58** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
-  QoS 1 round-trip, persistent session over the wire). 271 total.
+  QoS 1 round-trip, persistent session over the wire; 31 of them drive
+  the listeners with MQTT 3.1.1 bytes). 331 total. CI's workspace build
+  does not enable `runtime`: these 58 run only locally.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
   level-4 / reserved-bit / unknown-property / malformed-frame rejections).
 - ✅ QoS 0/1/2 round-trip tests (both the in-core router and over real
@@ -87,12 +90,103 @@ Production Rust, by area (inline `#[cfg(test)]` mods included per file):
  tests/runtime.rs       231   e2e socket tests        -
 ```
 
+Added with MQTT 3.1.1 client support (`wc -l` on 2026-12-09, tests
+included; the figures above are older and were not re-measured):
+
+```
+ src/v311/inbound.rs   1113   3.1.1 CONNECT + client packets   §3.1-§3.14
+ src/v311/outbound.rs   458   5.0 packets in 3.1.1 form        §3.2-§3.13
+ src/v311/mod.rs         43   module overview
+ src/runtime/v311.rs    205   3.1.1 connections on the listeners
+ tests/runtime_v311.rs 1181   e2e socket tests, 3.1.1 bytes
+ tests/v311_flow.rs     292   3.1.1 bytes through the broker, no sockets
+```
+
 `parity.manifest.toml`: `test_port_ratio = 0.0` — **zero** tests ported;
 all designed from spec. `fill_ratio = 0.78` against the target slice of a
 usable embedded MQTT 5.0 broker, `fill_ratio_full_spec = 0.55` against
 the whole Mosquitto feature surface.
 
-## TDD log (9 test→feat pairs)
+## MQTT 3.1.1 clients
+
+A client whose CONNECT names protocol "MQTT" at level 4 is served next to
+MQTT 5.0 clients on every listener. Nothing of Mosquitto was read for
+it; the reference is the OASIS Standard *MQTT Version 3.1.1* (29 October
+2014), and *MQTT Version 5.0* where the two meet.
+
+**How it is built.** The broker core still speaks 5.0 packets only.
+`v311::inbound` checks each frame of a 3.1.1 client and returns the 5.0
+packet for the broker; `v311::outbound` turns the broker's 5.0 packets
+into 3.1.1 packets. Both are I/O-free and part of the default build. The
+runtime reads the first frame of a connection raw
+(`runtime::frame::read_frame`), lets `v311::opening` classify it, and
+serves a 3.1.1 connection in `runtime/v311.rs`. The lenient 3.1.1 codec
+(`codec.rs`, pinned by `tests/wire_v311.rs`) is unchanged and used for the
+packet bodies and for encoding.
+
+**Protocol name and level** (§3.1.2.1, §3.1.2.2):
+
+| first frame | answer |
+|---|---|
+| CONNECT, "MQTT", level 4 | served as MQTT 3.1.1 |
+| CONNECT, "MQTT", level 5 | served as MQTT 5.0, as before |
+| CONNECT, "MQTT", any other level | CONNACK return code 0x01, then closed `[MQTT-3.1.2-2]` |
+| CONNECT, another protocol name (`MQIsdp`, …) | closed without a CONNACK `[MQTT-3.1.2-1]` |
+| anything else | closed without a reply `[MQTT-3.1.0-1]` |
+
+**Clean Session on the 5.0 session model.** Clean Session 1 → Clean
+Start 1 without a Session Expiry Interval (the session ends with the
+connection, `[MQTT-3.1.2-6]`). Clean Session 0 → Clean Start 0 with
+Session Expiry Interval 0xFFFFFFFF, "the Session does not expire" (5.0
+§3.1.2.11.2), because the broker drops a session with interval 0 at
+disconnect and `[MQTT-3.1.2-4]` wants it stored. (The non-normative
+comment in 5.0 §3.1.2.11.2 equates Clean Session 0 with "no Session
+Expiry Interval"; taken literally that would lose the session.) Sessions
+are keyed by client identifier only, so a client can resume or take over
+a session with the other protocol version.
+
+**CONNACK return codes** (§3.2.2.3) from the broker's Reason Codes:
+0x00 → 0x00; 0x84 → 0x01; 0x85 → 0x02; 0x88, 0x89 → 0x03; 0x86 → 0x04;
+0x87, 0x8A, 0x8C → 0x05; any other Reason Code → closed without a
+CONNACK `[MQTT-3.2.2-6]`. 0x01 and 0x02 are decided before the broker is
+asked (protocol level; zero-length client identifier with Clean Session
+0, `[MQTT-3.1.3-8]`). The broker itself only ever answers 0x00 or 0x86
+today, so 0x03 and 0x05 exist in the table but cannot be observed.
+
+**SUBACK return codes** (§3.9.3): 0x00, 0x01, 0x02 as granted; every
+other Reason Code (not authorized, …) → 0x80.
+
+**What 3.1.1 cannot carry.** Properties are dropped from every packet
+sent to a 3.1.1 client (Payload Format Indicator, Message Expiry
+Interval, Content Type, Response Topic, Correlation Data, User
+Properties, Subscription Identifiers, Topic Alias, Reason String,
+Assigned Client Identifier). Reason Codes of PUBACK / PUBREC / PUBREL /
+PUBCOMP / UNSUBACK are dropped, so a refused PUBLISH is acknowledged like
+an accepted one (`[MQTT-3.3.5-2]`). A PUBLISH without a topic name — a
+5.0 Topic Alias the broker did not resolve; today the broker refuses such
+a PUBLISH before routing it — a server-sent DISCONNECT and AUTH close the
+3.1.1 connection without a packet. A 3.1.1 subscription gets No Local 0,
+Retain As Published 0, Retain Handling 0. A message from a 3.1.1 client
+reaches 5.0 subscribers with an empty property block.
+
+**Protocol violations** close the Network Connection (`[MQTT-4.8.0-1]`),
+and the Will is published (§3.1.2.5): reserved fixed-header flags, a
+second CONNECT, packets only a server sends, acknowledgements that are
+not exactly a packet identifier, both QoS bits, DUP at QoS 0, packet
+identifier 0, invalid Topic Names and Topic Filters (a misplaced
+wildcard in SUBSCRIBE closes the connection rather than earning 0x80),
+ill-formed UTF-8, U+0000. A CONNECT that breaks §3.1 is closed without a
+CONNACK (`[MQTT-3.1.4-1]`). Over WebSocket a text frame closes a 3.1.1
+connection (`[MQTT-6.0.0-1]`); the 5.0 path still reads text frames as
+bytes.
+
+**Not done.** Keep-alive is not enforced for 3.1.1 clients either
+(`[MQTT-3.1.2-24]`; see "What's next" 3). Whatever the broker core does
+not do for 5.0 clients it does not do for 3.1.1 clients: no re-delivery
+of unacknowledged messages on session resume (`[MQTT-4.4.0-1]`), no
+protocol name `MQIsdp` (MQTT 3.1).
+
+## TDD log (10 test→feat pairs)
 
 ```
 test → feat: 5.0 reason codes + property codec      (§2.2.2/§2.4)
@@ -104,6 +198,7 @@ test → feat: async TCP/TLS/WebSocket runtime
 test → feat: metrics + Prometheus exposition
 test → feat: plugin hooks + metrics broker wiring
 test → feat: Mosquitto-compat bridge mapping
+test → feat: MQTT 3.1.1 clients on the runtime      (3.1.1 §3.1-§3.14)
 ```
 
 ## How to run
@@ -141,7 +236,8 @@ server.serve_tcp(tcp).await?;                   // also serve_tls / serve_ws
 2. **Flow control** — enforce Receive Maximum (§3.3.4) inflight windows
    and maintain per-connection Topic Alias tables (§3.3.2.3).
 3. **Keep-alive enforcement** — runtime timer that disconnects on 1.5×
-   keep-alive silence (§3.1.2.10); server-side AUTH exchange (§4.12).
+   keep-alive silence (§3.1.2.10, for 5.0 and 3.1.1 connections alike);
+   server-side AUTH exchange (§4.12).
 4. **cavehomectl / portal wiring** — `Broker::prometheus()` and the
    `BrokerHook` seam are the integration points; cross-crate wiring was
    kept out of this isolated worktree to avoid destabilising the

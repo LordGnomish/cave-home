@@ -5,14 +5,22 @@
 //! I/O-free [`Broker`](crate::broker::Broker) decision core, applying the
 //! [`Action`](crate::broker::Action)s the core returns. All protocol
 //! logic lives in the core; nothing here interprets MQTT semantics.
+//!
+//! Every listener serves MQTT 5.0 and MQTT 3.1.1 clients side by side. The
+//! first frame of a connection, its CONNECT, names the protocol level:
+//! level 5 is read and written with the [`v5`](crate::v5) codec, level 4
+//! goes through [`crate::v311`], which translates between 3.1.1 packets and
+//! the 5.0 packets the core works with.
 
 pub mod frame;
 pub mod tls;
+mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
+use crate::v5::codec::decode_v5;
 use crate::v5::packet::PacketV5;
-use frame::{read_packet, write_packet};
+use frame::{read_frame, read_packet, write_packet};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
@@ -25,6 +33,10 @@ use tokio_rustls::TlsAcceptor;
 /// A message bound for one connection's writer task.
 enum ConnMsg {
     Packet(Box<PacketV5>),
+    /// The connection speaks MQTT 3.1.1: from here on its writer sends every
+    /// packet in its 3.1.1 form. Sent by the connection's own reader, ahead
+    /// of anything the broker addresses to it.
+    V311,
     Close,
 }
 
@@ -145,8 +157,15 @@ where
     let (tx, mut rx) = mpsc::unbounded_channel::<ConnMsg>();
 
     let writer = tokio::spawn(async move {
+        let mut speaks_v311 = false;
         while let Some(msg) = rx.recv().await {
             match msg {
+                ConnMsg::V311 => speaks_v311 = true,
+                ConnMsg::Packet(p) if speaks_v311 => {
+                    if !v311::write_stream(&mut wr, &p).await {
+                        break;
+                    }
+                }
                 ConnMsg::Packet(p) => {
                     if write_packet(&mut wr, &p).await.is_err() {
                         break;
@@ -161,7 +180,15 @@ where
         }
     });
 
-    let Ok(Some(PacketV5::Connect(connect))) = read_packet(&mut rd).await else {
+    // The first frame decides the protocol version. A connection that ends
+    // or fails before it is an empty frame here, which neither path serves.
+    let first = read_frame(&mut rd).await.ok().flatten().unwrap_or_default();
+    if v311::serve_stream(&hub, &first, &mut rd, &tx).await {
+        let _ = tx.send(ConnMsg::Close);
+        let _ = writer.await;
+        return;
+    }
+    let Ok((PacketV5::Connect(connect), _)) = decode_v5(&first) else {
         let _ = tx.send(ConnMsg::Close);
         let _ = writer.await;
         return;

@@ -1,0 +1,205 @@
+//! MQTT 3.1.1 connections on the runtime's transports.
+//!
+//! Like the rest of the runtime this is transport only. [`crate::v311`]
+//! checks every frame of a 3.1.1 client and turns it into the MQTT 5.0
+//! packet the [`Broker`](crate::broker::Broker) understands; the
+//! connection's writer turns the broker's answers back
+//! ([`ConnMsg::V311`]). Section numbers refer to the OASIS Standard "MQTT
+//! Version 3.1.1".
+
+use super::frame::read_frame;
+use super::{ConnMsg, Hub};
+use crate::v5::packet::{ConnAckV5, PacketV5};
+use crate::v5::reason::ReasonCode;
+use crate::v311::{Opening, client_packet, connect_packet, frame_length, opening, server_frame};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_tungstenite::tungstenite::{Error, Message};
+
+/// Serve a byte-stream connection (TCP or TLS) whose first frame is `first`,
+/// if that frame opens it for MQTT 3.1.1 or for a protocol level the broker
+/// does not have.
+///
+/// Returns `false`, having done nothing, when the connection is left to the
+/// MQTT 5.0 path. After `true` the caller closes the connection.
+pub(super) async fn serve_stream<R>(
+    hub: &Hub,
+    first: &[u8],
+    rd: &mut R,
+    tx: &UnboundedSender<ConnMsg>,
+) -> bool
+where
+    R: AsyncRead + Unpin,
+{
+    match opening(first) {
+        Opening::V311 => {}
+        Opening::UnsupportedLevel(_) => {
+            refuse_level(tx);
+            return true;
+        }
+        Opening::Other => return false,
+    }
+    let _ = tx.send(ConnMsg::V311);
+    let Some((client_id, conn_id)) = admit(hub, first, tx).await else {
+        return true;
+    };
+    while let Ok(Some(frame)) = read_frame(rd).await {
+        if !forward(hub, &client_id, &frame).await {
+            break;
+        }
+    }
+    // However the connection ended, the broker hears of it: unless a
+    // DISCONNECT discarded the Will, it is published now (§3.1.2.5).
+    hub.disconnect(&client_id, conn_id).await;
+    true
+}
+
+/// Serve a WebSocket connection, if the first whole frame in `buf` opens it
+/// for MQTT 3.1.1 or for a protocol level the broker does not have. `text`
+/// tells that some of `buf` arrived in a text message.
+///
+/// Returns `false`, having done nothing, when the connection is left to the
+/// MQTT 5.0 path (or its first frame is not complete yet). After `true` the
+/// caller closes the connection.
+pub(super) async fn serve_ws<S>(
+    hub: &Hub,
+    buf: &mut Vec<u8>,
+    stream: &mut S,
+    tx: &UnboundedSender<ConnMsg>,
+    text: bool,
+) -> bool
+where
+    S: Stream<Item = Result<Message, Error>> + Unpin,
+{
+    let Ok(Some(length)) = frame_length(buf) else {
+        return false;
+    };
+    match opening(&buf[..length]) {
+        Opening::V311 => {}
+        Opening::UnsupportedLevel(_) => {
+            refuse_level(tx);
+            return true;
+        }
+        Opening::Other => return false,
+    }
+    // [MQTT-6.0.0-1]: control packets travel in binary frames only.
+    if text {
+        return true;
+    }
+    let _ = tx.send(ConnMsg::V311);
+    let mut client: Option<(String, u64)> = None;
+    'connection: loop {
+        // [MQTT-6.0.0-2]: a message holds any number of packets, or parts.
+        loop {
+            let length = match frame_length(buf) {
+                Ok(Some(length)) => length,
+                Ok(None) => break,
+                Err(_) => break 'connection,
+            };
+            let frame: Vec<u8> = buf.drain(..length).collect();
+            match &client {
+                None => match admit(hub, &frame, tx).await {
+                    Some(admitted) => client = Some(admitted),
+                    None => break 'connection,
+                },
+                Some((client_id, _)) => {
+                    if !forward(hub, client_id, &frame).await {
+                        break 'connection;
+                    }
+                }
+            }
+        }
+        match stream.next().await {
+            Some(Ok(Message::Binary(bytes))) => buf.extend_from_slice(&bytes),
+            Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
+            // [MQTT-6.0.0-1] for a text frame.
+            Some(Ok(Message::Text(_) | Message::Close(_)) | Err(_)) | None => break,
+        }
+    }
+    if let Some((client_id, conn_id)) = client {
+        hub.disconnect(&client_id, conn_id).await;
+    }
+    true
+}
+
+/// Write the 3.1.1 form of a packet from the broker to a byte stream.
+///
+/// Returns `false` when the writer is done with the connection: the stream
+/// failed, or 3.1.1 has no form for the packet — a server-sent DISCONNECT,
+/// say — and the write side has been shut down instead.
+pub(super) async fn write_stream<W>(wr: &mut W, packet: &PacketV5) -> bool
+where
+    W: AsyncWrite + Unpin,
+{
+    let Some(bytes) = server_frame(packet) else {
+        let _ = wr.shutdown().await;
+        return false;
+    };
+    wr.write_all(&bytes).await.is_ok() && wr.flush().await.is_ok()
+}
+
+/// Write the 3.1.1 form of a packet from the broker as one binary WebSocket
+/// message.
+///
+/// Returns `false` when the writer is done with the connection: the sink
+/// failed, or 3.1.1 has no form for the packet and a Close frame has been
+/// sent instead.
+pub(super) async fn write_ws<K>(sink: &mut K, packet: &PacketV5) -> bool
+where
+    K: Sink<Message> + Unpin,
+{
+    let Some(bytes) = server_frame(packet) else {
+        let _ = sink.send(Message::Close(None)).await;
+        let _ = sink.close().await;
+        return false;
+    };
+    sink.send(Message::Binary(bytes.to_vec())).await.is_ok()
+}
+
+/// Answer a CONNECT at a protocol level the broker does not have with
+/// CONNACK return code 0x01 in the 3.1.1 layout (`[MQTT-3.1.2-2]`).
+fn refuse_level(tx: &UnboundedSender<ConnMsg>) {
+    let _ = tx.send(ConnMsg::V311);
+    refuse(tx, ReasonCode::UnsupportedProtocolVersion);
+}
+
+/// Queue the CONNACK that refuses a CONNECT; the caller closes the
+/// connection (`[MQTT-3.2.2-5]`).
+fn refuse(tx: &UnboundedSender<ConnMsg>, reason_code: ReasonCode) {
+    let connack = PacketV5::ConnAck(ConnAckV5 {
+        session_present: false,
+        reason_code,
+        properties: vec![],
+    });
+    let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
+}
+
+/// Check the CONNECT in `frame` and bring it to the broker.
+///
+/// Returns the client identifier and connection id of the accepted
+/// connection, `None` when the connection is to be closed: the CONNECT
+/// breaks §3.1 and gets no CONNACK (`[MQTT-3.1.4-1]`), or it has been
+/// refused with one.
+async fn admit(hub: &Hub, frame: &[u8], tx: &UnboundedSender<ConnMsg>) -> Option<(String, u64)> {
+    match connect_packet(frame).ok()?.into_v5() {
+        Ok(connect) => hub.on_connect(connect, tx).await,
+        Err(reason_code) => {
+            refuse(tx, reason_code);
+            None
+        }
+    }
+}
+
+/// Bring one frame of a connected client to the broker.
+///
+/// Returns `false` when the connection ends with this frame: it is a
+/// DISCONNECT (§3.14), or a protocol violation (`[MQTT-4.8.0-1]`).
+async fn forward(hub: &Hub, client_id: &str, frame: &[u8]) -> bool {
+    let Ok(packet) = client_packet(frame) else {
+        return false;
+    };
+    let last = matches!(packet, PacketV5::Disconnect(_));
+    hub.handle(client_id, packet).await;
+    !last
+}
