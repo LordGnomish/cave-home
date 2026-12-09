@@ -11,6 +11,9 @@
 //!   codec (all 14 packet types).
 //! * [`v5`] — the MQTT 5.0 codec: §2.2.2 properties, §2.4 reason codes and
 //!   all 15 v5 control packets (CONNECT level 5 … the new AUTH).
+//! * [`v311`] — MQTT 3.1.1 on the server side: the whole CONNECT (Will,
+//!   user name, password), the checks a server owes a client's packets, and
+//!   the mapping between 3.1.1 packets and the broker's 5.0 packets.
 //! * [`broker`] — the I/O-free decision core: topic-filter wildcard
 //!   matching (§4.7) + shared subscriptions (§4.8.2), retained store
 //!   (§3.3.1.3), per-client sessions with `QoS` 1/2 flow (§4.3),
@@ -32,6 +35,7 @@ pub mod metrics;
 pub mod packet;
 #[cfg(feature = "runtime")]
 pub mod runtime;
+pub mod v311;
 pub mod v5;
 
 pub use codec::{CodecError, decode_packet, encode_packet};
