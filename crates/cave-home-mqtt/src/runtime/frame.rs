@@ -5,14 +5,18 @@ use crate::v5::packet::PacketV5;
 use std::io::{self, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Read one whole MQTT control packet from `r`. Returns `Ok(None)` on a
-/// clean end-of-stream before any byte of a new packet.
+/// Read one whole MQTT control packet from `r` as raw bytes.
+///
+/// A frame is the first header byte, the Remaining Length and that many
+/// bytes of body. The fixed header is the same in MQTT 3.1.1 and 5.0, so
+/// this is the framing both versions share. Returns `Ok(None)` on a clean
+/// end-of-stream before any byte of a new packet.
 ///
 /// # Errors
 /// Returns the stream's own error (`UnexpectedEof` when it ends inside a
 /// packet), and `InvalidData` for a Remaining Length of more than four
-/// bytes or a packet the decoder refuses.
-pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<PacketV5>> {
+/// bytes.
+pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut first = [0u8; 1];
     match r.read_exact(&mut first).await {
         Ok(_) => {}
@@ -44,7 +48,20 @@ pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<P
     let start = frame.len();
     frame.resize(start + remaining as usize, 0);
     r.read_exact(&mut frame[start..]).await?;
+    Ok(Some(frame))
+}
 
+/// Read one whole MQTT 5.0 control packet from `r`. Returns `Ok(None)` on a
+/// clean end-of-stream before any byte of a new packet.
+///
+/// # Errors
+/// Returns the stream's own error (`UnexpectedEof` when it ends inside a
+/// packet), and `InvalidData` for a Remaining Length of more than four
+/// bytes or a packet the decoder refuses.
+pub async fn read_packet<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<PacketV5>> {
+    let Some(frame) = read_frame(r).await? else {
+        return Ok(None);
+    };
     let (packet, _used) =
         decode_v5(&frame).map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
     Ok(Some(packet))
