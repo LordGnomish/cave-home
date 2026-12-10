@@ -1,0 +1,596 @@
+//! What the listeners do with a network connection as such: which connection
+//! a refused CONNECT closes. Every case runs for MQTT 5.0 and MQTT 3.1.1
+//! clients on the TCP, the TLS and the WebSocket listener. Compiled only with
+//! `--features runtime`.
+//!
+//! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
+//! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
+//! `[MQTT-x.y.z-n]` statements name the one they are taken from. The 3.1.1
+//! packets are written out in bytes from the packet layouts of that document,
+//! the 5.0 packets go through the crate's v5 codec.
+#![cfg(feature = "runtime")]
+
+use bytes::Bytes;
+use cave_home_mqtt::broker::auth::Authenticator;
+use cave_home_mqtt::broker::{Broker, BrokerConfig};
+use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::tls::acceptor_from_pem;
+use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
+use cave_home_mqtt::v5::packet::{
+    ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5, Will,
+};
+use cave_home_mqtt::v5::reason::ReasonCode;
+use futures_util::{SinkExt, StreamExt};
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+type TestResult = Result<(), TestError>;
+
+/// Upper bound for any single step; a broker that stops answering fails the
+/// test instead of hanging it.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// PINGREQ and PINGRESP are the same two bytes in both versions (5.0 §3.12,
+/// §3.13; 3.1.1 §3.12, §3.13).
+const PINGREQ: [u8; 2] = [0xc0, 0x00];
+const PINGRESP: [u8; 2] = [0xd0, 0x00];
+
+const LISTENERS: [Listener; 3] = [Listener::Tcp, Listener::Tls, Listener::Ws];
+const VERSIONS: [Version; 2] = [Version::V5, Version::V311];
+
+// ---- packets ----------------------------------------------------------------------
+
+/// A control packet: first header byte, the Remaining Length in the
+/// variable-length encoding (5.0 §1.5.5, 3.1.1 §2.2.3), then the body.
+fn packet(first: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![first];
+    let mut left = body.len();
+    loop {
+        let mut digit = u8::try_from(left % 128).unwrap_or(0);
+        left /= 128;
+        if left > 0 {
+            digit |= 0x80;
+        }
+        out.push(digit);
+        if left == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// A length-prefixed field (3.1.1 §1.5.3): a two-byte big-endian length,
+/// then the bytes.
+fn field(bytes: &[u8]) -> Vec<u8> {
+    let mut out = u16::try_from(bytes.len())
+        .unwrap_or(u16::MAX)
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// What a client puts into its CONNECT.
+#[derive(Clone, Debug)]
+struct Hello {
+    client_id: String,
+    /// Will Topic and Will Message, published at `QoS` 0.
+    will: Option<(String, Vec<u8>)>,
+    /// User name and password.
+    credentials: Option<(String, Vec<u8>)>,
+}
+
+impl Hello {
+    fn new(client_id: &str) -> Self {
+        Self {
+            client_id: client_id.to_owned(),
+            will: None,
+            credentials: None,
+        }
+    }
+
+    fn will(mut self, topic: &str, message: &[u8]) -> Self {
+        self.will = Some((topic.to_owned(), message.to_vec()));
+        self
+    }
+
+    fn credentials(mut self, user_name: &str, password: &[u8]) -> Self {
+        self.credentials = Some((user_name.to_owned(), password.to_vec()));
+        self
+    }
+}
+
+/// The protocol version a client speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Version {
+    V5,
+    V311,
+}
+
+fn v5(packet: &PacketV5) -> Result<Vec<u8>, TestError> {
+    Ok(encode_v5(packet)?.to_vec())
+}
+
+impl Version {
+    /// CONNECT with a clean session and keep alive 0.
+    fn connect(self, hello: &Hello) -> Result<Vec<u8>, TestError> {
+        let (user_name, password) = hello.credentials.clone().unzip();
+        match self {
+            Self::V5 => v5(&PacketV5::Connect(ConnectV5 {
+                client_id: hello.client_id.clone(),
+                clean_start: true,
+                keep_alive_secs: 0,
+                properties: vec![],
+                will: hello.will.clone().map(|(topic, message)| Will {
+                    topic,
+                    payload: Bytes::from(message),
+                    qos: QoS::AtMostOnce,
+                    retain: false,
+                    properties: vec![],
+                }),
+                username: user_name,
+                password: password.map(Bytes::from),
+            })),
+            // 3.1.1 §3.1: protocol name, level 4, connect flags, keep alive;
+            // then client identifier, Will Topic, Will Message, user name
+            // and password, each present when its flag is set.
+            Self::V311 => {
+                let mut flags = 0x02;
+                let mut payload = field(hello.client_id.as_bytes());
+                if let Some((topic, message)) = &hello.will {
+                    flags |= 0x04;
+                    payload.extend(field(topic.as_bytes()));
+                    payload.extend(field(message));
+                }
+                if let Some(user_name) = &user_name {
+                    flags |= 0x80;
+                    payload.extend(field(user_name.as_bytes()));
+                }
+                if let Some(password) = &password {
+                    flags |= 0x40;
+                    payload.extend(field(password));
+                }
+                let mut body = field(b"MQTT");
+                body.extend_from_slice(&[0x04, flags, 0x00, 0x00]);
+                body.extend(payload);
+                Ok(packet(0x10, &body))
+            }
+        }
+    }
+
+    /// Whether `frame` is the CONNACK that accepts a connection: Reason Code
+    /// 0x00 in 5.0 (§3.2.2.2), return code 0 in 3.1.1 (§3.2.2.3).
+    fn accepts(self, frame: &[u8]) -> bool {
+        match self {
+            Self::V5 => matches!(
+                decode_v5(frame),
+                Ok((PacketV5::ConnAck(ack), _)) if ack.reason_code == ReasonCode::Success
+            ),
+            Self::V311 => frame == [0x20, 0x02, 0x00, 0x00],
+        }
+    }
+
+    /// The CONNACK for a user name or password the broker refuses: 5.0
+    /// Reason Code 0x86 without properties (§3.2.2.2), 3.1.1 return code 4
+    /// (§3.2.2.3).
+    fn refused_credentials(self) -> Vec<u8> {
+        match self {
+            Self::V5 => vec![0x20, 0x03, 0x00, 0x86, 0x00],
+            Self::V311 => vec![0x20, 0x02, 0x00, 0x04],
+        }
+    }
+
+    /// PUBLISH at `QoS` 0, as a client sends it and as a subscriber of the
+    /// same version receives it.
+    fn publish(self, topic: &str, payload: &[u8]) -> Result<Vec<u8>, TestError> {
+        match self {
+            Self::V5 => v5(&PacketV5::Publish(PublishV5 {
+                topic: topic.to_owned(),
+                qos: QoS::AtMostOnce,
+                retain: false,
+                dup: false,
+                packet_id: None,
+                properties: vec![],
+                payload: Bytes::copy_from_slice(payload),
+            })),
+            // 3.1.1 §3.3: topic name, then the payload.
+            Self::V311 => Ok(packet(
+                0x30,
+                &[&field(topic.as_bytes())[..], payload].concat(),
+            )),
+        }
+    }
+
+    /// SUBSCRIBE to one topic filter at `QoS` 0, packet identifier 1.
+    fn subscribe(self, filter: &str) -> Result<Vec<u8>, TestError> {
+        match self {
+            Self::V5 => v5(&PacketV5::Subscribe(SubscribeV5 {
+                packet_id: 1,
+                properties: vec![],
+                subscriptions: vec![SubscriptionV5 {
+                    topic_filter: filter.to_owned(),
+                    qos: QoS::AtMostOnce,
+                    no_local: false,
+                    retain_as_published: false,
+                    retain_handling: RetainHandling::SendOnSubscribe,
+                }],
+            })),
+            // 3.1.1 §3.8: packet identifier, topic filter, requested QoS.
+            Self::V311 => Ok(packet(
+                0x82,
+                &[&[0x00, 0x01][..], &field(filter.as_bytes()), &[0x00]].concat(),
+            )),
+        }
+    }
+
+    /// The SUBACK that grants `QoS` 0 for packet identifier 1: 5.0 §3.9 with
+    /// an empty property block, 3.1.1 §3.9.
+    fn suback(self) -> Vec<u8> {
+        match self {
+            Self::V5 => vec![0x90, 0x04, 0x00, 0x01, 0x00, 0x00],
+            Self::V311 => vec![0x90, 0x03, 0x00, 0x01, 0x00],
+        }
+    }
+}
+
+// ---- connections ------------------------------------------------------------------
+
+/// One whole control packet as raw bytes, or `None` once the peer has closed
+/// the connection.
+async fn read_frame<R: AsyncRead + Unpin>(stream: &mut R) -> Result<Option<Vec<u8>>, TestError> {
+    let mut frame = vec![0_u8];
+    match stream.read_exact(&mut frame).await {
+        Ok(_) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    // Seven bits per byte, least significant group first.
+    let mut remaining = 0_usize;
+    let mut shift = 0_u32;
+    loop {
+        let digit = stream.read_u8().await?;
+        frame.push(digit);
+        remaining |= usize::from(digit & 0x7f) << shift;
+        if digit & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+        if shift > 21 {
+            return Err("Remaining Length of more than four bytes".into());
+        }
+    }
+    let start = frame.len();
+    frame.resize(start + remaining, 0);
+    stream.read_exact(&mut frame[start..]).await?;
+    Ok(Some(frame))
+}
+
+/// The listener a client connects to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listener {
+    Tcp,
+    Tls,
+    Ws,
+}
+
+/// A client's end of a connection to one of the listeners.
+enum Link {
+    Tcp(TcpStream),
+    Tls(Box<TlsStream<TcpStream>>),
+    Ws(Box<WebSocketStream<TcpStream>>),
+}
+
+impl Link {
+    /// Send bytes as they are; over WebSocket in one binary message.
+    async fn send(&mut self, bytes: &[u8]) -> TestResult {
+        match self {
+            Self::Tcp(stream) => stream.write_all(bytes).await?,
+            Self::Tls(stream) => {
+                stream.write_all(bytes).await?;
+                stream.flush().await?;
+            }
+            Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec())).await?,
+        }
+        Ok(())
+    }
+
+    /// The next packet from the broker as raw bytes, or `None` once it has
+    /// closed the connection (over WebSocket: with a Close frame).
+    async fn next(&mut self) -> Result<Option<Vec<u8>>, TestError> {
+        match self {
+            Self::Tcp(stream) => timeout(WAIT, read_frame(stream)).await?,
+            Self::Tls(stream) => timeout(WAIT, read_frame(stream)).await?,
+            Self::Ws(ws) => match timeout(WAIT, ws.next()).await? {
+                Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+                Some(Ok(Message::Close(_))) => Ok(None),
+                Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
+                Some(Err(error)) => Err(error.into()),
+                None => Err("the WebSocket ended without a Close frame".into()),
+            },
+        }
+    }
+
+    /// The broker's next packet must be exactly `expected`.
+    async fn expect(&mut self, expected: &[u8]) -> TestResult {
+        let frame = self.next().await?;
+        assert_eq!(frame.as_deref(), Some(expected));
+        Ok(())
+    }
+
+    /// The broker must close the connection without sending anything more.
+    async fn expect_closed(&mut self) -> TestResult {
+        assert_eq!(self.next().await?, None);
+        Ok(())
+    }
+
+    /// PINGREQ must be answered next: the connection is served, and nothing
+    /// else was on its way to this client.
+    async fn expect_served(&mut self) -> TestResult {
+        self.send(&PINGREQ).await?;
+        self.expect(&PINGRESP).await
+    }
+}
+
+/// A TCP, a TLS and a WebSocket listener on one broker.
+struct Listeners {
+    tcp: SocketAddr,
+    tls: SocketAddr,
+    ws: SocketAddr,
+    connector: TlsConnector,
+}
+
+async fn listeners(broker: Broker) -> Result<Listeners, TestError> {
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
+    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
+    let config = ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    let tcp = TcpListener::bind("127.0.0.1:0").await?;
+    let tls = TcpListener::bind("127.0.0.1:0").await?;
+    let ws = TcpListener::bind("127.0.0.1:0").await?;
+    let listeners = Listeners {
+        tcp: tcp.local_addr()?,
+        tls: tls.local_addr()?,
+        ws: ws.local_addr()?,
+        connector: TlsConnector::from(Arc::new(config)),
+    };
+    let server = Arc::new(Server::new(broker));
+    let (for_tls, for_ws) = (server.clone(), server.clone());
+    tokio::spawn(async move {
+        let _ = server.serve_tcp(tcp).await;
+    });
+    tokio::spawn(async move {
+        let _ = for_tls.serve_tls(tls, acceptor).await;
+    });
+    tokio::spawn(async move {
+        let _ = for_ws.serve_ws(ws).await;
+    });
+    Ok(listeners)
+}
+
+impl Listeners {
+    /// A new network connection, before CONNECT.
+    async fn link(&self, listener: Listener) -> Result<Link, TestError> {
+        match listener {
+            Listener::Tcp => Ok(Link::Tcp(TcpStream::connect(self.tcp).await?)),
+            Listener::Tls => {
+                let tcp = TcpStream::connect(self.tls).await?;
+                let name = ServerName::try_from("localhost")?;
+                let tls = self.connector.connect(name, tcp).await?;
+                Ok(Link::Tls(Box::new(tls)))
+            }
+            Listener::Ws => {
+                let tcp = TcpStream::connect(self.ws).await?;
+                let url = format!("ws://{}/mqtt", self.ws);
+                let (ws, _response) = tokio_tungstenite::client_async(url, tcp).await?;
+                Ok(Link::Ws(Box::new(ws)))
+            }
+        }
+    }
+
+    /// A client whose CONNECT the broker has accepted.
+    async fn client(
+        &self,
+        listener: Listener,
+        version: Version,
+        hello: &Hello,
+    ) -> Result<Link, TestError> {
+        let mut link = self.link(listener).await?;
+        link.send(&version.connect(hello)?).await?;
+        let connack = link.next().await?.ok_or("closed instead of a CONNACK")?;
+        assert!(version.accepts(&connack), "{connack:02x?}");
+        Ok(link)
+    }
+
+    /// A 5.0 client on the TCP listener, subscribed to `filter`.
+    async fn watcher(&self, hello: &Hello, filter: &str) -> Result<Link, TestError> {
+        let mut watcher = self.client(Listener::Tcp, Version::V5, hello).await?;
+        watcher.send(&Version::V5.subscribe(filter)?).await?;
+        watcher.expect(&Version::V5.suback()).await?;
+        Ok(watcher)
+    }
+}
+
+// ---- a refused CONNECT --------------------------------------------------------------
+
+/// A broker that knows the user "anna" and refuses everybody else.
+fn broker_for_anna() -> Broker {
+    let mut auth = Authenticator::default();
+    auth.set_default_allow(true);
+    auth.add_user("anna", b"secret");
+    Broker::new(BrokerConfig::default(), auth)
+}
+
+fn anna(client_id: &str) -> Hello {
+    Hello::new(client_id).credentials("anna", b"secret")
+}
+
+/// A second network connection sends a CONNECT for the client identifier of a
+/// connected client, with a password the broker refuses. Only that second
+/// connection is answered and closed (5.0 `[MQTT-3.2.2-7]`, 3.1.1
+/// `[MQTT-3.2.2-5]`): takeover is for a CONNECT the broker accepts (5.0
+/// `[MQTT-3.1.4-3]`, 3.1.1 `[MQTT-3.1.4-2]`).
+async fn a_refused_connect_closes_only_its_own_connection(
+    listener: Listener,
+    version: Version,
+) -> TestResult {
+    let broker = listeners(broker_for_anna()).await?;
+    let mut watcher = broker.watcher(&anna("watcher"), "gone/#").await?;
+    let hello = anna("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, version, &hello).await?;
+    lamp.send(&version.subscribe("to/lamp")?).await?;
+    lamp.expect(&version.suback()).await?;
+
+    let refused = Hello::new("lamp").credentials("anna", b"wrong");
+    let mut second = broker.link(listener).await?;
+    second.send(&version.connect(&refused)?).await?;
+    second.expect(&version.refused_credentials()).await?;
+    second.expect_closed().await?;
+
+    // The connected client is still served, with its session and its
+    // subscription.
+    lamp.expect_served().await?;
+    watcher
+        .send(&Version::V5.publish("to/lamp", b"on")?)
+        .await?;
+    lamp.expect(&version.publish("to/lamp", b"on")?).await?;
+    // Its Will has not been published: the next message under gone/# is the
+    // marker.
+    let marker = Version::V5.publish("gone/marker", b"end")?;
+    watcher.send(&marker).await?;
+    watcher.expect(&marker).await?;
+    lamp.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_v5_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Tcp, Version::V5).await
+}
+
+#[tokio::test]
+async fn tcp_v311_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Tcp, Version::V311).await
+}
+
+#[tokio::test]
+async fn tls_v5_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Tls, Version::V5).await
+}
+
+#[tokio::test]
+async fn tls_v311_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Tls, Version::V311).await
+}
+
+#[tokio::test]
+async fn websocket_v5_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Ws, Version::V5).await
+}
+
+#[tokio::test]
+async fn websocket_v311_a_refused_connect_closes_only_its_own_connection() -> TestResult {
+    a_refused_connect_closes_only_its_own_connection(Listener::Ws, Version::V311).await
+}
+
+#[tokio::test]
+async fn a_refused_connect_of_the_other_version_closes_only_its_own_connection() -> TestResult {
+    // A 3.1.1 CONNECT for the identifier of a 5.0 client, and the reverse.
+    for (connected, second_version) in [(Version::V5, Version::V311), (Version::V311, Version::V5)]
+    {
+        let broker = listeners(broker_for_anna()).await?;
+        let mut lamp = broker
+            .client(Listener::Tcp, connected, &anna("lamp"))
+            .await?;
+        let refused = Hello::new("lamp").credentials("anna", b"wrong");
+        let mut second = broker.link(Listener::Tcp).await?;
+        second.send(&second_version.connect(&refused)?).await?;
+        second.expect(&second_version.refused_credentials()).await?;
+        second.expect_closed().await?;
+        lamp.expect_served().await?;
+    }
+    Ok(())
+}
+
+/// A CONNECT and the CONNACK it is answered with before the connection is
+/// closed, if any.
+type TurnedAway = (Vec<u8>, Option<Vec<u8>>);
+
+/// CONNECT packets that are turned away before the broker is asked, each
+/// naming the client identifier of a connected client where it can.
+fn connects_turned_away_early(version: Version) -> Result<Vec<TurnedAway>, TestError> {
+    // In both versions the fixed header of a short CONNECT is two bytes and
+    // the protocol name six; then come protocol level and connect flags.
+    const LEVEL: usize = 8;
+    const FLAGS: usize = 9;
+    // The reserved flag is set (5.0 [MQTT-3.1.2-3], 3.1.1 [MQTT-3.1.2-3]):
+    // closed without a CONNACK (5.0 [MQTT-3.1.4-1], 3.1.1 [MQTT-3.1.4-1]).
+    let mut reserved_flag = version.connect(&Hello::new("lamp"))?;
+    reserved_flag[FLAGS] |= 0x01;
+    // A protocol level the broker does not have is answered with return
+    // code 0x01 in the 3.1.1 layout, then closed (3.1.1 [MQTT-3.1.2-2]).
+    let mut level_3 = Version::V311.connect(&Hello::new("lamp"))?;
+    level_3[LEVEL] = 0x03;
+    let mut cases = vec![
+        (reserved_flag, None),
+        (level_3, Some(vec![0x20, 0x02, 0x00, 0x01])),
+    ];
+    if version == Version::V311 {
+        // A zero-length client identifier with Clean Session 0 is refused
+        // for its client identifier: return code 0x02, then closed (3.1.1
+        // [MQTT-3.1.3-8]).
+        let mut no_identifier = Version::V311.connect(&Hello::new(""))?;
+        no_identifier[FLAGS] = 0x00;
+        cases.push((no_identifier, Some(vec![0x20, 0x02, 0x00, 0x02])));
+    }
+    Ok(cases)
+}
+
+#[tokio::test]
+async fn connects_turned_away_before_the_broker_is_asked_close_only_their_own_connection()
+-> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let broker = listeners(broker_for_anna()).await?;
+            let mut watcher = broker.watcher(&anna("watcher"), "gone/#").await?;
+            let hello = anna("lamp").will("gone/lamp", b"lost");
+            let mut lamp = broker.client(listener, version, &hello).await?;
+            for (connect, answer) in connects_turned_away_early(version)? {
+                let mut second = broker.link(listener).await?;
+                second.send(&connect).await?;
+                if let Some(answer) = answer {
+                    second.expect(&answer).await?;
+                }
+                second.expect_closed().await?;
+                lamp.expect_served().await?;
+            }
+            let marker = Version::V5.publish("gone/marker", b"end")?;
+            watcher.send(&marker).await?;
+            watcher.expect(&marker).await?;
+        }
+    }
+    Ok(())
+}
