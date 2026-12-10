@@ -11,6 +11,12 @@
 //! level 5 is read and written with the [`v5`](crate::v5) codec, level 4
 //! goes through [`crate::v311`], which translates between 3.1.1 packets and
 //! the 5.0 packets the core works with.
+//!
+//! A network connection has two tasks: a reader, which brings the client's
+//! packets to the broker, and a writer, which sends what the broker
+//! addresses to the client. The broker knows clients by client identifier;
+//! the [`Hub`] knows which network connection is the one registered under
+//! an identifier right now, and only that connection speaks for the client.
 
 pub mod frame;
 pub mod tls;
@@ -19,15 +25,17 @@ mod ws;
 
 use crate::broker::{Action, Broker};
 use crate::v5::codec::decode_v5;
-use crate::v5::packet::PacketV5;
-use frame::{read_frame, read_packet, write_packet};
-use std::collections::HashMap;
+use crate::v5::packet::{ConnectV5, DisconnectV5, PacketV5};
+use crate::v5::property::Property;
+use crate::v5::reason::ReasonCode;
+use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
 /// A message bound for one connection's writer task.
@@ -40,123 +48,269 @@ enum ConnMsg {
     Close,
 }
 
-/// Shared broker state plus the registry of live connection writers,
-/// keyed by client identifier. A monotonic connection id disambiguates
-/// session takeover so a superseded connection cannot detach the new one.
+/// The sending end of the queue to one connection's writer task.
+type Outbox = mpsc::UnboundedSender<ConnMsg>;
+
+/// What a network connection holds once the broker has accepted its CONNECT:
+/// the client identifier it speaks for, and the number that tells it from
+/// every other connection that has been, or will be, registered under that
+/// identifier.
+struct Registration {
+    client_id: String,
+    conn_id: u64,
+}
+
+/// The network connection registered under a client identifier.
+struct Registered {
+    conn_id: u64,
+    outbox: Outbox,
+}
+
+impl Registered {
+    /// Have the broker's side of the connection closed by its writer, after
+    /// everything that is already queued for it. A 5.0 client is first sent
+    /// DISCONNECT with `reason` (5.0 §3.14, `[MQTT-4.13.2-1]`); 3.1.1 has no
+    /// server-sent DISCONNECT, so a 3.1.1 client's connection is closed
+    /// without a packet. The connection's reader stops when its writer has.
+    fn close(&self, reason: ReasonCode) {
+        let disconnect = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: reason,
+            properties: vec![],
+        });
+        let _ = self.outbox.send(ConnMsg::Packet(Box::new(disconnect)));
+        let _ = self.outbox.send(ConnMsg::Close);
+    }
+}
+
+/// The broker and the registry of the network connections its clients are
+/// connected on, keyed by client identifier. Both change together, under
+/// one lock: the broker's answer to a packet is queued to the connections
+/// that are registered at that moment.
+struct State {
+    broker: Broker,
+    conns: HashMap<String, Registered>,
+    last_conn: u64,
+}
+
+impl State {
+    /// Whether `registration` is still the connection its client identifier
+    /// is registered under. It no longer is once the session has been taken
+    /// over or the broker has had the connection closed.
+    fn is_current(&self, registration: &Registration) -> bool {
+        self.conns
+            .get(&registration.client_id)
+            .is_some_and(|registered| registered.conn_id == registration.conn_id)
+    }
+
+    /// Process the CONNECT of the network connection behind `outbox`.
+    /// Returns its registration, or `None` when the CONNECT was refused and
+    /// the connection is to be closed.
+    ///
+    /// A CONNECT the broker refuses is answered and closed on the network
+    /// connection it arrived on, and nowhere else (5.0 `[MQTT-3.2.2-7]`,
+    /// 3.1.1 `[MQTT-3.2.2-5]`). The client identifier it names may belong to
+    /// a connected client; that client's connection, session and Will are
+    /// not touched, because a session is taken over only by a CONNECT the
+    /// broker accepts.
+    ///
+    /// An accepted CONNECT for the client identifier of a connected client
+    /// takes the session over (5.0 `[MQTT-3.1.4-3]`, 3.1.1
+    /// `[MQTT-3.1.4-2]`): the existing connection is closed — a 5.0 client
+    /// is sent DISCONNECT with Reason Code 0x8E first — and leaves the
+    /// registry at once, so nothing it still sends reaches the broker and
+    /// its end is not taken for the end of the client.
+    ///
+    /// The CONNACK that accepts a connection announces the listener's
+    /// maximum packet size in the property Maximum Packet Size (5.0
+    /// §3.2.2.3.6); a 3.1.1 CONNACK has no properties, and the connection's
+    /// writer leaves it out.
+    fn connect(
+        &mut self,
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
+        let actions = self.broker.connect(connect);
+
+        // The CONNACK tells whether the broker accepted the CONNECT, and
+        // under which client identifier.
+        let accepted = actions.iter().find_map(|action| match action {
+            Action::Send {
+                client_id,
+                packet: PacketV5::ConnAck(ack),
+            } if ack.reason_code == ReasonCode::Success => Some(client_id.clone()),
+            _ => None,
+        });
+        let Some(client_id) = accepted else {
+            // Refused: whatever the broker returned is for this network
+            // connection — the CONNACK with the refusal, and the Drop that
+            // closes it.
+            for action in actions {
+                if let Action::Send { packet, .. } = action {
+                    let _ = outbox.send(ConnMsg::Packet(Box::new(packet)));
+                }
+            }
+            let _ = outbox.send(ConnMsg::Close);
+            return None;
+        };
+
+        for action in actions {
+            match action {
+                // Accepted, and the client identifier was connected: the
+                // Drop is for the connection registered under it.
+                Action::Drop {
+                    client_id: taken_over,
+                    reason,
+                } => {
+                    if let Some(existing) = self.conns.remove(&taken_over) {
+                        existing.close(reason);
+                    }
+                }
+                // The CONNACK and the messages a resumed session had
+                // waiting, all for the connection that sent the CONNECT.
+                Action::Send { mut packet, .. } => {
+                    if let PacketV5::ConnAck(ack) = &mut packet {
+                        ack.properties
+                            .push(Property::MaximumPacketSize(limits.max_packet_size));
+                    }
+                    let _ = outbox.send(ConnMsg::Packet(Box::new(packet)));
+                }
+            }
+        }
+        self.last_conn += 1;
+        let conn_id = self.last_conn;
+        self.conns.insert(
+            client_id.clone(),
+            Registered {
+                conn_id,
+                outbox: outbox.clone(),
+            },
+        );
+        Some(Registration { client_id, conn_id })
+    }
+
+    /// Bring a packet from a connection to the broker. Returns `false`,
+    /// without the broker having seen the packet, when the connection is no
+    /// longer the registered one; it is to be closed then.
+    fn handle(&mut self, registration: &Registration, packet: PacketV5) -> bool {
+        if !self.is_current(registration) {
+            return false;
+        }
+        let actions = self.broker.handle(&registration.client_id, packet);
+        self.apply(actions);
+        true
+    }
+
+    /// The network connection of `registration` has ended. If it is still
+    /// the registered one, the client is gone: the broker hears of it and
+    /// publishes the Will unless a DISCONNECT discarded it (5.0 §3.1.2.5).
+    /// A connection that has been taken over ends without consequences for
+    /// the one that replaced it.
+    fn disconnect(&mut self, registration: &Registration) {
+        if !self.is_current(registration) {
+            return;
+        }
+        self.conns.remove(&registration.client_id);
+        let actions = self.broker.network_disconnect(&registration.client_id);
+        self.apply(actions);
+    }
+
+    /// Carry out what the broker returned for a packet or a lost connection.
+    fn apply(&mut self, actions: Vec<Action>) {
+        let mut pending = VecDeque::from(actions);
+        while let Some(action) = pending.pop_front() {
+            match action {
+                Action::Send { client_id, packet } => {
+                    if let Some(registered) = self.conns.get(&client_id) {
+                        let _ = registered.outbox.send(ConnMsg::Packet(Box::new(packet)));
+                    }
+                }
+                // The broker has a connected client closed: its connection
+                // leaves the registry, so nothing it still sends reaches the
+                // broker, and the broker is told at once that the client is
+                // gone instead of when the client lets go of its socket.
+                Action::Drop { client_id, reason } => {
+                    if let Some(registered) = self.conns.remove(&client_id) {
+                        registered.close(reason);
+                        pending.extend(self.broker.network_disconnect(&client_id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The [`State`] shared by every connection of a [`Server`].
 struct Hub {
-    broker: Mutex<Broker>,
-    conns: Mutex<HashMap<String, (u64, mpsc::UnboundedSender<ConnMsg>)>>,
-    next_conn: AtomicU64,
+    state: Mutex<State>,
 }
 
 impl Hub {
     fn new(broker: Broker) -> Arc<Self> {
         Arc::new(Self {
-            broker: Mutex::new(broker),
-            conns: Mutex::new(HashMap::new()),
-            next_conn: AtomicU64::new(1),
+            state: Mutex::new(State {
+                broker,
+                conns: HashMap::new(),
+                last_conn: 0,
+            }),
         })
     }
 
-    /// Apply Send/Drop actions through the connection registry.
-    async fn dispatch(&self, actions: Vec<Action>) {
-        if actions.is_empty() {
-            return;
-        }
-        let conns = self.conns.lock().await;
-        for action in actions {
-            match action {
-                Action::Send { client_id, packet } => {
-                    if let Some((_, tx)) = conns.get(&client_id) {
-                        let _ = tx.send(ConnMsg::Packet(Box::new(packet)));
-                    }
-                }
-                Action::Drop { client_id, .. } => {
-                    if let Some((_, tx)) = conns.get(&client_id) {
-                        let _ = tx.send(ConnMsg::Close);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Process a CONNECT. Self-targeted Sends (CONNACK, resumed-queue
-    /// deliveries) go straight to this connection's writer; a takeover
-    /// Drop is routed through the registry to the *old* connection.
-    /// Returns `(client_id, conn_id)` on success, `None` if rejected.
-    async fn on_connect(
+    /// [`State::connect`].
+    async fn connect(
         &self,
-        connect: crate::v5::packet::ConnectV5,
-        tx: &mpsc::UnboundedSender<ConnMsg>,
-    ) -> Option<(String, u64)> {
-        let actions = { self.broker.lock().await.connect(connect) };
-
-        let mut client_id = None;
-        let mut accepted = false;
-        for action in &actions {
-            match action {
-                Action::Drop { client_id: old, .. } => {
-                    if let Some((_, old_tx)) = self.conns.lock().await.get(old) {
-                        let _ = old_tx.send(ConnMsg::Close);
-                    }
-                }
-                Action::Send {
-                    client_id: cid,
-                    packet,
-                } => {
-                    if let PacketV5::ConnAck(ack) = packet {
-                        client_id = Some(cid.clone());
-                        accepted = ack.reason_code == crate::v5::reason::ReasonCode::Success;
-                    }
-                    let _ = tx.send(ConnMsg::Packet(Box::new(packet.clone())));
-                }
-            }
-        }
-
-        let client_id = client_id?;
-        if !accepted {
-            let _ = tx.send(ConnMsg::Close);
-            return None;
-        }
-        let conn_id = self.next_conn.fetch_add(1, Ordering::Relaxed);
-        self.conns
-            .lock()
-            .await
-            .insert(client_id.clone(), (conn_id, tx.clone()));
-        Some((client_id, conn_id))
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
+        self.state.lock().await.connect(connect, outbox, limits)
     }
 
-    async fn handle(&self, client_id: &str, packet: PacketV5) {
-        let actions = { self.broker.lock().await.handle(client_id, packet) };
-        self.dispatch(actions).await;
+    /// [`State::handle`].
+    async fn handle(&self, registration: &Registration, packet: PacketV5) -> bool {
+        self.state.lock().await.handle(registration, packet)
     }
 
-    /// Tear down a connection. Guarded by `conn_id` so a connection that
-    /// was already taken over does nothing (the new one owns the session).
-    async fn disconnect(&self, client_id: &str, conn_id: u64) {
-        {
-            let mut conns = self.conns.lock().await;
-            match conns.get(client_id) {
-                Some((cid, _)) if *cid == conn_id => {
-                    conns.remove(client_id);
-                }
-                _ => return,
-            }
+    /// The end of a network connection, whichever side ended it: the broker
+    /// hears of it ([`State::disconnect`]), and the writer — unless it has
+    /// ended already — closes the connection after what is still queued.
+    async fn finish(
+        &self,
+        registration: Option<Registration>,
+        outbox: &Outbox,
+        writer: JoinHandle<()>,
+        writer_ended: bool,
+    ) {
+        if let Some(registration) = registration {
+            self.state.lock().await.disconnect(&registration);
         }
-        let actions = { self.broker.lock().await.network_disconnect(client_id) };
-        self.dispatch(actions).await;
+        if !writer_ended {
+            let _ = outbox.send(ConnMsg::Close);
+            let _ = writer.await;
+        }
     }
 }
 
+/// Tell a 5.0 client that it announced a packet above the maximum packet
+/// size: DISCONNECT with Reason Code 0x95 (5.0 §3.2.2.3.6). The caller
+/// closes the connection (`[MQTT-4.13.1-1]`).
+fn packet_too_large(tx: &Outbox) {
+    let disconnect = PacketV5::Disconnect(DisconnectV5 {
+        reason_code: ReasonCode::PacketTooLarge,
+        properties: vec![],
+    });
+    let _ = tx.send(ConnMsg::Packet(Box::new(disconnect)));
+}
+
 /// Serve one byte-stream connection (TCP or TLS) to completion.
-async fn serve_stream<S>(hub: Arc<Hub>, stream: S)
+async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::unbounded_channel::<ConnMsg>();
 
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         let mut speaks_v311 = false;
         while let Some(msg) = rx.recv().await {
             match msg {
@@ -180,52 +334,150 @@ where
         }
     });
 
+    // The connection is read until the client ends it or its writer ends:
+    // the writer ends when the broker has the connection closed (session
+    // takeover) or when nothing can be written to the client any more. In
+    // both cases there is nobody left to read for.
+    let mut registration = None;
+    let writer_ended = tokio::select! {
+        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits) => false,
+        _ = &mut writer => true,
+    };
+    hub.finish(registration, &tx, writer, writer_ended).await;
+}
+
+/// The reading side of a byte-stream connection: bring the client's packets
+/// to the broker until the client ends the connection or the broker does.
+/// `registration` is set as soon as the broker has accepted the CONNECT.
+///
+/// No packet above the maximum packet size is read. Before CONNECT the
+/// connection that announces one is closed without a reply; a 5.0 client is
+/// sent DISCONNECT with Reason Code 0x95 first (5.0 §3.2.2.3.6).
+async fn read_stream<R>(
+    hub: &Hub,
+    rd: &mut R,
+    tx: &Outbox,
+    registration: &mut Option<Registration>,
+    limits: Limits,
+) where
+    R: AsyncRead + Unpin,
+{
+    let max = limits.packet_size();
     // The first frame decides the protocol version. A connection that ends
-    // or fails before it is an empty frame here, which neither path serves.
-    let first = read_frame(&mut rd).await.ok().flatten().unwrap_or_default();
-    if v311::serve_stream(&hub, &first, &mut rd, &tx).await {
-        let _ = tx.send(ConnMsg::Close);
-        let _ = writer.await;
+    // or fails before it is complete is not served.
+    let Ok(Inbound::Frame(first)) = read_frame_within(rd, max).await else {
+        return;
+    };
+    if v311::serve_stream(hub, &first, rd, tx, registration, limits).await {
+        return;
+    }
+    // Nothing but a CONNECT is decoded before the broker has accepted one.
+    if !starts_with_connect(&first) {
         return;
     }
     let Ok((PacketV5::Connect(connect), _)) = decode_v5(&first) else {
-        let _ = tx.send(ConnMsg::Close);
-        let _ = writer.await;
         return;
     };
-    let Some((client_id, conn_id)) = hub.on_connect(connect, &tx).await else {
-        let _ = writer.await;
+    let Some(admitted) = hub.connect(connect, tx, limits).await else {
         return;
     };
+    let registration = registration.insert(admitted);
 
     loop {
-        match read_packet(&mut rd).await {
-            Ok(Some(PacketV5::Disconnect(d))) => {
-                hub.handle(&client_id, PacketV5::Disconnect(d)).await;
-                break;
+        let frame = match read_frame_within(rd, max).await {
+            Ok(Inbound::Frame(frame)) => frame,
+            Ok(Inbound::TooLarge) => {
+                packet_too_large(tx);
+                return;
             }
-            Ok(Some(packet)) => hub.handle(&client_id, packet).await,
-            Ok(None) | Err(_) => break,
+            Ok(Inbound::End) | Err(_) => return,
+        };
+        let Ok((packet, _)) = decode_v5(&frame) else {
+            return;
+        };
+        let last = matches!(packet, PacketV5::Disconnect(_));
+        if !hub.handle(registration, packet).await || last {
+            return;
         }
     }
+}
 
-    hub.disconnect(&client_id, conn_id).await;
-    let _ = tx.send(ConnMsg::Close);
-    let _ = writer.await;
+/// The maximum packet size of a [`Server`] that has not been given another
+/// one: 8 MiB.
+///
+/// The protocol itself allows packets of up to 268 435 460 bytes (§2.1.4).
+/// 8 MiB is a thirty-second of that and still leaves room for everything a
+/// home publishes: sensor readings and commands are a few hundred bytes,
+/// discovery and state documents a few kilobytes, firmware images are sent
+/// in chunks, and a camera snapshot is a JPEG in the low megabytes.
+pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
+
+/// What a listener holds each of its connections to.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// [`Server::with_max_packet_size`].
+    max_packet_size: u32,
+}
+
+impl Limits {
+    /// The maximum packet size as a buffer length.
+    fn packet_size(self) -> usize {
+        usize::try_from(self.max_packet_size).unwrap_or(usize::MAX)
+    }
 }
 
 /// The broker server. Owns shared state; each `serve_*` accept loop runs
 /// until its listener errors, spawning a task per connection.
 pub struct Server {
     hub: Arc<Hub>,
+    limits: Limits,
 }
 
 impl Server {
+    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
             hub: Hub::new(broker),
+            limits: Limits {
+                max_packet_size: DEFAULT_MAX_PACKET_SIZE,
+            },
         }
+    }
+
+    /// Set the maximum packet size: the largest control packet, in bytes
+    /// from its first header byte to the last byte of its body (§2.1.4),
+    /// that the listeners of this server read. Call it before the listeners
+    /// are started; it applies to the connections accepted afterwards.
+    ///
+    /// The size of a packet is known from its fixed header. When a
+    /// connection announces a larger one, the body is neither waited for
+    /// nor allocated: before CONNECT the connection is closed without a
+    /// reply; a 5.0 client is sent DISCONNECT with Reason Code 0x95 (Packet
+    /// too large) and closed (§3.2.2.3.6, `[MQTT-4.13.1-1]`); a 3.1.1
+    /// client is closed (3.1.1 `[MQTT-4.8.0-1]`). The Will of a connected
+    /// client is published then, as for every connection that ends without
+    /// a DISCONNECT from the client. On the WebSocket listener the same
+    /// number limits a WebSocket frame and a WebSocket message.
+    ///
+    /// 5.0 clients are told the limit in the CONNACK property Maximum
+    /// Packet Size (§3.2.2.3.6) and must not send larger packets
+    /// (`[MQTT-3.2.2-15]`); 3.1.1 has no way to announce it. The limit is
+    /// for packets the server receives. What it sends is not limited by it.
+    ///
+    /// `bytes` is taken as 1 when it is 0, a value the property cannot
+    /// carry: with a limit of 1 no packet is read at all. A value above
+    /// 268 435 460 leaves the protocol's own limit in force.
+    #[must_use]
+    pub const fn with_max_packet_size(mut self, bytes: u32) -> Self {
+        self.limits.max_packet_size = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// The maximum packet size in force ([`Self::with_max_packet_size`]).
+    #[must_use]
+    pub const fn max_packet_size(&self) -> u32 {
+        self.limits.max_packet_size
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883).
@@ -237,7 +489,7 @@ impl Server {
             let (sock, _peer) = listener.accept().await?;
             let _ = sock.set_nodelay(true);
             let hub = self.hub.clone();
-            tokio::spawn(serve_stream(hub, sock));
+            tokio::spawn(serve_stream(hub, sock, self.limits));
         }
     }
 
@@ -250,9 +502,10 @@ impl Server {
             let (sock, _peer) = listener.accept().await?;
             let hub = self.hub.clone();
             let acceptor = acceptor.clone();
+            let limits = self.limits;
             tokio::spawn(async move {
                 if let Ok(tls) = acceptor.accept(sock).await {
-                    serve_stream(hub, tls).await;
+                    serve_stream(hub, tls, limits).await;
                 }
             });
         }
@@ -266,7 +519,246 @@ impl Server {
         loop {
             let (sock, _peer) = listener.accept().await?;
             let hub = self.hub.clone();
-            tokio::spawn(ws::serve_ws(hub, sock));
+            tokio::spawn(ws::serve_ws(hub, sock, self.limits));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The registry without sockets: what each connection's writer is
+    //! handed, and which connection the broker listens to.
+
+    use super::{ConnMsg, Limits, Outbox, Registration, State};
+    use crate::broker::auth::Authenticator;
+    use crate::broker::{Broker, BrokerConfig};
+    use crate::packet::QoS;
+    use crate::v5::packet::{
+        ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PublishV5, RetainHandling, SubAckV5,
+        SubscribeV5, SubscriptionV5, Will,
+    };
+    use crate::v5::property::Property;
+    use crate::v5::reason::ReasonCode;
+    use bytes::Bytes;
+    use std::collections::HashMap;
+    use tokio::sync::mpsc::{self, UnboundedReceiver};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The limits of the listener the connections of these tests arrive on.
+    const LIMITS: Limits = Limits {
+        max_packet_size: 4096,
+    };
+
+    /// What a connection's writer has been handed.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Handed {
+        Packet(PacketV5),
+        Close,
+    }
+
+    /// One network connection as the registry sees it: the queue to its
+    /// writer.
+    struct Connection {
+        outbox: Outbox,
+        queue: UnboundedReceiver<ConnMsg>,
+    }
+
+    impl Connection {
+        fn new() -> Self {
+            let (outbox, queue) = mpsc::unbounded_channel();
+            Self { outbox, queue }
+        }
+
+        /// Everything handed to the writer since the last call, in order.
+        fn handed(&mut self) -> Vec<Handed> {
+            let mut handed = Vec::new();
+            while let Ok(message) = self.queue.try_recv() {
+                match message {
+                    ConnMsg::Packet(packet) => handed.push(Handed::Packet(*packet)),
+                    ConnMsg::Close => handed.push(Handed::Close),
+                    ConnMsg::V311 => {}
+                }
+            }
+            handed
+        }
+    }
+
+    fn state(auth: Authenticator) -> State {
+        State {
+            broker: Broker::new(BrokerConfig::default(), auth),
+            conns: HashMap::new(),
+            last_conn: 0,
+        }
+    }
+
+    fn connect(
+        client_id: &str,
+        will: Option<&'static [u8]>,
+        password: Option<&'static [u8]>,
+    ) -> ConnectV5 {
+        ConnectV5 {
+            client_id: client_id.to_owned(),
+            clean_start: true,
+            keep_alive_secs: 0,
+            properties: vec![],
+            will: will.map(|message| Will {
+                topic: format!("gone/{client_id}"),
+                payload: Bytes::from_static(message),
+                qos: QoS::AtMostOnce,
+                retain: false,
+                properties: vec![],
+            }),
+            username: password.map(|_| "anna".to_owned()),
+            password: password.map(Bytes::from_static),
+        }
+    }
+
+    /// The CONNACK a writer is handed: an accepted connection is told the
+    /// maximum packet size, a refused one nothing.
+    fn connack(reason_code: ReasonCode) -> Handed {
+        let properties = if reason_code == ReasonCode::Success {
+            vec![Property::MaximumPacketSize(LIMITS.max_packet_size)]
+        } else {
+            vec![]
+        };
+        Handed::Packet(PacketV5::ConnAck(ConnAckV5 {
+            session_present: false,
+            reason_code,
+            properties,
+        }))
+    }
+
+    fn publish(topic: &str, payload: &'static [u8], qos: QoS, packet_id: Option<u16>) -> PacketV5 {
+        PacketV5::Publish(PublishV5 {
+            topic: topic.to_owned(),
+            qos,
+            retain: false,
+            dup: false,
+            packet_id,
+            properties: vec![],
+            payload: Bytes::from_static(payload),
+        })
+    }
+
+    /// Connect a client that sees every message.
+    fn watcher(state: &mut State) -> Result<(Connection, Registration), &'static str> {
+        let mut watcher = Connection::new();
+        let registration = state
+            .connect(connect("watcher", None, None), &watcher.outbox, LIMITS)
+            .ok_or("the watcher was refused")?;
+        let everything = PacketV5::Subscribe(SubscribeV5 {
+            packet_id: 1,
+            properties: vec![],
+            subscriptions: vec![SubscriptionV5 {
+                topic_filter: "#".to_owned(),
+                qos: QoS::AtMostOnce,
+                no_local: false,
+                retain_as_published: false,
+                retain_handling: RetainHandling::SendOnSubscribe,
+            }],
+        });
+        assert!(state.handle(&registration, everything));
+        let granted = Handed::Packet(PacketV5::SubAck(SubAckV5 {
+            packet_id: 1,
+            properties: vec![],
+            reason_codes: vec![ReasonCode::Success],
+        }));
+        assert_eq!(watcher.handed(), [connack(ReasonCode::Success), granted]);
+        Ok((watcher, registration))
+    }
+
+    #[test]
+    fn a_refused_connect_is_answered_on_its_own_connection_and_reaches_no_other() -> TestResult {
+        let mut auth = Authenticator::default();
+        auth.set_default_allow(true);
+        auth.add_user("anna", b"secret");
+        let mut state = state(auth);
+        let mut lamp = Connection::new();
+        let registration = state
+            .connect(
+                connect("lamp", Some(b"lost"), Some(b"secret")),
+                &lamp.outbox,
+                LIMITS,
+            )
+            .ok_or("the first CONNECT was refused")?;
+        assert_eq!(lamp.handed(), [connack(ReasonCode::Success)]);
+
+        // The same client identifier, a password the broker refuses.
+        let mut second = Connection::new();
+        let refused = state.connect(
+            connect("lamp", None, Some(b"wrong")),
+            &second.outbox,
+            LIMITS,
+        );
+        assert!(refused.is_none());
+        assert_eq!(
+            second.handed(),
+            [connack(ReasonCode::BadUserNameOrPassword), Handed::Close]
+        );
+
+        // Nothing was handed to the connected client's writer, and its
+        // connection is still the one the broker listens to.
+        assert_eq!(lamp.handed(), []);
+        assert!(state.handle(&registration, PacketV5::PingReq));
+        assert_eq!(lamp.handed(), [Handed::Packet(PacketV5::PingResp)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_takeover_closes_the_old_connection_and_takes_it_out_of_the_registry() -> TestResult {
+        let mut auth = Authenticator::default();
+        auth.set_anonymous(true);
+        auth.set_default_allow(true);
+        let mut state = state(auth);
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let mut old = Connection::new();
+        let old_registration = state
+            .connect(connect("lamp", Some(b"first"), None), &old.outbox, LIMITS)
+            .ok_or("the first CONNECT was refused")?;
+        let mut new = Connection::new();
+        let new_registration = state
+            .connect(connect("lamp", Some(b"second"), None), &new.outbox, LIMITS)
+            .ok_or("the second CONNECT was refused")?;
+
+        // 5.0 [MQTT-3.1.4-3]: DISCONNECT with Reason Code 0x8E for the
+        // existing connection, then it is closed. (Its writer leaves the
+        // DISCONNECT out for a 3.1.1 client.)
+        let taken_over = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::SessionTakenOver,
+            properties: vec![],
+        });
+        assert_eq!(
+            old.handed(),
+            [
+                connack(ReasonCode::Success),
+                Handed::Packet(taken_over),
+                Handed::Close
+            ]
+        );
+        assert_eq!(new.handed(), [connack(ReasonCode::Success)]);
+
+        // A packet that arrives on the old connection now does not reach the
+        // broker: it is neither routed nor acknowledged to anybody.
+        let late = publish("from/old", b"late", QoS::AtLeastOnce, Some(7));
+        assert!(!state.handle(&old_registration, late));
+        assert_eq!(watcher.handed(), []);
+        assert_eq!(new.handed(), []);
+
+        // The end of the old connection is not the end of the client: no
+        // Will, and the new connection stays the registered one.
+        state.disconnect(&old_registration);
+        assert_eq!(watcher.handed(), []);
+        assert!(state.handle(&new_registration, PacketV5::PingReq));
+        assert_eq!(new.handed(), [Handed::Packet(PacketV5::PingResp)]);
+
+        // The end of the new connection is: its Will is published, once.
+        state.disconnect(&new_registration);
+        let will = publish("gone/lamp", b"second", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+        state.disconnect(&new_registration);
+        state.disconnect(&old_registration);
+        assert_eq!(watcher.handed(), []);
+        Ok(())
     }
 }

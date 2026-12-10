@@ -30,6 +30,10 @@ jobs:
         run: rustup update stable && rustup default stable && rustup component add clippy
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # The MQTT listeners (TCP / TLS / WebSocket) are behind the non-default
+      # feature `runtime`, which the workspace build does not enable.
+      - name: cargo clippy (cave-home-mqtt, feature runtime)
+        run: cargo clippy -p cave-home-mqtt --all-targets --features runtime -- -D warnings
 
   check:
     name: cargo check
@@ -40,6 +44,8 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: cargo check
         run: cargo check --workspace --all-targets
+      - name: cargo check (cave-home-mqtt, feature runtime)
+        run: cargo check -p cave-home-mqtt --all-targets --features runtime
 
   test:
     name: cargo test
@@ -50,6 +56,9 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: cargo test
         run: cargo test --workspace --all-targets
+      # The socket tests of the MQTT listeners bind to 127.0.0.1 port 0.
+      - name: cargo test (cave-home-mqtt, feature runtime)
+        run: cargo test -p cave-home-mqtt --all-targets --features runtime
 
   # Placeholder: the workspace currently has zero crates, so fmt/clippy/check/test
   # are all no-ops. They are wired up now so the *first* crate added under

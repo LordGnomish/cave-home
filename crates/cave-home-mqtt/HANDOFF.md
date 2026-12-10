@@ -48,11 +48,14 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **273** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+58** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+95** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
-  the listeners with MQTT 3.1.1 bytes). 331 total. CI's workspace build
-  does not enable `runtime`: these 58 run only locally.
+  the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
+  takeover and the maximum packet size for both versions on every
+  listener). 368 total. CI's workspace build does not enable `runtime`;
+  the `check`, `clippy` and `test` jobs each have a second step that
+  does, for this crate.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
   level-4 / reserved-bit / unknown-property / malformed-frame rejections).
 - ✅ QoS 0/1/2 round-trip tests (both the in-core router and over real
@@ -185,6 +188,65 @@ bytes.
 not do for 5.0 clients it does not do for 3.1.1 clients: no re-delivery
 of unacknowledged messages on session resume (`[MQTT-4.4.0-1]`), no
 protocol name `MQIsdp` (MQTT 3.1).
+
+## Network connections (runtime)
+
+What the listeners do with a network connection as such, the same for 5.0
+and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
+`tests/runtime_connections.rs` and `tests/runtime_memory.rs`).
+
+**One connection speaks for a client.** The broker core knows clients by
+client identifier. The runtime keeps the broker and the registry of
+connections under one lock, and every call into the broker names the
+connection it comes from. A packet from a connection that is not the
+registered one any more does not reach the broker; the end of such a
+connection has no consequences.
+
+**A refused CONNECT** is answered (CONNACK) and closed on the connection
+it arrived on (5.0 `[MQTT-3.2.2-7]`, 3.1.1 `[MQTT-3.2.2-5]`). A connected
+client with the same client identifier is not touched.
+
+**Session takeover** (an accepted CONNECT for a connected client
+identifier): the existing connection leaves the registry at once and is
+closed — a 5.0 client is sent DISCONNECT with Reason Code 0x8E first (5.0
+`[MQTT-3.1.4-3]`), a 3.1.1 client gets no packet (3.1.1
+`[MQTT-3.1.4-2]`). A connection is read only as long as its writer runs,
+so the old socket is given up as a whole.
+
+**Maximum packet size.** `Server::with_max_packet_size(bytes)`, default
+`DEFAULT_MAX_PACKET_SIZE` = 8 MiB (the protocol allows 268 435 460 bytes;
+8 MiB leaves room for camera snapshots in the low megabytes). The size of
+a packet, fixed header included (5.0 §2.1.4, §3.2.2.3.6), is known from
+its fixed header. A packet that is announced larger is not read:
+
+| who announces it | answer |
+|---|---|
+| a connection before CONNECT | closed without a reply |
+| a 5.0 client | DISCONNECT with Reason Code 0x95 (Packet too large), closed; Will published |
+| a 3.1.1 client | closed (`[MQTT-4.8.0-1]`); Will published |
+
+5.0 clients are told the limit in the CONNACK property Maximum Packet
+Size (0x27); a refusing CONNACK carries no properties. On the WebSocket
+listener the same number is the WebSocket library's limit for a frame and
+for a message. The limit is for what the server receives; a 5.0 client's
+own Maximum Packet Size is not yet respected when sending.
+
+**Memory before the bytes arrive.** The buffer of a frame grows with the
+bytes received (`runtime/frame.rs`: steps of 16 KiB, capacity at most
+twice what has arrived and never more than the packet). The WebSocket
+buffer holds received bytes only: at most one incomplete packet and one
+message. Before a CONNECT has been accepted, nothing but a CONNECT is
+decoded.
+
+**What the limit does not bound** is what the decoders build from a
+frame that has arrived in full. Measured with a counting allocator for
+frames of 8 MiB (largest single allocation / peak): a 5.0 CONNECT whose
+property block repeats a two-byte property 192 MiB / 192 MiB (24×; the
+decoder accepts Subscription Identifier there), repeats an empty User
+Property 96 MiB (12×); a 3.1.1 SUBSCRIBE of zero-length filters 128 MiB /
+213 MiB (it is refused after decoding), of one-character filters 64 MiB /
+130 MiB. A CONNECT made of ordinary fields is copied once (1×). Bounding
+these needs limits on the number of properties and filters per packet.
 
 ## TDD log (10 test→feat pairs)
 

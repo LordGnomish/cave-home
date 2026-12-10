@@ -7,8 +7,8 @@
 //! ([`ConnMsg::V311`]). Section numbers refer to the OASIS Standard "MQTT
 //! Version 3.1.1".
 
-use super::frame::read_frame;
-use super::{ConnMsg, Hub};
+use super::frame::{Inbound, announces_more_than, read_frame_within};
+use super::{ConnMsg, Hub, Limits, Registration};
 use crate::v5::packet::{ConnAckV5, PacketV5};
 use crate::v5::reason::ReasonCode;
 use crate::v311::{Opening, client_packet, connect_packet, frame_length, opening, server_frame};
@@ -22,12 +22,17 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 /// does not have.
 ///
 /// Returns `false`, having done nothing, when the connection is left to the
-/// MQTT 5.0 path. After `true` the caller closes the connection.
+/// MQTT 5.0 path. After `true` the caller closes the connection; with
+/// `registration` set — as soon as the broker has accepted the CONNECT — it
+/// also tells the broker, however the connection ended: unless a DISCONNECT
+/// discarded the Will, it is published then (§3.1.2.5).
 pub(super) async fn serve_stream<R>(
     hub: &Hub,
     first: &[u8],
     rd: &mut R,
     tx: &UnboundedSender<ConnMsg>,
+    registration: &mut Option<Registration>,
+    limits: Limits,
 ) -> bool
 where
     R: AsyncRead + Unpin,
@@ -41,17 +46,17 @@ where
         Opening::Other => return false,
     }
     let _ = tx.send(ConnMsg::V311);
-    let Some((client_id, conn_id)) = admit(hub, first, tx).await else {
+    let Some(admitted) = admit(hub, first, tx, limits).await else {
         return true;
     };
-    while let Ok(Some(frame)) = read_frame(rd).await {
-        if !forward(hub, &client_id, &frame).await {
+    let registration = registration.insert(admitted);
+    // [MQTT-4.8.0-1]: a packet above the maximum packet size is not read;
+    // the connection is closed.
+    while let Ok(Inbound::Frame(frame)) = read_frame_within(rd, limits.packet_size()).await {
+        if !forward(hub, registration, &frame).await {
             break;
         }
     }
-    // However the connection ended, the broker hears of it: unless a
-    // DISCONNECT discarded the Will, it is published now (§3.1.2.5).
-    hub.disconnect(&client_id, conn_id).await;
     true
 }
 
@@ -61,13 +66,16 @@ where
 ///
 /// Returns `false`, having done nothing, when the connection is left to the
 /// MQTT 5.0 path (or its first frame is not complete yet). After `true` the
-/// caller closes the connection.
+/// caller closes the connection and, with `registration` set, tells the
+/// broker.
 pub(super) async fn serve_ws<S>(
     hub: &Hub,
     buf: &mut Vec<u8>,
     stream: &mut S,
     tx: &UnboundedSender<ConnMsg>,
     text: bool,
+    registration: &mut Option<Registration>,
+    limits: Limits,
 ) -> bool
 where
     S: Stream<Item = Result<Message, Error>> + Unpin,
@@ -88,23 +96,27 @@ where
         return true;
     }
     let _ = tx.send(ConnMsg::V311);
-    let mut client: Option<(String, u64)> = None;
     'connection: loop {
         // [MQTT-6.0.0-2]: a message holds any number of packets, or parts.
         loop {
+            // A packet above the maximum packet size is not waited for
+            // ([MQTT-4.8.0-1]).
+            if announces_more_than(buf, limits.packet_size()) {
+                break 'connection;
+            }
             let length = match frame_length(buf) {
                 Ok(Some(length)) => length,
                 Ok(None) => break,
                 Err(_) => break 'connection,
             };
             let frame: Vec<u8> = buf.drain(..length).collect();
-            match &client {
-                None => match admit(hub, &frame, tx).await {
-                    Some(admitted) => client = Some(admitted),
+            match registration {
+                None => match admit(hub, &frame, tx, limits).await {
+                    Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
-                Some((client_id, _)) => {
-                    if !forward(hub, client_id, &frame).await {
+                Some(registration) => {
+                    if !forward(hub, registration, &frame).await {
                         break 'connection;
                     }
                 }
@@ -116,9 +128,6 @@ where
             // [MQTT-6.0.0-1] for a text frame.
             Some(Ok(Message::Text(_) | Message::Close(_)) | Err(_)) | None => break,
         }
-    }
-    if let Some((client_id, conn_id)) = client {
-        hub.disconnect(&client_id, conn_id).await;
     }
     true
 }
@@ -177,13 +186,17 @@ fn refuse(tx: &UnboundedSender<ConnMsg>, reason_code: ReasonCode) {
 
 /// Check the CONNECT in `frame` and bring it to the broker.
 ///
-/// Returns the client identifier and connection id of the accepted
-/// connection, `None` when the connection is to be closed: the CONNECT
-/// breaks §3.1 and gets no CONNACK (`[MQTT-3.1.4-1]`), or it has been
-/// refused with one.
-async fn admit(hub: &Hub, frame: &[u8], tx: &UnboundedSender<ConnMsg>) -> Option<(String, u64)> {
+/// Returns the registration of the accepted connection, `None` when the
+/// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
+/// (`[MQTT-3.1.4-1]`), or it has been refused with one.
+async fn admit(
+    hub: &Hub,
+    frame: &[u8],
+    tx: &UnboundedSender<ConnMsg>,
+    limits: Limits,
+) -> Option<Registration> {
     match connect_packet(frame).ok()?.into_v5() {
-        Ok(connect) => hub.on_connect(connect, tx).await,
+        Ok(connect) => hub.connect(connect, tx, limits).await,
         Err(reason_code) => {
             refuse(tx, reason_code);
             None
@@ -194,12 +207,13 @@ async fn admit(hub: &Hub, frame: &[u8], tx: &UnboundedSender<ConnMsg>) -> Option
 /// Bring one frame of a connected client to the broker.
 ///
 /// Returns `false` when the connection ends with this frame: it is a
-/// DISCONNECT (§3.14), or a protocol violation (`[MQTT-4.8.0-1]`).
-async fn forward(hub: &Hub, client_id: &str, frame: &[u8]) -> bool {
+/// DISCONNECT (§3.14) or a protocol violation (`[MQTT-4.8.0-1]`), or the
+/// connection is not the client's any more — its session has been taken
+/// over (`[MQTT-3.1.4-2]`) — and the frame has not reached the broker.
+async fn forward(hub: &Hub, registration: &Registration, frame: &[u8]) -> bool {
     let Ok(packet) = client_packet(frame) else {
         return false;
     };
     let last = matches!(packet, PacketV5::Disconnect(_));
-    hub.handle(client_id, packet).await;
-    !last
+    hub.handle(registration, packet).await && !last
 }

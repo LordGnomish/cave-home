@@ -13,11 +13,16 @@ use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::io::AsyncRead;
+use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
 type TestError = Box<dyn std::error::Error>;
 type TestResult = Result<(), TestError>;
+
+/// Upper bound for any single step; a broker that stops answering fails the
+/// test instead of hanging it.
+const WAIT: Duration = Duration::from_secs(10);
 
 fn allow_all() -> Broker {
     let mut auth = Authenticator::default();
@@ -80,8 +85,8 @@ async fn start_tcp() -> std::io::Result<SocketAddr> {
 
 /// The next packet from the broker; a closed connection is an error.
 async fn next_packet<R: AsyncRead + Unpin>(stream: &mut R) -> Result<PacketV5, TestError> {
-    Ok(read_packet(stream)
-        .await?
+    Ok(timeout(WAIT, read_packet(stream))
+        .await??
         .ok_or("the broker closed the connection")?)
 }
 
@@ -140,16 +145,20 @@ async fn tcp_qos1_publish_round_trip_between_two_clients() -> TestResult {
 async fn tcp_persistent_session_survives_reconnect() -> TestResult {
     let addr = start_tcp().await?;
 
-    // Subscriber: persistent session, then drop the socket.
+    // Subscriber: persistent session, then the connection ends without a
+    // DISCONNECT.
     {
         let mut sub = TcpStream::connect(addr).await?;
         write_packet(&mut sub, &connect("durable", false, 3600)).await?;
         next_packet(&mut sub).await?;
         write_packet(&mut sub, &subscribe("home/#", QoS::AtLeastOnce, 1)).await?;
         next_packet(&mut sub).await?;
+        // The client stops sending. The broker closes its side once it has
+        // taken note of that, so the end of the stream is the event to wait
+        // for: from then on the session is offline.
+        sub.shutdown().await?;
+        assert_eq!(timeout(WAIT, read_packet(&mut sub)).await??, None);
     } // socket dropped → ungraceful disconnect
-
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Publish while the subscriber is offline.
     let mut publisher = TcpStream::connect(addr).await?;
@@ -242,7 +251,9 @@ async fn websocket_connect_is_acknowledged() -> TestResult {
     let frame = encode_v5(&connect("ws-client", true, 0))?;
     ws.send(Message::Binary(frame.to_vec())).await?;
 
-    let msg = ws.next().await.ok_or("the WebSocket ended")??;
+    let msg = timeout(WAIT, ws.next())
+        .await?
+        .ok_or("the WebSocket ended")??;
     let bytes = match msg {
         Message::Binary(b) => b,
         other => return Err(format!("expected binary WS message, got {other:?}").into()),
