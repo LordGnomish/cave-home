@@ -20,6 +20,7 @@ mod ws;
 use crate::broker::{Action, Broker};
 use crate::v5::codec::decode_v5;
 use crate::v5::packet::PacketV5;
+use crate::v5::reason::ReasonCode;
 use frame::{read_frame, read_packet, write_packet};
 use std::collections::HashMap;
 use std::io;
@@ -84,6 +85,13 @@ impl Hub {
     /// deliveries) go straight to this connection's writer; a takeover
     /// Drop is routed through the registry to the *old* connection.
     /// Returns `(client_id, conn_id)` on success, `None` if rejected.
+    ///
+    /// A CONNECT the broker refuses is answered and closed on the network
+    /// connection it arrived on, and nowhere else (5.0 `[MQTT-3.2.2-7]`,
+    /// 3.1.1 `[MQTT-3.2.2-5]`). The client identifier it names may belong to
+    /// a connected client; that client's connection, session and Will are
+    /// not touched, because a session is taken over only by a CONNECT the
+    /// broker accepts (5.0 `[MQTT-3.1.4-3]`, 3.1.1 `[MQTT-3.1.4-2]`).
     async fn on_connect(
         &self,
         connect: crate::v5::packet::ConnectV5,
@@ -91,32 +99,41 @@ impl Hub {
     ) -> Option<(String, u64)> {
         let actions = { self.broker.lock().await.connect(connect) };
 
-        let mut client_id = None;
-        let mut accepted = false;
-        for action in &actions {
+        // The CONNACK tells whether the broker accepted the CONNECT, and
+        // under which client identifier.
+        let accepted = actions.iter().find_map(|action| match action {
+            Action::Send {
+                client_id,
+                packet: PacketV5::ConnAck(ack),
+            } if ack.reason_code == ReasonCode::Success => Some(client_id.clone()),
+            _ => None,
+        });
+        let Some(client_id) = accepted else {
+            // Refused: whatever the broker returned is for this network
+            // connection — the CONNACK with the refusal, and the Drop that
+            // closes it.
+            for action in actions {
+                if let Action::Send { packet, .. } = action {
+                    let _ = tx.send(ConnMsg::Packet(Box::new(packet)));
+                }
+            }
+            let _ = tx.send(ConnMsg::Close);
+            return None;
+        };
+
+        for action in actions {
             match action {
+                // Accepted, and the client identifier was connected: the
+                // Drop is for the connection registered under it.
                 Action::Drop { client_id: old, .. } => {
-                    if let Some((_, old_tx)) = self.conns.lock().await.get(old) {
+                    if let Some((_, old_tx)) = self.conns.lock().await.get(&old) {
                         let _ = old_tx.send(ConnMsg::Close);
                     }
                 }
-                Action::Send {
-                    client_id: cid,
-                    packet,
-                } => {
-                    if let PacketV5::ConnAck(ack) = packet {
-                        client_id = Some(cid.clone());
-                        accepted = ack.reason_code == crate::v5::reason::ReasonCode::Success;
-                    }
-                    let _ = tx.send(ConnMsg::Packet(Box::new(packet.clone())));
+                Action::Send { packet, .. } => {
+                    let _ = tx.send(ConnMsg::Packet(Box::new(packet)));
                 }
             }
-        }
-
-        let client_id = client_id?;
-        if !accepted {
-            let _ = tx.send(ConnMsg::Close);
-            return None;
         }
         let conn_id = self.next_conn.fetch_add(1, Ordering::Relaxed);
         self.conns
