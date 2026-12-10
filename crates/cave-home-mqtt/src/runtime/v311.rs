@@ -7,8 +7,8 @@
 //! ([`ConnMsg::V311`]). Section numbers refer to the OASIS Standard "MQTT
 //! Version 3.1.1".
 
-use super::frame::read_frame;
-use super::{ConnMsg, Hub, Registration};
+use super::frame::{Inbound, announces_more_than, read_frame_within};
+use super::{ConnMsg, Hub, Limits, Registration};
 use crate::v5::packet::{ConnAckV5, PacketV5};
 use crate::v5::reason::ReasonCode;
 use crate::v311::{Opening, client_packet, connect_packet, frame_length, opening, server_frame};
@@ -32,6 +32,7 @@ pub(super) async fn serve_stream<R>(
     rd: &mut R,
     tx: &UnboundedSender<ConnMsg>,
     registration: &mut Option<Registration>,
+    limits: Limits,
 ) -> bool
 where
     R: AsyncRead + Unpin,
@@ -45,11 +46,13 @@ where
         Opening::Other => return false,
     }
     let _ = tx.send(ConnMsg::V311);
-    let Some(admitted) = admit(hub, first, tx).await else {
+    let Some(admitted) = admit(hub, first, tx, limits).await else {
         return true;
     };
     let registration = registration.insert(admitted);
-    while let Ok(Some(frame)) = read_frame(rd).await {
+    // [MQTT-4.8.0-1]: a packet above the maximum packet size is not read;
+    // the connection is closed.
+    while let Ok(Inbound::Frame(frame)) = read_frame_within(rd, limits.packet_size()).await {
         if !forward(hub, registration, &frame).await {
             break;
         }
@@ -72,6 +75,7 @@ pub(super) async fn serve_ws<S>(
     tx: &UnboundedSender<ConnMsg>,
     text: bool,
     registration: &mut Option<Registration>,
+    limits: Limits,
 ) -> bool
 where
     S: Stream<Item = Result<Message, Error>> + Unpin,
@@ -95,6 +99,11 @@ where
     'connection: loop {
         // [MQTT-6.0.0-2]: a message holds any number of packets, or parts.
         loop {
+            // A packet above the maximum packet size is not waited for
+            // ([MQTT-4.8.0-1]).
+            if announces_more_than(buf, limits.packet_size()) {
+                break 'connection;
+            }
             let length = match frame_length(buf) {
                 Ok(Some(length)) => length,
                 Ok(None) => break,
@@ -102,7 +111,7 @@ where
             };
             let frame: Vec<u8> = buf.drain(..length).collect();
             match registration {
-                None => match admit(hub, &frame, tx).await {
+                None => match admit(hub, &frame, tx, limits).await {
                     Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
@@ -180,9 +189,14 @@ fn refuse(tx: &UnboundedSender<ConnMsg>, reason_code: ReasonCode) {
 /// Returns the registration of the accepted connection, `None` when the
 /// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
 /// (`[MQTT-3.1.4-1]`), or it has been refused with one.
-async fn admit(hub: &Hub, frame: &[u8], tx: &UnboundedSender<ConnMsg>) -> Option<Registration> {
+async fn admit(
+    hub: &Hub,
+    frame: &[u8],
+    tx: &UnboundedSender<ConnMsg>,
+    limits: Limits,
+) -> Option<Registration> {
     match connect_packet(frame).ok()?.into_v5() {
-        Ok(connect) => hub.connect(connect, tx).await,
+        Ok(connect) => hub.connect(connect, tx, limits).await,
         Err(reason_code) => {
             refuse(tx, reason_code);
             None

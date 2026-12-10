@@ -15,8 +15,8 @@ use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
+use cave_home_mqtt::runtime::{DEFAULT_MAX_PACKET_SIZE, Server};
 use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
 use cave_home_mqtt::v5::packet::{
     ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5, Will,
@@ -392,7 +392,12 @@ struct Listeners {
     connector: TlsConnector,
 }
 
+/// The three listeners of a server with the default settings.
 async fn listeners(broker: Broker) -> Result<Listeners, TestError> {
+    listeners_of(Server::new(broker)).await
+}
+
+async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
     let mut roots = RootCertStore::empty();
@@ -410,7 +415,7 @@ async fn listeners(broker: Broker) -> Result<Listeners, TestError> {
         ws: ws.local_addr()?,
         connector: TlsConnector::from(Arc::new(config)),
     };
-    let server = Arc::new(Server::new(broker));
+    let server = Arc::new(server);
     let (for_tls, for_ws) = (server.clone(), server.clone());
     tokio::spawn(async move {
         let _ = server.serve_tcp(tcp).await;
@@ -904,5 +909,66 @@ async fn websocket_frame_announced_above_the_maximum_closes_the_connection() -> 
     // Whatever the WebSocket layer says last, the connection ends.
     let mut rest = Vec::new();
     let _ = timeout(WAIT, stream.read_to_end(&mut rest)).await?;
+    Ok(())
+}
+
+#[test]
+fn the_maximum_packet_size_is_8_mib_unless_set() -> TestResult {
+    assert_eq!(usize::try_from(DEFAULT_MAX_PACKET_SIZE)?, MAX_PACKET_SIZE);
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    assert_eq!(server.with_max_packet_size(1024).max_packet_size(), 1024);
+    // 0 is not a size the CONNACK property can carry (5.0 §3.2.2.3.6); the
+    // smallest one is taken instead.
+    let server = Server::new(open_broker()).with_max_packet_size(0);
+    assert_eq!(server.max_packet_size(), 1);
+    Ok(())
+}
+
+/// A server whose maximum packet size is set to 1024 bytes tells 5.0 clients
+/// so, serves a packet of exactly 1024 bytes, and does not wait for the body
+/// of one that is announced with 1025.
+async fn a_set_maximum_packet_size_is_announced_and_enforced(
+    listener: Listener,
+    version: Version,
+) -> TestResult {
+    let server = Server::new(open_broker()).with_max_packet_size(1024);
+    let broker = listeners_of(server).await?;
+    let mut link = broker.link(listener).await?;
+    link.send(&version.connect(&Hello::new("lamp"))?).await?;
+    let connack: &[u8] = match version {
+        // Maximum Packet Size (0x27) 0x0000_0400.
+        Version::V5 => &[0x20, 0x08, 0x00, 0x00, 0x05, 0x27, 0x00, 0x00, 0x04, 0x00],
+        Version::V311 => &[0x20, 0x02, 0x00, 0x00],
+    };
+    link.expect(connack).await?;
+    link.send(&version.subscribe("t")?).await?;
+    link.expect(&version.suback()).await?;
+
+    // Fixed header 3 bytes, topic name 3, in 5.0 one byte of property
+    // length; the payload fills the packet up to 1024 bytes.
+    let payload = match version {
+        Version::V5 => vec![0x5a; 1017],
+        Version::V311 => vec![0x5a; 1018],
+    };
+    let largest = version.publish("t", &payload)?;
+    assert_eq!(largest.len(), 1024);
+    link.send(&largest).await?;
+    link.expect(&largest).await?;
+
+    link.send(&fixed_header(0x30, 1025 - 3)).await?;
+    if version == Version::V5 {
+        link.expect(&disconnect(0x95)).await?;
+    }
+    link.expect_closed().await
+}
+
+#[tokio::test]
+async fn a_set_maximum_packet_size_is_announced_and_enforced_on_every_listener() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            a_set_maximum_packet_size_is_announced_and_enforced(listener, version).await?;
+        }
+    }
     Ok(())
 }

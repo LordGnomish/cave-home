@@ -1,19 +1,32 @@
 //! MQTT-over-WebSocket transport (§6). A binary WebSocket message may
 //! carry several whole MQTT packets or a partial one, so inbound bytes
 //! are buffered and drained packet-by-packet.
+//!
+//! The buffer holds what has been received, never what a header announces:
+//! at most the packet that is still incomplete — which is refused as soon as
+//! its fixed header announces more than the maximum packet size — and one
+//! WebSocket message. The WebSocket library is given the same number as the
+//! limit for a frame and for a message, and checks a frame header against it
+//! before the payload arrives.
 
-use super::{ConnMsg, Hub, Registration, v311};
-use crate::runtime::frame::drain_packets;
-use crate::v5::codec::encode_v5;
+use super::frame::{announces_more_than, drain_packets, starts_with_connect};
+use super::{ConnMsg, Hub, Limits, Registration, packet_too_large, v311};
+use crate::v5::codec::{decode_v5, encode_v5};
 use crate::v5::packet::PacketV5;
 use futures_util::{SinkExt, Stream, StreamExt};
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream) {
-    let Ok(ws) = tokio_tungstenite::accept_async(sock).await else {
+pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits) {
+    let config = WebSocketConfig {
+        max_message_size: Some(limits.packet_size()),
+        max_frame_size: Some(limits.packet_size()),
+        ..WebSocketConfig::default()
+    };
+    let Ok(ws) = tokio_tungstenite::accept_async_with_config(sock, Some(config)).await else {
         return;
     };
     let (mut sink, mut stream) = ws.split();
@@ -50,7 +63,7 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream) {
     // or its writer ends.
     let mut registration = None;
     let writer_ended = tokio::select! {
-        () = read_ws(&hub, &mut stream, &tx, &mut registration) => false,
+        () = read_ws(&hub, &mut stream, &tx, &mut registration, limits) => false,
         _ = &mut writer => true,
     };
     hub.finish(registration, &tx, writer, writer_ended).await;
@@ -64,6 +77,7 @@ async fn read_ws<S>(
     stream: &mut S,
     tx: &mpsc::UnboundedSender<ConnMsg>,
     registration: &mut Option<Registration>,
+    limits: Limits,
 ) where
     S: Stream<Item = Result<Message, Error>> + Unpin,
 {
@@ -73,31 +87,48 @@ async fn read_ws<S>(
         // Before CONNECT, the first whole frame decides the protocol
         // version: MQTT 3.1.1 has its own path.
         if registration.is_none()
-            && v311::serve_ws(hub, &mut buf, stream, tx, text, registration).await
+            && v311::serve_ws(hub, &mut buf, stream, tx, text, registration, limits).await
         {
             return;
         }
-        let Ok(packets) = drain_packets(&mut buf) else {
-            return;
-        };
-        for pkt in packets {
-            match registration {
-                None => {
-                    let PacketV5::Connect(connect) = pkt else {
-                        return;
-                    };
-                    let Some(admitted) = hub.connect(connect, tx).await else {
+        if registration.is_none() && !buf.is_empty() {
+            // Nothing but a CONNECT is decoded before the broker has
+            // accepted one, and what follows it in the buffer waits.
+            if !starts_with_connect(&buf) {
+                return;
+            }
+            match decode_v5(&buf) {
+                Ok((PacketV5::Connect(connect), used)) => {
+                    buf.drain(..used);
+                    let Some(admitted) = hub.connect(connect, tx, limits).await else {
                         return;
                     };
                     *registration = Some(admitted);
                 }
-                Some(registration) => {
-                    let last = matches!(pkt, PacketV5::Disconnect(_));
-                    if !hub.handle(registration, pkt).await || last {
-                        return;
-                    }
+                Err(crate::v5::Error::Underflow { .. }) => {} // wait for more bytes
+                Ok(_) | Err(_) => return,
+            }
+        }
+        if let Some(registration) = registration.as_ref() {
+            let Ok(packets) = drain_packets(&mut buf) else {
+                return;
+            };
+            for pkt in packets {
+                let last = matches!(pkt, PacketV5::Disconnect(_));
+                if !hub.handle(registration, pkt).await || last {
+                    return;
                 }
             }
+        }
+        // What is left in the buffer is the beginning of one packet. If its
+        // fixed header announces more than the maximum packet size, the
+        // rest is not waited for: closed without a reply before CONNECT,
+        // after DISCONNECT with Reason Code 0x95 for a client (§3.2.2.3.6).
+        if announces_more_than(&buf, limits.packet_size()) {
+            if registration.is_some() {
+                packet_too_large(tx);
+            }
+            return;
         }
 
         match stream.next().await {

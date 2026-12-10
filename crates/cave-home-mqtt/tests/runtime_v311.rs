@@ -326,12 +326,15 @@ async fn level_5_is_served_next_to_level_4() -> TestResult {
     let addr = tcp_server(open_broker()).await?;
     let mut legacy = client(addr, "v311").await?;
     // MQTT 5.0 §3.1 CONNECT: level 5, Clean Start, no properties; answered
-    // with a 5.0 CONNACK (flags, Reason Code 0, no properties).
+    // with a 5.0 CONNACK: flags, Reason Code 0, and five bytes of
+    // properties — Maximum Packet Size (0x27, 5.0 §3.2.2.3.6) 0x0080_0000,
+    // the server's default of 8 MiB.
     let hello = [
         0x10, 0x0f, 0x00, 0x04, b'M', b'Q', b'T', b'T', 0x05, 0x02, 0x00, 0x00, 0x00, 0x00, 0x02,
         b'v', b'5',
     ];
-    let mut modern = connected(addr, &hello, &[0x20, 0x03, 0x00, 0x00, 0x00]).await?;
+    let connack = [0x20, 0x08, 0x00, 0x00, 0x05, 0x27, 0x00, 0x80, 0x00, 0x00];
+    let mut modern = connected(addr, &hello, &connack).await?;
     expect_nothing_pending(&mut legacy).await?;
     expect_nothing_pending(&mut modern).await
 }
@@ -872,10 +875,11 @@ async fn v5_client(addr: SocketAddr, client_id: &str) -> Result<TcpStream, TestE
         password: None,
     };
     write_packet(&mut stream, &PacketV5::Connect(connect)).await?;
+    // 5.0 §3.2.2.3.6: the server's maximum packet size, 8 MiB by default.
     let accepted = PacketV5::ConnAck(ConnAckV5 {
         session_present: false,
         reason_code: ReasonCode::Success,
-        properties: vec![],
+        properties: vec![Property::MaximumPacketSize(8 * 1024 * 1024)],
     });
     assert_eq!(v5_packet(&mut stream).await?, accepted);
     Ok(stream)

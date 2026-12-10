@@ -26,8 +26,9 @@ mod ws;
 use crate::broker::{Action, Broker};
 use crate::v5::codec::decode_v5;
 use crate::v5::packet::{ConnectV5, DisconnectV5, PacketV5};
+use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
-use frame::{read_frame, read_packet, write_packet};
+use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::Arc;
@@ -118,7 +119,17 @@ impl State {
     /// is sent DISCONNECT with Reason Code 0x8E first — and leaves the
     /// registry at once, so nothing it still sends reaches the broker and
     /// its end is not taken for the end of the client.
-    fn connect(&mut self, connect: ConnectV5, outbox: &Outbox) -> Option<Registration> {
+    ///
+    /// The CONNACK that accepts a connection announces the listener's
+    /// maximum packet size in the property Maximum Packet Size (5.0
+    /// §3.2.2.3.6); a 3.1.1 CONNACK has no properties, and the connection's
+    /// writer leaves it out.
+    fn connect(
+        &mut self,
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
         let actions = self.broker.connect(connect);
 
         // The CONNACK tells whether the broker accepted the CONNECT, and
@@ -157,7 +168,11 @@ impl State {
                 }
                 // The CONNACK and the messages a resumed session had
                 // waiting, all for the connection that sent the CONNECT.
-                Action::Send { packet, .. } => {
+                Action::Send { mut packet, .. } => {
+                    if let PacketV5::ConnAck(ack) = &mut packet {
+                        ack.properties
+                            .push(Property::MaximumPacketSize(limits.max_packet_size));
+                    }
                     let _ = outbox.send(ConnMsg::Packet(Box::new(packet)));
                 }
             }
@@ -242,8 +257,13 @@ impl Hub {
     }
 
     /// [`State::connect`].
-    async fn connect(&self, connect: ConnectV5, outbox: &Outbox) -> Option<Registration> {
-        self.state.lock().await.connect(connect, outbox)
+    async fn connect(
+        &self,
+        connect: ConnectV5,
+        outbox: &Outbox,
+        limits: Limits,
+    ) -> Option<Registration> {
+        self.state.lock().await.connect(connect, outbox, limits)
     }
 
     /// [`State::handle`].
@@ -271,8 +291,19 @@ impl Hub {
     }
 }
 
+/// Tell a 5.0 client that it announced a packet above the maximum packet
+/// size: DISCONNECT with Reason Code 0x95 (5.0 §3.2.2.3.6). The caller
+/// closes the connection (`[MQTT-4.13.1-1]`).
+fn packet_too_large(tx: &Outbox) {
+    let disconnect = PacketV5::Disconnect(DisconnectV5 {
+        reason_code: ReasonCode::PacketTooLarge,
+        properties: vec![],
+    });
+    let _ = tx.send(ConnMsg::Packet(Box::new(disconnect)));
+}
+
 /// Serve one byte-stream connection (TCP or TLS) to completion.
-async fn serve_stream<S>(hub: Arc<Hub>, stream: S)
+async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -309,7 +340,7 @@ where
     // both cases there is nobody left to read for.
     let mut registration = None;
     let writer_ended = tokio::select! {
-        () = read_stream(&hub, &mut rd, &tx, &mut registration) => false,
+        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits) => false,
         _ = &mut writer => true,
     };
     hub.finish(registration, &tx, writer, writer_ended).await;
@@ -318,29 +349,80 @@ where
 /// The reading side of a byte-stream connection: bring the client's packets
 /// to the broker until the client ends the connection or the broker does.
 /// `registration` is set as soon as the broker has accepted the CONNECT.
-async fn read_stream<R>(hub: &Hub, rd: &mut R, tx: &Outbox, registration: &mut Option<Registration>)
-where
+///
+/// No packet above the maximum packet size is read. Before CONNECT the
+/// connection that announces one is closed without a reply; a 5.0 client is
+/// sent DISCONNECT with Reason Code 0x95 first (5.0 §3.2.2.3.6).
+async fn read_stream<R>(
+    hub: &Hub,
+    rd: &mut R,
+    tx: &Outbox,
+    registration: &mut Option<Registration>,
+    limits: Limits,
+) where
     R: AsyncRead + Unpin,
 {
+    let max = limits.packet_size();
     // The first frame decides the protocol version. A connection that ends
-    // or fails before it is an empty frame here, which neither path serves.
-    let first = read_frame(rd).await.ok().flatten().unwrap_or_default();
-    if v311::serve_stream(hub, &first, rd, tx, registration).await {
+    // or fails before it is complete is not served.
+    let Ok(Inbound::Frame(first)) = read_frame_within(rd, max).await else {
+        return;
+    };
+    if v311::serve_stream(hub, &first, rd, tx, registration, limits).await {
+        return;
+    }
+    // Nothing but a CONNECT is decoded before the broker has accepted one.
+    if !starts_with_connect(&first) {
         return;
     }
     let Ok((PacketV5::Connect(connect), _)) = decode_v5(&first) else {
         return;
     };
-    let Some(admitted) = hub.connect(connect, tx).await else {
+    let Some(admitted) = hub.connect(connect, tx, limits).await else {
         return;
     };
     let registration = registration.insert(admitted);
 
-    while let Ok(Some(packet)) = read_packet(rd).await {
+    loop {
+        let frame = match read_frame_within(rd, max).await {
+            Ok(Inbound::Frame(frame)) => frame,
+            Ok(Inbound::TooLarge) => {
+                packet_too_large(tx);
+                return;
+            }
+            Ok(Inbound::End) | Err(_) => return,
+        };
+        let Ok((packet, _)) = decode_v5(&frame) else {
+            return;
+        };
         let last = matches!(packet, PacketV5::Disconnect(_));
         if !hub.handle(registration, packet).await || last {
-            break;
+            return;
         }
+    }
+}
+
+/// The maximum packet size of a [`Server`] that has not been given another
+/// one: 8 MiB.
+///
+/// The protocol itself allows packets of up to 268 435 460 bytes (§2.1.4).
+/// 8 MiB is a thirty-second of that and still leaves room for everything a
+/// home publishes: sensor readings and commands are a few hundred bytes,
+/// discovery and state documents a few kilobytes, firmware images are sent
+/// in chunks, and a camera snapshot is a JPEG in the low megabytes.
+pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
+
+/// What a listener holds each of its connections to.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// [`Server::with_max_packet_size`].
+    max_packet_size: u32,
+}
+
+impl Limits {
+    /// The maximum packet size as a buffer length.
+    fn packet_size(self) -> usize {
+        usize::try_from(self.max_packet_size).unwrap_or(usize::MAX)
     }
 }
 
@@ -348,14 +430,54 @@ where
 /// until its listener errors, spawning a task per connection.
 pub struct Server {
     hub: Arc<Hub>,
+    limits: Limits,
 }
 
 impl Server {
+    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
             hub: Hub::new(broker),
+            limits: Limits {
+                max_packet_size: DEFAULT_MAX_PACKET_SIZE,
+            },
         }
+    }
+
+    /// Set the maximum packet size: the largest control packet, in bytes
+    /// from its first header byte to the last byte of its body (§2.1.4),
+    /// that the listeners of this server read. Call it before the listeners
+    /// are started; it applies to the connections accepted afterwards.
+    ///
+    /// The size of a packet is known from its fixed header. When a
+    /// connection announces a larger one, the body is neither waited for
+    /// nor allocated: before CONNECT the connection is closed without a
+    /// reply; a 5.0 client is sent DISCONNECT with Reason Code 0x95 (Packet
+    /// too large) and closed (§3.2.2.3.6, `[MQTT-4.13.1-1]`); a 3.1.1
+    /// client is closed (3.1.1 `[MQTT-4.8.0-1]`). The Will of a connected
+    /// client is published then, as for every connection that ends without
+    /// a DISCONNECT from the client. On the WebSocket listener the same
+    /// number limits a WebSocket frame and a WebSocket message.
+    ///
+    /// 5.0 clients are told the limit in the CONNACK property Maximum
+    /// Packet Size (§3.2.2.3.6) and must not send larger packets
+    /// (`[MQTT-3.2.2-15]`); 3.1.1 has no way to announce it. The limit is
+    /// for packets the server receives. What it sends is not limited by it.
+    ///
+    /// `bytes` is taken as 1 when it is 0, a value the property cannot
+    /// carry: with a limit of 1 no packet is read at all. A value above
+    /// 268 435 460 leaves the protocol's own limit in force.
+    #[must_use]
+    pub const fn with_max_packet_size(mut self, bytes: u32) -> Self {
+        self.limits.max_packet_size = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// The maximum packet size in force ([`Self::with_max_packet_size`]).
+    #[must_use]
+    pub const fn max_packet_size(&self) -> u32 {
+        self.limits.max_packet_size
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883).
@@ -367,7 +489,7 @@ impl Server {
             let (sock, _peer) = listener.accept().await?;
             let _ = sock.set_nodelay(true);
             let hub = self.hub.clone();
-            tokio::spawn(serve_stream(hub, sock));
+            tokio::spawn(serve_stream(hub, sock, self.limits));
         }
     }
 
@@ -380,9 +502,10 @@ impl Server {
             let (sock, _peer) = listener.accept().await?;
             let hub = self.hub.clone();
             let acceptor = acceptor.clone();
+            let limits = self.limits;
             tokio::spawn(async move {
                 if let Ok(tls) = acceptor.accept(sock).await {
-                    serve_stream(hub, tls).await;
+                    serve_stream(hub, tls, limits).await;
                 }
             });
         }
@@ -396,7 +519,7 @@ impl Server {
         loop {
             let (sock, _peer) = listener.accept().await?;
             let hub = self.hub.clone();
-            tokio::spawn(ws::serve_ws(hub, sock));
+            tokio::spawn(ws::serve_ws(hub, sock, self.limits));
         }
     }
 }
@@ -406,7 +529,7 @@ mod tests {
     //! The registry without sockets: what each connection's writer is
     //! handed, and which connection the broker listens to.
 
-    use super::{ConnMsg, Outbox, Registration, State};
+    use super::{ConnMsg, Limits, Outbox, Registration, State};
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
     use crate::packet::QoS;
@@ -414,12 +537,18 @@ mod tests {
         ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PublishV5, RetainHandling, SubAckV5,
         SubscribeV5, SubscriptionV5, Will,
     };
+    use crate::v5::property::Property;
     use crate::v5::reason::ReasonCode;
     use bytes::Bytes;
     use std::collections::HashMap;
     use tokio::sync::mpsc::{self, UnboundedReceiver};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The limits of the listener the connections of these tests arrive on.
+    const LIMITS: Limits = Limits {
+        max_packet_size: 4096,
+    };
 
     /// What a connection's writer has been handed.
     #[derive(Debug, PartialEq, Eq)]
@@ -485,11 +614,18 @@ mod tests {
         }
     }
 
+    /// The CONNACK a writer is handed: an accepted connection is told the
+    /// maximum packet size, a refused one nothing.
     fn connack(reason_code: ReasonCode) -> Handed {
+        let properties = if reason_code == ReasonCode::Success {
+            vec![Property::MaximumPacketSize(LIMITS.max_packet_size)]
+        } else {
+            vec![]
+        };
         Handed::Packet(PacketV5::ConnAck(ConnAckV5 {
             session_present: false,
             reason_code,
-            properties: vec![],
+            properties,
         }))
     }
 
@@ -509,7 +645,7 @@ mod tests {
     fn watcher(state: &mut State) -> Result<(Connection, Registration), &'static str> {
         let mut watcher = Connection::new();
         let registration = state
-            .connect(connect("watcher", None, None), &watcher.outbox)
+            .connect(connect("watcher", None, None), &watcher.outbox, LIMITS)
             .ok_or("the watcher was refused")?;
         let everything = PacketV5::Subscribe(SubscribeV5 {
             packet_id: 1,
@@ -543,13 +679,18 @@ mod tests {
             .connect(
                 connect("lamp", Some(b"lost"), Some(b"secret")),
                 &lamp.outbox,
+                LIMITS,
             )
             .ok_or("the first CONNECT was refused")?;
         assert_eq!(lamp.handed(), [connack(ReasonCode::Success)]);
 
         // The same client identifier, a password the broker refuses.
         let mut second = Connection::new();
-        let refused = state.connect(connect("lamp", None, Some(b"wrong")), &second.outbox);
+        let refused = state.connect(
+            connect("lamp", None, Some(b"wrong")),
+            &second.outbox,
+            LIMITS,
+        );
         assert!(refused.is_none());
         assert_eq!(
             second.handed(),
@@ -573,11 +714,11 @@ mod tests {
         let (mut watcher, _watching) = watcher(&mut state)?;
         let mut old = Connection::new();
         let old_registration = state
-            .connect(connect("lamp", Some(b"first"), None), &old.outbox)
+            .connect(connect("lamp", Some(b"first"), None), &old.outbox, LIMITS)
             .ok_or("the first CONNECT was refused")?;
         let mut new = Connection::new();
         let new_registration = state
-            .connect(connect("lamp", Some(b"second"), None), &new.outbox)
+            .connect(connect("lamp", Some(b"second"), None), &new.outbox, LIMITS)
             .ok_or("the second CONNECT was refused")?;
 
         // 5.0 [MQTT-3.1.4-3]: DISCONNECT with Reason Code 0x8E for the

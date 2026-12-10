@@ -18,6 +18,7 @@ use cave_home_mqtt::v5::packet::{
     ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PublishV5, RetainHandling, SubAckV5,
     SubscribeV5, SubscriptionV5, Will,
 };
+use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use futures_util::{SinkExt, StreamExt};
 use std::io::{self, ErrorKind};
@@ -62,11 +63,19 @@ fn connect(client_id: &str) -> PacketV5 {
     })
 }
 
-const fn connack(reason_code: ReasonCode) -> PacketV5 {
+/// The CONNACK of a server with the default maximum packet size: a
+/// connection it accepts is told that maximum, 8 MiB (§3.2.2.3.6); a
+/// refusal has no properties.
+fn connack(reason_code: ReasonCode) -> PacketV5 {
+    let properties = if reason_code == ReasonCode::Success {
+        vec![Property::MaximumPacketSize(8 * 1024 * 1024)]
+    } else {
+        vec![]
+    };
     PacketV5::ConnAck(ConnAckV5 {
         session_present: false,
         reason_code,
-        properties: vec![],
+        properties,
     })
 }
 
