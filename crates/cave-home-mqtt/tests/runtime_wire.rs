@@ -357,7 +357,15 @@ async fn tcp_takeover_closes_the_old_connection_and_keeps_the_new_one() -> TestR
     let addr = tcp_server(open_broker()).await?;
     let mut old = tcp_client(addr, "dup").await?;
     let mut new = tcp_client(addr, "dup").await?;
-    // §3.1.4.3: the first connection is closed by the broker.
+    // [MQTT-3.1.4-3]: the first connection is sent DISCONNECT with Reason
+    // Code 0x8E (Session taken over) and closed by the broker.
+    assert_eq!(
+        next_packet(&mut old).await?,
+        Some(PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::SessionTakenOver,
+            properties: vec![],
+        }))
+    );
     assert_eq!(next_packet(&mut old).await?, None);
     drop(old);
     // The teardown of the old connection must not detach the new one.

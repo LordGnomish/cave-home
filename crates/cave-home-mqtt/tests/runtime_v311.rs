@@ -16,8 +16,8 @@ use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::frame::{read_packet, write_packet};
 use cave_home_mqtt::v5::packet::{
-    ConnAckV5, ConnectV5, PacketV5, PubAckV5, PublishV5, RetainHandling, SubAckV5, SubscribeV5,
-    SubscriptionV5,
+    ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PublishV5, RetainHandling, SubAckV5,
+    SubscribeV5, SubscriptionV5,
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
@@ -1021,8 +1021,15 @@ async fn a_session_is_taken_over_across_protocol_versions() -> TestResult {
     let mut legacy = client(addr, "dup").await?;
     let mut modern = v5_client(addr, "dup").await?;
     expect_closed(&mut legacy).await?;
-    // And the other way round.
+    // And the other way round: the existing 5.0 client is sent DISCONNECT
+    // with Reason Code 0x8E (Session taken over), then closed (5.0
+    // [MQTT-3.1.4-3]).
     let mut legacy = client(addr, "dup").await?;
+    let taken_over = PacketV5::Disconnect(DisconnectV5 {
+        reason_code: ReasonCode::SessionTakenOver,
+        properties: vec![],
+    });
+    assert_eq!(v5_packet(&mut modern).await?, taken_over);
     assert_eq!(timeout(WAIT, read_packet(&mut modern)).await??, None);
     expect_nothing_pending(&mut legacy).await
 }
