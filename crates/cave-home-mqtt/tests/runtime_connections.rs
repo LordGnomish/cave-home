@@ -1,8 +1,8 @@
 //! What the listeners do with a network connection as such: which connection
-//! a refused CONNECT closes, and what becomes of a connection whose session
-//! is taken over. Every case runs for MQTT 5.0 and MQTT 3.1.1 clients on the
-//! TCP, the TLS and the WebSocket listener. Compiled only with
-//! `--features runtime`.
+//! a refused CONNECT closes, what becomes of a connection whose session is
+//! taken over, and how large a packet a connection may announce. Every case
+//! runs for MQTT 5.0 and MQTT 3.1.1 clients on the TCP, the TLS and the
+//! WebSocket listener. Compiled only with `--features runtime`.
 //!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
 //! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
@@ -57,8 +57,16 @@ const VERSIONS: [Version; 2] = [Version::V5, Version::V311];
 /// A control packet: first header byte, the Remaining Length in the
 /// variable-length encoding (5.0 §1.5.5, 3.1.1 §2.2.3), then the body.
 fn packet(first: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = fixed_header(first, body.len());
+    out.extend_from_slice(body);
+    out
+}
+
+/// The fixed header alone: the first byte and a Remaining Length that
+/// announces `remaining` bytes of body.
+fn fixed_header(first: u8, remaining: usize) -> Vec<u8> {
     let mut out = vec![first];
-    let mut left = body.len();
+    let mut left = remaining;
     loop {
         let mut digit = u8::try_from(left % 128).unwrap_or(0);
         left /= 128;
@@ -70,7 +78,6 @@ fn packet(first: u8, body: &[u8]) -> Vec<u8> {
             break;
         }
     }
-    out.extend_from_slice(body);
     out
 }
 
@@ -734,4 +741,168 @@ async fn takeover_by_a_v311_client_closes_the_network_connection_of_a_v5_client(
 #[tokio::test]
 async fn takeover_by_a_v5_client_closes_the_network_connection_of_a_v311_client() -> TestResult {
     takeover_closes_the_old_network_connection(Listener::Tcp, Version::V311, Version::V5).await
+}
+
+// ---- maximum packet size ------------------------------------------------------------
+
+/// The largest packet a server reads unless it is configured otherwise, in
+/// bytes from the first header byte to the last byte of the body (5.0
+/// §3.2.2.3.6 with §2.1.4): 8 MiB.
+const MAX_PACKET_SIZE: usize = 8 * 1024 * 1024;
+
+/// The fixed header of a packet of `size` bytes in all. Every size used here
+/// takes a Remaining Length of four bytes.
+fn announce(first: u8, size: usize) -> Vec<u8> {
+    fixed_header(first, size - 5)
+}
+
+/// Before CONNECT a connection announces a packet above the maximum packet
+/// size and sends nothing of its body. The body is not waited for: the
+/// connection is closed without a reply.
+async fn a_packet_above_the_maximum_before_connect_closes_the_connection(
+    listener: Listener,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let openers = [
+        // One byte more than the maximum, as a CONNECT and as a PUBLISH.
+        announce(0x10, MAX_PACKET_SIZE + 1),
+        announce(0x30, MAX_PACKET_SIZE + 1),
+        // The largest Remaining Length there is: 268 435 455.
+        vec![0x30, 0xff, 0xff, 0xff, 0x7f],
+    ];
+    for opener in openers {
+        let mut link = broker.link(listener).await?;
+        link.send(&opener).await?;
+        assert_eq!(link.next().await?, None, "{opener:02x?}");
+    }
+    // The listener goes on serving.
+    broker
+        .client(listener, Version::V5, &Hello::new("after"))
+        .await?
+        .expect_served()
+        .await
+}
+
+#[tokio::test]
+async fn tcp_a_packet_above_the_maximum_before_connect_closes_the_connection() -> TestResult {
+    a_packet_above_the_maximum_before_connect_closes_the_connection(Listener::Tcp).await
+}
+
+#[tokio::test]
+async fn tls_a_packet_above_the_maximum_before_connect_closes_the_connection() -> TestResult {
+    a_packet_above_the_maximum_before_connect_closes_the_connection(Listener::Tls).await
+}
+
+#[tokio::test]
+async fn websocket_a_packet_above_the_maximum_before_connect_closes_the_connection() -> TestResult {
+    a_packet_above_the_maximum_before_connect_closes_the_connection(Listener::Ws).await
+}
+
+/// A connected client announces a packet above the maximum packet size and
+/// sends nothing of its body. The body is not waited for: a 5.0 client is
+/// sent DISCONNECT with Reason Code 0x95 (Packet too large) and its
+/// connection is closed (5.0 §3.2.2.3.6, `[MQTT-4.13.1-1]`); a 3.1.1
+/// client's connection is closed (3.1.1 `[MQTT-4.8.0-1]`). The client did
+/// not disconnect, so its Will is published (§3.1.2.5 in both).
+async fn a_packet_above_the_maximum_ends_the_connection_of_a_client(
+    listener: Listener,
+    version: Version,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "gone/#").await?;
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, version, &hello).await?;
+    lamp.send(&announce(0x30, MAX_PACKET_SIZE + 1)).await?;
+    if version == Version::V5 {
+        lamp.expect(&disconnect(0x95)).await?;
+    }
+    lamp.expect_closed().await?;
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+        .await
+}
+
+#[tokio::test]
+async fn tcp_v5_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Tcp, Version::V5).await
+}
+
+#[tokio::test]
+async fn tcp_v311_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Tcp, Version::V311).await
+}
+
+#[tokio::test]
+async fn tls_v5_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Tls, Version::V5).await
+}
+
+#[tokio::test]
+async fn tls_v311_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Tls, Version::V311).await
+}
+
+#[tokio::test]
+async fn websocket_v5_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Ws, Version::V5).await
+}
+
+#[tokio::test]
+async fn websocket_v311_a_packet_above_the_maximum_ends_the_connection_of_a_client() -> TestResult {
+    a_packet_above_the_maximum_ends_the_connection_of_a_client(Listener::Ws, Version::V311).await
+}
+
+#[tokio::test]
+async fn connack_announces_the_maximum_packet_size_to_v5_clients() -> TestResult {
+    // 5.0 §3.2.2.3.6: a server that will not process packets above a size
+    // says so in the CONNACK property Maximum Packet Size (0x27), a Four
+    // Byte Integer: 0x0080_0000 is 8 MiB. 3.1.1 has no properties; its
+    // CONNACK stays flags and return code (3.1.1 §3.2).
+    let broker = listeners(open_broker()).await?;
+    for listener in LISTENERS {
+        let mut modern = broker.link(listener).await?;
+        modern
+            .send(&Version::V5.connect(&Hello::new("modern"))?)
+            .await?;
+        modern
+            .expect(&[0x20, 0x08, 0x00, 0x00, 0x05, 0x27, 0x00, 0x80, 0x00, 0x00])
+            .await?;
+        let mut legacy = broker.link(listener).await?;
+        legacy
+            .send(&Version::V311.connect(&Hello::new("legacy"))?)
+            .await?;
+        legacy.expect(&[0x20, 0x02, 0x00, 0x00]).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn websocket_frame_announced_above_the_maximum_closes_the_connection() -> TestResult {
+    // The WebSocket layer underneath has frames and lengths of its own (RFC
+    // 6455 §5.2): a frame header that announces a payload above the maximum
+    // packet size is not waited for either.
+    let broker = listeners(open_broker()).await?;
+    let mut stream = TcpStream::connect(broker.ws).await?;
+    let upgrade = format!(
+        "GET /mqtt HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+        broker.ws
+    );
+    stream.write_all(upgrade.as_bytes()).await?;
+    let mut response = Vec::new();
+    while !response.ends_with(b"\r\n\r\n") {
+        response.push(timeout(WAIT, stream.read_u8()).await??);
+    }
+    assert!(response.starts_with(b"HTTP/1.1 101"), "{response:02x?}");
+
+    // A final binary frame, masked, with a 64-bit payload length of one
+    // byte more than the maximum; then the masking key and no payload.
+    let mut header = vec![0x82, 0xff];
+    header.extend_from_slice(&u64::try_from(MAX_PACKET_SIZE + 1)?.to_be_bytes());
+    header.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    stream.write_all(&header).await?;
+    // Whatever the WebSocket layer says last, the connection ends.
+    let mut rest = Vec::new();
+    let _ = timeout(WAIT, stream.read_to_end(&mut rest)).await?;
+    Ok(())
 }
