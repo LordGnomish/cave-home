@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 331     # 273 unit/integration + 58 behind feature `runtime` (framing + e2e socket tests; CI's workspace build does not enable the feature)
+test_count              = 368     # 273 unit/integration + 95 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -289,6 +289,10 @@ ours         = "tests/runtime.rs::*"
 [[spec_test]]
 designed_for = "MQTT 3.1.1 clients over real sockets, bytes written out from the 3.1.1 packet layouts: CONNECT/CONNACK return codes 0x00/0x01/0x02/0x04, protocol names and levels, Clean Session / Session Present, QoS 0/1/2 both directions, DUP, retained, Will, SUBACK 0x00/0x01/0x02/0x80, UNSUBSCRIBE, 37 protocol violations, 3.1.1 next to 5.0 clients, TLS, WebSocket"
 ours         = "tests/runtime_v311.rs::*"
+
+[[spec_test]]
+designed_for = "Network connections of 5.0 and 3.1.1 clients on TCP, TLS and WebSocket: a refused CONNECT closes only its own connection (5.0 [MQTT-3.2.2-7], 3.1.1 [MQTT-3.2.2-5]); session takeover closes the old connection, DISCONNECT 0x8E for 5.0 (5.0 [MQTT-3.1.4-3], 3.1.1 [MQTT-3.1.4-2]); maximum packet size: CONNACK property 0x27, DISCONNECT 0x95, close before CONNECT and for 3.1.1 (5.0 §3.2.2.3.6, 3.1.1 [MQTT-4.8.0-1]); memory follows the bytes received"
+ours         = "tests/runtime_connections.rs::*, tests/runtime_memory.rs::*, src/runtime/mod.rs::tests::*, src/runtime/frame.rs::tests::*"
 
 # ---- MQTT 3.1.1 on the server side (default build) -----------------------
 

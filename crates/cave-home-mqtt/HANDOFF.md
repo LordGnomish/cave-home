@@ -48,11 +48,14 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **273** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+58** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+95** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
-  the listeners with MQTT 3.1.1 bytes). 331 total. CI's workspace build
-  does not enable `runtime`: these 58 run only locally.
+  the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
+  takeover and the maximum packet size for both versions on every
+  listener). 368 total. CI's workspace build does not enable `runtime`;
+  the `check`, `clippy` and `test` jobs each have a second step that
+  does, for this crate.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
   level-4 / reserved-bit / unknown-property / malformed-frame rejections).
 - ✅ QoS 0/1/2 round-trip tests (both the in-core router and over real
