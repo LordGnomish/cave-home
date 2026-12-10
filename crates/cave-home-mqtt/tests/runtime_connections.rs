@@ -1,6 +1,7 @@
 //! What the listeners do with a network connection as such: which connection
-//! a refused CONNECT closes. Every case runs for MQTT 5.0 and MQTT 3.1.1
-//! clients on the TCP, the TLS and the WebSocket listener. Compiled only with
+//! a refused CONNECT closes, and what becomes of a connection whose session
+//! is taken over. Every case runs for MQTT 5.0 and MQTT 3.1.1 clients on the
+//! TCP, the TLS and the WebSocket listener. Compiled only with
 //! `--features runtime`.
 //!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
@@ -350,6 +351,30 @@ impl Link {
         self.send(&PINGREQ).await?;
         self.expect(&PINGRESP).await
     }
+
+    /// The broker must give up the network connection altogether, not only
+    /// stop sending on it: writing to it fails in the end.
+    async fn expect_network_connection_closed(&mut self) -> TestResult {
+        let probing = async {
+            loop {
+                let written = match self {
+                    Self::Tcp(stream) => stream.write_all(&PINGREQ).await,
+                    Self::Tls(stream) => match stream.write_all(&PINGREQ).await {
+                        Ok(()) => stream.flush().await,
+                        Err(error) => Err(error),
+                    },
+                    // Past the Close frame only the socket underneath tells.
+                    Self::Ws(ws) => ws.get_mut().write_all(&PINGREQ).await,
+                };
+                if written.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(WAIT, probing).await?;
+        Ok(())
+    }
 }
 
 /// A TCP, a TLS and a WebSocket listener on one broker.
@@ -593,4 +618,120 @@ async fn connects_turned_away_before_the_broker_is_asked_close_only_their_own_co
         }
     }
     Ok(())
+}
+
+// ---- session takeover ---------------------------------------------------------------
+
+fn open_broker() -> Broker {
+    let mut auth = Authenticator::default();
+    auth.set_anonymous(true);
+    auth.set_default_allow(true);
+    Broker::new(BrokerConfig::default(), auth)
+}
+
+/// The DISCONNECT a 5.0 client is sent before the broker closes its
+/// connection: the Reason Code and an empty property block (5.0 §3.14).
+fn disconnect(reason_code: u8) -> Vec<u8> {
+    vec![0xe0, 0x02, reason_code, 0x00]
+}
+
+/// A second network connection sends a CONNECT the broker accepts for the
+/// client identifier of a connected client. The existing client is
+/// disconnected: a 5.0 client is sent DISCONNECT with Reason Code 0x8E
+/// (Session taken over) and its network connection is closed (5.0
+/// `[MQTT-3.1.4-3]`), a 3.1.1 client's network connection is closed (3.1.1
+/// `[MQTT-3.1.4-2]`). From then on the old network connection is not read,
+/// and its end does not disturb the new one.
+async fn takeover_closes_the_old_network_connection(
+    listener: Listener,
+    old_version: Version,
+    new_version: Version,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let hello = Hello::new("lamp");
+    let first = hello.clone().will("gone/lamp", b"first");
+    let mut old = broker.client(listener, old_version, &first).await?;
+    let second = hello.will("gone/lamp", b"second");
+    let mut new = broker.client(listener, new_version, &second).await?;
+
+    // What the old connection sends from now on does not reach the broker.
+    // (The write itself may already fail: the connection is being closed.)
+    let late = old_version.publish("from/old", b"late")?;
+    let _ = old.send(&late).await;
+    if old_version == Version::V5 {
+        old.expect(&disconnect(0x8e)).await?;
+    }
+    old.expect_closed().await?;
+    old.expect_network_connection_closed().await?;
+
+    // The new connection is served and has been sent nothing on behalf of
+    // the old one. Up to the marker the watcher has seen neither the late
+    // PUBLISH nor the Will of the new connection. (Whether the Will of the
+    // old connection is published at this point is not what this test is
+    // about; it is let through.)
+    new.expect_served().await?;
+    let marker = Version::V5.publish("from/marker", b"end")?;
+    watcher.send(&marker).await?;
+    loop {
+        let frame = watcher.next().await?.ok_or("the watcher was closed")?;
+        if frame == marker {
+            break;
+        }
+        assert_eq!(frame, Version::V5.publish("gone/lamp", b"first")?);
+    }
+
+    // The new connection is the registered one: it gets what it subscribes
+    // to, and its own end publishes its Will, once.
+    new.send(&new_version.subscribe("to/lamp")?).await?;
+    new.expect(&new_version.suback()).await?;
+    let message = Version::V5.publish("to/lamp", b"on")?;
+    watcher.send(&message).await?;
+    watcher.expect(&message).await?;
+    new.expect(&new_version.publish("to/lamp", b"on")?).await?;
+    drop(new);
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"second")?)
+        .await?;
+    watcher.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_v5_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tcp, Version::V5, Version::V5).await
+}
+
+#[tokio::test]
+async fn tcp_v311_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tcp, Version::V311, Version::V311).await
+}
+
+#[tokio::test]
+async fn tls_v5_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tls, Version::V5, Version::V5).await
+}
+
+#[tokio::test]
+async fn tls_v311_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tls, Version::V311, Version::V311).await
+}
+
+#[tokio::test]
+async fn websocket_v5_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Ws, Version::V5, Version::V5).await
+}
+
+#[tokio::test]
+async fn websocket_v311_takeover_closes_the_old_network_connection() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Ws, Version::V311, Version::V311).await
+}
+
+#[tokio::test]
+async fn takeover_by_a_v311_client_closes_the_network_connection_of_a_v5_client() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tcp, Version::V5, Version::V311).await
+}
+
+#[tokio::test]
+async fn takeover_by_a_v5_client_closes_the_network_connection_of_a_v311_client() -> TestResult {
+    takeover_closes_the_old_network_connection(Listener::Tcp, Version::V311, Version::V5).await
 }
