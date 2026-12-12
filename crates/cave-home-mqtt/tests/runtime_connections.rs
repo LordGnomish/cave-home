@@ -4,6 +4,9 @@
 //! runs for MQTT 5.0 and MQTT 3.1.1 clients on the TCP, the TLS and the
 //! WebSocket listener. Compiled only with `--features runtime`.
 //!
+//! At the end: what a 5.0 connection gets for a property that belongs to
+//! another packet (5.0 §2.2.2.2).
+//!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
 //! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
 //! `[MQTT-x.y.z-n]` statements name the one they are taken from. The 3.1.1
@@ -971,4 +974,120 @@ async fn a_set_maximum_packet_size_is_announced_and_enforced_on_every_listener()
         }
     }
     Ok(())
+}
+
+// ---- a property of another packet ---------------------------------------------------
+
+/// A property block (5.0 §2.2.2): the Property Length, a Variable Byte
+/// Integer like the Remaining Length, then the properties.
+fn property_block(properties: &[u8]) -> Vec<u8> {
+    let mut out = fixed_header(0x00, properties.len()).split_off(1);
+    out.extend_from_slice(properties);
+    out
+}
+
+/// A 5.0 CONNECT of the client "lamp" with Clean Start and keep alive 0,
+/// written out from 5.0 §3.1 around the property block `properties`.
+fn v5_connect_with(properties: &[u8]) -> Vec<u8> {
+    let mut body = field(b"MQTT");
+    body.extend_from_slice(&[0x05, 0x02, 0x00, 0x00]);
+    body.extend_from_slice(properties);
+    body.extend(field(b"lamp"));
+    packet(0x10, &body)
+}
+
+/// A 5.0 PUBLISH at `QoS` 0 with the payload "on", written out from 5.0
+/// §3.3 around the property block `properties`.
+fn v5_publish_with(topic: &str, properties: &[u8]) -> Vec<u8> {
+    packet(
+        0x30,
+        &[&field(topic.as_bytes())[..], properties, b"on"].concat(),
+    )
+}
+
+/// A CONNECT whose property block holds a Subscription Identifier (0x0B),
+/// which Table 2-4 lists for PUBLISH and SUBSCRIBE only, is a Malformed
+/// Packet (5.0 §2.2.2.2) and the connection is closed (5.0
+/// `[MQTT-3.1.4-1]`). The listeners close a CONNECT they cannot decode
+/// without a CONNACK; §4.13.1 allows one with Reason Code 0x81 before the
+/// close ("MAY").
+async fn a_connect_with_a_property_of_another_packet_is_closed(listener: Listener) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut link = broker.link(listener).await?;
+    link.send(&v5_connect_with(&property_block(&[0x0b, 0x01])))
+        .await?;
+    link.expect_closed().await?;
+
+    // The same CONNECT around a property of its own, Receive Maximum (0x21)
+    // 10, is accepted.
+    let mut link = broker.link(listener).await?;
+    link.send(&v5_connect_with(&property_block(&[0x21, 0x00, 0x0a])))
+        .await?;
+    let connack = link.next().await?.ok_or("closed instead of a CONNACK")?;
+    assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+    link.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Tcp).await
+}
+
+#[tokio::test]
+async fn tls_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Tls).await
+}
+
+#[tokio::test]
+async fn websocket_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Ws).await
+}
+
+/// A connected 5.0 client sends a PUBLISH whose property block holds a
+/// Receive Maximum (0x21), which Table 2-4 lists for CONNECT and CONNACK
+/// only: a Malformed Packet (5.0 §2.2.2.2). The message is not delivered,
+/// the connection is closed (5.0 `[MQTT-4.13.1-1]`), and the Will is
+/// published, because the client did not disconnect (5.0 §3.1.2.5). The
+/// listeners close the connection of a packet they cannot decode without a
+/// DISCONNECT; §4.13.1 says the server "SHOULD" send one with Reason Code
+/// 0x81 first.
+async fn a_publish_with_a_property_of_another_packet_ends_the_connection(
+    listener: Listener,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, Version::V5, &hello).await?;
+
+    // A PUBLISH around a property of its own, Payload Format Indicator
+    // (0x01) 1, is delivered with it (5.0 `[MQTT-3.3.2-4]`).
+    let own = v5_publish_with("from/lamp", &property_block(&[0x01, 0x01]));
+    lamp.send(&own).await?;
+    watcher.expect(&own).await?;
+
+    // The next thing the watcher sees after the refused PUBLISH is the Will.
+    lamp.send(&v5_publish_with(
+        "from/lamp",
+        &property_block(&[0x21, 0x00, 0x0a]),
+    ))
+    .await?;
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+        .await?;
+    lamp.expect_closed().await
+}
+
+#[tokio::test]
+async fn tcp_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Tcp).await
+}
+
+#[tokio::test]
+async fn tls_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Tls).await
+}
+
+#[tokio::test]
+async fn websocket_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Ws).await
 }
