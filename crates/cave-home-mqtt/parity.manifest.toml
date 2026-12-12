@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 368     # 273 unit/integration + 95 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
+test_count              = 432     # 311 unit/integration + 121 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -179,6 +179,18 @@ ours = "src/runtime/{frame.rs,mod.rs,tls.rs,ws.rs} (feature `runtime`)"
 spec = "MQTT 3.1.1 clients on the TCP/TLS/WebSocket listeners: protocol version from the first frame, 3.1.1 frames in and out, close on protocol violation, MQTT-over-WebSocket §6 [MQTT-6.0.0-1] [MQTT-6.0.0-2]"
 ours = "src/runtime/v311.rs + src/runtime/frame.rs::read_frame (feature `runtime`)"
 
+[[spec_section]]
+spec = "MQTT 5.0 §2.2.2.2 Table 2-4: which property belongs to which packet; §3.1.2.11 … §3.15.2.2 the properties of each packet; §3.8.2.1.2 one Subscription Identifier in a SUBSCRIBE"
+ours = "src/v5/property.rs::PropertyBlock + decode_properties_of"
+
+[[spec_section]]
+spec = "Limits of the implementation on what one packet repeats (no section: neither standard limits properties per block or topic filters per packet); MQTT 5.0 §3.2.2.2 / §3.14.2.1 Reason Code 0x97 Quota exceeded, 3.1.1 §4.8"
+ours = "src/limits.rs::DecodeLimits + the `_within` decoders in src/v5/{codec.rs,property.rs}, src/codec.rs, src/v311/inbound.rs; Server::with_max_properties / with_max_topic_filters (feature `runtime`)"
+
+[[spec_section]]
+spec = "MQTT 5.0 §3.1.4 and 3.1.1 §3.1.4 step 1: no CONNECT within a reasonable amount of time, the server closes the Network Connection"
+ours = "src/runtime/mod.rs::Server::with_connect_timeout (feature `runtime`)"
+
 [[unmapped]]
 area     = "Bridge runtime pump (reconnect/backoff, remote client loop)"
 priority = "next"
@@ -293,6 +305,18 @@ ours         = "tests/runtime_v311.rs::*"
 [[spec_test]]
 designed_for = "Network connections of 5.0 and 3.1.1 clients on TCP, TLS and WebSocket: a refused CONNECT closes only its own connection (5.0 [MQTT-3.2.2-7], 3.1.1 [MQTT-3.2.2-5]); session takeover closes the old connection, DISCONNECT 0x8E for 5.0 (5.0 [MQTT-3.1.4-3], 3.1.1 [MQTT-3.1.4-2]); maximum packet size: CONNACK property 0x27, DISCONNECT 0x95, close before CONNECT and for 3.1.1 (5.0 §3.2.2.3.6, 3.1.1 [MQTT-4.8.0-1]); memory follows the bytes received"
 ours         = "tests/runtime_connections.rs::*, tests/runtime_memory.rs::*, src/runtime/mod.rs::tests::*, src/runtime/frame.rs::tests::*"
+
+[[spec_test]]
+designed_for = "MQTT 5.0 §2.2.2.2 Table 2-4 typed in row by row: each of the 27 identifiers in each of the 14 property blocks, accepted where the table lists it and a Malformed Packet elsewhere; repeats (§3.3.2.3.8, §3.8.2.1.2)"
+ours         = "tests/property_table_v5.rs::*"
+
+[[spec_test]]
+designed_for = "Limits on one packet: 256 properties in a property block, 1024 topic filters in a SUBSCRIBE / UNSUBSCRIBE of either version; at the limit accepted, one more refused, the decoders stop at the limit; other limits through the `_within` decoders"
+ours         = "tests/packet_limits.rs::*"
+
+[[spec_test]]
+designed_for = "Over real sockets, TCP / TLS / WebSocket: a property of another packet in a 5.0 CONNECT and PUBLISH; packets above a limit - CONNACK 0x97, DISCONNECT 0x97, close for 3.1.1 - with the default and with set limits; the wait for CONNECT (5.0 §3.1.4, 3.1.1 §3.1.4): silence, unfinished TLS handshake and WebSocket upgrade, a CONNECT in pieces, default 10 s and a set wait; peak resident memory for packets of 8 MiB made of the smallest repeating unit"
+ours         = "tests/runtime_connections.rs::*, tests/runtime_memory_connect_misplaced.rs, tests/runtime_memory_connect_user_properties.rs, tests/runtime_memory_subscribe_v311.rs, tests/runtime_memory_subscribe_v5.rs (+ tests/memory/mod.rs)"
 
 # ---- MQTT 3.1.1 on the server side (default build) -----------------------
 

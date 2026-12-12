@@ -26,7 +26,8 @@ Mosquitto's EPL test suite).
 |-------|--------|-------|
 | 3.1.1 codec | `codec.rs`, `packet.rs` | all 14 control packets (pre-existing base) |
 | 3.1.1 server side | `v311/inbound.rs`, `v311/outbound.rs` | whole CONNECT (§3.1), the checks a server owes a client's packets, mapping to and from the broker's 5.0 packets — see **MQTT 3.1.1 clients** |
-| 5.0 properties | `v5/property.rs` | §2.2.2 — 27 identifiers, dup detection |
+| 5.0 properties | `v5/property.rs` | §2.2.2 — 27 identifiers, dup detection, each property only in the packets Table 2-4 lists it for |
+| decode limits | `limits.rs` | properties in one block, topic filters in one packet — see **Network connections** |
 | 5.0 reason codes | `v5/reason.rs` | §2.4 full table + error classification |
 | 5.0 wire types | `v5/wire.rs` | §1.5 cursor primitives |
 | 5.0 packets | `v5/packet.rs`, `v5/codec.rs` | all 15 incl. AUTH; sub options; compact acks |
@@ -47,13 +48,16 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **273** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+95** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **311** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+121** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
   takeover and the maximum packet size for both versions on every
-  listener). 368 total. CI's workspace build does not enable `runtime`;
+  listener; 22 a property in the wrong packet, the limits on one packet
+  and the wait for CONNECT; 4 the memory a decoded packet takes). 432
+  total; the tests of the wait for CONNECT take about 17 seconds. CI's
+  workspace build does not enable `runtime`;
   the `check`, `clippy` and `test` jobs each have a second step that
   does, for this crate.
 - ✅ MQTT 5.0 conformance-style codec tests (every packet round-trips;
@@ -193,7 +197,7 @@ protocol name `MQIsdp` (MQTT 3.1).
 
 What the listeners do with a network connection as such, the same for 5.0
 and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
-`tests/runtime_connections.rs` and `tests/runtime_memory.rs`).
+`tests/runtime_connections.rs` and the `tests/runtime_memory*.rs`).
 
 **One connection speaks for a client.** The broker core knows clients by
 client identifier. The runtime keeps the broker and the registry of
@@ -238,15 +242,55 @@ buffer holds received bytes only: at most one incomplete packet and one
 message. Before a CONNECT has been accepted, nothing but a CONNECT is
 decoded.
 
-**What the limit does not bound** is what the decoders build from a
-frame that has arrived in full. Measured with a counting allocator for
-frames of 8 MiB (largest single allocation / peak): a 5.0 CONNECT whose
-property block repeats a two-byte property 192 MiB / 192 MiB (24×; the
-decoder accepts Subscription Identifier there), repeats an empty User
-Property 96 MiB (12×); a 3.1.1 SUBSCRIBE of zero-length filters 128 MiB /
-213 MiB (it is refused after decoding), of one-character filters 64 MiB /
-130 MiB. A CONNECT made of ordinary fields is copied once (1×). Bounding
-these needs limits on the number of properties and filters per packet.
+**A property in its packet.** 5.0 §2.2.2.2: a packet with a property
+identifier that is not valid for its packet type is a Malformed Packet.
+`v5::PropertyBlock` names the 14 places of a property block (13 packets
+and the Will Properties) with the properties of each, from §3.1.2.11 …
+§3.15.2.2; `decode_v5` refuses a block at the first identifier that is
+not of its place and decodes nothing behind it. `tests/property_table_v5.rs`
+holds Table 2-4 typed in on its own and checks all 27 × 14 cells. Only
+User Property repeats everywhere; Subscription Identifier repeats in a
+PUBLISH and appears once in a SUBSCRIBE. The listeners treat such a
+packet like every packet they cannot decode: a CONNECT is closed without
+a CONNACK, a later packet closes the connection without a DISCONNECT and
+the Will is published. (§4.13.1 allows a CONNACK and says SHOULD for a
+DISCONNECT with Reason Code 0x81; neither is sent for any malformed
+packet yet.)
+
+**Limits on one packet.** What may repeat in one packet as often as it
+has room is counted while it is decoded, and nothing behind a limit is
+decoded (`limits::DecodeLimits`, the `_within` decoders):
+
+| limit | default | set with |
+|---|---|---|
+| properties in one property block (CONNECT and Will Properties are two) | 256 | `Server::with_max_properties` |
+| topic filters in one SUBSCRIBE or UNSUBSCRIBE, 5.0 and 3.1.1 | 1024 | `Server::with_max_topic_filters` |
+
+Neither standard has such limits, so a packet above one is not
+malformed; 5.0 has Reason Code 0x97 (Quota exceeded) for a limit of the
+implementation:
+
+| who sends it | answer |
+|---|---|
+| a 5.0 CONNECT | CONNACK 0x97 without properties, closed; the broker has not seen it |
+| a 5.0 client | DISCONNECT 0x97, closed; Will published |
+| a 3.1.1 client | closed (3.1.1 §4.8); Will published |
+
+A client with more topic filters sends them in several packets. With
+these limits a packet of the maximum packet size made of the smallest
+thing it can repeat takes memory for its frame and little else; four
+tests measure that (`tests/runtime_memory_*.rs`, one binary each because
+the peak resident memory of a process never goes down; `tests/memory/mod.rs`).
+
+**The wait for CONNECT.** `Server::with_connect_timeout(duration)`,
+default `DEFAULT_CONNECT_TIMEOUT` = 10 seconds (5.0 §3.1.4 and 3.1.1
+§3.1.4: "a reasonable amount of time"). One deadline for each network
+connection, from the moment the listener accepts it until a whole CONNECT
+has been read: it covers the TLS handshake, the WebSocket upgrade and a
+CONNECT that arrives in pieces, and bytes that arrive do not move it.
+When it passes the connection is closed without a packet. After the
+CONNECT it no longer applies; Keep Alive is still not enforced ("What's
+next" 3).
 
 ## TDD log (10 test→feat pairs)
 
