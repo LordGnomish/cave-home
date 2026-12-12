@@ -15,6 +15,7 @@ use super::wire::{
     Error, get_binary, get_string, get_u8, get_u16, get_u32, get_var_int, put_binary, put_string,
     put_u8, put_u16, put_u32, put_var_int,
 };
+use crate::limits::DEFAULT_MAX_PROPERTIES;
 use bytes::{Bytes, BytesMut};
 
 /// A single MQTT 5.0 property (§2.2.2.2). The enum discriminant is *not*
@@ -379,9 +380,10 @@ impl PropertyBlock {
 /// identifier that is not assigned or must not repeat, and
 /// [`Error::ZeroSubscriptionId`], [`Error::BadUtf8`] or
 /// [`Error::VarIntTooLong`] for a malformed value; the block is not
-/// consumed then.
+/// consumed then. Returns [`Error::TooManyProperties`] for a block of more
+/// than [`DEFAULT_MAX_PROPERTIES`] properties.
 pub fn decode_properties(buf: &mut &[u8]) -> Result<Vec<Property>, Error> {
-    decode_block(None, buf)
+    decode_block(None, buf, DEFAULT_MAX_PROPERTIES)
 }
 
 /// Decode the property block of `block` from the cursor, advancing past it.
@@ -400,13 +402,38 @@ pub fn decode_properties(buf: &mut &[u8]) -> Result<Vec<Property>, Error> {
 /// [`Error::DuplicateProperty`] for an identifier that is not assigned or
 /// must not repeat, and [`Error::ZeroSubscriptionId`], [`Error::BadUtf8`]
 /// or [`Error::VarIntTooLong`] for a malformed value; the block is not
-/// consumed then.
+/// consumed then. Returns [`Error::TooManyProperties`] for a block of more
+/// than [`DEFAULT_MAX_PROPERTIES`] properties.
 pub fn decode_properties_of(block: PropertyBlock, buf: &mut &[u8]) -> Result<Vec<Property>, Error> {
-    decode_block(Some(block), buf)
+    decode_block(Some(block), buf, DEFAULT_MAX_PROPERTIES)
 }
 
-/// Decode a property block, for the place `place` if one is given.
-fn decode_block(place: Option<PropertyBlock>, buf: &mut &[u8]) -> Result<Vec<Property>, Error> {
+/// Decode the property block of `block` from the cursor, advancing past it,
+/// if it holds no more than `max_properties` properties.
+///
+/// The properties of a block are counted as they stand in it, whatever
+/// their identifiers. The decoder stops at the limit: when a property
+/// follows the last one the limit allows, the block is refused, and neither
+/// that property nor anything behind it is decoded.
+///
+/// # Errors
+/// Returns [`Error::TooManyProperties`] for a block above the limit, and
+/// otherwise what [`decode_properties_of`] returns.
+pub fn decode_properties_within(
+    block: PropertyBlock,
+    buf: &mut &[u8],
+    max_properties: usize,
+) -> Result<Vec<Property>, Error> {
+    decode_block(Some(block), buf, max_properties)
+}
+
+/// Decode a property block of at most `max` properties, for the place
+/// `place` if one is given.
+fn decode_block(
+    place: Option<PropertyBlock>,
+    buf: &mut &[u8],
+    max: usize,
+) -> Result<Vec<Property>, Error> {
     let len = get_var_int(buf)? as usize;
     if buf.len() < len {
         return Err(Error::Underflow {
@@ -417,6 +444,9 @@ fn decode_block(place: Option<PropertyBlock>, buf: &mut &[u8]) -> Result<Vec<Pro
     let mut props = Vec::new();
     let mut seen = [false; 0x2B];
     while !block.is_empty() {
+        if props.len() >= max {
+            return Err(Error::TooManyProperties { max });
+        }
         let id = get_var_int(&mut block)?;
         let id = u8::try_from(id).map_err(|_| Error::UnknownProperty(0xff))?;
         let repeatable = match place {

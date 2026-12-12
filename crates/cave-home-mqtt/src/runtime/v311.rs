@@ -11,7 +11,9 @@ use super::frame::{Inbound, announces_more_than, read_frame_within};
 use super::{ConnMsg, Hub, Limits, Registration};
 use crate::v5::packet::{ConnAckV5, PacketV5};
 use crate::v5::reason::ReasonCode;
-use crate::v311::{Opening, client_packet, connect_packet, frame_length, opening, server_frame};
+use crate::v311::{
+    Opening, client_packet_within, connect_packet, frame_length, opening, server_frame,
+};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedSender;
@@ -53,7 +55,7 @@ where
     // [MQTT-4.8.0-1]: a packet above the maximum packet size is not read;
     // the connection is closed.
     while let Ok(Inbound::Frame(frame)) = read_frame_within(rd, limits.packet_size()).await {
-        if !forward(hub, registration, &frame).await {
+        if !forward(hub, registration, &frame, limits).await {
             break;
         }
     }
@@ -116,7 +118,7 @@ where
                     None => break 'connection,
                 },
                 Some(registration) => {
-                    if !forward(hub, registration, &frame).await {
+                    if !forward(hub, registration, &frame, limits).await {
                         break 'connection;
                     }
                 }
@@ -207,11 +209,13 @@ async fn admit(
 /// Bring one frame of a connected client to the broker.
 ///
 /// Returns `false` when the connection ends with this frame: it is a
-/// DISCONNECT (§3.14) or a protocol violation (`[MQTT-4.8.0-1]`), or the
-/// connection is not the client's any more — its session has been taken
-/// over (`[MQTT-3.1.4-2]`) — and the frame has not reached the broker.
-async fn forward(hub: &Hub, registration: &Registration, frame: &[u8]) -> bool {
-    let Ok(packet) = client_packet(frame) else {
+/// DISCONNECT (§3.14) or a protocol violation (`[MQTT-4.8.0-1]`), it lists
+/// more topic filters than the listener takes in one packet (3.1.1 has no
+/// packet to say so; §4.8), or the connection is not the client's any more
+/// — its session has been taken over (`[MQTT-3.1.4-2]`) — and the frame
+/// has not reached the broker.
+async fn forward(hub: &Hub, registration: &Registration, frame: &[u8], limits: Limits) -> bool {
+    let Ok(packet) = client_packet_within(frame, limits.decode) else {
         return false;
     };
     let last = matches!(packet, PacketV5::Disconnect(_));

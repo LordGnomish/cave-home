@@ -21,7 +21,9 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
-use cave_home_mqtt::runtime::{DEFAULT_MAX_PACKET_SIZE, Server};
+use cave_home_mqtt::runtime::{
+    DEFAULT_MAX_PACKET_SIZE, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS, Server,
+};
 use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
 use cave_home_mqtt::v5::packet::{
     ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5, Will,
@@ -1287,4 +1289,101 @@ async fn an_unsubscribe_of_more_than_1024_topic_filters_ends_the_connection() ->
         }
     }
     Ok(())
+}
+
+#[test]
+fn the_limits_on_one_packet_are_256_properties_and_1024_topic_filters_unless_set() {
+    assert_eq!(DEFAULT_MAX_PROPERTIES, 256);
+    assert_eq!(DEFAULT_MAX_TOPIC_FILTERS, 1024);
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_properties(), DEFAULT_MAX_PROPERTIES);
+    assert_eq!(server.max_topic_filters(), DEFAULT_MAX_TOPIC_FILTERS);
+    let server = server.with_max_properties(8).with_max_topic_filters(2000);
+    assert_eq!(
+        (server.max_properties(), server.max_topic_filters()),
+        (8, 2000)
+    );
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    // 0 is taken as 1, as for the maximum packet size.
+    let server = Server::new(open_broker())
+        .with_max_properties(0)
+        .with_max_topic_filters(0);
+    assert_eq!(
+        (server.max_properties(), server.max_topic_filters()),
+        (1, 1)
+    );
+}
+
+/// A server set to 2 properties in one property block and 3 topic filters in
+/// one packet serves packets at these limits and ends the connection for a
+/// packet with one more.
+async fn set_limits_on_one_packet_are_enforced(listener: Listener, version: Version) -> TestResult {
+    let server = Server::new(open_broker())
+        .with_max_properties(2)
+        .with_max_topic_filters(3);
+    let broker = listeners_of(server).await?;
+    let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+    lamp.send(&subscribe_to(version, 3)).await?;
+    lamp.expect(&suback_for(version, 3)).await?;
+    lamp.send(&unsubscribe_from(version, 3)).await?;
+    let unsuback = lamp.next().await?.ok_or("closed instead of an UNSUBACK")?;
+    assert_eq!(unsuback.first(), Some(&0xb0));
+    lamp.send(&subscribe_to(version, 4)).await?;
+    expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, version, &hello).await?;
+    lamp.send(&unsubscribe_from(version, 4)).await?;
+    expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+
+    if version == Version::V5 {
+        let block = |properties: usize| property_block(&USER_PROPERTY.repeat(properties));
+        let mut lamp = broker.link(listener).await?;
+        lamp.send(&v5_connect_with(&block(2))).await?;
+        let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+        assert!(version.accepts(&connack), "{connack:02x?}");
+        let mut second = broker.link(listener).await?;
+        second.send(&v5_connect_with(&block(3))).await?;
+        second.expect(&[0x20, 0x03, 0x00, 0x97, 0x00]).await?;
+        second.expect_closed().await?;
+
+        let mut all = broker.watcher(&Hello::new("all"), "from/#").await?;
+        let within = v5_publish_with("from/lamp", &block(2));
+        lamp.send(&within).await?;
+        all.expect(&within).await?;
+        lamp.send(&v5_publish_with("from/lamp", &block(3))).await?;
+        lamp.expect(&disconnect(0x97)).await?;
+        lamp.expect_closed().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_limits_on_one_packet_are_enforced_on_every_listener() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            set_limits_on_one_packet_are_enforced(listener, version).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn limits_set_above_the_default_ones_are_honoured() -> TestResult {
+    let server = Server::new(open_broker())
+        .with_max_properties(300)
+        .with_max_topic_filters(2000);
+    let broker = listeners_of(server).await?;
+    for version in VERSIONS {
+        let hello = Hello::new("lamp");
+        let mut lamp = broker.client(Listener::Tcp, version, &hello).await?;
+        lamp.send(&subscribe_to(version, 1025)).await?;
+        lamp.expect(&suback_for(version, 1025)).await?;
+    }
+    let mut lamp = broker.link(Listener::Tcp).await?;
+    let block = property_block(&USER_PROPERTY.repeat(257));
+    lamp.send(&v5_connect_with(&block)).await?;
+    let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+    assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+    lamp.expect_served().await
 }

@@ -9,9 +9,12 @@
 //! limit for a frame and for a message, and checks a frame header against it
 //! before the payload arrives.
 
-use super::frame::{announces_more_than, drain_packets, starts_with_connect};
-use super::{ConnMsg, Hub, Limits, Registration, packet_too_large, v311};
-use crate::v5::codec::{decode_v5, encode_v5};
+use super::frame::{announces_more_than, drain_packets_within, starts_with_connect};
+use super::{
+    ConnMsg, Hub, Limits, Registration, packet_too_large, quota_exceeded, refuse_quota_exceeded,
+    v311,
+};
+use crate::v5::codec::{decode_v5_within, encode_v5};
 use crate::v5::packet::PacketV5;
 use futures_util::{SinkExt, Stream, StreamExt};
 use std::sync::Arc;
@@ -97,7 +100,7 @@ async fn read_ws<S>(
             if !starts_with_connect(&buf) {
                 return;
             }
-            match decode_v5(&buf) {
+            match decode_v5_within(&buf, limits.decode) {
                 Ok((PacketV5::Connect(connect), used)) => {
                     buf.drain(..used);
                     let Some(admitted) = hub.connect(connect, tx, limits).await else {
@@ -106,12 +109,28 @@ async fn read_ws<S>(
                     *registration = Some(admitted);
                 }
                 Err(crate::v5::Error::Underflow { .. }) => {} // wait for more bytes
+                // More properties than the listener takes in one block.
+                // The decoder gets to them after protocol name and
+                // version: this is a 5.0 CONNECT, refused with CONNACK
+                // 0x97.
+                Err(error) if error.exceeds_a_limit() => {
+                    refuse_quota_exceeded(tx);
+                    return;
+                }
                 Ok(_) | Err(_) => return,
             }
         }
         if let Some(registration) = registration.as_ref() {
-            let Ok(packets) = drain_packets(&mut buf) else {
-                return;
+            let packets = match drain_packets_within(&mut buf, limits.decode) {
+                Ok(packets) => packets,
+                // A packet above a limit ends the connection with
+                // DISCONNECT 0x97, a malformed one without a packet.
+                Err(error) => {
+                    if error.exceeds_a_limit() {
+                        quota_exceeded(tx);
+                    }
+                    return;
+                }
             };
             for pkt in packets {
                 let last = matches!(pkt, PacketV5::Disconnect(_));

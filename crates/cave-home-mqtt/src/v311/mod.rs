@@ -36,7 +36,8 @@ pub mod inbound;
 pub mod outbound;
 
 pub use inbound::{
-    ConnectV311, Opening, Violation, WillV311, client_packet, connect_packet, frame_length, opening,
+    ConnectV311, Opening, Violation, WillV311, client_packet, client_packet_within, connect_packet,
+    frame_length, opening,
 };
 pub use outbound::{
     Outbound, connack_return_code, server_frame, server_packet, suback_return_code,

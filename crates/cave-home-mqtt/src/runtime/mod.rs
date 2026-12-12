@@ -24,8 +24,10 @@ mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
-use crate::v5::codec::decode_v5;
-use crate::v5::packet::{ConnectV5, DisconnectV5, PacketV5};
+use crate::limits::DecodeLimits;
+pub use crate::limits::{DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+use crate::v5::codec::decode_v5_within;
+use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
@@ -295,11 +297,37 @@ impl Hub {
 /// size: DISCONNECT with Reason Code 0x95 (5.0 §3.2.2.3.6). The caller
 /// closes the connection (`[MQTT-4.13.1-1]`).
 fn packet_too_large(tx: &Outbox) {
+    disconnect(tx, ReasonCode::PacketTooLarge);
+}
+
+/// Tell a 5.0 client that its packet holds more properties or topic filters
+/// than the listener takes in one packet: DISCONNECT with Reason Code 0x97,
+/// Quota exceeded (5.0 §3.14.2.1). The caller closes the connection
+/// (`[MQTT-4.13.2-1]`).
+fn quota_exceeded(tx: &Outbox) {
+    disconnect(tx, ReasonCode::QuotaExceeded);
+}
+
+/// Queue a DISCONNECT with `reason_code` for a 5.0 client.
+fn disconnect(tx: &Outbox, reason_code: ReasonCode) {
     let disconnect = PacketV5::Disconnect(DisconnectV5 {
-        reason_code: ReasonCode::PacketTooLarge,
+        reason_code,
         properties: vec![],
     });
     let _ = tx.send(ConnMsg::Packet(Box::new(disconnect)));
+}
+
+/// Refuse a 5.0 CONNECT that holds more properties than the listener takes
+/// in one property block: CONNACK with Reason Code 0x97, Quota exceeded,
+/// and no properties (5.0 §3.2.2.2). The caller closes the connection
+/// (`[MQTT-3.2.2-7]`). The broker has not seen the CONNECT.
+fn refuse_quota_exceeded(tx: &Outbox) {
+    let connack = PacketV5::ConnAck(ConnAckV5 {
+        session_present: false,
+        reason_code: ReasonCode::QuotaExceeded,
+        properties: vec![],
+    });
+    let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
 }
 
 /// Serve one byte-stream connection (TCP or TLS) to completion.
@@ -353,6 +381,11 @@ where
 /// No packet above the maximum packet size is read. Before CONNECT the
 /// connection that announces one is closed without a reply; a 5.0 client is
 /// sent DISCONNECT with Reason Code 0x95 first (5.0 §3.2.2.3.6).
+///
+/// A packet that holds more properties or topic filters than the listener
+/// takes in one packet is decoded up to the limit and not served: a 5.0
+/// CONNECT is refused with CONNACK 0x97, a later 5.0 packet ends the
+/// connection with DISCONNECT 0x97 (Quota exceeded).
 async fn read_stream<R>(
     hub: &Hub,
     rd: &mut R,
@@ -375,8 +408,15 @@ async fn read_stream<R>(
     if !starts_with_connect(&first) {
         return;
     }
-    let Ok((PacketV5::Connect(connect), _)) = decode_v5(&first) else {
-        return;
+    let connect = match decode_v5_within(&first, limits.decode) {
+        Ok((PacketV5::Connect(connect), _)) => connect,
+        // The decoder gets to the properties after protocol name and
+        // version: this is a 5.0 CONNECT.
+        Err(error) if error.exceeds_a_limit() => {
+            refuse_quota_exceeded(tx);
+            return;
+        }
+        Ok(_) | Err(_) => return,
     };
     let Some(admitted) = hub.connect(connect, tx, limits).await else {
         return;
@@ -392,8 +432,14 @@ async fn read_stream<R>(
             }
             Ok(Inbound::End) | Err(_) => return,
         };
-        let Ok((packet, _)) = decode_v5(&frame) else {
-            return;
+        let packet = match decode_v5_within(&frame, limits.decode) {
+            Ok((packet, _)) => packet,
+            Err(error) => {
+                if error.exceeds_a_limit() {
+                    quota_exceeded(tx);
+                }
+                return;
+            }
         };
         let last = matches!(packet, PacketV5::Disconnect(_));
         if !hub.handle(registration, packet).await || last {
@@ -417,9 +463,18 @@ pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
 struct Limits {
     /// [`Server::with_max_packet_size`].
     max_packet_size: u32,
+    /// [`Server::with_max_properties`] and
+    /// [`Server::with_max_topic_filters`].
+    decode: DecodeLimits,
 }
 
 impl Limits {
+    /// The limits of a [`Server`] that has not been given others.
+    const DEFAULT: Self = Self {
+        max_packet_size: DEFAULT_MAX_PACKET_SIZE,
+        decode: DecodeLimits::DEFAULT,
+    };
+
     /// The maximum packet size as a buffer length.
     fn packet_size(self) -> usize {
         usize::try_from(self.max_packet_size).unwrap_or(usize::MAX)
@@ -434,14 +489,13 @@ pub struct Server {
 }
 
 impl Server {
-    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`].
+    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
+    /// [`DEFAULT_MAX_PROPERTIES`] and the [`DEFAULT_MAX_TOPIC_FILTERS`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
             hub: Hub::new(broker),
-            limits: Limits {
-                max_packet_size: DEFAULT_MAX_PACKET_SIZE,
-            },
+            limits: Limits::DEFAULT,
         }
     }
 
@@ -478,6 +532,65 @@ impl Server {
     #[must_use]
     pub const fn max_packet_size(&self) -> u32 {
         self.limits.max_packet_size
+    }
+
+    /// Set the largest number of properties the listeners of this server
+    /// take in one property block (5.0 §2.2.2); the default is
+    /// [`DEFAULT_MAX_PROPERTIES`]. The property block of a CONNECT and its
+    /// Will Properties are two blocks. Call it before the listeners are
+    /// started; it applies to the connections accepted afterwards.
+    ///
+    /// Properties are counted as they are decoded, and nothing behind the
+    /// last one within the limit is decoded. The standard sets no such
+    /// limit, so a packet above it is not malformed: it exceeds a limit of
+    /// this server, Reason Code 0x97 (Quota exceeded). A CONNECT is
+    /// answered with CONNACK 0x97 without having reached the broker; for
+    /// any later packet the client is sent DISCONNECT 0x97. Either way the
+    /// connection is closed (`[MQTT-4.13.2-1]`), and the Will of a
+    /// connected client is published. 3.1.1 has no properties.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_properties(mut self, count: usize) -> Self {
+        self.limits.decode.max_properties = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// The largest number of properties in one property block in force
+    /// ([`Self::with_max_properties`]).
+    #[must_use]
+    pub const fn max_properties(&self) -> usize {
+        self.limits.decode.max_properties
+    }
+
+    /// Set the largest number of topic filters the listeners of this
+    /// server take in one SUBSCRIBE or UNSUBSCRIBE (5.0 §3.8.3, §3.10.3;
+    /// 3.1.1 §3.8.3, §3.10.3); the default is
+    /// [`DEFAULT_MAX_TOPIC_FILTERS`]. Call it before the listeners are
+    /// started; it applies to the connections accepted afterwards.
+    ///
+    /// Topic filters are counted as they are decoded, and nothing behind
+    /// the last one within the limit is decoded. Neither standard sets
+    /// such a limit. A 5.0 client that sends a packet above it is sent
+    /// DISCONNECT with Reason Code 0x97 (Quota exceeded) and closed
+    /// (`[MQTT-4.13.2-1]`); 3.1.1 has no packet for it, and a 3.1.1 client
+    /// is closed (3.1.1 §4.8). The Will is published in both cases. A
+    /// client with more topic filters than the limit sends them in
+    /// several packets.
+    ///
+    /// `count` is taken as 1 when it is 0: a SUBSCRIBE has at least one
+    /// topic filter.
+    #[must_use]
+    pub const fn with_max_topic_filters(mut self, count: usize) -> Self {
+        self.limits.decode.max_topic_filters = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// The largest number of topic filters in one SUBSCRIBE or UNSUBSCRIBE
+    /// in force ([`Self::with_max_topic_filters`]).
+    #[must_use]
+    pub const fn max_topic_filters(&self) -> usize {
+        self.limits.decode.max_topic_filters
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883).
@@ -548,6 +661,7 @@ mod tests {
     /// The limits of the listener the connections of these tests arrive on.
     const LIMITS: Limits = Limits {
         max_packet_size: 4096,
+        ..Limits::DEFAULT
     };
 
     /// What a connection's writer has been handed.

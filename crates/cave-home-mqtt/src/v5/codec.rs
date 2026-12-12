@@ -1,13 +1,14 @@
 //! MQTT 5.0 control-packet wire codec (§3) — clean-room from OASIS 5.0.
 
 use crate::codec::decode_var_int;
+use crate::limits::DecodeLimits;
 use crate::packet::QoS;
 use crate::v5::packet::{
     AuthV5, ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PubRelV5,
     PublishV5, RetainHandling, SubAckV5, SubscribeV5, SubscriptionV5, UnsubAckV5, UnsubscribeV5,
     Will,
 };
-use crate::v5::property::{Property, PropertyBlock, decode_properties_of, encode_properties};
+use crate::v5::property::{Property, PropertyBlock, decode_properties_within, encode_properties};
 use crate::v5::reason::ReasonCode;
 use crate::v5::wire::{
     Error, get_binary, get_string, get_u8, get_u16, put_binary, put_string, put_u8, put_u16,
@@ -97,11 +98,32 @@ pub fn encode_v5(p: &PacketV5) -> Result<BytesMut, Error> {
 
 /// Decode one MQTT 5.0 packet, returning it and the bytes consumed.
 ///
+/// The packet may hold what [`DecodeLimits::DEFAULT`] allows: 256
+/// properties in one property block, 1024 topic filters.
+/// [`decode_v5_within`] takes other limits.
+///
 /// # Errors
 /// Returns [`Error::Underflow`] when `input` does not yet hold the whole
-/// packet, and the variant naming the violated rule when the fixed header,
-/// a property or the body is malformed.
+/// packet, the variant naming the violated rule when the fixed header,
+/// a property or the body is malformed, and [`Error::TooManyProperties`]
+/// or [`Error::TooManyTopicFilters`] for a packet above a limit.
 pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
+    decode_v5_within(input, DecodeLimits::DEFAULT)
+}
+
+/// Decode one MQTT 5.0 packet that holds no more than `limits` allow,
+/// returning it and the bytes consumed.
+///
+/// The decoder stops at a limit. Of a property block with more than
+/// `limits.max_properties` properties, and of a SUBSCRIBE or UNSUBSCRIBE
+/// with more than `limits.max_topic_filters` topic filters, nothing behind
+/// the last entry within the limit is decoded.
+///
+/// # Errors
+/// As [`decode_v5`]. [`Error::TooManyProperties`] and
+/// [`Error::TooManyTopicFilters`] carry the limit that was exceeded;
+/// [`Error::exceeds_a_limit`] tells them from a malformed packet.
+pub fn decode_v5_within(input: &[u8], limits: DecodeLimits) -> Result<(PacketV5, usize), Error> {
     if input.is_empty() {
         return Err(Error::Underflow { needed: 2 });
     }
@@ -119,11 +141,11 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
     let mut body = &input[1 + len_bytes..total];
 
     let packet = match type_nibble {
-        1 => PacketV5::Connect(decode_connect(&mut body)?),
-        2 => PacketV5::ConnAck(decode_connack(&mut body)?),
-        3 => PacketV5::Publish(decode_publish(&mut body, flags)?),
+        1 => PacketV5::Connect(decode_connect(&mut body, limits)?),
+        2 => PacketV5::ConnAck(decode_connack(&mut body, limits)?),
+        3 => PacketV5::Publish(decode_publish(&mut body, flags, limits)?),
         4 => {
-            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubAck)?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubAck, limits)?;
             PacketV5::PubAck(PubAckV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -131,7 +153,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
             })
         }
         5 => {
-            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRec)?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRec, limits)?;
             PacketV5::PubRec(PubRecV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -140,7 +162,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
         }
         6 => {
             require_flags(flags, RESERVED_0010, "PUBREL")?;
-            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRel)?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRel, limits)?;
             PacketV5::PubRel(PubRelV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -148,7 +170,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
             })
         }
         7 => {
-            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubComp)?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubComp, limits)?;
             PacketV5::PubComp(PubCompV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -157,25 +179,25 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
         }
         8 => {
             require_flags(flags, RESERVED_0010, "SUBSCRIBE")?;
-            PacketV5::Subscribe(decode_subscribe(&mut body)?)
+            PacketV5::Subscribe(decode_subscribe(&mut body, limits)?)
         }
-        9 => PacketV5::SubAck(decode_suback(&mut body)?),
+        9 => PacketV5::SubAck(decode_suback(&mut body, limits)?),
         10 => {
             require_flags(flags, RESERVED_0010, "UNSUBSCRIBE")?;
-            PacketV5::Unsubscribe(decode_unsubscribe(&mut body)?)
+            PacketV5::Unsubscribe(decode_unsubscribe(&mut body, limits)?)
         }
-        11 => PacketV5::UnsubAck(decode_unsuback(&mut body)?),
+        11 => PacketV5::UnsubAck(decode_unsuback(&mut body, limits)?),
         12 => PacketV5::PingReq,
         13 => PacketV5::PingResp,
         14 => {
-            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Disconnect)?;
+            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Disconnect, limits)?;
             PacketV5::Disconnect(DisconnectV5 {
                 reason_code: rc,
                 properties: props,
             })
         }
         15 => {
-            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Auth)?;
+            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Auth, limits)?;
             PacketV5::Auth(AuthV5 {
                 reason_code: rc,
                 properties: props,
@@ -241,7 +263,7 @@ fn encode_connect(c: &ConnectV5, out: &mut BytesMut) -> Result<(), Error> {
     Ok(())
 }
 
-fn decode_connect(buf: &mut &[u8]) -> Result<ConnectV5, Error> {
+fn decode_connect(buf: &mut &[u8], limits: DecodeLimits) -> Result<ConnectV5, Error> {
     let name = get_string(buf)?;
     if name != "MQTT" {
         return Err(Error::BadProtocolName(name));
@@ -255,11 +277,12 @@ fn decode_connect(buf: &mut &[u8]) -> Result<ConnectV5, Error> {
         return Err(Error::Malformed("CONNECT reserved flag bit 0 must be 0"));
     }
     let keep_alive_secs = get_u16(buf)?;
-    let properties = decode_properties_of(PropertyBlock::Connect, buf)?;
+    let properties = decode_properties_within(PropertyBlock::Connect, buf, limits.max_properties)?;
     let client_id = get_string(buf)?;
 
     let will = if flags & 0x04 != 0 {
-        let will_properties = decode_properties_of(PropertyBlock::Will, buf)?;
+        let will_properties =
+            decode_properties_within(PropertyBlock::Will, buf, limits.max_properties)?;
         let topic = get_string(buf)?;
         let payload = get_binary(buf)?;
         let qos = QoS::from_u8((flags >> 3) & 0x03).ok_or(Error::BadQoS((flags >> 3) & 0x03))?;
@@ -304,14 +327,14 @@ fn encode_connack(c: &ConnAckV5, out: &mut BytesMut) -> Result<(), Error> {
     encode_properties(&c.properties, out)
 }
 
-fn decode_connack(buf: &mut &[u8]) -> Result<ConnAckV5, Error> {
+fn decode_connack(buf: &mut &[u8], limits: DecodeLimits) -> Result<ConnAckV5, Error> {
     let ack_flags = get_u8(buf)?;
     let code = get_u8(buf)?;
     let reason_code = ReasonCode::from_u8(code).ok_or(Error::BadReasonCode {
         packet: "CONNACK",
         code,
     })?;
-    let properties = decode_properties_of(PropertyBlock::ConnAck, buf)?;
+    let properties = decode_properties_within(PropertyBlock::ConnAck, buf, limits.max_properties)?;
     Ok(ConnAckV5 {
         session_present: ack_flags & 0x01 != 0,
         reason_code,
@@ -334,7 +357,7 @@ fn encode_publish(p: &PublishV5, out: &mut BytesMut) -> Result<u8, Error> {
     Ok((u8::from(p.dup) << 3) | ((p.qos as u8) << 1) | u8::from(p.retain))
 }
 
-fn decode_publish(buf: &mut &[u8], flags: u8) -> Result<PublishV5, Error> {
+fn decode_publish(buf: &mut &[u8], flags: u8, limits: DecodeLimits) -> Result<PublishV5, Error> {
     let dup = flags & 0x08 != 0;
     let qos = QoS::from_u8((flags >> 1) & 0x03).ok_or(Error::BadQoS((flags >> 1) & 0x03))?;
     let retain = flags & 0x01 != 0;
@@ -349,7 +372,7 @@ fn decode_publish(buf: &mut &[u8], flags: u8) -> Result<PublishV5, Error> {
     } else {
         Some(get_u16(buf)?)
     };
-    let properties = decode_properties_of(PropertyBlock::Publish, buf)?;
+    let properties = decode_properties_within(PropertyBlock::Publish, buf, limits.max_properties)?;
     let payload = Bytes::copy_from_slice(buf);
     *buf = &buf[buf.len()..];
     Ok(PublishV5 {
@@ -383,6 +406,7 @@ fn encode_ack(
 fn decode_ack(
     buf: &mut &[u8],
     block: PropertyBlock,
+    limits: DecodeLimits,
 ) -> Result<(u16, ReasonCode, Vec<Property>), Error> {
     let packet_id = get_u16(buf)?;
     if buf.is_empty() {
@@ -394,7 +418,7 @@ fn decode_ack(
     let properties = if buf.is_empty() {
         Vec::new()
     } else {
-        decode_properties_of(block, buf)?
+        decode_properties_within(block, buf, limits.max_properties)?
     };
     Ok((packet_id, reason, properties))
 }
@@ -419,11 +443,17 @@ fn encode_subscribe(s: &SubscribeV5, out: &mut BytesMut) -> Result<(), Error> {
     Ok(())
 }
 
-fn decode_subscribe(buf: &mut &[u8]) -> Result<SubscribeV5, Error> {
+fn decode_subscribe(buf: &mut &[u8], limits: DecodeLimits) -> Result<SubscribeV5, Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties_of(PropertyBlock::Subscribe, buf)?;
+    let properties =
+        decode_properties_within(PropertyBlock::Subscribe, buf, limits.max_properties)?;
     let mut subscriptions = Vec::new();
     while !buf.is_empty() {
+        if subscriptions.len() >= limits.max_topic_filters {
+            return Err(Error::TooManyTopicFilters {
+                max: limits.max_topic_filters,
+            });
+        }
         let topic_filter = get_string(buf)?;
         let opt = get_u8(buf)?;
         if opt & 0xC0 != 0 {
@@ -469,8 +499,9 @@ fn encode_id_props_codes(
     Ok(())
 }
 
-fn decode_suback(buf: &mut &[u8]) -> Result<SubAckV5, Error> {
-    let (packet_id, properties, reason_codes) = decode_id_props_codes(buf, PropertyBlock::SubAck)?;
+fn decode_suback(buf: &mut &[u8], limits: DecodeLimits) -> Result<SubAckV5, Error> {
+    let (packet_id, properties, reason_codes) =
+        decode_id_props_codes(buf, PropertyBlock::SubAck, limits)?;
     Ok(SubAckV5 {
         packet_id,
         properties,
@@ -478,9 +509,9 @@ fn decode_suback(buf: &mut &[u8]) -> Result<SubAckV5, Error> {
     })
 }
 
-fn decode_unsuback(buf: &mut &[u8]) -> Result<UnsubAckV5, Error> {
+fn decode_unsuback(buf: &mut &[u8], limits: DecodeLimits) -> Result<UnsubAckV5, Error> {
     let (packet_id, properties, reason_codes) =
-        decode_id_props_codes(buf, PropertyBlock::UnsubAck)?;
+        decode_id_props_codes(buf, PropertyBlock::UnsubAck, limits)?;
     Ok(UnsubAckV5 {
         packet_id,
         properties,
@@ -491,9 +522,10 @@ fn decode_unsuback(buf: &mut &[u8]) -> Result<UnsubAckV5, Error> {
 fn decode_id_props_codes(
     buf: &mut &[u8],
     block: PropertyBlock,
+    limits: DecodeLimits,
 ) -> Result<(u16, Vec<Property>, Vec<ReasonCode>), Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties_of(block, buf)?;
+    let properties = decode_properties_within(block, buf, limits.max_properties)?;
     let packet = block.name();
     let mut reason_codes = Vec::new();
     while !buf.is_empty() {
@@ -512,11 +544,17 @@ fn encode_unsubscribe(u: &UnsubscribeV5, out: &mut BytesMut) -> Result<(), Error
     Ok(())
 }
 
-fn decode_unsubscribe(buf: &mut &[u8]) -> Result<UnsubscribeV5, Error> {
+fn decode_unsubscribe(buf: &mut &[u8], limits: DecodeLimits) -> Result<UnsubscribeV5, Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties_of(PropertyBlock::Unsubscribe, buf)?;
+    let properties =
+        decode_properties_within(PropertyBlock::Unsubscribe, buf, limits.max_properties)?;
     let mut topic_filters = Vec::new();
     while !buf.is_empty() {
+        if topic_filters.len() >= limits.max_topic_filters {
+            return Err(Error::TooManyTopicFilters {
+                max: limits.max_topic_filters,
+            });
+        }
         topic_filters.push(get_string(buf)?);
     }
     if topic_filters.is_empty() {
@@ -549,6 +587,7 @@ fn encode_reason_props(
 fn decode_reason_props(
     buf: &mut &[u8],
     block: PropertyBlock,
+    limits: DecodeLimits,
 ) -> Result<(ReasonCode, Vec<Property>), Error> {
     if buf.is_empty() {
         return Ok((ReasonCode::Success, Vec::new()));
@@ -559,7 +598,7 @@ fn decode_reason_props(
     let properties = if buf.is_empty() {
         Vec::new()
     } else {
-        decode_properties_of(block, buf)?
+        decode_properties_within(block, buf, limits.max_properties)?
     };
     Ok((reason, properties))
 }

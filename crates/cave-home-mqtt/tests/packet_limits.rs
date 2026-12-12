@@ -9,11 +9,15 @@
 //! standards: "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019),
 //! "3.1.1" the OASIS Standard "MQTT Version 3.1.1" (29 October 2014).
 
-use cave_home_mqtt::codec::{CodecError, decode_packet};
+use cave_home_mqtt::codec::{CodecError, decode_packet, decode_packet_within};
+use cave_home_mqtt::limits::{DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS, DecodeLimits};
 use cave_home_mqtt::packet::Packet;
 use cave_home_mqtt::v5::packet::PacketV5;
-use cave_home_mqtt::v5::{Error, decode_v5};
-use cave_home_mqtt::v311::{Violation, client_packet};
+use cave_home_mqtt::v5::{
+    Error, PropertyBlock, decode_properties, decode_properties_of, decode_properties_within,
+    decode_v5, decode_v5_within,
+};
+use cave_home_mqtt::v311::{Violation, client_packet, client_packet_within};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -294,4 +298,183 @@ fn the_decoders_stop_at_the_limit() {
         assert!(refused.is_err());
         assert_ne!(refused, Err(Violation::Codec(CodecError::BadUtf8)));
     }
+}
+
+// ---- the limit that was exceeded ----------------------------------------------------
+
+#[test]
+fn the_refusal_carries_the_limit_and_is_not_a_malformed_packet() {
+    let properties = [
+        &USER_PROPERTY.repeat(PROPERTIES + 1)[..],
+        ILL_FORMED_PROPERTY,
+    ]
+    .concat();
+    for frame in [
+        v5_connect(&properties, None),
+        v5_connect(&[], Some(&properties)),
+        v5_publish(&properties),
+        v5_publish(&SUBSCRIPTION_IDENTIFIER.repeat(PROPERTIES + 1)),
+        v5_subscribe(&properties, &[FILTER]),
+    ] {
+        assert_eq!(
+            decode_v5(&frame).map(|_| ()),
+            Err(Error::TooManyProperties { max: 256 })
+        );
+    }
+    let mut filters = vec![FILTER; FILTERS + 1];
+    filters.push(ILL_FORMED_FILTER);
+    for frame in [v5_subscribe(&[], &filters), v5_unsubscribe(&filters)] {
+        assert_eq!(
+            decode_v5(&frame).map(|_| ()),
+            Err(Error::TooManyTopicFilters { max: 1024 })
+        );
+    }
+    for frame in [v311_subscribe(&filters), v311_unsubscribe(&filters)] {
+        assert_eq!(
+            decode_packet(&frame).map(|_| ()),
+            Err(CodecError::TooManyTopicFilters { max: 1024 })
+        );
+        assert_eq!(
+            client_packet(&frame).map(|_| ()),
+            Err(Violation::Codec(CodecError::TooManyTopicFilters {
+                max: 1024
+            }))
+        );
+    }
+
+    // What tells a packet above a limit (Reason Code 0x97) from a malformed
+    // one (0x81).
+    assert!(Error::TooManyProperties { max: 256 }.exceeds_a_limit());
+    assert!(Error::TooManyTopicFilters { max: 1024 }.exceeds_a_limit());
+    assert!(!Error::BadUtf8.exceeds_a_limit());
+    assert!(!Error::Malformed("anything").exceeds_a_limit());
+    assert!(!Error::DuplicateProperty(0x0b).exceeds_a_limit());
+    assert_eq!(
+        Error::TooManyProperties { max: 256 }.to_string(),
+        "more than 256 properties in one property block"
+    );
+    assert_eq!(
+        Error::TooManyTopicFilters { max: 1024 }.to_string(),
+        "more than 1024 topic filters in one SUBSCRIBE or UNSUBSCRIBE"
+    );
+    assert_eq!(
+        CodecError::TooManyTopicFilters { max: 1024 }.to_string(),
+        "more than 1024 topic filters in one SUBSCRIBE or UNSUBSCRIBE"
+    );
+    assert_eq!(
+        Error::from(CodecError::TooManyTopicFilters { max: 7 }),
+        Error::TooManyTopicFilters { max: 7 }
+    );
+}
+
+#[test]
+fn the_limits_are_256_properties_and_1024_topic_filters_unless_given() {
+    assert_eq!(DEFAULT_MAX_PROPERTIES, PROPERTIES);
+    assert_eq!(DEFAULT_MAX_TOPIC_FILTERS, FILTERS);
+    let limits = DecodeLimits::default();
+    assert_eq!(limits, DecodeLimits::DEFAULT);
+    assert_eq!(
+        (limits.max_properties, limits.max_topic_filters),
+        (256, 1024)
+    );
+}
+
+#[test]
+fn the_decoders_take_what_the_limits_they_are_given_allow() -> TestResult {
+    let narrow = DecodeLimits {
+        max_properties: 3,
+        max_topic_filters: 2,
+    };
+    for (properties, expected) in [(3, Ok(())), (4, Err(Error::TooManyProperties { max: 3 }))] {
+        let properties = USER_PROPERTY.repeat(properties);
+        for frame in [
+            v5_connect(&properties, None),
+            v5_connect(&[], Some(&properties)),
+            v5_publish(&properties),
+            v5_subscribe(&properties, &[FILTER]),
+        ] {
+            assert_eq!(decode_v5_within(&frame, narrow).map(|_| ()), expected);
+        }
+    }
+    for (filters, refused) in [(2, false), (3, true)] {
+        let filters = vec![FILTER; filters];
+        for frame in [v5_subscribe(&[], &filters), v5_unsubscribe(&filters)] {
+            let expected = if refused {
+                Err(Error::TooManyTopicFilters { max: 2 })
+            } else {
+                Ok(())
+            };
+            assert_eq!(decode_v5_within(&frame, narrow).map(|_| ()), expected);
+        }
+        for frame in [v311_subscribe(&filters), v311_unsubscribe(&filters)] {
+            let expected = if refused {
+                Err(CodecError::TooManyTopicFilters { max: 2 })
+            } else {
+                Ok(())
+            };
+            assert_eq!(decode_packet_within(&frame, narrow).map(|_| ()), expected);
+            assert_eq!(
+                client_packet_within(&frame, narrow).map(|_| ()),
+                expected.map_err(Violation::Codec)
+            );
+        }
+    }
+
+    // Limits above the default ones: what the default refuses is decoded.
+    let wide = DecodeLimits {
+        max_properties: 300,
+        max_topic_filters: 2000,
+    };
+    let properties = USER_PROPERTY.repeat(PROPERTIES + 1);
+    let filters = vec![FILTER; FILTERS + 1];
+    decode_v5_within(&v5_connect(&properties, Some(&properties)), wide)?;
+    decode_v5_within(&v5_subscribe(&properties, &filters), wide)?;
+    decode_v5_within(&v5_unsubscribe(&filters), wide)?;
+    decode_packet_within(&v311_subscribe(&filters), wide)?;
+    decode_packet_within(&v311_unsubscribe(&filters), wide)?;
+    client_packet_within(&v311_subscribe(&filters), wide)?;
+    client_packet_within(&v311_unsubscribe(&filters), wide)?;
+    Ok(())
+}
+
+#[test]
+fn the_property_decoders_count_the_properties_of_one_block() -> TestResult {
+    let at_the_limit = block(&USER_PROPERTY.repeat(PROPERTIES));
+    let above = block(&USER_PROPERTY.repeat(PROPERTIES + 1));
+    // Without a place and with one, the default limit.
+    assert_eq!(decode_properties(&mut &at_the_limit[..])?.len(), 256);
+    assert_eq!(
+        decode_properties(&mut &above[..]),
+        Err(Error::TooManyProperties { max: 256 })
+    );
+    let publish = PropertyBlock::Publish;
+    assert_eq!(
+        decode_properties_of(publish, &mut &at_the_limit[..])?.len(),
+        256
+    );
+    assert_eq!(
+        decode_properties_of(publish, &mut &above[..]),
+        Err(Error::TooManyProperties { max: 256 })
+    );
+    // A limit of one's own; with 0 only the empty block is left.
+    assert_eq!(
+        decode_properties_within(publish, &mut &above[..], 257)?.len(),
+        257
+    );
+    assert_eq!(
+        decode_properties_within(publish, &mut &above[..], 5),
+        Err(Error::TooManyProperties { max: 5 })
+    );
+    assert_eq!(decode_properties_within(publish, &mut &[0x00][..], 0)?, []);
+    assert_eq!(
+        decode_properties_within(publish, &mut &block(USER_PROPERTY)[..], 0),
+        Err(Error::TooManyProperties { max: 0 })
+    );
+    // The property of another packet within the limit is still that.
+    let misplaced = block(&[0x11, 0x00, 0x00, 0x00, 0x0a]);
+    assert!(matches!(
+        decode_properties_within(publish, &mut &misplaced[..], 5),
+        Err(Error::Malformed(_))
+    ));
+    Ok(())
 }
