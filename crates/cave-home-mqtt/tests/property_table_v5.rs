@@ -12,7 +12,9 @@
 //! block, written out in bytes from the packet layouts of §3, and compare
 //! what `decode_v5` does with the row of the table.
 
-use cave_home_mqtt::v5::{Error, decode_v5};
+use cave_home_mqtt::v5::{
+    Error, Property, PropertyBlock, decode_properties, decode_properties_of, decode_v5,
+};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -416,6 +418,116 @@ fn a_property_of_another_packet_is_refused_before_the_rest_of_the_block_is_read(
             "{block:?}"
         );
     }
+    Ok(())
+}
+
+// ---- the decoder for one property block ---------------------------------------------
+
+impl Block {
+    /// The crate's name for this place of a property block.
+    const fn place(self) -> PropertyBlock {
+        match self {
+            Connect => PropertyBlock::Connect,
+            Will => PropertyBlock::Will,
+            ConnAck => PropertyBlock::ConnAck,
+            Publish => PropertyBlock::Publish,
+            PubAck => PropertyBlock::PubAck,
+            PubRec => PropertyBlock::PubRec,
+            PubRel => PropertyBlock::PubRel,
+            PubComp => PropertyBlock::PubComp,
+            Subscribe => PropertyBlock::Subscribe,
+            SubAck => PropertyBlock::SubAck,
+            Unsubscribe => PropertyBlock::Unsubscribe,
+            UnsubAck => PropertyBlock::UnsubAck,
+            Disconnect => PropertyBlock::Disconnect,
+            Auth => PropertyBlock::Auth,
+        }
+    }
+}
+
+#[test]
+fn property_block_admits_the_cells_of_table_2_4_and_nothing_else() {
+    for block in BLOCKS {
+        for identifier in 0..=u8::MAX {
+            let listed = TABLE_2_4
+                .iter()
+                .any(|row| row.0 == identifier && row.2.contains(&block));
+            assert_eq!(
+                block.place().admits(identifier),
+                listed,
+                "0x{identifier:02x} in {block:?}"
+            );
+            // §3.3.2.3.8 and the User Property section of every packet.
+            let repeats = identifier == 0x26 || (identifier == 0x0b && block == Publish);
+            assert_eq!(
+                block.place().repeats(identifier),
+                repeats,
+                "0x{identifier:02x} in {block:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn decode_properties_of_reads_one_block_for_its_place() -> TestResult {
+    // Session Expiry Interval 10 and a User Property, then a byte that is
+    // not part of the block.
+    let bytes = [
+        0x0c, 0x11, 0x00, 0x00, 0x00, 0x0a, 0x26, 0x00, 0x01, b'k', 0x00, 0x01, b'v', 0xff,
+    ];
+    let mut cursor = &bytes[..];
+    assert_eq!(
+        decode_properties_of(PropertyBlock::Connect, &mut cursor)?,
+        [
+            Property::SessionExpiryInterval(10),
+            Property::UserProperty("k".to_owned(), "v".to_owned()),
+        ]
+    );
+    assert_eq!(cursor, [0xff]);
+
+    // The same block is not one of a PUBLISH: refused at the Session Expiry
+    // Interval, with the cursor behind the Property Length as for every
+    // other refusal.
+    let mut cursor = &bytes[..];
+    assert_eq!(
+        decode_properties_of(PropertyBlock::Publish, &mut cursor),
+        Err(Error::Malformed(
+            "PUBLISH with a property of another packet (§2.2.2.2)"
+        ))
+    );
+    assert_eq!(cursor, &bytes[1..]);
+
+    // Without a place every assigned identifier is taken, as before.
+    let mut cursor = &bytes[..];
+    assert_eq!(decode_properties(&mut cursor)?.len(), 2);
+    assert_eq!(cursor, [0xff]);
+    Ok(())
+}
+
+#[test]
+fn the_refusal_names_the_packet() -> TestResult {
+    for block in BLOCKS {
+        // Will Delay Interval belongs to the Will Properties only, Topic
+        // Alias to a PUBLISH only.
+        let misplaced = if block == Will { 0x23 } else { 0x18 };
+        let value = if block == Will {
+            Type::TwoByteInteger
+        } else {
+            Type::FourByteInteger
+        };
+        let Err(error) = decode_v5(&frame(block, &property(misplaced, value))?) else {
+            return Err(format!("{block:?} accepted 0x{misplaced:02x}").into());
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "malformed packet: {} with a property of another packet (§2.2.2.2)",
+                block.place().name()
+            )
+        );
+    }
+    assert_eq!(Will.place().name(), "Will Properties");
+    assert_eq!(UnsubAck.place().name(), "UNSUBACK");
     Ok(())
 }
 

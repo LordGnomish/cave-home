@@ -7,7 +7,7 @@ use crate::v5::packet::{
     PublishV5, RetainHandling, SubAckV5, SubscribeV5, SubscriptionV5, UnsubAckV5, UnsubscribeV5,
     Will,
 };
-use crate::v5::property::{Property, decode_properties, encode_properties};
+use crate::v5::property::{Property, PropertyBlock, decode_properties_of, encode_properties};
 use crate::v5::reason::ReasonCode;
 use crate::v5::wire::{
     Error, get_binary, get_string, get_u8, get_u16, put_binary, put_string, put_u8, put_u16,
@@ -123,7 +123,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
         2 => PacketV5::ConnAck(decode_connack(&mut body)?),
         3 => PacketV5::Publish(decode_publish(&mut body, flags)?),
         4 => {
-            let (id, rc, props) = decode_ack(&mut body, "PUBACK")?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubAck)?;
             PacketV5::PubAck(PubAckV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -131,7 +131,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
             })
         }
         5 => {
-            let (id, rc, props) = decode_ack(&mut body, "PUBREC")?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRec)?;
             PacketV5::PubRec(PubRecV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -140,7 +140,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
         }
         6 => {
             require_flags(flags, RESERVED_0010, "PUBREL")?;
-            let (id, rc, props) = decode_ack(&mut body, "PUBREL")?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubRel)?;
             PacketV5::PubRel(PubRelV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -148,7 +148,7 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
             })
         }
         7 => {
-            let (id, rc, props) = decode_ack(&mut body, "PUBCOMP")?;
+            let (id, rc, props) = decode_ack(&mut body, PropertyBlock::PubComp)?;
             PacketV5::PubComp(PubCompV5 {
                 packet_id: id,
                 reason_code: rc,
@@ -168,14 +168,14 @@ pub fn decode_v5(input: &[u8]) -> Result<(PacketV5, usize), Error> {
         12 => PacketV5::PingReq,
         13 => PacketV5::PingResp,
         14 => {
-            let (rc, props) = decode_reason_props(&mut body, "DISCONNECT")?;
+            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Disconnect)?;
             PacketV5::Disconnect(DisconnectV5 {
                 reason_code: rc,
                 properties: props,
             })
         }
         15 => {
-            let (rc, props) = decode_reason_props(&mut body, "AUTH")?;
+            let (rc, props) = decode_reason_props(&mut body, PropertyBlock::Auth)?;
             PacketV5::Auth(AuthV5 {
                 reason_code: rc,
                 properties: props,
@@ -255,11 +255,11 @@ fn decode_connect(buf: &mut &[u8]) -> Result<ConnectV5, Error> {
         return Err(Error::Malformed("CONNECT reserved flag bit 0 must be 0"));
     }
     let keep_alive_secs = get_u16(buf)?;
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(PropertyBlock::Connect, buf)?;
     let client_id = get_string(buf)?;
 
     let will = if flags & 0x04 != 0 {
-        let will_properties = decode_properties(buf)?;
+        let will_properties = decode_properties_of(PropertyBlock::Will, buf)?;
         let topic = get_string(buf)?;
         let payload = get_binary(buf)?;
         let qos = QoS::from_u8((flags >> 3) & 0x03).ok_or(Error::BadQoS((flags >> 3) & 0x03))?;
@@ -311,7 +311,7 @@ fn decode_connack(buf: &mut &[u8]) -> Result<ConnAckV5, Error> {
         packet: "CONNACK",
         code,
     })?;
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(PropertyBlock::ConnAck, buf)?;
     Ok(ConnAckV5 {
         session_present: ack_flags & 0x01 != 0,
         reason_code,
@@ -349,7 +349,7 @@ fn decode_publish(buf: &mut &[u8], flags: u8) -> Result<PublishV5, Error> {
     } else {
         Some(get_u16(buf)?)
     };
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(PropertyBlock::Publish, buf)?;
     let payload = Bytes::copy_from_slice(buf);
     *buf = &buf[buf.len()..];
     Ok(PublishV5 {
@@ -382,18 +382,19 @@ fn encode_ack(
 
 fn decode_ack(
     buf: &mut &[u8],
-    packet: &'static str,
+    block: PropertyBlock,
 ) -> Result<(u16, ReasonCode, Vec<Property>), Error> {
     let packet_id = get_u16(buf)?;
     if buf.is_empty() {
         return Ok((packet_id, ReasonCode::Success, Vec::new()));
     }
     let code = get_u8(buf)?;
+    let packet = block.name();
     let reason = ReasonCode::from_u8(code).ok_or(Error::BadReasonCode { packet, code })?;
     let properties = if buf.is_empty() {
         Vec::new()
     } else {
-        decode_properties(buf)?
+        decode_properties_of(block, buf)?
     };
     Ok((packet_id, reason, properties))
 }
@@ -420,7 +421,7 @@ fn encode_subscribe(s: &SubscribeV5, out: &mut BytesMut) -> Result<(), Error> {
 
 fn decode_subscribe(buf: &mut &[u8]) -> Result<SubscribeV5, Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(PropertyBlock::Subscribe, buf)?;
     let mut subscriptions = Vec::new();
     while !buf.is_empty() {
         let topic_filter = get_string(buf)?;
@@ -469,7 +470,7 @@ fn encode_id_props_codes(
 }
 
 fn decode_suback(buf: &mut &[u8]) -> Result<SubAckV5, Error> {
-    let (packet_id, properties, reason_codes) = decode_id_props_codes(buf, "SUBACK")?;
+    let (packet_id, properties, reason_codes) = decode_id_props_codes(buf, PropertyBlock::SubAck)?;
     Ok(SubAckV5 {
         packet_id,
         properties,
@@ -478,7 +479,8 @@ fn decode_suback(buf: &mut &[u8]) -> Result<SubAckV5, Error> {
 }
 
 fn decode_unsuback(buf: &mut &[u8]) -> Result<UnsubAckV5, Error> {
-    let (packet_id, properties, reason_codes) = decode_id_props_codes(buf, "UNSUBACK")?;
+    let (packet_id, properties, reason_codes) =
+        decode_id_props_codes(buf, PropertyBlock::UnsubAck)?;
     Ok(UnsubAckV5 {
         packet_id,
         properties,
@@ -488,10 +490,11 @@ fn decode_unsuback(buf: &mut &[u8]) -> Result<UnsubAckV5, Error> {
 
 fn decode_id_props_codes(
     buf: &mut &[u8],
-    packet: &'static str,
+    block: PropertyBlock,
 ) -> Result<(u16, Vec<Property>, Vec<ReasonCode>), Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(block, buf)?;
+    let packet = block.name();
     let mut reason_codes = Vec::new();
     while !buf.is_empty() {
         let code = get_u8(buf)?;
@@ -511,7 +514,7 @@ fn encode_unsubscribe(u: &UnsubscribeV5, out: &mut BytesMut) -> Result<(), Error
 
 fn decode_unsubscribe(buf: &mut &[u8]) -> Result<UnsubscribeV5, Error> {
     let packet_id = get_u16(buf)?;
-    let properties = decode_properties(buf)?;
+    let properties = decode_properties_of(PropertyBlock::Unsubscribe, buf)?;
     let mut topic_filters = Vec::new();
     while !buf.is_empty() {
         topic_filters.push(get_string(buf)?);
@@ -545,17 +548,18 @@ fn encode_reason_props(
 
 fn decode_reason_props(
     buf: &mut &[u8],
-    packet: &'static str,
+    block: PropertyBlock,
 ) -> Result<(ReasonCode, Vec<Property>), Error> {
     if buf.is_empty() {
         return Ok((ReasonCode::Success, Vec::new()));
     }
     let code = get_u8(buf)?;
+    let packet = block.name();
     let reason = ReasonCode::from_u8(code).ok_or(Error::BadReasonCode { packet, code })?;
     let properties = if buf.is_empty() {
         Vec::new()
     } else {
-        decode_properties(buf)?
+        decode_properties_of(block, buf)?
     };
     Ok((reason, properties))
 }
