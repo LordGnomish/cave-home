@@ -5,7 +5,9 @@
 //! WebSocket listener. Compiled only with `--features runtime`.
 //!
 //! At the end: what a 5.0 connection gets for a property that belongs to
-//! another packet (5.0 §2.2.2.2).
+//! another packet (5.0 §2.2.2.2), and what a connection of either version
+//! gets for a packet with more properties or topic filters than the
+//! listeners take in one packet.
 //!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
 //! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
@@ -1090,4 +1092,199 @@ async fn tls_a_publish_with_a_property_of_another_packet_ends_the_connection() -
 #[tokio::test]
 async fn websocket_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
     a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Ws).await
+}
+
+// ---- more than one packet may repeat ------------------------------------------------
+//
+// The listeners take at most 256 properties in one property block and at
+// most 1024 topic filters in one SUBSCRIBE or UNSUBSCRIBE unless they are
+// configured otherwise. The standards set no such limits, so a packet above
+// one is not malformed: it exceeds a limit of this implementation. A 5.0
+// client is told so with Reason Code 0x97 (Quota exceeded: "An implementation
+// or administrative imposed limit has been exceeded", 5.0 §3.2.2.2 and
+// §3.14.2.1) - in a CONNACK for a CONNECT, in a DISCONNECT for a later
+// packet - and the connection is closed (5.0 `[MQTT-4.13.2-1]`). 3.1.1 has
+// no packet for this; the connection of a 3.1.1 client is closed (3.1.1
+// §4.8).
+
+/// A User Property with an empty name and an empty value (5.0 §1.5.7).
+const USER_PROPERTY: &[u8] = &[0x26, 0x00, 0x00, 0x00, 0x00];
+
+/// A SUBSCRIBE with packet identifier 1 that names the topic filter "t"
+/// `filters` times, each time for `QoS` 0: 5.0 §3.8 with an empty property
+/// block, 3.1.1 §3.8.
+fn subscribe_to(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    for _ in 0..filters {
+        body.extend(field(b"t"));
+        body.push(0x00);
+    }
+    packet(0x82, &body)
+}
+
+/// The SUBACK that grants `QoS` 0 `filters` times for packet identifier 1:
+/// 5.0 §3.9 with an empty property block, 3.1.1 §3.9.
+fn suback_for(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    body.resize(body.len() + filters, 0x00);
+    packet(0x90, &body)
+}
+
+/// An UNSUBSCRIBE with packet identifier 1 that names the topic filter "t"
+/// `filters` times: 5.0 §3.10 with an empty property block, 3.1.1 §3.10.
+fn unsubscribe_from(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    for _ in 0..filters {
+        body.extend(field(b"t"));
+    }
+    packet(0xa2, &body)
+}
+
+/// A watcher of the Wills under gone/#, and the client "lamp" on `listener`
+/// with a Will there.
+async fn watcher_and_lamp(
+    broker: &Listeners,
+    listener: Listener,
+    version: Version,
+) -> Result<(Link, Link), TestError> {
+    let watcher = broker.watcher(&Hello::new("watcher"), "gone/#").await?;
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let lamp = broker.client(listener, version, &hello).await?;
+    Ok((watcher, lamp))
+}
+
+/// The connection of "lamp" ends for a packet above a limit: a 5.0 client is
+/// sent DISCONNECT with Reason Code 0x97 first. The client did not
+/// disconnect, so its Will is published.
+async fn expect_ended_over_a_limit(
+    version: Version,
+    lamp: &mut Link,
+    watcher: &mut Link,
+) -> TestResult {
+    if version == Version::V5 {
+        lamp.expect(&disconnect(0x97)).await?;
+    }
+    lamp.expect_closed().await?;
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+        .await
+}
+
+#[tokio::test]
+async fn a_v5_connect_with_more_than_256_properties_is_refused_with_quota_exceeded() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        // 256 properties are within the limit.
+        let mut lamp = broker.link(listener).await?;
+        let within = property_block(&USER_PROPERTY.repeat(256));
+        lamp.send(&v5_connect_with(&within)).await?;
+        let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+        assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+
+        // 257: CONNACK with Reason Code 0x97 and no properties, then closed
+        // (5.0 `[MQTT-3.2.2-7]`). The CONNECT names the client identifier of
+        // the connected client, which is not disturbed.
+        let mut second = broker.link(listener).await?;
+        let above = property_block(&USER_PROPERTY.repeat(257));
+        second.send(&v5_connect_with(&above)).await?;
+        second.expect(&[0x20, 0x03, 0x00, 0x97, 0x00]).await?;
+        second.expect_closed().await?;
+        lamp.expect_served().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v5_publish_with_more_than_256_properties_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+        let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+        let mut lamp = broker.client(listener, Version::V5, &hello).await?;
+
+        // With 256 User Properties the message is delivered, and they with
+        // it (5.0 `[MQTT-3.3.2-17]`).
+        let within = v5_publish_with("from/lamp", &property_block(&USER_PROPERTY.repeat(256)));
+        lamp.send(&within).await?;
+        watcher.expect(&within).await?;
+
+        // With 257 it is not: the next thing the watcher sees is the Will.
+        let above = v5_publish_with("from/lamp", &property_block(&USER_PROPERTY.repeat(257)));
+        lamp.send(&above).await?;
+        watcher
+            .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+            .await?;
+        lamp.expect(&disconnect(0x97)).await?;
+        lamp.expect_closed().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v5_subscribe_with_more_than_256_properties_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, Version::V5).await?;
+        // 5.0 §3.8: packet identifier 1, the property block, the topic
+        // filter "t" with Subscription Options 0.
+        let subscribe = |properties: usize| {
+            let block = property_block(&USER_PROPERTY.repeat(properties));
+            let body = [&[0x00, 0x01][..], &block, &field(b"t"), &[0x00]].concat();
+            packet(0x82, &body)
+        };
+        lamp.send(&subscribe(256)).await?;
+        lamp.expect(&Version::V5.suback()).await?;
+        lamp.send(&subscribe(257)).await?;
+        expect_ended_over_a_limit(Version::V5, &mut lamp, &mut watcher).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_subscribe_of_more_than_1024_topic_filters_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let broker = listeners(open_broker()).await?;
+            let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+            lamp.send(&subscribe_to(version, 1024)).await?;
+            lamp.expect(&suback_for(version, 1024)).await?;
+            lamp.send(&subscribe_to(version, 1025)).await?;
+            expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unsubscribe_of_more_than_1024_topic_filters_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let broker = listeners(open_broker()).await?;
+            let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+            lamp.send(&unsubscribe_from(version, 1024)).await?;
+            let unsuback = lamp.next().await?.ok_or("closed instead of an UNSUBACK")?;
+            // 5.0 §3.11: packet identifier, an empty property block and a
+            // Reason Code for each topic filter; 3.1.1 §3.11: the packet
+            // identifier.
+            match version {
+                Version::V5 => {
+                    assert_eq!(unsuback[..6], [0xb0, 0x83, 0x08, 0x00, 0x01, 0x00]);
+                    assert_eq!(unsuback.len(), 3 + 3 + 1024);
+                }
+                Version::V311 => assert_eq!(unsuback, [0xb0, 0x02, 0x00, 0x01]),
+            }
+            lamp.send(&unsubscribe_from(version, 1025)).await?;
+            expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+        }
+    }
+    Ok(())
 }
