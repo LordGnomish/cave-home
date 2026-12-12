@@ -7,7 +7,8 @@
 //! At the end: what a 5.0 connection gets for a property that belongs to
 //! another packet (5.0 §2.2.2.2), and what a connection of either version
 //! gets for a packet with more properties or topic filters than the
-//! listeners take in one packet.
+//! listeners take in one packet; and how long a network connection may
+//! take to deliver its CONNECT.
 //!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
 //! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
@@ -1386,4 +1387,156 @@ async fn limits_set_above_the_default_ones_are_honoured() -> TestResult {
     let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
     assert!(Version::V5.accepts(&connack), "{connack:02x?}");
     lamp.expect_served().await
+}
+
+// ---- the wait for CONNECT -----------------------------------------------------------
+//
+// 5.0 §3.1.4 and 3.1.1 §3.1.4, step 1 in both: "If the Server does not
+// receive a CONNECT packet within a reasonable amount of time after the
+// Network Connection is established, the Server SHOULD close the Network
+// Connection." Unless configured otherwise the listeners wait 10 seconds,
+// counted from the moment they accept the network connection until a whole
+// CONNECT has been read; the TLS handshake and the WebSocket upgrade are
+// part of that time, and bytes that arrive do not extend it. Then the
+// connection is closed without a packet.
+//
+// Every wait below has an upper bound, `WAIT` (30 seconds): a connection
+// that is to be closed after 10 seconds and is still open after 30 fails
+// its test.
+
+/// The wait for CONNECT of a server that has not been given another one.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// A network connection to `listener` on which the client side has not
+/// started TLS or WebSocket: bare TCP.
+async fn bare_tcp(listener: SocketAddr) -> Result<Link, TestError> {
+    Ok(Link::Tcp(TcpStream::connect(listener).await?))
+}
+
+/// What the broker sends next on a connection that has not been accepted:
+/// a packet, or `None` when it ends the connection instead. How the end
+/// shows on this side - the end of the stream, a Close frame, a reset
+/// after a write that came too late - is not looked at.
+async fn answer_or_end(link: &mut Link) -> Result<Option<Vec<u8>>, TestError> {
+    let answer = async {
+        match link {
+            Link::Tcp(stream) => read_frame(stream).await.ok().flatten(),
+            Link::Tls(stream) => read_frame(stream).await.ok().flatten(),
+            Link::Ws(ws) => match ws.next().await {
+                Some(Ok(Message::Binary(bytes))) => Some(bytes),
+                _ => None,
+            },
+        }
+    };
+    Ok(timeout(WAIT, answer).await?)
+}
+
+#[tokio::test]
+async fn a_connection_that_sends_no_connect_is_closed() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // The network connection is established - on the TLS listener the
+    // handshake is done, on the WebSocket listener the upgrade - and then
+    // nothing is sent.
+    let mut tcp = broker.link(Listener::Tcp).await?;
+    let mut tls = broker.link(Listener::Tls).await?;
+    let mut ws = broker.link(Listener::Ws).await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut tcp),
+        answer_or_end(&mut tls),
+        answer_or_end(&mut ws),
+    )?;
+    assert_eq!(ends, (None, None, None));
+    // The listeners go on serving.
+    for listener in LISTENERS {
+        broker
+            .client(listener, Version::V5, &Hello::new("after"))
+            .await?
+            .expect_served()
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_get_as_far_as_mqtt_is_closed() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // TCP connections to the TLS listener: one sends nothing, one the
+    // header of a TLS handshake record (RFC 8446 §5.1) and nothing of the
+    // record itself.
+    let mut silent_tls = bare_tcp(broker.tls).await?;
+    let mut started_tls = bare_tcp(broker.tls).await?;
+    started_tls.send(&[0x16, 0x03, 0x01, 0x00, 0xc8]).await?;
+    // TCP connections to the WebSocket listener: one sends nothing, one
+    // the request line of the upgrade and no header after it.
+    let mut silent_ws = bare_tcp(broker.ws).await?;
+    let mut started_ws = bare_tcp(broker.ws).await?;
+    started_ws.send(b"GET /mqtt HTTP/1.1\r\n").await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut silent_tls),
+        answer_or_end(&mut started_tls),
+        answer_or_end(&mut silent_ws),
+        answer_or_end(&mut started_ws),
+    )?;
+    assert_eq!(ends, (None, None, None, None));
+    Ok(())
+}
+
+/// A CONNECT is sent in pieces: one byte at once, then all but its last byte
+/// after `pause`, then the last byte after `pause` again. Returns what the
+/// broker answers, `None` when it has closed the connection.
+async fn connect_slowly(
+    broker: &Listeners,
+    listener: Listener,
+    version: Version,
+    pause: Duration,
+) -> Result<Option<Vec<u8>>, TestError> {
+    let connect = version.connect(&Hello::new("slow"))?;
+    let (last, rest) = connect.split_last().ok_or("an empty CONNECT")?;
+    let mut link = broker.link(listener).await?;
+    link.send(&rest[..1]).await?;
+    tokio::time::sleep(pause).await;
+    // From here on the broker may have closed the connection already.
+    let _ = link.send(&rest[1..]).await;
+    tokio::time::sleep(pause).await;
+    let _ = link.send(&[*last]).await;
+    answer_or_end(&mut link).await
+}
+
+#[tokio::test]
+async fn a_connect_that_is_not_complete_in_time_is_not_served() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // Bytes arrive at the start, after 6 and after 12 seconds: never more
+    // than 10 seconds apart, and the CONNECT is whole 2 seconds after the
+    // wait has ended. The time is counted from the start, not from the last
+    // byte: no CONNACK, the connection is closed.
+    let pause = CONNECT_WAIT * 3 / 5;
+    let mut attempts = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            attempts.push(connect_slowly(&broker, listener, version, pause));
+        }
+    }
+    for answer in futures_util::future::try_join_all(attempts).await? {
+        assert_eq!(answer, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_connects_at_once_is_served_long_after_the_wait_for_connect() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut clients = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let hello = Hello::new(&format!("{listener:?}-{version:?}"));
+            clients.push(broker.client(listener, version, &hello).await?);
+        }
+    }
+    // Once the CONNECT has been read the wait is over; a client that then
+    // sends nothing stays connected. (Keep Alive is 0 in these CONNECTs.)
+    tokio::time::sleep(CONNECT_WAIT + CONNECT_WAIT / 4).await;
+    for client in &mut clients {
+        client.expect_served().await?;
+    }
+    Ok(())
 }
