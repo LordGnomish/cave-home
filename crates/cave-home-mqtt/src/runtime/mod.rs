@@ -32,12 +32,15 @@ use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 /// A message bound for one connection's writer task.
@@ -330,8 +333,26 @@ fn refuse_quota_exceeded(tx: &Outbox) {
     let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
 }
 
+/// The moment by which a network connection has to have delivered its
+/// CONNECT ([`Server::with_connect_timeout`]); `None` when the wait is so
+/// long that it has no end.
+#[derive(Clone, Copy)]
+struct Deadline(Option<Instant>);
+
+/// Take one step of a connection that has not delivered its CONNECT yet:
+/// the TLS handshake, the WebSocket upgrade, reading the first frame or
+/// the next WebSocket message. Returns `None` when `deadline` passes
+/// before the step is done; the caller closes the connection then,
+/// without a packet (5.0 §3.1.4, 3.1.1 §3.1.4).
+async fn in_time<F: Future>(deadline: Deadline, step: F) -> Option<F::Output> {
+    match deadline.0 {
+        Some(deadline) => timeout_at(deadline, step).await.ok(),
+        None => Some(step.await),
+    }
+}
+
 /// Serve one byte-stream connection (TCP or TLS) to completion.
-async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits)
+async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits, deadline: Deadline)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -368,7 +389,7 @@ where
     // both cases there is nobody left to read for.
     let mut registration = None;
     let writer_ended = tokio::select! {
-        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits) => false,
+        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
     };
     hub.finish(registration, &tx, writer, writer_ended).await;
@@ -386,19 +407,26 @@ where
 /// takes in one packet is decoded up to the limit and not served: a 5.0
 /// CONNECT is refused with CONNACK 0x97, a later 5.0 packet ends the
 /// connection with DISCONNECT 0x97 (Quota exceeded).
+///
+/// The first frame, the CONNECT, has to be complete by `deadline`; the
+/// connection is closed without a packet otherwise. Later frames are
+/// waited for without a limit of this kind.
 async fn read_stream<R>(
     hub: &Hub,
     rd: &mut R,
     tx: &Outbox,
     registration: &mut Option<Registration>,
     limits: Limits,
+    deadline: Deadline,
 ) where
     R: AsyncRead + Unpin,
 {
     let max = limits.packet_size();
     // The first frame decides the protocol version. A connection that ends
-    // or fails before it is complete is not served.
-    let Ok(Inbound::Frame(first)) = read_frame_within(rd, max).await else {
+    // or fails before it is complete, or has not delivered it in time, is
+    // not served.
+    let first = in_time(deadline, read_frame_within(rd, max)).await;
+    let Some(Ok(Inbound::Frame(first))) = first else {
         return;
     };
     if v311::serve_stream(hub, &first, rd, tx, registration, limits).await {
@@ -458,6 +486,17 @@ async fn read_stream<R>(
 /// in chunks, and a camera snapshot is a JPEG in the low megabytes.
 pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
 
+/// How long a [`Server`] that has not been told otherwise waits for the
+/// CONNECT of a network connection: 10 seconds.
+///
+/// Both standards leave the time open: "If the Server does not receive a
+/// CONNECT packet within a reasonable amount of time after the Network
+/// Connection is established, the Server SHOULD close the Network
+/// Connection" (5.0 §3.1.4, 3.1.1 §3.1.4). A client sends its CONNECT as
+/// soon as the connection stands; 10 seconds leave room for a TLS
+/// handshake over a slow link.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// What a listener holds each of its connections to.
 #[derive(Clone, Copy)]
 struct Limits {
@@ -466,6 +505,8 @@ struct Limits {
     /// [`Server::with_max_properties`] and
     /// [`Server::with_max_topic_filters`].
     decode: DecodeLimits,
+    /// [`Server::with_connect_timeout`].
+    connect_timeout: Duration,
 }
 
 impl Limits {
@@ -473,7 +514,14 @@ impl Limits {
     const DEFAULT: Self = Self {
         max_packet_size: DEFAULT_MAX_PACKET_SIZE,
         decode: DecodeLimits::DEFAULT,
+        connect_timeout: DEFAULT_CONNECT_TIMEOUT,
     };
+
+    /// The deadline for the CONNECT of a network connection that has just
+    /// been accepted.
+    fn connect_deadline(self) -> Deadline {
+        Deadline(Instant::now().checked_add(self.connect_timeout))
+    }
 
     /// The maximum packet size as a buffer length.
     fn packet_size(self) -> usize {
@@ -490,7 +538,8 @@ pub struct Server {
 
 impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
-    /// [`DEFAULT_MAX_PROPERTIES`] and the [`DEFAULT_MAX_TOPIC_FILTERS`].
+    /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`] and the
+    /// [`DEFAULT_CONNECT_TIMEOUT`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
@@ -593,6 +642,34 @@ impl Server {
         self.limits.decode.max_topic_filters
     }
 
+    /// Set how long the listeners of this server wait for the CONNECT of a
+    /// network connection; the default is [`DEFAULT_CONNECT_TIMEOUT`].
+    /// Call it before the listeners are started; it applies to the
+    /// connections accepted afterwards.
+    ///
+    /// The time is counted from the moment a listener accepts the network
+    /// connection until a whole CONNECT packet has been read. On the TLS
+    /// listener the handshake is part of it, on the WebSocket listener
+    /// the upgrade, and bytes that arrive do not extend it. A connection
+    /// that has not delivered its CONNECT by then is closed without a
+    /// packet (5.0 §3.1.4, 3.1.1 §3.1.4). Once the CONNECT has been read
+    /// this limit no longer applies; how long a connected client may stay
+    /// silent is a matter of its Keep Alive, which is something else.
+    ///
+    /// With a duration of zero a connection is served only if its CONNECT
+    /// is there the moment the listener first looks for it.
+    #[must_use]
+    pub const fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.limits.connect_timeout = timeout;
+        self
+    }
+
+    /// The wait for CONNECT in force ([`Self::with_connect_timeout`]).
+    #[must_use]
+    pub const fn connect_timeout(&self) -> Duration {
+        self.limits.connect_timeout
+    }
+
     /// Accept plain MQTT-over-TCP connections (default port 1883).
     ///
     /// # Errors
@@ -600,9 +677,10 @@ impl Server {
     pub async fn serve_tcp(&self, listener: TcpListener) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let _ = sock.set_nodelay(true);
             let hub = self.hub.clone();
-            tokio::spawn(serve_stream(hub, sock, self.limits));
+            tokio::spawn(serve_stream(hub, sock, self.limits, deadline));
         }
     }
 
@@ -613,12 +691,14 @@ impl Server {
     pub async fn serve_tls(&self, listener: TcpListener, acceptor: TlsAcceptor) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let hub = self.hub.clone();
             let acceptor = acceptor.clone();
             let limits = self.limits;
             tokio::spawn(async move {
-                if let Ok(tls) = acceptor.accept(sock).await {
-                    serve_stream(hub, tls, limits).await;
+                // The handshake is part of the wait for CONNECT.
+                if let Some(Ok(tls)) = in_time(deadline, acceptor.accept(sock)).await {
+                    serve_stream(hub, tls, limits, deadline).await;
                 }
             });
         }
@@ -631,8 +711,9 @@ impl Server {
     pub async fn serve_ws(&self, listener: TcpListener) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let hub = self.hub.clone();
-            tokio::spawn(ws::serve_ws(hub, sock, self.limits));
+            tokio::spawn(ws::serve_ws(hub, sock, self.limits, deadline));
         }
     }
 }

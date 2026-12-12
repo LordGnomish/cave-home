@@ -23,7 +23,8 @@ use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
 use cave_home_mqtt::runtime::{
-    DEFAULT_MAX_PACKET_SIZE, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS, Server,
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_PACKET_SIZE, DEFAULT_MAX_PROPERTIES,
+    DEFAULT_MAX_TOPIC_FILTERS, Server,
 };
 use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
 use cave_home_mqtt::v5::packet::{
@@ -1535,6 +1536,99 @@ async fn a_client_that_connects_at_once_is_served_long_after_the_wait_for_connec
     // Once the CONNECT has been read the wait is over; a client that then
     // sends nothing stays connected. (Keep Alive is 0 in these CONNECTs.)
     tokio::time::sleep(CONNECT_WAIT + CONNECT_WAIT / 4).await;
+    for client in &mut clients {
+        client.expect_served().await?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_wait_for_connect_is_10_seconds_unless_set() {
+    assert_eq!(DEFAULT_CONNECT_TIMEOUT, CONNECT_WAIT);
+    let server = Server::new(open_broker());
+    assert_eq!(server.connect_timeout(), DEFAULT_CONNECT_TIMEOUT);
+    let server = server.with_connect_timeout(Duration::from_millis(250));
+    assert_eq!(server.connect_timeout(), Duration::from_millis(250));
+    // The other limits are not touched by it.
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    assert_eq!(server.max_properties(), DEFAULT_MAX_PROPERTIES);
+    assert_eq!(server.max_topic_filters(), DEFAULT_MAX_TOPIC_FILTERS);
+}
+
+/// The listeners of a server that waits `wait` for a CONNECT.
+async fn listeners_waiting(wait: Duration) -> Result<Listeners, TestError> {
+    listeners_of(Server::new(open_broker()).with_connect_timeout(wait)).await
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_ends_the_connections_without_a_connect() -> TestResult {
+    // Three seconds instead of ten. That the connections are closed is waited
+    // for with the same upper bound as before.
+    let broker = listeners_waiting(Duration::from_secs(3)).await?;
+    let mut tcp = broker.link(Listener::Tcp).await?;
+    let mut tls = broker.link(Listener::Tls).await?;
+    let mut ws = broker.link(Listener::Ws).await?;
+    let mut silent_tls = bare_tcp(broker.tls).await?;
+    let mut started_tls = bare_tcp(broker.tls).await?;
+    started_tls.send(&[0x16, 0x03, 0x01, 0x00, 0xc8]).await?;
+    let mut silent_ws = bare_tcp(broker.ws).await?;
+    let mut started_ws = bare_tcp(broker.ws).await?;
+    started_ws.send(b"GET /mqtt HTTP/1.1\r\n").await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut tcp),
+        answer_or_end(&mut tls),
+        answer_or_end(&mut ws),
+        answer_or_end(&mut silent_tls),
+        answer_or_end(&mut started_tls),
+        answer_or_end(&mut silent_ws),
+        answer_or_end(&mut started_ws),
+    )?;
+    assert_eq!(ends, (None, None, None, None, None, None, None));
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            broker
+                .client(listener, version, &Hello::new("after"))
+                .await?
+                .expect_served()
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_is_counted_from_the_start_of_the_connection() -> TestResult {
+    // A wait of 3 seconds; bytes arrive at the start, after 2.5 and after 5
+    // seconds: never more than 3 seconds apart, and the CONNECT is whole 2
+    // seconds after the wait has ended.
+    let broker = listeners_waiting(Duration::from_secs(3)).await?;
+    let pause = Duration::from_millis(2500);
+    let mut attempts = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            attempts.push(connect_slowly(&broker, listener, version, pause));
+        }
+    }
+    for answer in futures_util::future::try_join_all(attempts).await? {
+        assert_eq!(answer, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_ends_with_the_connect() -> TestResult {
+    // A wait of 3 seconds. Clients that connect at once are served, and
+    // still are when twice that time has passed without a byte from them.
+    let wait = Duration::from_secs(3);
+    let broker = listeners_waiting(wait).await?;
+    let mut clients = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let hello = Hello::new(&format!("{listener:?}-{version:?}"));
+            clients.push(broker.client(listener, version, &hello).await?);
+        }
+    }
+    tokio::time::sleep(wait * 2).await;
     for client in &mut clients {
         client.expect_served().await?;
     }

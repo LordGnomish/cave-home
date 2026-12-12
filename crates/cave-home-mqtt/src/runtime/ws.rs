@@ -11,8 +11,8 @@
 
 use super::frame::{announces_more_than, drain_packets_within, starts_with_connect};
 use super::{
-    ConnMsg, Hub, Limits, Registration, packet_too_large, quota_exceeded, refuse_quota_exceeded,
-    v311,
+    ConnMsg, Deadline, Hub, Limits, Registration, in_time, packet_too_large, quota_exceeded,
+    refuse_quota_exceeded, v311,
 };
 use crate::v5::codec::{decode_v5_within, encode_v5};
 use crate::v5::packet::PacketV5;
@@ -23,13 +23,15 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
-pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits) {
+pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, deadline: Deadline) {
     let config = WebSocketConfig {
         max_message_size: Some(limits.packet_size()),
         max_frame_size: Some(limits.packet_size()),
         ..WebSocketConfig::default()
     };
-    let Ok(ws) = tokio_tungstenite::accept_async_with_config(sock, Some(config)).await else {
+    // The upgrade is part of the wait for CONNECT.
+    let upgrade = tokio_tungstenite::accept_async_with_config(sock, Some(config));
+    let Some(Ok(ws)) = in_time(deadline, upgrade).await else {
         return;
     };
     let (mut sink, mut stream) = ws.split();
@@ -66,7 +68,7 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits) {
     // or its writer ends.
     let mut registration = None;
     let writer_ended = tokio::select! {
-        () = read_ws(&hub, &mut stream, &tx, &mut registration, limits) => false,
+        () = read_ws(&hub, &mut stream, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
     };
     hub.finish(registration, &tx, writer, writer_ended).await;
@@ -75,12 +77,16 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits) {
 /// The reading side of a WebSocket connection: bring the client's packets to
 /// the broker until the client ends the connection or the broker does.
 /// `registration` is set as soon as the broker has accepted the CONNECT.
+///
+/// The CONNECT has to be complete by `deadline`; the connection is closed
+/// without a packet otherwise.
 async fn read_ws<S>(
     hub: &Hub,
     stream: &mut S,
     tx: &mpsc::UnboundedSender<ConnMsg>,
     registration: &mut Option<Registration>,
     limits: Limits,
+    deadline: Deadline,
 ) where
     S: Stream<Item = Result<Message, Error>> + Unpin,
 {
@@ -150,7 +156,17 @@ async fn read_ws<S>(
             return;
         }
 
-        match stream.next().await {
+        // As long as no CONNECT has been read in full, the wait for the
+        // next message is part of the wait for CONNECT.
+        let message = if registration.is_none() {
+            let Some(message) = in_time(deadline, stream.next()).await else {
+                return;
+            };
+            message
+        } else {
+            stream.next().await
+        };
+        match message {
             Some(Ok(Message::Binary(b))) => buf.extend_from_slice(&b),
             Some(Ok(Message::Text(t))) => {
                 text = true;
