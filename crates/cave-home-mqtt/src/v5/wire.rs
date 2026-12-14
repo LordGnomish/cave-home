@@ -37,6 +37,27 @@ pub enum Error {
     BadQoS(u8),
     #[error("malformed protocol name {0:?} (expected \"MQTT\")")]
     BadProtocolName(String),
+    /// A property block with more properties than the decoder was to
+    /// take ([`crate::limits::DecodeLimits`]).
+    #[error("more than {max} properties in one property block")]
+    TooManyProperties { max: usize },
+    /// A SUBSCRIBE or UNSUBSCRIBE with more topic filters than the decoder
+    /// was to take ([`crate::limits::DecodeLimits`]).
+    #[error("more than {max} topic filters in one SUBSCRIBE or UNSUBSCRIBE")]
+    TooManyTopicFilters { max: usize },
+}
+
+impl Error {
+    /// Whether the packet was refused for a limit of the decoder and not
+    /// for being malformed. The standard sets no such limit; the Reason
+    /// Code for it is 0x97, Quota exceeded (§3.2.2.2, §3.14.2.1).
+    #[must_use]
+    pub const fn exceeds_a_limit(&self) -> bool {
+        matches!(
+            self,
+            Self::TooManyProperties { .. } | Self::TooManyTopicFilters { .. }
+        )
+    }
 }
 
 impl From<CodecError> for Error {
@@ -46,6 +67,7 @@ impl From<CodecError> for Error {
             CodecError::VarIntTooLong => Self::VarIntTooLong,
             CodecError::BadUtf8 => Self::BadUtf8,
             CodecError::BadQoS(q) => Self::BadQoS(q),
+            CodecError::TooManyTopicFilters { max } => Self::TooManyTopicFilters { max },
             other => Self::Malformed(Box::leak(other.to_string().into_boxed_str())),
         }
     }

@@ -2,7 +2,8 @@
 //! the packet in the broker's MQTT 5.0 terms.
 
 use crate::broker::topic::{valid_topic_filter, valid_topic_name};
-use crate::codec::{CodecError, decode_packet, decode_var_int};
+use crate::codec::{CodecError, decode_packet_within, decode_var_int};
+use crate::limits::DecodeLimits;
 use crate::packet::{Packet, PacketType, Publish, QoS, Subscribe, Unsubscribe};
 use crate::v5::packet::{
     ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PubRelV5, PublishV5,
@@ -270,8 +271,25 @@ pub fn connect_packet(frame: &[u8]) -> Result<ConnectV311, Violation> {
 /// # Errors
 /// Returns the [`Violation`] for which the server closes the connection:
 /// a malformed packet, reserved bits, a second CONNECT, a packet only a
-/// server sends, an invalid Topic Name or Topic Filter.
+/// server sends, an invalid Topic Name or Topic Filter; and a SUBSCRIBE or
+/// UNSUBSCRIBE with more than the 1024 topic filters of
+/// [`DecodeLimits::DEFAULT`] ([`client_packet_within`] takes other limits).
 pub fn client_packet(frame: &[u8]) -> Result<PacketV5, Violation> {
+    client_packet_within(frame, DecodeLimits::DEFAULT)
+}
+
+/// [`client_packet`] for a server that takes no more than `limits` allow in
+/// one packet.
+///
+/// 3.1.1 has no properties, so `limits.max_topic_filters` is the limit
+/// that applies, to SUBSCRIBE and UNSUBSCRIBE. The standard sets no such
+/// limit and has no return code for it; the server closes the connection
+/// (§4.8).
+///
+/// # Errors
+/// As [`client_packet`]; a packet above the limit is
+/// [`Violation::Codec`] with [`CodecError::TooManyTopicFilters`].
+pub fn client_packet_within(frame: &[u8], limits: DecodeLimits) -> Result<PacketV5, Violation> {
     let (packet_type, flags, body) = split(frame)?;
     reserved_flags(packet_type, flags)?;
     // §3.4-§3.7: the variable header is the packet identifier and there is
@@ -286,7 +304,7 @@ pub fn client_packet(frame: &[u8]) -> Result<PacketV5, Violation> {
             remaining: body.len(),
         });
     }
-    let (packet, _used) = decode_packet(frame)?;
+    let (packet, _used) = decode_packet_within(frame, limits)?;
     let (reason_code, properties) = (ReasonCode::Success, vec![]);
     match packet {
         Packet::Connect(_) => Err(Violation::SecondConnect),

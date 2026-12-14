@@ -4,6 +4,12 @@
 //! runs for MQTT 5.0 and MQTT 3.1.1 clients on the TCP, the TLS and the
 //! WebSocket listener. Compiled only with `--features runtime`.
 //!
+//! At the end: what a 5.0 connection gets for a property that belongs to
+//! another packet (5.0 §2.2.2.2), and what a connection of either version
+//! gets for a packet with more properties or topic filters than the
+//! listeners take in one packet; and how long a network connection may
+//! take to deliver its CONNECT.
+//!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1" the
 //! OASIS Standard "MQTT Version 3.1.1" (29 October 2014); section numbers and
 //! `[MQTT-x.y.z-n]` statements name the one they are taken from. The 3.1.1
@@ -16,7 +22,10 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
-use cave_home_mqtt::runtime::{DEFAULT_MAX_PACKET_SIZE, Server};
+use cave_home_mqtt::runtime::{
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_PACKET_SIZE, DEFAULT_MAX_PROPERTIES,
+    DEFAULT_MAX_TOPIC_FILTERS, Server,
+};
 use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
 use cave_home_mqtt::v5::packet::{
     ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5, Will,
@@ -969,6 +978,659 @@ async fn a_set_maximum_packet_size_is_announced_and_enforced_on_every_listener()
         for version in VERSIONS {
             a_set_maximum_packet_size_is_announced_and_enforced(listener, version).await?;
         }
+    }
+    Ok(())
+}
+
+// ---- a property of another packet ---------------------------------------------------
+
+/// A property block (5.0 §2.2.2): the Property Length, a Variable Byte
+/// Integer like the Remaining Length, then the properties.
+fn property_block(properties: &[u8]) -> Vec<u8> {
+    let mut out = fixed_header(0x00, properties.len()).split_off(1);
+    out.extend_from_slice(properties);
+    out
+}
+
+/// A 5.0 CONNECT of the client "lamp" with Clean Start and keep alive 0,
+/// written out from 5.0 §3.1 around the property block `properties`.
+fn v5_connect_with(properties: &[u8]) -> Vec<u8> {
+    let mut body = field(b"MQTT");
+    body.extend_from_slice(&[0x05, 0x02, 0x00, 0x00]);
+    body.extend_from_slice(properties);
+    body.extend(field(b"lamp"));
+    packet(0x10, &body)
+}
+
+/// A 5.0 PUBLISH at `QoS` 0 with the payload "on", written out from 5.0
+/// §3.3 around the property block `properties`.
+fn v5_publish_with(topic: &str, properties: &[u8]) -> Vec<u8> {
+    packet(
+        0x30,
+        &[&field(topic.as_bytes())[..], properties, b"on"].concat(),
+    )
+}
+
+/// A CONNECT whose property block holds a Subscription Identifier (0x0B),
+/// which Table 2-4 lists for PUBLISH and SUBSCRIBE only, is a Malformed
+/// Packet (5.0 §2.2.2.2) and the connection is closed (5.0
+/// `[MQTT-3.1.4-1]`). The listeners close a CONNECT they cannot decode
+/// without a CONNACK; §4.13.1 allows one with Reason Code 0x81 before the
+/// close ("MAY").
+async fn a_connect_with_a_property_of_another_packet_is_closed(listener: Listener) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut link = broker.link(listener).await?;
+    link.send(&v5_connect_with(&property_block(&[0x0b, 0x01])))
+        .await?;
+    link.expect_closed().await?;
+
+    // The same CONNECT around a property of its own, Receive Maximum (0x21)
+    // 10, is accepted.
+    let mut link = broker.link(listener).await?;
+    link.send(&v5_connect_with(&property_block(&[0x21, 0x00, 0x0a])))
+        .await?;
+    let connack = link.next().await?.ok_or("closed instead of a CONNACK")?;
+    assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+    link.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Tcp).await
+}
+
+#[tokio::test]
+async fn tls_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Tls).await
+}
+
+#[tokio::test]
+async fn websocket_a_connect_with_a_property_of_another_packet_is_closed() -> TestResult {
+    a_connect_with_a_property_of_another_packet_is_closed(Listener::Ws).await
+}
+
+/// A connected 5.0 client sends a PUBLISH whose property block holds a
+/// Receive Maximum (0x21), which Table 2-4 lists for CONNECT and CONNACK
+/// only: a Malformed Packet (5.0 §2.2.2.2). The message is not delivered,
+/// the connection is closed (5.0 `[MQTT-4.13.1-1]`), and the Will is
+/// published, because the client did not disconnect (5.0 §3.1.2.5). The
+/// listeners close the connection of a packet they cannot decode without a
+/// DISCONNECT; §4.13.1 says the server "SHOULD" send one with Reason Code
+/// 0x81 first.
+async fn a_publish_with_a_property_of_another_packet_ends_the_connection(
+    listener: Listener,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, Version::V5, &hello).await?;
+
+    // A PUBLISH around a property of its own, Payload Format Indicator
+    // (0x01) 1, is delivered with it (5.0 `[MQTT-3.3.2-4]`).
+    let own = v5_publish_with("from/lamp", &property_block(&[0x01, 0x01]));
+    lamp.send(&own).await?;
+    watcher.expect(&own).await?;
+
+    // The next thing the watcher sees after the refused PUBLISH is the Will.
+    lamp.send(&v5_publish_with(
+        "from/lamp",
+        &property_block(&[0x21, 0x00, 0x0a]),
+    ))
+    .await?;
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+        .await?;
+    lamp.expect_closed().await
+}
+
+#[tokio::test]
+async fn tcp_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Tcp).await
+}
+
+#[tokio::test]
+async fn tls_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Tls).await
+}
+
+#[tokio::test]
+async fn websocket_a_publish_with_a_property_of_another_packet_ends_the_connection() -> TestResult {
+    a_publish_with_a_property_of_another_packet_ends_the_connection(Listener::Ws).await
+}
+
+// ---- more than one packet may repeat ------------------------------------------------
+//
+// The listeners take at most 256 properties in one property block and at
+// most 1024 topic filters in one SUBSCRIBE or UNSUBSCRIBE unless they are
+// configured otherwise. The standards set no such limits, so a packet above
+// one is not malformed: it exceeds a limit of this implementation. A 5.0
+// client is told so with Reason Code 0x97 (Quota exceeded: "An implementation
+// or administrative imposed limit has been exceeded", 5.0 §3.2.2.2 and
+// §3.14.2.1) - in a CONNACK for a CONNECT, in a DISCONNECT for a later
+// packet - and the connection is closed (5.0 `[MQTT-4.13.2-1]`). 3.1.1 has
+// no packet for this; the connection of a 3.1.1 client is closed (3.1.1
+// §4.8).
+
+/// A User Property with an empty name and an empty value (5.0 §1.5.7).
+const USER_PROPERTY: &[u8] = &[0x26, 0x00, 0x00, 0x00, 0x00];
+
+/// A SUBSCRIBE with packet identifier 1 that names the topic filter "t"
+/// `filters` times, each time for `QoS` 0: 5.0 §3.8 with an empty property
+/// block, 3.1.1 §3.8.
+fn subscribe_to(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    for _ in 0..filters {
+        body.extend(field(b"t"));
+        body.push(0x00);
+    }
+    packet(0x82, &body)
+}
+
+/// The SUBACK that grants `QoS` 0 `filters` times for packet identifier 1:
+/// 5.0 §3.9 with an empty property block, 3.1.1 §3.9.
+fn suback_for(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    body.resize(body.len() + filters, 0x00);
+    packet(0x90, &body)
+}
+
+/// An UNSUBSCRIBE with packet identifier 1 that names the topic filter "t"
+/// `filters` times: 5.0 §3.10 with an empty property block, 3.1.1 §3.10.
+fn unsubscribe_from(version: Version, filters: usize) -> Vec<u8> {
+    let mut body = vec![0x00, 0x01];
+    if version == Version::V5 {
+        body.push(0x00);
+    }
+    for _ in 0..filters {
+        body.extend(field(b"t"));
+    }
+    packet(0xa2, &body)
+}
+
+/// A watcher of the Wills under gone/#, and the client "lamp" on `listener`
+/// with a Will there.
+async fn watcher_and_lamp(
+    broker: &Listeners,
+    listener: Listener,
+    version: Version,
+) -> Result<(Link, Link), TestError> {
+    let watcher = broker.watcher(&Hello::new("watcher"), "gone/#").await?;
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let lamp = broker.client(listener, version, &hello).await?;
+    Ok((watcher, lamp))
+}
+
+/// The connection of "lamp" ends for a packet above a limit: a 5.0 client is
+/// sent DISCONNECT with Reason Code 0x97 first. The client did not
+/// disconnect, so its Will is published.
+async fn expect_ended_over_a_limit(
+    version: Version,
+    lamp: &mut Link,
+    watcher: &mut Link,
+) -> TestResult {
+    if version == Version::V5 {
+        lamp.expect(&disconnect(0x97)).await?;
+    }
+    lamp.expect_closed().await?;
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+        .await
+}
+
+#[tokio::test]
+async fn a_v5_connect_with_more_than_256_properties_is_refused_with_quota_exceeded() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        // 256 properties are within the limit.
+        let mut lamp = broker.link(listener).await?;
+        let within = property_block(&USER_PROPERTY.repeat(256));
+        lamp.send(&v5_connect_with(&within)).await?;
+        let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+        assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+
+        // 257: CONNACK with Reason Code 0x97 and no properties, then closed
+        // (5.0 `[MQTT-3.2.2-7]`). The CONNECT names the client identifier of
+        // the connected client, which is not disturbed.
+        let mut second = broker.link(listener).await?;
+        let above = property_block(&USER_PROPERTY.repeat(257));
+        second.send(&v5_connect_with(&above)).await?;
+        second.expect(&[0x20, 0x03, 0x00, 0x97, 0x00]).await?;
+        second.expect_closed().await?;
+        lamp.expect_served().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v5_publish_with_more_than_256_properties_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+        let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+        let mut lamp = broker.client(listener, Version::V5, &hello).await?;
+
+        // With 256 User Properties the message is delivered, and they with
+        // it (5.0 `[MQTT-3.3.2-17]`).
+        let within = v5_publish_with("from/lamp", &property_block(&USER_PROPERTY.repeat(256)));
+        lamp.send(&within).await?;
+        watcher.expect(&within).await?;
+
+        // With 257 it is not: the next thing the watcher sees is the Will.
+        let above = v5_publish_with("from/lamp", &property_block(&USER_PROPERTY.repeat(257)));
+        lamp.send(&above).await?;
+        watcher
+            .expect(&Version::V5.publish("gone/lamp", b"lost")?)
+            .await?;
+        lamp.expect(&disconnect(0x97)).await?;
+        lamp.expect_closed().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_v5_subscribe_with_more_than_256_properties_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        let broker = listeners(open_broker()).await?;
+        let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, Version::V5).await?;
+        // 5.0 §3.8: packet identifier 1, the property block, the topic
+        // filter "t" with Subscription Options 0.
+        let subscribe = |properties: usize| {
+            let block = property_block(&USER_PROPERTY.repeat(properties));
+            let body = [&[0x00, 0x01][..], &block, &field(b"t"), &[0x00]].concat();
+            packet(0x82, &body)
+        };
+        lamp.send(&subscribe(256)).await?;
+        lamp.expect(&Version::V5.suback()).await?;
+        lamp.send(&subscribe(257)).await?;
+        expect_ended_over_a_limit(Version::V5, &mut lamp, &mut watcher).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_subscribe_of_more_than_1024_topic_filters_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let broker = listeners(open_broker()).await?;
+            let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+            lamp.send(&subscribe_to(version, 1024)).await?;
+            lamp.expect(&suback_for(version, 1024)).await?;
+            lamp.send(&subscribe_to(version, 1025)).await?;
+            expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unsubscribe_of_more_than_1024_topic_filters_ends_the_connection() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let broker = listeners(open_broker()).await?;
+            let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+            lamp.send(&unsubscribe_from(version, 1024)).await?;
+            let unsuback = lamp.next().await?.ok_or("closed instead of an UNSUBACK")?;
+            // 5.0 §3.11: packet identifier, an empty property block and a
+            // Reason Code for each topic filter; 3.1.1 §3.11: the packet
+            // identifier.
+            match version {
+                Version::V5 => {
+                    assert_eq!(unsuback[..6], [0xb0, 0x83, 0x08, 0x00, 0x01, 0x00]);
+                    assert_eq!(unsuback.len(), 3 + 3 + 1024);
+                }
+                Version::V311 => assert_eq!(unsuback, [0xb0, 0x02, 0x00, 0x01]),
+            }
+            lamp.send(&unsubscribe_from(version, 1025)).await?;
+            expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_limits_on_one_packet_are_256_properties_and_1024_topic_filters_unless_set() {
+    assert_eq!(DEFAULT_MAX_PROPERTIES, 256);
+    assert_eq!(DEFAULT_MAX_TOPIC_FILTERS, 1024);
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_properties(), DEFAULT_MAX_PROPERTIES);
+    assert_eq!(server.max_topic_filters(), DEFAULT_MAX_TOPIC_FILTERS);
+    let server = server.with_max_properties(8).with_max_topic_filters(2000);
+    assert_eq!(
+        (server.max_properties(), server.max_topic_filters()),
+        (8, 2000)
+    );
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    // 0 is taken as 1, as for the maximum packet size.
+    let server = Server::new(open_broker())
+        .with_max_properties(0)
+        .with_max_topic_filters(0);
+    assert_eq!(
+        (server.max_properties(), server.max_topic_filters()),
+        (1, 1)
+    );
+}
+
+/// A server set to 2 properties in one property block and 3 topic filters in
+/// one packet serves packets at these limits and ends the connection for a
+/// packet with one more.
+async fn set_limits_on_one_packet_are_enforced(listener: Listener, version: Version) -> TestResult {
+    let server = Server::new(open_broker())
+        .with_max_properties(2)
+        .with_max_topic_filters(3);
+    let broker = listeners_of(server).await?;
+    let (mut watcher, mut lamp) = watcher_and_lamp(&broker, listener, version).await?;
+    lamp.send(&subscribe_to(version, 3)).await?;
+    lamp.expect(&suback_for(version, 3)).await?;
+    lamp.send(&unsubscribe_from(version, 3)).await?;
+    let unsuback = lamp.next().await?.ok_or("closed instead of an UNSUBACK")?;
+    assert_eq!(unsuback.first(), Some(&0xb0));
+    lamp.send(&subscribe_to(version, 4)).await?;
+    expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+
+    let hello = Hello::new("lamp").will("gone/lamp", b"lost");
+    let mut lamp = broker.client(listener, version, &hello).await?;
+    lamp.send(&unsubscribe_from(version, 4)).await?;
+    expect_ended_over_a_limit(version, &mut lamp, &mut watcher).await?;
+
+    if version == Version::V5 {
+        let block = |properties: usize| property_block(&USER_PROPERTY.repeat(properties));
+        let mut lamp = broker.link(listener).await?;
+        lamp.send(&v5_connect_with(&block(2))).await?;
+        let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+        assert!(version.accepts(&connack), "{connack:02x?}");
+        let mut second = broker.link(listener).await?;
+        second.send(&v5_connect_with(&block(3))).await?;
+        second.expect(&[0x20, 0x03, 0x00, 0x97, 0x00]).await?;
+        second.expect_closed().await?;
+
+        let mut all = broker.watcher(&Hello::new("all"), "from/#").await?;
+        let within = v5_publish_with("from/lamp", &block(2));
+        lamp.send(&within).await?;
+        all.expect(&within).await?;
+        lamp.send(&v5_publish_with("from/lamp", &block(3))).await?;
+        lamp.expect(&disconnect(0x97)).await?;
+        lamp.expect_closed().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn set_limits_on_one_packet_are_enforced_on_every_listener() -> TestResult {
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            set_limits_on_one_packet_are_enforced(listener, version).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn limits_set_above_the_default_ones_are_honoured() -> TestResult {
+    let server = Server::new(open_broker())
+        .with_max_properties(300)
+        .with_max_topic_filters(2000);
+    let broker = listeners_of(server).await?;
+    for version in VERSIONS {
+        let hello = Hello::new("lamp");
+        let mut lamp = broker.client(Listener::Tcp, version, &hello).await?;
+        lamp.send(&subscribe_to(version, 1025)).await?;
+        lamp.expect(&suback_for(version, 1025)).await?;
+    }
+    let mut lamp = broker.link(Listener::Tcp).await?;
+    let block = property_block(&USER_PROPERTY.repeat(257));
+    lamp.send(&v5_connect_with(&block)).await?;
+    let connack = lamp.next().await?.ok_or("closed instead of a CONNACK")?;
+    assert!(Version::V5.accepts(&connack), "{connack:02x?}");
+    lamp.expect_served().await
+}
+
+// ---- the wait for CONNECT -----------------------------------------------------------
+//
+// 5.0 §3.1.4 and 3.1.1 §3.1.4, step 1 in both: "If the Server does not
+// receive a CONNECT packet within a reasonable amount of time after the
+// Network Connection is established, the Server SHOULD close the Network
+// Connection." Unless configured otherwise the listeners wait 10 seconds,
+// counted from the moment they accept the network connection until a whole
+// CONNECT has been read; the TLS handshake and the WebSocket upgrade are
+// part of that time, and bytes that arrive do not extend it. Then the
+// connection is closed without a packet.
+//
+// Every wait below has an upper bound, `WAIT` (30 seconds): a connection
+// that is to be closed after 10 seconds and is still open after 30 fails
+// its test.
+
+/// The wait for CONNECT of a server that has not been given another one.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// A network connection to `listener` on which the client side has not
+/// started TLS or WebSocket: bare TCP.
+async fn bare_tcp(listener: SocketAddr) -> Result<Link, TestError> {
+    Ok(Link::Tcp(TcpStream::connect(listener).await?))
+}
+
+/// What the broker sends next on a connection that has not been accepted:
+/// a packet, or `None` when it ends the connection instead. How the end
+/// shows on this side - the end of the stream, a Close frame, a reset
+/// after a write that came too late - is not looked at.
+async fn answer_or_end(link: &mut Link) -> Result<Option<Vec<u8>>, TestError> {
+    let answer = async {
+        match link {
+            Link::Tcp(stream) => read_frame(stream).await.ok().flatten(),
+            Link::Tls(stream) => read_frame(stream).await.ok().flatten(),
+            Link::Ws(ws) => match ws.next().await {
+                Some(Ok(Message::Binary(bytes))) => Some(bytes),
+                _ => None,
+            },
+        }
+    };
+    Ok(timeout(WAIT, answer).await?)
+}
+
+#[tokio::test]
+async fn a_connection_that_sends_no_connect_is_closed() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // The network connection is established - on the TLS listener the
+    // handshake is done, on the WebSocket listener the upgrade - and then
+    // nothing is sent.
+    let mut tcp = broker.link(Listener::Tcp).await?;
+    let mut tls = broker.link(Listener::Tls).await?;
+    let mut ws = broker.link(Listener::Ws).await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut tcp),
+        answer_or_end(&mut tls),
+        answer_or_end(&mut ws),
+    )?;
+    assert_eq!(ends, (None, None, None));
+    // The listeners go on serving.
+    for listener in LISTENERS {
+        broker
+            .client(listener, Version::V5, &Hello::new("after"))
+            .await?
+            .expect_served()
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_get_as_far_as_mqtt_is_closed() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // TCP connections to the TLS listener: one sends nothing, one the
+    // header of a TLS handshake record (RFC 8446 §5.1) and nothing of the
+    // record itself.
+    let mut silent_tls = bare_tcp(broker.tls).await?;
+    let mut started_tls = bare_tcp(broker.tls).await?;
+    started_tls.send(&[0x16, 0x03, 0x01, 0x00, 0xc8]).await?;
+    // TCP connections to the WebSocket listener: one sends nothing, one
+    // the request line of the upgrade and no header after it.
+    let mut silent_ws = bare_tcp(broker.ws).await?;
+    let mut started_ws = bare_tcp(broker.ws).await?;
+    started_ws.send(b"GET /mqtt HTTP/1.1\r\n").await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut silent_tls),
+        answer_or_end(&mut started_tls),
+        answer_or_end(&mut silent_ws),
+        answer_or_end(&mut started_ws),
+    )?;
+    assert_eq!(ends, (None, None, None, None));
+    Ok(())
+}
+
+/// A CONNECT is sent in pieces: one byte at once, then all but its last byte
+/// after `pause`, then the last byte after `pause` again. Returns what the
+/// broker answers, `None` when it has closed the connection.
+async fn connect_slowly(
+    broker: &Listeners,
+    listener: Listener,
+    version: Version,
+    pause: Duration,
+) -> Result<Option<Vec<u8>>, TestError> {
+    let connect = version.connect(&Hello::new("slow"))?;
+    let (last, rest) = connect.split_last().ok_or("an empty CONNECT")?;
+    let mut link = broker.link(listener).await?;
+    link.send(&rest[..1]).await?;
+    tokio::time::sleep(pause).await;
+    // From here on the broker may have closed the connection already.
+    let _ = link.send(&rest[1..]).await;
+    tokio::time::sleep(pause).await;
+    let _ = link.send(&[*last]).await;
+    answer_or_end(&mut link).await
+}
+
+#[tokio::test]
+async fn a_connect_that_is_not_complete_in_time_is_not_served() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    // Bytes arrive at the start, after 6 and after 12 seconds: never more
+    // than 10 seconds apart, and the CONNECT is whole 2 seconds after the
+    // wait has ended. The time is counted from the start, not from the last
+    // byte: no CONNACK, the connection is closed.
+    let pause = CONNECT_WAIT * 3 / 5;
+    let mut attempts = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            attempts.push(connect_slowly(&broker, listener, version, pause));
+        }
+    }
+    for answer in futures_util::future::try_join_all(attempts).await? {
+        assert_eq!(answer, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_connects_at_once_is_served_long_after_the_wait_for_connect() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut clients = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let hello = Hello::new(&format!("{listener:?}-{version:?}"));
+            clients.push(broker.client(listener, version, &hello).await?);
+        }
+    }
+    // Once the CONNECT has been read the wait is over; a client that then
+    // sends nothing stays connected. (Keep Alive is 0 in these CONNECTs.)
+    tokio::time::sleep(CONNECT_WAIT + CONNECT_WAIT / 4).await;
+    for client in &mut clients {
+        client.expect_served().await?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_wait_for_connect_is_10_seconds_unless_set() {
+    assert_eq!(DEFAULT_CONNECT_TIMEOUT, CONNECT_WAIT);
+    let server = Server::new(open_broker());
+    assert_eq!(server.connect_timeout(), DEFAULT_CONNECT_TIMEOUT);
+    let server = server.with_connect_timeout(Duration::from_millis(250));
+    assert_eq!(server.connect_timeout(), Duration::from_millis(250));
+    // The other limits are not touched by it.
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    assert_eq!(server.max_properties(), DEFAULT_MAX_PROPERTIES);
+    assert_eq!(server.max_topic_filters(), DEFAULT_MAX_TOPIC_FILTERS);
+}
+
+/// The listeners of a server that waits `wait` for a CONNECT.
+async fn listeners_waiting(wait: Duration) -> Result<Listeners, TestError> {
+    listeners_of(Server::new(open_broker()).with_connect_timeout(wait)).await
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_ends_the_connections_without_a_connect() -> TestResult {
+    // Three seconds instead of ten. That the connections are closed is waited
+    // for with the same upper bound as before.
+    let broker = listeners_waiting(Duration::from_secs(3)).await?;
+    let mut tcp = broker.link(Listener::Tcp).await?;
+    let mut tls = broker.link(Listener::Tls).await?;
+    let mut ws = broker.link(Listener::Ws).await?;
+    let mut silent_tls = bare_tcp(broker.tls).await?;
+    let mut started_tls = bare_tcp(broker.tls).await?;
+    started_tls.send(&[0x16, 0x03, 0x01, 0x00, 0xc8]).await?;
+    let mut silent_ws = bare_tcp(broker.ws).await?;
+    let mut started_ws = bare_tcp(broker.ws).await?;
+    started_ws.send(b"GET /mqtt HTTP/1.1\r\n").await?;
+    let ends = tokio::try_join!(
+        answer_or_end(&mut tcp),
+        answer_or_end(&mut tls),
+        answer_or_end(&mut ws),
+        answer_or_end(&mut silent_tls),
+        answer_or_end(&mut started_tls),
+        answer_or_end(&mut silent_ws),
+        answer_or_end(&mut started_ws),
+    )?;
+    assert_eq!(ends, (None, None, None, None, None, None, None));
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            broker
+                .client(listener, version, &Hello::new("after"))
+                .await?
+                .expect_served()
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_is_counted_from_the_start_of_the_connection() -> TestResult {
+    // A wait of 3 seconds; bytes arrive at the start, after 2.5 and after 5
+    // seconds: never more than 3 seconds apart, and the CONNECT is whole 2
+    // seconds after the wait has ended.
+    let broker = listeners_waiting(Duration::from_secs(3)).await?;
+    let pause = Duration::from_millis(2500);
+    let mut attempts = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            attempts.push(connect_slowly(&broker, listener, version, pause));
+        }
+    }
+    for answer in futures_util::future::try_join_all(attempts).await? {
+        assert_eq!(answer, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_set_wait_for_connect_ends_with_the_connect() -> TestResult {
+    // A wait of 3 seconds. Clients that connect at once are served, and
+    // still are when twice that time has passed without a byte from them.
+    let wait = Duration::from_secs(3);
+    let broker = listeners_waiting(wait).await?;
+    let mut clients = Vec::new();
+    for listener in LISTENERS {
+        for version in VERSIONS {
+            let hello = Hello::new(&format!("{listener:?}-{version:?}"));
+            clients.push(broker.client(listener, version, &hello).await?);
+        }
+    }
+    tokio::time::sleep(wait * 2).await;
+    for client in &mut clients {
+        client.expect_served().await?;
     }
     Ok(())
 }

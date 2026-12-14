@@ -1,6 +1,7 @@
 //! MQTT 3.1.1 wire codec — clean-room from OASIS §2.2 fixed header,
 //! §2.2.3 variable-length integer, and §3.1/§3.2/§3.3 packet bodies.
 
+use crate::limits::DecodeLimits;
 use crate::packet::{
     ConnAck, ConnAckReturnCode, Connect, Packet, PacketType, PubAck, PubComp, PubRec, PubRel,
     Publish, QoS, SubAck, SubAckReturnCode, Subscribe, Subscription, UnsubAck, Unsubscribe,
@@ -38,6 +39,10 @@ pub enum CodecError {
     BadSubAckCode(u8),
     #[error("control packet expected an empty body")]
     UnexpectedPayload,
+    /// A SUBSCRIBE or UNSUBSCRIBE with more topic filters than the decoder
+    /// was to take ([`DecodeLimits`]). The standard sets no such limit.
+    #[error("more than {max} topic filters in one SUBSCRIBE or UNSUBSCRIBE")]
+    TooManyTopicFilters { max: usize },
 }
 
 /// MQTT 3.1.1 §2.2.3 — Remaining-Length variable-byte integer encoder.
@@ -215,11 +220,34 @@ fn encode_publish(p: &Publish, out: &mut BytesMut) -> Result<u8, CodecError> {
 /// Decode one MQTT 3.1.1 control packet from the front of `input`,
 /// returning it and the number of bytes consumed.
 ///
+/// A SUBSCRIBE or UNSUBSCRIBE may list what [`DecodeLimits::DEFAULT`]
+/// allows, 1024 topic filters. [`decode_packet_within`] takes other limits.
+///
 /// # Errors
 /// Returns [`CodecError::Underflow`] when `input` does not yet hold the
-/// whole packet, and the variant naming the violated rule when the fixed
-/// header or the body is malformed.
+/// whole packet, the variant naming the violated rule when the fixed
+/// header or the body is malformed, and [`CodecError::TooManyTopicFilters`]
+/// for a packet above the limit.
 pub fn decode_packet(input: &[u8]) -> Result<(Packet, usize), CodecError> {
+    decode_packet_within(input, DecodeLimits::DEFAULT)
+}
+
+/// Decode one MQTT 3.1.1 control packet that holds no more than `limits`
+/// allow from the front of `input`, returning it and the number of bytes
+/// consumed.
+///
+/// 3.1.1 has no properties, so `limits.max_topic_filters` is the limit
+/// that applies. The decoder stops at it: of a SUBSCRIBE or UNSUBSCRIBE
+/// with more topic filters, nothing behind the last one within the limit
+/// is decoded.
+///
+/// # Errors
+/// As [`decode_packet`]; [`CodecError::TooManyTopicFilters`] carries the
+/// limit that was exceeded.
+pub fn decode_packet_within(
+    input: &[u8],
+    limits: DecodeLimits,
+) -> Result<(Packet, usize), CodecError> {
     if input.is_empty() {
         return Err(CodecError::Underflow { needed: 2 });
     }
@@ -241,9 +269,17 @@ pub fn decode_packet(input: &[u8]) -> Result<(Packet, usize), CodecError> {
         PacketType::Connect => Packet::Connect(decode_connect(&mut body)?),
         PacketType::ConnAck => Packet::ConnAck(decode_connack(&mut body)?),
         PacketType::Publish => Packet::Publish(decode_publish(&mut body, flags)?),
-        PacketType::Subscribe => Packet::Subscribe(decode_subscribe(&mut body, flags)?),
+        PacketType::Subscribe => Packet::Subscribe(decode_subscribe(
+            &mut body,
+            flags,
+            limits.max_topic_filters,
+        )?),
         PacketType::SubAck => Packet::SubAck(decode_suback(&mut body)?),
-        PacketType::Unsubscribe => Packet::Unsubscribe(decode_unsubscribe(&mut body, flags)?),
+        PacketType::Unsubscribe => Packet::Unsubscribe(decode_unsubscribe(
+            &mut body,
+            flags,
+            limits.max_topic_filters,
+        )?),
         PacketType::UnsubAck => Packet::UnsubAck(decode_unsuback(&mut body)?),
         PacketType::PingReq => {
             decode_empty(body)?;
@@ -360,7 +396,7 @@ fn encode_subscribe(s: &Subscribe, out: &mut BytesMut) -> u8 {
     0x02
 }
 
-fn decode_subscribe(buf: &mut &[u8], flags: u8) -> Result<Subscribe, CodecError> {
+fn decode_subscribe(buf: &mut &[u8], flags: u8, max: usize) -> Result<Subscribe, CodecError> {
     // §3.8.1: bits 3-0 of byte 1 are reserved and MUST be 0b0010.
     if flags != 0x02 {
         return Err(CodecError::BadReservedFlags(flags));
@@ -374,6 +410,9 @@ fn decode_subscribe(buf: &mut &[u8], flags: u8) -> Result<Subscribe, CodecError>
     buf.advance(2);
     let mut subscriptions = Vec::new();
     while !buf.is_empty() {
+        if subscriptions.len() >= max {
+            return Err(CodecError::TooManyTopicFilters { max });
+        }
         let topic_filter = decode_str(buf)?;
         if buf.is_empty() {
             return Err(CodecError::Underflow { needed: 1 });
@@ -453,7 +492,7 @@ fn encode_unsubscribe(u: &Unsubscribe, out: &mut BytesMut) -> u8 {
     0x02
 }
 
-fn decode_unsubscribe(buf: &mut &[u8], flags: u8) -> Result<Unsubscribe, CodecError> {
+fn decode_unsubscribe(buf: &mut &[u8], flags: u8, max: usize) -> Result<Unsubscribe, CodecError> {
     // §3.10.1: bits 3-0 of byte 1 are reserved and MUST be 0b0010.
     if flags != 0x02 {
         return Err(CodecError::BadReservedFlags(flags));
@@ -467,6 +506,9 @@ fn decode_unsubscribe(buf: &mut &[u8], flags: u8) -> Result<Unsubscribe, CodecEr
     buf.advance(2);
     let mut topic_filters = Vec::new();
     while !buf.is_empty() {
+        if topic_filters.len() >= max {
+            return Err(CodecError::TooManyTopicFilters { max });
+        }
         topic_filters.push(decode_str(buf)?);
     }
     // §3.10.3: an UNSUBSCRIBE with no topic filters is a protocol violation.

@@ -7,7 +7,9 @@
 //! is announced larger than the maximum packet size of its listener.
 
 use crate::codec::decode_var_int;
-use crate::v5::codec::{decode_v5, encode_v5};
+use crate::limits::DecodeLimits;
+use crate::v5::Error;
+use crate::v5::codec::{decode_v5, decode_v5_within, encode_v5};
 use crate::v5::packet::PacketV5;
 use std::io::{self, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -202,18 +204,28 @@ pub async fn write_packet<W: AsyncWrite + Unpin>(w: &mut W, packet: &PacketV5) -
 /// Returns `InvalidData` for a packet the decoder refuses; the packets in
 /// front of it have been removed from `buf` by then.
 pub fn drain_packets(buf: &mut Vec<u8>) -> io::Result<Vec<PacketV5>> {
+    drain_packets_within(buf, DecodeLimits::DEFAULT)
+        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))
+}
+
+/// [`drain_packets`] for packets that hold no more than `limits` allow. The
+/// decoder's own error is returned, which tells a packet above a limit from
+/// a malformed one.
+pub(super) fn drain_packets_within(
+    buf: &mut Vec<u8>,
+    limits: DecodeLimits,
+) -> Result<Vec<PacketV5>, Error> {
     let mut out = Vec::new();
     loop {
-        match decode_v5(buf) {
+        match decode_v5_within(buf, limits) {
             Ok((packet, used)) => {
                 buf.drain(..used);
                 out.push(packet);
             }
-            Err(crate::v5::Error::Underflow { .. }) => break, // wait for more bytes
-            Err(e) => return Err(io::Error::new(ErrorKind::InvalidData, e.to_string())),
+            Err(Error::Underflow { .. }) => return Ok(out), // wait for more bytes
+            Err(error) => return Err(error),
         }
     }
-    Ok(out)
 }
 
 #[cfg(test)]

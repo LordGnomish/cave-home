@@ -21,6 +21,8 @@
 //!   [`Broker`](broker::Broker) router that turns packets into
 //!   [`Action`](broker::Action)s. Pluggable automation
 //!   [`hooks`](broker::hooks).
+//! * [`limits`] — how many properties and topic filters the decoders take
+//!   in one packet.
 //! * [`metrics`] — broker counters + Prometheus exposition.
 //! * [`bridge`] — Mosquitto-compatible bridge topic mapping.
 //! * [`runtime`] (feature `runtime`) — async TCP / TLS / WebSocket
@@ -31,6 +33,7 @@
 pub mod bridge;
 pub mod broker;
 pub mod codec;
+pub mod limits;
 pub mod metrics;
 pub mod packet;
 #[cfg(feature = "runtime")]

@@ -20,8 +20,11 @@ pub mod property;
 pub mod reason;
 pub(crate) mod wire;
 
-pub use codec::{decode_v5, encode_v5};
+pub use codec::{decode_v5, decode_v5_within, encode_v5};
 pub use packet::PacketV5;
-pub use property::{Property, decode_properties, encode_properties};
+pub use property::{
+    Property, PropertyBlock, decode_properties, decode_properties_of, decode_properties_within,
+    encode_properties,
+};
 pub use reason::ReasonCode;
 pub use wire::Error;

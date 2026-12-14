@@ -24,18 +24,23 @@ mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
-use crate::v5::codec::decode_v5;
-use crate::v5::packet::{ConnectV5, DisconnectV5, PacketV5};
+use crate::limits::DecodeLimits;
+pub use crate::limits::{DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+use crate::v5::codec::decode_v5_within;
+use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 /// A message bound for one connection's writer task.
@@ -295,15 +300,59 @@ impl Hub {
 /// size: DISCONNECT with Reason Code 0x95 (5.0 §3.2.2.3.6). The caller
 /// closes the connection (`[MQTT-4.13.1-1]`).
 fn packet_too_large(tx: &Outbox) {
+    disconnect(tx, ReasonCode::PacketTooLarge);
+}
+
+/// Tell a 5.0 client that its packet holds more properties or topic filters
+/// than the listener takes in one packet: DISCONNECT with Reason Code 0x97,
+/// Quota exceeded (5.0 §3.14.2.1). The caller closes the connection
+/// (`[MQTT-4.13.2-1]`).
+fn quota_exceeded(tx: &Outbox) {
+    disconnect(tx, ReasonCode::QuotaExceeded);
+}
+
+/// Queue a DISCONNECT with `reason_code` for a 5.0 client.
+fn disconnect(tx: &Outbox, reason_code: ReasonCode) {
     let disconnect = PacketV5::Disconnect(DisconnectV5 {
-        reason_code: ReasonCode::PacketTooLarge,
+        reason_code,
         properties: vec![],
     });
     let _ = tx.send(ConnMsg::Packet(Box::new(disconnect)));
 }
 
+/// Refuse a 5.0 CONNECT that holds more properties than the listener takes
+/// in one property block: CONNACK with Reason Code 0x97, Quota exceeded,
+/// and no properties (5.0 §3.2.2.2). The caller closes the connection
+/// (`[MQTT-3.2.2-7]`). The broker has not seen the CONNECT.
+fn refuse_quota_exceeded(tx: &Outbox) {
+    let connack = PacketV5::ConnAck(ConnAckV5 {
+        session_present: false,
+        reason_code: ReasonCode::QuotaExceeded,
+        properties: vec![],
+    });
+    let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
+}
+
+/// The moment by which a network connection has to have delivered its
+/// CONNECT ([`Server::with_connect_timeout`]); `None` when the wait is so
+/// long that it has no end.
+#[derive(Clone, Copy)]
+struct Deadline(Option<Instant>);
+
+/// Take one step of a connection that has not delivered its CONNECT yet:
+/// the TLS handshake, the WebSocket upgrade, reading the first frame or
+/// the next WebSocket message. Returns `None` when `deadline` passes
+/// before the step is done; the caller closes the connection then,
+/// without a packet (5.0 §3.1.4, 3.1.1 §3.1.4).
+async fn in_time<F: Future>(deadline: Deadline, step: F) -> Option<F::Output> {
+    match deadline.0 {
+        Some(deadline) => timeout_at(deadline, step).await.ok(),
+        None => Some(step.await),
+    }
+}
+
 /// Serve one byte-stream connection (TCP or TLS) to completion.
-async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits)
+async fn serve_stream<S>(hub: Arc<Hub>, stream: S, limits: Limits, deadline: Deadline)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -340,7 +389,7 @@ where
     // both cases there is nobody left to read for.
     let mut registration = None;
     let writer_ended = tokio::select! {
-        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits) => false,
+        () = read_stream(&hub, &mut rd, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
     };
     hub.finish(registration, &tx, writer, writer_ended).await;
@@ -353,19 +402,31 @@ where
 /// No packet above the maximum packet size is read. Before CONNECT the
 /// connection that announces one is closed without a reply; a 5.0 client is
 /// sent DISCONNECT with Reason Code 0x95 first (5.0 §3.2.2.3.6).
+///
+/// A packet that holds more properties or topic filters than the listener
+/// takes in one packet is decoded up to the limit and not served: a 5.0
+/// CONNECT is refused with CONNACK 0x97, a later 5.0 packet ends the
+/// connection with DISCONNECT 0x97 (Quota exceeded).
+///
+/// The first frame, the CONNECT, has to be complete by `deadline`; the
+/// connection is closed without a packet otherwise. Later frames are
+/// waited for without a limit of this kind.
 async fn read_stream<R>(
     hub: &Hub,
     rd: &mut R,
     tx: &Outbox,
     registration: &mut Option<Registration>,
     limits: Limits,
+    deadline: Deadline,
 ) where
     R: AsyncRead + Unpin,
 {
     let max = limits.packet_size();
     // The first frame decides the protocol version. A connection that ends
-    // or fails before it is complete is not served.
-    let Ok(Inbound::Frame(first)) = read_frame_within(rd, max).await else {
+    // or fails before it is complete, or has not delivered it in time, is
+    // not served.
+    let first = in_time(deadline, read_frame_within(rd, max)).await;
+    let Some(Ok(Inbound::Frame(first))) = first else {
         return;
     };
     if v311::serve_stream(hub, &first, rd, tx, registration, limits).await {
@@ -375,8 +436,15 @@ async fn read_stream<R>(
     if !starts_with_connect(&first) {
         return;
     }
-    let Ok((PacketV5::Connect(connect), _)) = decode_v5(&first) else {
-        return;
+    let connect = match decode_v5_within(&first, limits.decode) {
+        Ok((PacketV5::Connect(connect), _)) => connect,
+        // The decoder gets to the properties after protocol name and
+        // version: this is a 5.0 CONNECT.
+        Err(error) if error.exceeds_a_limit() => {
+            refuse_quota_exceeded(tx);
+            return;
+        }
+        Ok(_) | Err(_) => return,
     };
     let Some(admitted) = hub.connect(connect, tx, limits).await else {
         return;
@@ -392,8 +460,14 @@ async fn read_stream<R>(
             }
             Ok(Inbound::End) | Err(_) => return,
         };
-        let Ok((packet, _)) = decode_v5(&frame) else {
-            return;
+        let packet = match decode_v5_within(&frame, limits.decode) {
+            Ok((packet, _)) => packet,
+            Err(error) => {
+                if error.exceeds_a_limit() {
+                    quota_exceeded(tx);
+                }
+                return;
+            }
         };
         let last = matches!(packet, PacketV5::Disconnect(_));
         if !hub.handle(registration, packet).await || last {
@@ -412,14 +486,43 @@ async fn read_stream<R>(
 /// in chunks, and a camera snapshot is a JPEG in the low megabytes.
 pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
 
+/// How long a [`Server`] that has not been told otherwise waits for the
+/// CONNECT of a network connection: 10 seconds.
+///
+/// Both standards leave the time open: "If the Server does not receive a
+/// CONNECT packet within a reasonable amount of time after the Network
+/// Connection is established, the Server SHOULD close the Network
+/// Connection" (5.0 §3.1.4, 3.1.1 §3.1.4). A client sends its CONNECT as
+/// soon as the connection stands; 10 seconds leave room for a TLS
+/// handshake over a slow link.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// What a listener holds each of its connections to.
 #[derive(Clone, Copy)]
 struct Limits {
     /// [`Server::with_max_packet_size`].
     max_packet_size: u32,
+    /// [`Server::with_max_properties`] and
+    /// [`Server::with_max_topic_filters`].
+    decode: DecodeLimits,
+    /// [`Server::with_connect_timeout`].
+    connect_timeout: Duration,
 }
 
 impl Limits {
+    /// The limits of a [`Server`] that has not been given others.
+    const DEFAULT: Self = Self {
+        max_packet_size: DEFAULT_MAX_PACKET_SIZE,
+        decode: DecodeLimits::DEFAULT,
+        connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+    };
+
+    /// The deadline for the CONNECT of a network connection that has just
+    /// been accepted.
+    fn connect_deadline(self) -> Deadline {
+        Deadline(Instant::now().checked_add(self.connect_timeout))
+    }
+
     /// The maximum packet size as a buffer length.
     fn packet_size(self) -> usize {
         usize::try_from(self.max_packet_size).unwrap_or(usize::MAX)
@@ -434,14 +537,14 @@ pub struct Server {
 }
 
 impl Server {
-    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`].
+    /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
+    /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`] and the
+    /// [`DEFAULT_CONNECT_TIMEOUT`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
             hub: Hub::new(broker),
-            limits: Limits {
-                max_packet_size: DEFAULT_MAX_PACKET_SIZE,
-            },
+            limits: Limits::DEFAULT,
         }
     }
 
@@ -480,6 +583,93 @@ impl Server {
         self.limits.max_packet_size
     }
 
+    /// Set the largest number of properties the listeners of this server
+    /// take in one property block (5.0 §2.2.2); the default is
+    /// [`DEFAULT_MAX_PROPERTIES`]. The property block of a CONNECT and its
+    /// Will Properties are two blocks. Call it before the listeners are
+    /// started; it applies to the connections accepted afterwards.
+    ///
+    /// Properties are counted as they are decoded, and nothing behind the
+    /// last one within the limit is decoded. The standard sets no such
+    /// limit, so a packet above it is not malformed: it exceeds a limit of
+    /// this server, Reason Code 0x97 (Quota exceeded). A CONNECT is
+    /// answered with CONNACK 0x97 without having reached the broker; for
+    /// any later packet the client is sent DISCONNECT 0x97. Either way the
+    /// connection is closed (`[MQTT-4.13.2-1]`), and the Will of a
+    /// connected client is published. 3.1.1 has no properties.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_properties(mut self, count: usize) -> Self {
+        self.limits.decode.max_properties = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// The largest number of properties in one property block in force
+    /// ([`Self::with_max_properties`]).
+    #[must_use]
+    pub const fn max_properties(&self) -> usize {
+        self.limits.decode.max_properties
+    }
+
+    /// Set the largest number of topic filters the listeners of this
+    /// server take in one SUBSCRIBE or UNSUBSCRIBE (5.0 §3.8.3, §3.10.3;
+    /// 3.1.1 §3.8.3, §3.10.3); the default is
+    /// [`DEFAULT_MAX_TOPIC_FILTERS`]. Call it before the listeners are
+    /// started; it applies to the connections accepted afterwards.
+    ///
+    /// Topic filters are counted as they are decoded, and nothing behind
+    /// the last one within the limit is decoded. Neither standard sets
+    /// such a limit. A 5.0 client that sends a packet above it is sent
+    /// DISCONNECT with Reason Code 0x97 (Quota exceeded) and closed
+    /// (`[MQTT-4.13.2-1]`); 3.1.1 has no packet for it, and a 3.1.1 client
+    /// is closed (3.1.1 §4.8). The Will is published in both cases. A
+    /// client with more topic filters than the limit sends them in
+    /// several packets.
+    ///
+    /// `count` is taken as 1 when it is 0: a SUBSCRIBE has at least one
+    /// topic filter.
+    #[must_use]
+    pub const fn with_max_topic_filters(mut self, count: usize) -> Self {
+        self.limits.decode.max_topic_filters = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// The largest number of topic filters in one SUBSCRIBE or UNSUBSCRIBE
+    /// in force ([`Self::with_max_topic_filters`]).
+    #[must_use]
+    pub const fn max_topic_filters(&self) -> usize {
+        self.limits.decode.max_topic_filters
+    }
+
+    /// Set how long the listeners of this server wait for the CONNECT of a
+    /// network connection; the default is [`DEFAULT_CONNECT_TIMEOUT`].
+    /// Call it before the listeners are started; it applies to the
+    /// connections accepted afterwards.
+    ///
+    /// The time is counted from the moment a listener accepts the network
+    /// connection until a whole CONNECT packet has been read. On the TLS
+    /// listener the handshake is part of it, on the WebSocket listener
+    /// the upgrade, and bytes that arrive do not extend it. A connection
+    /// that has not delivered its CONNECT by then is closed without a
+    /// packet (5.0 §3.1.4, 3.1.1 §3.1.4). Once the CONNECT has been read
+    /// this limit no longer applies; how long a connected client may stay
+    /// silent is a matter of its Keep Alive, which is something else.
+    ///
+    /// With a duration of zero a connection is served only if its CONNECT
+    /// is there the moment the listener first looks for it.
+    #[must_use]
+    pub const fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.limits.connect_timeout = timeout;
+        self
+    }
+
+    /// The wait for CONNECT in force ([`Self::with_connect_timeout`]).
+    #[must_use]
+    pub const fn connect_timeout(&self) -> Duration {
+        self.limits.connect_timeout
+    }
+
     /// Accept plain MQTT-over-TCP connections (default port 1883).
     ///
     /// # Errors
@@ -487,9 +677,10 @@ impl Server {
     pub async fn serve_tcp(&self, listener: TcpListener) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let _ = sock.set_nodelay(true);
             let hub = self.hub.clone();
-            tokio::spawn(serve_stream(hub, sock, self.limits));
+            tokio::spawn(serve_stream(hub, sock, self.limits, deadline));
         }
     }
 
@@ -500,12 +691,14 @@ impl Server {
     pub async fn serve_tls(&self, listener: TcpListener, acceptor: TlsAcceptor) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let hub = self.hub.clone();
             let acceptor = acceptor.clone();
             let limits = self.limits;
             tokio::spawn(async move {
-                if let Ok(tls) = acceptor.accept(sock).await {
-                    serve_stream(hub, tls, limits).await;
+                // The handshake is part of the wait for CONNECT.
+                if let Some(Ok(tls)) = in_time(deadline, acceptor.accept(sock)).await {
+                    serve_stream(hub, tls, limits, deadline).await;
                 }
             });
         }
@@ -518,8 +711,9 @@ impl Server {
     pub async fn serve_ws(&self, listener: TcpListener) -> io::Result<()> {
         loop {
             let (sock, _peer) = listener.accept().await?;
+            let deadline = self.limits.connect_deadline();
             let hub = self.hub.clone();
-            tokio::spawn(ws::serve_ws(hub, sock, self.limits));
+            tokio::spawn(ws::serve_ws(hub, sock, self.limits, deadline));
         }
     }
 }
@@ -548,6 +742,7 @@ mod tests {
     /// The limits of the listener the connections of these tests arrive on.
     const LIMITS: Limits = Limits {
         max_packet_size: 4096,
+        ..Limits::DEFAULT
     };
 
     /// What a connection's writer has been handed.
