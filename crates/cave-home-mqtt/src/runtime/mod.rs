@@ -17,8 +17,14 @@
 //! addresses to the client. The broker knows clients by client identifier;
 //! the [`Hub`] knows which network connection is the one registered under
 //! an identifier right now, and only that connection speaks for the client.
+//!
+//! What the broker sends to a client waits for the connection's writer in a
+//! queue with a limit ([`outbox`]); the hub never waits for a connection.
+//! A connection that is to be closed is given up after a limited time,
+//! whatever its writer is doing ([`Server::with_close_timeout`]).
 
 pub mod frame;
+mod outbox;
 pub mod tls;
 mod v311;
 mod ws;
@@ -31,6 +37,7 @@ use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
+use outbox::{Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
@@ -38,9 +45,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
 /// A message bound for one connection's writer task.
@@ -52,9 +59,6 @@ enum ConnMsg {
     V311,
     Close,
 }
-
-/// The sending end of the queue to one connection's writer task.
-type Outbox = mpsc::UnboundedSender<ConnMsg>;
 
 /// What a network connection holds once the broker has accepted its CONNECT:
 /// the client identifier it speaks for, and the number that tells it from
@@ -76,14 +80,17 @@ impl Registered {
     /// everything that is already queued for it. A 5.0 client is first sent
     /// DISCONNECT with `reason` (5.0 §3.14, `[MQTT-4.13.2-1]`); 3.1.1 has no
     /// server-sent DISCONNECT, so a 3.1.1 client's connection is closed
-    /// without a packet. The connection's reader stops when its writer has.
+    /// without a packet. The connection's task is told at once: it stops
+    /// reading and gives the writer a limited time
+    /// ([`Server::with_close_timeout`]). A DISCONNECT that does not fit
+    /// into the queue is left out.
     fn close(&self, reason: ReasonCode) {
         let disconnect = PacketV5::Disconnect(DisconnectV5 {
             reason_code: reason,
             properties: vec![],
         });
-        let _ = self.outbox.send(ConnMsg::Packet(Box::new(disconnect)));
-        let _ = self.outbox.send(ConnMsg::Close);
+        let _ = self.outbox.send(disconnect);
+        self.outbox.close();
     }
 }
 
@@ -129,6 +136,11 @@ impl State {
     /// maximum packet size in the property Maximum Packet Size (5.0
     /// §3.2.2.3.6); a 3.1.1 CONNACK has no properties, and the connection's
     /// writer leaves it out.
+    ///
+    /// With the CONNACK the connection is sent what a resumed session had
+    /// waiting. If that does not fit into its queue, the connection is
+    /// closed like any other for which a packet does not fit
+    /// ([`Self::lost`]), and `None` is returned.
     fn connect(
         &mut self,
         connect: ConnectV5,
@@ -152,13 +164,14 @@ impl State {
             // closes it.
             for action in actions {
                 if let Action::Send { packet, .. } = action {
-                    let _ = outbox.send(ConnMsg::Packet(Box::new(packet)));
+                    let _ = outbox.send(packet);
                 }
             }
-            let _ = outbox.send(ConnMsg::Close);
+            outbox.close();
             return None;
         };
 
+        let mut fits = true;
         for action in actions {
             match action {
                 // Accepted, and the client identifier was connected: the
@@ -178,9 +191,16 @@ impl State {
                         ack.properties
                             .push(Property::MaximumPacketSize(limits.max_packet_size));
                     }
-                    let _ = outbox.send(ConnMsg::Packet(Box::new(packet)));
+                    fits &= outbox.send(packet).is_ok();
                 }
             }
+        }
+        if !fits {
+            // The broker has accepted the CONNECT and takes the client for
+            // connected; the connection is not registered.
+            let actions = self.lost(&client_id);
+            self.apply(actions);
+            return None;
         }
         self.last_conn += 1;
         let conn_id = self.last_conn;
@@ -215,19 +235,43 @@ impl State {
         if !self.is_current(registration) {
             return;
         }
-        self.conns.remove(&registration.client_id);
-        let actions = self.broker.network_disconnect(&registration.client_id);
+        let actions = self.lost(&registration.client_id);
         self.apply(actions);
     }
 
+    /// The network connection of the client `client_id` is lost to the
+    /// broker: it has ended, or it is being closed because a packet did not
+    /// fit into its queue. It leaves the registry, and the broker hears of
+    /// it as of every connection that ends without a DISCONNECT from the
+    /// client: the Will is published (5.0 §3.1.2.5, 3.1.1
+    /// `[MQTT-3.1.2-8]`), and the session is kept or discarded as for any
+    /// other lost connection. Returns what the broker wants done.
+    fn lost(&mut self, client_id: &str) -> Vec<Action> {
+        self.conns.remove(client_id);
+        self.broker.network_disconnect(client_id)
+    }
+
     /// Carry out what the broker returned for a packet or a lost connection.
+    ///
+    /// Packets are handed to the queues of their connections in the order
+    /// the broker returned them, and nothing here waits: a packet that does
+    /// not fit into the queue of its connection is not queued, and that
+    /// connection is closed without a DISCONNECT (5.0 `[MQTT-4.13.2-1]`
+    /// leaves the packet optional; the client is not reading) and is lost
+    /// to the broker ([`Self::lost`]). What follows from that, the Will,
+    /// comes after everything that is already pending for the other
+    /// connections.
     fn apply(&mut self, actions: Vec<Action>) {
         let mut pending = VecDeque::from(actions);
         while let Some(action) = pending.pop_front() {
             match action {
                 Action::Send { client_id, packet } => {
-                    if let Some(registered) = self.conns.get(&client_id) {
-                        let _ = registered.outbox.send(ConnMsg::Packet(Box::new(packet)));
+                    let fits = self
+                        .conns
+                        .get(&client_id)
+                        .is_none_or(|registered| registered.outbox.send(packet).is_ok());
+                    if !fits {
+                        pending.extend(self.lost(&client_id));
                     }
                 }
                 // The broker has a connected client closed: its connection
@@ -279,19 +323,29 @@ impl Hub {
     /// The end of a network connection, whichever side ended it: the broker
     /// hears of it ([`State::disconnect`]), and the writer — unless it has
     /// ended already — closes the connection after what is still queued.
+    ///
+    /// The writer has `close_timeout` for that
+    /// ([`Server::with_close_timeout`]). A writer that is not done by then
+    /// — its client does not read — is stopped where it is. Either way the
+    /// writer has let go of the connection when this returns, and the
+    /// caller drops the rest of it.
     async fn finish(
         &self,
         registration: Option<Registration>,
         outbox: &Outbox,
-        writer: JoinHandle<()>,
+        mut writer: JoinHandle<()>,
         writer_ended: bool,
+        close_timeout: Duration,
     ) {
         if let Some(registration) = registration {
             self.state.lock().await.disconnect(&registration);
         }
         if !writer_ended {
-            let _ = outbox.send(ConnMsg::Close);
-            let _ = writer.await;
+            outbox.close();
+            if timeout(close_timeout, &mut writer).await.is_err() {
+                writer.abort();
+                let _ = writer.await;
+            }
         }
     }
 }
@@ -317,7 +371,7 @@ fn disconnect(tx: &Outbox, reason_code: ReasonCode) {
         reason_code,
         properties: vec![],
     });
-    let _ = tx.send(ConnMsg::Packet(Box::new(disconnect)));
+    let _ = tx.send(disconnect);
 }
 
 /// Refuse a 5.0 CONNECT that holds more properties than the listener takes
@@ -330,7 +384,7 @@ fn refuse_quota_exceeded(tx: &Outbox) {
         reason_code: ReasonCode::QuotaExceeded,
         properties: vec![],
     });
-    let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
+    let _ = tx.send(connack);
 }
 
 /// The moment by which a network connection has to have delivered its
@@ -357,7 +411,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut rd, mut wr) = tokio::io::split(stream);
-    let (tx, mut rx) = mpsc::unbounded_channel::<ConnMsg>();
+    let (tx, mut rx) = outbox(limits.max_queued_bytes);
 
     let mut writer = tokio::spawn(async move {
         let mut speaks_v311 = false;
@@ -383,16 +437,25 @@ where
         }
     });
 
-    // The connection is read until the client ends it or its writer ends:
-    // the writer ends when the broker has the connection closed (session
-    // takeover) or when nothing can be written to the client any more. In
-    // both cases there is nobody left to read for.
+    // The connection is read until the client ends it, until its writer
+    // ends because nothing can be written to the client any more, or until
+    // it is to be closed: the broker has it closed (session takeover), or
+    // a packet did not fit into its queue. In each case there is nobody
+    // left to read for.
     let mut registration = None;
     let writer_ended = tokio::select! {
         () = read_stream(&hub, &mut rd, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
+        () = tx.closing() => false,
     };
-    hub.finish(registration, &tx, writer, writer_ended).await;
+    hub.finish(
+        registration,
+        &tx,
+        writer,
+        writer_ended,
+        limits.close_timeout,
+    )
+    .await;
 }
 
 /// The reading side of a byte-stream connection: bring the client's packets
@@ -497,6 +560,29 @@ pub const DEFAULT_MAX_PACKET_SIZE: u32 = 8 * 1024 * 1024;
 /// handshake over a slow link.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How much memory may wait for one connection of a [`Server`] that has
+/// not been given another limit: 16 MiB, twice the
+/// [`DEFAULT_MAX_PACKET_SIZE`].
+///
+/// What waits are the packets the broker has addressed to the client and
+/// the connection's writer has not written yet, counted as the memory they
+/// take ([`Server::with_max_queued_bytes`]). A client that reads is far
+/// from the limit: a few thousand retained messages of a kilobyte each,
+/// sent at once to a new subscriber, come to less than half of it. Twice
+/// the largest packet leaves room for a second packet of that size while
+/// the first one is being written.
+pub const DEFAULT_MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
+/// How long the writer of a connection that is to be closed has to write
+/// what is queued for it, at a [`Server`] that has not been told otherwise:
+/// 5 seconds.
+///
+/// A client that reads has the last packets in a fraction of that, the
+/// DISCONNECT that tells it why the connection is closed among them (5.0
+/// §3.14). For a client that does not read the time makes no difference,
+/// and it is how long its socket is still held.
+pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What a listener holds each of its connections to.
 #[derive(Clone, Copy)]
 struct Limits {
@@ -507,6 +593,10 @@ struct Limits {
     decode: DecodeLimits,
     /// [`Server::with_connect_timeout`].
     connect_timeout: Duration,
+    /// [`Server::with_max_queued_bytes`].
+    max_queued_bytes: usize,
+    /// [`Server::with_close_timeout`].
+    close_timeout: Duration,
 }
 
 impl Limits {
@@ -515,6 +605,8 @@ impl Limits {
         max_packet_size: DEFAULT_MAX_PACKET_SIZE,
         decode: DecodeLimits::DEFAULT,
         connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+        max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
+        close_timeout: DEFAULT_CLOSE_TIMEOUT,
     };
 
     /// The deadline for the CONNECT of a network connection that has just
@@ -538,8 +630,9 @@ pub struct Server {
 
 impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
-    /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`] and the
-    /// [`DEFAULT_CONNECT_TIMEOUT`].
+    /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
+    /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`] and the
+    /// [`DEFAULT_CLOSE_TIMEOUT`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         Self {
@@ -670,6 +763,93 @@ impl Server {
         self.limits.connect_timeout
     }
 
+    /// Set how much memory may wait for one connection, in bytes; the
+    /// default is [`DEFAULT_MAX_QUEUED_BYTES`]. Call it before the
+    /// listeners are started; it applies to the connections accepted
+    /// afterwards.
+    ///
+    /// Every packet the broker addresses to a client waits in a queue until
+    /// the connection's writer has written it: the messages of its
+    /// subscriptions and the answers to its own packets. A client that
+    /// reads keeps the queue short. For a client that does not read, or
+    /// reads more slowly than packets arrive for it, the queue grows up to
+    /// this limit.
+    ///
+    /// A packet is counted as the memory it takes while it waits, not as
+    /// its length on the wire: its place in the queue, the packet, and the
+    /// buffers of its topic name, payload and properties, each allocation
+    /// with 32 bytes on top. A packet without such buffers, a PINGRESP for
+    /// one, counts as 256 bytes on a 64-bit target; a payload sent to
+    /// several subscribers is counted in full for each. The packet the
+    /// writer is writing stays counted until it is written. Its encoded
+    /// form, which exists for that time, is not counted.
+    ///
+    /// A packet that does not fit is not queued, and neither is anything
+    /// after it: the connection is closed. No DISCONNECT is sent, the
+    /// client is not reading (5.0 `[MQTT-4.13.2-1]` leaves the packet
+    /// optional; 3.1.1 has none). The broker hears of it as of every
+    /// connection that ends without a DISCONNECT from the client, so the
+    /// Will is published (5.0 §3.1.2.5, 3.1.1 `[MQTT-3.1.2-8]`). Messages
+    /// for other clients are delivered as before, in their order; nothing
+    /// waits for the connection that is closed. What was queued for it is
+    /// still written if the client reads it within the
+    /// [close timeout](Self::with_close_timeout).
+    ///
+    /// A packet for which nothing has to wait is taken whatever its size,
+    /// so a packet of the maximum packet size is delivered under any
+    /// limit. What is sent to a client at once has to fit as a whole: the
+    /// retained messages a subscription matches, or what a session has
+    /// kept for a client that comes back.
+    ///
+    /// `bytes` is taken as 1 when it is 0. With so small a limit one packet
+    /// waits or is being written at a time, and a second one for the same
+    /// client meanwhile closes the connection.
+    #[must_use]
+    pub const fn with_max_queued_bytes(mut self, bytes: usize) -> Self {
+        self.limits.max_queued_bytes = if bytes == 0 { 1 } else { bytes };
+        self
+    }
+
+    /// How much memory may wait for one connection
+    /// ([`Self::with_max_queued_bytes`]).
+    #[must_use]
+    pub const fn max_queued_bytes(&self) -> usize {
+        self.limits.max_queued_bytes
+    }
+
+    /// Set how long the writer of a connection that is to be closed has to
+    /// write what is queued for it; the default is
+    /// [`DEFAULT_CLOSE_TIMEOUT`]. Call it before the listeners are started;
+    /// it applies to the connections accepted afterwards.
+    ///
+    /// A connection is closed when its client ends it or sends something
+    /// the listeners do not take, when its session is taken over, when the
+    /// broker has it closed, and when a packet does not fit into its queue
+    /// ([`Self::with_max_queued_bytes`]). In each case the broker hears of
+    /// it at once and the connection is not read any more. Its writer still
+    /// writes what is queued, the CONNACK that refuses a CONNECT or the
+    /// DISCONNECT that gives the reason at the end (5.0 §3.2, §3.14), and
+    /// closes the connection. The time is counted from the moment the
+    /// connection is to be closed. A writer that is not done when it has
+    /// passed is stopped where it is: its client does not read. The socket
+    /// is closed then in any case, and what was still queued is dropped.
+    ///
+    /// With a duration of zero a connection that is to be closed is dropped
+    /// with whatever its writer has not written by then, a CONNACK or a
+    /// DISCONNECT included.
+    #[must_use]
+    pub const fn with_close_timeout(mut self, timeout: Duration) -> Self {
+        self.limits.close_timeout = timeout;
+        self
+    }
+
+    /// The time a connection that is to be closed is given
+    /// ([`Self::with_close_timeout`]).
+    #[must_use]
+    pub const fn close_timeout(&self) -> Duration {
+        self.limits.close_timeout
+    }
+
     /// Accept plain MQTT-over-TCP connections (default port 1883).
     ///
     /// # Errors
@@ -723,6 +903,7 @@ mod tests {
     //! The registry without sockets: what each connection's writer is
     //! handed, and which connection the broker listens to.
 
+    use super::outbox::{Inbox, outbox};
     use super::{ConnMsg, Limits, Outbox, Registration, State};
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
@@ -735,7 +916,6 @@ mod tests {
     use crate::v5::reason::ReasonCode;
     use bytes::Bytes;
     use std::collections::HashMap;
-    use tokio::sync::mpsc::{self, UnboundedReceiver};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -756,12 +936,12 @@ mod tests {
     /// writer.
     struct Connection {
         outbox: Outbox,
-        queue: UnboundedReceiver<ConnMsg>,
+        queue: Inbox,
     }
 
     impl Connection {
         fn new() -> Self {
-            let (outbox, queue) = mpsc::unbounded_channel();
+            let (outbox, queue) = outbox(LIMITS.max_queued_bytes);
             Self { outbox, queue }
         }
 

@@ -10,6 +10,7 @@
 //! before the payload arrives.
 
 use super::frame::{announces_more_than, drain_packets_within, starts_with_connect};
+use super::outbox::{Outbox, outbox};
 use super::{
     ConnMsg, Deadline, Hub, Limits, Registration, in_time, packet_too_large, quota_exceeded,
     refuse_quota_exceeded, v311,
@@ -19,7 +20,6 @@ use crate::v5::packet::PacketV5;
 use futures_util::{SinkExt, Stream, StreamExt};
 use std::sync::Arc;
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
@@ -35,7 +35,7 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
         return;
     };
     let (mut sink, mut stream) = ws.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<ConnMsg>();
+    let (tx, mut rx) = outbox(limits.max_queued_bytes);
 
     let mut writer = tokio::spawn(async move {
         let mut speaks_v311 = false;
@@ -64,14 +64,22 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
         }
     });
 
-    // As on a byte stream: the connection is read until the client ends it
-    // or its writer ends.
+    // As on a byte stream: the connection is read until the client ends it,
+    // until its writer ends or until it is to be closed.
     let mut registration = None;
     let writer_ended = tokio::select! {
         () = read_ws(&hub, &mut stream, &tx, &mut registration, limits, deadline) => false,
         _ = &mut writer => true,
+        () = tx.closing() => false,
     };
-    hub.finish(registration, &tx, writer, writer_ended).await;
+    hub.finish(
+        registration,
+        &tx,
+        writer,
+        writer_ended,
+        limits.close_timeout,
+    )
+    .await;
 }
 
 /// The reading side of a WebSocket connection: bring the client's packets to
@@ -83,7 +91,7 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
 async fn read_ws<S>(
     hub: &Hub,
     stream: &mut S,
-    tx: &mpsc::UnboundedSender<ConnMsg>,
+    tx: &Outbox,
     registration: &mut Option<Registration>,
     limits: Limits,
     deadline: Deadline,
