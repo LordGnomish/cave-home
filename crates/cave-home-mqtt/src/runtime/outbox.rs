@@ -517,7 +517,13 @@ mod tests {
         };
         let subscribe_counts =
             2 * size_of::<SubscriptionV5>() + PER_ALLOCATION + string(7) + string(6);
-        let codes = || vec![ReasonCode::Success, ReasonCode::Success, ReasonCode::Success];
+        let codes = || {
+            vec![
+                ReasonCode::Success,
+                ReasonCode::Success,
+                ReasonCode::Success,
+            ]
+        };
         let codes_count = 3 * size_of::<ReasonCode>() + PER_ALLOCATION;
         let unsubscribe = UnsubscribeV5 {
             packet_id: 2,
@@ -693,7 +699,7 @@ mod tests {
 
         // The writer has come back for the second: the first is written,
         // and there is room for a third.
-        let (outbox, mut inbox) = outbox(2 * BARE);
+        let (outbox, mut inbox) = super::outbox(2 * BARE);
         assert_eq!(outbox.send(PacketV5::PingResp), Ok(()));
         assert_eq!(outbox.send(PacketV5::PingResp), Ok(()));
         assert!(inbox.try_recv().is_ok());
@@ -730,7 +736,7 @@ mod tests {
 
         // When a packet does not fit. A clone of the sending end is the
         // same queue.
-        let (outbox, _inbox) = outbox(BARE);
+        let (outbox, _inbox) = super::outbox(BARE);
         let held_by_the_hub = outbox.clone();
         assert_eq!(held_by_the_hub.send(PacketV5::PingResp), Ok(()));
         assert!(outbox.closing().now_or_never().is_none());
