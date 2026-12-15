@@ -59,10 +59,10 @@ fn frame_of_pingreq(bytes: usize) -> Result<Vec<u8>, TestError> {
 }
 
 /// One client: the upgrade (RFC 6455 §4.1), CONNECT in a frame of its own,
-/// the CONNACK, then `frame` without a byte being read, then whatever the
-/// broker sends until it has closed the connection or has answered every
-/// PINGREQ.
-async fn round(broker: SocketAddr, frame: &[u8]) -> TestResult {
+/// the CONNACK, then `frame`, which holds `pingreqs` bytes of PINGREQ,
+/// without a byte being read, then whatever the broker sends until it has
+/// closed the connection or has answered every PINGREQ.
+async fn round(broker: SocketAddr, frame: &[u8], pingreqs: usize) -> TestResult {
     let mut stream = TcpStream::connect(broker).await?;
     let upgrade = format!(
         "GET /mqtt HTTP/1.1\r\nHost: {broker}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
@@ -91,11 +91,12 @@ async fn round(broker: SocketAddr, frame: &[u8]) -> TestResult {
     );
 
     // The broker may close the connection while the rest is being written;
-    // the write fails then. Every PINGRESP comes in a frame of four bytes.
+    // the write fails then. Every PINGRESP comes in a frame of four bytes:
+    // twice the two bytes of its PINGREQ.
     let _ = timeout(WAIT, stream.write_all(frame)).await?;
     let mut answered = 0;
     let mut chunk = vec![0_u8; 64 * 1024];
-    while answered < 2 * frame.len() {
+    while answered < 2 * pingreqs {
         let next = timeout(WAIT, stream.read(&mut chunk)).await;
         match next.map_err(|_| "the broker neither answered nor closed the connection in time")? {
             Ok(read) if read > 0 => answered += read,
@@ -113,9 +114,14 @@ async fn pingreq_in_one_websocket_message_makes_the_listeners_hold_a_limited_amo
     // with 32 KiB of PINGREQ comes first: what is set up once is not what
     // is measured.
     let frame = frame_of_pingreq(MESSAGE)?;
-    round(broker, &frame_of_pingreq(32 * 1024)?).await?;
+    let first = 32 * 1024;
+    round(broker, &frame_of_pingreq(first)?, first)
+        .await
+        .map_err(|error| format!("the round that is not measured: {error}"))?;
     let before = peak_resident_kib()?;
-    round(broker, &frame).await?;
+    round(broker, &frame, MESSAGE)
+        .await
+        .map_err(|error| format!("the round that is measured: {error}"))?;
     grew_by_at_most(
         ALLOWED_GROWTH_KIB,
         before,
