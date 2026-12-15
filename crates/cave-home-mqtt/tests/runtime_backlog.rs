@@ -688,6 +688,60 @@ async fn a_connection_that_does_not_read_is_given_up_when_its_session_is_taken_o
     Ok(())
 }
 
+/// DISCONNECT as a client sends it at the end of a session: the same two
+/// bytes in both versions (5.0 §3.14 with Remaining Length 0, which stands
+/// for Reason Code 0x00; 3.1.1 §3.14).
+const DISCONNECT: [u8; 2] = [0xe0, 0x00];
+
+/// A client subscribes, does not read 12 messages of 1 MiB and then sends a
+/// DISCONNECT. The connection is closed on the client's own wish, and the
+/// writer of the connection cannot write what is still queued; the network
+/// connection is given up all the same.
+async fn a_connection_that_does_not_read_is_given_up_when_its_client_disconnects(
+    broker: &Listeners,
+    listener: Listener,
+    version: Version,
+) -> TestResult {
+    let client_id = format!("leaving-{listener:?}-{version:?}");
+    let topic = format!("data/{client_id}");
+    let mut reading = broker
+        .subscriber(&format!("reading-{client_id}"), &topic)
+        .await?;
+    let mut silent = broker.client(listener, version, &client_id, false).await?;
+    silent.subscribe(version, &topic).await?;
+    let payload = vec![0x5a; MIB];
+    let message = Version::V5.publish(&topic, &payload, false);
+    for number in 0..12 {
+        reading.send(&message).await?;
+        reading
+            .expect(&format!("message {number}"), &message)
+            .await?;
+    }
+
+    silent.send(&DISCONNECT).await?;
+    silent.expect_network_connection_closed().await?;
+    // The client identifier connects again and is served.
+    broker
+        .client(listener, version, &client_id, false)
+        .await?
+        .expect_served()
+        .await?;
+    reading.expect_served().await
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_read_is_given_up_when_its_client_disconnects_on_every_listener()
+-> TestResult {
+    let broker = listeners().await?;
+    let cases = CLIENTS.map(|(listener, version)| {
+        a_connection_that_does_not_read_is_given_up_when_its_client_disconnects(
+            &broker, listener, version,
+        )
+    });
+    futures_util::future::try_join_all(cases).await?;
+    Ok(())
+}
+
 // ---- a burst that fits --------------------------------------------------------------
 
 /// How many retained messages wait for a new subscriber, and the size of the
