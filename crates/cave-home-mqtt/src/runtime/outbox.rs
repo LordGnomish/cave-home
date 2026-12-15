@@ -20,8 +20,8 @@
 //! The values travel through a channel that has no capacity of its own.
 //! Every packet that enters it has been admitted against the limit first,
 //! under one lock with the count; the two marks that are no packets
-//! ([`ConnMsg::V311`], [`ConnMsg::Close`]) enter it at most twice and once
-//! for a connection.
+//! ([`ConnMsg::V311`], [`ConnMsg::Close`]) enter it at most once each for a
+//! connection.
 
 use super::ConnMsg;
 use crate::v5::packet::{PacketV5, SubscriptionV5};
