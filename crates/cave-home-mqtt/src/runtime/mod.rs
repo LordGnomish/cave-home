@@ -903,7 +903,7 @@ mod tests {
     //! The registry without sockets: what each connection's writer is
     //! handed, and which connection the broker listens to.
 
-    use super::outbox::{Inbox, outbox};
+    use super::outbox::{Inbox, memory_of, outbox};
     use super::{ConnMsg, Limits, Outbox, Registration, State};
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
@@ -942,6 +942,12 @@ mod tests {
     impl Connection {
         fn new() -> Self {
             let (outbox, queue) = outbox(LIMITS.max_queued_bytes);
+            Self { outbox, queue }
+        }
+
+        /// A connection whose queue takes packets up to `bytes` of memory.
+        fn with_room_for(bytes: usize) -> Self {
+            let (outbox, queue) = outbox(bytes);
             Self { outbox, queue }
         }
 
@@ -1134,6 +1140,192 @@ mod tests {
         state.disconnect(&new_registration);
         state.disconnect(&old_registration);
         assert_eq!(watcher.handed(), []);
+        Ok(())
+    }
+
+    // ---- a packet that does not fit into the queue of its connection ----
+
+    /// A broker that anyone may use.
+    fn open() -> Authenticator {
+        let mut auth = Authenticator::default();
+        auth.set_anonymous(true);
+        auth.set_default_allow(true);
+        auth
+    }
+
+    /// SUBSCRIBE to `filter` with packet identifier 1.
+    fn subscribe(filter: &str, qos: QoS) -> PacketV5 {
+        PacketV5::Subscribe(SubscribeV5 {
+            packet_id: 1,
+            properties: vec![],
+            subscriptions: vec![SubscriptionV5 {
+                topic_filter: filter.to_owned(),
+                qos,
+                no_local: false,
+                retain_as_published: false,
+                retain_handling: RetainHandling::SendOnSubscribe,
+            }],
+        })
+    }
+
+    #[test]
+    fn a_packet_that_does_not_fit_closes_its_connection_and_the_will_is_published() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let mut switch = Connection::new();
+        let switching = state
+            .connect(connect("switch", None, None), &switch.outbox, LIMITS)
+            .ok_or("the switch was refused")?;
+        let message = publish("data", b"on", QoS::AtMostOnce, None);
+        let delivered = || Handed::Packet(message.clone());
+
+        // What one such message counts as in the queue of a subscriber.
+        assert!(state.handle(&switching, message.clone()));
+        let handed = watcher.handed();
+        let [Handed::Packet(routed)] = handed.as_slice() else {
+            return Err("the watcher was not handed the message".into());
+        };
+        assert_eq!(routed, &message);
+        let one = memory_of(routed);
+
+        // The lamp subscribes on a connection whose queue has room for
+        // three of them. Its CONNACK and SUBACK are written.
+        let mut lamp = Connection::with_room_for(3 * one);
+        let registration = state
+            .connect(connect("lamp", Some(b"lost"), None), &lamp.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        assert!(state.handle(&registration, subscribe("data", QoS::AtMostOnce)));
+        assert_eq!(lamp.handed().len(), 2);
+
+        // Five messages, and the writer of the lamp writes none of them.
+        for _ in 0..5 {
+            assert!(state.handle(&switching, message.clone()));
+        }
+        // The lamp's writer is handed the three that fit and then the end:
+        // no DISCONNECT, and neither the fourth message nor the fifth.
+        assert_eq!(
+            lamp.handed(),
+            [delivered(), delivered(), delivered(), Handed::Close]
+        );
+        // The watcher is handed every message in order, and the Will of the
+        // lamp after the message that did not fit.
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(
+            watcher.handed(),
+            [
+                delivered(),
+                delivered(),
+                delivered(),
+                delivered(),
+                Handed::Packet(will),
+                delivered()
+            ]
+        );
+        assert_eq!(switch.handed(), [connack(ReasonCode::Success)]);
+
+        // The connection is not the lamp's any more: nothing from it
+        // reaches the broker, and its end has no consequences.
+        assert!(!state.handle(&registration, PacketV5::PingReq));
+        state.disconnect(&registration);
+        assert_eq!(watcher.handed(), []);
+        assert_eq!(lamp.handed(), []);
+        // The client identifier connects again.
+        let mut again = Connection::new();
+        let accepted = state.connect(connect("lamp", None, None), &again.outbox, LIMITS);
+        assert!(accepted.is_some());
+        assert_eq!(again.handed(), [connack(ReasonCode::Success)]);
+        Ok(())
+    }
+
+    #[test]
+    fn answers_that_do_not_fit_close_the_connection_they_are_for() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        // Room for two PINGRESP.
+        let mut lamp = Connection::with_room_for(2 * memory_of(&PacketV5::PingResp));
+        let registration = state
+            .connect(connect("lamp", Some(b"lost"), None), &lamp.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        assert_eq!(lamp.handed(), [connack(ReasonCode::Success)]);
+
+        // Two PINGREQ whose answers are not written, and a third one: it
+        // is brought to the broker like the others, and its answer does not
+        // fit.
+        assert!(state.handle(&registration, PacketV5::PingReq));
+        assert!(state.handle(&registration, PacketV5::PingReq));
+        assert_eq!(watcher.handed(), []);
+        assert!(state.handle(&registration, PacketV5::PingReq));
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+
+        // A fourth does not reach the broker.
+        assert!(!state.handle(&registration, PacketV5::PingReq));
+        let pingresp = || Handed::Packet(PacketV5::PingResp);
+        assert_eq!(lamp.handed(), [pingresp(), pingresp(), Handed::Close]);
+        assert_eq!(watcher.handed(), []);
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_with_more_waiting_than_fits_closes_the_connection_that_resumes_it() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        // The lamp keeps its session while it is away (Session Expiry
+        // Interval, 5.0 §3.1.2.11.2) and subscribes at QoS 1, so that
+        // messages wait for it.
+        let hello = ConnectV5 {
+            clean_start: false,
+            properties: vec![Property::SessionExpiryInterval(3600)],
+            ..connect("lamp", Some(b"lost"), None)
+        };
+        let first = Connection::new();
+        let registration = state
+            .connect(hello.clone(), &first.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        assert!(state.handle(&registration, subscribe("data", QoS::AtLeastOnce)));
+        state.disconnect(&registration);
+
+        // Fifty messages while it is away.
+        let switch = Connection::new();
+        let switching = state
+            .connect(connect("switch", None, None), &switch.outbox, LIMITS)
+            .ok_or("the switch was refused")?;
+        for packet_id in 1..=50 {
+            let message = publish("data", b"on", QoS::AtLeastOnce, Some(packet_id));
+            assert!(state.handle(&switching, message));
+        }
+        // The first Will of the lamp and the fifty messages.
+        assert_eq!(watcher.handed().len(), 51);
+
+        // It comes back on a connection whose queue has room for the
+        // CONNACK and some of the messages, not for all of them.
+        let mut second = Connection::with_room_for(4096);
+        assert!(
+            state
+                .connect(hello.clone(), &second.outbox, LIMITS)
+                .is_none()
+        );
+        let handed = second.handed();
+        assert!(matches!(
+            handed.first(),
+            Some(Handed::Packet(PacketV5::ConnAck(ack)))
+                if ack.session_present && ack.reason_code == ReasonCode::Success
+        ));
+        assert_eq!(handed.last(), Some(&Handed::Close));
+        let messages = handed
+            .iter()
+            .filter(|handed| matches!(handed, Handed::Packet(PacketV5::Publish(_))))
+            .count();
+        assert!((1..50).contains(&messages), "{messages} of 50 messages");
+        assert_eq!(handed.len(), messages + 2);
+
+        // The broker had accepted the CONNECT, so it hears that the
+        // connection is lost: the Will, again.
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+        // The client identifier is not registered, and connects again.
+        let third = Connection::new();
+        assert!(state.connect(hello, &third.outbox, LIMITS).is_some());
         Ok(())
     }
 }

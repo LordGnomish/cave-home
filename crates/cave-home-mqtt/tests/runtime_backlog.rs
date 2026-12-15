@@ -29,13 +29,17 @@
 
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
-use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
+use cave_home_mqtt::runtime::{
+    DEFAULT_CLOSE_TIMEOUT, DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_PACKET_SIZE,
+    DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_QUEUED_BYTES, DEFAULT_MAX_TOPIC_FILTERS, Server,
+};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -802,4 +806,170 @@ async fn retained_messages_sent_at_once_are_all_delivered_on_every_listener() ->
         retained_messages_sent_at_once_are_all_delivered(&broker, listener, version).await?;
     }
     publisher.expect_served().await
+}
+
+// ---- the settings -------------------------------------------------------------------
+
+#[test]
+fn what_waits_for_a_connection_is_16_mib_and_closing_takes_5_seconds_unless_set() -> TestResult {
+    assert_eq!(DEFAULT_MAX_QUEUED_BYTES, QUEUED_AT_MOST);
+    assert_eq!(
+        DEFAULT_MAX_QUEUED_BYTES,
+        2 * usize::try_from(DEFAULT_MAX_PACKET_SIZE)?
+    );
+    assert_eq!(DEFAULT_CLOSE_TIMEOUT, Duration::from_secs(5));
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_queued_bytes(), DEFAULT_MAX_QUEUED_BYTES);
+    assert_eq!(server.close_timeout(), DEFAULT_CLOSE_TIMEOUT);
+
+    let server = server
+        .with_max_queued_bytes(4096)
+        .with_close_timeout(Duration::from_millis(250));
+    assert_eq!(server.max_queued_bytes(), 4096);
+    assert_eq!(server.close_timeout(), Duration::from_millis(250));
+    // The other limits are not touched by them.
+    assert_eq!(server.max_packet_size(), DEFAULT_MAX_PACKET_SIZE);
+    assert_eq!(server.max_properties(), DEFAULT_MAX_PROPERTIES);
+    assert_eq!(server.max_topic_filters(), DEFAULT_MAX_TOPIC_FILTERS);
+    assert_eq!(server.connect_timeout(), DEFAULT_CONNECT_TIMEOUT);
+
+    // No room at all is taken as room for one byte: one packet at a time.
+    // A time of zero is taken as it is.
+    let server = server
+        .with_max_queued_bytes(0)
+        .with_close_timeout(Duration::ZERO);
+    assert_eq!(server.max_queued_bytes(), 1);
+    assert_eq!(server.close_timeout(), Duration::ZERO);
+    Ok(())
+}
+
+/// The clients of the tests of the settings, all 5.0 on the TCP listener.
+struct Unread {
+    /// Subscribed to the Wills.
+    wills: Link,
+    /// Publishes to "data" and is subscribed to it.
+    publisher: Link,
+    /// Subscribed to "data", with a Will, and does not read.
+    silent: Link,
+}
+
+impl Unread {
+    async fn at(broker: &Listeners) -> Result<Self, TestError> {
+        let wills = broker.subscriber("wills", "gone/#").await?;
+        let publisher = broker.subscriber("publisher", "data").await?;
+        let mut silent = broker
+            .client(Listener::Tcp, Version::V5, "silent", true)
+            .await?;
+        silent.subscribe(Version::V5, "data").await?;
+        Ok(Self {
+            wills,
+            publisher,
+            silent,
+        })
+    }
+
+    /// Publish the messages `numbers` of [`large_message`], 1 MiB each. The
+    /// publisher reads every one of them back before it sends the next.
+    async fn publish(&mut self, numbers: Range<usize>) -> TestResult {
+        for number in numbers {
+            let message = large_message(number);
+            self.publisher.send(&message).await?;
+            self.publisher
+                .expect(&format!("message {number}"), &message)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The subscriber that did not read now reads the messages `numbers`,
+    /// in order.
+    async fn read(&mut self, numbers: Range<usize>) -> TestResult {
+        for number in numbers {
+            self.silent
+                .expect(&format!("message {number}"), &large_message(number))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// How many messages of 1 MiB the tests of a small limit send: 14 MiB, less
+/// than waits for one connection by default, and more than a limit of 2 MiB
+/// and a socket take together.
+const FEWER_MESSAGES: usize = 14;
+
+#[tokio::test]
+async fn what_fits_waits_until_the_client_reads_it() -> TestResult {
+    // The default limit of 16 MiB: 14 messages of 1 MiB wait for a
+    // subscriber that does not read. When it reads, it gets all of them in
+    // order and is served; no Will was published.
+    let broker = listeners().await?;
+    let mut clients = Unread::at(&broker).await?;
+    clients.publish(0..FEWER_MESSAGES).await?;
+    clients.read(0..FEWER_MESSAGES).await?;
+    clients.silent.expect_served().await?;
+    clients.wills.expect_served().await
+}
+
+#[tokio::test]
+async fn a_set_limit_closes_a_connection_that_does_not_read_sooner() -> TestResult {
+    // 2 MiB instead of 16: the same 14 messages do not all wait.
+    let server = Server::new(open_broker()).with_max_queued_bytes(2 * MIB);
+    let broker = listeners_of(server).await?;
+    let mut clients = Unread::at(&broker).await?;
+    clients.publish(0..FEWER_MESSAGES).await?;
+    clients
+        .wills
+        .expect("the Will of the subscriber", &will_message("silent"))
+        .await?;
+    let received = clients.silent.rest().await?;
+    assert!(
+        received < FEWER_MESSAGES * MIB,
+        "{received} bytes for the subscriber that does not read"
+    );
+    clients.silent.expect_network_connection_closed().await?;
+    clients.publisher.expect_served().await?;
+    clients.wills.expect_served().await
+}
+
+#[tokio::test]
+async fn a_larger_set_limit_holds_what_the_default_one_does_not() -> TestResult {
+    // 128 MiB instead of 16: the 64 messages of 1 MiB that close the
+    // connection of a subscriber by default all wait until it reads.
+    let server = Server::new(open_broker()).with_max_queued_bytes(128 * MIB);
+    let broker = listeners_of(server).await?;
+    let mut clients = Unread::at(&broker).await?;
+    clients.publish(0..MESSAGES).await?;
+    clients.read(0..MESSAGES).await?;
+    clients.silent.expect_served().await?;
+    clients.wills.expect_served().await
+}
+
+#[tokio::test]
+async fn a_set_close_timeout_is_how_long_a_connection_that_does_not_read_is_held() -> TestResult {
+    // One second instead of five (and a limit of 2 MiB, as above).
+    let server = Server::new(open_broker())
+        .with_max_queued_bytes(2 * MIB)
+        .with_close_timeout(Duration::from_secs(1));
+    let broker = listeners_of(server).await?;
+    let mut clients = Unread::at(&broker).await?;
+    clients.publish(0..FEWER_MESSAGES).await?;
+    // The Will is published when the connection is to be closed. Its writer
+    // cannot write, so the socket is closed one second later.
+    clients
+        .wills
+        .expect("the Will of the subscriber", &will_message("silent"))
+        .await?;
+    // Four seconds later - three more than it takes, and one less than it
+    // would take by default - the socket is gone: a write to it is answered
+    // with a reset, and the write after that fails.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let Link::Tcp(stream) = &mut clients.silent else {
+        return Err("not a TCP connection".into());
+    };
+    let _ = stream.write_all(&PINGREQ).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let late = stream.write_all(&PINGREQ).await;
+    assert!(late.is_err(), "the socket is still open");
+    clients.publisher.expect_served().await
 }
