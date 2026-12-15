@@ -1,6 +1,10 @@
 //! MQTT-over-WebSocket transport (§6). A binary WebSocket message may
 //! carry several whole MQTT packets or a partial one, so inbound bytes
-//! are buffered and drained packet-by-packet.
+//! are buffered and the packets are taken from the buffer one at a time,
+//! as from a byte stream: a packet is decoded and brought to the broker
+//! before the next one is looked at. A message full of small packets is
+//! never decoded as a whole, and the packets in front of one that is not
+//! taken have been served.
 //!
 //! The buffer holds what has been received, never what a header announces:
 //! at most the packet that is still incomplete — which is refused as soon as
@@ -9,7 +13,7 @@
 //! limit for a frame and for a message, and checks a frame header against it
 //! before the payload arrives.
 
-use super::frame::{announces_more_than, drain_packets_within, starts_with_connect};
+use super::frame::{announces_more_than, starts_with_connect};
 use super::outbox::{Outbox, outbox};
 use super::{
     ConnMsg, Deadline, Hub, Limits, Registration, in_time, packet_too_large, quota_exceeded,
@@ -82,6 +86,51 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
     .await;
 }
 
+/// Bring the whole packets at the front of `buf` to the broker and remove
+/// them from `buf`; what is left is the beginning of a packet, or nothing.
+///
+/// The packets are taken one at a time (`[MQTT-6.0.0-2]`: a message holds
+/// any number of them): each is decoded and served before the next one is
+/// looked at, so what is decoded at any moment is one packet, however many
+/// the buffer holds. What has been served is removed from the buffer once,
+/// at the end, not packet by packet.
+///
+/// Returns `false` when the connection ends with one of the packets: a
+/// DISCONNECT, a packet the decoder refuses — one above a limit is answered
+/// with DISCONNECT 0x97 first, a malformed one with nothing — or any packet
+/// once the connection is not the registered one any more. The packets in
+/// front of it have been served by then.
+async fn serve_packets(
+    hub: &Hub,
+    registration: &Registration,
+    buf: &mut Vec<u8>,
+    tx: &Outbox,
+    limits: Limits,
+) -> bool {
+    let mut served = 0;
+    loop {
+        match decode_v5_within(&buf[served..], limits.decode) {
+            Ok((packet, used)) => {
+                served += used;
+                let last = matches!(packet, PacketV5::Disconnect(_));
+                if !hub.handle(registration, packet).await || last {
+                    return false;
+                }
+            }
+            // The rest has to wait for more bytes.
+            Err(crate::v5::Error::Underflow { .. }) => break,
+            Err(error) => {
+                if error.exceeds_a_limit() {
+                    quota_exceeded(tx);
+                }
+                return false;
+            }
+        }
+    }
+    buf.drain(..served);
+    true
+}
+
 /// The reading side of a WebSocket connection: bring the client's packets to
 /// the broker until the client ends the connection or the broker does.
 /// `registration` is set as soon as the broker has accepted the CONNECT.
@@ -135,22 +184,8 @@ async fn read_ws<S>(
             }
         }
         if let Some(registration) = registration.as_ref() {
-            let packets = match drain_packets_within(&mut buf, limits.decode) {
-                Ok(packets) => packets,
-                // A packet above a limit ends the connection with
-                // DISCONNECT 0x97, a malformed one without a packet.
-                Err(error) => {
-                    if error.exceeds_a_limit() {
-                        quota_exceeded(tx);
-                    }
-                    return;
-                }
-            };
-            for pkt in packets {
-                let last = matches!(pkt, PacketV5::Disconnect(_));
-                if !hub.handle(registration, pkt).await || last {
-                    return;
-                }
+            if !serve_packets(hub, registration, &mut buf, tx, limits).await {
+                return;
             }
         }
         // What is left in the buffer is the beginning of one packet. If its

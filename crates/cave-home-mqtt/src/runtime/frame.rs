@@ -7,9 +7,8 @@
 //! is announced larger than the maximum packet size of its listener.
 
 use crate::codec::decode_var_int;
-use crate::limits::DecodeLimits;
 use crate::v5::Error;
-use crate::v5::codec::{decode_v5, decode_v5_within, encode_v5};
+use crate::v5::codec::{decode_v5, encode_v5};
 use crate::v5::packet::PacketV5;
 use std::io::{self, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -197,35 +196,34 @@ pub async fn write_packet<W: AsyncWrite + Unpin>(w: &mut W, packet: &PacketV5) -
 /// Decode as many whole packets as are fully present at the front of
 /// `buf`, removing them.
 ///
-/// Used by the WebSocket transport, where a binary message may carry
-/// several or partial MQTT packets (§6 MQTT-over-WS).
+/// For a transport that delivers several or partial MQTT packets at once,
+/// such as a binary WebSocket message (§6 MQTT-over-WS).
+///
+/// Every whole packet in `buf` is decoded before any of them is returned,
+/// so the list takes memory for all of them at once: with a large buffer
+/// of small packets a multiple of the buffer, because a decoded packet
+/// takes more room than its bytes did. Give it buffers of a size that
+/// allows for that. The listeners of this crate do not use it: they decode
+/// one packet, serve it, and decode the next.
 ///
 /// # Errors
 /// Returns `InvalidData` for a packet the decoder refuses; the packets in
-/// front of it have been removed from `buf` by then.
+/// front of it have been removed from `buf` by then, and are not returned.
 pub fn drain_packets(buf: &mut Vec<u8>) -> io::Result<Vec<PacketV5>> {
-    drain_packets_within(buf, DecodeLimits::DEFAULT)
-        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))
-}
-
-/// [`drain_packets`] for packets that hold no more than `limits` allow. The
-/// decoder's own error is returned, which tells a packet above a limit from
-/// a malformed one.
-pub(super) fn drain_packets_within(
-    buf: &mut Vec<u8>,
-    limits: DecodeLimits,
-) -> Result<Vec<PacketV5>, Error> {
     let mut out = Vec::new();
-    loop {
-        match decode_v5_within(buf, limits) {
+    let mut decoded = 0;
+    let end = loop {
+        match decode_v5(&buf[decoded..]) {
             Ok((packet, used)) => {
-                buf.drain(..used);
+                decoded += used;
                 out.push(packet);
             }
-            Err(Error::Underflow { .. }) => return Ok(out), // wait for more bytes
-            Err(error) => return Err(error),
+            Err(Error::Underflow { .. }) => break Ok(out), // wait for more bytes
+            Err(error) => break Err(io::Error::new(ErrorKind::InvalidData, error.to_string())),
         }
-    }
+    };
+    buf.drain(..decoded);
+    end
 }
 
 #[cfg(test)]

@@ -100,30 +100,36 @@ where
     tx.speaks_v311();
     'connection: loop {
         // [MQTT-6.0.0-2]: a message holds any number of packets, or parts.
+        // They are served one at a time; what has been served is removed
+        // from the buffer once for all of them, not packet by packet.
+        let mut served = 0;
         loop {
+            let rest = &buf[served..];
             // A packet above the maximum packet size is not waited for
             // ([MQTT-4.8.0-1]).
-            if announces_more_than(buf, limits.packet_size()) {
+            if announces_more_than(rest, limits.packet_size()) {
                 break 'connection;
             }
-            let length = match frame_length(buf) {
+            let length = match frame_length(rest) {
                 Ok(Some(length)) => length,
                 Ok(None) => break,
                 Err(_) => break 'connection,
             };
-            let frame: Vec<u8> = buf.drain(..length).collect();
+            let frame = &rest[..length];
+            served += length;
             match registration {
-                None => match admit(hub, &frame, tx, limits).await {
+                None => match admit(hub, frame, tx, limits).await {
                     Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
                 Some(registration) => {
-                    if !forward(hub, registration, &frame, limits).await {
+                    if !forward(hub, registration, frame, limits).await {
                         break 'connection;
                     }
                 }
             }
         }
+        buf.drain(..served);
         match stream.next().await {
             Some(Ok(Message::Binary(bytes))) => buf.extend_from_slice(&bytes),
             Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
