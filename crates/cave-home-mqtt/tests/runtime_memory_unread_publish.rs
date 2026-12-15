@@ -90,7 +90,7 @@ async fn round(broker: SocketAddr, message: &[u8], messages: usize) -> TestResul
 
 #[tokio::test]
 async fn a_subscriber_that_does_not_read_makes_the_listeners_hold_a_limited_amount() -> TestResult {
-    let broker = unread::broker(false).await?;
+    let broker = unread::broker(false)?;
     // The message is built before the first measurement, and one round
     // with two messages comes first: what is set up once is not what is
     // measured.

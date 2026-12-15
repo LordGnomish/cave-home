@@ -12,7 +12,9 @@
 //! goes down, so every scenario is a test binary of its own, with nothing
 //! else in it. The clients of these tests are plain TCP connections that
 //! write buffers built before the first measurement, so that what they
-//! take themselves is not part of the growth.
+//! take themselves is not part of the growth. The broker runs on a thread
+//! and a runtime of its own: whatever keeps a listener busy, a wait of the
+//! test ends when its time is up.
 
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
@@ -35,20 +37,33 @@ pub const QUEUED_AT_MOST_KIB: u64 = 16 * 1024;
 
 /// A broker that anyone may use, behind a server with the default settings
 /// on one listener: the WebSocket listener with `websocket`, the TCP
-/// listener without.
-pub async fn broker(websocket: bool) -> Result<SocketAddr, TestError> {
+/// listener without. It is served on a thread and a runtime of its own for
+/// as long as the process lives.
+pub fn broker(websocket: bool) -> Result<SocketAddr, TestError> {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.set_default_allow(true);
     let server = Server::new(Broker::new(BrokerConfig::default(), auth));
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
     let address = listener.local_addr()?;
-    tokio::spawn(async move {
-        let _ = if websocket {
-            server.serve_ws(listener).await
-        } else {
-            server.serve_tcp(listener).await
+    std::thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
         };
+        runtime.block_on(async {
+            let Ok(listener) = TcpListener::from_std(listener) else {
+                return;
+            };
+            let _ = if websocket {
+                server.serve_ws(listener).await
+            } else {
+                server.serve_tcp(listener).await
+            };
+        });
     });
     Ok(address)
 }

@@ -55,7 +55,7 @@ async fn round(broker: SocketAddr, pingreqs: &[u8]) -> TestResult {
 #[tokio::test]
 async fn pingreq_without_reading_the_answers_makes_the_listeners_hold_a_limited_amount()
 -> TestResult {
-    let broker = unread::broker(false).await?;
+    let broker = unread::broker(false)?;
     // The packets are built before the first measurement, and one round
     // with 64 KiB of them comes first: what is set up once is not what is
     // measured.

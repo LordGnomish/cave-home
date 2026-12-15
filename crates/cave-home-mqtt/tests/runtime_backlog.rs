@@ -22,6 +22,14 @@
 //! after a limited time even when its writer cannot write, and its client
 //! identifier can connect again.
 //!
+//! What a client sends can wait at the listeners too: a WebSocket message
+//! may hold any number of packets (5.0 `[MQTT-6.0.0-2]`, 3.1.1
+//! `[MQTT-6.0.0-2]`). The listeners take them one at a time, as from a
+//! byte stream: a packet is served before the next one is looked at, the
+//! packets in front of one that is not taken have been served, and the
+//! answers to them count against the same limit as everything else that
+//! waits for the client.
+//!
 //! "5.0" is the OASIS Standard "MQTT Version 5.0" (7 March 2019), "3.1.1"
 //! the OASIS Standard "MQTT Version 3.1.1" (29 October 2014). The packets
 //! are written out in bytes from the packet layouts of those documents.
@@ -45,10 +53,10 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Instant, timeout};
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -399,6 +407,40 @@ async fn listeners() -> Result<Listeners, TestError> {
     listeners_of(Server::new(open_broker())).await
 }
 
+/// Serve the three listeners on the calling thread, on a runtime of its
+/// own, for as long as the process lives.
+fn serve(
+    server: &Server,
+    tcp: std::net::TcpListener,
+    tls: std::net::TcpListener,
+    ws: std::net::TcpListener,
+    acceptor: TlsAcceptor,
+) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    runtime.block_on(async {
+        let (Ok(tcp), Ok(tls), Ok(ws)) = (
+            TcpListener::from_std(tcp),
+            TcpListener::from_std(tls),
+            TcpListener::from_std(ws),
+        ) else {
+            return;
+        };
+        let _ = tokio::join!(
+            server.serve_tcp(tcp),
+            server.serve_tls(tls, acceptor),
+            server.serve_ws(ws)
+        );
+    });
+}
+
+/// The three listeners of `server`. They run on a thread and a runtime of
+/// their own: whatever keeps the listeners busy, a wait of a test ends when
+/// its time is up.
 async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
@@ -420,17 +462,8 @@ async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
         ws: ws.local_addr()?,
         connector: TlsConnector::from(Arc::new(config)),
     };
-    let server = Arc::new(server);
-    let (for_tls, for_ws) = (server.clone(), server.clone());
-    tokio::spawn(async move {
-        let _ = server.serve_tcp(tcp).await;
-    });
-    tokio::spawn(async move {
-        let _ = for_tls.serve_tls(tls, acceptor).await;
-    });
-    tokio::spawn(async move {
-        let _ = for_ws.serve_ws(ws).await;
-    });
+    let (tcp, tls, ws) = (tcp.into_std()?, tls.into_std()?, ws.into_std()?);
+    std::thread::spawn(move || serve(&server, tcp, tls, ws, acceptor));
     Ok(listeners)
 }
 
@@ -642,6 +675,146 @@ async fn v5_pingreq_sent_without_reading_the_answers_ends_the_connection() -> Te
 #[tokio::test]
 async fn v311_pingreq_sent_without_reading_the_answers_ends_the_connection() -> TestResult {
     pingreq_sent_without_reading_the_answers_ends_the_connection(Version::V311).await
+}
+
+/// The same over WebSocket, with all the PINGREQ in one binary message (5.0
+/// `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`): 8 MiB, the largest message
+/// the listener reads by default. The listener serves them one after the
+/// other, and the answers wait for a client that does not read.
+async fn pingreq_in_one_websocket_message_ends_the_connection(version: Version) -> TestResult {
+    let broker = listeners().await?;
+    let mut wills = broker.subscriber("wills", "gone/#").await?;
+    let mut client = broker
+        .client(Listener::Ws, version, "pinging", true)
+        .await?;
+    let Link::Ws(ws) = &mut client else {
+        return Err("not a WebSocket connection".into());
+    };
+    let bulk = PINGREQ.repeat(PINGREQ_BYTES / PINGREQ.len());
+    let _ = within("sending the message", ws.send(Message::Binary(bulk))).await?;
+
+    wills
+        .expect("the Will of the client", &will_message("pinging"))
+        .await?;
+    let answered = client.rest().await?;
+    assert!(
+        answered < PINGREQ_BYTES,
+        "{answered} bytes of PINGRESP for {PINGREQ_BYTES} bytes of PINGREQ"
+    );
+    client.expect_network_connection_closed().await?;
+
+    broker
+        .client(Listener::Ws, version, "pinging", false)
+        .await?
+        .expect_served()
+        .await?;
+    wills.expect_served().await
+}
+
+#[tokio::test]
+async fn v5_pingreq_in_one_websocket_message_ends_the_connection() -> TestResult {
+    pingreq_in_one_websocket_message_ends_the_connection(Version::V5).await
+}
+
+#[tokio::test]
+async fn v311_pingreq_in_one_websocket_message_ends_the_connection() -> TestResult {
+    pingreq_in_one_websocket_message_ends_the_connection(Version::V311).await
+}
+
+// ---- a packet in front of one that is not taken -------------------------------------
+
+/// A 5.0 PUBLISH with both `QoS` bits set: a Malformed Packet (5.0
+/// `[MQTT-3.3.1-4]`).
+const MALFORMED: [u8; 8] = [0x36, 0x06, 0x00, 0x01, b't', 0x00, 0x01, 0x00];
+
+/// A 5.0 SUBSCRIBE (§3.8) with 1025 topic filters "a": one more than the
+/// listeners take in one packet by default.
+fn subscribe_above_the_limit() -> Vec<u8> {
+    let mut body = vec![0x00, 0x02, 0x00];
+    for _ in 0..1025 {
+        body.extend_from_slice(&[0x00, 0x01, b'a', 0x00]);
+    }
+    packet(0x82, &body)
+}
+
+/// The DISCONNECT a 5.0 client is sent for a packet above a limit of the
+/// listeners: Reason Code 0x97, Quota exceeded, and an empty property block
+/// (5.0 §3.14).
+const QUOTA_EXCEEDED: [u8; 4] = [0xe0, 0x02, 0x97, 0x00];
+
+/// A 5.0 client sends two packets in one write, over WebSocket in one
+/// binary message: a PUBLISH, and behind it a packet the listeners do not
+/// take. The PUBLISH is served like any other and its subscriber gets it.
+/// Then the connection ends as it does for the second packet on its own:
+/// after `answer` if there is one, and with the Will.
+async fn a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(
+    listener: Listener,
+    not_taken: &[u8],
+    answer: Option<&[u8]>,
+) -> TestResult {
+    let broker = listeners().await?;
+    let mut watcher = broker.subscriber("watcher", "#").await?;
+    let mut lamp = broker.client(listener, Version::V5, "lamp", true).await?;
+    let message = Version::V5.publish("from/lamp", b"on", false);
+    lamp.send(&[&message[..], not_taken].concat()).await?;
+
+    watcher.expect("the message in front", &message).await?;
+    watcher
+        .expect("the Will of the client", &will_message("lamp"))
+        .await?;
+    if let Some(answer) = answer {
+        lamp.expect("the DISCONNECT", answer).await?;
+    }
+    assert_eq!(lamp.next().await?, None);
+    watcher.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_a_publish_in_front_of_a_malformed_packet_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(Listener::Tcp, &MALFORMED, None)
+        .await
+}
+
+#[tokio::test]
+async fn tls_a_publish_in_front_of_a_malformed_packet_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(Listener::Tls, &MALFORMED, None)
+        .await
+}
+
+#[tokio::test]
+async fn websocket_a_publish_in_front_of_a_malformed_packet_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(Listener::Ws, &MALFORMED, None)
+        .await
+}
+
+#[tokio::test]
+async fn tcp_a_publish_in_front_of_a_packet_above_a_limit_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(
+        Listener::Tcp,
+        &subscribe_above_the_limit(),
+        Some(&QUOTA_EXCEEDED),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn tls_a_publish_in_front_of_a_packet_above_a_limit_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(
+        Listener::Tls,
+        &subscribe_above_the_limit(),
+        Some(&QUOTA_EXCEEDED),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn websocket_a_publish_in_front_of_a_packet_above_a_limit_is_delivered() -> TestResult {
+    a_publish_in_front_of_a_packet_that_is_not_taken_is_delivered(
+        Listener::Ws,
+        &subscribe_above_the_limit(),
+        Some(&QUOTA_EXCEEDED),
+    )
+    .await
 }
 
 // ---- closing a connection that does not read ----------------------------------------
