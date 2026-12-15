@@ -148,6 +148,7 @@ impl Outbox {
         if self.queue.send(Queued { message, bytes }).is_err() {
             account.closed = true;
         }
+        drop(account);
         Ok(())
     }
 
@@ -299,7 +300,7 @@ fn text(string: &String) -> usize {
 
 /// The buffer of a payload or of other binary data, and the reference
 /// count it gets when it is shared: two allocations.
-fn binary(bytes: &Bytes) -> usize {
+const fn binary(bytes: &Bytes) -> usize {
     if bytes.is_empty() {
         0
     } else {
@@ -367,6 +368,9 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+    /// 100 000 bytes for the payloads of these tests.
+    static PAYLOAD: [u8; 100_000] = [0x5a; 100_000];
+
     /// What a packet without a buffer of its own counts as: its place in
     /// the channel and its own allocation.
     const BARE: usize = size_of::<Queued>() + size_of::<PacketV5>() + PER_ALLOCATION;
@@ -423,8 +427,7 @@ mod tests {
         let topic = PacketV5::Publish(publish("state/lamp", b""));
         assert_eq!(memory_of(&topic), BARE + string(10));
 
-        static PAYLOAD: [u8; 1000] = [0x5a; 1000];
-        let payload = PacketV5::Publish(publish("", &PAYLOAD));
+        let payload = PacketV5::Publish(publish("", &PAYLOAD[..1000]));
         assert_eq!(memory_of(&payload), BARE + bytes(1000));
 
         let properties = vec![
@@ -461,11 +464,15 @@ mod tests {
         assert_eq!(memory_of(&packet), expected);
     }
 
-    /// One packet of every kind that owns buffers, with what it counts as
-    /// on top of [`BARE`].
-    fn packets_with_buffers() -> Vec<(PacketV5, usize)> {
-        let reason = || vec![Property::ReasonString("why".to_owned())];
-        let reason_counts = list(1) + string(3);
+    /// A list of properties with one Reason String, and what it counts as.
+    fn reason() -> (Vec<Property>, usize) {
+        let properties = vec![Property::ReasonString("why".to_owned())];
+        (properties, list(1) + string(3))
+    }
+
+    /// A CONNECT and a CONNACK with every buffer they can own, each with
+    /// what it counts as on top of [`BARE`].
+    fn opening_packets() -> Vec<(PacketV5, usize)> {
         let connect = ConnectV5 {
             client_id: "lamp".to_owned(),
             clean_start: true,
@@ -495,28 +502,34 @@ mod tests {
             ],
         };
         let connack_counts = list(5) + string(6) + string(8) + string(5) + bytes(2);
+        vec![
+            (PacketV5::Connect(connect), connect_counts),
+            (PacketV5::ConnAck(connack), connack_counts),
+        ]
+    }
+
+    /// SUBSCRIBE, SUBACK, UNSUBSCRIBE and UNSUBACK with their lists.
+    fn subscription_packets() -> Vec<(PacketV5, usize)> {
+        let subscription = |filter: &str| SubscriptionV5 {
+            topic_filter: filter.to_owned(),
+            qos: QoS::AtMostOnce,
+            no_local: false,
+            retain_as_published: false,
+            retain_handling: RetainHandling::SendOnSubscribe,
+        };
         let subscribe = SubscribeV5 {
             packet_id: 1,
             properties: Vec::new(),
-            subscriptions: vec![
-                SubscriptionV5 {
-                    topic_filter: "state/#".to_owned(),
-                    qos: QoS::AtMostOnce,
-                    no_local: false,
-                    retain_as_published: false,
-                    retain_handling: RetainHandling::SendOnSubscribe,
-                },
-                SubscriptionV5 {
-                    topic_filter: "+/lamp".to_owned(),
-                    qos: QoS::AtLeastOnce,
-                    no_local: false,
-                    retain_as_published: false,
-                    retain_handling: RetainHandling::SendOnSubscribe,
-                },
-            ],
+            subscriptions: vec![subscription("state/#"), subscription("+/lamp")],
         };
         let subscribe_counts =
             2 * size_of::<SubscriptionV5>() + PER_ALLOCATION + string(7) + string(6);
+        let unsubscribe = UnsubscribeV5 {
+            packet_id: 2,
+            properties: Vec::new(),
+            topic_filters: vec!["state/#".to_owned(), "+/lamp".to_owned()],
+        };
+        let unsubscribe_counts = 2 * size_of::<String>() + PER_ALLOCATION + string(7) + string(6);
         let codes = || {
             vec![
                 ReasonCode::Success,
@@ -525,81 +538,68 @@ mod tests {
             ]
         };
         let codes_count = 3 * size_of::<ReasonCode>() + PER_ALLOCATION;
-        let unsubscribe = UnsubscribeV5 {
-            packet_id: 2,
-            properties: Vec::new(),
-            topic_filters: vec!["state/#".to_owned(), "+/lamp".to_owned()],
+        let suback = SubAckV5 {
+            packet_id: 1,
+            properties: reason().0,
+            reason_codes: codes(),
         };
-        let unsubscribe_counts = 2 * size_of::<String>() + PER_ALLOCATION + string(7) + string(6);
-        let (packet_id, reason_code) = (9, ReasonCode::Success);
+        let unsuback = UnsubAckV5 {
+            packet_id: 2,
+            properties: reason().0,
+            reason_codes: codes(),
+        };
         vec![
-            (PacketV5::Connect(connect), connect_counts),
-            (PacketV5::ConnAck(connack), connack_counts),
-            (
-                PacketV5::PubAck(PubAckV5 {
-                    packet_id,
-                    reason_code,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
-            (
-                PacketV5::PubRec(PubRecV5 {
-                    packet_id,
-                    reason_code,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
-            (
-                PacketV5::PubRel(PubRelV5 {
-                    packet_id,
-                    reason_code,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
-            (
-                PacketV5::PubComp(PubCompV5 {
-                    packet_id,
-                    reason_code,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
             (PacketV5::Subscribe(subscribe), subscribe_counts),
-            (
-                PacketV5::SubAck(SubAckV5 {
-                    packet_id,
-                    properties: reason(),
-                    reason_codes: codes(),
-                }),
-                reason_counts + codes_count,
-            ),
+            (PacketV5::SubAck(suback), reason().1 + codes_count),
             (PacketV5::Unsubscribe(unsubscribe), unsubscribe_counts),
-            (
-                PacketV5::UnsubAck(UnsubAckV5 {
-                    packet_id,
-                    properties: reason(),
-                    reason_codes: codes(),
-                }),
-                reason_counts + codes_count,
-            ),
-            (
-                PacketV5::Disconnect(DisconnectV5 {
-                    reason_code: ReasonCode::SessionTakenOver,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
-            (
-                PacketV5::Auth(AuthV5 {
-                    reason_code,
-                    properties: reason(),
-                }),
-                reason_counts,
-            ),
+            (PacketV5::UnsubAck(unsuback), reason().1 + codes_count),
         ]
+    }
+
+    /// The packets whose only buffers are their properties.
+    fn packets_with_properties_only() -> Vec<(PacketV5, usize)> {
+        let (packet_id, reason_code) = (9, ReasonCode::Success);
+        let (properties, counts) = reason();
+        let packets = vec![
+            PacketV5::PubAck(PubAckV5 {
+                packet_id,
+                reason_code,
+                properties: properties.clone(),
+            }),
+            PacketV5::PubRec(PubRecV5 {
+                packet_id,
+                reason_code,
+                properties: properties.clone(),
+            }),
+            PacketV5::PubRel(PubRelV5 {
+                packet_id,
+                reason_code,
+                properties: properties.clone(),
+            }),
+            PacketV5::PubComp(PubCompV5 {
+                packet_id,
+                reason_code,
+                properties: properties.clone(),
+            }),
+            PacketV5::Disconnect(DisconnectV5 {
+                reason_code: ReasonCode::SessionTakenOver,
+                properties: properties.clone(),
+            }),
+            PacketV5::Auth(AuthV5 {
+                reason_code,
+                properties,
+            }),
+        ];
+        packets.into_iter().map(|packet| (packet, counts)).collect()
+    }
+
+    /// One packet of every kind that owns buffers, with what it counts as
+    /// on top of [`BARE`].
+    fn packets_with_buffers() -> Vec<(PacketV5, usize)> {
+        let mut packets = opening_packets();
+        packets.extend(subscription_packets());
+        packets.extend(packets_with_properties_only());
+        packets
     }
 
     #[test]
@@ -611,7 +611,6 @@ mod tests {
 
     #[test]
     fn no_packet_counts_as_less_than_its_length_on_the_wire() -> TestResult {
-        static PAYLOAD: [u8; 100_000] = [0x5a; 100_000];
         let mut packets: Vec<PacketV5> = packets_with_buffers()
             .into_iter()
             .map(|(packet, _)| packet)
@@ -675,7 +674,6 @@ mod tests {
 
     #[test]
     fn a_packet_for_which_nothing_waits_is_taken_whatever_its_size() {
-        static PAYLOAD: [u8; 100_000] = [0x5a; 100_000];
         let large = PacketV5::Publish(publish("state/lamp", &PAYLOAD));
         let (outbox, mut inbox) = outbox(1);
         assert_eq!(outbox.send(large.clone()), Ok(()));
