@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 432     # 311 unit/integration + 121 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
+test_count              = 474     # 311 unit/integration + 163 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -173,7 +173,7 @@ ours = "src/broker/mod.rs::Broker"
 
 [[spec_section]]
 spec = "MQTT §2.1.4 packet framing over byte streams; TCP/TLS/WebSocket §6 listeners"
-ours = "src/runtime/{frame.rs,mod.rs,tls.rs,ws.rs} (feature `runtime`)"
+ours = "src/runtime/{frame.rs,mod.rs,outbox.rs,tls.rs,ws.rs} (feature `runtime`)"
 
 [[spec_section]]
 spec = "MQTT 3.1.1 clients on the TCP/TLS/WebSocket listeners: protocol version from the first frame, 3.1.1 frames in and out, close on protocol violation, MQTT-over-WebSocket §6 [MQTT-6.0.0-1] [MQTT-6.0.0-2]"
@@ -190,6 +190,18 @@ ours = "src/limits.rs::DecodeLimits + the `_within` decoders in src/v5/{codec.rs
 [[spec_section]]
 spec = "MQTT 5.0 §3.1.4 and 3.1.1 §3.1.4 step 1: no CONNECT within a reasonable amount of time, the server closes the Network Connection"
 ours = "src/runtime/mod.rs::Server::with_connect_timeout (feature `runtime`)"
+
+[[spec_section]]
+spec = "What waits for a connection (no section: neither standard limits what a server holds for a client that does not read): closed without DISCONNECT, MQTT 5.0 §4.13.2 [MQTT-4.13.2-1], 3.1.1 §4.8; the Will, 5.0 §3.1.2.5, 3.1.1 [MQTT-3.1.2-8]; order for the other clients, 5.0 [MQTT-4.6.0-5], 3.1.1 [MQTT-4.6.0-6]"
+ours = "src/runtime/outbox.rs (Outbox, memory_of) + src/runtime/mod.rs::State::{apply,lost}; Server::with_max_queued_bytes (feature `runtime`)"
+
+[[spec_section]]
+spec = "Closing a Network Connection in a limited time, whatever its writer is doing (no section); the packets sent last: CONNACK MQTT 5.0 §3.2, DISCONNECT §3.14"
+ours = "src/runtime/mod.rs::Hub::finish + Outbox::closing; Server::with_close_timeout (feature `runtime`)"
+
+[[spec_section]]
+spec = "MQTT-over-WebSocket §6 [MQTT-6.0.0-2] (5.0 and 3.1.1): a message holds any number of packets; they are decoded and served one at a time"
+ours = "src/runtime/ws.rs::serve_packets, src/runtime/v311.rs::serve_ws (feature `runtime`)"
 
 [[unmapped]]
 area     = "Bridge runtime pump (reconnect/backoff, remote client loop)"
@@ -317,6 +329,18 @@ ours         = "tests/packet_limits.rs::*"
 [[spec_test]]
 designed_for = "Over real sockets, TCP / TLS / WebSocket: a property of another packet in a 5.0 CONNECT and PUBLISH; packets above a limit - CONNACK 0x97, DISCONNECT 0x97, close for 3.1.1 - with the default and with set limits; the wait for CONNECT (5.0 §3.1.4, 3.1.1 §3.1.4): silence, unfinished TLS handshake and WebSocket upgrade, a CONNECT in pieces, default 10 s and a set wait; peak resident memory for packets of 8 MiB made of the smallest repeating unit"
 ours         = "tests/runtime_connections.rs::*, tests/runtime_memory_connect_misplaced.rs, tests/runtime_memory_connect_user_properties.rs, tests/runtime_memory_subscribe_v311.rs, tests/runtime_memory_subscribe_v5.rs (+ tests/memory/mod.rs)"
+
+[[spec_test]]
+designed_for = "Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a subscriber that does not read 64 MiB of QoS 0 messages is closed without DISCONNECT, its Will published (5.0 §3.1.2.5, 3.1.1 [MQTT-3.1.2-8]), the other subscriber gets every message in order (5.0 [MQTT-4.6.0-5], 3.1.1 [MQTT-4.6.0-6]), the client identifier connects again; 8 MiB of PINGREQ without reading the answers (5.0 and 3.1.1 [MQTT-3.12.4-1]) on TCP and in one WebSocket message ([MQTT-6.0.0-2]); a connection that does not read is given up on takeover and on DISCONNECT; 5000 retained messages at once and 14 MiB that wait are delivered; a PUBLISH in front of a malformed packet (5.0 [MQTT-3.3.1-4]) or of a packet above a limit is delivered; set limits and a set close timeout"
+ours         = "tests/runtime_backlog.rs::*"
+
+[[spec_test]]
+designed_for = "The memory count of a queued packet (every packet type, every property with a buffer, capacity not length, never less than the length on the wire); what the queue of a connection takes: up to the limit, one packet into an empty queue whatever its size, counted until written, closed at the packet that does not fit; the registry: Will after the packet that did not fit, answers that do not fit, a resumed session whose backlog does not fit"
+ours         = "src/runtime/outbox.rs::tests::*, src/runtime/mod.rs::tests::*"
+
+[[spec_test]]
+designed_for = "Peak resident memory while a client does not read: 64 MiB of messages for a subscriber, 8 MiB of PINGREQ on TCP, 8 MiB of PINGREQ in one WebSocket message; the growth stays within the limit on what waits for a connection plus the frames on their way"
+ours         = "tests/runtime_memory_unread_publish.rs, tests/runtime_memory_unread_pingresp_tcp.rs, tests/runtime_memory_unread_pingresp_websocket.rs (+ tests/unread/mod.rs)"
 
 # ---- MQTT 3.1.1 on the server side (default build) -----------------------
 
