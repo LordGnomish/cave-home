@@ -49,14 +49,17 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **311** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+121** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+163** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
   takeover and the maximum packet size for both versions on every
   listener; 22 a property in the wrong packet, the limits on one packet
-  and the wait for CONNECT; 4 the memory a decoded packet takes). 432
-  total; the tests of the wait for CONNECT take about 17 seconds. CI's
+  and the wait for CONNECT; 4 the memory a decoded packet takes; 42 what
+  waits for a connection, the time closing takes and a WebSocket message
+  of many packets, 3 of them by the memory it takes). 474 total; the
+  tests of the wait for CONNECT take about 17 seconds, those of
+  `tests/runtime_backlog.rs` about 20. CI's
   workspace build does not enable `runtime`;
   the `check`, `clippy` and `test` jobs each have a second step that
   does, for this crate.
@@ -197,7 +200,8 @@ protocol name `MQIsdp` (MQTT 3.1).
 
 What the listeners do with a network connection as such, the same for 5.0
 and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
-`tests/runtime_connections.rs` and the `tests/runtime_memory*.rs`).
+`tests/runtime_connections.rs`, `tests/runtime_backlog.rs` and the
+`tests/runtime_memory*.rs`).
 
 **One connection speaks for a client.** The broker core knows clients by
 client identifier. The runtime keeps the broker and the registry of
@@ -214,8 +218,8 @@ client with the same client identifier is not touched.
 identifier): the existing connection leaves the registry at once and is
 closed — a 5.0 client is sent DISCONNECT with Reason Code 0x8E first (5.0
 `[MQTT-3.1.4-3]`), a 3.1.1 client gets no packet (3.1.1
-`[MQTT-3.1.4-2]`). A connection is read only as long as its writer runs,
-so the old socket is given up as a whole.
+`[MQTT-3.1.4-2]`). The old connection is not read from that moment on,
+and its socket is given up as a whole (see **Closing** below).
 
 **Maximum packet size.** `Server::with_max_packet_size(bytes)`, default
 `DEFAULT_MAX_PACKET_SIZE` = 8 MiB (the protocol allows 268 435 460 bytes;
@@ -291,6 +295,93 @@ CONNECT that arrives in pieces, and bytes that arrive do not move it.
 When it passes the connection is closed without a packet. After the
 CONNECT it no longer applies; Keep Alive is still not enforced ("What's
 next" 3).
+
+**What waits for a connection.** Every packet the broker addresses to a
+client waits in a queue until the connection's writer has written it: the
+messages of its subscriptions and the answers to its own packets
+(`runtime/outbox.rs`). A client that reads keeps the queue short; for one
+that does not read, or reads more slowly than packets arrive for it, the
+queue grows up to a limit. `Server::with_max_queued_bytes(bytes)`, default
+`DEFAULT_MAX_QUEUED_BYTES` = 16 MiB, twice the default maximum packet
+size; 0 is taken as 1.
+
+The limit is on memory, not on bytes on the wire (`outbox::memory_of`):
+
+| what is counted | bytes (64-bit target) |
+|---|---|
+| the place of the packet in the queue | 24 |
+| the packet, which is allocated on its own | 200 + 32 |
+| a topic name, another string, a list (properties, reason codes, topic filters) | its capacity + 32 |
+| a payload, other binary data | its length + 64 |
+
+A PINGRESP or an acknowledgement without properties therefore counts as
+256 bytes, not as its 2 or 4 bytes on the wire. The 32 bytes for each
+allocation are an upper estimate of what the allocator adds. A payload
+that goes to several subscribers is one buffer in memory and is counted in
+full for each of them. A packet stays counted until it has been written.
+Not counted: the encoded form of the one packet a writer is writing.
+
+| a packet for a connection | what happens |
+|---|---|
+| fits | queued; the hub does not wait for anything |
+| nothing waits for the connection | queued whatever its size, so a packet of the maximum packet size is delivered under any limit |
+| does not fit | not queued, and nothing after it; the connection is closed without a DISCONNECT (the client is not reading; 5.0 `[MQTT-4.13.2-1]` leaves the packet optional, 3.1.1 has none); the broker hears of it as of every connection that ends without a DISCONNECT from the client: Will published (5.0 §3.1.2.5, 3.1.1 `[MQTT-3.1.2-8]`), session kept or discarded as usual |
+
+Other connections are not held up and get their messages in order (5.0
+`[MQTT-4.6.0-5]`, 3.1.1 `[MQTT-4.6.0-6]`); the Will of the closed
+connection comes after what was already on its way to them. What is sent
+to a client at once has to fit as a whole: the retained messages a new
+subscription matches, or what a session kept for a client that comes back
+(a CONNECT whose backlog does not fit is accepted, answered and closed).
+5000 retained messages of 1 KiB count as about 6.6 MiB; a deployment with
+larger retained sets raises the limit. `tests/runtime_backlog.rs` pins
+both sides: 64 MiB of messages close a subscriber that does not read on
+every listener for both versions, and 14 MiB wait until it reads them.
+
+**Closing.** `Server::with_close_timeout(duration)`, default
+`DEFAULT_CLOSE_TIMEOUT` = 5 seconds. Whatever closes a connection — its
+client (DISCONNECT, the end of the stream), a packet the listeners do not
+take, a session takeover, the broker, a packet that does not fit into the
+queue — the broker hears of it at once and the connection is not read any
+more. The writer then has this long to write what is queued, a refusing
+CONNACK or the DISCONNECT with the reason at the end, and to close the
+connection. A writer that is not done by then is stopped where it is (its
+client does not read), and the socket is closed in any case. The client
+identifier can connect again from the moment the connection is to be
+closed.
+
+**One WebSocket message, many packets.** A binary message holds any
+number of packets (5.0 `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`). Both
+WebSocket paths take them from the buffer one at a time, as the TCP and
+TLS listeners take them from the stream: a packet is decoded and brought
+to the broker before the next one is looked at. A message of the maximum
+size that is full of two-byte packets is never decoded as a whole; the
+packets in front of one that is not taken have been served (a PUBLISH in
+front of a malformed packet reaches its subscribers); and the answers
+count against the limit above like everything else that waits for the
+client. What has been served is removed from the buffer once for a
+message. `frame::drain_packets`, which returns all packets of a buffer as
+one list, stays in the public API for callers with small buffers; the
+listeners do not use it.
+
+Three tests measure the peak resident memory, one binary each
+(`tests/runtime_memory_unread_*.rs`, `tests/unread/mod.rs`): 64 MiB of
+messages for a subscriber that does not read (allowed growth 24 MiB),
+8 MiB of PINGREQ whose answers are not read on TCP (24 MiB), and the same
+in one WebSocket message (40 MiB: the limit and the message three times).
+
+What a broker writes for a client that does not read is held by the
+system first — in the send buffer of the broker's socket and the receive
+buffer of the client's — and waits at the listeners only when the two are
+full. How much they hold differs from machine to machine and reaches
+megabytes on a loopback interface, which is millions of two-byte
+PINGRESP. The tests of answers that are not read (the four PINGREQ tests
+of `tests/runtime_backlog.rs` and the three memory tests) therefore ask
+for 4 KiB for each of the two buffers: the send buffer on the listening
+socket, from which its connections get it, and the receive buffer on the
+client's socket before it connects. The answers then wait at the
+listeners after a few kilobytes of them, and 1 MiB of PINGREQ is enough
+to reach the limit.
 
 ## TDD log (10 test→feat pairs)
 

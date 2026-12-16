@@ -8,7 +8,8 @@
 //! Version 3.1.1".
 
 use super::frame::{Inbound, announces_more_than, read_frame_within};
-use super::{ConnMsg, Hub, Limits, Registration};
+use super::outbox::Outbox;
+use super::{Hub, Limits, Registration};
 use crate::v5::packet::{ConnAckV5, PacketV5};
 use crate::v5::reason::ReasonCode;
 use crate::v311::{
@@ -16,7 +17,6 @@ use crate::v311::{
 };
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc::UnboundedSender;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
 /// Serve a byte-stream connection (TCP or TLS) whose first frame is `first`,
@@ -32,7 +32,7 @@ pub(super) async fn serve_stream<R>(
     hub: &Hub,
     first: &[u8],
     rd: &mut R,
-    tx: &UnboundedSender<ConnMsg>,
+    tx: &Outbox,
     registration: &mut Option<Registration>,
     limits: Limits,
 ) -> bool
@@ -47,7 +47,7 @@ where
         }
         Opening::Other => return false,
     }
-    let _ = tx.send(ConnMsg::V311);
+    tx.speaks_v311();
     let Some(admitted) = admit(hub, first, tx, limits).await else {
         return true;
     };
@@ -74,7 +74,7 @@ pub(super) async fn serve_ws<S>(
     hub: &Hub,
     buf: &mut Vec<u8>,
     stream: &mut S,
-    tx: &UnboundedSender<ConnMsg>,
+    tx: &Outbox,
     text: bool,
     registration: &mut Option<Registration>,
     limits: Limits,
@@ -97,33 +97,39 @@ where
     if text {
         return true;
     }
-    let _ = tx.send(ConnMsg::V311);
+    tx.speaks_v311();
     'connection: loop {
         // [MQTT-6.0.0-2]: a message holds any number of packets, or parts.
+        // They are served one at a time; what has been served is removed
+        // from the buffer once for all of them, not packet by packet.
+        let mut served = 0;
         loop {
+            let rest = &buf[served..];
             // A packet above the maximum packet size is not waited for
             // ([MQTT-4.8.0-1]).
-            if announces_more_than(buf, limits.packet_size()) {
+            if announces_more_than(rest, limits.packet_size()) {
                 break 'connection;
             }
-            let length = match frame_length(buf) {
+            let length = match frame_length(rest) {
                 Ok(Some(length)) => length,
                 Ok(None) => break,
                 Err(_) => break 'connection,
             };
-            let frame: Vec<u8> = buf.drain(..length).collect();
+            let frame = &rest[..length];
+            served += length;
             match registration {
-                None => match admit(hub, &frame, tx, limits).await {
+                None => match admit(hub, frame, tx, limits).await {
                     Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
                 Some(registration) => {
-                    if !forward(hub, registration, &frame, limits).await {
+                    if !forward(hub, registration, frame, limits).await {
                         break 'connection;
                     }
                 }
             }
         }
+        buf.drain(..served);
         match stream.next().await {
             Some(Ok(Message::Binary(bytes))) => buf.extend_from_slice(&bytes),
             Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
@@ -170,20 +176,20 @@ where
 
 /// Answer a CONNECT at a protocol level the broker does not have with
 /// CONNACK return code 0x01 in the 3.1.1 layout (`[MQTT-3.1.2-2]`).
-fn refuse_level(tx: &UnboundedSender<ConnMsg>) {
-    let _ = tx.send(ConnMsg::V311);
+fn refuse_level(tx: &Outbox) {
+    tx.speaks_v311();
     refuse(tx, ReasonCode::UnsupportedProtocolVersion);
 }
 
 /// Queue the CONNACK that refuses a CONNECT; the caller closes the
 /// connection (`[MQTT-3.2.2-5]`).
-fn refuse(tx: &UnboundedSender<ConnMsg>, reason_code: ReasonCode) {
+fn refuse(tx: &Outbox, reason_code: ReasonCode) {
     let connack = PacketV5::ConnAck(ConnAckV5 {
         session_present: false,
         reason_code,
         properties: vec![],
     });
-    let _ = tx.send(ConnMsg::Packet(Box::new(connack)));
+    let _ = tx.send(connack);
 }
 
 /// Check the CONNECT in `frame` and bring it to the broker.
@@ -191,12 +197,7 @@ fn refuse(tx: &UnboundedSender<ConnMsg>, reason_code: ReasonCode) {
 /// Returns the registration of the accepted connection, `None` when the
 /// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
 /// (`[MQTT-3.1.4-1]`), or it has been refused with one.
-async fn admit(
-    hub: &Hub,
-    frame: &[u8],
-    tx: &UnboundedSender<ConnMsg>,
-    limits: Limits,
-) -> Option<Registration> {
+async fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
     match connect_packet(frame).ok()?.into_v5() {
         Ok(connect) => hub.connect(connect, tx, limits).await,
         Err(reason_code) => {
