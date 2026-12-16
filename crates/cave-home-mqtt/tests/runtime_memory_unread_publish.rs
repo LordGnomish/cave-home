@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use unread::{
-    MIB, QUEUED_AT_MOST_KIB, TestError, TestResult, WAIT, connect, grew_by_at_most,
+    MIB, QUEUED_AT_MOST_KIB, TestError, TestResult, WAIT, connect, grew_by_at_most, open,
     peak_resident_kib,
 };
 
@@ -52,7 +52,7 @@ fn publish(payload: usize) -> Result<Vec<u8>, TestError> {
 /// A client whose CONNECT has been accepted: the CONNACK (§3.2) is a fixed
 /// header of two bytes, then the flags, Reason Code 0x00 and properties.
 async fn client(broker: SocketAddr, client_id: u8) -> Result<TcpStream, TestError> {
-    let mut stream = TcpStream::connect(broker).await?;
+    let mut stream = open(broker).await?;
     stream.write_all(&connect(client_id)).await?;
     let mut header = [0_u8; 2];
     timeout(WAIT, stream.read_exact(&mut header)).await??;

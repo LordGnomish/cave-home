@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use unread::{
-    MIB, QUEUED_AT_MOST_KIB, TestResult, WAIT, connect, grew_by_at_most, peak_resident_kib,
+    MIB, QUEUED_AT_MOST_KIB, TestResult, WAIT, connect, grew_by_at_most, open, peak_resident_kib,
 };
 
 /// By how much the peak resident memory may grow meanwhile: what waits for
@@ -43,7 +43,7 @@ async fn until_the_connection_is_given_up(stream: &mut TcpStream, probe: &[u8]) 
 /// and then tells when. Then the client reads whatever the broker has sent,
 /// until the connection is over or every PINGREQ has been answered.
 async fn round(broker: SocketAddr, pingreqs: &[u8], unread: bool) -> TestResult {
-    let mut stream = TcpStream::connect(broker).await?;
+    let mut stream = open(broker).await?;
     stream.write_all(&connect(b'm')).await?;
     // The CONNACK (5.0 §3.2): a fixed header of two bytes, then the flags,
     // Reason Code 0x00 and properties.

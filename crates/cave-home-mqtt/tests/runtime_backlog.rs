@@ -51,7 +51,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::{Instant, timeout};
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
@@ -78,6 +78,19 @@ const MIB: usize = 1024 * 1024;
 /// What waits for one connection at most unless the server is given
 /// another limit: 16 MiB.
 const QUEUED_AT_MOST: usize = 16 * MIB;
+
+/// The size the tests of answers that are not read ask for two socket
+/// buffers of every connection: the send buffer on the broker's side and
+/// the receive buffer on the client's. 4 KiB.
+///
+/// What a broker writes for a client that does not read is held by the
+/// system first, in those two buffers, and waits at the listeners only when
+/// they are full. How much the system holds is its own matter. On a
+/// loopback interface it is megabytes, and megabytes are millions of
+/// PINGRESP, each of them a packet for the listeners to serve first. With
+/// buffers of a few kilobytes the writer of a connection cannot write any
+/// more after a few kilobytes of them, whatever the machine.
+const SMALL_SOCKET_BUFFER: u32 = 4096;
 
 /// Take `step`, or fail the test when it is not done within [`WAIT`].
 async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestError> {
@@ -392,6 +405,9 @@ struct Listeners {
     tls: SocketAddr,
     ws: SocketAddr,
     connector: TlsConnector,
+    /// The size the socket of every client is asked for as its receive
+    /// buffer; `None` leaves the size to the system.
+    receive_buffer: Option<u32>,
 }
 
 /// A broker that anyone may use.
@@ -405,6 +421,27 @@ fn open_broker() -> Broker {
 /// The three listeners of a server with the default settings.
 async fn listeners() -> Result<Listeners, TestError> {
     listeners_of(Server::new(open_broker())).await
+}
+
+/// The three listeners of a server with the default settings, with
+/// [`SMALL_SOCKET_BUFFER`] for the send buffer of every socket of the
+/// broker and for the receive buffer of every socket of a client.
+async fn listeners_with_small_socket_buffers() -> Result<Listeners, TestError> {
+    listeners_with(Server::new(open_broker()), Some(SMALL_SOCKET_BUFFER)).await
+}
+
+/// A listener on a free port of the loopback interface. With `send_buffer`
+/// the sockets of its connections are asked for a send buffer of that
+/// size: a connection gets the buffer sizes of the listener that accepts
+/// it.
+async fn listener(send_buffer: Option<u32>) -> Result<TcpListener, TestError> {
+    let Some(size) = send_buffer else {
+        return Ok(TcpListener::bind("127.0.0.1:0").await?);
+    };
+    let socket = TcpSocket::new_v4()?;
+    socket.set_send_buffer_size(size)?;
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+    Ok(socket.listen(1024)?)
 }
 
 /// Serve the three listeners on the calling thread, on a runtime of its
@@ -438,10 +475,21 @@ fn serve(
     });
 }
 
+/// The three listeners of `server`, with socket buffers of the sizes the
+/// system gives them.
+async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
+    listeners_with(server, None).await
+}
+
 /// The three listeners of `server`. They run on a thread and a runtime of
 /// their own: whatever keeps the listeners busy, a wait of a test ends when
-/// its time is up.
-async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
+/// its time is up. With `socket_buffer`, that is the size the sockets of
+/// the broker are asked for as their send buffer and the sockets of the
+/// clients as their receive buffer.
+async fn listeners_with(
+    server: Server,
+    socket_buffer: Option<u32>,
+) -> Result<Listeners, TestError> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
     let mut roots = RootCertStore::empty();
@@ -453,14 +501,15 @@ async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
         .with_root_certificates(roots)
         .with_no_client_auth();
 
-    let tcp = TcpListener::bind("127.0.0.1:0").await?;
-    let tls = TcpListener::bind("127.0.0.1:0").await?;
-    let ws = TcpListener::bind("127.0.0.1:0").await?;
+    let tcp = listener(socket_buffer).await?;
+    let tls = listener(socket_buffer).await?;
+    let ws = listener(socket_buffer).await?;
     let listeners = Listeners {
         tcp: tcp.local_addr()?,
         tls: tls.local_addr()?,
         ws: ws.local_addr()?,
         connector: TlsConnector::from(Arc::new(config)),
+        receive_buffer: socket_buffer,
     };
     let (tcp, tls, ws) = (tcp.into_std()?, tls.into_std()?, ws.into_std()?);
     std::thread::spawn(move || serve(&server, tcp, tls, ws, acceptor));
@@ -468,18 +517,29 @@ async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
 }
 
 impl Listeners {
+    /// A TCP connection to `address`. Its socket is asked for the receive
+    /// buffer the clients of these listeners have, if they have one.
+    async fn connect(&self, address: SocketAddr) -> Result<TcpStream, TestError> {
+        let Some(size) = self.receive_buffer else {
+            return Ok(TcpStream::connect(address).await?);
+        };
+        let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(size)?;
+        Ok(socket.connect(address).await?)
+    }
+
     /// A new network connection, before CONNECT.
     async fn link(&self, listener: Listener) -> Result<Link, TestError> {
         match listener {
-            Listener::Tcp => Ok(Link::Tcp(TcpStream::connect(self.tcp).await?)),
+            Listener::Tcp => Ok(Link::Tcp(self.connect(self.tcp).await?)),
             Listener::Tls => {
-                let tcp = TcpStream::connect(self.tls).await?;
+                let tcp = self.connect(self.tls).await?;
                 let name = ServerName::try_from("localhost")?;
                 let tls = self.connector.connect(name, tcp).await?;
                 Ok(Link::Tls(Box::new(tls)))
             }
             Listener::Ws => {
-                let tcp = TcpStream::connect(self.ws).await?;
+                let tcp = self.connect(self.ws).await?;
                 let url = format!("ws://{}/mqtt", self.ws);
                 let (ws, _response) = tokio_tungstenite::client_async(url, tcp).await?;
                 Ok(Link::Ws(Box::new(ws)))
@@ -624,19 +684,24 @@ async fn websocket_v311_a_subscriber_that_does_not_read_is_closed() -> TestResul
 
 // ---- answers that are not read ------------------------------------------------------
 
-/// How many bytes of PINGREQ a client sends in bulk: 8 MiB, which is
-/// 4 194 304 packets.
-const PINGREQ_BYTES: usize = 8 * MIB;
+/// How many bytes of PINGREQ a client sends in bulk: 1 MiB, which is
+/// 524 288 packets. An answer that waits takes far more memory than its two
+/// bytes on the wire, and the answers to all of them are several times
+/// what waits for one connection at most.
+const PINGREQ_BYTES: usize = MIB;
 
 /// A client sends PINGREQ after PINGREQ and does not read. Every PINGREQ has
 /// a PINGRESP for an answer (5.0 `[MQTT-3.12.4-1]`, 3.1.1
 /// `[MQTT-3.12.4-1]`), and an answer that is not read waits like any other
 /// packet for the client: the connection is closed before all of them have
 /// been answered, and the Will is published.
+///
+/// The sockets have small buffers ([`SMALL_SOCKET_BUFFER`]): the answers
+/// wait at the listeners, where they are counted, and not in the system.
 async fn pingreq_sent_without_reading_the_answers_ends_the_connection(
     version: Version,
 ) -> TestResult {
-    let broker = listeners().await?;
+    let broker = listeners_with_small_socket_buffers().await?;
     let mut wills = broker.subscriber("wills", "gone/#").await?;
     let mut client = broker
         .client(Listener::Tcp, version, "pinging", true)
@@ -678,11 +743,10 @@ async fn v311_pingreq_sent_without_reading_the_answers_ends_the_connection() -> 
 }
 
 /// The same over WebSocket, with all the PINGREQ in one binary message (5.0
-/// `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`): 8 MiB, the largest message
-/// the listener reads by default. The listener serves them one after the
-/// other, and the answers wait for a client that does not read.
+/// `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`). The listener serves them one
+/// after the other, and the answers wait for a client that does not read.
 async fn pingreq_in_one_websocket_message_ends_the_connection(version: Version) -> TestResult {
-    let broker = listeners().await?;
+    let broker = listeners_with_small_socket_buffers().await?;
     let mut wills = broker.subscriber("wills", "gone/#").await?;
     let mut client = broker
         .client(Listener::Ws, version, "pinging", true)

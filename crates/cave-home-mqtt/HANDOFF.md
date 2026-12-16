@@ -370,6 +370,19 @@ messages for a subscriber that does not read (allowed growth 24 MiB),
 8 MiB of PINGREQ whose answers are not read on TCP (24 MiB), and the same
 in one WebSocket message (40 MiB: the limit and the message three times).
 
+What a broker writes for a client that does not read is held by the
+system first — in the send buffer of the broker's socket and the receive
+buffer of the client's — and waits at the listeners only when the two are
+full. How much they hold differs from machine to machine and reaches
+megabytes on a loopback interface, which is millions of two-byte
+PINGRESP. The tests of answers that are not read (the four PINGREQ tests
+of `tests/runtime_backlog.rs` and the three memory tests) therefore ask
+for 4 KiB for each of the two buffers: the send buffer on the listening
+socket, from which its connections get it, and the receive buffer on the
+client's socket before it connects. The answers then wait at the
+listeners after a few kilobytes of them, and 1 MiB of PINGREQ is enough
+to reach the limit.
+
 ## TDD log (10 test→feat pairs)
 
 ```

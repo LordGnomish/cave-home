@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use unread::{
-    MIB, QUEUED_AT_MOST_KIB, TestError, TestResult, WAIT, connect, grew_by_at_most,
+    MIB, QUEUED_AT_MOST_KIB, TestError, TestResult, WAIT, connect, grew_by_at_most, open,
     peak_resident_kib,
 };
 
@@ -79,7 +79,7 @@ async fn until_the_connection_is_given_up(stream: &mut TcpStream, probe: &[u8]) 
 /// client reads whatever the broker has sent, until the connection is over
 /// or every PINGREQ has been answered.
 async fn round(broker: SocketAddr, frame: &[u8], pingreqs: usize, unread: bool) -> TestResult {
-    let mut stream = TcpStream::connect(broker).await?;
+    let mut stream = open(broker).await?;
     let upgrade = format!(
         "GET /mqtt HTTP/1.1\r\nHost: {broker}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"

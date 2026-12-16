@@ -331,7 +331,7 @@ designed_for = "Over real sockets, TCP / TLS / WebSocket: a property of another 
 ours         = "tests/runtime_connections.rs::*, tests/runtime_memory_connect_misplaced.rs, tests/runtime_memory_connect_user_properties.rs, tests/runtime_memory_subscribe_v311.rs, tests/runtime_memory_subscribe_v5.rs (+ tests/memory/mod.rs)"
 
 [[spec_test]]
-designed_for = "Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a subscriber that does not read 64 MiB of QoS 0 messages is closed without DISCONNECT, its Will published (5.0 §3.1.2.5, 3.1.1 [MQTT-3.1.2-8]), the other subscriber gets every message in order (5.0 [MQTT-4.6.0-5], 3.1.1 [MQTT-4.6.0-6]), the client identifier connects again; 8 MiB of PINGREQ without reading the answers (5.0 and 3.1.1 [MQTT-3.12.4-1]) on TCP and in one WebSocket message ([MQTT-6.0.0-2]); a connection that does not read is given up on takeover and on DISCONNECT; 5000 retained messages at once and 14 MiB that wait are delivered; a PUBLISH in front of a malformed packet (5.0 [MQTT-3.3.1-4]) or of a packet above a limit is delivered; set limits and a set close timeout"
+designed_for = "Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a subscriber that does not read 64 MiB of QoS 0 messages is closed without DISCONNECT, its Will published (5.0 §3.1.2.5, 3.1.1 [MQTT-3.1.2-8]), the other subscriber gets every message in order (5.0 [MQTT-4.6.0-5], 3.1.1 [MQTT-4.6.0-6]), the client identifier connects again; 1 MiB of PINGREQ without reading the answers (5.0 and 3.1.1 [MQTT-3.12.4-1]) on TCP and in one WebSocket message ([MQTT-6.0.0-2]), with socket buffers of 4 KiB on both ends; a connection that does not read is given up on takeover and on DISCONNECT; 5000 retained messages at once and 14 MiB that wait are delivered; a PUBLISH in front of a malformed packet (5.0 [MQTT-3.3.1-4]) or of a packet above a limit is delivered; set limits and a set close timeout"
 ours         = "tests/runtime_backlog.rs::*"
 
 [[spec_test]]
@@ -339,7 +339,7 @@ designed_for = "The memory count of a queued packet (every packet type, every pr
 ours         = "src/runtime/outbox.rs::tests::*, src/runtime/mod.rs::tests::*"
 
 [[spec_test]]
-designed_for = "Peak resident memory while a client does not read: 64 MiB of messages for a subscriber, 8 MiB of PINGREQ on TCP, 8 MiB of PINGREQ in one WebSocket message; the growth stays within the limit on what waits for a connection plus the frames on their way"
+designed_for = "Peak resident memory while a client does not read: 64 MiB of messages for a subscriber, 8 MiB of PINGREQ on TCP, 8 MiB of PINGREQ in one WebSocket message, with socket buffers of 4 KiB on both ends; the growth stays within the limit on what waits for a connection plus the frames on their way"
 ours         = "tests/runtime_memory_unread_publish.rs, tests/runtime_memory_unread_pingresp_tcp.rs, tests/runtime_memory_unread_pingresp_websocket.rs (+ tests/unread/mod.rs)"
 
 # ---- MQTT 3.1.1 on the server side (default build) -----------------------
