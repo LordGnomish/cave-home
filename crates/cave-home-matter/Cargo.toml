@@ -23,7 +23,6 @@ commit  = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
 subpath = "src/"
 
 [dependencies]
-aes-gcm     = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 async-trait = "0.1"
 hkdf        = "0.12"
 hmac        = "0.12"

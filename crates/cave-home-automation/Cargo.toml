@@ -25,7 +25,6 @@ async-trait = "0.1"
 futures     = "0.3"
 minijinja   = { version = "2", features = ["builtins", "loader"] }
 parking_lot = "0.12"
-regex       = "1"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 thiserror   = "2"
