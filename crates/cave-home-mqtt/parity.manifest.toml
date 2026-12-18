@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 474     # 311 unit/integration + 163 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
+test_count              = 495     # 320 unit/integration + 175 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -333,6 +333,10 @@ ours         = "tests/runtime_connections.rs::*, tests/runtime_memory_connect_mi
 [[spec_test]]
 designed_for = "Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a subscriber that does not read 64 MiB of QoS 0 messages is closed without DISCONNECT, its Will published (5.0 §3.1.2.5, 3.1.1 [MQTT-3.1.2-8]), the other subscriber gets every message in order (5.0 [MQTT-4.6.0-5], 3.1.1 [MQTT-4.6.0-6]), the client identifier connects again; 1 MiB of PINGREQ without reading the answers (5.0 and 3.1.1 [MQTT-3.12.4-1]) on TCP and in one WebSocket message ([MQTT-6.0.0-2]), with socket buffers of 4 KiB on both ends; a connection that does not read is given up on takeover and on DISCONNECT; 5000 retained messages at once and 14 MiB that wait are delivered; a PUBLISH in front of a malformed packet (5.0 [MQTT-3.3.1-4]) or of a packet above a limit is delivered; set limits and a set close timeout"
 ours         = "tests/runtime_backlog.rs::*"
+
+[[spec_test]]
+designed_for = "The Will of a connection whose session is taken over (5.0 §3.1.4 [MQTT-3.1.4-3], §3.1.3.2.2 [MQTT-3.1.3-9]; 3.1.1 [MQTT-3.1.2-8], [MQTT-3.1.4-2]): published once, after the Drop and the CONNACK (5.0 [MQTT-3.2.0-1]), stored if retained; with a Will Delay Interval only when the takeover ends the session (Clean Start 1, or Session Expiry Interval 0 on the existing connection); nothing without a Will; the Will of the new CONNECT at the end of the new connection; in the broker core as 5.0 packets and 3.1.1 bytes, in the registry (also when the Will does not fit into the queue of the new connection), and over real sockets on TCP / TLS / WebSocket for 5.0 and 3.1.1 and across the two versions"
+ours         = "tests/broker_flow.rs (the will of a connection that is taken over), tests/v311_flow.rs::the_will_is_published_when_the_session_is_taken_over, src/runtime/mod.rs::tests (takeover), tests/runtime_connections.rs::*takeover_publishes_the_will*, ::tcp_v5_a_session_subscribed_to_the_will_of_its_old_connection_gets_it_after_the_connack, ::tcp_v5_a_delayed_will_is_not_published_when_its_session_continues"
 
 [[spec_test]]
 designed_for = "The memory count of a queued packet (every packet type, every property with a buffer, capacity not length, never less than the length on the wire); what the queue of a connection takes: up to the limit, one packet into an empty queue whatever its size, counted until written, closed at the packet that does not fit; the registry: Will after the packet that did not fit, answers that do not fit, a resumed session whose backlog does not fit"

@@ -48,8 +48,8 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **311** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+163** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **320** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+175** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -57,7 +57,8 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   listener; 22 a property in the wrong packet, the limits on one packet
   and the wait for CONNECT; 4 the memory a decoded packet takes; 42 what
   waits for a connection, the time closing takes and a WebSocket message
-  of many packets, 3 of them by the memory it takes). 474 total; the
+  of many packets, 3 of them by the memory it takes; 12 the Will of a
+  connection whose session is taken over). 495 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
   `tests/runtime_backlog.rs` about 20. CI's
   workspace build does not enable `runtime`;
@@ -220,6 +221,31 @@ closed — a 5.0 client is sent DISCONNECT with Reason Code 0x8E first (5.0
 `[MQTT-3.1.4-3]`), a 3.1.1 client gets no packet (3.1.1
 `[MQTT-3.1.4-2]`). The old connection is not read from that moment on,
 and its socket is given up as a whole (see **Closing** below).
+
+**The Will of the connection that is taken over** is published at the
+takeover, once (5.0 `[MQTT-3.1.4-3]`, 3.1.1 `[MQTT-3.1.2-8]`). The broker
+core decides (`Broker::connect` → `take_over`) and returns it after the
+Drop and the CONNACK:
+
+| the takeover | the Will of the existing connection |
+|---|---|
+| ends the session: Clean Start 1 on the new CONNECT, or Session Expiry Interval 0 or absent on the existing connection | published, whatever its Will Delay Interval (5.0 §3.1.4) |
+| session continues, Will Delay Interval 0 or absent (every 3.1.1 Will) | published: the network connection is closed |
+| session continues, Will Delay Interval above 0 | not published, discarded (5.0 `[MQTT-3.1.3-9]`) |
+
+A session that continues and is subscribed to the Will topic is sent the
+Will on the new connection, after its CONNACK (5.0 `[MQTT-3.2.0-1]`). The
+registry queues the Will to the connections of the other subscribers once
+the new connection is registered; the end of the old connection publishes
+nothing more, and the Will of the new CONNECT is published when the new
+connection ends. The Will Delay Interval is a timer nowhere: when a
+connection is lost, its Will is published at once.
+
+Open, and pinned by `tests/broker_flow.rs::a_second_connection_with_the_same_client_id_takes_the_session_over`:
+a session with Session Expiry Interval 0 that is taken over with Clean
+Start 0 is kept (Session Present 1, subscriptions and all), where 5.0
+§3.1.2.11.2 has it end with its network connection. Its Will is published
+as the table says.
 
 **Maximum packet size.** `Server::with_max_packet_size(bytes)`, default
 `DEFAULT_MAX_PACKET_SIZE` = 8 MiB (the protocol allows 268 435 460 bytes;
