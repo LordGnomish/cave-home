@@ -242,6 +242,44 @@ fn the_will_is_published_and_retained_unless_disconnect_discards_it() -> TestRes
 }
 
 #[test]
+fn the_will_is_published_when_the_session_is_taken_over() -> TestResult {
+    // Will Topic "t/w", Will Message "bye", and the PUBLISH that carries
+    // them to the subscriber of "t/#".
+    let will = [0x00, 0x03, b't', b'/', b'w', 0x00, 0x03, b'b', b'y', b'e'];
+    let published = [0x30, 0x08, 0x00, 0x03, b't', b'/', b'w', b'b', b'y', b'e'];
+    // Connect Flags: Will Flag is 0x04, Clean Session 0x02. The CONNACK
+    // that follows a stored session has Session Present 1.
+    for (first, second, connack) in [
+        (0x06, 0x02, ACCEPTED),
+        (0x04, 0x00, [0x20, 0x02, 0x01, 0x00]),
+        (0x04, 0x02, ACCEPTED),
+    ] {
+        let mut broker = open_broker();
+        connect(&mut broker, &hello(0x02, "s", &[]))?;
+        assert_eq!(send(&mut broker, "s", &SUBSCRIBE)?, [to("s", &SUBACK)]);
+        connect(&mut broker, &hello(first, "w", &will))?;
+        // [MQTT-3.1.4-2]: "the Server MUST disconnect the existing Client",
+        // and [MQTT-3.1.2-8]: "The Will Message MUST be published when the
+        // Network Connection is subsequently closed unless the Will Message
+        // has been deleted by the Server on receipt of a DISCONNECT Packet".
+        // [MQTT-3.2.0-1]: the CONNACK is the first packet for the new
+        // connection.
+        assert_eq!(
+            connect(&mut broker, &hello(second, "w", &[]))?,
+            [
+                ("w".to_owned(), None),
+                to("w", &connack),
+                to("s", &published)
+            ],
+            "{first:#04x} taken over by {second:#04x}"
+        );
+        // Once: the new connection has no Will.
+        assert_eq!(wire(broker.network_disconnect("w")), []);
+    }
+    Ok(())
+}
+
+#[test]
 fn refusals_of_the_broker_fit_into_3_1_1_packets() -> TestResult {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
