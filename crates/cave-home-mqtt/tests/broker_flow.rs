@@ -1511,6 +1511,254 @@ fn a_reconnect_replaces_or_removes_the_will() {
     );
 }
 
+// ---- the will of a connection that is taken over (§3.1.4, §3.1.3.2.2) -------------------
+
+/// The `Drop` that closes the connection of `dier` when a second connection
+/// takes its session over (`[MQTT-3.1.4-3]`).
+fn dier_taken_over() -> Action {
+    Action::Drop {
+        client_id: "dier".to_owned(),
+        reason: ReasonCode::SessionTakenOver,
+    }
+}
+
+/// `dier` with an at-least-once will that has `will_properties`, and a
+/// session that lasts `session_expiry` seconds after the connection.
+fn dier_with(clean_start: bool, session_expiry: u32, will_properties: Vec<Property>) -> ConnectV5 {
+    ConnectV5 {
+        will: Some(Will {
+            topic: "home/dier/status".to_owned(),
+            payload: Bytes::from_static(b"offline"),
+            qos: QoS::AtLeastOnce,
+            retain: false,
+            properties: will_properties,
+        }),
+        ..connect("dier", clean_start, session_expiry)
+    }
+}
+
+/// The PUBLISH packets among `actions`: receiver, topic and payload.
+fn published(actions: &[Action]) -> Vec<(&str, &str, &[u8])> {
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send {
+                client_id,
+                packet: PacketV5::Publish(message),
+            } => Some((
+                client_id.as_str(),
+                message.topic.as_str(),
+                &message.payload[..],
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_takeover_publishes_the_will_of_the_existing_connection() {
+    // [MQTT-3.1.4-3]: "If the existing Client has a Will Message, that Will
+    // Message is published as described in section 3.1.2.5." The existing
+    // connection is dropped, the new one is acknowledged, then the will
+    // goes to its subscribers.
+    let mut b = watched_broker();
+    b.connect(dier(QoS::AtLeastOnce, false));
+    assert_eq!(
+        b.connect(connect("dier", true, 0)),
+        [
+            dier_taken_over(),
+            connack("dier", false),
+            deliver("watcher", will_message(1))
+        ]
+    );
+    // It is published exactly once: not when the new connection, which has
+    // no will, is taken over or lost in its turn.
+    assert_eq!(
+        b.connect(connect("dier", true, 0)),
+        [dier_taken_over(), connack("dier", false)]
+    );
+    assert_eq!(b.network_disconnect("dier"), []);
+    assert_eq!(b.retained_count(), 0);
+}
+
+#[test]
+fn a_takeover_stores_a_retained_will_like_the_loss_of_the_connection_does() {
+    let mut b = watched_broker();
+    b.connect(dier(QoS::ExactlyOnce, true));
+    assert_eq!(
+        b.connect(connect("dier", true, 0)),
+        [
+            dier_taken_over(),
+            connack("dier", false),
+            deliver("watcher", will_message(1))
+        ]
+    );
+    // §3.1.2.7 [MQTT-3.1.2-15]: with Will Retain 1 the will is published as
+    // a retained message, so a later subscription is sent it with RETAIN 1.
+    assert_eq!(b.retained_count(), 1);
+    assert_eq!(
+        b.handle(
+            "watcher",
+            subscribe(2, vec![sub("home/#", QoS::AtMostOnce)])
+        ),
+        [
+            suback("watcher", 2, &[ReasonCode::Success]),
+            deliver(
+                "watcher",
+                PublishV5 {
+                    retain: true,
+                    qos: QoS::AtMostOnce,
+                    packet_id: None,
+                    ..will_message(0)
+                }
+            ),
+        ]
+    );
+    assert_eq!(b.network_disconnect("dier"), []);
+}
+
+#[test]
+fn a_takeover_of_a_connection_without_a_will_publishes_nothing() {
+    let mut b = watched_broker();
+    b.connect(connect("dier", true, 0));
+    // The will in the new CONNECT is the will of the new connection.
+    assert_eq!(
+        b.connect(dier(QoS::AtLeastOnce, false)),
+        [dier_taken_over(), connack("dier", false)]
+    );
+    assert_eq!(b.retained_count(), 0);
+}
+
+#[test]
+fn the_will_of_the_new_connection_is_published_at_its_own_end() {
+    let mut b = watched_broker();
+    b.connect(dier(QoS::AtLeastOnce, false));
+    let second = ConnectV5 {
+        will: Some(Will {
+            topic: "home/dier/status".to_owned(),
+            payload: Bytes::from_static(b"second"),
+            qos: QoS::AtMostOnce,
+            retain: false,
+            properties: vec![],
+        }),
+        ..connect("dier", true, 0)
+    };
+    // The takeover publishes the will of the existing connection, not the
+    // one the new CONNECT carries.
+    assert_eq!(
+        b.connect(second),
+        [
+            dier_taken_over(),
+            connack("dier", false),
+            deliver("watcher", will_message(1))
+        ]
+    );
+    // §3.1.2.5: that one is published when the new connection is lost, once.
+    assert_eq!(
+        b.network_disconnect("dier"),
+        [deliver(
+            "watcher",
+            publish("home/dier/status", QoS::AtMostOnce, None, b"second")
+        )]
+    );
+    assert_eq!(b.network_disconnect("dier"), []);
+}
+
+#[test]
+fn a_will_without_delay_is_published_when_its_session_continues() {
+    // §3.1.4, non-normative: "If the Will Delay Interval of the existing
+    // Network Connection is 0 and there is a Will Message, it will be sent
+    // because the Network Connection is closed." §3.1.3.2.2: the default
+    // of an absent Will Delay Interval is 0.
+    for will_properties in [vec![], vec![Property::WillDelayInterval(0)]] {
+        let mut b = watched_broker();
+        b.connect(dier_with(false, 300, will_properties.clone()));
+        let actions = b.connect(connect("dier", false, 300));
+        assert!(
+            actions.starts_with(&[dier_taken_over(), connack("dier", true)]),
+            "{will_properties:?}: {actions:?}"
+        );
+        assert_eq!(
+            published(&actions),
+            [("watcher", "home/dier/status", &b"offline"[..])],
+            "{will_properties:?}"
+        );
+        assert_eq!(b.network_disconnect("dier"), [], "{will_properties:?}");
+    }
+}
+
+#[test]
+fn a_delayed_will_is_not_published_when_its_session_continues() {
+    // [MQTT-3.1.3-9]: "If a new Network Connection to this Session is made
+    // before the Will Delay Interval has passed, the Server MUST NOT send
+    // the Will Message."
+    let mut b = watched_broker();
+    b.connect(dier_with(false, 300, vec![Property::WillDelayInterval(30)]));
+    assert_eq!(
+        b.connect(connect("dier", false, 300)),
+        [dier_taken_over(), connack("dier", true)]
+    );
+    // It is not kept for later either: the new connection has no will.
+    assert_eq!(b.network_disconnect("dier"), []);
+}
+
+#[test]
+fn a_delayed_will_is_published_when_the_takeover_ends_its_session() {
+    // §3.1.4, non-normative: "If the Session Expiry Interval of the
+    // existing Network Connection is 0, or the new Network Connection has
+    // Clean Start set to 1 then if the existing Network Connection has a
+    // Will Message it will be sent because the original Session is ended on
+    // the takeover."
+    let delayed = || vec![Property::WillDelayInterval(30)];
+    let offline = [("watcher", "home/dier/status", &b"offline"[..])];
+
+    // Clean Start 1 on the new connection.
+    let mut b = watched_broker();
+    b.connect(dier_with(false, 300, delayed()));
+    assert_eq!(published(&b.connect(connect("dier", true, 300))), offline);
+    assert_eq!(b.network_disconnect("dier"), []);
+
+    // Session Expiry Interval 0 on the existing connection (§3.1.2.11.2:
+    // "If the Session Expiry Interval is absent the value 0 is used.").
+    let mut b = watched_broker();
+    b.connect(dier_with(false, 0, delayed()));
+    assert_eq!(published(&b.connect(connect("dier", false, 300))), offline);
+    assert_eq!(b.network_disconnect("dier"), []);
+}
+
+#[test]
+fn a_session_subscribed_to_its_own_will_is_sent_it_after_the_connack() {
+    let own_status = || subscribe(1, vec![sub("home/dier/#", QoS::AtLeastOnce)]);
+
+    // The session continues on the new connection and has a subscription
+    // that matches the will of the old one. [MQTT-3.2.0-1]: the CONNACK is
+    // the first packet the new connection is sent; the will follows it.
+    let mut b = broker();
+    b.connect(dier_with(false, 300, vec![]));
+    b.handle("dier", own_status());
+    assert_eq!(
+        b.connect(connect("dier", false, 300)),
+        [
+            dier_taken_over(),
+            connack("dier", true),
+            deliver(
+                "dier",
+                publish("home/dier/status", QoS::AtLeastOnce, Some(1), b"offline")
+            )
+        ]
+    );
+
+    // Clean Start 1 ends the session, and its subscriptions with it
+    // ([MQTT-3.1.2-4]): the new connection is sent the CONNACK only.
+    let mut b = broker();
+    b.connect(dier_with(false, 300, vec![]));
+    b.handle("dier", own_status());
+    assert_eq!(
+        b.connect(connect("dier", true, 300)),
+        [dier_taken_over(), connack("dier", false)]
+    );
+}
+
 // ---- automation hook -------------------------------------------------------------------
 
 struct Recorder {
