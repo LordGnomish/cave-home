@@ -137,6 +137,13 @@ impl State {
     /// §3.2.2.3.6); a 3.1.1 CONNACK has no properties, and the connection's
     /// writer leaves it out.
     ///
+    /// The Will of the connection that is taken over is published as the
+    /// broker decides (5.0 `[MQTT-3.1.4-3]`, `[MQTT-3.1.3-9]`, 3.1.1
+    /// `[MQTT-3.1.2-8]`): it is queued to the connections of the clients
+    /// subscribed to it, and to the new connection, after its CONNACK, when
+    /// the session continues and is itself subscribed to it. The end of the
+    /// old connection publishes nothing more ([`Self::disconnect`]).
+    ///
     /// With the CONNACK the connection is sent what a resumed session had
     /// waiting. If that does not fit into its queue, the connection is
     /// closed like any other for which a packet does not fit
@@ -172,6 +179,7 @@ impl State {
         };
 
         let mut fits = true;
+        let mut for_others = Vec::new();
         for action in actions {
             match action {
                 // Accepted, and the client identifier was connected: the
@@ -184,22 +192,30 @@ impl State {
                         existing.close(reason);
                     }
                 }
-                // The CONNACK and the messages a resumed session had
-                // waiting, all for the connection that sent the CONNECT.
-                Action::Send { mut packet, .. } => {
+                // The CONNACK, then the Will of a connection that was taken
+                // over if the session subscribed to it, and the messages a
+                // resumed session had waiting: what the broker addresses to
+                // the client is for the connection that sent the CONNECT.
+                Action::Send {
+                    client_id: receiver,
+                    mut packet,
+                } if receiver == client_id => {
                     if let PacketV5::ConnAck(ack) = &mut packet {
                         ack.properties
                             .push(Property::MaximumPacketSize(limits.max_packet_size));
                     }
                     fits &= outbox.send(packet).is_ok();
                 }
+                // The Will of a connection that was taken over, for the
+                // other clients subscribed to it.
+                for_other @ Action::Send { .. } => for_others.push(for_other),
             }
         }
         if !fits {
             // The broker has accepted the CONNECT and takes the client for
             // connected; the connection is not registered.
-            let actions = self.lost(&client_id);
-            self.apply(actions);
+            for_others.extend(self.lost(&client_id));
+            self.apply(for_others);
             return None;
         }
         self.last_conn += 1;
@@ -211,6 +227,7 @@ impl State {
                 outbox: outbox.clone(),
             },
         );
+        self.apply(for_others);
         Some(Registration { client_id, conn_id })
     }
 

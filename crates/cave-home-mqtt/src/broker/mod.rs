@@ -129,7 +129,8 @@ impl Broker {
     // ---- CONNECT ---------------------------------------------------------
 
     /// §3.1 — process a CONNECT, returning the CONNACK plus any takeover
-    /// drop and queued-message deliveries.
+    /// drop, the Will of the connection that was taken over, and
+    /// queued-message deliveries.
     pub fn connect(&mut self, mut c: ConnectV5) -> Vec<Action> {
         let mut actions = Vec::new();
         let username = c.username.clone();
@@ -166,13 +167,8 @@ impl Broker {
             (c.client_id.clone(), false)
         };
 
-        // §3.1.4.3 — a second connection with the same id takes over.
-        if self.sessions.get(&client_id).is_some_and(|s| s.connected) {
-            actions.push(Action::Drop {
-                client_id: client_id.clone(),
-                reason: ReasonCode::SessionTakenOver,
-            });
-        }
+        // §3.1.4 — a second connection with the same id takes over.
+        let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
 
         let session_expiry = session_expiry_from(&c.properties);
         let session_present = if c.clean_start {
@@ -194,8 +190,6 @@ impl Broker {
         }
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
-        } else {
-            self.wills.remove(&client_id);
         }
 
         self.metrics.on_client_connected();
@@ -216,6 +210,14 @@ impl Broker {
             }),
         });
 
+        // The Will of a connection that was taken over, after the CONNACK:
+        // a session that continues may itself be subscribed to its topic,
+        // and the CONNACK is the first packet for the new connection
+        // ([MQTT-3.2.0-1]). A session that ended has no subscriptions left.
+        if let Some(w) = old_will {
+            actions.extend(self.publish_will(&client_id, &w));
+        }
+
         // Deliver anything queued while the (resumed) session was offline.
         if session_present {
             if let Some(sess) = self.sessions.get_mut(&client_id) {
@@ -232,6 +234,35 @@ impl Broker {
             }
         }
         actions
+    }
+
+    /// §3.1.4 `[MQTT-3.1.4-3]` — a CONNECT for the client identifier of a
+    /// connected client takes the session over: the existing connection is
+    /// to be closed (`Drop`), and its Will is published as §3.1.2.5
+    /// describes. Returns that Will if it is to be published. It is not,
+    /// and is discarded, when the session continues on the new connection
+    /// (no Clean Start 1, and a Session Expiry Interval other than 0 on the
+    /// existing connection) and the Will has a Will Delay Interval other
+    /// than 0, which a new connection to the session cancels (§3.1.3.2.2
+    /// `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is always published
+    /// (3.1.1 `[MQTT-3.1.2-8]`).
+    ///
+    /// Whether or not a connection is taken over, the Will stored under the
+    /// client identifier does not outlive the CONNECT.
+    fn take_over(
+        &mut self,
+        client_id: &str,
+        clean_start: bool,
+        actions: &mut Vec<Action>,
+    ) -> Option<Will> {
+        let will = self.wills.remove(client_id);
+        let existing = self.sessions.get(client_id).filter(|s| s.connected)?;
+        let session_ends = clean_start || existing.session_expiry_secs == 0;
+        actions.push(Action::Drop {
+            client_id: client_id.to_owned(),
+            reason: ReasonCode::SessionTakenOver,
+        });
+        will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
 
     // ---- Post-CONNECT packet dispatch ------------------------------------
@@ -608,27 +639,33 @@ impl Broker {
     pub fn network_disconnect(&mut self, client_id: &str) -> Vec<Action> {
         let mut actions = Vec::new();
         if let Some(will) = self.wills.remove(client_id) {
-            if will.retain && self.config.retain_available {
-                self.retained.apply(
-                    &will.topic,
-                    RetainedMessage {
-                        payload: will.payload.clone(),
-                        qos: will.qos,
-                        properties: will.properties.clone(),
-                    },
-                );
-            }
-            let (_n, will_actions) = self.route_publish(
-                Some(client_id),
-                &will.topic,
-                will.qos,
-                &will.payload,
-                &will.properties,
-                will.retain,
-            );
-            actions.extend(will_actions);
+            actions.extend(self.publish_will(client_id, &will));
         }
         self.detach(client_id);
+        actions
+    }
+
+    /// §3.1.2.5 — publish `will`, the Will Message of `client_id`: stored if
+    /// it is to be retained, and routed to the matching subscriptions.
+    fn publish_will(&mut self, client_id: &str, will: &Will) -> Vec<Action> {
+        if will.retain && self.config.retain_available {
+            self.retained.apply(
+                &will.topic,
+                RetainedMessage {
+                    payload: will.payload.clone(),
+                    qos: will.qos,
+                    properties: will.properties.clone(),
+                },
+            );
+        }
+        let (_n, actions) = self.route_publish(
+            Some(client_id),
+            &will.topic,
+            will.qos,
+            &will.payload,
+            &will.properties,
+            will.retain,
+        );
         actions
     }
 
@@ -660,6 +697,18 @@ fn session_expiry_from(props: &[Property]) -> u32 {
         .iter()
         .find_map(|p| match p {
             Property::SessionExpiryInterval(v) => Some(*v),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// §3.1.3.2.2 — read the Will Delay Interval of the Will Properties
+/// (default 0).
+fn will_delay_from(props: &[Property]) -> u32 {
+    props
+        .iter()
+        .find_map(|p| match p {
+            Property::WillDelayInterval(v) => Some(*v),
             _ => None,
         })
         .unwrap_or(0)
