@@ -359,10 +359,7 @@ fn insecure_rustls_config() -> Result<Arc<rustls::ClientConfig>> {
         }
     }
 
-    // The provider rustls selects from its crate features: ring, the only one
-    // this workspace enables. `ring::default_provider()` is deprecated since
-    // rustls 0.23.48; the default builder is the remaining public route to it.
-    let provider = Arc::clone(rustls::ClientConfig::builder().crypto_provider());
+    let provider = ring_provider();
     let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?
@@ -370,6 +367,20 @@ fn insecure_rustls_config() -> Result<Arc<rustls::ClientConfig>> {
         .with_custom_certificate_verifier(Arc::new(AcceptAny(provider)))
         .with_no_client_auth();
     Ok(Arc::new(config))
+}
+
+/// The crypto provider every rustls configuration of this crate is built
+/// with: the ring provider of rustls.
+///
+/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
+/// post-quantum algorithms") and has no other constructor for the ring
+/// provider before 0.24, where the provider moves to a crate of its own.
+#[expect(
+    deprecated,
+    reason = "the only constructor of the ring provider in rustls 0.23"
+)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 #[cfg(test)]

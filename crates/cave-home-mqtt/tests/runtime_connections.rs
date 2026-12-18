@@ -21,7 +21,7 @@ use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::tls::acceptor_from_pem;
+use cave_home_mqtt::runtime::tls::{acceptor_from_pem, ring_provider};
 use cave_home_mqtt::runtime::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_PACKET_SIZE, DEFAULT_MAX_PROPERTIES,
     DEFAULT_MAX_TOPIC_FILTERS, Server,
@@ -412,7 +412,8 @@ async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
     let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
-    let config = ClientConfig::builder()
+    let config = ClientConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
 
