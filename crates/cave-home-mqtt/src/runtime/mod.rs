@@ -1119,6 +1119,13 @@ mod tests {
         );
         assert_eq!(new.handed(), [connack(ReasonCode::Success)]);
 
+        // 5.0 [MQTT-3.1.4-3]: "If the existing Client has a Will Message,
+        // that Will Message is published". It is handed to the connection
+        // of its subscriber; the new connection was handed its CONNACK and
+        // nothing else.
+        let first = publish("gone/lamp", b"first", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(first)]);
+
         // A packet that arrives on the old connection now does not reach the
         // broker: it is neither routed nor acknowledged to anybody.
         let late = publish("from/old", b"late", QoS::AtLeastOnce, Some(7));
@@ -1140,6 +1147,95 @@ mod tests {
         state.disconnect(&new_registration);
         state.disconnect(&old_registration);
         assert_eq!(watcher.handed(), []);
+        Ok(())
+    }
+
+    /// CONNECT of the lamp for a session that outlives its connection (5.0
+    /// §3.1.2.11.2) and is not started afresh.
+    fn lamp_with_a_session(will: &'static [u8]) -> ConnectV5 {
+        ConnectV5 {
+            clean_start: false,
+            properties: vec![Property::SessionExpiryInterval(3600)],
+            ..connect("lamp", Some(will), None)
+        }
+    }
+
+    /// The CONNACK a writer is handed when the connection continues a
+    /// session.
+    fn connack_session_present() -> Handed {
+        Handed::Packet(PacketV5::ConnAck(ConnAckV5 {
+            session_present: true,
+            reason_code: ReasonCode::Success,
+            properties: vec![Property::MaximumPacketSize(LIMITS.max_packet_size)],
+        }))
+    }
+
+    #[test]
+    fn a_session_subscribed_to_the_will_of_its_old_connection_gets_it_after_the_connack()
+    -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let old = Connection::new();
+        let old_registration = state
+            .connect(lamp_with_a_session(b"first"), &old.outbox, LIMITS)
+            .ok_or("the first CONNECT was refused")?;
+        assert!(state.handle(&old_registration, subscribe("gone/#", QoS::AtMostOnce)));
+        let mut new = Connection::new();
+        let new_registration = state
+            .connect(lamp_with_a_session(b"second"), &new.outbox, LIMITS)
+            .ok_or("the second CONNECT was refused")?;
+
+        // The session goes on, with its subscription, on the new connection.
+        // 5.0 [MQTT-3.2.0-1]: the CONNACK comes before any other packet; the
+        // Will of the old connection follows it. The watcher gets it once.
+        let first = publish("gone/lamp", b"first", QoS::AtMostOnce, None);
+        assert_eq!(
+            new.handed(),
+            [connack_session_present(), Handed::Packet(first.clone())]
+        );
+        assert_eq!(watcher.handed(), [Handed::Packet(first)]);
+
+        // The end of the old connection publishes neither that Will again
+        // nor the Will of the new connection.
+        state.disconnect(&old_registration);
+        assert_eq!(watcher.handed(), []);
+        assert_eq!(new.handed(), []);
+        assert!(state.handle(&new_registration, PacketV5::PingReq));
+        assert_eq!(new.handed(), [Handed::Packet(PacketV5::PingResp)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_will_that_does_not_fit_after_the_connack_closes_the_connection_that_took_over()
+    -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let old = Connection::new();
+        let old_registration = state
+            .connect(lamp_with_a_session(b"first"), &old.outbox, LIMITS)
+            .ok_or("the first CONNECT was refused")?;
+        assert!(state.handle(&old_registration, subscribe("gone/#", QoS::AtMostOnce)));
+
+        // The queue of the new connection takes the CONNACK, as an empty
+        // queue takes any one packet, and has no room for the Will of the
+        // old connection, which the session subscribed to.
+        let mut new = Connection::with_room_for(1);
+        assert!(
+            state
+                .connect(lamp_with_a_session(b"second"), &new.outbox, LIMITS)
+                .is_none()
+        );
+        assert_eq!(new.handed(), [connack_session_present(), Handed::Close]);
+
+        // The watcher is handed the Will of the old connection all the
+        // same, and then the Will of the new one: the broker had accepted
+        // its CONNECT and hears that the connection is lost.
+        let first = publish("gone/lamp", b"first", QoS::AtMostOnce, None);
+        let second = publish("gone/lamp", b"second", QoS::AtMostOnce, None);
+        assert_eq!(
+            watcher.handed(),
+            [Handed::Packet(first), Handed::Packet(second)]
+        );
         Ok(())
     }
 

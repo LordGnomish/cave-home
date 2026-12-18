@@ -30,6 +30,7 @@ use cave_home_mqtt::v5::codec::{decode_v5, encode_v5};
 use cave_home_mqtt::v5::packet::{
     ConnectV5, PacketV5, PublishV5, RetainHandling, SubscribeV5, SubscriptionV5, Will,
 };
+use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use futures_util::{SinkExt, StreamExt};
 use std::io::ErrorKind;
@@ -755,6 +756,237 @@ async fn takeover_by_a_v311_client_closes_the_network_connection_of_a_v5_client(
 #[tokio::test]
 async fn takeover_by_a_v5_client_closes_the_network_connection_of_a_v311_client() -> TestResult {
     takeover_closes_the_old_network_connection(Listener::Tcp, Version::V311, Version::V5).await
+}
+
+// ---- the Will of a connection that is taken over ------------------------------------
+
+/// The existing client of a session that is taken over has a Will Message,
+/// and the takeover ends its session (Clean Start 1, Clean Session 1). The
+/// Will is published: 5.0 `[MQTT-3.1.4-3]`, "If the existing Client has a
+/// Will Message, that Will Message is published as described in section
+/// 3.1.2.5."; 3.1.1 `[MQTT-3.1.2-8]`, "The Will Message MUST be published
+/// when the Network Connection is subsequently closed unless the Will
+/// Message has been deleted by the Server on receipt of a DISCONNECT
+/// Packet". It is published once, to its subscribers and not to the new
+/// connection. When the old network connection has ended, neither that Will
+/// has been published again nor the Will of the new connection, which is
+/// published when the new connection ends.
+async fn takeover_publishes_the_will_of_the_old_network_connection(
+    listener: Listener,
+    old_version: Version,
+    new_version: Version,
+) -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let hello = Hello::new("lamp");
+    let first = hello.clone().will("gone/lamp", b"first");
+    let mut old = broker.client(listener, old_version, &first).await?;
+    let second = hello.will("gone/lamp", b"second");
+    let mut new = broker.client(listener, new_version, &second).await?;
+
+    // The Will of the old connection is the next packet for the watcher.
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"first")?)
+        .await?;
+
+    // The old connection is closed and its socket given up: its end has
+    // reached the broker.
+    if old_version == Version::V5 {
+        old.expect(&disconnect(0x8e)).await?;
+    }
+    old.expect_closed().await?;
+    old.expect_network_connection_closed().await?;
+
+    // The new connection has been sent its CONNACK and nothing else. Up to
+    // the marker the watcher has been sent nothing either: no second copy
+    // of the old Will, and not the Will of the new connection.
+    new.expect_served().await?;
+    let marker = Version::V5.publish("from/marker", b"end")?;
+    watcher.send(&marker).await?;
+    watcher.expect(&marker).await?;
+
+    // The Will of the new connection is published at its own end, once.
+    drop(new);
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"second")?)
+        .await?;
+    watcher.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_v5_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tcp,
+        Version::V5,
+        Version::V5,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn tcp_v311_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tcp,
+        Version::V311,
+        Version::V311,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn tls_v5_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tls,
+        Version::V5,
+        Version::V5,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn tls_v311_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tls,
+        Version::V311,
+        Version::V311,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn websocket_v5_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Ws,
+        Version::V5,
+        Version::V5,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn websocket_v311_takeover_publishes_the_will_of_the_old_network_connection() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Ws,
+        Version::V311,
+        Version::V311,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn takeover_by_a_v311_client_publishes_the_will_of_a_v5_client() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tcp,
+        Version::V5,
+        Version::V311,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn takeover_by_a_v5_client_publishes_the_will_of_a_v311_client() -> TestResult {
+    takeover_publishes_the_will_of_the_old_network_connection(
+        Listener::Tcp,
+        Version::V311,
+        Version::V5,
+    )
+    .await
+}
+
+/// CONNECT of the 5.0 client "lamp" for a session that outlives its network
+/// connection by five minutes and is not started afresh (Clean Start 0,
+/// Session Expiry Interval 300; 5.0 §3.1.2.11.2), with the Will `message`
+/// on "gone/lamp" and `will_properties`.
+fn lamp_with_a_session(
+    message: &'static [u8],
+    will_properties: Vec<Property>,
+) -> Result<Vec<u8>, TestError> {
+    v5(&PacketV5::Connect(ConnectV5 {
+        client_id: "lamp".to_owned(),
+        clean_start: false,
+        keep_alive_secs: 0,
+        properties: vec![Property::SessionExpiryInterval(300)],
+        will: Some(Will {
+            topic: "gone/lamp".to_owned(),
+            payload: Bytes::from_static(message),
+            qos: QoS::AtMostOnce,
+            retain: false,
+            properties: will_properties,
+        }),
+        username: None,
+        password: None,
+    }))
+}
+
+/// A 5.0 client on the TCP listener whose CONNECT `connect` the broker has
+/// accepted, and the Session Present flag of its CONNACK (5.0 §3.2.2.1.1).
+async fn accepted(broker: &Listeners, connect: &[u8]) -> Result<(Link, bool), TestError> {
+    let mut link = broker.link(Listener::Tcp).await?;
+    link.send(connect).await?;
+    let connack = link.next().await?.ok_or("closed instead of a CONNACK")?;
+    match decode_v5(&connack)? {
+        (PacketV5::ConnAck(ack), _) if ack.reason_code == ReasonCode::Success => {
+            Ok((link, ack.session_present))
+        }
+        (other, _) => Err(format!("expected a CONNACK that accepts, got {other:?}").into()),
+    }
+}
+
+#[tokio::test]
+async fn tcp_v5_a_session_subscribed_to_the_will_of_its_old_connection_gets_it_after_the_connack()
+-> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let (mut old, session_present) =
+        accepted(&broker, &lamp_with_a_session(b"first", vec![])?).await?;
+    assert!(!session_present);
+    old.send(&Version::V5.subscribe("gone/#")?).await?;
+    old.expect(&Version::V5.suback()).await?;
+
+    // The session continues on the new connection, with its subscription.
+    // 5.0 [MQTT-3.2.0-1]: "The Server MUST send a CONNACK with a 0x00
+    // (Success) Reason Code before sending any Packet other than AUTH". The
+    // Will of the old connection (no Will Delay Interval: published because
+    // the network connection is closed, 5.0 §3.1.4) follows the CONNACK.
+    let (mut new, session_present) =
+        accepted(&broker, &lamp_with_a_session(b"second", vec![])?).await?;
+    assert!(session_present);
+    new.expect(&Version::V5.publish("gone/lamp", b"first")?)
+        .await?;
+    old.expect(&disconnect(0x8e)).await?;
+    old.expect_closed().await?;
+    old.expect_network_connection_closed().await?;
+    // Once, and nothing of the Will of the new connection.
+    new.expect_served().await
+}
+
+#[tokio::test]
+async fn tcp_v5_a_delayed_will_is_not_published_when_its_session_continues() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let delayed = lamp_with_a_session(b"first", vec![Property::WillDelayInterval(30)])?;
+    let (mut old, _) = accepted(&broker, &delayed).await?;
+
+    // 5.0 [MQTT-3.1.3-9]: "If a new Network Connection to this Session is
+    // made before the Will Delay Interval has passed, the Server MUST NOT
+    // send the Will Message."
+    let (mut new, session_present) =
+        accepted(&broker, &lamp_with_a_session(b"second", vec![])?).await?;
+    assert!(session_present);
+    old.expect(&disconnect(0x8e)).await?;
+    old.expect_closed().await?;
+    old.expect_network_connection_closed().await?;
+    new.expect_served().await?;
+    let marker = Version::V5.publish("from/marker", b"end")?;
+    watcher.send(&marker).await?;
+    watcher.expect(&marker).await?;
+
+    // The Will of the new connection, which has no delay, is published at
+    // the end of that connection.
+    drop(new);
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"second")?)
+        .await?;
+    watcher.expect_served().await
 }
 
 // ---- maximum packet size ------------------------------------------------------------
