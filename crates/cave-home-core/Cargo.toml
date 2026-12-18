@@ -21,7 +21,6 @@ serde_json  = "1"
 thiserror   = "2"
 time        = { version = "0.3", features = ["formatting", "parsing", "macros", "serde"] }
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
-tracing     = "0.1"
 uuid        = { version = "1", features = ["v4", "serde"] }
 # Template engine — minijinja is a Jinja2 implementation, the same template
 # language HA's `homeassistant/helpers/template.py` builds on (HA uses Python
