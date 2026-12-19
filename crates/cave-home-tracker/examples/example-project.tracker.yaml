@@ -1,23 +1,21 @@
-# Example: the SAME `cave-home-tracker` binary, pointed at a different project.
+# Example `tracker.yaml`, written for a made-up project to show every field.
 #
-#   cave-home-tracker --config cave-runtime.tracker.yaml poll
-#   cave-home-tracker --config cave-runtime.tracker.yaml measure
-#   cave-home-tracker --config cave-runtime.tracker.yaml report
+#   cave-home-tracker --config example-project.tracker.yaml poll
+#   cave-home-tracker --config example-project.tracker.yaml measure
+#   cave-home-tracker --config example-project.tracker.yaml report
 #
-# Nothing in the binary is cave-home specific — the project name, source root,
-# upstreams and subsystem→crate mapping all come from this file. This is why a
-# separate `cave-runtime-tracker` is unnecessary: one generic tracker, two (or
-# N) configs.
+# The project name, source root, upstreams and subsystem→crate mapping all come
+# from this file; the binary carries none of them.
 
-project: cave-runtime
-root: ~/Code/cave-runtime
-work_dir: ~/.cache/cave-runtime-tracker
+project: example-project
+root: ~/Code/example-project
+work_dir: ~/.cache/example-project-tracker
 
 upstreams:
   - name: tokio
     repo: https://github.com/tokio-rs/tokio
     languages: [rust]
-    note: "example upstream — replace with cave-runtime's real upstreams"
+    note: "example upstream — replace with the project's real upstreams"
   - name: wasmtime
     repo: https://github.com/bytecodealliance/wasmtime
     languages: [rust]

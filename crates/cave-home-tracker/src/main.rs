@@ -23,7 +23,7 @@ use cave_home_tracker::measure::{CargoTestRunner, Measurer, NoopTestRunner, Test
 use cave_home_tracker::snapshot::SnapshotStore;
 use cave_home_tracker::{Result, dashboard, diff, report};
 
-/// Persistent upstream delta tracker for cave-home (and cave-runtime).
+/// Persistent upstream delta tracker for cave-home.
 #[derive(Debug, Parser)]
 #[command(name = "cave-home-tracker", version, about)]
 struct Cli {

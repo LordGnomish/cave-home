@@ -20,9 +20,8 @@
 //! 5. **dashboard** — expose the same numbers as Prometheus metrics on
 //!    `:9102/metrics` ([`metrics`], [`dashboard`]).
 //!
-//! The binary is **generic**: the same executable tracks cave-home or
-//! cave-runtime (or anything else) purely by pointing `--config` at a different
-//! `tracker.yaml`.
+//! The binary is **config-driven**: what it tracks comes entirely from the
+//! `tracker.yaml` that `--config` points at.
 
 pub mod config;
 pub mod dashboard;

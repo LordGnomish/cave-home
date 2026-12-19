@@ -19,3 +19,6 @@ Thumbs.db
 
 # Claude Code worktrees / agent scratch
 /.claude/
+
+# Scratch worktrees of local tooling; never part of this tree
+/.autopilot/
