@@ -283,10 +283,14 @@ fn a_second_connection_with_the_same_client_id_takes_the_session_over() {
         b.connect(connect("dup", true, 0)),
         [taken_over.clone(), connack("dup", false)]
     );
-    // Without clean start the session of the live connection is resumed.
+    // Clean Start 0 finds no session either. The session of the live
+    // connection has no Session Expiry Interval, and §3.1.2.11.2: "If it is
+    // set to 0, or is absent, the Session ends when the Network Connection
+    // is closed." [MQTT-3.2.2-3]: without Session State for the ClientID
+    // the Server "MUST set Session Present to 0 in the CONNACK packet".
     assert_eq!(
         b.connect(connect("dup", false, 0)),
-        [taken_over, connack("dup", true)]
+        [taken_over, connack("dup", false)]
     );
     assert_eq!(b.session_count(), 1);
 }
@@ -1757,6 +1761,245 @@ fn a_session_subscribed_to_its_own_will_is_sent_it_after_the_connack() {
         b.connect(connect("dier", true, 300)),
         [dier_taken_over(), connack("dier", false)]
     );
+}
+
+// ---- a takeover and the session of the existing connection (§3.1.2.11.2, §3.1.4) --------
+
+/// The `Drop` that closes the connection of "lamp" when a second connection
+/// takes its session over (`[MQTT-3.1.4-3]`).
+fn lamp_taken_over() -> Action {
+    Action::Drop {
+        client_id: "lamp".to_owned(),
+        reason: ReasonCode::SessionTakenOver,
+    }
+}
+
+/// A broker with the client "pub", and with "lamp" connected by `first` and
+/// subscribed to "home/#" at `QoS` 2.
+fn broker_with_lamp(first: ConnectV5) -> Broker {
+    let mut b = broker();
+    b.connect(connect("pub", true, 0));
+    b.connect(first);
+    b.handle("lamp", subscribe(1, vec![sub("home/#", QoS::ExactlyOnce)]));
+    b
+}
+
+/// What the broker does when "pub" publishes `payload` on "home/a" at
+/// `QoS` 1 under `packet_id`.
+fn published_by_pub(b: &mut Broker, packet_id: u16, payload: &'static [u8]) -> Vec<Action> {
+    b.handle(
+        "pub",
+        PacketV5::Publish(publish(
+            "home/a",
+            QoS::AtLeastOnce,
+            Some(packet_id),
+            payload,
+        )),
+    )
+}
+
+/// The message of [`published_by_pub`] as "lamp" is sent it, and the PUBACK
+/// for "pub".
+fn sent_to_lamp(packet_id: u16, payload: &'static [u8], lamp_packet_id: u16) -> [Action; 2] {
+    [
+        deliver(
+            "lamp",
+            publish("home/a", QoS::AtLeastOnce, Some(lamp_packet_id), payload),
+        ),
+        puback("pub", packet_id, ReasonCode::Success),
+    ]
+}
+
+#[test]
+fn a_takeover_of_a_session_without_session_expiry_has_session_present_0() {
+    // §3.1.2.11.2: "If the Session Expiry Interval is absent the value 0 is
+    // used. If it is set to 0, or is absent, the Session ends when the
+    // Network Connection is closed." A takeover closes the network
+    // connection of the existing client ([MQTT-3.1.4-3]), and §3.1.4,
+    // non-normative, says of this case that "the original Session is ended
+    // on the takeover". The new CONNECT finds no Session State, and with
+    // Clean Start 0 the Server then "MUST set Session Present to 0 in the
+    // CONNACK packet" ([MQTT-3.2.2-3]).
+    //
+    // What counts is the Session Expiry Interval of the existing
+    // connection: not how its session was started, and not the interval
+    // the new CONNECT asks for.
+    let existing = || {
+        [
+            connect("lamp", true, 0),
+            connect("lamp", false, 0),
+            ConnectV5 {
+                properties: vec![Property::SessionExpiryInterval(0)],
+                ..connect("lamp", false, 0)
+            },
+        ]
+    };
+    for first in existing() {
+        for new_session_expiry in [0, 300] {
+            let case = format!("{first:?}, then Session Expiry Interval {new_session_expiry}");
+            let mut b = broker_with_lamp(first.clone());
+            assert_eq!(
+                b.connect(connect("lamp", false, new_session_expiry)),
+                [lamp_taken_over(), connack("lamp", false)],
+                "{case}"
+            );
+            assert_eq!(b.session_count(), 2, "{case}");
+        }
+    }
+}
+
+#[test]
+fn the_subscriptions_of_a_session_that_ended_on_the_takeover_are_gone() {
+    // §4.1 counts the subscriptions of the client among the Session State
+    // in the Server; they end with the session.
+    let mut b = broker_with_lamp(connect("lamp", false, 0));
+    assert_eq!(
+        published_by_pub(&mut b, 5, b"one"),
+        sent_to_lamp(5, b"one", 1)
+    );
+
+    b.connect(connect("lamp", false, 0));
+    // The new connection has not subscribed to anything: it is not sent a
+    // message that matches the topic filter of the old session.
+    assert_eq!(
+        published_by_pub(&mut b, 6, b"two"),
+        [puback("pub", 6, ReasonCode::NoMatchingSubscribers)]
+    );
+}
+
+#[test]
+fn nothing_unacknowledged_is_left_of_a_session_that_ended_on_the_takeover() {
+    // §4.1: the Session State in the Server includes the "QoS 1 and QoS 2
+    // messages which have been sent to the Client, but have not been
+    // completely acknowledged." and the "QoS 2 messages which have been
+    // received from the Client, but have not been completely acknowledged."
+    let from_lamp = || PacketV5::Publish(publish("from/lamp", QoS::ExactlyOnce, Some(9), b"up"));
+    let routed = || {
+        [
+            deliver("pub", publish("from/lamp", QoS::AtMostOnce, None, b"up")),
+            pubrec("lamp", 9, ReasonCode::Success),
+        ]
+    };
+    let mut b = broker_with_lamp(connect("lamp", false, 0));
+    b.handle("pub", subscribe(1, vec![sub("from/lamp", QoS::AtMostOnce)]));
+    // The old connection is sent a message that it does not acknowledge,
+    // and sends one that it does not release.
+    assert_eq!(
+        published_by_pub(&mut b, 5, b"one"),
+        sent_to_lamp(5, b"one", 1)
+    );
+    assert_eq!(b.handle("lamp", from_lamp()), routed());
+
+    // The new connection is sent its CONNACK and no PUBLISH.
+    assert_eq!(published(&b.connect(connect("lamp", false, 0))), []);
+
+    // The new session has not received the PUBLISH with packet identifier
+    // 9: this one is a new message and is routed, not a repeat (§4.3.3).
+    assert_eq!(b.handle("lamp", from_lamp()), routed());
+    // And it has not been sent anything: when it has subscribed, its first
+    // message has the first packet identifier, which the old session had in
+    // use for the message that was not acknowledged.
+    assert_eq!(
+        b.handle("lamp", subscribe(2, vec![sub("home/#", QoS::AtLeastOnce)])),
+        [suback("lamp", 2, &[ReasonCode::GrantedQoS1])]
+    );
+    assert_eq!(
+        published_by_pub(&mut b, 6, b"two"),
+        sent_to_lamp(6, b"two", 1)
+    );
+}
+
+#[test]
+fn a_session_resumed_without_session_expiry_ends_on_the_next_takeover() {
+    // The session is stored while "lamp" is away (Session Expiry Interval
+    // 300), and a message is queued for it.
+    let mut b = broker_with_lamp(connect("lamp", false, 300));
+    assert_eq!(b.network_disconnect("lamp"), []);
+    assert_eq!(
+        published_by_pub(&mut b, 5, b"one"),
+        [puback("pub", 5, ReasonCode::Success)]
+    );
+    // The connection that resumes it is sent the message, does not
+    // acknowledge it, and has no Session Expiry Interval: from now on the
+    // session ends with this network connection (§3.1.2.11.2).
+    assert_eq!(
+        b.connect(connect("lamp", false, 0)),
+        [
+            connack("lamp", true),
+            deliver("lamp", publish("home/a", QoS::AtLeastOnce, Some(1), b"one"))
+        ]
+    );
+    // The takeover ends it: Session Present 0 ([MQTT-3.2.2-3]), the message
+    // is not sent again, and the subscription is gone.
+    assert_eq!(
+        b.connect(connect("lamp", false, 300)),
+        [lamp_taken_over(), connack("lamp", false)]
+    );
+    assert_eq!(
+        published_by_pub(&mut b, 6, b"two"),
+        [puback("pub", 6, ReasonCode::NoMatchingSubscribers)]
+    );
+}
+
+#[test]
+fn a_takeover_continues_a_session_with_a_session_expiry_interval() {
+    // [MQTT-3.2.2-3]: "If the Server accepts a connection with Clean Start
+    // set to 0 and the Server has Session State for the ClientID, it MUST
+    // set Session Present to 1 in the CONNACK packet". A session with a
+    // Session Expiry Interval above 0 does not end when its network
+    // connection is closed (§3.1.2.11.2): the takeover finds it, whatever
+    // interval the new CONNECT asks for.
+    for new_session_expiry in [300, 0] {
+        let mut b = broker_with_lamp(connect("lamp", false, 300));
+        assert_eq!(
+            b.connect(connect("lamp", false, new_session_expiry)),
+            [lamp_taken_over(), connack("lamp", true)],
+            "taken over with Session Expiry Interval {new_session_expiry}"
+        );
+        // Its subscription is served on the new connection.
+        assert_eq!(
+            published_by_pub(&mut b, 5, b"one"),
+            sent_to_lamp(5, b"one", 1),
+            "taken over with Session Expiry Interval {new_session_expiry}"
+        );
+    }
+}
+
+#[test]
+fn the_will_is_published_once_when_the_takeover_ends_a_session_without_session_expiry() {
+    // §3.1.4, non-normative: "If the Session Expiry Interval of the
+    // existing Network Connection is 0, or the new Network Connection has
+    // Clean Start set to 1 then if the existing Network Connection has a
+    // Will Message it will be sent because the original Session is ended on
+    // the takeover."
+    let mut b = watched_broker();
+    b.connect(dier_with(false, 0, vec![]));
+    // The old session is subscribed to the topic of its own will.
+    b.handle(
+        "dier",
+        subscribe(1, vec![sub("home/dier/#", QoS::AtLeastOnce)]),
+    );
+    let actions = b.connect(connect("dier", false, 0));
+    // That subscription ended with the session: the will goes to the
+    // watcher and not to the new connection.
+    assert_eq!(
+        published(&actions),
+        [("watcher", "home/dier/status", &b"offline"[..])]
+    );
+    assert_eq!(
+        actions,
+        [
+            dier_taken_over(),
+            connack("dier", false),
+            deliver(
+                "watcher",
+                publish("home/dier/status", QoS::AtLeastOnce, Some(1), b"offline")
+            )
+        ]
+    );
+    // Once: the new connection has no will, and nothing is left to publish
+    // when it is lost.
+    assert_eq!(b.network_disconnect("dier"), []);
 }
 
 // ---- automation hook -------------------------------------------------------------------

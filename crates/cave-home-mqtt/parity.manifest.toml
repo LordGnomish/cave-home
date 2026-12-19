@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 495     # 320 unit/integration + 175 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
+test_count              = 507     # 330 unit/integration + 177 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -337,6 +337,10 @@ ours         = "tests/runtime_backlog.rs::*"
 [[spec_test]]
 designed_for = "The Will of a connection whose session is taken over (5.0 §3.1.4 [MQTT-3.1.4-3], §3.1.3.2.2 [MQTT-3.1.3-9]; 3.1.1 [MQTT-3.1.2-8], [MQTT-3.1.4-2]): published once, after the Drop and the CONNACK (5.0 [MQTT-3.2.0-1]), stored if retained; with a Will Delay Interval only when the takeover ends the session (Clean Start 1, or Session Expiry Interval 0 on the existing connection); nothing without a Will; the Will of the new CONNECT at the end of the new connection; in the broker core as 5.0 packets and 3.1.1 bytes, in the registry (also when the Will does not fit into the queue of the new connection), and over real sockets on TCP / TLS / WebSocket for 5.0 and 3.1.1 and across the two versions"
 ours         = "tests/broker_flow.rs (the will of a connection that is taken over), tests/v311_flow.rs::the_will_is_published_when_the_session_is_taken_over, src/runtime/mod.rs::tests (takeover), tests/runtime_connections.rs::*takeover_publishes_the_will*, ::tcp_v5_a_session_subscribed_to_the_will_of_its_old_connection_gets_it_after_the_connack, ::tcp_v5_a_delayed_will_is_not_published_when_its_session_continues"
+
+[[spec_test]]
+designed_for = "The session of a connection that is taken over (5.0 §3.1.2.11.2, §3.1.4 [MQTT-3.1.4-3], §3.2.2.1.1 [MQTT-3.2.2-3], §4.1; 3.1.1 [MQTT-3.1.2-6], [MQTT-3.1.4-2], [MQTT-3.2.2-2], [MQTT-3.2.2-3]): it ends when the existing connection has a Session Expiry Interval of 0 or none (3.1.1: Clean Session 1) - Session Present 0 for Clean Start 0 / Clean Session 0, subscriptions gone, nothing unacknowledged left in either direction, nothing sent again, also for a stored session that was resumed without Session Expiry Interval, the Will published once and not to the new connection; it continues with a Session Expiry Interval above 0 (3.1.1: Clean Session 0) - Session Present 1, subscription served; in the broker core as 5.0 packets and 3.1.1 bytes, and over real sockets on TCP for 5.0 and 3.1.1"
+ours         = "tests/broker_flow.rs (a takeover and the session of the existing connection), ::a_second_connection_with_the_same_client_id_takes_the_session_over, tests/v311_flow.rs (a takeover and the session of the existing client), tests/runtime_connections.rs::tcp_v5_a_takeover_ends_a_session_without_session_expiry, tests/runtime_v311.rs::a_takeover_ends_a_session_that_was_started_with_clean_session_1"
 
 [[spec_test]]
 designed_for = "The memory count of a queued packet (every packet type, every property with a buffer, capacity not length, never less than the length on the wire); what the queue of a connection takes: up to the limit, one packet into an empty queue whatever its size, counted until written, closed at the packet that does not fit; the registry: Will after the packet that did not fit, answers that do not fit, a resumed session whose backlog does not fit"

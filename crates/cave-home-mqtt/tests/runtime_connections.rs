@@ -989,6 +989,75 @@ async fn tcp_v5_a_delayed_will_is_not_published_when_its_session_continues() -> 
     watcher.expect_served().await
 }
 
+/// CONNECT of the 5.0 client "lamp" that is not started afresh and has no
+/// Session Expiry Interval (Clean Start 0; 5.0 §3.1.2.11.2: "If it is set to
+/// 0, or is absent, the Session ends when the Network Connection is
+/// closed."), with the Will `message` on "gone/lamp".
+fn lamp_without_session_expiry(message: &'static [u8]) -> Result<Vec<u8>, TestError> {
+    v5(&PacketV5::Connect(ConnectV5 {
+        client_id: "lamp".to_owned(),
+        clean_start: false,
+        keep_alive_secs: 0,
+        properties: vec![],
+        will: Some(Will {
+            topic: "gone/lamp".to_owned(),
+            payload: Bytes::from_static(message),
+            qos: QoS::AtMostOnce,
+            retain: false,
+            properties: vec![],
+        }),
+        username: None,
+        password: None,
+    }))
+}
+
+#[tokio::test]
+async fn tcp_v5_a_takeover_ends_a_session_without_session_expiry() -> TestResult {
+    let broker = listeners(open_broker()).await?;
+    let mut watcher = broker.watcher(&Hello::new("watcher"), "#").await?;
+    let (mut old, session_present) =
+        accepted(&broker, &lamp_without_session_expiry(b"first")?).await?;
+    assert!(!session_present);
+    old.send(&Version::V5.subscribe("to/lamp")?).await?;
+    old.expect(&Version::V5.suback()).await?;
+
+    // 5.0 §3.1.4, non-normative: with Session Expiry Interval 0 on the
+    // existing network connection "the original Session is ended on the
+    // takeover". The new CONNECT has Clean Start 0 and finds no Session
+    // State: Session Present 0 (5.0 [MQTT-3.2.2-3]).
+    let (mut new, session_present) =
+        accepted(&broker, &lamp_without_session_expiry(b"second")?).await?;
+    assert!(!session_present);
+    old.expect(&disconnect(0x8e)).await?;
+    old.expect_closed().await?;
+    old.expect_network_connection_closed().await?;
+    // The Will of the old connection is published.
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"first")?)
+        .await?;
+
+    // The subscription of the old session is gone: a message for its topic
+    // filter reaches the watcher and not the new connection.
+    let message = Version::V5.publish("to/lamp", b"on")?;
+    watcher.send(&message).await?;
+    watcher.expect(&message).await?;
+    new.expect_served().await?;
+
+    // The new connection has a session of its own: it gets what it
+    // subscribes to, and its Will is published at its own end. Each Will
+    // was published once.
+    new.send(&Version::V5.subscribe("to/lamp")?).await?;
+    new.expect(&Version::V5.suback()).await?;
+    watcher.send(&message).await?;
+    watcher.expect(&message).await?;
+    new.expect(&message).await?;
+    drop(new);
+    watcher
+        .expect(&Version::V5.publish("gone/lamp", b"second")?)
+        .await?;
+    watcher.expect_served().await
+}
+
 // ---- maximum packet size ------------------------------------------------------------
 
 /// The largest packet a server reads unless it is configured otherwise, in

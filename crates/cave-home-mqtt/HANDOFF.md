@@ -48,8 +48,8 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **320** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+175** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+177** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -58,7 +58,8 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   and the wait for CONNECT; 4 the memory a decoded packet takes; 42 what
   waits for a connection, the time closing takes and a WebSocket message
   of many packets, 3 of them by the memory it takes; 12 the Will of a
-  connection whose session is taken over). 495 total; the
+  connection whose session is taken over; 2 a session that the takeover
+  ends). 507 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
   `tests/runtime_backlog.rs` about 20. CI's
   workspace build does not enable `runtime`;
@@ -241,11 +242,35 @@ nothing more, and the Will of the new CONNECT is published when the new
 connection ends. The Will Delay Interval is a timer nowhere: when a
 connection is lost, its Will is published at once.
 
-Open, and pinned by `tests/broker_flow.rs::a_second_connection_with_the_same_client_id_takes_the_session_over`:
-a session with Session Expiry Interval 0 that is taken over with Clean
-Start 0 is kept (Session Present 1, subscriptions and all), where 5.0
-§3.1.2.11.2 has it end with its network connection. Its Will is published
-as the table says.
+**The session of the connection that is taken over** ends at the
+takeover when the new CONNECT has Clean Start 1, or when the existing
+connection has a Session Expiry Interval of 0 or none: such a session
+"ends when the Network Connection is closed" (5.0 §3.1.2.11.2), and the
+takeover closes it (5.0 §3.1.4). A 3.1.1 session started with Clean
+Session 1 is one of these (3.1.1 `[MQTT-3.1.2-6]`; the adapter maps it
+onto Clean Start 1 without a Session Expiry Interval). `take_over`
+removes the session with everything in it: subscriptions, the messages
+sent to the client and not acknowledged, the QoS 2 messages received from
+it and not released, the packet identifiers in use. The new CONNECT
+starts a new session; with Clean Start 0 or Clean Session 0 its CONNACK
+has Session Present 0 (5.0 `[MQTT-3.2.2-3]`, 3.1.1 `[MQTT-3.2.2-3]`), and
+the new connection is sent nothing of the old session.
+
+| the existing connection | the new CONNECT | the session |
+|---|---|---|
+| any | Clean Start 1 / Clean Session 1 | ends; Session Present 0 |
+| Session Expiry Interval 0 or absent / Clean Session 1 | Clean Start 0 / Clean Session 0 | ends; Session Present 0 |
+| Session Expiry Interval above 0 / Clean Session 0 | Clean Start 0 / Clean Session 0 | continues; Session Present 1, subscriptions kept |
+
+The interval that counts is the one of the existing connection, that is
+of the latest CONNECT of the session: a stored session that was resumed
+without a Session Expiry Interval ends at the next takeover, and the
+interval the new CONNECT asks for applies to the session that follows.
+The session that ends is removed without a disconnect being counted or
+reported to the hook: a takeover still counts as one more connected
+client, and the hook sees it as a second connect
+(`tests/broker_flow.rs::a_takeover_currently_counts_as_one_more_connected_client`,
+`::the_hook_sees_a_takeover_as_a_second_connect`).
 
 **Maximum packet size.** `Server::with_max_packet_size(bytes)`, default
 `DEFAULT_MAX_PACKET_SIZE` = 8 MiB (the protocol allows 268 435 460 bytes;

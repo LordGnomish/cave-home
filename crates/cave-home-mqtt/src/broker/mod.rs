@@ -239,13 +239,24 @@ impl Broker {
     /// §3.1.4 `[MQTT-3.1.4-3]` — a CONNECT for the client identifier of a
     /// connected client takes the session over: the existing connection is
     /// to be closed (`Drop`), and its Will is published as §3.1.2.5
-    /// describes. Returns that Will if it is to be published. It is not,
-    /// and is discarded, when the session continues on the new connection
-    /// (no Clean Start 1, and a Session Expiry Interval other than 0 on the
-    /// existing connection) and the Will has a Will Delay Interval other
-    /// than 0, which a new connection to the session cancels (§3.1.3.2.2
-    /// `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is always published
-    /// (3.1.1 `[MQTT-3.1.2-8]`).
+    /// describes.
+    ///
+    /// The session of the existing connection ends with that connection
+    /// when the new CONNECT has Clean Start 1, or when the existing
+    /// connection has a Session Expiry Interval of 0 or none: such a
+    /// session "ends when the Network Connection is closed" (§3.1.2.11.2),
+    /// and a 3.1.1 session started with `CleanSession` 1 is one (3.1.1
+    /// `[MQTT-3.1.2-6]`). Its state is discarded here: the subscriptions,
+    /// the messages that are not completely acknowledged, and whatever
+    /// else the session holds (§4.1). The CONNECT then starts a new
+    /// session, and its CONNACK has Session Present 0 (`[MQTT-3.2.2-3]`).
+    /// Any other session continues on the new connection.
+    ///
+    /// Returns the Will if it is to be published. It is not, and is
+    /// discarded, when the session continues and the Will has a Will Delay
+    /// Interval other than 0, which a new connection to the session cancels
+    /// (§3.1.3.2.2 `[MQTT-3.1.3-9]`). A 3.1.1 Will has no delay and is
+    /// always published (3.1.1 `[MQTT-3.1.2-8]`).
     ///
     /// Whether or not a connection is taken over, the Will stored under the
     /// client identifier does not outlive the CONNECT.
@@ -262,6 +273,9 @@ impl Broker {
             client_id: client_id.to_owned(),
             reason: ReasonCode::SessionTakenOver,
         });
+        if session_ends {
+            self.sessions.remove(client_id);
+        }
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
 
