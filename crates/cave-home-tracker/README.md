@@ -4,9 +4,9 @@ A persistent, **config-driven upstream delta tracker**. Instead of dispatching a
 one-off audit every time someone asks "how far along is the K3s port?", this
 makes the answer a standing, reproducible measurement.
 
-One generic binary tracks **any** project (cave-home, cave-runtime, …) — the
-project, source root, upstreams and subsystem→crate mapping all come from a
-`tracker.yaml`. See `examples/cave-runtime.tracker.yaml`.
+The binary is config-driven: the project, source root, upstreams and
+subsystem→crate mapping all come from a `tracker.yaml`. See
+`examples/example-project.tracker.yaml` for every field, on a made-up project.
 
 ## Subcommands
 

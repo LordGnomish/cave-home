@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use cave_home_tracker::config::TrackerConfig;
+use cave_home_tracker::config::{TrackerConfig, UpstreamRef};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -42,7 +42,7 @@ fn the_example_shows_a_ported_and_a_first_party_subsystem() -> TestResult {
         .iter()
         .find(|s| s.name == "cli")
         .ok_or("a first-party subsystem")?;
-    assert!(first_party.upstreams.is_empty());
+    assert_eq!(first_party.upstreams, Vec::<UpstreamRef>::new());
     Ok(())
 }
 

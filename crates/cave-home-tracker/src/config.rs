@@ -3,9 +3,8 @@
 
 //! The `tracker.yaml` configuration model.
 //!
-//! Everything project-specific lives here, which is what makes one binary able
-//! to track cave-home *and* cave-runtime: you point `--config` at a different
-//! file. A config declares the **upstreams** to clone and the **subsystems**
+//! Everything project-specific lives here; the binary carries none of it. A
+//! config declares the **upstreams** to clone and the **subsystems**
 //! (cave-home crates) to measure, each subsystem referencing the upstream
 //! directories it ports.
 

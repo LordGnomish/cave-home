@@ -88,7 +88,7 @@ impl SubsystemMetric {
 /// All subsystem metrics measured in a single `measure` run.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
-    /// Project name (`cave-home`, `cave-runtime`, …).
+    /// Project name, as the config gives it (`cave-home`).
     pub project: String,
     /// Calendar date `YYYY-MM-DD` the snapshot represents.
     pub date: String,

@@ -5,16 +5,12 @@
 Build `docs/parity/parity-index.json` from on-disk `parity.manifest.toml`
 files.
 
-This is the cave-home counterpart of the cave-runtime parity-index
-builder. It is purpose-written for cave-home's manifest schema, which
-differs from cave-runtime's:
+The builder is written for cave-home's own manifest schema:
 
-  * the numeric ratios live in a `[ratios]` table (cave-runtime uses
-    `[parity]`), carrying `fill_ratio`, `honest_ratio`,
-    `adr_justified_ratio` and `test_port_ratio`;
+  * the numeric ratios live in a `[ratios]` table, carrying `fill_ratio`,
+    `honest_ratio`, `adr_justified_ratio` and `test_port_ratio`;
   * upstreams are declared as an array-of-tables `[[upstream]]` with
-    `repo` / `release` / `sha` / `license` (cave-runtime uses a single
-    `[upstream]` with `org` / `version`).
+    `repo` / `release` / `sha` / `license`.
 
 Source-of-truth ordering:
 
@@ -48,9 +44,9 @@ Output schema (one entry per workspace crate that owns a `Cargo.toml`):
       }
     }
 
-The reader (cave-autopilot's tracker) ranks on `honest_ratio`, falling
-back to `fill_ratio`; every field is optional on its side, so a crate
-with no manifest still produces a valid (zero-completion) entry.
+A reader that ranks crates should rank on `honest_ratio`, falling back
+to `fill_ratio`. Every field is optional for a reader, so a crate with
+no manifest still produces a valid (zero-completion) entry.
 """
 import json
 import re

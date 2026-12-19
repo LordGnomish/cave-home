@@ -16,7 +16,7 @@
 
 ### `ha-runtime-home_assistant` — phase-1b — ⏸ not-yet (needs impl-deps / test-after)
 
-HomeAssistant runtime object: event loop ownership, executor management, start/stop lifecycle, bus/state/service facades. Per Charter §5.1, the async runtime loop hosting belongs to the cave-runtime integrations layer, not here.
+HomeAssistant runtime object: event loop ownership, executor management, start/stop lifecycle, bus/state/service facades. The async runtime loop hosting belongs to cave-home's own Phase-1b runtime layer, not to this crate; it takes nothing from Cave Runtime (Charter §5.1).
 
 - **Spec:** homeassistant/core.py::HomeAssistant class (async event loop, executor, bus/states/services properties, async_create, async_block_till_done, async_run)
 - **Notes:** Intentionally deferred to runtime layer; this crate ships the loop-free synchronous spine (Context, Event, EventBus, State, StateMachine, ServiceRegistry) that it will be hosted in. Requires async runtime host.
