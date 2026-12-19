@@ -1038,6 +1038,38 @@ async fn a_session_is_taken_over_across_protocol_versions() -> TestResult {
     expect_nothing_pending(&mut legacy).await
 }
 
+#[tokio::test]
+async fn a_takeover_ends_a_session_that_was_started_with_clean_session_1() -> TestResult {
+    let addr = tcp_server(open_broker()).await?;
+    let mut watcher = subscriber(addr, "watcher", "gone/#", 0).await?;
+    // Clean Session 1 and a Will: Will Topic "gone/lamp", Will Message
+    // "first". The session subscribes to "to/lamp".
+    let will = [field(b"gone/lamp"), field(b"first")].concat();
+    let hello = connect(CLEAN_SESSION | WILL, "lamp", &will);
+    let mut old = connected(addr, &hello, &CONNACK_ACCEPTED).await?;
+    send(&mut old, &subscribe(1, &[("to/lamp", 0)])).await?;
+    expect(&mut old, &[0x90, 0x03, 0x00, 0x01, 0x00]).await?;
+
+    // [MQTT-3.1.2-6]: "This Session lasts as long as the Network
+    // Connection. State data associated with this Session MUST NOT be
+    // reused in any subsequent Session". A second connection with Clean
+    // Session 0 finds nothing stored: Session Present 0 ([MQTT-3.2.2-3]).
+    let mut new = connected(addr, &connect(0, "lamp", &[]), &CONNACK_ACCEPTED).await?;
+    // [MQTT-3.1.4-2]: the existing client is disconnected, and
+    // [MQTT-3.1.2-8]: its Will is published.
+    expect_closed(&mut old).await?;
+    expect(&mut watcher, &publish(0x00, "gone/lamp", None, b"first")).await?;
+
+    // The subscription is not reused: a message for "to/lamp" is
+    // acknowledged and does not reach the new connection.
+    let mut publisher = client(addr, "pub").await?;
+    send(&mut publisher, &publish(0x02, "to/lamp", Some(3), b"on")).await?;
+    expect(&mut publisher, &ack(0x40, 3)).await?;
+    expect_nothing_pending(&mut new).await?;
+    // The Will was published once.
+    expect_nothing_pending(&mut watcher).await
+}
+
 // ---- the other listeners ------------------------------------------------------------------------
 
 #[tokio::test]

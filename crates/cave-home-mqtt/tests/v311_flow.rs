@@ -279,6 +279,125 @@ fn the_will_is_published_when_the_session_is_taken_over() -> TestResult {
     Ok(())
 }
 
+// ---- a takeover and the session of the existing client ([MQTT-3.1.2-6], [MQTT-3.1.4-2]) ----
+
+/// PUBLISH of "on" to "t/x" at `QoS` 1 with packet identifier 9, as the
+/// client "p" sends it, and its PUBACK.
+const MESSAGE: [u8; 11] = [
+    0x32, 0x09, 0x00, 0x03, b't', b'/', b'x', 0x00, 0x09, b'o', b'n',
+];
+const MESSAGE_ACK: [u8; 4] = [0x40, 0x02, 0x00, 0x09];
+/// [`MESSAGE`] as a subscriber of "t/#" is sent it under the first packet
+/// identifier of its session.
+const DELIVERY: [u8; 11] = [
+    0x32, 0x09, 0x00, 0x03, b't', b'/', b'x', 0x00, 0x01, b'o', b'n',
+];
+
+/// A broker with the client "p", and with "c" connected with the Connect
+/// Flags `flags` and subscribed to "t/#" at `QoS` 1.
+fn broker_with_subscriber(flags: u8) -> Result<Broker, TestError> {
+    let mut broker = open_broker();
+    connect(&mut broker, &hello(0x02, "p", &[]))?;
+    connect(&mut broker, &hello(flags, "c", &[]))?;
+    assert_eq!(send(&mut broker, "c", &SUBSCRIBE)?, [to("c", &SUBACK)]);
+    Ok(broker)
+}
+
+#[test]
+fn a_takeover_ends_a_session_that_was_started_with_clean_session_1() -> TestResult {
+    // [MQTT-3.1.2-6]: "If CleanSession is set to 1, the Client and Server
+    // MUST discard any previous Session and start a new one. This Session
+    // lasts as long as the Network Connection. State data associated with
+    // this Session MUST NOT be reused in any subsequent Session".
+    // [MQTT-3.1.4-2]: "the Server MUST disconnect the existing Client", and
+    // with that network connection its session is over.
+    let mut broker = broker_with_subscriber(0x02)?;
+    // The first connection is sent a message and does not acknowledge it.
+    assert_eq!(
+        send(&mut broker, "p", &MESSAGE)?,
+        [to("c", &DELIVERY), to("p", &MESSAGE_ACK)]
+    );
+
+    // CleanSession 0 on the new connection finds nothing stored.
+    // [MQTT-3.2.2-3]: "If the Server does not have stored Session state, it
+    // MUST set Session Present to 0 in the CONNACK packet." The message is
+    // not sent again.
+    assert_eq!(
+        connect(&mut broker, &hello(0x00, "c", &[]))?,
+        [("c".to_owned(), None), to("c", &ACCEPTED)]
+    );
+    // Nor is the subscription reused: the same message reaches nobody now.
+    assert_eq!(send(&mut broker, "p", &MESSAGE)?, [to("p", &MESSAGE_ACK)]);
+    assert_eq!(broker.session_count(), 2);
+    Ok(())
+}
+
+#[test]
+fn the_subscriptions_of_a_clean_session_are_not_reused_after_a_takeover() -> TestResult {
+    // [MQTT-3.1.2-6]: "State data associated with this Session MUST NOT be
+    // reused in any subsequent Session".
+    let mut broker = broker_with_subscriber(0x02)?;
+    connect(&mut broker, &hello(0x00, "c", &[]))?;
+    assert_eq!(send(&mut broker, "p", &MESSAGE)?, [to("p", &MESSAGE_ACK)]);
+    // The new session is one that outlasts its connection (CleanSession 0),
+    // with what the new connection subscribes to.
+    assert_eq!(send(&mut broker, "c", &SUBSCRIBE)?, [to("c", &SUBACK)]);
+    assert_eq!(wire(broker.network_disconnect("c")), []);
+    assert_eq!(broker.session_count(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_takeover_continues_a_session_that_was_started_with_clean_session_0() -> TestResult {
+    // [MQTT-3.2.2-2]: "If the Server has stored Session state, it MUST set
+    // Session Present to 1 in the CONNACK packet". A session started with
+    // CleanSession 0 does not end with its network connection.
+    let mut broker = broker_with_subscriber(0x00)?;
+    assert_eq!(
+        connect(&mut broker, &hello(0x00, "c", &[]))?,
+        [("c".to_owned(), None), to("c", &[0x20, 0x02, 0x01, 0x00])]
+    );
+    // Its subscription is served on the new connection.
+    assert_eq!(
+        send(&mut broker, "p", &MESSAGE)?,
+        [to("c", &DELIVERY), to("p", &MESSAGE_ACK)]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_will_is_published_once_when_the_takeover_ends_a_clean_session() -> TestResult {
+    // Will Topic "t/w", Will Message "bye", and the PUBLISH that carries
+    // them to a subscriber of "t/#".
+    let will = [0x00, 0x03, b't', b'/', b'w', 0x00, 0x03, b'b', b'y', b'e'];
+    let published = [0x30, 0x08, 0x00, 0x03, b't', b'/', b'w', b'b', b'y', b'e'];
+    let mut broker = open_broker();
+    connect(&mut broker, &hello(0x02, "s", &[]))?;
+    assert_eq!(send(&mut broker, "s", &SUBSCRIBE)?, [to("s", &SUBACK)]);
+    // Connect Flags 0x06: Will Flag and CleanSession 1. The session of "w"
+    // is itself subscribed to the topic of its Will.
+    connect(&mut broker, &hello(0x06, "w", &will))?;
+    assert_eq!(send(&mut broker, "w", &SUBSCRIBE)?, [to("w", &SUBACK)]);
+
+    // [MQTT-3.1.2-8]: "The Will Message MUST be published when the Network
+    // Connection is subsequently closed unless the Will Message has been
+    // deleted by the Server on receipt of a DISCONNECT Packet". It goes to
+    // "s" and not to the new connection of "w": that subscription was state
+    // of the session that is over ([MQTT-3.1.2-6]), and the CONNACK has
+    // Session Present 0 ([MQTT-3.2.2-3]).
+    assert_eq!(
+        connect(&mut broker, &hello(0x00, "w", &[]))?,
+        [
+            ("w".to_owned(), None),
+            to("w", &ACCEPTED),
+            to("s", &published)
+        ]
+    );
+    // Once: the new connection has no Will.
+    assert_eq!(wire(broker.network_disconnect("w")), []);
+    Ok(())
+}
+
 #[test]
 fn refusals_of_the_broker_fit_into_3_1_1_packets() -> TestResult {
     let mut auth = Authenticator::default();
