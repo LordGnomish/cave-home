@@ -49,7 +49,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+177** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+193** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
