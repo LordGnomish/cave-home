@@ -16,14 +16,15 @@
 use super::frame::{announces_more_than, starts_with_connect};
 use super::outbox::{Outbox, outbox};
 use super::{
-    ConnMsg, Deadline, Hub, Limits, Registration, in_time, packet_too_large, quota_exceeded,
-    refuse_quota_exceeded, v311,
+    ConnMsg, Deadline, Hub, Limits, Registration, before, in_time, packet_too_large,
+    quota_exceeded, refuse_quota_exceeded, v311,
 };
 use crate::v5::codec::{decode_v5_within, encode_v5};
 use crate::v5::packet::PacketV5;
 use futures_util::{SinkExt, Stream, StreamExt};
 use std::sync::Arc;
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
@@ -100,12 +101,16 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
 /// with DISCONNECT 0x97 first, a malformed one with nothing — or any packet
 /// once the connection is not the registered one any more. The packets in
 /// front of it have been served by then.
+///
+/// Every packet that has been served moves `due`, the end of the client's
+/// Keep Alive period (5.0 `[MQTT-3.1.2-22]`).
 async fn serve_packets(
     hub: &Hub,
     registration: &Registration,
     buf: &mut Vec<u8>,
     tx: &Outbox,
     limits: Limits,
+    due: &mut Deadline,
 ) -> bool {
     let mut served = 0;
     loop {
@@ -116,6 +121,7 @@ async fn serve_packets(
                 if !hub.handle(registration, packet).await || last {
                     return false;
                 }
+                *due = registration.keep_alive.after(Instant::now());
             }
             // The rest has to wait for more bytes.
             Err(crate::v5::Error::Underflow { .. }) => break,
@@ -136,7 +142,12 @@ async fn serve_packets(
 /// `registration` is set as soon as the broker has accepted the CONNECT.
 ///
 /// The CONNECT has to be complete by `deadline`; the connection is closed
-/// without a packet otherwise.
+/// without a packet otherwise. After it the Keep Alive of the CONNECT is
+/// kept as on a byte stream (5.0 `[MQTT-3.1.2-22]`): the next control packet
+/// has to be complete one and a half times the Keep Alive after the one
+/// before it has been brought to the broker. A message that completes no
+/// control packet — a part of one, a Ping, a message without content — does
+/// not restart that period.
 async fn read_ws<S>(
     hub: &Hub,
     stream: &mut S,
@@ -149,6 +160,10 @@ async fn read_ws<S>(
 {
     let mut buf: Vec<u8> = Vec::new();
     let mut text = false;
+    // The end of the Keep Alive period: there is one from the moment the
+    // CONNECT has been accepted, and every packet that has been served
+    // moves it.
+    let mut due = Deadline::NEVER;
     loop {
         // Before CONNECT, the first whole frame decides the protocol
         // version: MQTT 3.1.1 has its own path.
@@ -169,6 +184,7 @@ async fn read_ws<S>(
                     let Some(admitted) = hub.connect(connect, tx, limits).await else {
                         return;
                     };
+                    due = admitted.keep_alive.after(Instant::now());
                     *registration = Some(admitted);
                 }
                 Err(crate::v5::Error::Underflow { .. }) => {} // wait for more bytes
@@ -184,7 +200,7 @@ async fn read_ws<S>(
             }
         }
         if let Some(registration) = registration.as_ref() {
-            if !serve_packets(hub, registration, &mut buf, tx, limits).await {
+            if !serve_packets(hub, registration, &mut buf, tx, limits, &mut due).await {
                 return;
             }
         }
@@ -200,14 +216,22 @@ async fn read_ws<S>(
         }
 
         // As long as no CONNECT has been read in full, the wait for the
-        // next message is part of the wait for CONNECT.
-        let message = if registration.is_none() {
-            let Some(message) = in_time(deadline, stream.next()).await else {
-                return;
-            };
-            message
-        } else {
-            stream.next().await
+        // next message is part of the wait for CONNECT. After that it is
+        // part of the wait for the client's next control packet.
+        let message = match registration.as_ref() {
+            None => {
+                let Some(message) = in_time(deadline, stream.next()).await else {
+                    return;
+                };
+                message
+            }
+            Some(registration) => {
+                let Some(message) = before(due, stream.next()).await else {
+                    hub.keep_alive_timeout(registration).await;
+                    return;
+                };
+                message
+            }
         };
         match message {
             Some(Ok(Message::Binary(b))) => buf.extend_from_slice(&b),

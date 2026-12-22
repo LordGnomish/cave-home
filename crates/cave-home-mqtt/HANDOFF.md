@@ -49,7 +49,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+177** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+194** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -59,9 +59,12 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   waits for a connection, the time closing takes and a WebSocket message
   of many packets, 3 of them by the memory it takes; 12 the Will of a
   connection whose session is taken over; 2 a session that the takeover
-  ends). 507 total; the
+  ends; 17 Keep Alive: 6 over sockets for both versions on every
+  listener, 2 over a stream in memory, 8 the period and the registry
+  without sockets or a clock, 1 a wait that begins after the end of the
+  period). 524 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
-  `tests/runtime_backlog.rs` about 20. CI's
+  `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9. CI's
   workspace build does not enable `runtime`;
   the `check`, `clippy` and `test` jobs each have a second step that
   does, for this crate.
@@ -192,18 +195,22 @@ CONNACK (`[MQTT-3.1.4-1]`). Over WebSocket a text frame closes a 3.1.1
 connection (`[MQTT-6.0.0-1]`); the 5.0 path still reads text frames as
 bytes.
 
-**Not done.** Keep-alive is not enforced for 3.1.1 clients either
-(`[MQTT-3.1.2-24]`; see "What's next" 3). Whatever the broker core does
-not do for 5.0 clients it does not do for 3.1.1 clients: no re-delivery
-of unacknowledged messages on session resume (`[MQTT-4.4.0-1]`), no
-protocol name `MQIsdp` (MQTT 3.1).
+**Keep Alive** is kept for 3.1.1 clients as for 5.0 clients
+(`[MQTT-3.1.2-24]`; see **Network connections**): a client that lets one
+and a half times its Keep Alive pass without a control packet is closed,
+without a packet, and its Will is published.
+
+**Not done.** Whatever the broker core does not do for 5.0 clients it
+does not do for 3.1.1 clients: no re-delivery of unacknowledged messages
+on session resume (`[MQTT-4.4.0-1]`), no protocol name `MQIsdp` (MQTT
+3.1).
 
 ## Network connections (runtime)
 
 What the listeners do with a network connection as such, the same for 5.0
 and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
-`tests/runtime_connections.rs`, `tests/runtime_backlog.rs` and the
-`tests/runtime_memory*.rs`).
+`tests/runtime_connections.rs`, `tests/runtime_backlog.rs`,
+`tests/runtime_keep_alive.rs` and the `tests/runtime_memory*.rs`).
 
 **One connection speaks for a client.** The broker core knows clients by
 client identifier. The runtime keeps the broker and the registry of
@@ -344,8 +351,62 @@ connection, from the moment the listener accepts it until a whole CONNECT
 has been read: it covers the TLS handshake, the WebSocket upgrade and a
 CONNECT that arrives in pieces, and bytes that arrive do not move it.
 When it passes the connection is closed without a packet. After the
-CONNECT it no longer applies; Keep Alive is still not enforced ("What's
-next" 3).
+CONNECT it no longer applies; from then on the Keep Alive of the CONNECT
+does.
+
+**Keep Alive.** There is nothing to set: every connection is held to the
+Keep Alive of its own CONNECT (5.0 §3.1.2.10, 3.1.1 §3.1.2.10). A client
+that named a Keep Alive of k seconds and lets 1.5 × k seconds pass
+without a control packet is closed "as if the network had failed" (5.0
+`[MQTT-3.1.2-22]`, 3.1.1 `[MQTT-3.1.2-24]`). With Keep Alive 0 there is
+no limit and no timer.
+
+| who lets the period pass | what happens |
+|---|---|
+| a 5.0 client | DISCONNECT with Reason Code 0x8D (Keep Alive timeout, 5.0 §3.14.2.1), closed |
+| a 3.1.1 client | closed without a packet (3.1.1 §3.14: only a client sends DISCONNECT) |
+| either | the connection leaves the registry at once, and the broker hears of a lost connection: Will published (5.0 §3.1.2.5, 3.1.1 §3.1.2.5: "The Client fails to communicate within the Keep Alive time"), session kept or discarded as usual; the client identifier can connect again |
+
+What was decided where the standards leave room:
+
+- *Where the time is kept.* The broker core is I/O-free and has no clock.
+  The registration of a connection holds the Keep Alive of its CONNECT
+  (`KeepAlive`), and the reader of the connection ends every wait for
+  the next frame, or the next WebSocket message, at the end of the
+  period (`before`). What then happens is decided under the lock of the
+  registry (`State::keep_alive_timeout`): the connection is closed as
+  the broker has one closed (`Registered::close`) and reported lost
+  (`State::lost` → `Broker::network_disconnect`).
+- *What starts the period again.* A whole control packet of any type,
+  the CONNECT first. The period is counted from the moment the listener
+  has brought the packet to the broker until the next packet is
+  complete; that moment is never earlier than the arrival of the packet,
+  so no connection is closed before 1.5 × k. The bytes of a packet that
+  is not complete do not start it again, and neither does a WebSocket
+  Ping or a message without content: both standards speak of control
+  packets, and the wait for CONNECT is not moved by bytes either. A
+  packet therefore has to arrive in full within 1.5 × k; a client that
+  sends large packets over a slow link names a larger Keep Alive.
+- *The DISCONNECT, the queue and the close timeout.* The DISCONNECT
+  0x8D is queued like every packet for the client: behind what already
+  waits, and left out when it does not fit (5.0 `[MQTT-4.13.2-1]`:
+  closed "whether or not the CONNACK or DISCONNECT is sent"). The writer
+  has the close timeout for it (see **Closing**), so the socket of a
+  client that does not read either is held for 1.5 × k and the close
+  timeout at most.
+- *Session takeover.* The Keep Alive is that of the network connection:
+  a connection that takes a session over is held to the Keep Alive of
+  its own CONNECT. A connection that is being taken over, or closed for
+  any other reason, is not read any more, and its period ends with its
+  reader. Should the period end at the very moment of a takeover, the
+  one that takes the lock of the registry first decides and the other
+  finds the connection no longer registered: one DISCONNECT (0x8E or
+  0x8D, 5.0 `[MQTT-3.14.4-1]`) and one Will, never two.
+
+Not done: the listeners do not assign a Keep Alive of their own (CONNACK
+property Server Keep Alive, 5.0 §3.2.2.3.14), so the value of the client
+applies (5.0 `[MQTT-3.2.2-22]`), up to 65 535 seconds — a period of 27
+hours, 18 minutes and 22.5 seconds.
 
 **What waits for a connection.** Every packet the broker addresses to a
 client waits in a queue until the connection's writer has written it: the
@@ -393,13 +454,13 @@ every listener for both versions, and 14 MiB wait until it reads them.
 `DEFAULT_CLOSE_TIMEOUT` = 5 seconds. Whatever closes a connection — its
 client (DISCONNECT, the end of the stream), a packet the listeners do not
 take, a session takeover, the broker, a packet that does not fit into the
-queue — the broker hears of it at once and the connection is not read any
-more. The writer then has this long to write what is queued, a refusing
-CONNACK or the DISCONNECT with the reason at the end, and to close the
-connection. A writer that is not done by then is stopped where it is (its
-client does not read), and the socket is closed in any case. The client
-identifier can connect again from the moment the connection is to be
-closed.
+queue, a Keep Alive that has run out — the broker hears of it at once and
+the connection is not read any more. The writer then has this long to
+write what is queued, a refusing CONNACK or the DISCONNECT with the
+reason at the end, and to close the connection. A writer that is not done
+by then is stopped where it is (its client does not read), and the socket
+is closed in any case. The client identifier can connect again from the
+moment the connection is to be closed.
 
 **One WebSocket message, many packets.** A binary message holds any
 number of packets (5.0 `[MQTT-6.0.0-2]`, 3.1.1 `[MQTT-6.0.0-2]`). Both
@@ -483,9 +544,10 @@ server.serve_tcp(tcp).await?;                   // also serve_tls / serve_ws
    outbound direction.
 2. **Flow control** — enforce Receive Maximum (§3.3.4) inflight windows
    and maintain per-connection Topic Alias tables (§3.3.2.3).
-3. **Keep-alive enforcement** — runtime timer that disconnects on 1.5×
-   keep-alive silence (§3.1.2.10, for 5.0 and 3.1.1 connections alike);
-   server-side AUTH exchange (§4.12).
+3. **Server Keep Alive and AUTH** — the listeners keep the Keep Alive a
+   client names (see **Network connections**); assigning one from the
+   server side (CONNACK property Server Keep Alive, §3.2.2.3.14) is
+   open, and so is the server-side AUTH exchange (§4.12).
 4. **cavehomectl / portal wiring** — `Broker::prometheus()` and the
    `BrokerHook` seam are the integration points; cross-crate wiring was
    kept out of this isolated worktree to avoid destabilising the

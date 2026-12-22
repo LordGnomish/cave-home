@@ -22,6 +22,11 @@
 //! queue with a limit ([`outbox`]); the hub never waits for a connection.
 //! A connection that is to be closed is given up after a limited time,
 //! whatever its writer is doing ([`Server::with_close_timeout`]).
+//!
+//! The reader of a connection also keeps the Keep Alive of its CONNECT
+//! ([`KeepAlive`]; 5.0 §3.1.2.10, 3.1.1 §3.1.2.10): a client that lets one
+//! and a half times its Keep Alive pass without a control packet is closed
+//! as a client whose connection is lost. The broker core has no clock.
 
 pub mod frame;
 mod outbox;
@@ -61,12 +66,46 @@ enum ConnMsg {
 }
 
 /// What a network connection holds once the broker has accepted its CONNECT:
-/// the client identifier it speaks for, and the number that tells it from
-/// every other connection that has been, or will be, registered under that
-/// identifier.
+/// the client identifier it speaks for, the number that tells it from every
+/// other connection that has been, or will be, registered under that
+/// identifier, and the Keep Alive of the CONNECT.
 struct Registration {
     client_id: String,
     conn_id: u64,
+    keep_alive: KeepAlive,
+}
+
+/// How long the client of a network connection may let pass without a
+/// control packet: one and a half times the Keep Alive of its CONNECT (5.0
+/// §3.1.2.10 `[MQTT-3.1.2-22]`, 3.1.1 §3.1.2.10 `[MQTT-3.1.2-24]`), or no
+/// limit for a Keep Alive of 0, which turns the mechanism off.
+///
+/// The Keep Alive is the one the client sent. The listeners do not assign
+/// another one (the CONNACK property Server Keep Alive, 5.0 §3.2.2.3.14),
+/// so the client's own value is the one to use (5.0 `[MQTT-3.2.2-22]`).
+///
+/// It belongs to the network connection, not to the session: a connection
+/// that takes a session over is held to the Keep Alive of its own CONNECT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KeepAlive(Option<Duration>);
+
+impl KeepAlive {
+    /// The limit for a Keep Alive of `keep_alive_secs` seconds, the largest
+    /// of which, 65 535, gives 27 hours, 18 minutes and 22.5 seconds.
+    fn of(keep_alive_secs: u16) -> Self {
+        if keep_alive_secs == 0 {
+            return Self(None);
+        }
+        Self(Some(Duration::from_millis(
+            u64::from(keep_alive_secs) * 1500,
+        )))
+    }
+
+    /// The moment by which the next control packet of the client has to be
+    /// complete, when the listener has taken in the last one at `last`.
+    fn after(self, last: Instant) -> Deadline {
+        Deadline(self.0.and_then(|limit| last.checked_add(limit)))
+    }
 }
 
 /// The network connection registered under a client identifier.
@@ -154,6 +193,7 @@ impl State {
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
+        let keep_alive = KeepAlive::of(connect.keep_alive_secs);
         let actions = self.broker.connect(connect);
 
         // The CONNACK tells whether the broker accepted the CONNECT, and
@@ -228,7 +268,11 @@ impl State {
             },
         );
         self.apply(for_others);
-        Some(Registration { client_id, conn_id })
+        Some(Registration {
+            client_id,
+            conn_id,
+            keep_alive,
+        })
     }
 
     /// Bring a packet from a connection to the broker. Returns `false`,
@@ -251,6 +295,37 @@ impl State {
     fn disconnect(&mut self, registration: &Registration) {
         if !self.is_current(registration) {
             return;
+        }
+        let actions = self.lost(&registration.client_id);
+        self.apply(actions);
+    }
+
+    /// The client of `registration` has let one and a half times its Keep
+    /// Alive pass without a control packet: its network connection is
+    /// closed "as if the network had failed" (5.0 `[MQTT-3.1.2-22]`, 3.1.1
+    /// `[MQTT-3.1.2-24]`).
+    ///
+    /// The connection is closed as the broker has a connection closed
+    /// ([`Registered::close`]): a 5.0 client is first sent DISCONNECT with
+    /// Reason Code 0x8D, Keep Alive timeout (5.0 §3.14.2.1), behind what is
+    /// already queued for it and only if that fits into the queue; a 3.1.1
+    /// client is sent nothing. Then the connection is lost to the broker
+    /// like every connection that ends without a DISCONNECT from its client
+    /// ([`Self::lost`]): it leaves the registry, the Will is published (5.0
+    /// §3.1.2.5, 3.1.1 §3.1.2.5: "The Client fails to communicate within
+    /// the Keep Alive time"), and the session is kept or discarded as
+    /// usual.
+    ///
+    /// Nothing happens when the connection is not the registered one any
+    /// more. Its session has been taken over, or it is being closed for
+    /// another reason, and that has been seen to: the client is not sent a
+    /// second DISCONNECT, and no Will is published a second time.
+    fn keep_alive_timeout(&mut self, registration: &Registration) {
+        if !self.is_current(registration) {
+            return;
+        }
+        if let Some(registered) = self.conns.get(&registration.client_id) {
+            registered.close(ReasonCode::KeepAliveTimeout);
         }
         let actions = self.lost(&registration.client_id);
         self.apply(actions);
@@ -337,6 +412,11 @@ impl Hub {
         self.state.lock().await.handle(registration, packet)
     }
 
+    /// [`State::keep_alive_timeout`].
+    async fn keep_alive_timeout(&self, registration: &Registration) {
+        self.state.lock().await.keep_alive_timeout(registration);
+    }
+
     /// The end of a network connection, whichever side ended it: the broker
     /// hears of it ([`State::disconnect`]), and the writer — unless it has
     /// ended already — closes the connection after what is still queued.
@@ -404,11 +484,23 @@ fn refuse_quota_exceeded(tx: &Outbox) {
     let _ = tx.send(connack);
 }
 
-/// The moment by which a network connection has to have delivered its
-/// CONNECT ([`Server::with_connect_timeout`]); `None` when the wait is so
-/// long that it has no end.
-#[derive(Clone, Copy)]
+/// A moment by which something has to have arrived on a network
+/// connection: its CONNECT ([`Server::with_connect_timeout`]), or the next
+/// control packet of a connected client ([`KeepAlive`]). `None` when the
+/// wait is so long that it has no end, or has none at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Deadline(Option<Instant>);
+
+impl Deadline {
+    /// No moment at all: what is waited for may take any time.
+    const NEVER: Self = Self(None);
+
+    /// Whether the moment has come at `now`. A wait without an end is never
+    /// over.
+    fn has_passed(self, now: Instant) -> bool {
+        self.0.is_some_and(|deadline| deadline <= now)
+    }
+}
 
 /// Take one step of a connection that has not delivered its CONNECT yet:
 /// the TLS handshake, the WebSocket upgrade, reading the first frame or
@@ -420,6 +512,23 @@ async fn in_time<F: Future>(deadline: Deadline, step: F) -> Option<F::Output> {
         Some(deadline) => timeout_at(deadline, step).await.ok(),
         None => Some(step.await),
     }
+}
+
+/// Take one step of the wait for the next control packet of a connected
+/// client: reading its next frame, or its next WebSocket message. Returns
+/// `None` when `due`, the end of its Keep Alive period ([`KeepAlive`]),
+/// comes before the step is done; the caller ends the connection then
+/// ([`Hub::keep_alive_timeout`]).
+///
+/// `None` also when `due` has come already. On a WebSocket more arrives
+/// than control packets: the beginning of one, a Ping, a message without
+/// content. None of that moves `due`, and none of it is waited for beyond
+/// `due`, however closely one follows the other.
+async fn before<F: Future>(due: Deadline, step: F) -> Option<F::Output> {
+    if due.has_passed(Instant::now()) {
+        return None;
+    }
+    in_time(due, step).await
 }
 
 /// Serve one byte-stream connection (TCP or TLS) to completion.
@@ -489,8 +598,12 @@ where
 /// connection with DISCONNECT 0x97 (Quota exceeded).
 ///
 /// The first frame, the CONNECT, has to be complete by `deadline`; the
-/// connection is closed without a packet otherwise. Later frames are
-/// waited for without a limit of this kind.
+/// connection is closed without a packet otherwise. Every later frame has
+/// to be complete one and a half times the Keep Alive of the CONNECT after
+/// the frame before it has been brought to the broker, unless the Keep
+/// Alive is 0 (5.0 `[MQTT-3.1.2-22]`); [`Hub::keep_alive_timeout`] ends the
+/// connection otherwise. The bytes of a frame that is not complete do not
+/// count: the rule is about control packets.
 async fn read_stream<R>(
     hub: &Hub,
     rd: &mut R,
@@ -530,9 +643,16 @@ async fn read_stream<R>(
         return;
     };
     let registration = registration.insert(admitted);
+    // The CONNECT is a control packet from the client like those that
+    // follow: the Keep Alive period begins here.
+    let mut due = registration.keep_alive.after(Instant::now());
 
     loop {
-        let frame = match read_frame_within(rd, max).await {
+        let Some(read) = before(due, read_frame_within(rd, max)).await else {
+            hub.keep_alive_timeout(registration).await;
+            return;
+        };
+        let frame = match read {
             Ok(Inbound::Frame(frame)) => frame,
             Ok(Inbound::TooLarge) => {
                 packet_too_large(tx);
@@ -553,6 +673,7 @@ async fn read_stream<R>(
         if !hub.handle(registration, packet).await || last {
             return;
         }
+        due = registration.keep_alive.after(Instant::now());
     }
 }
 
@@ -640,6 +761,36 @@ impl Limits {
 
 /// The broker server. Owns shared state; each `serve_*` accept loop runs
 /// until its listener errors, spawning a task per connection.
+///
+/// # Keep Alive
+///
+/// Every listener holds a connected client to the Keep Alive of its CONNECT
+/// (5.0 §3.1.2.10, 3.1.1 §3.1.2.10); there is nothing to set. A client
+/// that named a Keep Alive other than 0 and lets one and a half times that
+/// pass without a control packet is closed "as if the network had failed"
+/// (5.0 `[MQTT-3.1.2-22]`, 3.1.1 `[MQTT-3.1.2-24]`): its Will is published
+/// (5.0 §3.1.2.5, 3.1.1 §3.1.2.5), its session is kept or discarded as for
+/// every connection that is lost, and its client identifier can connect
+/// again. A 5.0 client is first sent DISCONNECT with Reason Code 0x8D,
+/// Keep Alive timeout (5.0 §3.14.2.1): after what is already queued for
+/// it, only if it fits into the queue
+/// ([`with_max_queued_bytes`](Self::with_max_queued_bytes)), and within
+/// the [close timeout](Self::with_close_timeout) like everything a
+/// connection that is to be closed is still sent. In 3.1.1 a server has no
+/// DISCONNECT to send, and a 3.1.1 client is sent nothing.
+///
+/// The time is counted from the moment a listener has brought a control
+/// packet of the client to the broker — the CONNECT is the first — until
+/// the next one is complete. Every control packet counts, whatever its
+/// type. What is no whole control packet does not: the bytes of a packet
+/// that is not complete yet, and on a WebSocket a Ping or a message without
+/// content. A packet therefore has to arrive in full within one and a half
+/// times the Keep Alive; a client that sends large packets over a slow link
+/// names a Keep Alive to match. A Keep Alive of 0 turns the mechanism off.
+/// The Keep Alive is that of the network connection: a connection that
+/// takes a session over is held to its own, and a connection that is being
+/// taken over or closed is not held to any. The listeners do not assign a
+/// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
 pub struct Server {
     hub: Arc<Hub>,
     limits: Limits,
@@ -763,8 +914,10 @@ impl Server {
     /// the upgrade, and bytes that arrive do not extend it. A connection
     /// that has not delivered its CONNECT by then is closed without a
     /// packet (5.0 §3.1.4, 3.1.1 §3.1.4). Once the CONNECT has been read
-    /// this limit no longer applies; how long a connected client may stay
-    /// silent is a matter of its Keep Alive, which is something else.
+    /// this limit no longer applies. How long a connected client may stay
+    /// silent is a matter of the Keep Alive of its CONNECT: one and a half
+    /// times that, and without a limit for a Keep Alive of 0 (5.0
+    /// §3.1.2.10, 3.1.1 §3.1.2.10; see [`Server`]).
     ///
     /// With a duration of zero a connection is served only if its CONNECT
     /// is there the moment the listener first looks for it.
@@ -920,8 +1073,12 @@ mod tests {
     //! The registry without sockets: what each connection's writer is
     //! handed, and which connection the broker listens to.
 
+    use super::frame::{read_packet, write_packet};
     use super::outbox::{Inbox, memory_of, outbox};
-    use super::{ConnMsg, Limits, Outbox, Registration, State};
+    use super::{
+        ConnMsg, Deadline, Hub, KeepAlive, Limits, Outbox, Registration, State, before,
+        serve_stream,
+    };
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
     use crate::packet::QoS;
@@ -933,6 +1090,10 @@ mod tests {
     use crate::v5::reason::ReasonCode;
     use bytes::Bytes;
     use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::time::{Instant, timeout};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1439,6 +1600,380 @@ mod tests {
         // The client identifier is not registered, and connects again.
         let third = Connection::new();
         assert!(state.connect(hello, &third.outbox, LIMITS).is_some());
+        Ok(())
+    }
+
+    // ---- Keep Alive -------------------------------------------------------
+    //
+    // 5.0 §3.1.2.10 [MQTT-3.1.2-22], 3.1.1 §3.1.2.10 [MQTT-3.1.2-24]: no
+    // control packet from the client within one and a half times the Keep
+    // Alive of its CONNECT, and the server closes the network connection
+    // "as if the network had failed".
+
+    /// The moment `millis` milliseconds after `start`.
+    fn later(start: Instant, millis: u64) -> Result<Instant, &'static str> {
+        start
+            .checked_add(Duration::from_millis(millis))
+            .ok_or("the clock does not reach that far")
+    }
+
+    #[test]
+    fn the_keep_alive_period_is_one_and_a_half_times_the_keep_alive() -> TestResult {
+        let start = Instant::now();
+        // A Keep Alive in seconds and its period in milliseconds; the last
+        // is the largest Keep Alive there is.
+        let periods = [
+            (1, 1500),
+            (2, 3000),
+            (3, 4500),
+            (60, 90_000),
+            (u16::MAX, 98_302_500),
+        ];
+        for (keep_alive, millis) in periods {
+            let end = later(start, millis)?;
+            let due = KeepAlive::of(keep_alive).after(start);
+            assert_eq!(due, Deadline(Some(end)), "Keep Alive {keep_alive}");
+            // Not a millisecond less.
+            assert!(!due.has_passed(later(start, millis - 1)?));
+            assert!(due.has_passed(end));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_keep_alive_of_0_sets_no_end() -> TestResult {
+        let start = Instant::now();
+        let due = KeepAlive::of(0).after(start);
+        assert_eq!(due, Deadline::NEVER);
+        // Not after the period of the largest Keep Alive, not after a year.
+        for millis in [0, 98_302_500, 365 * 24 * 3_600_000] {
+            assert!(!due.has_passed(later(start, millis)?), "{millis} ms");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_control_packet_starts_the_period_again() -> TestResult {
+        let start = Instant::now();
+        let keep_alive = KeepAlive::of(1);
+        let due = keep_alive.after(start);
+        assert!(!due.has_passed(start));
+        assert!(!due.has_passed(later(start, 1499)?));
+        assert!(due.has_passed(later(start, 1500)?));
+        assert!(due.has_passed(later(start, 60_000)?));
+        // A control packet 1.4 seconds after the first: the period is
+        // counted from that one.
+        let due = keep_alive.after(later(start, 1400)?);
+        assert!(!due.has_passed(later(start, 1500)?));
+        assert!(!due.has_passed(later(start, 2899)?));
+        assert!(due.has_passed(later(start, 2900)?));
+        Ok(())
+    }
+
+    /// On a WebSocket there may be a message whenever the listener looks
+    /// for one, a Ping right behind another, say, and none of them is a
+    /// control packet. A wait that begins when the period has ended takes
+    /// nothing, also not what is there already.
+    #[tokio::test]
+    async fn a_wait_that_begins_after_the_end_of_the_period_takes_nothing() -> TestResult {
+        let start = Instant::now();
+        let message = || std::future::ready("a message");
+        // A period that ended the moment it began: its end has come.
+        assert_eq!(before(Deadline(Some(start)), message()).await, None);
+        // Before the end, and without one, what is there is taken.
+        let due = KeepAlive::of(1).after(Instant::now());
+        assert_eq!(before(due, message()).await, Some("a message"));
+        assert_eq!(before(Deadline::NEVER, message()).await, Some("a message"));
+        Ok(())
+    }
+
+    /// The DISCONNECT a writer is handed for a connection whose Keep Alive
+    /// has run out: Reason Code 0x8D (5.0 §3.14.2.1).
+    fn keep_alive_timeout() -> Handed {
+        Handed::Packet(PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::KeepAliveTimeout,
+            properties: vec![],
+        }))
+    }
+
+    #[test]
+    fn a_connection_is_registered_with_the_keep_alive_of_its_connect() -> TestResult {
+        let mut state = state(open());
+        let lamp = Connection::new();
+        let hello = ConnectV5 {
+            keep_alive_secs: 60,
+            ..connect("lamp", None, None)
+        };
+        let registration = state
+            .connect(hello, &lamp.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        let ninety_seconds = KeepAlive(Some(Duration::from_secs(90)));
+        assert_eq!(registration.keep_alive, ninety_seconds);
+        // Keep Alive 0: no limit.
+        let switch = Connection::new();
+        let registration = state
+            .connect(connect("switch", None, None), &switch.outbox, LIMITS)
+            .ok_or("the switch was refused")?;
+        assert_eq!(registration.keep_alive, KeepAlive(None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_keep_alive_timeout_closes_the_connection_as_a_lost_one() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let mut lamp = Connection::new();
+        let registration = state
+            .connect(connect("lamp", Some(b"lost"), None), &lamp.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        assert_eq!(lamp.handed(), [connack(ReasonCode::Success)]);
+
+        state.keep_alive_timeout(&registration);
+        // DISCONNECT with Reason Code 0x8D, then the end. (The writer of a
+        // 3.1.1 connection leaves the DISCONNECT out.)
+        assert_eq!(lamp.handed(), [keep_alive_timeout(), Handed::Close]);
+        // 5.0 §3.1.2.5, 3.1.1 §3.1.2.5: "The Client fails to communicate
+        // within the Keep Alive time" - the Will is published.
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+
+        // The registry holds the connection no more: nothing from it
+        // reaches the broker, and neither its end nor a second timeout has
+        // consequences.
+        assert!(!state.conns.contains_key("lamp"));
+        assert!(!state.handle(&registration, PacketV5::PingReq));
+        state.disconnect(&registration);
+        state.keep_alive_timeout(&registration);
+        assert_eq!(watcher.handed(), []);
+        assert_eq!(lamp.handed(), []);
+        // The session had no Session Expiry Interval and ended with the
+        // connection: the one that is left is the watcher's.
+        assert_eq!(state.broker.session_count(), 1);
+        // The client identifier connects again.
+        let mut again = Connection::new();
+        let accepted = state.connect(connect("lamp", None, None), &again.outbox, LIMITS);
+        assert!(accepted.is_some());
+        assert_eq!(again.handed(), [connack(ReasonCode::Success)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_keep_alive_timeout_keeps_a_session_that_outlives_its_connection() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let lamp = Connection::new();
+        let registration = state
+            .connect(lamp_with_a_session(b"lost"), &lamp.outbox, LIMITS)
+            .ok_or("the lamp was refused")?;
+        assert!(state.handle(&registration, subscribe("data", QoS::AtLeastOnce)));
+
+        state.keep_alive_timeout(&registration);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+
+        // A message at QoS 1 while the client is away waits in its session
+        // (5.0 §3.1.2.11.2: Session Expiry Interval above 0).
+        let switch = Connection::new();
+        let switching = state
+            .connect(connect("switch", None, None), &switch.outbox, LIMITS)
+            .ok_or("the switch was refused")?;
+        let message = publish("data", b"on", QoS::AtLeastOnce, Some(1));
+        assert!(state.handle(&switching, message));
+
+        // The client comes back: Session Present 1, and the message.
+        let mut again = Connection::new();
+        let resumed = state.connect(lamp_with_a_session(b"lost"), &again.outbox, LIMITS);
+        assert!(resumed.is_some());
+        let handed = again.handed();
+        assert_eq!(handed.first(), Some(&connack_session_present()));
+        assert!(matches!(
+            handed.get(1),
+            Some(Handed::Packet(PacketV5::Publish(message)))
+                if message.topic == "data" && message.qos == QoS::AtLeastOnce
+        ));
+        assert_eq!(handed.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_keep_alive_timeout_of_a_connection_that_was_taken_over_does_nothing() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let mut old = Connection::new();
+        let old_registration = state
+            .connect(connect("lamp", Some(b"first"), None), &old.outbox, LIMITS)
+            .ok_or("the first CONNECT was refused")?;
+        let mut new = Connection::new();
+        let new_registration = state
+            .connect(connect("lamp", Some(b"second"), None), &new.outbox, LIMITS)
+            .ok_or("the second CONNECT was refused")?;
+        // The takeover: DISCONNECT with Reason Code 0x8E for the old
+        // connection, and its Will for the watcher.
+        let taken_over = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::SessionTakenOver,
+            properties: vec![],
+        });
+        assert_eq!(
+            old.handed(),
+            [
+                connack(ReasonCode::Success),
+                Handed::Packet(taken_over),
+                Handed::Close
+            ]
+        );
+        assert_eq!(new.handed(), [connack(ReasonCode::Success)]);
+        let first = publish("gone/lamp", b"first", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(first)]);
+
+        // The Keep Alive of the old connection runs out while it is being
+        // closed. No second DISCONNECT (5.0 [MQTT-3.14.4-1]), no Will -
+        // neither that of the old connection again nor that of the new one
+        // - and the new connection stays the registered one.
+        state.keep_alive_timeout(&old_registration);
+        assert_eq!(old.handed(), []);
+        assert_eq!(new.handed(), []);
+        assert_eq!(watcher.handed(), []);
+        assert!(state.handle(&new_registration, PacketV5::PingReq));
+        assert_eq!(new.handed(), [Handed::Packet(PacketV5::PingResp)]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_disconnect_of_a_keep_alive_timeout_waits_in_the_queue_or_is_left_out() -> TestResult {
+        let mut state = state(open());
+        let (mut watcher, _watching) = watcher(&mut state)?;
+        let pingresp = || Handed::Packet(PacketV5::PingResp);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        // A queue with room for three packets without buffers, and one
+        // with room for two. A DISCONNECT without properties is such a
+        // packet, like a PINGRESP.
+        for (room, told) in [(3, true), (2, false)] {
+            let mut lamp = Connection::with_room_for(room * memory_of(&PacketV5::PingResp));
+            let registration = state
+                .connect(connect("lamp", Some(b"lost"), None), &lamp.outbox, LIMITS)
+                .ok_or("the lamp was refused")?;
+            assert_eq!(lamp.handed(), [connack(ReasonCode::Success)]);
+            // Two answers that the writer has not written.
+            assert!(state.handle(&registration, PacketV5::PingReq));
+            assert!(state.handle(&registration, PacketV5::PingReq));
+
+            state.keep_alive_timeout(&registration);
+            // The DISCONNECT comes after what was queued, if it fits. If
+            // it does not, the connection is closed without it (5.0
+            // [MQTT-4.13.2-1]: "whether or not the CONNACK or DISCONNECT
+            // is sent").
+            let mut expected = vec![pingresp(), pingresp()];
+            if told {
+                expected.push(keep_alive_timeout());
+            }
+            expected.push(Handed::Close);
+            assert_eq!(lamp.handed(), expected, "room for {room}");
+            // Either way the connection is lost to the broker.
+            assert_eq!(watcher.handed(), [Handed::Packet(will.clone())]);
+            assert!(!state.conns.contains_key("lamp"));
+        }
+        Ok(())
+    }
+
+    /// Upper bound for a step of a test that waits for a listener to act.
+    const WAIT: Duration = Duration::from_secs(30);
+
+    /// One and a half times a Keep Alive of one second.
+    const PERIOD: Duration = Duration::from_millis(1500);
+
+    /// The client's end of a network connection that lives in memory. Its
+    /// other end is served as a listener serves a TCP connection.
+    fn served(hub: &Arc<Hub>) -> DuplexStream {
+        let (client, listener) = tokio::io::duplex(4096);
+        let deadline = LIMITS.connect_deadline();
+        tokio::spawn(serve_stream(hub.clone(), listener, LIMITS, deadline));
+        client
+    }
+
+    /// The client identifiers the registry holds a connection for, sorted.
+    async fn registered(hub: &Hub) -> Vec<String> {
+        let mut client_ids: Vec<String> = hub.state.lock().await.conns.keys().cloned().collect();
+        client_ids.sort();
+        client_ids
+    }
+
+    #[tokio::test]
+    async fn a_v5_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let mut client = served(&hub);
+        let hello = ConnectV5 {
+            keep_alive_secs: 1,
+            ..connect("lamp", Some(b"lost"), None)
+        };
+        let sent = Instant::now();
+        write_packet(&mut client, &PacketV5::Connect(hello)).await?;
+        let connack = timeout(WAIT, read_packet(&mut client)).await??;
+        assert!(matches!(
+            connack,
+            Some(PacketV5::ConnAck(ack)) if ack.reason_code == ReasonCode::Success
+        ));
+        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+
+        // The client sends nothing more. One and a half seconds after its
+        // CONNECT, not earlier, it is sent DISCONNECT with Reason Code 0x8D
+        // (5.0 §3.14.2.1), and then the connection ends.
+        let disconnect = timeout(WAIT, read_packet(&mut client)).await??;
+        let silent = sent.elapsed();
+        let keep_alive_timeout = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::KeepAliveTimeout,
+            properties: vec![],
+        });
+        assert_eq!(disconnect, Some(keep_alive_timeout));
+        assert!(silent >= PERIOD, "closed after {silent:?}");
+        assert_eq!(timeout(WAIT, read_packet(&mut client)).await??, None);
+
+        // The registry holds the connection no more, and the broker has
+        // heard of a connection that is lost: the Will, once (5.0 §3.1.2.5).
+        assert_eq!(registered(&hub).await, ["watcher"]);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_v311_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let mut client = served(&hub);
+        // 3.1.1 §3.1, byte by byte.
+        let hello = [
+            0x10, 0x21, // CONNECT, Remaining Length 33
+            0x00, 0x04, b'M', b'Q', b'T', b'T', // §3.1.2.1 protocol name
+            0x04, // §3.1.2.2 protocol level 4
+            0x06, // §3.1.2.3 connect flags: Clean Session, Will Flag
+            0x00, 0x01, // §3.1.2.10 keep alive 1 s
+            0x00, 0x04, b'l', b'a', b'm', b'p', // §3.1.3.1 client identifier
+            0x00, 0x09, b'g', b'o', b'n', b'e', b'/', b'l', b'a', b'm', b'p', // Will Topic
+            0x00, 0x04, b'l', b'o', b's', b't', // §3.1.3.3 Will Message
+        ];
+        let sent = Instant::now();
+        client.write_all(&hello).await?;
+        // §3.2: Session Present 0, return code 0.
+        let mut connack = [0_u8; 4];
+        timeout(WAIT, client.read_exact(&mut connack)).await??;
+        assert_eq!(connack, [0x20, 0x02, 0x00, 0x00]);
+        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+
+        // The client sends nothing more. One and a half seconds after its
+        // CONNECT, not earlier, the connection ends, and not a byte comes
+        // before the end: 3.1.1 has no DISCONNECT from the server (§3.14).
+        let mut rest = Vec::new();
+        timeout(WAIT, client.read_to_end(&mut rest)).await??;
+        let silent = sent.elapsed();
+        assert_eq!(rest, [0_u8; 0]);
+        assert!(silent >= PERIOD, "closed after {silent:?}");
+
+        // 3.1.1 §3.1.2.5: the Will, once, and the registry holds the
+        // connection no more.
+        assert_eq!(registered(&hub).await, ["watcher"]);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())
     }
 }
