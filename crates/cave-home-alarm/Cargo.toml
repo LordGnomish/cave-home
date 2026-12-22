@@ -1,0 +1,18 @@
+[package]
+name              = "cave-home-alarm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-alarm — alarm panels (AlarmDecoder for Honeywell/DSC + Bosch + ELK-M1 + HA alarm_control_panel domain); port method: spec-based (alarm state machine) + first-party (safety/code/delay logic) (ADR-018)"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core (alarmdecoder, alarm_control_panel domain, vendor panel integrations)"
+# Upstream referenced for the alarm_control_panel state contract only.
+port-method = "spec-based (alarm state machine) + first-party (safety/code/delay logic)"
+adr         = "ADR-018"
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name              = "cave-home-solar-evcc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-solar-evcc — solar-surplus EV charge-control decision engine (evcc-class semantics, first-party spec-based); port method: spec-based"
+
+[package.metadata.cave-home]
+upstream    = "evcc-io/evcc (semantics only — first-party clean-room implementation)"
+port-method = "spec-based"
+
+[lints]
+workspace = true
