@@ -920,8 +920,9 @@ mod tests {
     //! The registry without sockets: what each connection's writer is
     //! handed, and which connection the broker listens to.
 
+    use super::frame::{read_packet, write_packet};
     use super::outbox::{Inbox, memory_of, outbox};
-    use super::{ConnMsg, Limits, Outbox, Registration, State};
+    use super::{ConnMsg, Hub, Limits, Outbox, Registration, State, serve_stream};
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
     use crate::packet::QoS;
@@ -933,6 +934,10 @@ mod tests {
     use crate::v5::reason::ReasonCode;
     use bytes::Bytes;
     use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+    use tokio::time::{Instant, timeout};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1439,6 +1444,115 @@ mod tests {
         // The client identifier is not registered, and connects again.
         let third = Connection::new();
         assert!(state.connect(hello, &third.outbox, LIMITS).is_some());
+        Ok(())
+    }
+
+    // ---- Keep Alive -------------------------------------------------------
+    //
+    // 5.0 §3.1.2.10 [MQTT-3.1.2-22], 3.1.1 §3.1.2.10 [MQTT-3.1.2-24]: no
+    // control packet from the client within one and a half times the Keep
+    // Alive of its CONNECT, and the server closes the network connection
+    // "as if the network had failed".
+
+    /// Upper bound for a step of a test that waits for a listener to act.
+    const WAIT: Duration = Duration::from_secs(30);
+
+    /// One and a half times a Keep Alive of one second.
+    const PERIOD: Duration = Duration::from_millis(1500);
+
+    /// The client's end of a network connection that lives in memory. Its
+    /// other end is served as a listener serves a TCP connection.
+    fn served(hub: &Arc<Hub>) -> DuplexStream {
+        let (client, listener) = tokio::io::duplex(4096);
+        let deadline = LIMITS.connect_deadline();
+        tokio::spawn(serve_stream(hub.clone(), listener, LIMITS, deadline));
+        client
+    }
+
+    /// The client identifiers the registry holds a connection for, sorted.
+    async fn registered(hub: &Hub) -> Vec<String> {
+        let mut client_ids: Vec<String> = hub.state.lock().await.conns.keys().cloned().collect();
+        client_ids.sort();
+        client_ids
+    }
+
+    #[tokio::test]
+    async fn a_v5_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let mut client = served(&hub);
+        let hello = ConnectV5 {
+            keep_alive_secs: 1,
+            ..connect("lamp", Some(b"lost"), None)
+        };
+        let sent = Instant::now();
+        write_packet(&mut client, &PacketV5::Connect(hello)).await?;
+        let connack = timeout(WAIT, read_packet(&mut client)).await??;
+        assert!(matches!(
+            connack,
+            Some(PacketV5::ConnAck(ack)) if ack.reason_code == ReasonCode::Success
+        ));
+        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+
+        // The client sends nothing more. One and a half seconds after its
+        // CONNECT, not earlier, it is sent DISCONNECT with Reason Code 0x8D
+        // (5.0 §3.14.2.1), and then the connection ends.
+        let disconnect = timeout(WAIT, read_packet(&mut client)).await??;
+        let silent = sent.elapsed();
+        let keep_alive_timeout = PacketV5::Disconnect(DisconnectV5 {
+            reason_code: ReasonCode::KeepAliveTimeout,
+            properties: vec![],
+        });
+        assert_eq!(disconnect, Some(keep_alive_timeout));
+        assert!(silent >= PERIOD, "closed after {silent:?}");
+        assert_eq!(timeout(WAIT, read_packet(&mut client)).await??, None);
+
+        // The registry holds the connection no more, and the broker has
+        // heard of a connection that is lost: the Will, once (5.0 §3.1.2.5).
+        assert_eq!(registered(&hub).await, ["watcher"]);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_v311_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
+        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let mut client = served(&hub);
+        // 3.1.1 §3.1, byte by byte.
+        let hello = [
+            0x10, 0x21, // CONNECT, Remaining Length 33
+            0x00, 0x04, b'M', b'Q', b'T', b'T', // §3.1.2.1 protocol name
+            0x04, // §3.1.2.2 protocol level 4
+            0x06, // §3.1.2.3 connect flags: Clean Session, Will Flag
+            0x00, 0x01, // §3.1.2.10 keep alive 1 s
+            0x00, 0x04, b'l', b'a', b'm', b'p', // §3.1.3.1 client identifier
+            0x00, 0x09, b'g', b'o', b'n', b'e', b'/', b'l', b'a', b'm', b'p', // Will Topic
+            0x00, 0x04, b'l', b'o', b's', b't', // §3.1.3.3 Will Message
+        ];
+        let sent = Instant::now();
+        client.write_all(&hello).await?;
+        // §3.2: Session Present 0, return code 0.
+        let mut connack = [0_u8; 4];
+        timeout(WAIT, client.read_exact(&mut connack)).await??;
+        assert_eq!(connack, [0x20, 0x02, 0x00, 0x00]);
+        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+
+        // The client sends nothing more. One and a half seconds after its
+        // CONNECT, not earlier, the connection ends, and not a byte comes
+        // before the end: 3.1.1 has no DISCONNECT from the server (§3.14).
+        let mut rest = Vec::new();
+        timeout(WAIT, client.read_to_end(&mut rest)).await??;
+        let silent = sent.elapsed();
+        assert_eq!(rest, [0_u8; 0]);
+        assert!(silent >= PERIOD, "closed after {silent:?}");
+
+        // 3.1.1 §3.1.2.5: the Will, once, and the registry holds the
+        // connection no more.
+        assert_eq!(registered(&hub).await, ["watcher"]);
+        let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
+        assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())
     }
 }
