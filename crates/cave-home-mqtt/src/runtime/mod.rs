@@ -1076,7 +1076,8 @@ mod tests {
     use super::frame::{read_packet, write_packet};
     use super::outbox::{Inbox, memory_of, outbox};
     use super::{
-        ConnMsg, Deadline, Hub, KeepAlive, Limits, Outbox, Registration, State, serve_stream,
+        ConnMsg, Deadline, Hub, KeepAlive, Limits, Outbox, Registration, State, before,
+        serve_stream,
     };
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
@@ -1666,6 +1667,23 @@ mod tests {
         assert!(!due.has_passed(later(start, 1500)?));
         assert!(!due.has_passed(later(start, 2899)?));
         assert!(due.has_passed(later(start, 2900)?));
+        Ok(())
+    }
+
+    /// On a WebSocket there may be a message whenever the listener looks
+    /// for one, a Ping right behind another, say, and none of them is a
+    /// control packet. A wait that begins when the period has ended takes
+    /// nothing, also not what is there already.
+    #[tokio::test]
+    async fn a_wait_that_begins_after_the_end_of_the_period_takes_nothing() -> TestResult {
+        let start = Instant::now();
+        let message = || std::future::ready("a message");
+        // A period that ended the moment it began: its end has come.
+        assert_eq!(before(Deadline(Some(start)), message()).await, None);
+        // Before the end, and without one, what is there is taken.
+        let due = KeepAlive::of(1).after(Instant::now());
+        assert_eq!(before(due, message()).await, Some("a message"));
+        assert_eq!(before(Deadline::NEVER, message()).await, Some("a message"));
         Ok(())
     }
 

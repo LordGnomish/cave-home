@@ -49,7 +49,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+193** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+194** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -59,9 +59,10 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   waits for a connection, the time closing takes and a WebSocket message
   of many packets, 3 of them by the memory it takes; 12 the Will of a
   connection whose session is taken over; 2 a session that the takeover
-  ends; 16 Keep Alive: 6 over sockets for both versions on every
+  ends; 17 Keep Alive: 6 over sockets for both versions on every
   listener, 2 over a stream in memory, 8 the period and the registry
-  without sockets or a clock). 523 total; the
+  without sockets or a clock, 1 a wait that begins after the end of the
+  period). 524 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
   `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9. CI's
   workspace build does not enable `runtime`;
