@@ -109,12 +109,14 @@ impl Own {
             ));
         }
         self.left_out = left_out;
-        let now = OffsetDateTime::from(now).max(date_time_ymd(FIRST_YEAR, 1, 1));
+        let first = date_time_ymd(FIRST_YEAR, 1, 1);
+        let has_no_date = first > now;
+        let now = OffsetDateTime::from(now).max(first);
         if let Some(current) = &self.current {
             let mut has = current.names().to_vec();
             has.sort();
             let is_in_time = current.begins() <= now && now < current.ends() - BEFORE_THE_END;
-            if has == names && is_in_time {
+            if has == names && (is_in_time || has_no_date) {
                 return Ok(current.clone());
             }
         }
