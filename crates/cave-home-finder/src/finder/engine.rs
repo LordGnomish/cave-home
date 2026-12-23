@@ -617,7 +617,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Folder, TestResult};
+    use crate::net::{Interfaces, Net};
+    use crate::testing::{Answer, Folder, LINK, TestResult, at};
     use std::io;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -659,13 +660,11 @@ mod tests {
         assert!(quick(&mut writes, later + SECOND));
     }
 
-    /// The system does not say which networks there are, as in a service that
-    /// may not ask. Nobody would know why nothing is found.
-    #[test]
-    fn a_person_hears_that_the_networks_are_not_known() -> TestResult {
-        let folder = Folder::new()?;
+    /// An engine in `folder` that has nothing to do yet.
+    fn engine(folder: &Folder, interfaces: Interfaces) -> Engine {
         let mut config = Config::new(folder.path().to_owned());
         config.sticks = None;
+        config.interfaces = interfaces;
         let now = Instant::now();
         let book = Book::new(Kept::default(), config.settle, now);
         let shared = Arc::new(Mutex::new(Shared {
@@ -674,14 +673,92 @@ mod tests {
             changes: None,
         }));
         let store = Store::new(folder.path().to_owned());
-        let mut engine = Engine::new(config, book, store, Arc::clone(&shared));
+        let mut engine = Engine::new(config, book, store, shared);
+        engine.update_at = None;
+        engine
+    }
+
+    #[test]
+    fn the_list_is_put_in_order_when_something_has_changed() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
+        let near = Net::new(at("192.0.2.1"), 24);
+        engine.listener.link_came(LINK, &[near], now);
+        let bridge = Answer::new("_hue._tcp.local", "Hall", "hue.local", 443);
+        let heard = |answer: Answer| Heard {
+            link: LINK,
+            way: Way::Mdns,
+            from: at("192.0.2.9"),
+            bytes: answer.address("192.0.2.9").bytes(),
+        };
+        let first = heard(bridge.clone());
+        engine.hear(&first);
+        assert!(engine.update_at.take().is_some());
+        engine.hear(&first);
+        assert_eq!(engine.update_at, None);
+        // One that says something else is enough, whatever comes after it.
+        engine.to_us.try_send(heard(bridge.clone()))?;
+        engine.hear(&heard(bridge.txt(&["a=b"])));
+        assert!(engine.update_at.take().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_to_a_search_counts_when_it_is_another_one() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let from = at("192.0.2.9");
+        let now = Instant::now();
+        let mut says_more = |name: &str, second: u32| {
+            let one = Sighting::new(Kind::KnxGateway, "a", now + SECOND * second);
+            engine.answered(LINK, from, one.name(Some(name.to_owned())))
+        };
+        assert!(says_more("Office", 0));
+        assert!(!says_more("Office", 9));
+        assert!(says_more("Hall", 10));
+        let ends = engine.answers.values().map(|answer| answer.ends).next();
+        assert_eq!(ends, Some(now + SECOND * 10 + ANSWER));
+        Ok(())
+    }
+
+    /// Which address of a device is the best one depends on it.
+    #[test]
+    fn another_address_of_this_computer_is_a_reason_to_look_at_the_list() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
+        let mut take = |addresses: &[&str]| {
+            let nets = addresses.iter().map(|one| Net::new(at(one), 64)).collect();
+            let link = Link {
+                number: LINK,
+                name: "not-there".to_owned(),
+                nets,
+            };
+            engine.take_networks(Ok(vec![link]), now);
+            engine.update_at.take().is_some()
+        };
+        assert!(take(&["2001:db8::1"]));
+        assert!(!take(&["2001:db8::1"]));
+        assert!(take(&["2001:db8::1", "2001:db8:1::1"]));
+        assert!(!take(&["2001:db8::1", "2001:db8:1::1"]));
+        Ok(())
+    }
+
+    /// The system does not say which networks there are, as in a service that
+    /// may not ask. Nobody would know why nothing is found.
+    #[test]
+    fn a_person_hears_that_the_networks_are_not_known() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
         engine.take_networks(Err(io::Error::other("not allowed")), now);
         let trouble = Trouble::NetworksUnknown {
             reason: "not allowed".to_owned(),
         };
-        assert_eq!(shared.lock().troubles, [trouble]);
+        assert_eq!(engine.shared.lock().troubles, [trouble]);
         engine.take_networks(Ok(Vec::new()), now);
-        assert_eq!(shared.lock().troubles, [Trouble::NoNetwork]);
+        assert_eq!(engine.shared.lock().troubles, [Trouble::NoNetwork]);
         Ok(())
     }
 }
