@@ -3,10 +3,13 @@
 //! fresh box boots, a Tasmota lamp pairs over MQTT, the Portal shows it, and
 //! an automation can toggle it from a state-change event".
 //!
-//! What is covered so far: a fresh box boots with an empty data folder, and
-//! a simulated lamp signs in and talks to another device through the hub.
-//! The next steps have their place in [`Home`] (what a running hub offers)
-//! and [`Device`] (what something in the household does).
+//! What is covered so far: a fresh box boots with an empty data folder, a
+//! simulated lamp signs in and talks to another device through the hub, and
+//! an automation toggles a lamp when the state of something else changes.
+//! That lamp is not the one that signs in yet: the test adds it to the home
+//! itself ([`Lamp`]), as the adapter of a device family will. The next steps
+//! have their place in [`Home`] (what a running hub offers) and [`Device`]
+//! (what something in the household does).
 //!
 //! The hub is the real runtime with real sockets on free ports of
 //! 127.0.0.1. The devices are simulated here: their packets are written out
@@ -23,18 +26,26 @@ mod scratch;
 use cave_home_binary::Component;
 use cave_home_binary::cli::ServeRole;
 use cave_home_binary::config::{Config, ConfigLayer, Layer, NodeRole};
-use cave_home_binary::server::{RuntimeConfig, run_until, run_until_on_listeners};
+use cave_home_binary::server::{
+    RuntimeConfig, run_until, run_until_on_listeners, run_until_on_listeners_with_home,
+};
 use cave_home_binary::sign_in::FILE_NAME;
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, NewEntity,
+    Refused,
+};
 use scratch::Scratch;
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -105,6 +116,8 @@ struct Home {
     /// Where the devices connect.
     devices: SocketAddr,
     login: Login,
+    /// The home core that runs in it.
+    core: cave_home_hub::Home,
     stop: oneshot::Sender<()>,
     running: JoinHandle<std::io::Result<()>>,
 }
@@ -119,10 +132,14 @@ impl Home {
         let api = api_listener.local_addr()?;
         let devices = device_listener.local_addr()?;
         let (stop, stopped) = oneshot::channel();
-        let running = tokio::spawn(run_until_on_listeners(
+        let (sender, core) = oneshot::channel();
+        let running = tokio::spawn(run_until_on_listeners_with_home(
             config,
             api_listener,
             Some(device_listener),
+            |core: &cave_home_hub::Home| {
+                let _ = sender.send(core.clone());
+            },
             async {
                 let _ = stopped.await;
             },
@@ -134,6 +151,7 @@ impl Home {
             devices,
             // Written before the hub answers anything.
             login: Login::read_from(data_dir)?,
+            core: within("the start of the home core", core).await??,
             stop,
             running,
         })
@@ -421,6 +439,157 @@ async fn nobody_connects_without_the_sign_in() -> TestResult {
     home.stop().await
 }
 
+// ---- the home itself --------------------------------------------------------------------
+
+/// A lamp as the adapter of its family sees it: it notes what the home asks
+/// it for, and says by itself what it has done.
+struct Lamp(mpsc::UnboundedSender<Command>);
+
+impl Control for Lamp {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        let asked = self.0.send(command);
+        Box::pin(async move { asked.map_err(|_| ControlError::NotSupported) })
+    }
+}
+
+/// Something of `domain` that is called `name`.
+fn entity(domain: &str, name: &str) -> NewEntity {
+    NewEntity {
+        platform: "test".to_owned(),
+        unique_id: name.to_owned(),
+        domain: domain.to_owned(),
+        name: name.to_owned(),
+        device: None,
+    }
+}
+
+/// Wait until the automation `id` has run `times` times and can run again: it
+/// runs once at a time (`mode: single` in Home Assistant), so a button that is
+/// pressed before that may have been pressed for nothing.
+async fn has_run(core: &cave_home_hub::Home, id: &str, times: u64) -> TestResult {
+    let (sender, mut over) = mpsc::unbounded_channel();
+    let start = move |_: &Event| {
+        let sender = sender.clone();
+        tokio::spawn(async move { sender.send(()) });
+    };
+    let _listening = core.bus().async_listen_dyn("test", Arc::new(start));
+    let mut run = None;
+    while run != Some(times) {
+        run = core.automations().get(id).map(|rule| rule.run_count);
+        // A run is counted in its last step. The home core has one thread, so
+        // that step is over when a new task has its turn.
+        let data = json!({});
+        let test = Event::new("test".to_owned(), data, EventOrigin::Local, Context::new());
+        core.bus().fire(test);
+        over.recv().await.ok_or("the home core has ended")?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automation_toggles_a_lamp_from_a_state_change_event() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let home = Home::boot(data_dir.path()).await?;
+    let (sender, mut asked) = mpsc::unbounded_channel();
+    let lamp = entity("light", "Lamp");
+    let lamp = home.core.add_entity(lamp, Some(Arc::new(Lamp(sender))))?;
+    let button = home
+        .core
+        .add_entity(entity("binary_sensor", "Button"), None)?;
+    home.core.report(&lamp, "off", Attributes::new())?;
+    home.core.automations().add(serde_json::from_value(json!({
+        "id": "button",
+        "triggers": [{ "platform": "state", "entity_id": button, "to": "on" }],
+        "actions": [{
+            "action": "service",
+            "domain": "light",
+            "service": "toggle",
+            "data": { "entity_id": lamp },
+        }],
+    }))?)?;
+
+    let on = Command::TurnOn { brightness: None };
+    let asked_for = [(on, "on"), (Command::TurnOff, "off"), (on, "on")];
+    for (times, (expected, state)) in (1..).zip(asked_for) {
+        home.core.report(&button, "on", Attributes::new())?;
+        let command = within("the automation", asked.recv()).await?;
+        assert_eq!(command, Some(expected));
+        // The lamp does it and says so.
+        home.core.report(&lamp, state, Attributes::new())?;
+        home.core.report(&button, "off", Attributes::new())?;
+        let run = has_run(&home.core, "button", times);
+        within("the end of its run", run).await??;
+    }
+    // Everything else is as it was.
+    let (_lamp, _display) = a_lamp_is_switched(&home).await?;
+    home.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restarted_hub_knows_its_names_and_rooms() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let first = Home::boot(data_dir.path()).await?;
+    let lamp = first.core.add_entity(entity("light", "Lamp"), None)?;
+    let kitchen = first.core.areas().create("Kitchen")?;
+    first.core.entities().rename(&lamp, Some("Ceiling"))?;
+    first.core.entities().set_area(&lamp, Some(&kitchen.id))?;
+    first.stop().await?;
+
+    let second = Home::boot(data_dir.path()).await?;
+    let state = second.core.states().get(&lamp).ok_or("no lamp")?;
+    assert_eq!(state.name(), "Ceiling");
+    assert_eq!(second.core.entities().area_of(&lamp), Some(kitchen));
+    second.stop().await
+}
+
+/// What a node with these settings starts and stops again: whether it has a
+/// home core.
+async fn has_a_home_core(role: ServeRole, flags: &ConfigLayer) -> Result<bool, TestError> {
+    let mut config = runtime_config(role, flags)?;
+    if let Some(messaging) = &mut config.device_messaging {
+        messaging.bind_port = 0;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut found = None;
+    let running = run_until_on_listeners_with_home(
+        config,
+        listener,
+        None,
+        |core: &cave_home_hub::Home| found = Some(core.clone()),
+        async {},
+    );
+    within("a start and a stop", running).await??;
+    if let Some(core) = &found {
+        assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
+    }
+    Ok(found.is_some())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_core_runs_where_the_household_starts_its_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let hub = settings(NodeRole::Hub, data_dir.path());
+    assert!(has_a_home_core(ServeRole::Server, &hub).await?);
+    let secondary = settings(NodeRole::Secondary, data_dir.path());
+    assert!(has_a_home_core(ServeRole::Server, &secondary).await?);
+    // It does not need the port for the devices.
+    let mut alone = hub.clone();
+    alone.components = Some(BTreeSet::from([Component::Orchestration, Component::Core]));
+    assert!(has_a_home_core(ServeRole::Server, &alone).await?);
+
+    assert!(!has_a_home_core(ServeRole::Agent, &hub).await?);
+    assert!(!has_a_home_core(ServeRole::Etcd, &hub).await?);
+    let helper = settings(NodeRole::Ml, data_dir.path());
+    assert!(!has_a_home_core(ServeRole::Server, &helper).await?);
+    let mut without = hub;
+    without.components = Some(BTreeSet::from([
+        Component::Orchestration,
+        Component::Broker,
+    ]));
+    assert!(!has_a_home_core(ServeRole::Server, &without).await?);
+    Ok(())
+}
+
 // ---- where no device connects ---------------------------------------------------------
 
 /// Start a node whose port for the devices is in use, by this test: it
@@ -539,6 +708,110 @@ async fn a_sign_in_that_cannot_be_used_stops_the_start() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn names_and_rooms_that_cannot_be_read_stop_the_start() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(cave_home_hub::FILE_NAME);
+    std::fs::write(&path, "{ \"version\": 1, \"rooms\": [")?;
+    let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
+    let api_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let (api, devices) = (api_listener.local_addr()?, device_listener.local_addr()?);
+    let mut started = false;
+    let start = run_until_on_listeners_with_home(
+        config,
+        api_listener,
+        Some(device_listener),
+        |_: &cave_home_hub::Home| started = true,
+        std::future::pending(),
+    );
+    let error = within("the end of the start", start)
+        .await?
+        .err()
+        .ok_or("the hub started")?;
+    assert!(!started);
+    assert!(
+        error.to_string().contains(&*path.to_string_lossy()),
+        "{error}"
+    );
+    // Nothing of the hub is left running, and the file is as it was.
+    TcpListener::bind(api).await?;
+    TcpListener::bind(devices).await?;
+    assert_eq!(
+        std::fs::read_to_string(&path)?,
+        "{ \"version\": 1, \"rooms\": ["
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_that_cannot_save_names_and_rooms_stops_in_order_with_an_error() -> TestResult {
+    let scratch = Scratch::new()?;
+    let data_dir = scratch.path().join("home");
+    let home = Home::boot(&data_dir).await?;
+    let mut display = Device::display(&home).await?;
+    // The folder is gone, and something else has its name.
+    std::fs::remove_dir_all(&data_dir)?;
+    std::fs::write(&data_dir, "")?;
+    home.core.areas().create("Kitchen")?;
+
+    let Home {
+        api,
+        devices,
+        stop,
+        running,
+        ..
+    } = home;
+    let _ = stop.send(());
+    display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
+    let error = within("the stop of the hub", running)
+        .await??
+        .err()
+        .ok_or("the hub stopped without an error")?;
+    assert!(
+        error.to_string().contains(cave_home_hub::FILE_NAME),
+        "{error}"
+    );
+    TcpListener::bind(api).await?;
+    TcpListener::bind(devices).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
+    // The socket for the devices cannot be used, or that of the hub itself.
+    for devices_fail in [true, false] {
+        let data_dir = Scratch::new()?;
+        let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
+        let (failing, address) = unusable_listener()?;
+        let working = TcpListener::bind("127.0.0.1:0").await?;
+        let (own, for_devices) = if devices_fail {
+            (working, failing)
+        } else {
+            (failing, working)
+        };
+        let (sender, core) = oneshot::channel();
+        let running = tokio::spawn(run_until_on_listeners_with_home(
+            config,
+            own,
+            Some(for_devices),
+            |core: &cave_home_hub::Home| {
+                let _ = sender.send(core.clone());
+            },
+            std::future::pending(),
+        ));
+        let core = within("the start of the home core", core).await??;
+        core.areas().create("Kitchen")?;
+        std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
+        let ended = within("the end of the hub", running).await??;
+        assert!(ended.is_err());
+        // It has stopped in order: what it knew is saved.
+        assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
+        assert!(data_dir.path().join(cave_home_hub::FILE_NAME).exists());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_that_can_take_no_more_devices_stops_with_an_error() -> TestResult {
     let data_dir = Scratch::new()?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
@@ -634,14 +907,18 @@ async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -
     let Home {
         api,
         devices,
+        core,
         stop,
         running,
         ..
     } = home;
+    core.areas().create("Kitchen")?;
     let _ = stop.send(());
     // The display is disconnected: the devices are being stopped, and that
     // lasts as long as the lamp is given to read, five seconds.
     display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
+    // The home core, which speaks to the devices, has stopped before them.
+    assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
     // One of them is for a hub that stops everything else at the same time
     // or before: its own port is closed by then.
     tokio::time::sleep(Duration::from_secs(1)).await;

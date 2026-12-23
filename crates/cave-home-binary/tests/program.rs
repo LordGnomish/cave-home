@@ -132,6 +132,11 @@ fn config_show_names_the_address_and_the_port_of_the_home_itself() -> TestResult
     Ok(())
 }
 
+/// What the program says when the home itself starts, with the file, and when
+/// it has stopped.
+const KEPT: &str = "what your home knows about its devices and rooms is kept in";
+const SAVED: &str = "what your home knows about its devices and rooms is saved";
+
 /// How often a start is tried again because another program took one of the
 /// free ports in the meantime.
 const ATTEMPTS: usize = 20;
@@ -195,12 +200,16 @@ fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> Te
         assert!(!printed.contains(password));
 
         // The devices come after the parts they rely on, and go before them.
+        // The home itself relies on the devices.
         let position = |text: &str| {
             printed
                 .find(text)
                 .ok_or_else(|| format!("`{text}` was not printed: {printed}"))
         };
         assert!(position("apiserver listening")? < position("your devices can connect")?);
+        assert!(position("your devices can connect")? < position(KEPT)?);
+        assert!(position(KEPT)? < position(SAVED)?);
+        assert!(position(SAVED)? < position("your devices are disconnected")?);
         assert!(position("your devices are disconnected")? < position("apiserver drained")?);
         assert!(position("apiserver drained")? < position("home stopped cleanly")?);
         for line in printed.lines().filter(|line| line.contains("your devices")) {
@@ -422,6 +431,7 @@ impl Home {
             .args(["-s", "TERM", &self.program.id().to_string()])
             .status()?;
         assert!(killed.success());
+        self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
         self.wait_for("apiserver drained")?;
         self.wait_for("home stopped cleanly")?;
@@ -587,6 +597,8 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
     let other = TcpListener::bind((here, 0))?.local_addr()?;
     let (empty, damaged) = (Scratch::new()?, Scratch::new()?);
     fs::write(damaged.path().join(FILE_NAME), "name: home\n")?;
+    let nameless = Scratch::new()?;
+    fs::write(nameless.path().join(cave_home_hub::FILE_NAME), "")?;
 
     let cases = [
         ("the home's own port is taken", &empty, taken, free),
@@ -594,6 +606,7 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
         ("one port for both", &empty, free, free),
         ("port 0", &empty, (here, 0).into(), free),
         ("a damaged sign-in", &damaged, free, other),
+        ("damaged names and rooms", &nameless, free, other),
     ];
     for (case, data_dir, api, devices) in cases {
         let run = start_at("run", data_dir.path(), api, devices).output()?;
@@ -601,6 +614,34 @@ fn run_ends_as_server_does_when_the_home_cannot_start() -> TestResult {
         assert_eq!(run.status.code(), Some(1), "{case}");
         assert!(!run.stderr.is_empty(), "{case}");
         assert_eq!(run, server, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(cave_home_hub::FILE_NAME);
+    // An address no other test uses, so that a free port there stays free.
+    let here = Ipv4Addr::new(127, 0, 0, 5);
+    let api = TcpListener::bind((here, 0))?.local_addr()?;
+    let devices = TcpListener::bind((here, 0))?.local_addr()?;
+    for (content, reason) in [("rooms", "damaged"), ("{\"version\":2}", "newer version")] {
+        fs::write(&path, content)?;
+        let output = start_at("run", data_dir.path(), api, devices).output()?;
+        let message = refused(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+        assert!(message.contains(reason), "{message}");
+        assert!(message.contains(&*path.to_string_lossy()), "{message}");
+        for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+            assert!(!message.to_ascii_lowercase().contains(word), "{message}");
+        }
+        // Nothing of the home has run, and the file is for the person to
+        // decide on.
+        let printed = String::from_utf8(output.stdout)?;
+        assert_eq!(printed.lines().count(), 1, "{printed}");
+        assert_eq!(fs::read_to_string(&path)?, content);
     }
     Ok(())
 }

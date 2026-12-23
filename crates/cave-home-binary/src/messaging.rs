@@ -9,7 +9,8 @@
 //!
 //! This is [`Component::Broker`](crate::Component::Broker) of the bring-up
 //! plan ([`crate::bootstrap`]). [`crate::server`] starts it after the
-//! control plane and stops it before.
+//! control plane and stops it before. The home core, which is to speak to the
+//! devices, starts after it and stops before it.
 //!
 //! When there is no room for another device at the moment, it waits and goes
 //! on by itself ([`Server`], "What ends a listener"). The log does not mention
@@ -59,13 +60,18 @@ impl Messaging {
     }
 
     /// Run until `end` resolves or the listening socket cannot be used any
-    /// more, then disconnect every device ([`Server::stop`]). When this
-    /// returns the port is free and nothing of device messaging runs any more.
+    /// more, wait for `before`, the stop of what relies on the devices, and
+    /// disconnect every device ([`Server::stop`]). When this returns the port
+    /// is free and nothing of device messaging runs any more.
     ///
     /// # Errors
     /// The error that says that the listening socket cannot be used
     /// ([`Server::serve_tcp`]).
-    pub(crate) async fn run_until<E: Future<Output = ()>>(self, end: E) -> io::Result<()> {
+    pub(crate) async fn run_until<E, B>(self, end: E, before: B) -> io::Result<()>
+    where
+        E: Future<Output = ()>,
+        B: Future<Output = ()>,
+    {
         let Self {
             server,
             mut serving,
@@ -74,6 +80,7 @@ impl Messaging {
             () = end => None,
             ended = &mut serving => Some(ended),
         };
+        before.await;
         server.stop().await;
         let ended = match ended_early {
             Some(ended) => ended,

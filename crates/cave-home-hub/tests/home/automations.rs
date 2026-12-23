@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Automations: what the home does by itself when something changes.
+
+use crate::support::{Scratch, TestResult, attributes, entity, has_run, notes, within};
+use cave_home_hub::{Attributes, AutomationConfig, Command, Context, Event, Home, Refused};
+use serde_json::{Value, json};
+use std::num::NonZeroU8;
+
+/// Switch on, as the device likes.
+const ON: Command = Command::TurnOn { brightness: None };
+
+/// When the entity `watched` becomes `on`, the home calls `service` of `light`
+/// with `data`.
+fn rule(
+    id: &str,
+    watched: &str,
+    service: &str,
+    data: &Value,
+) -> Result<AutomationConfig, serde_json::Error> {
+    serde_json::from_value(json!({
+        "id": id,
+        "triggers": [{ "platform": "state", "entity_id": watched, "to": "on" }],
+        "actions": [{ "action": "service", "domain": "light", "service": service, "data": data }],
+    }))
+}
+
+/// Have `entity_id` go off and on: once more somebody passes the sensor.
+fn pass(home: &Home, entity_id: &str) -> Result<(), Refused> {
+    home.report(entity_id, "off", Attributes::new())?;
+    home.report(entity_id, "on", Attributes::new())
+}
+
+#[tokio::test]
+async fn a_lamp_goes_on_when_somebody_passes_the_sensor() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let motion = home.add_entity(entity("binary_sensor", "1", "Motion"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    let data = json!({ "entity_id": lamp, "brightness": 128 });
+    home.automations()
+        .add(rule("hall", &motion, "turn_on", &data)?)?;
+
+    home.report(&motion, "off", Attributes::new())?;
+    home.report(&motion, "on", Attributes::new())?;
+    let expected = Command::TurnOn {
+        brightness: NonZeroU8::new(128),
+    };
+    assert_eq!(within(asked.recv()).await?, Some(expected));
+    // The lamp has not said anything yet.
+    assert!(home.states().is_state(&lamp, "unknown"));
+    home.report(&lamp, "on", attributes([("brightness", json!(128))]))?;
+    assert!(home.states().is_state(&lamp, "on"));
+
+    // Nothing but that has happened: not when the sensor went off, nor when
+    // the lamp went on.
+    home.stop().await?;
+    assert_eq!(within(asked.recv()).await?, None);
+    Ok(())
+}
+
+/// Milestone M1 (ROADMAP.md): "an automation can toggle it from a state-change
+/// event". Nobody holds the automation but the home.
+#[tokio::test]
+async fn a_button_toggles_a_lamp_for_as_long_as_the_home_runs() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let button = home.add_entity(entity("binary_sensor", "1", "Button"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    home.report(&lamp, "off", Attributes::new())?;
+    let data = json!({ "entity_id": lamp });
+    home.automations()
+        .add(rule("button", &button, "toggle", &data)?)?;
+
+    let on_and_off = [(ON, "on"), (Command::TurnOff, "off")];
+    for (times, (expected, state)) in (1..=40).zip(on_and_off.into_iter().cycle()) {
+        pass(&home, &button)?;
+        assert_eq!(within(asked.recv()).await?, Some(expected));
+        // The lamp does it and says so.
+        home.report(&lamp, state, Attributes::new())?;
+        has_run(&home, "button", times).await?;
+    }
+    home.stop().await?;
+    assert_eq!(within(asked.recv()).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automation_with_the_id_of_another_takes_its_place() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let motion = home.add_entity(entity("binary_sensor", "1", "Motion"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    let data = json!({ "entity_id": lamp });
+    home.automations()
+        .add(rule("hall", &motion, "turn_on", &data)?)?;
+    home.automations()
+        .add(rule("hall", &motion, "turn_off", &data)?)?;
+    assert_eq!(home.automations().list().len(), 1);
+    for times in 1..=3 {
+        pass(&home, &motion)?;
+        assert_eq!(within(asked.recv()).await?, Some(Command::TurnOff));
+        has_run(&home, "hall", times).await?;
+    }
+    home.stop().await?;
+    assert_eq!(within(asked.recv()).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_automation_that_is_removed_or_switched_off_does_nothing() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let motion = home.add_entity(entity("binary_sensor", "1", "Motion"), None)?;
+    let (control, mut asked) = notes();
+    home.add_entity(entity("light", "2", "Lamp"), control)?;
+    // Each of them asks for a brightness of its own.
+    let bright = |brightness: u8| json!({ "entity_id": "light.lamp", "brightness": brightness });
+    let automations = home.automations();
+    for (id, brightness) in [("a", 1), ("b", 2), ("c", 3)] {
+        automations.add(rule(id, &motion, "turn_on", &bright(brightness))?)?;
+    }
+    let ids = || -> Vec<String> {
+        let list = home.automations().list();
+        list.into_iter()
+            .map(|automation| automation.config.id)
+            .collect()
+    };
+    assert_eq!(ids(), ["a", "b", "c"]);
+
+    assert!(automations.remove("a"));
+    assert!(!automations.remove("a"));
+    assert_eq!(ids(), ["b", "c"]);
+    assert!(automations.get("a").is_none());
+    assert!(!automations.set_enabled("a", true));
+    assert!(automations.set_enabled("b", false));
+    assert_eq!(
+        automations.get("b").map(|automation| automation.enabled),
+        Some(false)
+    );
+
+    pass(&home, &motion)?;
+    let only = |brightness| {
+        Some(Command::TurnOn {
+            brightness: NonZeroU8::new(brightness),
+        })
+    };
+    assert_eq!(within(asked.recv()).await?, only(3));
+    assert!(automations.set_enabled("b", true));
+    assert!(automations.remove("c"));
+    pass(&home, &motion)?;
+    assert_eq!(within(asked.recv()).await?, only(2));
+    home.stop().await?;
+    assert_eq!(within(asked.recv()).await?, None);
+    Ok(())
+}
+
+/// Nothing in the home tells the engine the time, nor that the home starts or
+/// stops: such a rule would wait for ever without a word.
+#[test]
+fn an_automation_that_nothing_would_start_is_refused() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let triggers = [
+        ("time", json!({ "platform": "time", "at": "07:00" })),
+        (
+            "time_pattern",
+            json!({ "platform": "time_pattern", "minutes": "/5" }),
+        ),
+        (
+            "homeassistant",
+            json!({ "platform": "homeassistant", "event": "start" }),
+        ),
+    ];
+    for (platform, trigger) in triggers {
+        let mut config = rule("morning", "binary_sensor.motion", "turn_on", &json!({}))?;
+        // Also when the others are possible.
+        config.triggers.push(serde_json::from_value(trigger)?);
+        let refused = home.automations().add(config);
+        assert_eq!(refused, Err(Refused::Trigger(platform)));
+        assert_eq!(home.automations().list().len(), 0);
+    }
+    Ok(())
+}
+
+/// The tasks of an automation run in the home, wherever the change comes from.
+#[tokio::test]
+async fn whoever_reports_needs_no_runtime() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let motion = home.add_entity(entity("binary_sensor", "1", "Motion"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    let data = json!({ "entity_id": lamp });
+    home.automations()
+        .add(rule("hall", &motion, "turn_on", &data)?)?;
+    let sensor = home.clone();
+    let reported =
+        std::thread::spawn(move || sensor.report("binary_sensor.motion", "on", Attributes::new()));
+    reported
+        .join()
+        .map_err(|_| "the thread of the sensor ended")??;
+    assert_eq!(within(asked.recv()).await?, Some(ON));
+    Ok(())
+}
+
+/// What a part of the program tells the others on the bus starts automations
+/// too.
+#[tokio::test]
+async fn an_event_starts_an_automation() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    let mut config = rule("bell", "", "turn_on", &json!({ "entity_id": lamp }))?;
+    config.triggers = vec![serde_json::from_value(json!({
+        "platform": "event", "event_type": "doorbell", "event_data": { "button": 1 },
+    }))?];
+    home.automations().add(config)?;
+    for button in [2, 1] {
+        let data = json!({ "button": button });
+        home.bus().fire(Event::new(
+            "doorbell".to_owned(),
+            data,
+            cave_home_hub::EventOrigin::Local,
+            Context::new(),
+        ));
+    }
+    assert_eq!(within(asked.recv()).await?, Some(ON));
+    home.stop().await?;
+    assert_eq!(within(asked.recv()).await?, None);
+    Ok(())
+}

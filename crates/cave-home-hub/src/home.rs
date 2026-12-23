@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The home from its start to its stop.
+
+use crate::automations::Automations;
+use crate::bus::HomeBus;
+use crate::known::Known;
+use crate::storage::HomeFile;
+use crate::views::{Areas, Devices, Entities, States};
+use crate::{Control, HomeError, Refused, services};
+use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
+use cave_home_automation::scene::SceneRegistry;
+use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
+use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard, RwLock};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::runtime::{Builder, Runtime};
+use tokio::sync::Notify;
+
+/// How long a change waits for the next one before it is written: a new
+/// device brings several at once.
+const SOON: Duration = Duration::from_secs(1);
+
+/// How long the stop waits for a task that does not let go of its thread. It
+/// is as long as device messaging waits for a device that does not read.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The settings of a home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeConfig {
+    /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it.
+    pub data_dir: PathBuf,
+}
+
+/// The running home. There is one in the process (ADR-035); a clone is the
+/// same home.
+///
+/// It is to be stopped ([`stop`](Self::stop)). One that is only dropped ends
+/// as well, and does not save what has changed last.
+#[derive(Clone)]
+pub struct Home {
+    pub(crate) inner: Arc<Inner>,
+}
+
+/// A home that can start: what it knows has been read, and nothing of it runs
+/// yet.
+///
+/// Whatever can go wrong has not, so a program can make sure of that before it
+/// starts something else, and start the home later.
+#[derive(Debug)]
+#[must_use = "the home has not been started"]
+pub struct PreparedHome(Home);
+
+/// What the clones of a [`Home`] share.
+pub struct Inner {
+    bus: Arc<dyn EventBus>,
+    pub states: Arc<StateMachine>,
+    pub services: Arc<ServiceRegistry>,
+    pub engine: AutomationEngine,
+    /// What keeps the triggers of each automation alive, by its id.
+    pub rules: Mutex<HashMap<String, AutomationHandle>>,
+    pub known: RwLock<Known>,
+    /// The entities that have been added since the start, each with the way
+    /// to its device if it takes commands.
+    pub adapters: Mutex<HashMap<String, Option<Arc<dyn Control>>>>,
+    /// Whether the home runs. Whoever changes it holds this: see
+    /// [`turn`](Self::turn).
+    running: ReentrantMutex<Cell<bool>>,
+    /// Told when something may have to be written.
+    changed: Arc<Notify>,
+    file: Mutex<HomeFile>,
+    file_path: PathBuf,
+    /// Where everything runs that the home starts, `None` once it has stopped.
+    runtime: Mutex<Option<Runtime>>,
+}
+
+impl Home {
+    /// Read what the home in the folder of `config` knows. A folder without
+    /// that file is a new home.
+    ///
+    /// # Errors
+    /// The home cannot start, for a reason that is a sentence for the person
+    /// at the hub. A file that is there has not been changed.
+    pub fn prepare(config: HomeConfig) -> Result<PreparedHome, HomeError> {
+        let (mut file, stored) = HomeFile::open(config.data_dir)?;
+        let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
+        file.says(known.to_stored());
+        // One thread, as Home Assistant has one event loop. What an adapter
+        // does by itself runs where the adapter runs.
+        let runtime = Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("home")
+            .enable_all()
+            .build()
+            .map_err(HomeError::NoThread)?;
+        let bus: Arc<dyn EventBus> = Arc::new(HomeBus::new(runtime.handle().clone()));
+        let states = Arc::new(StateMachine::new(bus.clone()));
+        let services = Arc::new(ServiceRegistry::new(bus.clone()));
+        // No scenes: those of the engine write states instead of asking
+        // devices (ADR-035).
+        let scenes = Arc::new(SceneRegistry::new());
+        let engine = AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes);
+        Ok(PreparedHome(Self {
+            inner: Arc::new(Inner {
+                bus,
+                states,
+                services,
+                engine,
+                rules: Mutex::default(),
+                known: RwLock::new(known),
+                adapters: Mutex::default(),
+                running: ReentrantMutex::new(Cell::new(true)),
+                changed: Arc::default(),
+                file_path: file.path().to_owned(),
+                file: Mutex::new(file),
+                runtime: Mutex::new(Some(runtime)),
+            }),
+        }))
+    }
+
+    /// [`prepare`](Self::prepare) and [`PreparedHome::start`] in one, for a
+    /// program that has nothing to start in between.
+    ///
+    /// # Errors
+    /// Those of [`prepare`](Self::prepare).
+    pub fn start(config: HomeConfig) -> Result<Self, HomeError> {
+        Ok(Self::prepare(config)?.start())
+    }
+
+    /// Stop the home, and wait until it has stopped.
+    ///
+    /// Everything the home has started ends, wherever it is, and what has
+    /// changed last is written. From then on every change is
+    /// [`Refused::Stopped`]; what the home knew can still be read. A second
+    /// stop waits for the first and does nothing.
+    ///
+    /// Not to be called from a task of the home itself, a
+    /// [`Control::command`] say: it would end that task as well, and wait for
+    /// it.
+    ///
+    /// # Errors
+    /// [`HomeError::NotSaved`]: the home has stopped, and what has changed last
+    /// is not in the file.
+    pub async fn stop(&self) -> Result<(), HomeError> {
+        let inner = self.inner.clone();
+        // It waits for the thread of the home and for the disk.
+        let stopped = tokio::task::spawn_blocking(move || inner.stop()).await;
+        stopped
+            .map_err(io::Error::other)
+            .and_then(std::convert::identity)
+            .map_err(|reason| HomeError::NotSaved {
+                path: self.inner.file_path.clone(),
+                reason,
+            })
+    }
+
+    /// The bus of the home: `state_changed` for every state, `call_service`
+    /// for every call, and whatever the parts of the program tell each other.
+    ///
+    /// A listener runs on the thread and inside the call that fires the event,
+    /// and everybody else who wants to change something in the home waits for
+    /// it. So it must not wait for anything itself. What takes longer it starts
+    /// with `tokio::spawn`: that runs in the home and ends with it.
+    #[must_use]
+    pub fn bus(&self) -> &Arc<dyn EventBus> {
+        &self.inner.bus
+    }
+
+    /// The states of all entities.
+    #[must_use]
+    pub fn states(&self) -> States<'_> {
+        States(&self.inner)
+    }
+
+    /// The services of the home: `turn_on`, `turn_off` and `toggle` of
+    /// `light`, `switch` and `homeassistant`, as Home Assistant has them. A
+    /// part of the program can register more.
+    ///
+    /// ```no_run
+    /// # async fn dark(home: &cave_home_hub::Home) -> Result<(), cave_home_hub::HassError> {
+    /// let data = serde_json::json!({ "entity_id": "light.reading_lamp" });
+    /// home.services().call("light", "turn_off", Some(data), None, false).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn services(&self) -> &Arc<ServiceRegistry> {
+        &self.inner.services
+    }
+
+    /// What the home does by itself.
+    #[must_use]
+    pub fn automations(&self) -> Automations<'_> {
+        Automations(&self.inner)
+    }
+
+    /// The entities the home knows, with their names and rooms.
+    #[must_use]
+    pub fn entities(&self) -> Entities<'_> {
+        Entities(&self.inner)
+    }
+
+    /// The devices the home knows, with their names and rooms.
+    #[must_use]
+    pub fn devices(&self) -> Devices<'_> {
+        Devices(&self.inner)
+    }
+
+    /// The rooms of the home, which Home Assistant calls areas.
+    #[must_use]
+    pub fn areas(&self) -> Areas<'_> {
+        Areas(&self.inner)
+    }
+
+    /// The file with the names and rooms of the home. It is there as soon as
+    /// the home knows something.
+    #[must_use]
+    pub fn file_path(&self) -> &Path {
+        &self.inner.file_path
+    }
+}
+
+impl fmt::Debug for Home {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Home")
+            .field("file_path", &self.inner.file_path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedHome {
+    /// Start the home. The entities it knows are not available until their
+    /// adapters add them again.
+    #[must_use = "a home that nobody holds ends"]
+    pub fn start(self) -> Home {
+        let Self(home) = self;
+        services::register(&home.inner.services, &Arc::downgrade(&home.inner));
+        home.inner.show_known();
+        if home.inner.file.lock().is_due() {
+            home.inner.changed.notify_one();
+        }
+        let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
+        if let Some(runtime) = home.inner.runtime.lock().as_ref() {
+            runtime.spawn(keep(inner, changed));
+        }
+        home
+    }
+}
+
+/// Write what has changed soon after it has, for as long as the home is there.
+async fn keep(home: Weak<Inner>, changed: Arc<Notify>) {
+    loop {
+        changed.notified().await;
+        tokio::time::sleep(SOON).await;
+        let Some(home) = home.upgrade() else {
+            return;
+        };
+        let saved = tokio::task::spawn_blocking(move || home.save()).await;
+        if let Ok(Err(error)) = saved {
+            // It is tried again with the next change and at the stop, which
+            // returns the error if it is still not possible then.
+            tracing::error!(
+                target: "cave_home_hub",
+                "the names and rooms are not saved yet: {error}"
+            );
+        }
+    }
+}
+
+impl Inner {
+    /// Wait for the turn to change something in the home, and have it for as
+    /// long as the guard lives.
+    ///
+    /// Changes are made one after the other, each together with what its
+    /// listeners do. So the listeners hear of them in the order in which they
+    /// were made, and nothing changes between a look at a state and the next
+    /// one that depends on it. A listener has the turn of whoever fired the
+    /// event, because it runs on the same thread.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]: nothing changes any more.
+    pub fn turn(&self) -> Result<ReentrantMutexGuard<'_, Cell<bool>>, Refused> {
+        let running = self.running.lock();
+        if running.get() {
+            Ok(running)
+        } else {
+            Err(Refused::Stopped)
+        }
+    }
+
+    /// Say that something the file holds may have changed.
+    pub fn has_changed(&self) {
+        self.changed.notify_one();
+    }
+
+    /// Write what the home knows, if it is not in the file already.
+    fn save(&self) -> io::Result<()> {
+        let mut file = self.file.lock();
+        let known = self.known.read().to_stored();
+        file.save(known)
+    }
+
+    /// See [`Home::stop`]. The error is that of the last write.
+    fn stop(&self) -> io::Result<()> {
+        // Held to the end: whoever comes second waits here.
+        let mut place = self.runtime.lock();
+        let Some(runtime) = place.take() else {
+            return Ok(());
+        };
+        // The change that is being made comes to its end first.
+        self.running.lock().set(false);
+        let rules = std::mem::take(&mut *self.rules.lock());
+        drop(rules);
+        runtime.shutdown_timeout(PATIENCE);
+        // An adapter may hold the home, which holds the way to its devices.
+        let adapters = std::mem::take(&mut *self.adapters.lock());
+        drop(adapters);
+        let saved = self.save();
+        drop(place);
+        saved
+    }
+}
+
+/// A home that was not stopped: its tasks end all the same.
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.get_mut().take() {
+            runtime.shutdown_background();
+        }
+    }
+}
