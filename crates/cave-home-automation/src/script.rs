@@ -18,7 +18,7 @@ use crate::automation::conditions::Condition;
 use crate::automation::triggers::{Trigger, Watch};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
-use crate::event_bus::{EVENT_STATE_CHANGED, Event, EventBus, ListenerFn};
+use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
 
@@ -240,9 +240,7 @@ async fn wait_for_trigger(
     let tx = Arc::new(Mutex::new(Some(tx)));
     let watch = Watch::new(trigger.clone(), &rctx.sm);
     let sm_for_listener = rctx.sm.clone();
-    let event_type = trigger
-        .subscribed_event_type()
-        .unwrap_or(EVENT_STATE_CHANGED);
+    let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
     let cb: ListenerFn = {
         let tx_for_cb = tx.clone();
         Arc::new(move |event: &Event| {
