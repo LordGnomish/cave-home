@@ -18,9 +18,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-/// How long a sleeping device is waited for. Real sticks take much longer.
-const ASLEEP: Duration = Duration::from_millis(40);
-
 /// The key every device knows before it joins (`ZigBeeAlliance09`).
 pub const WELL_KNOWN: [u8; 16] = *b"ZigBeeAlliance09";
 
@@ -69,6 +66,9 @@ pub struct World {
     pub unknown: Vec<u16>,
     /// Refuse this many messages because there is no room for them.
     pub no_room: u32,
+    /// How long a device that does not listen is waited for. Real sticks take
+    /// much longer.
+    pub patience: Duration,
     /// Messages that wait for their time.
     later: VecDeque<(Instant, Callback)>,
     pending_security: Option<Network>,
@@ -549,7 +549,7 @@ impl World {
                 self.leave(address);
             }
         } else {
-            self.at(ASLEEP, sent(false));
+            self.at(self.patience, sent(false));
         }
         Some([self.ok(), vec![0]].concat())
     }
@@ -678,6 +678,7 @@ impl Stick {
             held: 0,
             unknown: Vec::new(),
             no_room: 0,
+            patience: Duration::from_millis(40),
             later: VecDeque::new(),
             pending_security: None,
             stage: Stage::Fresh,

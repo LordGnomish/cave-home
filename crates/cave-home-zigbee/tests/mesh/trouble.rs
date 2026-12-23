@@ -233,6 +233,35 @@ async fn more_messages_than_there_are_tags() -> TestResult {
     Ok(())
 }
 
+/// A stick keeps a message for a sleeping device for many seconds.
+#[tokio::test]
+async fn a_lamp_does_not_wait_for_those_that_sleep() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let sleepers: Vec<u64> = (0..12).map(|number| CLIMATE + 0x100 + number).collect();
+    let mut devices: Vec<Device> = sleepers.iter().map(|a| Device::climate(*a)).collect();
+    devices.push(Device::lamp(LAMP));
+    add(&stick, &mesh, devices).await?;
+    stick.with(|world| {
+        world.patience = Duration::from_secs(10);
+        for address in &sleepers {
+            world.device(*address).listens = false;
+        }
+    });
+    let mut questions = tokio::task::JoinSet::new();
+    for address in sleepers {
+        let mesh = mesh.clone();
+        questions.spawn(async move { mesh.read(Eui64(address), 1, 0x402, &[0]).await });
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let start = Instant::now();
+    mesh.command(Eui64(LAMP), 11, 6, 1, &[]).await?;
+    assert!(start.elapsed() < Duration::from_secs(5));
+    mesh.stop().await?;
+    Ok(())
+}
+
 /// Whoever asks may stop waiting at any moment, as a home does that ends.
 #[tokio::test]
 async fn questions_nobody_waits_for_any_more_leave_nothing_behind() -> TestResult {
@@ -351,11 +380,15 @@ async fn a_device_without_power_is_noticed() -> TestResult {
     is_so("the sensor is gone", || !is_available(&mesh, CLIMATE)).await?;
     assert!(start.elapsed() >= Duration::from_secs(1));
 
-    // Each is back as soon as it says something, and is asked how it is.
+    // Each is back as soon as it says something, and is asked how it is: here
+    // it has only said that it is there.
     let (_, mut events) = mesh.subscribe();
     stick.with(|world| {
-        world.device(PLUG).listens = true;
-        world.act(PLUG, |device| device.set(1, 6, 0, &[1]));
+        let kept = world.device(PLUG).attributes.get_mut(&(1, 6, 0));
+        if let Some((_, state)) = kept {
+            *state = vec![1];
+        }
+        world.rejoin(PLUG);
     });
     let on = value(&mut events, PLUG, (6, 0)).await?;
     assert_eq!(on.as_u64(), Some(1));
@@ -480,7 +513,16 @@ async fn a_device_that_is_removed_leaves() -> TestResult {
     let mesh = start(&stick, &scratch).await?;
     add(&stick, &mesh, vec![Device::plug(PLUG), Device::lamp(LAMP)]).await?;
     let (_, mut events) = mesh.subscribe();
+    let file = scratch.path().join("zigbee-devices.json");
+    let is_kept = |address: u64| -> std::io::Result<bool> {
+        Ok(std::fs::read_to_string(&file)?.contains(&Eui64(address).to_string()))
+    };
+    is_so("both are kept", || {
+        is_kept(PLUG).is_ok_and(|kept| kept) && is_kept(LAMP).is_ok_and(|kept| kept)
+    })
+    .await?;
     assert!(mesh.remove(Eui64(PLUG)).await?);
+    assert!(!is_kept(PLUG)? && is_kept(LAMP)?);
     assert_eq!(
         stick.with(|world| world.device(PLUG).short),
         crate::devices::NOWHERE

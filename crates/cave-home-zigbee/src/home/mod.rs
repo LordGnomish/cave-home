@@ -218,13 +218,6 @@ impl Adapter {
             }
             added.push(Added { entity_id, thing });
         }
-        // What it is not any more goes.
-        for before in &told.entities {
-            if !added.iter().any(|now| now.entity_id == before.entity_id) {
-                self.lamps.lock().remove(&before.entity_id);
-                ended(self.home.remove_entity(&before.entity_id))?;
-            }
-        }
         told.entities = added;
         told.device = Some(device);
         for added in &told.entities {
