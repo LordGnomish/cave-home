@@ -68,6 +68,7 @@ async fn a_lock_that_wants_a_code_gets_one_of_the_right_kind() -> TestResult {
             }
             for typed in &bad {
                 let said = door.refuses(service, &json!({ "code": typed })).await?;
+                assert!(said.contains(Code::UNSUITABLE), "{format} {typed}: {said}");
                 assert!(said.contains("needs a `code`"), "{format} {typed}: {said}");
                 // Whoever reads the log is told neither what was typed nor what
                 // the lock takes.
@@ -87,6 +88,22 @@ async fn a_lock_that_wants_a_code_gets_one_of_the_right_kind() -> TestResult {
     let said = door.refuses("unlock", &json!({ "code": ["1"] })).await?;
     assert!(said.contains("a text for `code`"), "{said}");
     Ok(())
+}
+
+/// Whoever has a field for the code knows before whether it can stay empty.
+#[test]
+fn a_format_says_which_codes_suit() {
+    for (format, code, suits) in [
+        (r"^\d{4}$", "1234", Some(true)),
+        (r"^\d{4}$", "", Some(false)),
+        (r"^(?:[0-9]{4,12})?$", "", Some(true)),
+        (r"^(?:[0-9]{4,12})?$", "123", Some(false)),
+        // From the beginning on, and not necessarily to the end.
+        (r"\d{4}", "12345", Some(true)),
+        ("([0-9]", "1", None),
+    ] {
+        assert_eq!(Code::suits(format, code), suits, "{format} {code}");
+    }
 }
 
 #[test]
