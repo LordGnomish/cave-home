@@ -13,6 +13,37 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// A heat pump that a bridge brings to the broker of the home.
+///
+/// It is read from the settings. This one says its temperatures in tenths of a
+/// degree, all in one message, and takes the wish of the electricity supply:
+///
+/// ```
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let table: cave_home_hvac::home::Table = serde_json::from_str(r#"{
+///     "id": "cellar",
+///     "name": "Heat pump",
+///     "online": { "topic": "cellar/online", "yes": "true" },
+///     "values": [
+///         { "value": "outside_temperature", "topic": "cellar/state", "field": "outside", "times": 0.1 },
+///         {
+///             "value": "hot_water_target", "topic": "cellar/state", "field": "water.set", "times": 0.1,
+///             "command": { "topic": "cellar/set", "payload": "{\"water\":{value}}", "min": 10, "max": 60 }
+///         },
+///         {
+///             "value": "smart_grid", "topic": "cellar/sg",
+///             "words": { "1": "blocked", "2": "normal", "3": "recommended", "4": "forced" },
+///             "command": { "topic": "cellar/sg/set" }
+///         }
+///     ]
+/// }"#)?;
+/// table.check()?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The names of the values are those of [`What`] in small letters with `_`. What
+/// the broker has kept of a topic counts as well: a bridge that says things only
+/// when they change has them kept.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Table {
