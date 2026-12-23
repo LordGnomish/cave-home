@@ -25,6 +25,10 @@
 //! | 13.x | 4 byte  | signed 32-bit                                      |
 //! | 14.x | 4 byte  | IEEE-754 single-precision float                    |
 //! | 16.x | 14 byte | string (latin-1 / ASCII), null-padded              |
+//! | 17.x | 1 byte  | number of a scene                                  |
+//! | 18.x | 1 byte  | call or learn a scene                              |
+//! | 20.x | 1 byte  | modes of heating and cooling                       |
+//! | 29.x | 8 byte  | signed 64-bit                                      |
 
 use crate::error::{KnxError, Result};
 
@@ -406,8 +410,8 @@ pub mod dpt9 {
         if word & 0x8000 != 0 {
             mantissa -= 2048;
         }
-        let value = f64::from(mantissa) * 0.01 * f64::from(1u32 << exponent);
-        Ok(value)
+        // Divided once, so that it is the number nearest to what was meant.
+        Ok(f64::from(mantissa << exponent) / 100.0)
     }
 }
 
@@ -698,6 +702,286 @@ pub mod dpt16 {
             .map(str::to_owned)
             .map_err(|_| conv("string payload is not valid text"))
     }
+
+    /// Decode a 14-byte payload as Latin-1 (DPT 16.001), in which every byte
+    /// is a character. ASCII (16.000) is a part of it.
+    ///
+    /// # Errors
+    /// Returns a conversion error if the payload is not exactly 14 bytes.
+    pub fn decode_latin1(bytes: &[u8]) -> Result<String> {
+        super::expect_len(bytes, LEN, "string")?;
+        let text = bytes.iter().take_while(|byte| **byte != 0);
+        Ok(text.map(|byte| char::from(*byte)).collect())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DPT 17.x / 18.x — scenes.
+// ---------------------------------------------------------------------------
+
+/// DPT 17.001 — the number of a scene. People count from 1 to 64, the bus from
+/// 0 to 63.
+pub mod dpt17 {
+    use super::{Result, conv, expect_len};
+
+    /// The largest number of a scene.
+    pub const MAX: u8 = 64;
+
+    /// Encode the scene `number`, from 1 to 64.
+    ///
+    /// # Errors
+    /// Returns a conversion error for any other number.
+    pub fn encode(number: u8) -> Result<u8> {
+        if (1..=MAX).contains(&number) {
+            Ok(number - 1)
+        } else {
+            Err(conv(format!("a scene is 1..={MAX}, got {number}")))
+        }
+    }
+
+    /// Decode a 1-byte payload to the number of a scene, from 1 to 64.
+    ///
+    /// # Errors
+    /// Returns a conversion error if the payload is not exactly 1 byte, or if
+    /// one of the two bits in front of the number is set.
+    pub fn decode(bytes: &[u8]) -> Result<u8> {
+        expect_len(bytes, 1, "scene number")?;
+        match bytes[0] {
+            number @ 0..MAX => Ok(number + 1),
+            other => Err(conv(format!("scene number uses 6 bits, got {other}"))),
+        }
+    }
+}
+
+/// DPT 18.001 — call a scene, or have the devices learn it as they are now.
+pub mod dpt18 {
+    use super::{Result, dpt17, expect_len};
+
+    /// What is to be done with which scene.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct SceneControl {
+        /// `true` to keep the present state as this scene, `false` to call it.
+        pub learn: bool,
+        /// From 1 to 64.
+        pub number: u8,
+    }
+
+    /// Encode into one byte.
+    ///
+    /// # Errors
+    /// Returns a conversion error if the number is not 1 to 64.
+    pub fn encode(control: SceneControl) -> Result<u8> {
+        let number = dpt17::encode(control.number)?;
+        Ok(if control.learn { number | 0x80 } else { number })
+    }
+
+    /// Decode a 1-byte payload.
+    ///
+    /// # Errors
+    /// Returns a conversion error if the payload is not exactly 1 byte.
+    pub fn decode(bytes: &[u8]) -> Result<SceneControl> {
+        expect_len(bytes, 1, "scene control")?;
+        Ok(SceneControl {
+            learn: bytes[0] & 0x80 != 0,
+            number: (bytes[0] & 0x3F) + 1,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DPT 20.x — modes of heating and cooling.
+// ---------------------------------------------------------------------------
+
+/// DPT 20.102 and 20.105 — the modes of a thermostat, and the status byte that
+/// many of them send, which has no number of its own.
+pub mod dpt20 {
+    use super::{Result, conv, expect_len};
+
+    /// DPT 20.102 — how warm it is meant to be.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OperationMode {
+        Auto,
+        Comfort,
+        Standby,
+        Economy,
+        BuildingProtection,
+    }
+
+    impl OperationMode {
+        /// All of them, by their number on the bus.
+        pub const ALL: [Self; 5] = [
+            Self::Auto,
+            Self::Comfort,
+            Self::Standby,
+            Self::Economy,
+            Self::BuildingProtection,
+        ];
+
+        /// Encode into one byte.
+        #[must_use]
+        pub const fn encode(self) -> u8 {
+            self as u8
+        }
+
+        /// Decode a 1-byte payload.
+        ///
+        /// # Errors
+        /// Returns a conversion error if the payload is not exactly 1 byte, or
+        /// if there is no mode with this number.
+        pub fn decode(bytes: &[u8]) -> Result<Self> {
+            expect_len(bytes, 1, "operation mode")?;
+            let mode = Self::ALL.get(usize::from(bytes[0]));
+            mode.copied()
+                .ok_or_else(|| conv(format!("there is no operation mode {}", bytes[0])))
+        }
+    }
+
+    /// DPT 20.105 — what a thermostat does: heat, cool, or something else.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ControllerMode {
+        Auto = 0,
+        Heat = 1,
+        MorningWarmup = 2,
+        Cool = 3,
+        NightPurge = 4,
+        Precool = 5,
+        Off = 6,
+        Test = 7,
+        EmergencyHeat = 8,
+        FanOnly = 9,
+        FreeCool = 10,
+        Ice = 11,
+        MaximumHeatingMode = 12,
+        EconomicHeatCoolMode = 13,
+        Dehumidification = 14,
+        CalibrationMode = 15,
+        EmergencyCoolMode = 16,
+        EmergencySteamMode = 17,
+        NoDem = 20,
+    }
+
+    impl ControllerMode {
+        /// All of them, by their number on the bus.
+        pub const ALL: [Self; 19] = [
+            Self::Auto,
+            Self::Heat,
+            Self::MorningWarmup,
+            Self::Cool,
+            Self::NightPurge,
+            Self::Precool,
+            Self::Off,
+            Self::Test,
+            Self::EmergencyHeat,
+            Self::FanOnly,
+            Self::FreeCool,
+            Self::Ice,
+            Self::MaximumHeatingMode,
+            Self::EconomicHeatCoolMode,
+            Self::Dehumidification,
+            Self::CalibrationMode,
+            Self::EmergencyCoolMode,
+            Self::EmergencySteamMode,
+            Self::NoDem,
+        ];
+
+        /// Encode into one byte.
+        #[must_use]
+        pub const fn encode(self) -> u8 {
+            self as u8
+        }
+
+        /// Decode a 1-byte payload.
+        ///
+        /// # Errors
+        /// Returns a conversion error if the payload is not exactly 1 byte, or
+        /// if there is no mode with this number.
+        pub fn decode(bytes: &[u8]) -> Result<Self> {
+            expect_len(bytes, 1, "controller mode")?;
+            let mut all = Self::ALL.iter();
+            all.find(|mode| mode.encode() == bytes[0])
+                .copied()
+                .ok_or_else(|| conv(format!("there is no controller mode {}", bytes[0])))
+        }
+    }
+
+    /// The status byte of a thermostat (KNX AN097): one bit for each mode of
+    /// operation, and what it does at the moment.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Status {
+        pub mode: OperationMode,
+        /// `true` while it heats, `false` while it cools.
+        pub heating: bool,
+        /// The other bits as they came: dew point, inactive, frost alarm.
+        pub others: u8,
+    }
+
+    impl Status {
+        const OTHERS: u8 = 0xD0;
+
+        /// Encode into one byte.
+        #[must_use]
+        pub const fn encode(self) -> u8 {
+            let mode = match self.mode {
+                OperationMode::Auto => 0,
+                OperationMode::Comfort => 0x01,
+                OperationMode::Standby => 0x02,
+                OperationMode::Economy => 0x04,
+                OperationMode::BuildingProtection => 0x08,
+            };
+            mode | (self.heating as u8) << 5 | (self.others & Self::OTHERS)
+        }
+
+        /// Decode a 1-byte payload. With several modes at once the first one
+        /// counts, as in xknx (`DPTHVACStatus`).
+        ///
+        /// # Errors
+        /// Returns a conversion error if the payload is not exactly 1 byte.
+        pub fn decode(bytes: &[u8]) -> Result<Self> {
+            expect_len(bytes, 1, "thermostat status")?;
+            let is_set = |bit: u8| bytes[0] & bit != 0;
+            let modes = [
+                (0x01, OperationMode::Comfort),
+                (0x02, OperationMode::Standby),
+                (0x04, OperationMode::Economy),
+                (0x08, OperationMode::BuildingProtection),
+            ];
+            let mode = modes.into_iter().find(|(bit, _)| is_set(*bit));
+            Ok(Self {
+                mode: mode.map_or(OperationMode::Auto, |(_, mode)| mode),
+                heating: is_set(0x20),
+                others: bytes[0] & Self::OTHERS,
+            })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DPT 29.x — 8-byte integers.
+// ---------------------------------------------------------------------------
+
+/// DPT 29.x — 8-byte signed integer, big-endian: meters that count for long.
+pub mod dpt29 {
+    use super::{Result, conv};
+
+    /// Encode an `i64` big-endian.
+    #[must_use]
+    pub const fn encode(value: i64) -> [u8; 8] {
+        value.to_be_bytes()
+    }
+
+    /// Decode 8 big-endian bytes to an `i64`.
+    ///
+    /// # Errors
+    /// Returns a conversion error if the payload is not exactly 8 bytes.
+    pub fn decode(bytes: &[u8]) -> Result<i64> {
+        let bytes = <[u8; 8]>::try_from(bytes).map_err(|_| {
+            conv(format!(
+                "64-bit signed: expected 8 bytes, got {}",
+                bytes.len()
+            ))
+        })?;
+        Ok(i64::from_be_bytes(bytes))
+    }
 }
 
 #[cfg(test)]
@@ -938,7 +1222,8 @@ mod tests {
         let v = core::f32::consts::PI;
         let bytes = dpt14::encode(v)?;
         assert!((dpt14::decode(&bytes)? - v).abs() < 1e-6);
-        assert_eq!(dpt14::decode(&dpt14::encode(-42.5)?)?, -42.5);
+        let exact = dpt14::decode(&dpt14::encode(-42.5)?)?;
+        assert_eq!(exact.to_bits(), (-42.5_f32).to_bits());
         Ok(())
     }
 

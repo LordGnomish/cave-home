@@ -82,10 +82,13 @@
 
 pub mod address;
 pub mod apci;
+pub mod cemi;
 pub mod dpt;
 pub mod error;
+pub mod knxip;
 pub mod label;
 pub mod telegram;
+pub mod value;
 
 pub use address::{GroupAddress, GroupAddressStyle, IndividualAddress};
 pub use apci::GroupService;
