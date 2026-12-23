@@ -7,11 +7,13 @@ use crate::support::{
     Scratch, TestError, TestResult, add, call, device, entity, has_run, notes, room,
 };
 use cave_home_automation::rules;
-use cave_home_hub::command::{Command, Cover, Fan, Percent, TurnOff, TurnOn};
-use cave_home_hub::feature::{climate, cover, fan, light};
+use cave_home_hub::command::{Command, Cover, Fan, Percent, Siren, TurnOff, TurnOn};
+use cave_home_hub::feature::{climate, cover, fan, light, siren};
+use cave_home_hub::service::{EntityService, Whom};
 use cave_home_hub::{Attributes, BoxFuture, Control, ControlError, Event, HassError, Home};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::future::ready;
 use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -386,6 +388,75 @@ async fn a_general_service_tells_each_kind_what_it_takes() -> TestResult {
     assert_eq!(said.as_deref(), Some(refused));
     assert!(lamp.try_recv().is_ok() && hood.try_recv().is_ok());
     assert!(plug.try_recv().is_err());
+    Ok(())
+}
+
+/// The living room goes on for the evening. The scenes that stand in it are other
+/// evenings, the script has something of its own to do, and nobody wants to hear
+/// the sirens. All of them go on when somebody names them. In Home Assistant they
+/// go on with the room.
+#[tokio::test]
+async fn what_has_an_effect_of_its_own_goes_on_only_by_its_name() -> TestResult {
+    let (_scratch, home) = room("living_room")?;
+    let (_, mut lamp) = add(&home, "light.table", "off", &json!({}))?;
+    let (_, mut plug) = add(&home, "switch.shelf", "off", &json!({}))?;
+    let (_, mut film) = add(&home, "scene.film", "unknown", &json!({}))?;
+    let (_, mut party) = add(&home, "scene.party", "unknown", &json!({}))?;
+    let sounds = json!({ "supported_features": siren::TURN_ON | siren::TURN_OFF });
+    let (_, mut window) = add(&home, "siren.window", "off", &sounds)?;
+    let (_, mut door) = add(&home, "siren.door", "off", &sounds)?;
+    add(&home, "script.tea", "off", &json!({}))?;
+    // The scripts are somebody else's.
+    let (sender, scripts) = channel();
+    let offer = |name| {
+        let sender = sender.clone();
+        let service = EntityService::new("script", name, Whom::Domain("script"), |_| Ok(()));
+        home.add_service(service, move |asked, ()| {
+            let _ = sender.send((name, asked.entity.id));
+            ready(Ok(None))
+        })
+    };
+    let _offered = (offer("turn_on")?, offer("turn_off")?, offer("toggle")?);
+
+    let there = |mut data: Value| {
+        data["area_id"] = json!("living_room");
+        data
+    };
+    for (service, more, both) in [
+        ("turn_on", json!({}), Command::ON),
+        ("turn_on", json!({ "brightness_pct": 30 }), Command::ON),
+        ("toggle", json!({}), Command::ON),
+        ("turn_off", json!({}), Command::OFF),
+    ] {
+        let general = format!("homeassistant.{service}");
+        call(&home, &general, there(more)).await?;
+        let is_off = both == Command::OFF;
+        assert_eq!(plug.try_recv()?, both, "{service}");
+        assert!(lamp.try_recv().is_ok(), "{service}");
+        assert!(
+            film.try_recv().is_err() && party.try_recv().is_err(),
+            "{service}"
+        );
+        // They are quiet when everything goes off, and the script ends.
+        let quiet = is_off.then_some(Command::Siren(Siren::Off));
+        for siren in [&mut window, &mut door] {
+            assert_eq!(siren.try_recv().ok(), quiet, "{service}");
+        }
+        let ended = is_off.then(|| ("turn_off", "script.tea".to_owned()));
+        assert_eq!(scripts.try_recv().ok(), ended, "{service}");
+    }
+
+    let named = json!({ "entity_id": ["scene.film", "siren.door", "script.tea"] });
+    call(&home, "homeassistant.turn_on", there(named)).await?;
+    assert_eq!(film.try_recv()?, Command::Activate(None));
+    assert!(matches!(door.try_recv()?, Command::Siren(Siren::On { .. })));
+    assert_eq!(scripts.try_recv()?, ("turn_on", "script.tea".to_owned()));
+    assert_eq!(
+        (lamp.try_recv()?, plug.try_recv()?),
+        (Command::ON, Command::ON)
+    );
+    // The other ones in the room are not meant by that.
+    assert!(party.try_recv().is_err() && window.try_recv().is_err());
     Ok(())
 }
 

@@ -500,6 +500,24 @@ async fn a_report_says_everything_anew_whatever_the_state_is() -> TestResult {
     Ok(())
 }
 
+/// Somebody has taken the code off the lock at the front door. Nobody has to type
+/// it any more, although the lock has not said yet whether it is locked.
+#[tokio::test]
+async fn a_lock_that_wants_no_code_any_more_is_asked_without_one() -> TestResult {
+    let mut door = OneDevice::new("lock")?;
+    let four = json!({ "code_format": r"^\d{4}$", "supported_features": 0 });
+    door.says("locked", &four)?;
+    let said = door.refuses("unlock", &json!({})).await?;
+    assert!(said.contains("needs a `code`"), "{said}");
+    door.says("unknown", &json!({ "supported_features": 0 }))?;
+    let command = door.asks("unlock", &json!({})).await?;
+    assert_eq!(command, Command::Lock(Lock::Unlock, None));
+    is_back(&door)?;
+    let command = door.asks("unlock", &json!({})).await?;
+    assert_eq!(command, Command::Lock(Lock::Unlock, None));
+    Ok(())
+}
+
 /// Whoever adds a thing that somebody has removed adds another one.
 #[tokio::test]
 async fn what_is_removed_is_forgotten() -> TestResult {
