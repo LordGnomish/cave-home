@@ -1,23 +1,13 @@
 # cave-home-unifi-protect — parity manifest.
 #
-# Phase 1 ships the UniFi Protect *decision brain*: the typed device models
-# (camera / doorbell / sensor / light / chime / viewer), the smart-detect event
-# model + taxonomy, the recording-mode decision (Never / Always / Detections /
-# Schedule), smart-detect zone + line-crossing arming, the doorbell ring event,
-# rapid-detection de-dupe / grouping, the privacy schedule (Charter §9) and the
-# EN/DE/TR grandma-friendly phrasing. This is the brain every automation, Portal
-# tile and voice reply consumes for a UniFi-Protect house.
+# The rules of the cameras without any input or output: the devices, what a
+# camera recognises and sees at the moment, when it records, the zones, the
+# privacy by the clock, and the words for it. Talking to a console, the picture
+# of the moment and bringing the cameras into the home is in cave-home-unifi;
+# the list below does not count that.
 #
-# The UniFi Protect bootstrap REST + binary WebSocket update-packet transport,
-# the RTSPS stream + recording download, the thumbnail / snapshot fetch and the
-# integration with the cave-home-camera inference pillar + cave-home-core are
-# network/video-bound and deferred to Phase 1b — each is enumerated below with
-# an ADR-009 disposition.
-#
-# Port method: the device/event/zone/recording semantics are implemented from
-# the *public UniFi Protect device & data model* and the HA `unifiprotect`
-# integration shape, both Apache-2.0-compatible. No GPL source was read.
-# no-backcompat: per Charter §8 the crate targets the current Protect API only.
+# Port method: after the public model of the devices and the `unifiprotect`
+# integration of Home Assistant, release 2026.5.2 (Apache-2.0).
 
 [crate]
 name             = "cave-home-unifi-protect"
@@ -36,16 +26,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (decision brain + the wire-side
-# transport: REST bootstrap, binary WebSocket updates, RTSPS streaming +
-# recording download, thumbnail fetch, and the camera-pillar / core glue). The
-# brain is implemented and tested in full; the network/video transport remains
-# and is all ADR-009-justified Phase 1b.
-fill_ratio              = 0.30
-fill_ratio_basis        = "device models + smart-detect event model + recording-mode/zone/privacy decisions + de-dupe + EN/DE/TR UX, fully implemented & tested; the network/video transport deferred"
-test_port_ratio         = 0.0   # tests designed from spec/public model, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-009 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+# Counted, not estimated: 11 entries under [[mapped]], 4 under [[unmapped]].
+# The scope is what these two lists say.
+fill_ratio              = 0.73
+fill_ratio_basis        = "11 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio         = 0.0   # tests designed from the behaviour, not ported
+adr_justified_ratio     = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio            = 1.00  # 0.73 / (0.73 + (1-0.73)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -89,17 +76,11 @@ ours = "src/privacy.rs::{PrivacySchedule,PrivacyState,TimeOfDay}"
 spec = "Grandma-friendly EN/DE/TR phrasing for detections + doorbell ring (Charter §6.3, ADR-007)"
 ours = "src/label.rs::{detection_line,detected_headline,ring_line,all_quiet}"
 
-# ---- unmapped (NOT in this crate; ADR-009 Phase 1b disposition) ------------
+[[mapped]]
+spec = "HA unifiprotect: movement and detections last from the beginning to the end of their events, also when several overlap"
+ours = "src/watch.rs::Watch"
 
-[[unmapped]]
-area     = "UniFi Protect REST bootstrap"
-priority = "phase-1b"
-note     = "ADR-009: the initial /bootstrap fetch that populates the device models from a live NVR. Network/auth-bound; fills device.rs structs then reuses this engine unchanged. No new decision logic."
-
-[[unmapped]]
-area     = "UniFi Protect binary WebSocket update-packet transport"
-priority = "phase-1b"
-note     = "ADR-009: the Protect WS dialect (action-frame + binary delta packets) that streams live device + event updates. Network/protocol-bound; decodes onto detect.rs/event.rs models then drives this engine. Deferred until the transport crate lands."
+# ---- unmapped (not in this crate) ------------
 
 [[unmapped]]
 area     = "RTSPS live stream + recording (clip) download"
@@ -107,19 +88,9 @@ priority = "phase-1b"
 note     = "ADR-009: the on-device video path. Video/IO-bound and shared with the camera pillar; the brain decides whether to record (should_record), the transport performs it. Per Charter §9 video stays on-device."
 
 [[unmapped]]
-area     = "Thumbnail / snapshot fetch"
-priority = "phase-1b"
-note     = "ADR-009: DetectionEvent already carries the opaque thumbnail handle; fetching the actual JPEG over the local API is the network-bound step deferred here."
-
-[[unmapped]]
 area     = "cave-home-camera inference-pillar convergence"
 priority = "phase-1b"
 note     = "ADR-009 / ADR-014: rendering Protect cameras and Frigate cameras through one Portal grid, and choosing which subsystem owns an event stream. Cross-crate glue; lands once both pillars' surfaces stabilise. The brain is already pillar-agnostic."
-
-[[unmapped]]
-area     = "cave-home-core entity/state integration + automation triggers"
-priority = "phase-1b"
-note     = "ADR-009: surfacing Protect devices/events as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
 
 [[unmapped]]
 area     = "PTZ / number / select control surfaces, locks / sirens"

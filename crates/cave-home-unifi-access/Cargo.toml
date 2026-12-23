@@ -20,9 +20,8 @@ repo    = "home-assistant/core"
 release = "2026.5.2"
 subpath = "homeassistant/components/unifi_access"
 
-# Phase-1 MVP is pure, std-only domain logic: the door-control model + access
-# policy engine. No external crates, no network/hardware/crypto. The transport
-# and real crypto deps land in Phase 1b (see parity.manifest.toml, ADR-009).
+# Rules without input or output, so nothing is needed here. Talking to a console
+# is in cave-home-unifi.
 [dependencies]
 
 [dev-dependencies]

@@ -18,8 +18,8 @@
     )
 )]
 //! `cave-home-unifi-protect` — the UniFi Protect decision brain of the camera
-//! pillar (Charter §3 camera pillar, ADR-009 UniFi ecosystem port; the wire-side
-//! bootstrap / WebSocket / video transport is deferred to Phase 1b).
+//! pillar (Charter §3 camera pillar, ADR-009 UniFi ecosystem port; talking to a
+//! console is in `cave-home-unifi`).
 //!
 //! This crate is the **pure-logic core** of a UniFi Protect integration: it
 //! models the Protect devices a household owns (cameras, doorbells, sensors,
@@ -55,16 +55,12 @@
 //!   ADR-007): "Person at the driveway camera", "Doorbell rang at the front
 //!   door", "Package detected".
 //!
-//! # Deferred to Phase 1b (see `parity.manifest.toml` `[[unmapped]]`)
+//! # What is elsewhere
 //!
-//! The UniFi Protect **REST bootstrap + binary WebSocket update transport**,
-//! the **RTSPS stream + recording download**, the **thumbnail / snapshot
-//! fetch**, and the **integration with the `cave-home-camera` inference pillar
-//! and `cave-home-core`** are all network/video-bound and are enumerated as
-//! deferred under ADR-009. They feed this engine (or are driven by its
-//! decisions) without changing it. Per Charter §9 there is **no Ubiquiti-cloud
-//! dependency** in the critical path — the only supported control surface is
-//! the local Protect API, permanently.
+//! Signing in to a console, its messages, the picture of the moment and the
+//! entities of the home are in `cave-home-unifi`, which uses this crate. Only
+//! the console in the house is ever asked (Charter §9). What nobody does yet,
+//! video first of all, is in `parity.manifest.toml` under `[[unmapped]]`.
 //!
 //! # Example
 //!

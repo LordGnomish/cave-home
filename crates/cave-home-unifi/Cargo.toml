@@ -6,11 +6,11 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-unifi — REAL Ubiquiti UniFi transport + API surface (Network Controller REST, Access Controller REST/WS, Protect REST/WS); HTTPS session/CSRF auth (legacy + UniFi OS + API-token), real-time WebSocket event subscription; unifies the unifi-network/-access/-protect domain cores behind one console client"
+description = "cave-home-unifi — a Ubiquiti UniFi console in the home: who is there, who rings, which door is open; the connection to Network, Protect and Access, and the adapter for the running home"
 
 [package.metadata.cave-home]
 upstream    = "Ubiquiti UniFi public local APIs (Network controller REST, Access developer REST/WS, Protect REST/WS) — community-documented protocol surface"
-port-method = "spec-based (first-party clean-room from documented API shapes)"
+port-method = "behavioural reimplementation (Home Assistant, the documentation, and clients under the MIT licence; see parity.manifest.toml)"
 adr         = "ADR-009"
 
 [dependencies]

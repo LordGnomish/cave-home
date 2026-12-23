@@ -17,16 +17,13 @@
         clippy::float_cmp
     )
 )]
-//! `cave-home-unifi` — the **real** Ubiquiti UniFi transport + API surface for
-//! cave-home (the Phase-1b wire layer the `unifi-network` / `unifi-access` /
-//! `unifi-protect` domain cores deferred under ADR-009).
+//! `cave-home-unifi` — a Ubiquiti UniFi console in the home (ADR-009): the
+//! connection to it, the calls the command line uses, and the adapter that
+//! brings its phones, cameras and doors into the running home ([`home`]).
 //!
-//! The three sibling crates own the pure decision logic — the network device /
-//! client model, the door-access safety brain, the Protect detection brain —
-//! and each said the same thing in its crate doc: *"the controller REST login,
-//! the WebSocket event transport and the actual API calls are network-bound and
-//! deferred to Phase 1b; they feed their wire formats onto the models in this
-//! crate and reuse the engine unchanged."* **This crate is that Phase 1b.**
+//! The sibling crates `cave-home-unifi-network`, `-access` and `-protect` hold
+//! the rules and models without any input or output; this crate does the
+//! talking and uses them.
 //!
 //! It is the single console client a household's UniFi stack actually needs:
 //!

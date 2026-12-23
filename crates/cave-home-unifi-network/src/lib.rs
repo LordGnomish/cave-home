@@ -39,13 +39,12 @@
 //! - [`label`]    — the grandma-friendly EN / DE / TR phrasing (Charter §6.3,
 //!   ADR-007).
 //!
-//! # Deferred to Phase 1b (see `parity.manifest.toml` `[[unmapped]]`)
+//! # What is elsewhere
 //!
-//! The `UniFi` controller `REST` login, the `WebSocket` event transport, the actual
-//! API calls and controller-version negotiation are all **network-bound** and
-//! deferred per ADR-009. They feed their wire formats onto the models in this
-//! crate and reuse this engine unchanged. cave-home stays cloud-free: only the
-//! **local** controller API is ever in scope (Charter §9 — no Ubiquiti cloud).
+//! Signing in to a console, its messages and calls, and the entities of the
+//! home are in `cave-home-unifi`, which uses these rules. Only the console in
+//! the house is ever asked (Charter §9). What nobody does yet is in
+//! `parity.manifest.toml` under `[[unmapped]]`.
 //!
 //! # Example
 //!
