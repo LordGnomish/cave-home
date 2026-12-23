@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The copies of one home.
+
+use crate::contents::About;
+use crate::copying::{Copying, Order, Part};
+use crate::folder::Files;
+use crate::keep::Keep;
+use crate::key::{Lock, RecoveryKey};
+use crate::place::{Place, Unfinished};
+use crate::reading::{Nowhere, read};
+use crate::settings::{LOCK, Made, Problem, SCRATCH, STATUS, Settings, Status};
+use crate::{BackupError, owner};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The copies of the home in one data folder. The home may run meanwhile, in
+/// this program or in another one.
+#[derive(Clone)]
+pub struct Backup {
+    data_dir: PathBuf,
+    about: About,
+    parts: Vec<Arc<dyn Part>>,
+    without: Vec<PathBuf>,
+    zone: TimeZone,
+    is_over: Arc<AtomicBool>,
+}
+
+/// A place that was chosen.
+#[derive(Debug)]
+pub struct Chosen {
+    /// The key for the copies if there was none before. It has to be shown to a
+    /// person now: it is kept nowhere.
+    pub key: Option<RecoveryKey>,
+    /// The folder.
+    pub folder: PathBuf,
+    /// Whether the copies are on the same disk as the home, and break together
+    /// with it.
+    pub is_on_the_same_disk: bool,
+}
+
+impl Backup {
+    /// The copies of the home in `data_dir`. Everything in there is copied that
+    /// can be; a part that needs more than that is
+    /// [added](Self::with_part).
+    #[must_use]
+    pub fn new(data_dir: impl Into<PathBuf>, about: About) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            about,
+            parts: Vec::new(),
+            without: [STATUS, LOCK, SCRATCH, "lost+found"]
+                .map(PathBuf::from)
+                .into(),
+            zone: TimeZone::system(),
+            is_over: Arc::default(),
+        }
+    }
+
+    /// Have `part` copy its files itself.
+    #[must_use]
+    pub fn with_part(mut self, part: Arc<dyn Part>) -> Self {
+        self.without.extend(part.owns());
+        self.parts.push(part);
+        self
+    }
+
+    /// Leave a file or a folder of the data folder out, because the home can do
+    /// without.
+    #[must_use]
+    pub fn leaving_out(mut self, path: impl Into<PathBuf>) -> Self {
+        self.without.push(path.into());
+        self
+    }
+
+    /// The time zone of the home, in which its days begin. It is that of the
+    /// computer unless something else is said.
+    #[must_use]
+    pub fn in_zone(mut self, zone: TimeZone) -> Self {
+        self.zone = zone;
+        self
+    }
+
+    /// The data folder.
+    #[must_use]
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// Have the copies go to `folder` from now on. The first time a key is made
+    /// up for them.
+    ///
+    /// The folder has to exist: one that is made up would be on the disk of the
+    /// hub if the stick is not plugged in.
+    ///
+    /// # Errors
+    /// It cannot be the place, and what was chosen before is as it was.
+    pub fn choose(&self, folder: &Path) -> Result<Chosen, BackupError> {
+        let home = self.home()?;
+        let before = Settings::load(&self.data_dir)?;
+        let folder = match fs::canonicalize(folder) {
+            Ok(folder) => folder,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Err(BackupError::NotThere {
+                    folder: folder.to_owned(),
+                });
+            }
+            Err(reason) => return Err(BackupError::writing(folder, reason)),
+        };
+        if folder.starts_with(&home) {
+            return Err(BackupError::InsideHome { folder });
+        }
+        let (settings, key) = if let Some(before) = before {
+            let settings = Settings {
+                folder: folder.clone(),
+                ..before
+            };
+            (settings, None)
+        } else {
+            let key = RecoveryKey::make();
+            let lock = key.lock().to_string();
+            // Made from random numbers, it is one itself.
+            let mut number = crate::copying::hex(&Sha256::digest(&lock).into());
+            number.truncate(16);
+            (Settings::new(number, folder.clone(), lock), Some(key))
+        };
+        let place = Place::choose(&folder, &settings.home, &self.data_dir)?;
+        let failed = |reason| BackupError::writing(&folder, reason);
+        let is_on_the_same_disk = place.is_on_the_disk_of(&home).map_err(failed)?;
+        settings.save(&self.data_dir)?;
+        Ok(Chosen {
+            key,
+            folder,
+            is_on_the_same_disk,
+        })
+    }
+
+    /// Where the data folder really is.
+    fn home(&self) -> Result<PathBuf, BackupError> {
+        fs::canonicalize(&self.data_dir).map_err(|reason| BackupError::NoHome {
+            folder: self.data_dir.clone(),
+            reason,
+        })
+    }
+
+    fn settings(&self) -> Result<Settings, BackupError> {
+        self.home()?;
+        Settings::load(&self.data_dir)?.ok_or(BackupError::NoPlaceChosen)
+    }
+
+    /// Where the copies go, `None` if nobody has said that yet.
+    ///
+    /// # Errors
+    /// The file that says so cannot be used.
+    pub fn place(&self) -> Result<Option<PathBuf>, BackupError> {
+        Ok(Settings::load(&self.data_dir)?.map(|settings| settings.folder))
+    }
+
+    /// Have this many copies kept.
+    ///
+    /// # Errors
+    /// Nobody has chosen a place yet, or it cannot be saved.
+    pub fn keep(&self, keep: Keep) -> Result<(), BackupError> {
+        let settings = self.settings()?;
+        Settings { keep, ..settings }.save(&self.data_dir)
+    }
+
+    /// Make up another key, for the copies from now on. The ones there are
+    /// still need the one before. It has to be shown to a person now: it is
+    /// kept nowhere.
+    ///
+    /// # Errors
+    /// Nobody has chosen a place yet, or it cannot be saved.
+    pub fn new_key(&self) -> Result<RecoveryKey, BackupError> {
+        let settings = self.settings()?;
+        let new = RecoveryKey::make();
+        let key = new.lock().to_string();
+        Settings { key, ..settings }.save(&self.data_dir)?;
+        Ok(new)
+    }
+
+    /// How the copies are doing.
+    ///
+    /// # Errors
+    /// The file that says so cannot be used.
+    pub fn status(&self) -> Result<Status, BackupError> {
+        Status::load(&self.data_dir)
+    }
+
+    /// Have a copy that is being made come to its end, and make no other. It is
+    /// for a program that stops.
+    pub fn stop(&self) {
+        self.is_over.store(true, Ordering::Relaxed);
+    }
+
+    /// Make a copy now, look at it once more, and remove those that are too
+    /// many. This takes as long as the disk needs, so it is not to be called
+    /// from a task.
+    ///
+    /// # Errors
+    /// There is no new copy. Those that were there are as they were. Except when
+    /// nobody has chosen a place, another copy is being made or the program
+    /// stops, [`status`](Self::status) says so as well.
+    pub fn make(&self) -> Result<Made, BackupError> {
+        let settings = self.settings()?;
+        let _lock = self.lock()?;
+        let result = self.try_make(&settings);
+        // One that cannot be read says nothing that has to be kept.
+        let before = self.status().unwrap_or_default();
+        let now = Timestamp::now();
+        let status = match &result {
+            Ok(made) => Status {
+                last_good: Some(made.clone()),
+                problem: None,
+            },
+            Err(BackupError::Stopped) => before,
+            Err(error) => Status {
+                last_good: before.last_good,
+                problem: Some(Problem {
+                    since: before.problem.map_or(now, |problem| problem.since),
+                    tried: now,
+                    what: error.to_string(),
+                }),
+            },
+        };
+        if let Err(error) = status.save(&self.data_dir) {
+            tracing::warn!(target: "cave_home_backup", "{error}");
+        }
+        result
+    }
+
+    fn lock(&self) -> Result<File, BackupError> {
+        let path = self.data_dir.join(LOCK);
+        let failed = |reason| BackupError::Settings {
+            path: path.clone(),
+            reason,
+        };
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false).mode(0o600);
+        let file = options.open(&path).map_err(failed)?;
+        let about = fs::metadata(&self.data_dir).map_err(failed)?;
+        owner::like(Some(&about), &path).map_err(failed)?;
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(Errno::WOULDBLOCK) => Err(BackupError::Busy),
+            Err(error) => Err(failed(error.into())),
+        }
+    }
+
+    fn try_make(&self, settings: &Settings) -> Result<Made, BackupError> {
+        let Ok(lock) = settings.key.parse::<Lock>() else {
+            return Err(BackupError::DamagedSettings {
+                path: self.data_dir.join(crate::settings::SETTINGS),
+            });
+        };
+        let place = Place::open(&settings.folder, &settings.home, &self.data_dir)?;
+        let there = place.copies()?;
+        let mut made = Timestamp::from_second(Timestamp::now().as_second()).unwrap_or_default();
+        while there.contains_key(&made) {
+            made += SignedDuration::from_secs(1);
+        }
+        let scratch = Scratch::new(self.data_dir.join(SCRATCH));
+        // Known to nobody, and gone when this is over: with it the copy can be
+        // opened once to look at it, which the key of the hub cannot do.
+        let once = RecoveryKey::make();
+        let order = Order {
+            about: &self.about,
+            made,
+            locks: &[lock, once.lock()],
+            place: &settings.folder,
+            scratch: &scratch.0,
+        };
+        let copy = place.begin()?;
+        let bytes = self.write(&order, &copy, &once)?;
+        drop(scratch);
+        let failed = |reason| BackupError::writing(&settings.folder, reason);
+        let made = Made {
+            made,
+            name: copy.finish(made).map_err(failed)?,
+            folder: settings.folder.clone(),
+            bytes,
+        };
+        // A copy that is one too many is no reason to call this one bad.
+        if let Err(error) = self.tidy(&place, settings.keep, made.made) {
+            tracing::warn!(target: "cave_home_backup", "{error}");
+        }
+        Ok(made)
+    }
+
+    /// Write the copy, and read again what the disk has of it. Returns its size.
+    fn write(
+        &self,
+        order: &Order<'_>,
+        copy: &Unfinished<'_>,
+        once: &RecoveryKey,
+    ) -> Result<u64, BackupError> {
+        let failed = |reason| BackupError::writing(order.place, reason);
+        let not_stopped = |error| {
+            if self.is_over.load(Ordering::Relaxed) {
+                BackupError::Stopped
+            } else {
+                error
+            }
+        };
+        let mut out = BufWriter::with_capacity(
+            1 << 17,
+            Stoppable {
+                file: &copy.file,
+                is_over: &self.is_over,
+            },
+        );
+        let contents = order
+            .write(&mut out, |copying| self.copy(copying))
+            .and_then(|contents| {
+                out.flush().map_err(failed)?;
+                Ok(contents)
+            })
+            .map_err(not_stopped)?;
+        drop(out);
+        let written = copy.read_again().map_err(failed)?;
+        let bytes = written.metadata().map_err(failed)?.len();
+        let written = Stoppable {
+            file: &written,
+            is_over: &self.is_over,
+        };
+        let found = read(
+            written,
+            order.place,
+            once,
+            &self.about.program,
+            &mut Nowhere,
+        );
+        if found.is_ok_and(|found| found == contents) {
+            Ok(bytes)
+        } else {
+            Err(not_stopped(BackupError::NotAsWritten {
+                folder: order.place.to_owned(),
+            }))
+        }
+    }
+
+    fn copy(&self, copying: &mut Copying<'_>) -> Result<(), BackupError> {
+        for part in &self.parts {
+            part.copy(copying)?;
+        }
+        let files = Files {
+            root: &self.data_dir,
+            without: &self.without,
+        };
+        files.copy(copying)
+    }
+
+    fn tidy(&self, place: &Place, keep: Keep, now: Timestamp) -> Result<(), BackupError> {
+        let copies = place.copies()?;
+        let times = copies.keys().copied().collect();
+        for time in keep.too_many(&times, now, &self.zone) {
+            if let Some(name) = copies.get(&time) {
+                place.remove(name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The folder for what the parts need while they copy.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    /// A program that was killed may have left one.
+    fn new(path: PathBuf) -> Self {
+        let _ = fs::remove_dir_all(&path);
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A file that is an error as soon as the program stops.
+struct Stoppable<'a> {
+    file: &'a File,
+    is_over: &'a AtomicBool,
+}
+
+impl Stoppable<'_> {
+    fn go_on(&self) -> io::Result<()> {
+        if self.is_over.load(Ordering::Relaxed) {
+            return Err(io::Error::other("the program stops"));
+        }
+        Ok(())
+    }
+}
+
+impl Write for Stoppable<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.go_on()?;
+        self.file.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl io::Read for Stoppable<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.go_on()?;
+        self.file.read(into)
+    }
+}

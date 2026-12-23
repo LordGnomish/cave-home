@@ -19,8 +19,14 @@ fn a_home_that_is_there_stays_unless_somebody_says_so() -> TestResult {
     let later = tree(&scratch.home())?;
 
     let home = scratch.home();
-    let refused = order(&home, &file, &key, false).run().err().ok_or("restored")?;
-    assert!(matches!(refused, BackupError::NotEmpty { .. }), "{refused:?}");
+    let refused = order(&home, &file, &key, false)
+        .run()
+        .err()
+        .ok_or("restored")?;
+    assert!(
+        matches!(refused, BackupError::NotEmpty { .. }),
+        "{refused:?}"
+    );
     assert_eq!(tree(&home)?, later);
 
     let restored = order(&home, &file, &key, true).run()?;
@@ -76,7 +82,10 @@ fn a_home_that_runs_is_not_replaced() -> TestResult {
     let running = DataFolder::take(scratch.home())?;
     let before = tree(&scratch.home())?;
     let error = order(&scratch.home(), &file, &key, true).run().err();
-    assert!(matches!(error, Some(BackupError::Running { .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(BackupError::Running { .. })),
+        "{error:?}"
+    );
     assert_eq!(tree(&scratch.home())?, before);
     drop(running);
     order(&scratch.home(), &file, &key, true).run()?;

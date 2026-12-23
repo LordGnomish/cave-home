@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the home knows about its copies, in two files in the data folder.
+//!
+//! [`SETTINGS`] says where they go and has the half of the key that locks. It
+//! is in every copy, so that a restored home goes on with the same place and
+//! key. [`STATUS`] says how the last ones went. It is about this disk, and in
+//! no copy.
+
+use crate::keep::Keep;
+use crate::{BackupError, owner};
+use jiff::Timestamp;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+pub const SETTINGS: &str = "backup.json";
+pub const STATUS: &str = "backup-status.json";
+
+/// The file that is locked while a copy is made. It is always empty.
+pub const LOCK: &str = ".backup.lock";
+
+/// The folder for what the parts need while they copy.
+pub const SCRATCH: &str = ".backup-scratch";
+
+/// The version of both files.
+const VERSION: u64 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub version: u64,
+    /// A number that tells this home from others. It means nothing else.
+    pub home: String,
+    /// Where the copies go.
+    pub folder: PathBuf,
+    /// The half of the key that locks.
+    pub key: String,
+    pub keep: Keep,
+}
+
+impl Settings {
+    pub fn new(home: String, folder: PathBuf, key: String) -> Self {
+        Self {
+            version: VERSION,
+            home,
+            folder,
+            key,
+            keep: Keep::default(),
+        }
+    }
+
+    /// Those in `data_dir`, `None` if nobody has chosen a place yet.
+    pub fn load(data_dir: &Path) -> Result<Option<Self>, BackupError> {
+        load(&data_dir.join(SETTINGS))
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
+        save(data_dir, SETTINGS, self)
+    }
+}
+
+/// How the copies of a home are doing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    /// The last good copy.
+    pub last_good: Option<Made>,
+    /// Why the last attempt after it has failed.
+    pub problem: Option<Problem>,
+}
+
+/// A good copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Made {
+    pub made: Timestamp,
+    /// The name of its file.
+    pub name: String,
+    /// The folder it is in.
+    pub folder: PathBuf,
+    /// How large its file is.
+    pub bytes: u64,
+}
+
+/// What is wrong with the copies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Problem {
+    /// When it was noticed first.
+    pub since: Timestamp,
+    /// When it was tried last.
+    pub tried: Timestamp,
+    /// A sentence for the family.
+    pub what: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredStatus {
+    version: u64,
+    last_good: Option<Made>,
+    problem: Option<Problem>,
+}
+
+impl Status {
+    pub fn load(data_dir: &Path) -> Result<Self, BackupError> {
+        let stored: Option<StoredStatus> = load(&data_dir.join(STATUS))?;
+        Ok(stored.map_or_else(Self::default, |stored| Self {
+            last_good: stored.last_good,
+            problem: stored.problem,
+        }))
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
+        let stored = StoredStatus {
+            version: VERSION,
+            last_good: self.last_good.clone(),
+            problem: self.problem.clone(),
+        };
+        save(data_dir, STATUS, &stored)
+    }
+}
+
+/// What the file at `path` says, `None` if there is none.
+fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, BackupError> {
+    let mut content = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(1 << 20).read_to_end(&mut content));
+    match read {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(reason) => {
+            return Err(BackupError::Settings {
+                path: path.to_owned(),
+                reason,
+            });
+        }
+    }
+    let path = path.to_owned();
+    // The version first: a newer one may have fields nobody here knows.
+    let found: serde_json::Value = serde_json::from_slice(&content).unwrap_or_default();
+    match found.get("version").and_then(serde_json::Value::as_u64) {
+        Some(VERSION) => {}
+        Some(newer) if newer > VERSION => return Err(BackupError::NewerSettings { path }),
+        _ => return Err(BackupError::DamagedSettings { path }),
+    }
+    let found = serde_json::from_value(found);
+    found
+        .map(Some)
+        .map_err(|_| BackupError::DamagedSettings { path })
+}
+
+/// Write the file `name` in full next to its place, for its owner only, and
+/// then put it there.
+fn save(data_dir: &Path, name: &str, what: &impl Serialize) -> Result<(), BackupError> {
+    let path = data_dir.join(name);
+    let unfinished = data_dir.join(format!(".{name}.unfinished"));
+    let written = write(&unfinished, what)
+        .and_then(|()| owner::like(Some(&fs::metadata(data_dir)?), &unfinished))
+        .and_then(|()| fs::rename(&unfinished, &path))
+        .and_then(|()| File::open(data_dir)?.sync_all());
+    written.map_err(|reason| {
+        let _ = fs::remove_file(&unfinished);
+        BackupError::Settings { path, reason }
+    })
+}
+
+fn write(path: &Path, what: &impl Serialize) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut text = serde_json::to_vec_pretty(what)?;
+    text.push(b'\n');
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(&text)?;
+    file.sync_all()
+}

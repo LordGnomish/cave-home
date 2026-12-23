@@ -89,7 +89,11 @@ fn a_database_is_copied_by_its_part_while_it_is_written() -> TestResult {
     }
     is_over.store(true, Ordering::Relaxed);
     writer.join().map_err(|_| "the writer has ended")??;
-    assert!(!crate::support::names(&scratch.home())?.iter().any(|name| name.contains("scratch")));
+    assert!(
+        !crate::support::names(&scratch.home())?
+            .iter()
+            .any(|name| name.contains("scratch"))
+    );
     Ok(())
 }
 
@@ -116,7 +120,10 @@ fn a_part_that_fails_is_named() -> TestResult {
     let (backup, _) = chosen(&scratch)?;
     let error = backup.with_part(Arc::new(Broken)).make().err();
     let said = error.ok_or("made")?.to_string();
-    assert!(said.contains("the greenhouse") && said.contains("no water"), "{said}");
+    assert!(
+        said.contains("the greenhouse") && said.contains("no water"),
+        "{said}"
+    );
     assert_eq!(crate::support::copies(&scratch.stick())?.len(), 0);
     Ok(())
 }

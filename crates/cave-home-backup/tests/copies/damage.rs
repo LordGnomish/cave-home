@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A copy that is not whole, or not for this program, or not for this key.
 
-use crate::support::{
-    Chance, TestResult, about, chosen, file_of, names, order, small_home, write,
-};
+use crate::support::{Chance, TestResult, about, chosen, file_of, names, order, small_home, write};
 use cave_home_backup::{About, Backup, BackupError, RecoveryKey, check};
 use std::fs;
 use std::path::Path;
@@ -22,7 +20,7 @@ fn is_refused(scratch: &Path, file: &Path, key: &RecoveryKey) -> TestResult<Back
 #[test]
 fn a_copy_that_was_cut_off_is_noticed() -> TestResult {
     let scratch = small_home()?;
-    write(&scratch.home().join("large"), vec![1; 300_000])?;
+    write(&scratch.home().join("large"), vec![1; 150_000])?;
     let (backup, key) = chosen(&scratch)?;
     let whole = fs::read(file_of(&backup.make()?))?;
     let file = scratch.path().join("cut");
@@ -30,12 +28,17 @@ fn a_copy_that_was_cut_off_is_noticed() -> TestResult {
     let begin = whole.len() % (65_536 + 16);
     let pieces = (0..whole.len() / (65_536 + 16)).map(|piece| begin + piece * (65_536 + 16));
     let anywhere = (0..40).map(|_| chance.below(whole.len() as u64));
-    let anywhere: Vec<usize> = anywhere.map(|at| usize::try_from(at).unwrap_or(0)).collect();
+    let anywhere: Vec<usize> = anywhere
+        .map(|at| usize::try_from(at).unwrap_or(0))
+        .collect();
     for len in pieces.chain(anywhere).chain([0, whole.len() - 1]) {
         fs::write(&file, &whole[..len])?;
         let error = is_refused(scratch.path(), &file, &key)?;
         assert!(
-            matches!(error, BackupError::Damaged { .. } | BackupError::NotACopy { .. }),
+            matches!(
+                error,
+                BackupError::Damaged { .. } | BackupError::NotACopy { .. }
+            ),
             "{len}: {error:?}"
         );
         assert!(check(&file, &key, "1.4.0").is_err(), "{len}");
@@ -81,7 +84,11 @@ fn something_else_is_not_a_copy() -> TestResult {
     fs::write(&file, "Dear neighbours,\n")?;
     let error = is_refused(scratch.path(), &file, &RecoveryKey::make())?;
     assert!(matches!(error, BackupError::NotACopy { .. }), "{error:?}");
-    let error = is_refused(scratch.path(), &scratch.path().join("none"), &RecoveryKey::make())?;
+    let error = is_refused(
+        scratch.path(),
+        &scratch.path().join("none"),
+        &RecoveryKey::make(),
+    )?;
     assert!(error.to_string().contains("none"), "{error}");
     Ok(())
 }

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Where the copies are.
 
-use crate::support::{
-    TestResult, about, chosen, copies, file_of, names, small_home, write,
-};
+use crate::support::{TestResult, about, chosen, copies, file_of, names, small_home, write};
 use cave_home_backup::{Backup, BackupError, check};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -28,7 +26,10 @@ fn without_a_place_there_is_no_copy() -> TestResult {
     let scratch = small_home()?;
     let backup = Backup::new(scratch.home(), about());
     let error = backup.make().err();
-    assert!(matches!(error, Some(BackupError::NoPlaceChosen)), "{error:?}");
+    assert!(
+        matches!(error, Some(BackupError::NoPlaceChosen)),
+        "{error:?}"
+    );
     Ok(())
 }
 
@@ -70,13 +71,19 @@ fn two_homes_do_not_share_a_folder() -> TestResult {
     let other = small_home()?;
     let neighbour = Backup::new(other.home(), about());
     let error = neighbour.choose(&scratch.stick()).err();
-    assert!(matches!(error, Some(BackupError::OtherHome { .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(BackupError::OtherHome { .. })),
+        "{error:?}"
+    );
     neighbour.choose(&other.stick())?;
     // Somebody swaps the sticks.
     fs::rename(scratch.stick(), scratch.path().join("away"))?;
     fs::rename(other.stick(), scratch.stick())?;
     let error = backup.make().err();
-    assert!(matches!(error, Some(BackupError::OtherHome { .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(BackupError::OtherHome { .. })),
+        "{error:?}"
+    );
     Ok(())
 }
 
@@ -86,10 +93,18 @@ fn a_folder_that_cannot_be_the_place_is_refused() -> TestResult {
     let backup = Backup::new(scratch.home(), about());
     fs::create_dir(scratch.home().join("copies"))?;
     let inside = backup.choose(&scratch.home().join("copies")).err();
-    assert!(matches!(inside, Some(BackupError::InsideHome { .. })), "{inside:?}");
+    assert!(
+        matches!(inside, Some(BackupError::InsideHome { .. })),
+        "{inside:?}"
+    );
     let missing = backup.choose(&scratch.path().join("missing")).err();
-    assert!(matches!(missing, Some(BackupError::NotThere { .. })), "{missing:?}");
-    let file = backup.choose(&scratch.home().join("portal-sign-in.txt")).err();
+    assert!(
+        matches!(missing, Some(BackupError::NotThere { .. })),
+        "{missing:?}"
+    );
+    let file = backup
+        .choose(&scratch.home().join("portal-sign-in.txt"))
+        .err();
     assert!(file.is_some());
     // Nothing has been chosen, and no key was made up for nobody.
     assert!(!scratch.home().join("backup.json").exists());
@@ -163,7 +178,10 @@ fn settings_that_are_damaged_or_newer_are_said_and_left_alone() -> TestResult {
         for error in [backup.make().err(), backup.choose(&scratch.stick()).err()] {
             let error = error.ok_or("taken")?;
             assert_eq!(matches!(error, BackupError::NewerSettings { .. }), is_newer);
-            assert_eq!(matches!(error, BackupError::DamagedSettings { .. }), !is_newer);
+            assert_eq!(
+                matches!(error, BackupError::DamagedSettings { .. }),
+                !is_newer
+            );
         }
         assert_eq!(fs::read_to_string(&file)?, content);
     }

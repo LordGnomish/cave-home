@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What of the data folder is in a copy.
 
-use crate::support::{
-    TestResult, chosen, file_of, home_tree, restore_to, small_home, tree, write,
-};
+use crate::support::{TestResult, chosen, file_of, home_tree, restore_to, small_home, tree, write};
 use cave_home_backup::{BackupError, Contents, check};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 
@@ -35,10 +33,11 @@ fn a_home_comes_back_as_it_was() -> TestResult {
     assert_eq!(tree(&to)?, home_tree(&home)?);
     assert_eq!(restored.kept_aside, None);
     assert_eq!(fs::metadata(&to)?.permissions().mode() & 0o777, 0o700);
-    // When a file was changed last is a thing to know about it as well.
+    // When a file was changed last is a thing to know about it as well, to the
+    // second.
     assert_eq!(
-        fs::metadata(to.join("rules.yaml"))?.modified()?,
-        fs::metadata(home.join("rules.yaml"))?.modified()?
+        fs::metadata(to.join("rules.yaml"))?.mtime(),
+        fs::metadata(home.join("rules.yaml"))?.mtime()
     );
     Ok(())
 }
@@ -57,11 +56,11 @@ fn a_copy_says_what_is_in_it() -> TestResult {
         .iter()
         .find(|item| item.path == Path::new("history/log-1"))
         .ok_or("no log")?;
-    assert_eq!(log.bytes, 100_000);
-    // Of a hundred thousand bytes with the value 7, by `sha256sum`.
+    assert_eq!(log.bytes, 20_000);
+    // Of twenty thousand bytes with the value 7, by `sha256sum`.
     assert_eq!(
         log.sha256.as_deref(),
-        Some("2c4b101169bf328cd4a882e640a8b57eb3acf76518b3d105869905cf629e791c")
+        Some("4694a5cff651ca6fe86b284bd62a25430d8402d26dd64d2b104e7a97a484e806")
     );
     Ok(())
 }

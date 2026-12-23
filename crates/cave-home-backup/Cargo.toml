@@ -17,8 +17,10 @@ port-method = "first-party"
 # belongs to.
 cave-home-hub = { path = "../cave-home-hub" }
 # The encryption of a copy, in the format of the `age` tool, so that a copy can
-# be opened without this program. 0.13 needs a newer Rust than 1.85.
-age         = { version = "0.12", default-features = false }
+# be opened without this program. 0.12 has a pre-release of `kem` that cannot be
+# in one program with the `ml-kem` of cave-home-orchestration, and 0.13 needs a
+# newer Rust than 1.85. All of them write the same format.
+age         = { version = "0.11", default-features = false }
 # When the night is in the time zone of the home.
 jiff        = { version = "1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 # What the standard library has no safe way for: files by an open folder, two

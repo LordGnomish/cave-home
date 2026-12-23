@@ -77,7 +77,10 @@ fn an_unmounted_disk_is_noticed_and_nothing_is_written_below_it() -> TestResult 
     backup.make()?;
     drop(disk);
     let error = backup.make().err();
-    assert!(matches!(error, Some(BackupError::NotThere { .. })), "{error:?}");
+    assert!(
+        matches!(error, Some(BackupError::NotThere { .. })),
+        "{error:?}"
+    );
     assert_eq!(names(&scratch.stick())?, [""; 0]);
     Ok(())
 }
@@ -115,7 +118,10 @@ fn a_data_folder_that_is_a_disk_is_refused_with_a_way_out() -> TestResult {
     let Some(_disk) = Disk::at(&card, "2m") else {
         return Ok(());
     };
-    let error = order(&card, &file, &key, false).run().err().ok_or("restored")?;
+    let error = order(&card, &file, &key, false)
+        .run()
+        .err()
+        .ok_or("restored")?;
     assert!(matches!(error, BackupError::OwnDisk { .. }), "{error:?}");
     assert_eq!(names(&card)?, [""; 0]);
     order(&card.join("home"), &file, &key, false).run()?;
@@ -141,8 +147,9 @@ fn the_program_with_a_large_home() -> TestResult {
     }
     let scratch: Scratch = small_home()?;
     let mut file = fs::File::create(scratch.home().join("history/detail-1"))?;
+    // More than any part of a file that is read in one go.
     let megabyte = vec![5; 1_000_000];
-    for _ in 0..60 {
+    for _ in 0..8 {
         file.write_all(&megabyte)?;
     }
     file.seek(SeekFrom::Start(0))?;
@@ -151,7 +158,7 @@ fn the_program_with_a_large_home() -> TestResult {
     let copy = file_of(&backup.make()?);
     order(&scratch.path().join("new"), &copy, &key, false).run()?;
     let more = most_memory()? - before;
-    assert!(more < 20_000_000, "{more} bytes");
+    assert!(more < 4_000_000, "{more} bytes");
     Ok(())
 }
 
@@ -159,7 +166,11 @@ fn the_program_with_a_large_home() -> TestResult {
 #[test]
 fn a_large_home_needs_little_memory() -> TestResult {
     let output = Command::new(std::env::current_exe()?)
-        .args(["--exact", "disk::the_program_with_a_large_home", "--nocapture"])
+        .args([
+            "--exact",
+            "disk::the_program_with_a_large_home",
+            "--nocapture",
+        ])
         .env(WHAT, "1")
         .output()?;
     assert!(output.status.success(), "{output:?}");

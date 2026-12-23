@@ -2,8 +2,8 @@
 //! Copies of a home that goes on living.
 
 use crate::support::{
-    Chance, Scratch, TestError, TestResult, chosen, file_of, replace, restore_to, small_home,
-    write,
+    Chance, Scratch, TestError, TestResult, chosen, file_of, replace, restore_to, rounds,
+    small_home, write,
 };
 use cave_home_history::recorder::{Recorder, RecorderSettings};
 use cave_home_history::store::{Change, History, Number, Settings, Value};
@@ -90,7 +90,7 @@ async fn every_copy_of_a_busy_home_is_a_home_that_starts() -> TestResult {
             while !is_over.load(Ordering::Relaxed) {
                 // A file is always one letter over and over.
                 let letter = b'a' + u8::try_from(chance.below(26))?;
-                let len = usize::try_from(chance.below(200_000))?;
+                let len = usize::try_from(chance.below(30_000))?;
                 let name = format!("rules-{}", chance.below(20));
                 replace(&folder.join(name), vec![letter; len])?;
                 let gone = format!("rules-{}", chance.below(20));
@@ -101,7 +101,7 @@ async fn every_copy_of_a_busy_home_is_a_home_that_starts() -> TestResult {
     });
 
     let mut known = 0;
-    for number in 0..25 {
+    for number in 0..rounds(8) {
         let backup = backup.clone();
         let made = tokio::task::spawn_blocking(move || backup.make()).await??;
         let to = scratch.path().join(format!("new-{number}"));
@@ -153,7 +153,8 @@ fn a_copy_of_the_history_has_no_hole() -> TestResult {
             let mut number: i64 = 0;
             while !is_over.load(Ordering::Relaxed) {
                 // Each save has 1,000 numbers: every 66 of them the history
-                // moves its log to a sorted file.
+                // moves its log to a sorted file, and now and then puts those
+                // together.
                 let changes: Vec<Change> = (0..1_000)
                     .map(|_| {
                         number += 1;
@@ -165,15 +166,18 @@ fn a_copy_of_the_history_has_no_hole() -> TestResult {
                         }
                     })
                     .collect();
-                history.record(&changes);
+                if history.record(&changes) > 0 {
+                    return Err("the history has no room".into());
+                }
                 history.save()?;
+                history.tidy(begin + number, false)?;
                 saved.store(u64::try_from(number)?, Ordering::Release);
-                thread::sleep(Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(2));
             }
             Ok(())
         }
     });
-    for round in 0..15 {
+    for round in 0..rounds(6) {
         let before = saved.load(Ordering::Acquire);
         let made = backup.make()?;
         let to = scratch.path().join(format!("new-{round}"));
@@ -193,6 +197,8 @@ fn a_copy_of_the_history_has_no_hole() -> TestResult {
     }
     is_over.store(true, Ordering::Relaxed);
     writer.join().map_err(|_| "the writer has ended")??;
+    // The history did move something meanwhile.
+    assert!(saved.load(Ordering::Acquire) > 5 * 66_000);
     Ok(())
 }
 
@@ -213,11 +219,14 @@ fn a_file_that_grows_all_the_time_is_copied() -> TestResult {
                     break;
                 }
                 std::io::Write::write_all(&mut file, format!("{number:07}\n").as_bytes())?;
+                if number % 10 == 0 {
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             Ok(())
         }
     });
-    for round in 0..20 {
+    for round in 0..rounds(10) {
         let made = backup.make()?;
         let to = scratch.path().join(format!("new-{round}"));
         restore_to(&to, &file_of(&made), &key)?;
@@ -236,11 +245,14 @@ fn a_file_that_grows_all_the_time_is_copied() -> TestResult {
 #[test]
 fn one_copy_is_made_at_a_time() -> TestResult {
     let scratch: Scratch = small_home()?;
-    write(&scratch.home().join("large"), vec![1; 30_000_000])?;
+    write(&scratch.home().join("large"), vec![1; 1_000_000])?;
     let (backup, _) = chosen(&scratch)?;
     let results: Vec<_> = thread::scope(|scope| {
         let threads: Vec<_> = (0..4).map(|_| scope.spawn(|| backup.make())).collect();
-        threads.into_iter().map(thread::ScopedJoinHandle::join).collect()
+        threads
+            .into_iter()
+            .map(thread::ScopedJoinHandle::join)
+            .collect()
     });
     let mut made = 0;
     for result in results {

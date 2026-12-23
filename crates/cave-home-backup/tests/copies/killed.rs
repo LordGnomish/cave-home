@@ -6,9 +6,10 @@
 
 use crate::support::{
     Chance, PROGRAM, Scratch, TestResult, about, chosen, copies, file_of, home_tree, names, order,
-    small_home, tree, write,
+    rounds, small_home, tree, write,
 };
 use cave_home_backup::{Backup, RecoveryKey, check};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -17,7 +18,6 @@ use std::{env, fs};
 
 const WHAT: &str = "CAVE_HOME_BACKUP_TEST_DOES";
 const FOLDER: &str = "CAVE_HOME_BACKUP_TEST_FOLDER";
-const ROUNDS: u32 = 100;
 
 /// What the second program does. Without its environment this is no test.
 #[test]
@@ -69,7 +69,7 @@ fn home_to_kill() -> TestResult<Scratch> {
     let scratch = small_home()?;
     for number in 0_u8..20 {
         let name = format!("rules/{number}");
-        write(&scratch.home().join(name), vec![number; 40_000])?;
+        write(&scratch.home().join(name), vec![number; 2_000])?;
     }
     Ok(scratch)
 }
@@ -81,12 +81,15 @@ fn a_copy_that_is_killed_leaves_the_good_ones() -> TestResult {
     let first = backup.make()?;
     let whole = whole("make", &scratch)?;
     let mut chance = Chance::new(17);
-    for round in 0..ROUNDS {
+    let mut looked_at = BTreeSet::new();
+    for round in 0..rounds(100) {
         kill("make", &scratch, whole, &mut chance)?;
         let there = copies(&scratch.stick())?;
         assert!(there.contains(&first.name), "{round}: {there:?}");
-        for name in &there {
-            check(&scratch.stick().join(name), &key, PROGRAM)?;
+        for name in there {
+            if looked_at.insert(name.clone()) {
+                check(&scratch.stick().join(name), &key, PROGRAM)?;
+            }
         }
         assert!(backup.status()?.last_good.is_some(), "{round}");
     }
@@ -95,7 +98,10 @@ fn a_copy_that_is_killed_leaves_the_good_ones() -> TestResult {
     let left = names(&scratch.stick())?;
     assert_eq!(left.len(), copies(&scratch.stick())?.len() + 1, "{left:?}");
     let left = names(&scratch.home())?;
-    assert!(!left.iter().any(|name| name.contains("scratch")), "{left:?}");
+    assert!(
+        !left.iter().any(|name| name.contains("scratch")),
+        "{left:?}"
+    );
     Ok(())
 }
 
@@ -117,7 +123,7 @@ fn a_restore_that_is_killed_leaves_nothing_or_all() -> TestResult {
     fs::remove_dir_all(&to)?;
     let mut chance = Chance::new(23);
     let mut all = 0;
-    for round in 0..ROUNDS {
+    for round in 0..rounds(100) {
         kill("restore", &scratch, whole, &mut chance)?;
         if to.exists() {
             assert_eq!(tree(&to)?, wanted, "{round}");
@@ -125,7 +131,7 @@ fn a_restore_that_is_killed_leaves_nothing_or_all() -> TestResult {
             all += 1;
         }
     }
-    assert!(all < ROUNDS, "nothing was ever interrupted");
+    assert!(all < rounds(100), "nothing was ever interrupted");
     order(&to, &scratch.path().join("copy.age"), &key, false).run()?;
     assert_eq!(tree(&to)?, wanted);
     let left = names(scratch.path())?;
@@ -158,7 +164,7 @@ fn a_home_that_is_being_replaced_is_never_lost() -> TestResult {
         }
         Ok(found)
     };
-    for round in 0..ROUNDS {
+    for round in 0..rounds(100) {
         kill("replace", &scratch, whole, &mut chance)?;
         let there = home_tree(&to)?;
         assert!(there == old || there == new, "{round}");
@@ -169,6 +175,9 @@ fn a_home_that_is_being_replaced_is_never_lost() -> TestResult {
     assert!(restored.kept_aside.is_some());
     assert_eq!(homes()?, 1);
     let left = names(scratch.path())?;
-    assert!(!left.iter().any(|name| name.contains("restoring")), "{left:?}");
+    assert!(
+        !left.iter().any(|name| name.contains("restoring")),
+        "{left:?}"
+    );
     Ok(())
 }

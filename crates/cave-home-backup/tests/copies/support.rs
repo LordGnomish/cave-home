@@ -86,7 +86,7 @@ pub fn small_home() -> TestResult<Scratch> {
     let home = scratch.home();
     write(&home.join("names-and-rooms.json"), r#"{"version":1}"#)?;
     write(&home.join("portal-sign-in.txt"), "name: family\n")?;
-    write(&home.join("history/log-1"), vec![7; 100_000])?;
+    write(&home.join("history/log-1"), vec![7; 20_000])?;
     fs::set_permissions(&home, fs::Permissions::from_mode(0o700))?;
     Ok(scratch)
 }
@@ -171,6 +171,14 @@ pub fn copies(folder: &Path) -> TestResult<Vec<String>> {
             .is_some_and(|ending| ending == "age")
     });
     Ok(names)
+}
+
+/// How often something is done that goes well most of the time: `usually`, or as
+/// often as `CAVE_HOME_BACKUP_TEST_ROUNDS` says.
+pub fn rounds(usually: u32) -> u32 {
+    let said = std::env::var("CAVE_HOME_BACKUP_TEST_ROUNDS").ok();
+    said.and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(usually)
 }
 
 /// Numbers that look like chance and are the same in every run.

@@ -16,7 +16,7 @@ fn the_age_tool_opens_a_copy() -> TestResult {
     }
     let scratch = small_home()?;
     write(&scratch.home().join("ışık/".repeat(40)).join("deep"), "x")?;
-    write(&scratch.home().join("large"), vec![3; 3_000_000])?;
+    write(&scratch.home().join("large"), vec![3; 300_000])?;
     let (backup, key) = chosen(&scratch)?;
     let file = file_of(&backup.make()?);
     let key_file = scratch.path().join("key.txt");

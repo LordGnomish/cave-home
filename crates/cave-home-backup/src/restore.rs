@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The way back: a home from a copy.
+//!
+//! The copy is unpacked into a folder next to the data folder, and looked at in
+//! full there. Until then nothing of the home has been touched. Then the two
+//! folders change places in one step of the file system
+//! (`RENAME_EXCHANGE`, renameat2(2)), so that at every moment, also when the
+//! power fails, there is the one home or the other, and each is whole.
+//!
+//! # What an interrupted attempt leaves
+//!
+//! A folder [`workshop`] next to the data folder. If its note says that the
+//! folders have changed places, the home from before is in it. The next attempt
+//! puts that aside, and removes everything else.
+
+use crate::contents::{Contents, Item};
+use crate::key::RecoveryKey;
+use crate::reading::{Failed, Sink, open, read};
+use crate::settings::LOCK;
+use crate::{BackupError, owner};
+use cave_home_hub::{DataFolder, HomeError};
+use jiff::Timestamp;
+use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
+use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions, Permissions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+/// A home to be restored.
+#[derive(Debug, Clone, Copy)]
+pub struct Restore<'a> {
+    /// The copy.
+    pub file: &'a Path,
+    pub key: &'a RecoveryKey,
+    /// The data folder. It is made if it is missing.
+    pub data_dir: &'a Path,
+    /// Whether a home that is there may be replaced. It is kept next to the
+    /// new one.
+    pub replace: bool,
+    /// The version of this program.
+    pub program: &'a str,
+}
+
+/// A home that was restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    /// What is in it.
+    pub contents: Contents,
+    /// The data folder.
+    pub folder: PathBuf,
+    /// Where the home is now that was there before, if there was one.
+    pub kept_aside: Option<PathBuf>,
+}
+
+/// The folder in the workshop with the new home, and with the old one once
+/// they have changed places.
+const HOME: &str = "home";
+
+/// The file in the workshop that says which folder the new home is.
+const NOTE: &str = "ready.json";
+
+/// What tells a folder from all others on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Note {
+    device: u64,
+    number: u64,
+}
+
+impl Note {
+    fn of(folder: &Path) -> io::Result<Self> {
+        let about = fs::metadata(folder)?;
+        Ok(Self {
+            device: about.dev(),
+            number: about.ino(),
+        })
+    }
+}
+
+impl Restore<'_> {
+    /// Restore the home: all of it, or nothing.
+    ///
+    /// # Errors
+    /// There is nothing new in the data folder then, and what was there is as it
+    /// was.
+    pub fn run(&self) -> Result<Restored, BackupError> {
+        let input = open(self.file)?;
+        let target = Target::find(self.data_dir).map_err(|error| self.failed(error))?;
+        // Held to the end: no home starts meanwhile, and none is copied.
+        let _held = match &target.about {
+            Some(_) => Some(self.hold(&target)?),
+            None => None,
+        };
+        let is_empty = target.is_empty().map_err(|error| self.failed(error))?;
+        if !is_empty && !self.replace {
+            return Err(BackupError::NotEmpty {
+                folder: self.data_dir.to_owned(),
+            });
+        }
+        let workshop = Workshop::open(&target).map_err(|error| match error.kind() {
+            ErrorKind::WouldBlock => BackupError::Busy,
+            _ => self.failed(error),
+        })?;
+        let restored = self.unpack(input, &workshop, &target).and_then(|contents| {
+            let kept_aside = workshop.install(&target, is_empty);
+            let kept_aside = kept_aside.map_err(|error| self.failed(error))?;
+            Ok(Restored {
+                contents,
+                folder: target.path.clone(),
+                kept_aside,
+            })
+        });
+        // An old home is never in there now: `install` has put it aside, or has
+        // not come to it.
+        let cleaned = workshop.settle(&target).and_then(|()| workshop.close());
+        match (restored, cleaned) {
+            (Ok(restored), Err(error)) => {
+                tracing::warn!(
+                    target: "cave_home_backup",
+                    "your home is restored, and `{}` is left over ({error}) — you can delete it",
+                    workshop.path.display()
+                );
+                Ok(restored)
+            }
+            (restored, _) => restored,
+        }
+    }
+
+    fn failed(&self, reason: io::Error) -> BackupError {
+        // What the kernel says about a folder on which a disk is mounted.
+        if reason.kind() == ErrorKind::ResourceBusy || reason.kind() == ErrorKind::CrossesDevices {
+            return BackupError::OwnDisk {
+                folder: self.data_dir.to_owned(),
+            };
+        }
+        BackupError::restoring(self.data_dir, reason)
+    }
+
+    fn hold(&self, target: &Target) -> Result<(DataFolder, Option<File>), BackupError> {
+        let folder = DataFolder::take(&target.path).map_err(|error| match error {
+            HomeError::InUse { .. } => BackupError::Running {
+                folder: self.data_dir.to_owned(),
+            },
+            error => self.failed(io::Error::other(error)),
+        })?;
+        let copying = match File::open(target.path.join(LOCK)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((folder, None)),
+            Err(error) => return Err(self.failed(error)),
+        };
+        flock(&copying, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
+            if error == Errno::WOULDBLOCK {
+                BackupError::Busy
+            } else {
+                self.failed(error.into())
+            }
+        })?;
+        Ok((folder, Some(copying)))
+    }
+
+    /// Unpack the copy in the workshop, and have it on the disk in full.
+    fn unpack(
+        &self,
+        input: File,
+        workshop: &Workshop,
+        target: &Target,
+    ) -> Result<Contents, BackupError> {
+        let home = workshop.path.join(HOME);
+        let made = DirBuilder::new().mode(0o700).create(&home);
+        made.map_err(|error| self.failed(error))?;
+        let mut sink = Unpacked { home: &home };
+        let contents = read(input, self.file, self.key, self.program, &mut sink).map_err(
+            |error| match error {
+                Failed::Copy(error) => error,
+                Failed::Sink(error) => self.failed(error),
+            },
+        )?;
+        let finished = finish(&home, &contents.items, target);
+        finished.map_err(|error| self.failed(error))?;
+        Ok(contents)
+    }
+}
+
+/// The data folder, where it really is: a link to it stays.
+struct Target {
+    path: PathBuf,
+    parent: PathBuf,
+    name: OsString,
+    about: Option<fs::Metadata>,
+}
+
+impl Target {
+    fn find(data_dir: &Path) -> io::Result<Self> {
+        let data_dir = std::path::absolute(data_dir)?;
+        let (path, about) = match fs::canonicalize(&data_dir) {
+            Ok(path) => {
+                let about = fs::metadata(&path)?;
+                if !about.is_dir() {
+                    return Err(ErrorKind::NotADirectory.into());
+                }
+                (path, Some(about))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => (data_dir, None),
+            Err(error) => return Err(error),
+        };
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            // The root of everything is a disk of its own.
+            return Err(ErrorKind::ResourceBusy.into());
+        };
+        let name = name.to_owned();
+        if about.is_none() {
+            fs::create_dir_all(parent)?;
+        }
+        let parent = fs::canonicalize(parent)?;
+        if let Some(about) = &about {
+            if about.dev() != fs::metadata(&parent)?.dev() {
+                return Err(ErrorKind::ResourceBusy.into());
+            }
+        }
+        Ok(Self {
+            path: parent.join(&name),
+            parent,
+            name,
+            about,
+        })
+    }
+
+    /// Whether there is nothing in it. The lock of the copies does not count,
+    /// nor what a new file system comes with.
+    fn is_empty(&self) -> io::Result<bool> {
+        if self.about.is_none() {
+            return Ok(true);
+        }
+        for entry in fs::read_dir(&self.path)? {
+            let name = entry?.file_name();
+            if name != LOCK && name != "lost+found" {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Its name with something before and after it.
+    fn named(&self, before: &str, after: &str) -> PathBuf {
+        let mut name = OsString::from(before);
+        name.push(&self.name);
+        name.push(after);
+        self.parent.join(name)
+    }
+}
+
+/// The folder next to the data folder where the new home is put together.
+struct Workshop {
+    path: PathBuf,
+    /// Open and locked: one attempt at a time.
+    _folder: File,
+}
+
+/// Where the workshop for `target` is.
+fn workshop(target: &Target) -> PathBuf {
+    target.named(".", ".restoring")
+}
+
+impl Workshop {
+    /// Make it, after what an attempt before has left was seen to.
+    fn open(target: &Target) -> io::Result<Self> {
+        let path = workshop(target);
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)?;
+        let folder = File::open(&path)?;
+        flock(&folder, FlockOperation::NonBlockingLockExclusive)?;
+        let workshop = Self {
+            path,
+            _folder: folder,
+        };
+        workshop.settle(target)?;
+        Ok(workshop)
+    }
+
+    /// Put an old home in it aside, and remove everything else.
+    fn settle(&self, target: &Target) -> io::Result<()> {
+        let (home, note) = (self.path.join(HOME), self.path.join(NOTE));
+        let is_there = match fs::symlink_metadata(&home) {
+            Ok(_) => true,
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => return Err(error),
+        };
+        if is_there {
+            let is_new = match fs::read(&note) {
+                // Not to be read means not to be sure. Then it is kept.
+                Ok(ready) => serde_json::from_slice::<Note>(&ready).ok() == Some(Note::of(&home)?),
+                // Without a note the folders have not changed places.
+                Err(error) if error.kind() == ErrorKind::NotFound => true,
+                Err(error) => return Err(error),
+            };
+            if is_new {
+                fs::remove_dir_all(&home)?;
+            } else {
+                put_aside(&home, target)?;
+            }
+        }
+        sync_folder(&self.path)?;
+        for name in [NOTE, NOTE_UNFINISHED] {
+            match fs::remove_file(self.path.join(name)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&self) -> io::Result<()> {
+        fs::remove_dir(&self.path)?;
+        self.path.parent().map_or(Ok(()), sync_folder)
+    }
+
+    /// Put the new home in its place. Returns where the old one is now.
+    fn install(&self, target: &Target, is_empty: bool) -> io::Result<Option<PathBuf>> {
+        let home = self.path.join(HOME);
+        if is_empty && target.about.is_none() {
+            // Not in the place of one that has come meanwhile.
+            renameat_with(CWD, &home, CWD, &target.path, RenameFlags::NOREPLACE)?;
+            sync_folder(&target.parent)?;
+            return Ok(None);
+        }
+        let note = serde_json::to_vec(&Note::of(&home)?)?;
+        write_note(&self.path, &note)?;
+        renameat_with(CWD, &home, CWD, &target.path, RenameFlags::EXCHANGE)?;
+        sync_folder(&target.parent)?;
+        sync_folder(&self.path)?;
+        if is_empty {
+            fs::remove_dir_all(&home)?;
+            return Ok(None);
+        }
+        put_aside(&home, target).map(Some)
+    }
+}
+
+const NOTE_UNFINISHED: &str = "ready.unfinished";
+
+/// Write the note in full before it has its name.
+fn write_note(workshop: &Path, note: &[u8]) -> io::Result<()> {
+    let unfinished = workshop.join(NOTE_UNFINISHED);
+    let mut file = File::create(&unfinished)?;
+    file.write_all(note)?;
+    file.sync_all()?;
+    fs::rename(unfinished, workshop.join(NOTE))?;
+    sync_folder(workshop)
+}
+
+/// Move the old home at `home` next to the new one, under a name that says what
+/// it is.
+fn put_aside(home: &Path, target: &Target) -> io::Result<PathBuf> {
+    let today = Timestamp::now().strftime("%Y-%m-%d").to_string();
+    for number in 1.. {
+        let number = if number == 1 {
+            String::new()
+        } else {
+            format!("-{number}")
+        };
+        let aside = target.named("", &format!(".before-{today}{number}"));
+        match renameat_with(CWD, home, CWD, &aside, RenameFlags::NOREPLACE) {
+            Ok(()) => {
+                sync_folder(&target.parent)?;
+                return Ok(aside);
+            }
+            Err(Errno::EXIST | Errno::NOTEMPTY) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
+fn sync_folder(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+/// The new home, in which everything is for its owner only until all of it is
+/// there.
+struct Unpacked<'a> {
+    home: &'a Path,
+}
+
+impl Unpacked<'_> {
+    /// The place for something at `path`, where there is nothing now, in a
+    /// folder that exists.
+    fn place(&self, path: &Path) -> io::Result<PathBuf> {
+        let path = self.home.join(path);
+        if let Some(parent) = path.parent() {
+            make_folder(parent)?;
+        }
+        remove(&path)?;
+        Ok(path)
+    }
+}
+
+fn make_folder(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(about) if about.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(error) => Err(error),
+    };
+    match removed {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+impl Sink for Unpacked<'_> {
+    fn folder(&mut self, path: &Path) -> io::Result<()> {
+        let whole = self.home.join(path);
+        if fs::symlink_metadata(&whole).is_ok_and(|about| about.is_file()) {
+            fs::remove_file(&whole)?;
+        }
+        make_folder(&whole)
+    }
+
+    fn file(&mut self, path: &Path, changed: u64, content: &mut dyn Read) -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options.open(self.place(path)?)?;
+        io::copy(content, &mut file)?;
+        if let Some(changed) = UNIX_EPOCH.checked_add(Duration::from_secs(changed)) {
+            file.set_times(FileTimes::new().set_modified(changed))?;
+        }
+        file.sync_all()
+    }
+
+    fn remove(&mut self, path: &Path) -> io::Result<()> {
+        remove(&self.home.join(path))
+    }
+}
+
+/// Give everything in the new home its permissions and its owner, and bring the
+/// names to the disk.
+fn finish(home: &Path, items: &[Item], target: &Target) -> io::Result<()> {
+    // What is in a folder comes before it: some folders let nobody in.
+    for item in items.iter().rev() {
+        let path = home.join(&item.path);
+        let about = fs::symlink_metadata(&path)?;
+        if about.is_dir() != item.is_folder() {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        owner::like(target.about.as_ref(), &path)?;
+        let mode = if item.is_folder() {
+            sync_folder(&path)?;
+            // Its owner has to get in, or nobody could remove it again.
+            item.mode & 0o777 | 0o700
+        } else {
+            item.mode & 0o777
+        };
+        fs::set_permissions(&path, Permissions::from_mode(mode))?;
+    }
+    owner::like(target.about.as_ref(), home)?;
+    let mode = target
+        .about
+        .as_ref()
+        .map_or(0o700, |about| about.mode() & 0o777 | 0o700);
+    fs::set_permissions(home, Permissions::from_mode(mode))?;
+    sync_folder(home)
+}
