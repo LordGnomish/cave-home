@@ -20,10 +20,10 @@
 //! - The general services pass a call on to the domains of its entities, and
 //!   leave out what has no such service.
 //!
-//! `light.turn_on` and `light.toggle` take `brightness` or `brightness_pct`.
-//! What else Home Assistant has, colours, transitions and effects, and rooms or
-//! devices in the place of entities, is refused like anything unknown, so that
-//! nobody takes it for done.
+//! `light.turn_on` and `light.toggle` take `brightness` or `brightness_pct`, a
+//! number or text with one in it. What else Home Assistant has, colours,
+//! transitions and effects, and rooms or devices in the place of entities, is
+//! refused like anything unknown, so that nobody takes it for done.
 
 use crate::home::Inner;
 use crate::{Command, Control, ControlError, Refused};
@@ -161,14 +161,13 @@ fn no_entity_id(value: &Value) -> String {
 
 /// The brightness in `fields`, from 0 to 255.
 fn brightness(fields: &Map<String, Value>) -> Result<Option<u8>, String> {
-    let number = |name: &str| {
-        let value = fields.get(name).map(Value::as_f64);
-        match value {
-            Some(None) => Err(format!("takes a number for `{name}`")),
-            given => Ok(given.flatten()),
-        }
+    let given = |name: &str| {
+        let value = fields.get(name).map(|value| {
+            number(value, name == BRIGHTNESS).ok_or_else(|| format!("takes a number for `{name}`"))
+        });
+        value.transpose()
     };
-    match (number(BRIGHTNESS)?, number(BRIGHTNESS_PCT)?) {
+    match (given(BRIGHTNESS)?, given(BRIGHTNESS_PCT)?) {
         (None, None) => Ok(None),
         (Some(value), None) => Ok(Some(whole(value))),
         (None, Some(part)) if (0.0..=100.0).contains(&part) => {
@@ -178,6 +177,18 @@ fn brightness(fields: &Map<String, Value>) -> Result<Option<u8>, String> {
         (None, Some(_)) => Err(format!("takes 0 to 100 for `{BRIGHTNESS_PCT}`")),
         (Some(_), Some(_)) => Err(format!("takes either `{BRIGHTNESS}` or `{BRIGHTNESS_PCT}`")),
     }
+}
+
+/// The number that `value` is, or that is written in it: a file may have it in
+/// quotes. As in Python, text for a whole number has no point in it.
+fn number(value: &Value, is_whole: bool) -> Option<f64> {
+    let Some(text) = value.as_str().map(str::trim) else {
+        return value.as_f64();
+    };
+    if is_whole {
+        text.parse::<i128>().ok()?;
+    }
+    text.parse().ok()
 }
 
 /// `value` without what is behind the point, 0 or 255 if it is beyond.
