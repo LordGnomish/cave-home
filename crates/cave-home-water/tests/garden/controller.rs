@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A controller written for these tests. It speaks HTTP on 127.0.0.1 and says
-//! what the documentation of the OpenSprinkler API says a controller says, with
+//! what the documentation of the `OpenSprinkler` API says a controller says, with
 //! a garden of our own.
 
 use crate::support::TestError;
@@ -279,9 +279,9 @@ impl Controller {
 
     /// Everything it was asked that has `text` in it.
     pub fn asked(&self, text: &str) -> Vec<String> {
-        let garden = self.garden.lock();
-        let asked = garden.asked.iter().filter(|asked| asked.contains(text));
-        asked.cloned().collect()
+        let mut asked = self.garden.lock().asked.clone();
+        asked.retain(|asked| asked.contains(text));
+        asked
     }
 
     pub fn change(&self, change: impl FnOnce(&mut Garden)) {

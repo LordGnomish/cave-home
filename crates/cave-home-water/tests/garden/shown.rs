@@ -76,6 +76,8 @@ async fn a_program_runs_and_its_end_is_seen() -> TestResult {
     .await?;
     let hub = Hub::with(&garden)?;
     hub.until_it_is("valve.lawn", "open").await?;
+    hub.until_it_has("valve.beds", "waiting", json!(true))
+        .await?;
     hub.until_it_is("sensor.garden_running_program", "Morning")
         .await?;
     assert_eq!(hub.attribute("valve.lawn", "minutes_left"), 7);
@@ -107,7 +109,8 @@ async fn a_program_runs_and_its_end_is_seen() -> TestResult {
     );
     garden.change(|garden| garden.rests(1));
     hub.until_it_is(running, "idle").await?;
-    assert_eq!(hub.attribute("valve.beds", "waiting"), false);
+    hub.until_it_has("valve.beds", "waiting", json!(false))
+        .await?;
     hub.stop().await
 }
 
@@ -248,8 +251,10 @@ async fn two_controllers_are_two_and_one_with_two_addresses_is_one() -> TestResu
     hub.until_it_is("valve.orchard", "closed").await?;
     hub.stop().await?;
 
+    // Which one of the two addresses is the garden, is for the faster to say.
     let hub = Hub::set_up(vec![told(&front)?, told(&same)?], quick())?;
-    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.until("a lawn", |hub| hub.state("valve.lawn").is_some())
+        .await?;
     crate::support::within("the one that is there twice", async {
         while !hub.adapter.as_ref().is_some_and(|adapter| {
             let twice = Some(cave_home_water::opensprinkler::Trouble::Twice);

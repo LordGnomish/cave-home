@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! An OpenSprinkler in a running home. The controller is written for these
+//! An `OpenSprinkler` in a running home. The controller is written for these
 //! tests ([`controller`]); no real one has been connected yet.
 
 mod controller;

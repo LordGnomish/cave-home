@@ -177,13 +177,31 @@ impl Hub {
         .map_err(|error| format!("{error}; the home has {:#?}", self.shown()).into())
     }
 
+    /// Wait until the first garden is in the home with everything it has.
+    pub async fn until_it_is_there(&self) -> TestResult {
+        let is_there = || {
+            let controllers = self.adapter.as_ref().map(OpenSprinkler::controllers);
+            let first = controllers.and_then(|all| all.into_iter().next());
+            first.is_some_and(|first| first.name.is_some())
+        };
+        within("the garden", async {
+            while !is_there() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .map_err(|error| format!("{error}; it has {:?}", self.trouble()).into())
+    }
+
     pub async fn until_it_is(&self, id: &str, state: &str) -> TestResult {
+        self.until_it_is_there().await?;
         let what = format!("{id} is {state}");
         self.until(&what, |hub| hub.state(id).as_deref() == Some(state))
             .await
     }
 
     pub async fn until_it_has(&self, id: &str, name: &str, value: Value) -> TestResult {
+        self.until_it_is_there().await?;
         let what = format!("{id} has {value} for {name}");
         self.until(&what, |hub| hub.attribute(id, name) == value)
             .await
