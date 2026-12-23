@@ -285,6 +285,26 @@ async fn signing_in_again_ends_what_was_before() -> TestResult {
     hub.stop().await
 }
 
+/// There is room for 64 browsers. For one more the session ends that was used
+/// least recently.
+#[tokio::test]
+async fn the_browser_that_was_away_longest_makes_room_for_another() -> TestResult {
+    const AT_ONCE: usize = 64;
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browsers = Vec::new();
+    for _ in 0..AT_ONCE {
+        browsers.push(hub.signed_in("en").await?);
+    }
+    assert_eq!(browsers[0].get("/").await?.status, 200);
+    browsers.push(hub.signed_in("en").await?);
+    for (number, browser) in browsers.iter_mut().enumerate() {
+        let expected = if number == 1 { 303 } else { 200 };
+        assert_eq!(browser.get("/").await?.status, expected, "{number}");
+    }
+    hub.stop().await
+}
+
 /// Somebody has two pages for signing in open, and uses one and then the
 /// other. They are in already.
 #[tokio::test]

@@ -59,6 +59,29 @@ async fn the_token_of_a_page_is_the_same_after_a_restart() -> TestResult {
     hub.stop().await
 }
 
+/// A browser keeps a cookie for 400 days, so it gets it anew now and then: on
+/// the first page after a start, and once a day after that.
+#[tokio::test]
+async fn a_browser_is_given_its_cookie_again() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let browser = hub.signed_in("en").await?;
+    let mut there = browser.clone();
+    let page = there.get("/").await?;
+    assert_eq!(page.header("set-cookie"), None, "it has just got it");
+    hub.stop().await?;
+
+    let hub = Hub::start(folder.path()).await?;
+    let mut there = hub.browser("en");
+    there.cookies.clone_from(&browser.cookies);
+    let page = there.get("/").await?;
+    let cookie = page.header("set-cookie").ok_or("no cookie")?;
+    assert!(cookie.ends_with("; Max-Age=34560000"), "{cookie}");
+    assert_eq!(there.cookies, browser.cookies, "it is another one");
+    assert_eq!(there.get("/").await?.header("set-cookie"), None);
+    hub.stop().await
+}
+
 /// Whoever has the file is not in with it.
 #[tokio::test]
 async fn the_file_has_nothing_that_opens_the_home() -> TestResult {

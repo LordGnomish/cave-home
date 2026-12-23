@@ -149,3 +149,19 @@ async fn a_request_says_once_which_home_it_is_for() -> TestResult {
     }
     hub.stop().await
 }
+
+/// Room for the cookies of every other program on the computer, and an end.
+#[tokio::test]
+async fn the_head_of_a_request_has_a_largest_size() -> TestResult {
+    const LARGEST: usize = 16 * 1024;
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    for (size, status) in [(LARGEST, 404), (LARGEST + 1, 431), (10 * LARGEST, 431)] {
+        let (start, end) = ("GET /attic HTTP/1.1\r\nHost: hub\r\nCookie: a=", "\r\n\r\n");
+        let cookie = "x".repeat(size - start.len() - end.len());
+        let mut client = hub.client().await?;
+        client.send(format!("{start}{cookie}{end}")).await?;
+        assert_eq!(client.head().await?.status, status, "{size}");
+    }
+    hub.stop().await
+}
