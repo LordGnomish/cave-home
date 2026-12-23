@@ -644,24 +644,6 @@ async fn told_while_it_is_busy<const N: usize>(
     Ok(strip.commands())
 }
 
-/// The strip says more than the home can read in the same time. What somebody
-/// wants is not behind all of that.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_strip_that_does_not_stop_talking_can_be_told_something() -> TestResult {
-    const TIMES: usize = 4_000;
-    let strip = Strip::plug_in(television()).await?;
-    let hub = Hub::with(&[&strip])?;
-    hub.until_it_is(LIGHT, "on").await?;
-    strip.line(1).await?;
-    let mut changes = Changes::of(&hub.home);
-    strip.app(|model| model.babbles = TIMES);
-    hub.until_it_has(LIGHT, "brightness", json!(2)).await?;
-    hub.call("light.turn_off", LIGHT, json!({})).await?;
-    let read = changes.so_far(LIGHT).len();
-    assert!(read < TIMES / 2, "{read}");
-    hub.stop().await
-}
-
 #[tokio::test]
 async fn a_strip_that_loses_power_during_a_command_says_so() -> TestResult {
     let mut strip = Strip::plug_in(television()).await?;

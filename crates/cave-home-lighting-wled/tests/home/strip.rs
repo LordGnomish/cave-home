@@ -45,9 +45,6 @@ pub struct Model {
     pub says: HashMap<&'static str, Says>,
     /// The same for one question each, in this order.
     pub says_once: Vec<(&'static str, Says)>,
-    /// How often it says next on a line that its brightness is another one, all
-    /// of it at once.
-    pub babbles: usize,
     /// Whether it says after a command how it is, and not only that it is done.
     pub is_verbose: bool,
     /// Whether it tells the lines of what a command has changed.
@@ -99,7 +96,6 @@ pub fn television() -> Model {
         presets: json!({ "0": {} }),
         says: HashMap::new(),
         says_once: Vec::new(),
-        babbles: 0,
         is_verbose: true,
         tells: true,
         tells_first: None,
@@ -472,15 +468,6 @@ async fn line(shared: &Shared, mut stream: TcpStream, head: &str) -> Option<()> 
     let first = shared.model.lock().report();
     line.send(Message::Text(first)).await.ok()?;
     loop {
-        let babbles = std::mem::take(&mut shared.model.lock().babbles);
-        let says = [1, 2].map(|brightness| {
-            let state = json!({ "state": { "on": true, "bri": brightness } });
-            Message::Text(state.to_string())
-        });
-        for one in says.iter().cycle().take(babbles) {
-            line.feed(one.clone()).await.ok()?;
-        }
-        line.flush().await.ok()?;
         let says = tokio::select! {
             () = shared.hang_up.notified() => {
                 return line.close(None).await.ok();

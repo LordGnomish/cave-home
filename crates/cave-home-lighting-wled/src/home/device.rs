@@ -61,6 +61,8 @@ struct Work {
     asked: Option<Asked>,
     line: LineTo,
     line_pause: Duration,
+    /// How much has come over it, one thing behind the other.
+    in_a_row: usize,
     /// Whether the strip has answered the last time.
     is_here: bool,
     /// Whether it may be gone.
@@ -224,6 +226,7 @@ impl Work {
             asked: None,
             line: LineTo::Closed(now),
             line_pause: pause,
+            in_a_row: 0,
             is_here: false,
             in_doubt: true,
             look_at: Some(now),
@@ -235,51 +238,54 @@ impl Work {
     /// Everything the strip and the home want of each other. It ends when the
     /// home has stopped.
     async fn go_on(&mut self, wishes: &mut mpsc::Receiver<Order>) -> Refused {
-        let mut in_a_row = 0;
         loop {
-            self.look_after_line(Instant::now()).await;
-            self.ask_next(Instant::now());
-            let wake = self.next_moment();
-            let mut is_their_turn = false;
-            let said = heard(&mut self.line);
-            let others = async {
-                is_their_turn = true;
-                tokio::select! {
-                    biased;
-                    event = answered(&mut self.asked) => event,
-                    Some(order) = wishes.recv() => Event::Wanted(order),
-                    () = until(wake) => Event::Time,
-                }
-            };
-            let event = if in_a_row < IN_A_ROW {
-                // What the strip has said before it answered is older than the
-                // answer.
-                tokio::select! { biased; event = said => event, event = others => event }
-            } else {
-                tokio::select! { biased; event = others => event, event = said => event }
-            };
-            in_a_row = if is_their_turn { 0 } else { in_a_row + 1 };
-            let now = Instant::now();
-            let done = match event {
-                Event::Opened(line) => {
-                    self.opened(line, now);
-                    Ok(())
-                }
-                Event::Said(said) => self.said(said, now),
-                Event::Answered(answer) => match self.asked.take() {
-                    Some(asked) => self.answered(asked.errand, answer, now),
-                    None => Ok(()),
-                },
-                Event::Wanted(order) => {
-                    self.take(order);
-                    self.make_way(now);
-                    Ok(())
-                }
-                Event::Time => Ok(()),
-            };
-            if let Err(ended) = done {
+            if let Err(ended) = self.step(wishes).await {
                 return ended;
             }
+        }
+    }
+
+    /// Wait for the next thing that happens, and do what is to be done then.
+    async fn step(&mut self, wishes: &mut mpsc::Receiver<Order>) -> Result<(), Refused> {
+        self.look_after_line(Instant::now()).await;
+        self.ask_next(Instant::now());
+        let wake = self.next_moment();
+        let mut is_their_turn = false;
+        let said = heard(&mut self.line);
+        let others = async {
+            is_their_turn = true;
+            tokio::select! {
+                biased;
+                event = answered(&mut self.asked) => event,
+                Some(order) = wishes.recv() => Event::Wanted(order),
+                () = until(wake) => Event::Time,
+            }
+        };
+        let event = if self.in_a_row < IN_A_ROW {
+            // What the strip has said before it answered is older than the
+            // answer.
+            tokio::select! { biased; event = said => event, event = others => event }
+        } else {
+            tokio::select! { biased; event = others => event, event = said => event }
+        };
+        self.in_a_row = if is_their_turn { 0 } else { self.in_a_row + 1 };
+        let now = Instant::now();
+        match event {
+            Event::Opened(line) => {
+                self.opened(line, now);
+                Ok(())
+            }
+            Event::Said(said) => self.said(said, now),
+            Event::Answered(answer) => match self.asked.take() {
+                Some(asked) => self.answered(asked.errand, answer, now),
+                None => Ok(()),
+            },
+            Event::Wanted(order) => {
+                self.take(order);
+                self.make_way(now);
+                Ok(())
+            }
+            Event::Time => Ok(()),
         }
     }
 
@@ -832,12 +838,15 @@ async fn until(moment: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cave_home_hub::{Event, HomeConfig};
+    use crate::home::orders::Wish;
+    use cave_home_hub::{Command, Event, HomeConfig};
+    use futures::SinkExt;
     use parking_lot::Mutex;
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message::Text;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -846,8 +855,7 @@ mod tests {
     /// A strip in a home of its own, with a task that nobody has started.
     struct Bench {
         work: Work,
-        /// Nobody asks for anything.
-        _wishes: mpsc::Receiver<Order>,
+        wishes: mpsc::Receiver<Order>,
         folder: PathBuf,
     }
 
@@ -872,7 +880,7 @@ mod tests {
             };
             Ok(Self {
                 work: Work::new(device, Instant::now()),
-                _wishes: wishes,
+                wishes,
                 folder,
             })
         }
@@ -973,6 +981,41 @@ mod tests {
         };
         assert_eq!(after(now, Some(at)), Some(1));
         strip.abort();
+        Ok(())
+    }
+
+    /// The strip has a lot to say, all of it at once.
+    #[tokio::test]
+    async fn a_wish_is_heard_while_the_strip_talks() -> TestResult {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address: Address = listener.local_addr()?.to_string().parse()?;
+        let strip = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.ok()?;
+            let mut line = tokio_tungstenite::accept_async(stream).await.ok()?;
+            for _ in 0..100 {
+                line.feed(Text("{}".to_owned())).await.ok()?;
+            }
+            line.flush().await.ok()?;
+            Some(line)
+        });
+        let mut bench = Bench::new(address.clone())?;
+        let Bench { work, wishes, .. } = &mut bench;
+        let line = Line::open(address, Duration::from_secs(30)).await;
+        let _open = strip.await?.ok_or("no strip")?;
+        work.opened(Some(line.ok_or("no line")?), Instant::now());
+        work.look_at = None;
+        let (answer, mut answered) = oneshot::channel();
+        let order = Order {
+            thing: Thing::Strip,
+            wish: Wish::Command(Command::OFF),
+            answer,
+        };
+        work.device.orders.send(order).await?;
+        for _ in 0..20 {
+            work.step(wishes).await?;
+        }
+        // Nobody knows the strip yet.
+        assert_eq!(answered.try_recv()?, Err(NotDone::NoAnswer));
         Ok(())
     }
 
