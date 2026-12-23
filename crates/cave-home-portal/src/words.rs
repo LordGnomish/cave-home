@@ -66,6 +66,14 @@ pub const ROOM_WITHOUT_NAME: Words = Words {
     tr: "Adsız oda",
 };
 
+/// A lamp, a lock or a door that has not said how it is since the home was
+/// started.
+pub const UNKNOWN: Words = Words {
+    en: "Unknown",
+    de: "Unbekannt",
+    tr: "Bilinmiyor",
+};
+
 /// A door or a blind on its way.
 pub const OPENING: Words = Words {
     en: "Opening",
@@ -935,6 +943,7 @@ pub const ALL: &[Words] = &[
     ROOMS,
     DEVICE_WITHOUT_NAME,
     ROOM_WITHOUT_NAME,
+    UNKNOWN,
     OPENING,
     CLOSING,
     LOCKING,

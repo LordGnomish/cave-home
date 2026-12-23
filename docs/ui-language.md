@@ -93,6 +93,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Lamp, lock or door that has not said how it is since the home was started | Bilinmiyor | Unknown | Unbekannt |
 | Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
 | … it is closing | Kapanıyor | Closing | Schließt sich |
 | Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |

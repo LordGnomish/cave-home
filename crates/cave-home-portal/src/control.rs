@@ -146,7 +146,7 @@ const USUAL_WHITES: [f64; 2] = [2000.0, 6535.0];
 /// its page. Nothing of one that does not answer.
 #[must_use]
 pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
-    if !state.is_known(domain) {
+    if !state.answers(domain) {
         return Vec::new();
     }
     match domain {

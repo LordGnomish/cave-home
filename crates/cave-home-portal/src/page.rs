@@ -632,7 +632,7 @@ impl Pages<'_> {
 
     /// What a device says about itself, and what to try if it does not.
     fn status(&self, about: &mut Markup, entity: &Entity, state: &EntityState, tile: &Tile) {
-        let silent = !state.is_known(entity.domain);
+        let silent = !state.answers(entity.domain);
         let mut status = tile.status.clone();
         if entity.domain == Domain::Climate && !silent && state.has_state() {
             // The temperature alone does not say whether it is on.
@@ -801,7 +801,7 @@ const fn hint(domain: Domain) -> Option<Words> {
 /// measures. Somebody who listens to the page does not want to hear every
 /// tenth of a degree.
 fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'static>> {
-    let silent = !state.is_known(entity.domain);
+    let silent = !state.answers(entity.domain);
     let class = match (silent, tile.active) {
         (true, _) => "tile silent",
         (false, true) => "tile on",

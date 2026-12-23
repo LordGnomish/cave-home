@@ -109,20 +109,23 @@ impl EntityState {
         Colour::from_hex(self.text("colour")?)
     }
 
-    /// Whether there is something to show for a device of `domain`.
+    /// Whether a device of `domain` answers, as far as a person can tell.
     ///
-    /// A device that is reachable but has not reported is not "off", and a
-    /// lock not "unlocked": nobody knows. Where the tile shows a number, the
-    /// number is enough. A scene has nothing to report, so it can be run
-    /// without.
-    pub(crate) fn is_known(&self, domain: Domain) -> bool {
+    /// What can be told something does as soon as the home reaches it, also
+    /// before it has said how it is. What only says something has to have said
+    /// it: where the tile shows a number, the number is enough.
+    pub(crate) fn answers(&self, domain: Domain) -> bool {
         self.can_be_reached()
             && match domain {
-                Domain::Scene => true,
+                Domain::Light
+                | Domain::Switch
+                | Domain::Lock
+                | Domain::Cover
+                | Domain::MediaPlayer
+                | Domain::Scene => true,
                 Domain::Climate => self.number("current_temperature").is_some(),
                 Domain::Sensor => self.has_state() || self.number("value").is_some(),
-                Domain::Cover => self.has_state() || self.number("position").is_some(),
-                _ => self.has_state(),
+                Domain::BinarySensor | Domain::Camera => self.has_state(),
             }
     }
 
@@ -254,7 +257,7 @@ pub struct Tile {
 /// shown like one that does not answer, without an action.
 #[must_use]
 pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
-    if !state.is_known(entity.domain) {
+    if !state.answers(entity.domain) {
         return Tile {
             name: entity.name.clone(),
             status: Phrase::Unavailable.text(lang).to_string(),
@@ -277,20 +280,23 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
 }
 
 /// What a device of `domain` in this `state` could be asked for next: whatever
-/// it is not already. This goes by the state alone. [`tile`] has only those the
-/// device can do.
+/// it is not already, and both ways as long as it has not said how it is. This
+/// goes by the state alone. [`tile`] has only those the device can do.
 #[must_use]
 pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
-    if !state.is_known(domain) {
+    if !state.answers(domain) {
         return Vec::new();
     }
     match domain {
+        Domain::Light | Domain::Switch if !state.has_state() => {
+            vec![ActionKind::TurnOn, ActionKind::TurnOff]
+        }
         Domain::Light | Domain::Switch | Domain::MediaPlayer if is_on(domain, state) => {
             vec![ActionKind::TurnOff]
         }
         Domain::Light | Domain::Switch | Domain::MediaPlayer => vec![ActionKind::TurnOn],
         Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
-        Domain::Cover => vec![cover(state, Lang::En).2],
+        Domain::Cover => cover(state, Lang::En).2.to_vec(),
         Domain::Scene => vec![ActionKind::Run],
         Domain::Climate | Domain::Sensor | Domain::BinarySensor | Domain::Camera => Vec::new(),
     }
@@ -322,7 +328,7 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
 fn is_on(domain: Domain, state: &EntityState) -> bool {
     if domain == Domain::MediaPlayer {
         // One that is paused is on (Home Assistant, state_active.ts).
-        !["off", "standby"].contains(&&*state.token())
+        state.has_state() && !["off", "standby"].contains(&&*state.token())
     } else {
         state.is_truthy()
     }
@@ -335,12 +341,15 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
             let on = is_on(domain, state);
             let phrase = if on { Phrase::On } else { Phrase::Off };
-            (phrase.text(lang).to_string(), on)
+            let known = state.has_state().then(|| phrase.text(lang));
+            let status = known.unwrap_or_else(|| words::UNKNOWN.text(lang));
+            (status.to_string(), on)
         }
         Domain::Lock => {
             let (status, _) = lock(&state.token(), lang);
             // A lock counts as "active" (drawing attention) when it is *open*.
-            (status.to_string(), state.token() != "locked")
+            let open = state.has_state() && state.token() != "locked";
+            (status.to_string(), open)
         }
         Domain::Cover => {
             let (status, open, _) = cover(state, lang);
@@ -398,6 +407,7 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
         "opening" => (words::OPENING.text(lang), &[]),
         "open" => (Phrase::Open.text(lang), &[Lock, Unlock]),
         "jammed" => (words::JAMMED.text(lang), &[Lock, Unlock]),
+        "" | "unknown" => (words::UNKNOWN.text(lang), &[Lock, Unlock]),
         // A state without a word is never "Locked".
         _ => (Phrase::Unlocked.text(lang), &[Lock]),
     }
@@ -409,16 +419,19 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
 /// The state says whether it moves, and the position (0 closed .. 100 open) how
 /// far it is open. Only `closed` is closed, as in Home Assistant (frontend,
 /// `state_active.ts`), and what moves can be sent back.
-fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, ActionKind) {
+fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, &'static [ActionKind]) {
+    use ActionKind::{Close, Open};
     let token = state.token();
-    let open = state
-        .number("position")
-        .map_or(token != "closed", |position| position > 0.0);
+    let position = state.number("position");
+    if position.is_none() && !state.has_state() {
+        return (words::UNKNOWN.text(lang), false, &[Open, Close]);
+    }
+    let open = position.map_or(token != "closed", |position| position > 0.0);
     match (&*token, open) {
-        ("opening", _) => (words::OPENING.text(lang), true, ActionKind::Close),
-        ("closing", _) => (words::CLOSING.text(lang), true, ActionKind::Open),
-        (_, true) => (Phrase::Open.text(lang), true, ActionKind::Close),
-        (_, false) => (Phrase::Closed.text(lang), false, ActionKind::Open),
+        ("opening", _) => (words::OPENING.text(lang), true, &[Close]),
+        ("closing", _) => (words::CLOSING.text(lang), true, &[Open]),
+        (_, true) => (Phrase::Open.text(lang), true, &[Close]),
+        (_, false) => (Phrase::Closed.text(lang), false, &[Open]),
     }
 }
 
