@@ -116,7 +116,7 @@ impl Function {
             0x001e | 0x001f | 0x0072 => Some(Self::DoorRinging),
             0x0045 => Some(Self::Trigger),
             0x4800..=0x4804 => Some(Self::Scene),
-            0x0027 => Some(Self::HeatingActuator),
+            0x0027 | 0x00e6 => Some(Self::HeatingActuator),
             0x0024 | 0x00e8 => Some(Self::CoolingActuator),
             0x0029 | 0x00ea => Some(Self::HeatingCoolingActuator),
             0x00bd | 0x00f3 | 0x0110 => Some(Self::AirQualitySensor),

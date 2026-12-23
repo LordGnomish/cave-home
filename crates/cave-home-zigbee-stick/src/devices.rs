@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Devices as a home may have them. What they say is put together from the
-//! Zigbee specification R23 (05-3474-23), 2.4, and the Zigbee Cluster Library
+//! Devices as a home may have them.
+//!
+//! What they say is put together from the Zigbee specification R23 (05-3474-23), 2.4, and the Zigbee Cluster Library
 //! revision 8 (07-5123-08). All names and addresses are made up.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,6 +113,7 @@ impl Device {
     }
 
     /// A lamp with all colours, 153 to 500 mired.
+    #[must_use]
     pub fn lamp(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 11,
@@ -136,6 +138,7 @@ impl Device {
 
     /// One from the time before points of the CIE diagram: it knows hue and
     /// saturation alone, no whites and no effects.
+    #[must_use]
     pub fn older_lamp(address: u64) -> Self {
         let mut lamp = Self::lamp(address);
         lamp.attributes
@@ -146,6 +149,7 @@ impl Device {
             .with((11, 0x300, 0x400a), 0x19, &[0x01, 0])
     }
 
+    #[must_use]
     pub fn plug(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
@@ -157,6 +161,7 @@ impl Device {
         Self::new(address, "Plug", vec![endpoint]).with((1, 6, 0), 0x10, &[0])
     }
 
+    #[must_use]
     pub fn button(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
@@ -169,6 +174,7 @@ impl Device {
     }
 
     /// Temperature, humidity and light: 21.5 °C, 45.6 %, 100 lx.
+    #[must_use]
     pub fn climate(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 1,
@@ -185,6 +191,7 @@ impl Device {
     }
 
     /// A sensor with an IAS Zone of `kind`.
+    #[must_use]
     pub fn zone(address: u64, kind: u16) -> Self {
         let endpoint = Endpoint {
             id: 1,
@@ -199,6 +206,7 @@ impl Device {
             .with((1, 0x500, 2), 0x19, &[0, 0])
     }
 
+    #[must_use]
     pub fn occupancy(address: u64) -> Self {
         let endpoint = Endpoint {
             id: 2,
@@ -212,6 +220,7 @@ impl Device {
             .with((2, 0x406, 0), 0x18, &[0])
     }
 
+    #[must_use]
     pub fn value(&self, endpoint: u8, cluster: u16, attribute: u16) -> Option<&[u8]> {
         let place = (endpoint, cluster, attribute);
         self.attributes

@@ -34,6 +34,21 @@ pub async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestErr
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
+/// An address of this computer for one device alone, with a port that is free.
+/// While a device has no power, no other one can get its port: the devices of
+/// other tests, also of those that run at the same time, have other addresses.
+pub fn own_address() -> SocketAddr {
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let part = |number: u32, count: u32| u8::try_from(number % count).unwrap_or_default();
+    let place = [
+        127,
+        part(std::process::id(), 250) + 2,
+        part(number / 250, 250),
+        part(number, 250) + 1,
+    ];
+    (place, 0).into()
+}
+
 /// A new, empty folder below the system's folder for temporary files, removed
 /// when the test is over.
 pub struct Scratch(PathBuf);
