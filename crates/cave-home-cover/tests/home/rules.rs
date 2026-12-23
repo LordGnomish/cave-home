@@ -3,7 +3,7 @@
 //! `automations.yaml`. It is the rule of `docs/devices/somfy.md`.
 
 use crate::devices::{AWNING, WIND, as_awning, awning, garage_door, motor, wind};
-use crate::support::{House, TestError, TestResult, config, home_in, quick, within};
+use crate::support::{House, TestError, TestResult, config, quick, started_home_in, within};
 use crate::tahoma::Obeys;
 use cave_home_automation::Context;
 use cave_home_automation::event_bus::EventOrigin;
@@ -184,7 +184,7 @@ async fn a_home_that_starts_anew_knows_which_motor_was_meant() -> TestResult {
     tahoma.has(vec![motor(MOTOR, "RTS 1"), wind()]);
     let mut settings = config(&tahoma, &folder, quick())?;
     as_awning(&mut settings, LABEL);
-    let home = home_in(&folder)?;
+    let home = started_home_in(&folder).await?;
     let somfy = Somfy::start(&settings, &home)?;
     let house = House {
         tahoma,
@@ -238,7 +238,7 @@ async fn an_awning_that_is_out_when_the_home_starts_in_the_wind_comes_in() -> Te
     house.until_state("sensor.roof_wind_speed", "20").await?;
     follow(&house, "\"00:05:00\"")?;
     assert_eq!(house.tahoma.orders(), []);
-    // The home says so a few seconds after its start.
+    // The home says so when it has started.
     house.home.bus().fire_parts(
         "homeassistant_start",
         json!({}),

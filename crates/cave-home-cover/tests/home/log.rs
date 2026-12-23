@@ -137,14 +137,24 @@ async fn a_name_that_nothing_has_is_said_when_the_box_has_settled() -> TestResul
         said
     };
     let url = "rts://1234-1234-1234/1";
+    let event = json!({ "name": "DeviceUpdatedEvent" });
+    // Something happens meanwhile, and everything is looked at.
+    let house = House::set_up(vec![], |config| as_awning(config, "Early")).await?;
+    let looks = house.tahoma.asked("setup");
+    house.tahoma.happens(&event);
+    house
+        .until("it was looked at", || house.tahoma.asked("setup") > looks)
+        .await?;
+    house.until_heard().await?;
+    assert_eq!(about("`"), [""; 0]);
+    house.stop().await?;
+
     let house = House::set_up(vec![], |config| {
         config.pace.settle = Duration::from_millis(500);
         as_awning(config, "Late");
         as_awning(config, "Wrong");
     })
     .await?;
-    house.until_heard().await?;
-    assert_eq!(about("`"), [""; 0]);
     house.tahoma.has(vec![motor(url, "Late")]);
     house
         .until("somebody says so", || !about("Wrong").is_empty())
@@ -154,7 +164,6 @@ async fn a_name_that_nothing_has_is_said_when_the_box_has_settled() -> TestResul
     assert_eq!(about("`"), [expected]);
     // Somebody gives it another name in the app, while the home runs.
     house.tahoma.has(vec![motor(url, "Balcony")]);
-    let event = json!({ "name": "DeviceUpdatedEvent" });
     house.tahoma.happens(&event);
     house
         .until("somebody says so", || !about("Late").is_empty())
