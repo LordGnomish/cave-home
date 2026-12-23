@@ -19,7 +19,7 @@
 use crate::automations;
 use crate::log::log_line;
 use crate::messaging::{Messaging, MessagingConfig};
-use crate::network::{Host, Place};
+use crate::network::{Addresses, Host, Place};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_devices::tasmota::Tasmota;
@@ -28,6 +28,7 @@ use cave_home_hue::home::{HueConfig, HueDevices, Language, PairedBridge, StoredE
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
 use std::future::Future;
 use std::io;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use tokio::net::TcpListener;
@@ -82,6 +83,8 @@ struct Page {
     listener: TcpListener,
     /// Where the family finds it.
     place: Place,
+    /// Whether it is on every address of this computer.
+    is_everywhere: bool,
     portal: PreparedPortal,
 }
 
@@ -218,7 +221,8 @@ impl Page {
         listener: TcpListener,
         devices: Option<&Devices>,
     ) -> io::Result<Self> {
-        let place = Place::of(listener.local_addr()?);
+        let address = listener.local_addr()?;
+        let place = Place::of(address);
         let hub = match devices {
             // The page has no line for the port.
             Some(devices) if devices.place.port != USUAL_PORT => devices.place.to_string(),
@@ -227,6 +231,7 @@ impl Page {
         };
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
+            name: None,
             device_sign_in: DeviceAccess {
                 address: hub,
                 name: USER_NAME.to_owned(),
@@ -237,6 +242,7 @@ impl Page {
         Ok(Self {
             listener,
             place,
+            is_everywhere: address.ip().is_unspecified(),
             portal: portal.map_err(io::Error::other)?,
         })
     }
@@ -248,16 +254,33 @@ impl Page {
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
         let page = self.portal.start(self.listener, home.clone());
         log_line(&where_it_is);
-        log_line(&where_the_page_is(&self.place));
+        let others = if self.is_everywhere {
+            Addresses::of_this_computer().others
+        } else {
+            Vec::new()
+        };
+        log_line(&where_the_page_is(&self.place, &others));
         page
     }
 }
 
-/// Where the page of the home is, and what to do with that.
-fn where_the_page_is(place: &Place) -> String {
+/// Where the page of the home is, and what to do with that. `others` are more
+/// addresses at which it is.
+fn where_the_page_is(place: &Place, others: &[Ipv4Addr]) -> String {
     let next = match &place.host {
         host if host.is_only_here() => "only this computer can open it".to_owned(),
-        Host::Address(_) => "open it on a phone, a tablet or a computer".to_owned(),
+        Host::Address(address) => {
+            let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+            let instead = if others.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; if it does not open there, try {} instead of {address}",
+                    others.join(" or ")
+                )
+            };
+            format!("open it on a phone, a tablet or a computer{instead}")
+        }
         Host::Name(name) => format!(
             "open it on a phone, a tablet or a computer; this one does not know its address in \
              your network, so if they do not find `{name}`, take the address your router shows \
@@ -427,4 +450,46 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
         Err(error) => log_line(&error.to_string()),
     }
     stopped.map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    /// The line about the page for a computer with these addresses in other
+    /// networks.
+    fn line(host: Host, others: &[Ipv4Addr]) -> String {
+        where_the_page_is(&Place { host, port: 8123 }, others)
+    }
+
+    #[test]
+    fn the_line_about_the_page_says_what_to_do_with_it() {
+        let hub = Host::Address(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)));
+        let (tunnel, cable) = (
+            Ipv4Addr::new(198, 51, 100, 2),
+            Ipv4Addr::new(203, 0, 113, 4),
+        );
+        let open = "the page of your home is at http://192.0.2.7:8123 — open it on a phone, a \
+                    tablet or a computer";
+        assert_eq!(line(hub.clone(), &[]), open);
+        assert_eq!(
+            line(hub.clone(), &[tunnel]),
+            format!("{open}; if it does not open there, try 198.51.100.2 instead of 192.0.2.7")
+        );
+        assert_eq!(
+            line(hub, &[tunnel, cable]),
+            format!(
+                "{open}; if it does not open there, try 198.51.100.2 or 203.0.113.4 instead of \
+                 192.0.2.7"
+            )
+        );
+        let here = line(Host::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)), &[]);
+        assert!(here.ends_with("only this computer can open it"), "{here}");
+        let nameless = line(Host::Name("hub".to_owned()), &[]);
+        assert!(
+            nameless.contains("the address your router shows"),
+            "{nameless}"
+        );
+    }
 }

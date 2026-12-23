@@ -1,0 +1,38 @@
+# cave-home-files — parity manifest.
+#
+# How the parts of a home create their files in the data folder. First-party:
+# there is no upstream for it, and nothing was ported.
+
+[crate]
+name             = "cave-home-files"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "open(2), chown(2) — who a new file belongs to, and who may give one away",
+    "docs/CHARTER.md §6.3 — a household is not asked to repair the owner of a file",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 2 entries under [[mapped]], 1 under [[unmapped]].
+fill_ratio          = 0.67
+fill_ratio_basis    = "2 [[mapped]] of 3 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # the [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+
+[[mapped]]
+spec = "A new file in the data folder is for its owner only, from the moment it exists, and belongs to whoever the folder belongs to: a home that somebody runs by hand as root leaves nothing behind that the service cannot read"
+ours = "src/lib.rs::create"
+
+[[mapped]]
+spec = "The same for a folder below it"
+ours = "src/lib.rs::create_folder"
+
+[[unmapped]]
+name     = "Replacing a file: written under another name, brought to the disk, renamed"
+priority = "low"
+note     = "cave-home-hub, cave-home-portal-server, cave-home-hue and cave-home-binary have the same few lines for it, each with its own words for what goes wrong. They can move here one at a time."

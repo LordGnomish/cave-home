@@ -6,7 +6,7 @@
 //! A toggle opens a valve that is closed. Home Assistant closes one that knows
 //! positions and has never said that it moves once more.
 
-use super::{Choose, Kind, Service, plain};
+use super::{Choose, Kind, Service, is_closed, plain};
 use crate::Command;
 use crate::command::{Percent, Valve};
 use crate::feature::valve::{CLOSE, OPEN, SET_POSITION, STOP};
@@ -57,7 +57,7 @@ fn at_the_end(valve: &Entity, end: u8) -> Option<Valve> {
 fn toggled(valve: &Entity) -> Valve {
     if valve.can(STOP) && (valve.is("opening") || valve.is("closing")) {
         Valve::Stop
-    } else if valve.is("closed") || valve.was_closing {
+    } else if is_closed(valve) || valve.was_closing {
         opened(valve)
     } else {
         closed(valve)
