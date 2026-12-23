@@ -294,6 +294,16 @@ impl Node {
         }
     }
 
+    /// The first word with an exclamation mark in it, and its line.
+    pub fn tag(&self) -> Option<(usize, &str)> {
+        match &self.value {
+            Value::Tagged { tag, .. } => Some((self.line, tag)),
+            Value::List(items) => items.iter().find_map(Self::tag),
+            Value::Fields(fields) => fields.iter().find_map(|field| field.value.tag()),
+            _ => None,
+        }
+    }
+
     /// The value as Home Assistant reads it: YAML 1.1, in which `on` without
     /// quotes is a yes and `0:30` a number.
     pub fn json(&self) -> serde_json::Value {

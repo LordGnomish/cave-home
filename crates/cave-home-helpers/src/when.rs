@@ -5,6 +5,7 @@ use cave_home_hub::Clock;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use std::time::Duration;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// The time zone of the home, for any date.
@@ -15,6 +16,8 @@ pub struct Zone(TimeZone);
 #[derive(Debug, Clone)]
 pub struct Now {
     pub moment: OffsetDateTime,
+    /// How long the clock has been running, which nobody can set.
+    pub running: Duration,
     pub zone: Zone,
 }
 
@@ -73,6 +76,7 @@ impl Now {
     pub fn of(clock: &Clock, zone: &Zone) -> Self {
         Self {
             moment: clock.now().to_offset(UtcOffset::UTC),
+            running: clock.running(),
             zone: zone.clone(),
         }
     }

@@ -4,7 +4,7 @@
 //! Home Assistant writes this every quarter of an hour and when it stops
 //! (`helpers/restore_state.py`, release 2026.5.2). A power failure must not
 //! take back what somebody has set, so here it is written a second after a
-//! change. As there, something that is not in the configuration any more is
+//! change, and every minute while changes go on ([`crate::saving`]). As there, something that is not in the configuration any more is
 //! remembered for a week.
 
 use crate::HelpersError;
@@ -31,11 +31,20 @@ const WEEK: Duration = Duration::days(7);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Remembered {
+    /// `None` for something that was in no file when this began to remember it.
     #[serde(flatten)]
-    worth: Saved,
+    worth: Option<Saved>,
     /// Since when it is not in the configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gone_since: Option<String>,
+}
+
+impl Remembered {
+    fn is_forgotten(&self, now: OffsetDateTime) -> bool {
+        let since = self.gone_since.as_deref().and_then(value::date_time);
+        let since = since.and_then(|(since, offset)| Some(since.assume_offset(offset?)));
+        since.is_some_and(|since| now - since >= WEEK)
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -58,7 +67,7 @@ pub struct Memory {
 impl Memory {
     /// What the file in `folder` says. One that is damaged is put aside: the
     /// home does not wait for it, and every helper begins as if it was new.
-    pub fn open(folder: &Path, now: OffsetDateTime) -> Result<Self, HelpersError> {
+    pub fn open(folder: &Path) -> Result<Self, HelpersError> {
         let path = folder.join(FILE_NAME);
         let states = match fs::read(&path) {
             Ok(content) => match read(&content) {
@@ -72,15 +81,9 @@ impl Memory {
             Err(error) if error.kind() == ErrorKind::NotFound => BTreeMap::new(),
             Err(reason) => return Err(HelpersError::Unreadable { path, reason }),
         };
-        let is_remembered = |thing: &Remembered| {
-            let since = thing.gone_since.as_deref().and_then(value::date_time);
-            let since = since.and_then(|(since, offset)| Some(since.assume_offset(offset?)));
-            since.is_none_or(|since| now - since < WEEK)
-        };
-        let kept = states.into_iter().filter(|(_, thing)| is_remembered(thing));
         Ok(Self {
             path,
-            states: Mutex::new(kept.collect()),
+            states: Mutex::new(states),
             is_due: AtomicBool::new(false),
             writing: Mutex::default(),
         })
@@ -90,17 +93,34 @@ impl Memory {
         &self.path
     }
 
-    /// What `id` was worth.
-    pub fn get(&self, id: &str) -> Option<Saved> {
-        let states = self.states.lock();
-        states.get(id).map(|thing| thing.worth.clone())
+    /// What `id` was worth, if that is remembered `now`.
+    pub fn get(&self, id: &str, now: OffsetDateTime) -> Option<Saved> {
+        let thing = self.states.lock().get(id).cloned();
+        thing.filter(|thing| !thing.is_forgotten(now))?.worth
+    }
+
+    /// Whether the week of `id`, which is not in the configuration, is over
+    /// `now`. For one that nobody remembers it begins.
+    pub fn is_forgotten(&self, id: &str, now: OffsetDateTime) -> bool {
+        let mut states = self.states.lock();
+        if let Some(thing) = states.get(id) {
+            return thing.is_forgotten(now);
+        }
+        let begins = Remembered {
+            worth: None,
+            gone_since: Some(iso(now)),
+        };
+        states.insert(id.to_owned(), begins);
+        drop(states);
+        self.is_due();
+        false
     }
 
     /// `id` is worth this now. Returns whether that is something else than
     /// before.
     pub fn set(&self, id: &str, worth: Saved) -> bool {
         let thing = Remembered {
-            worth,
+            worth: Some(worth),
             gone_since: None,
         };
         let mut states = self.states.lock();
@@ -111,16 +131,21 @@ impl Memory {
         is_new
     }
 
-    /// Only what is among `ids` is in the configuration since `now`. Returns
-    /// whether that is new for something.
+    /// Only what is among `ids` is in the configuration since `now`, and what
+    /// was taken out more than a week ago is forgotten. Returns whether
+    /// something has changed.
     pub fn only(&self, ids: impl Fn(&str) -> bool, now: OffsetDateTime) -> bool {
-        let mut is_new = false;
-        for (id, thing) in self.states.lock().iter_mut() {
+        let mut states = self.states.lock();
+        let before = states.len();
+        states.retain(|_, thing| !thing.is_forgotten(now));
+        let mut is_new = states.len() < before;
+        for (id, thing) in states.iter_mut() {
             if !ids(id) && thing.gone_since.is_none() {
                 thing.gone_since = Some(iso(now));
                 is_new = true;
             }
         }
+        drop(states);
         is_new
     }
 
@@ -221,7 +246,6 @@ mod tests {
     use cave_home_hub::Attributes;
     use std::error::Error;
     use std::fs;
-    use time::OffsetDateTime;
 
     /// What could not be written is still to be written, and the file of
     /// before is there in full.
@@ -231,7 +255,7 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder)?;
-        let memory = Memory::open(&folder, OffsetDateTime::UNIX_EPOCH)?;
+        let memory = Memory::open(&folder)?;
         let worth = |state: &str| Saved {
             state: state.to_owned(),
             attributes: Attributes::new(),

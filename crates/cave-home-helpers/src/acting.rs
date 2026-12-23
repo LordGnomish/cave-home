@@ -4,11 +4,11 @@
 
 use crate::HelpersError;
 use crate::config::Thing;
-use crate::kinds::{Act, Settings, data};
+use crate::kinds::{Act, Data, Settings, data};
 use crate::reach::{self, Shown};
 use crate::running::{Running, Unit};
 use crate::scene::{self, DOMAIN, New, Wanted};
-use crate::script::{self, Run};
+use crate::script::{self, Caller, Run};
 use cave_home_automation::service::{ServiceCall, ServiceSchema, service_handler};
 use cave_home_automation::{HassResult, SupportsResponse};
 use cave_home_hub::command::Command;
@@ -17,6 +17,7 @@ use cave_home_hub::{BoxFuture, Context, Control, ControlError, HassError, Refuse
 use futures::future::join_all;
 use serde_json::{Value, json};
 use std::future::ready;
+use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::{Context as TaskContext, Poll, Waker};
 use tokio::sync::watch;
@@ -30,6 +31,89 @@ pub const SERVICES: [&str; 2] = ["apply", "create"];
 /// The end of something that a call waits for.
 pub type Wait = BoxFuture<'static, HassResult<()>>;
 
+tokio::task_local! {
+    /// The run whose steps are being done.
+    static CALLER: Arc<Caller>;
+}
+
+/// The run that this call comes from, if it comes from a script.
+pub fn caller() -> Option<Arc<Caller>> {
+    CALLER.try_with(Clone::clone).ok()
+}
+
+/// Goes on unless the run that this call comes from has ended. Then this is
+/// where it stays, until it is dropped.
+pub async fn still_wanted() {
+    if caller().is_some_and(|caller| caller.is_over()) {
+        tokio::task::yield_now().await;
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Wait until all of `runs` are over.
+async fn all_over(runs: Vec<watch::Receiver<()>>) {
+    for mut run in runs {
+        // It is an error that nobody is there any more, and that is what this
+        // waits for.
+        let _ = run.changed().await;
+    }
+}
+
+/// The steps of a run. Once it has ended it does no further one.
+///
+/// The home is not held while the steps are done, because they ask devices. So
+/// it is held for a moment before: whoever ends a run while it waits for its
+/// turn has ended it. One that is in the middle of its steps at that moment
+/// comes to its next wait, and whoever ends it waits for that.
+struct Steps {
+    /// `None` when they are over.
+    left: Option<Wait>,
+    running: Weak<Running>,
+    itself: Arc<Caller>,
+}
+
+impl Future for Steps {
+    type Output = HassResult<()>;
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let itself = self.itself.clone();
+        let running = self.running.upgrade();
+        let is_wanted = running.and_then(|running| running.in_turn(|| !itself.is_over()).ok());
+        if is_wanted != Some(true) {
+            self.left = None;
+        }
+        let Some(left) = &mut self.left else {
+            return Poll::Ready(Ok(()));
+        };
+        CALLER.sync_scope(itself, || left.as_mut().poll(context))
+    }
+}
+
+/// Ends a run when nobody waits for it any longer.
+struct Waiting {
+    running: Weak<Running>,
+    unit: Weak<Unit>,
+    number: u64,
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        run_is_over(&self.running, &self.unit, self.number);
+    }
+}
+
+/// Tell the script `unit` that its run `number` is over, if it does not know.
+fn run_is_over(running: &Weak<Running>, unit: &Weak<Unit>, number: u64) {
+    let (Some(running), Some(unit)) = (running.upgrade(), unit.upgrade()) else {
+        return;
+    };
+    // In a home that has stopped there is nobody to tell.
+    let _ = running.in_turn(|| {
+        let done = unit.helper.lock().ended(number);
+        running.tell(&unit, done, &Context::new());
+    });
+}
+
 /// Tells a script that a run of it is over, however it ends.
 struct Over {
     running: Weak<Running>,
@@ -41,14 +125,7 @@ struct Over {
 
 impl Drop for Over {
     fn drop(&mut self) {
-        let (Some(running), Some(unit)) = (self.running.upgrade(), self.unit.upgrade()) else {
-            return;
-        };
-        // In a home that has stopped there is nobody to tell.
-        let _ = running.in_turn(|| {
-            let done = unit.helper.lock().ended(self.number);
-            running.tell(&unit, done, &Context::new());
-        });
+        run_is_over(&self.running, &self.unit, self.number);
     }
 }
 
@@ -87,6 +164,10 @@ impl Running {
                 }))
             }
             Act::Run(run) => self.run(unit, run, context),
+            Act::Wait(runs) => Some(Box::pin(async move {
+                all_over(runs).await;
+                Ok(())
+            })),
         }
     }
 
@@ -99,6 +180,7 @@ impl Running {
             before,
             over,
             is_waited_for,
+            itself,
         } = run;
         let over = Over {
             running: Arc::downgrade(self),
@@ -107,13 +189,9 @@ impl Running {
             _ends: over,
         };
         let (home, context) = (self.home.script_context(), Some(context.clone()));
-        let mut run: Wait = Box::pin(async move {
+        let steps: Wait = Box::pin(async move {
             let _over = over;
-            for mut before in before {
-                // It is an error that nobody is there any more, and that is
-                // what this waits for.
-                let _ = before.changed().await;
-            }
+            all_over(before).await;
             let ran = steps.run(&home, context).await;
             if let (Err(error), false) = (&ran, is_waited_for) {
                 let name = &steps.name;
@@ -124,25 +202,41 @@ impl Running {
             }
             ran
         });
-        // As far as its first wait at once, as in Home Assistant: a script that
-        // is turned on listens from that moment on.
-        let begun = {
-            let _entered = self.tasks.enter();
-            run.as_mut()
-                .poll(&mut TaskContext::from_waker(Waker::noop()))
+        let mut run = Steps {
+            left: Some(steps),
+            running: Arc::downgrade(self),
+            itself,
         };
-        if let Poll::Ready(ran) = begun {
-            return is_waited_for.then(|| -> Wait { Box::pin(ready(ran)) });
+        // As far as its first wait at once, as in Home Assistant: a script that
+        // is turned on listens from that moment on. One that a script begins
+        // has its turn after that one, because runs that begin one another
+        // would otherwise stand inside one another.
+        if caller().is_none() {
+            let _entered = self.tasks.enter();
+            let mut context = TaskContext::from_waker(Waker::noop());
+            if let Poll::Ready(ran) = Pin::new(&mut run).poll(&mut context) {
+                return is_waited_for.then(|| -> Wait { Box::pin(ready(ran)) });
+            }
         }
         let task = self.tasks.spawn(run);
         if !unit.helper.lock().started(number, task.abort_handle()) {
-            // It has ended itself in one of these steps.
+            // Somebody has ended it already.
             task.abort();
         }
-        is_waited_for.then(|| -> Wait {
+        if !is_waited_for {
+            // It goes on by itself.
+            return None;
+        }
+        let waiting = Waiting {
+            running: Arc::downgrade(self),
+            unit: Arc::downgrade(unit),
+            number,
+        };
+        Some(Box::pin(async move {
+            let _waiting = waiting;
             // Somebody may have ended it, and that is no error.
-            Box::pin(async move { task.await.unwrap_or(Ok(())) })
-        })
+            task.await.unwrap_or(Ok(()))
+        }))
     }
 
     /// Register the service with the name of the script `unit`, which runs it
@@ -156,8 +250,14 @@ impl Running {
                 let (Some(running), Some(script)) = (running, script) else {
                     return Err(HassError::msg(Refused::Stopped));
                 };
-                let run = running.in_turn(|| running.run_by_name(&script, &call.context));
-                if let Some(wait) = run.map_err(HassError::msg)?.map_err(HassError::Other)? {
+                still_wanted().await;
+                let nothing = Data::new();
+                let begin = || running.serve(&script, script::BY_NAME, &nothing, &call.context);
+                let served = running.in_turn(begin).map_err(HassError::msg)?;
+                let (_, act) = served.map_err(HassError::Other)?;
+                let wait = act.and_then(|act| running.act(&script, act, &call.context));
+                still_wanted().await;
+                if let Some(wait) = wait {
                     wait.await?;
                 }
                 Ok(None)
@@ -172,21 +272,6 @@ impl Running {
         let services = self.home.services();
         let none = SupportsResponse::None;
         services.register(script::DOMAIN, &key, handler, Some(check), none);
-    }
-
-    fn run_by_name(
-        self: &Arc<Self>,
-        unit: &Arc<Unit>,
-        context: &Context,
-    ) -> Result<Option<Wait>, String> {
-        let now = self.now();
-        let mut done = unit
-            .helper
-            .lock()
-            .serve_for(&context.id, script::BY_NAME, &now)?;
-        let act = done.act.take();
-        self.tell(unit, done, context);
-        Ok(act.and_then(|act| self.act(unit, act, context)))
     }
 
     /// Bring every entity in `wanted` into its state: all of them at the same

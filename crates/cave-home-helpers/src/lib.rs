@@ -37,7 +37,10 @@
 //!     }
 //! };
 //! let helpers = Helpers::start(config, &home)?;
-//! // Now the rules that use them, and at the end:
+//! // Now the rules that use them are added, and then they hear what happened
+//! // while the home stood still.
+//! helpers.rules_are_there()?;
+//! // At the end:
 //! helpers.stop().await?;
 //! home.stop().await?;
 //! # Ok(())
@@ -67,9 +70,15 @@
 //! # What they are worth
 //!
 //! A second after a change it is in a file in the data folder of the home
-//! ([`FILE_NAME`]), so neither a restart nor a power failure takes it back. A
-//! timer with `restore: true` goes on, or says that it is over. A file that is
-//! damaged is put aside, and everything begins as if it was new.
+//! ([`FILE_NAME`]), so neither a restart nor a power failure takes it back.
+//! While changes go on without a rest, the pauses between two saves grow to a
+//! minute, which spares an SD card; as much can be lost then. A timer with
+//! `restore: true` goes on, or says that it is over as soon as the rules are
+//! there ([`Helpers::rules_are_there`]). A file that is damaged is put aside,
+//! and everything begins as if it was new.
+//!
+//! What is taken out of the files is remembered for a week, and leaves the home
+//! at the first start after that.
 //!
 //! # What is different from Home Assistant
 //!
@@ -80,6 +89,8 @@
 //! - A weekly plan sees within a minute that somebody has set the clock.
 //! - `script.turn_on` of a script that runs already, and cannot run once more,
 //!   returns at once and not when that run ends.
+//! - Scripts that begin one another a hundred times in five seconds do so
+//!   without a wait, and end with a line in the log. There they go on for ever.
 //! - A scene that `scene.create` has made is still there after a
 //!   [`Helpers::reload`].
 //! - A script takes no values yet, and has no answer.

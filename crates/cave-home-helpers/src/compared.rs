@@ -76,7 +76,7 @@ impl Played {
                     .get(&id)
                     .map(|saved| serde_json::from_value(saved.clone()))
                     .transpose()?;
-                let mut helper = thing.settings.helper();
+                let mut helper = thing.settings.helper(&thing.key);
                 let done = helper.begin(saved.as_ref(), &self.now);
                 let unit = Unit {
                     helper,
@@ -202,6 +202,7 @@ fn play(case: &Value) -> Result<Value, Box<dyn Error>> {
     let mut played = Played {
         now: Now {
             moment: moment(start)?,
+            running: std::time::Duration::ZERO,
             zone: Zone::named(case["zone"].as_str().or(Some("UTC"))),
         },
         passed: Duration::ZERO,

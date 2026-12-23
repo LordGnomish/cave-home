@@ -62,7 +62,7 @@ upstream = "homeassistant/components/counter"
 ours     = "src/kinds/counter.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/timer — also timer.started, restarted, paused, changed, cancelled, finished; goes on or is over after a start"
+upstream = "homeassistant/components/timer — also timer.started, restarted, paused, changed, cancelled, finished; goes on or is over after a start, and tells the rules so when they are there"
 ours     = "src/kinds/timer.rs"
 
 [[mapped]]
@@ -79,11 +79,11 @@ ours     = "src/reach.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/script + helpers/script.py::Script (modes, max, max_exceeded, last_triggered, recursion)"
-ours     = "src/{script,steps,acting}.rs. Other than there, script.turn_on of a script that runs already returns at once and not when that run ends"
+ours     = "src/{script,steps,acting}.rs. Other than there, script.turn_on of a script that runs already returns at once and not when that run ends, and scripts that begin one another for ever without a wait end"
 
 [[mapped]]
 upstream = "homeassistant/helpers/restore_state.py"
-ours     = "src/{memory,saving}.rs, a second after a change instead of every quarter of an hour"
+ours     = "src/{memory,saving}.rs, a second after a change, and every minute while changes go on, instead of every quarter of an hour; what is in no file any more leaves the home after a week"
 
 [[mapped]]
 upstream = "homeassistant/helpers/collection.py — what a new configuration changes, adds and removes"

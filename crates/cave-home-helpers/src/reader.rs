@@ -78,8 +78,7 @@ impl<'n> Block<'n> {
         read: impl FnOnce(&serde_json::Value) -> Option<T>,
     ) -> Option<T> {
         let (line, node) = self.get(name)?;
-        if let Value::Tagged { tag, .. } = &node.value {
-            found.tell(line, tagged(tag));
+        if has_tag(node, found) {
             return None;
         }
         let value = read(&node.json());
@@ -217,6 +216,16 @@ fn text(name: &str, line: usize, node: &Node, found: &mut Findings) -> Option<St
             None
         }
     }
+}
+
+/// Whether there is a word with an exclamation mark in `node`, `!secret` say,
+/// which is told then.
+pub fn has_tag(node: &Node, found: &mut Findings) -> bool {
+    let tag = node.tag();
+    if let Some((line, tag)) = tag {
+        found.tell(line, tagged(tag));
+    }
+    tag.is_some()
 }
 
 pub fn tagged(tag: &str) -> String {

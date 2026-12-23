@@ -7,9 +7,9 @@
 //! held while the home is told something, because whoever hears of it may ask
 //! the helper again.
 
-use crate::acting::Wait;
+use crate::acting::{caller, still_wanted};
 use crate::config::{Config, Thing};
-use crate::kinds::{Data, Done, Due, Helper, KINDS, Kind, Service};
+use crate::kinds::{Act, Data, Done, Due, Helper, KINDS, Kind, Service};
 use crate::memory::Memory;
 use crate::when::{Now, Zone};
 use crate::{HelpersError, acting, saving, scene, script};
@@ -19,7 +19,6 @@ use cave_home_hub::service::{EntityService, ServiceHandle, Whom};
 use cave_home_hub::{
     BoxFuture, Clock, Context, ControlError, Event, EventOrigin, Home, NewEntity, Refused,
 };
-use futures::future::join_all;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,6 +63,9 @@ pub struct Running {
     memory: Arc<Memory>,
     changed: Arc<Notify>,
     numbers: AtomicU64,
+    /// What happened while the home stood still, as long as no rule is there to
+    /// hear of it: the types of the events, and their data.
+    missed: Mutex<Option<Vec<(&'static str, Data)>>>,
 }
 
 /// A helper in the home.
@@ -109,8 +111,8 @@ impl Helpers {
     /// and worth what it was when the home stopped.
     ///
     /// Rules that use them are added after this, so that they do not take the
-    /// start for a change. The timers run in the Tokio runtime this is called
-    /// in.
+    /// start for a change, and then [`rules_are_there`](Self::rules_are_there)
+    /// is called. The timers run in the Tokio runtime this is called in.
     ///
     /// # Errors
     /// The home has stopped, or what they were worth cannot be read: a file
@@ -119,8 +121,7 @@ impl Helpers {
         let tasks = Handle::try_current().map_err(|_| HelpersError::NoRuntime)?;
         let zone = Zone::named(home.clock().zone());
         let folder = home.file_path().parent().unwrap_or_else(|| Path::new("."));
-        let now = Now::of(home.clock(), &zone);
-        let memory = Arc::new(Memory::open(folder, now.moment)?);
+        let memory = Arc::new(Memory::open(folder)?);
         let changed = Arc::new(Notify::new());
         let running = Arc::new(Running {
             home: home.clone(),
@@ -130,6 +131,7 @@ impl Helpers {
             memory: memory.clone(),
             changed: changed.clone(),
             numbers: AtomicU64::new(0),
+            missed: Mutex::new(Some(Vec::new())),
         });
         running.load(config)?;
         let mut services = Vec::new();
@@ -150,6 +152,25 @@ impl Helpers {
             keeper,
             services: Mutex::new(services),
         })
+    }
+
+    /// Tell the home what happened while it stood still: a timer that was over
+    /// says so now, and the rule that waits for it turns off the fan.
+    ///
+    /// To be called once, when the rules have been added. Without this they do
+    /// not hear of it.
+    ///
+    /// # Errors
+    /// [`HelpersError::Stopped`]
+    pub fn rules_are_there(&self) -> Result<(), HelpersError> {
+        let running = &self.running;
+        let told = running.in_turn(|| {
+            let missed = running.missed.lock().take();
+            for (event, data) in missed.into_iter().flatten() {
+                running.fire(event, data, &Context::new());
+            }
+        });
+        told.map_err(|_| HelpersError::Stopped)
     }
 
     /// Go on with `config`. What is in it as before goes on as if nothing had
@@ -244,6 +265,7 @@ impl Running {
     fn replace(self: &Arc<Self>, config: Config) {
         let ids: BTreeSet<String> = config.things.iter().map(Thing::id).collect();
         self.forget_made();
+        self.forget_gone(&ids);
         // A scene that a service has made is in no file.
         let is_made = |unit: &Arc<Unit>| unit.thing.lock().is_made;
         let mut gone = Vec::new();
@@ -267,6 +289,21 @@ impl Running {
         }
         if self.memory.only(|id| ids.contains(id), self.now().moment) {
             self.is_due();
+        }
+    }
+
+    /// Remove what is in no file for more than a week from the home. It may be
+    /// there from before the start, when nobody could remove it.
+    fn forget_gone(&self, ids: &BTreeSet<String>) {
+        let now = self.now().moment;
+        for entry in self.home.entities().list() {
+            let id = format!("{}.{}", entry.platform, entry.unique_id);
+            let is_ours = KINDS.iter().any(|kind| kind.domain == entry.platform);
+            let is_there = ids.contains(&id) || self.units.lock().contains_key(&id);
+            if is_ours && !is_there && self.memory.is_forgotten(&id, now) {
+                // The only error is that it is gone.
+                let _ = self.home.remove_entity(&entry.entity_id);
+            }
         }
     }
 
@@ -322,8 +359,10 @@ impl Running {
                 "{wanted} is called `{entity_id}` in your home, because something else has that name"
             );
         }
-        let mut helper = thing.settings.helper();
-        let done = helper.begin(self.memory.get(&id).as_ref(), &self.now());
+        let now = self.now();
+        let saved = self.memory.get(&id, now.moment);
+        let mut helper = thing.settings.helper(&thing.key);
+        let mut done = helper.begin(saved.as_ref(), &now);
         let unit = Arc::new(Unit {
             id: id.clone(),
             entity_id,
@@ -334,6 +373,12 @@ impl Running {
         self.units.lock().insert(id, unit.clone());
         if unit.is_of(script::DOMAIN) {
             self.offer_script(&unit);
+        }
+        if let Some(missed) = &mut *self.missed.lock() {
+            for (event, mut data) in std::mem::take(&mut done.events) {
+                data.insert("entity_id".to_owned(), json!(unit.entity_id));
+                missed.push((event, data));
+            }
         }
         self.tell(&unit, done, &Context::new());
     }
@@ -464,45 +509,41 @@ impl Running {
         data: &Data,
         context: &Context,
     ) -> Result<ServiceResponse, ControlError> {
+        still_wanted().await;
         let served = self.in_turn(|| self.serve(unit, service, data, context));
-        let (answer, waits) = served
+        let (answer, act) = served
             .map_err(|refused| gone(&refused))?
             .map_err(ControlError::Unsuitable)?;
-        for waited in join_all(waits).await {
+        // Not in the turn: devices are asked in there.
+        let wait = act.and_then(|act| self.act(unit, act, context));
+        still_wanted().await;
+        if let Some(wait) = wait {
+            let waited = wait.await;
             waited.map_err(|error| ControlError::Unsuitable(error.to_string()))?;
         }
         Ok(answer)
     }
 
-    /// Have `unit` do `service` in its turn. Returns the answer, and what the
-    /// call waits for.
+    /// Have `unit` do `service` in its turn. Returns the answer, and what is to
+    /// be done now that the home knows.
     pub fn serve(
         self: &Arc<Self>,
         unit: &Arc<Unit>,
         service: &str,
         data: &Data,
         context: &Context,
-    ) -> Result<(ServiceResponse, Vec<Wait>), String> {
+    ) -> Result<(ServiceResponse, Option<Act>), String> {
         let mut done = {
             let (mut helper, now) = (unit.helper.lock(), self.now());
             if unit.is_of(script::DOMAIN) {
-                helper.serve_for(&context.id, service, &now)?
+                helper.serve_for(caller().as_ref(), service, &now)?
             } else {
                 helper.serve(service, data, &now)?
             }
         };
-        let mut waits: Vec<Wait> = Vec::new();
-        if done.ends_caller {
-            // The run that calls has ended, and does not get beyond this.
-            waits.push(Box::pin(async {
-                tokio::task::yield_now().await;
-                Ok(())
-            }));
-        }
         let (answer, act) = (done.answer.take(), done.act.take());
         self.tell(unit, done, context);
-        waits.extend(act.and_then(|act| self.act(unit, act, context)));
-        Ok((answer, waits))
+        Ok((answer, act))
     }
 }
 

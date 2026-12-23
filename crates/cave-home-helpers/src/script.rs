@@ -19,6 +19,8 @@ use cave_home_automation::script::Script as Steps;
 use cave_home_hub::Attributes;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -198,6 +200,37 @@ fn read_fields(node: &Node, found: &mut Findings) {
     }
 }
 
+/// How often scripts can begin one another within [`HURRY`]. Whoever does that
+/// more often does it without a wait, and would never come to an end.
+const MOST_IN_A_HURRY: u32 = 100;
+const HURRY: Duration = Duration::from_secs(5);
+
+/// A run, for the calls that come from it.
+#[derive(Debug)]
+pub struct Caller {
+    /// The key of the script.
+    script: String,
+    /// Set when the run has ended.
+    is_over: AtomicBool,
+    /// The run that waits for this one, if one does.
+    waits: Option<Arc<Self>>,
+    /// How many runs have begun one another, and since when by the time the
+    /// clock runs.
+    hurry: (u32, Duration),
+}
+
+impl Caller {
+    /// Whether this run has ended, or one that waits for it.
+    pub fn is_over(&self) -> bool {
+        self.is_over.load(Ordering::SeqCst) || self.waits.as_ref().is_some_and(|c| c.is_over())
+    }
+
+    /// Whether this is a run of `script`, or one of those that wait for it is.
+    fn comes_from(&self, script: &str) -> bool {
+        self.script == script || self.waits.as_ref().is_some_and(|c| c.comes_from(script))
+    }
+}
+
 /// One of the runs of a script, before its first step.
 pub struct Run {
     pub number: u64,
@@ -208,6 +241,8 @@ pub struct Run {
     pub over: watch::Sender<()>,
     /// Whether somebody waits for its end.
     pub is_waited_for: bool,
+    /// It, for the calls it makes.
+    pub itself: Arc<Caller>,
 }
 
 impl std::fmt::Debug for Run {
@@ -219,14 +254,14 @@ impl std::fmt::Debug for Run {
 /// A run that has begun, or waits for others.
 struct Begun {
     number: u64,
-    /// Whose call it belongs to.
-    context: String,
+    itself: Arc<Caller>,
     over: watch::Receiver<()>,
     task: Option<AbortHandle>,
 }
 
 impl Drop for Begun {
     fn drop(&mut self) {
+        self.itself.is_over.store(true, Ordering::SeqCst);
         if let Some(task) = &self.task {
             task.abort();
         }
@@ -234,6 +269,7 @@ impl Drop for Begun {
 }
 
 pub struct Script {
+    key: String,
     settings: Settings,
     runs: Vec<Begun>,
     number: u64,
@@ -241,8 +277,9 @@ pub struct Script {
 }
 
 impl Script {
-    pub const fn new(settings: Settings) -> Self {
+    pub const fn new(key: String, settings: Settings) -> Self {
         Self {
+            key,
             settings,
             runs: Vec::new(),
             number: 0,
@@ -250,13 +287,16 @@ impl Script {
         }
     }
 
-    /// Whether one of the runs may be where the call `context` comes from.
-    fn has_run_of(&self, context: &str) -> bool {
-        self.runs.iter().any(|run| run.context == context)
+    /// End all runs. One that is in the middle of a step comes to its next wait
+    /// all the same, so whoever goes by the end waits for what this returns.
+    fn end_runs(&mut self) -> Vec<watch::Receiver<()>> {
+        let runs = std::mem::take(&mut self.runs);
+        runs.iter().map(|run| run.over.clone()).collect()
     }
 
-    /// Begin a run for the call `context`, if the mode has room for one.
-    fn run(&mut self, context: &str, is_waited_for: bool, now: &Now) -> Done {
+    /// Begin a run, if the mode has room for one. `caller` is the run that asks
+    /// for it, if one does.
+    fn run(&mut self, caller: Option<&Arc<Caller>>, is_waited_for: bool, now: &Now) -> Done {
         let Settings {
             mode,
             max,
@@ -285,7 +325,7 @@ impl Script {
             return refused;
         }
         // It would wait for its own end, or end itself.
-        let is_itself = self.has_run_of(context);
+        let is_itself = caller.is_some_and(|caller| caller.comes_from(&self.key));
         if is_waited_for && is_itself && matches!(mode, Mode::Restart | Mode::Queued) {
             tracing::warn!(
                 target: "cave_home_helpers",
@@ -293,20 +333,34 @@ impl Script {
             );
             return refused;
         }
-        let ends_caller = mode == Mode::Restart && is_itself;
-        if mode == Mode::Restart {
-            self.runs.clear();
+        let hurry = caller.map(|caller| caller.hurry);
+        let hurry = hurry.filter(|(_, since)| now.running.saturating_sub(*since) < HURRY);
+        let (count, since) = hurry.map_or((0, now.running), |(count, since)| (count + 1, since));
+        if count >= MOST_IN_A_HURRY {
+            tracing::error!(
+                target: "cave_home_helpers",
+                "the script `{name}` was begun by scripts {MOST_IN_A_HURRY} times in a row without \
+                 a wait, and ends here; put a delay between"
+            );
+            return refused;
         }
         self.number += 1;
         let before = match mode {
             Mode::Queued => self.runs.iter().map(|run| run.over.clone()).collect(),
+            Mode::Restart => self.end_runs(),
             _ => Vec::new(),
         };
-        let (over, is_over) = watch::channel(());
+        let (over, ends) = watch::channel(());
+        let itself = Arc::new(Caller {
+            script: self.key.clone(),
+            is_over: AtomicBool::new(false),
+            waits: caller.filter(|_| is_waited_for).cloned(),
+            hurry: (count, since),
+        });
         self.runs.push(Begun {
             number: self.number,
-            context: context.to_owned(),
-            over: is_over,
+            itself: itself.clone(),
+            over: ends,
             task: None,
         });
         self.last_triggered = Some(iso(now.moment));
@@ -318,8 +372,8 @@ impl Script {
                 before,
                 over,
                 is_waited_for,
+                itself,
             })),
-            ends_caller,
             ..refused
         }
     }
@@ -359,25 +413,33 @@ impl Helper for Script {
     }
 
     fn serve(&mut self, service: &str, _data: &Data, now: &Now) -> Result<Done, String> {
-        self.serve_for("", service, now)
+        self.serve_for(None, service, now)
     }
 
-    fn serve_for(&mut self, context: &str, service: &str, now: &Now) -> Result<Done, String> {
+    fn serve_for(
+        &mut self,
+        caller: Option<&Arc<Caller>>,
+        service: &str,
+        now: &Now,
+    ) -> Result<Done, String> {
+        // One ends with the run that waits for it, also before anybody has had
+        // the time to say so.
+        let before = self.runs.len();
+        self.runs.retain(|run| !run.itself.is_over());
+        let has_ended = self.runs.len() < before;
         let is_on = !self.runs.is_empty();
-        Ok(match service {
-            BY_NAME => self.run(context, true, now),
-            "turn_off" | "toggle" if is_on => {
-                let ends_caller = self.has_run_of(context);
-                self.runs.clear();
-                Done {
-                    write: true,
-                    ends_caller,
-                    ..Done::default()
-                }
-            }
+        let mut done = match service {
+            BY_NAME => self.run(caller, true, now),
+            "turn_off" | "toggle" if is_on => Done {
+                write: true,
+                act: Some(Act::Wait(self.end_runs())),
+                ..Done::default()
+            },
             "turn_off" => Done::default(),
-            _ => self.run(context, false, now),
-        })
+            _ => self.run(caller, false, now),
+        };
+        done.write |= has_ended;
+        Ok(done)
     }
 
     fn started(&mut self, number: u64, task: AbortHandle) -> bool {

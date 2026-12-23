@@ -19,13 +19,16 @@ pub mod timer;
 use crate::config::Thing;
 use crate::problem::Findings;
 use crate::reader::Block;
+use crate::script::Caller;
 use crate::when::Now;
 use crate::yaml::Node;
 use crate::{scene, script};
 use cave_home_hub::Attributes;
 use cave_home_hub::service::Fields;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 use time::OffsetDateTime;
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 /// The data of a call of a service, by name.
@@ -135,7 +138,7 @@ pub enum Settings {
 
 impl Settings {
     /// A helper with these settings, which has not begun yet.
-    pub fn helper(&self) -> Box<dyn Helper> {
+    pub fn helper(&self, key: &str) -> Box<dyn Helper> {
         match self.clone() {
             Self::Boolean(settings) => Box::new(boolean::Switch::new(settings)),
             Self::Button => Box::new(button::Button::default()),
@@ -144,7 +147,7 @@ impl Settings {
             Self::Number(settings) => Box::new(number::Number::new(settings)),
             Self::Scene(settings) => Box::new(scene::Scene::new(settings)),
             Self::Schedule(settings) => Box::new(schedule::Schedule::new(settings)),
-            Self::Script(settings) => Box::new(script::Script::new(settings)),
+            Self::Script(settings) => Box::new(script::Script::new(key.to_owned(), settings)),
             Self::Select(settings) => Box::new(select::Select::new(settings)),
             Self::Text(settings) => Box::new(text::Text::new(settings)),
             Self::Timer(settings) => Box::new(timer::Timer::new(settings)),
@@ -172,8 +175,6 @@ pub struct Done {
     pub answer: Option<Value>,
     /// What is to be done in the home now that it has been written.
     pub act: Option<Act>,
-    /// Whether this has ended what the call may come from.
-    pub ends_caller: bool,
 }
 
 /// Something that takes time, so that it is not done in one turn.
@@ -187,6 +188,8 @@ pub enum Act {
     },
     /// Run the steps of a script.
     Run(script::Run),
+    /// Wait until runs that have been ended are over.
+    Wait(Vec<watch::Receiver<()>>),
 }
 
 impl Done {
@@ -214,9 +217,13 @@ pub trait Helper: Send {
     /// It cannot do that, for this reason. Nothing has changed then.
     fn serve(&mut self, service: &str, data: &Data, now: &Now) -> Result<Done, String>;
 
-    /// The same for one who tells the calls that belong together, by the id of
-    /// their context.
-    fn serve_for(&mut self, _context: &str, service: &str, now: &Now) -> Result<Done, String> {
+    /// The same for a script, which needs to know which run asks for it.
+    fn serve_for(
+        &mut self,
+        _caller: Option<&Arc<Caller>>,
+        service: &str,
+        now: &Now,
+    ) -> Result<Done, String> {
         self.serve(service, &Data::new(), now)
     }
 

@@ -12,7 +12,7 @@ use crate::kinds::{
 };
 use crate::problem::{Findings, cut};
 use crate::reach::Shown;
-use crate::reader::Block;
+use crate::reader::{Block, has_tag};
 use crate::value;
 use crate::when::{Now, iso};
 use crate::yaml::{Node, Value as Yaml};
@@ -124,6 +124,9 @@ fn read_scene(node: &Node, found: &mut Findings) -> Option<Thing> {
 }
 
 fn read_state(node: &Node, id: &str, found: &mut Findings) -> Option<Shown> {
+    if has_tag(node, found) {
+        return None;
+    }
     let state = node.field("state").unwrap_or(node);
     let shown = shown(&node.json());
     if shown.is_none() {

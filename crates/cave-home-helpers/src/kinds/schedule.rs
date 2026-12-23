@@ -4,7 +4,7 @@
 
 use super::{Data, Done, Due, Form, Helper, Kind, Saved, attributes, service};
 use crate::problem::Findings;
-use crate::reader::Block;
+use crate::reader::{Block, has_tag};
 use crate::value;
 use crate::when::{Now, clock, iso};
 use crate::yaml::Node;
@@ -76,6 +76,7 @@ fn read_span(node: &Node, found: &mut Findings) -> Option<Span> {
     let (from, to) = (time("from", found), time("to", found));
     let data = match block.get("data") {
         None => Attributes::new(),
+        Some((_, node)) if has_tag(node, found) => return None,
         Some((line, node)) => match node.json() {
             Value::Object(data) if data.values().all(is_simple) => data.into_iter().collect(),
             _ => {
