@@ -137,16 +137,33 @@ fn reports() -> Vec<Row> {
         (
             "media_player",
             "playing",
-            nothing(),
+            json!({ "supported_features": 384 }),
             Some("On"),
             Some("turn_off"),
         ),
         (
             "media_player",
             "paused",
-            nothing(),
+            json!({ "supported_features": 256 }),
             Some("On"),
             Some("turn_off"),
+        ),
+        // It has not said that it can be switched on, or the gate that it can
+        // be closed.
+        (
+            "media_player",
+            "off",
+            json!({ "supported_features": 256 }),
+            Some("Off"),
+            None,
+        ),
+        ("media_player", "playing", nothing(), Some("On"), None),
+        (
+            "cover",
+            "open",
+            json!({ "supported_features": 1 }),
+            Some("Open"),
+            None,
         ),
         (
             "scene",

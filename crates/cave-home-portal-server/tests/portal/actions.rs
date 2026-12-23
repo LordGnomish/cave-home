@@ -110,6 +110,11 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         ("media_player", "off", "turn_on", "turn_on"),
         ("media_player", "playing", "turn_off", "turn_off"),
     ];
+    // A player says that it can be switched. The others need not.
+    let says = |domain| match domain {
+        "media_player" => json!({ "supported_features": 384 }),
+        _ => json!({}),
+    };
     let mut browser = hub.signed_in("en").await?;
     for (number, (domain, state, action, service)) in rows.into_iter().enumerate() {
         let noted = calls.clone();
@@ -123,7 +128,8 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         });
         let services = hub.home.services();
         services.register(domain, service, handler, None, SupportsResponse::None);
-        let id = hub.add(domain, &format!("Thing {number}"), Some((state, json!({}))))?;
+        let name = format!("Thing {number}");
+        let id = hub.add(domain, &name, Some((state, says(domain))))?;
         let answer = press(&mut browser, &id, action).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{domain} {action}");
         let called = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
@@ -271,6 +277,33 @@ async fn a_button_that_the_tile_does_not_have_does_nothing() -> TestResult {
         is_about(&answer, Problem::OldPage);
     }
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// The gate has said that it can only be opened. The button to close it is on
+/// no page, and whoever comes too late to open it finds it open.
+#[tokio::test]
+async fn a_button_that_the_device_cannot_do_is_not_there() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (gate, mut gate_asked) = hub.add_switched("cover", "Gate", "open", Does::AsAsked)?;
+    let (radio, mut radio_asked) =
+        hub.add_switched("media_player", "Radio", "playing", Does::AsAsked)?;
+    hub.report(&gate, "open", json!({ "supported_features": 1 }))?;
+    hub.report(&radio, "playing", json!({ "supported_features": 128 }))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    for (id, action) in [(&gate, "close"), (&radio, "turn_off")] {
+        let answer = press_with(&mut browser, id, action, &token).await?;
+        is_about(&answer, Problem::OldPage);
+    }
+    for (id, action) in [(&gate, "open"), (&radio, "turn_on")] {
+        let answer = press_with(&mut browser, id, action, &token).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{id} {action}: {answer:?}");
+    }
+    for asked in [&mut gate_asked, &mut radio_asked] {
+        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    }
     hub.stop().await
 }
 

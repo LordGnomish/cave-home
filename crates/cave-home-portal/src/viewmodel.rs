@@ -636,6 +636,9 @@ mod tests {
         }
     }
 
+    /// `MediaPlayerEntityFeature` of Home Assistant: `TURN_ON` and `TURN_OFF`.
+    const ON_AND_OFF: f64 = 128.0 + 256.0;
+
     /// Home Assistant, frontend 20260429.4, `state_active.ts`: a player that is
     /// paused is on.
     #[test]
@@ -649,7 +652,8 @@ mod tests {
             ("off", false),
             ("standby", false),
         ] {
-            let (status, active, offers) = says(Domain::MediaPlayer, &EntityState::on_off(state));
+            let player = EntityState::on_off(state).with_number("supported_features", ON_AND_OFF);
+            let (status, active, offers) = says(Domain::MediaPlayer, &player);
             let (word, action) = if on {
                 ("On", ActionKind::TurnOff)
             } else {
@@ -660,6 +664,63 @@ mod tests {
                 (word, on, vec![action]),
                 "{state}"
             );
+        }
+    }
+
+    /// Many a loudspeaker is always on. A button that does nothing would be there
+    /// for nobody.
+    #[test]
+    fn a_player_has_a_button_for_what_it_has_said_it_can_do() {
+        use ActionKind::{TurnOff, TurnOn};
+        for (features, when_on, when_off) in [
+            (None, None, None),
+            (Some(0.0), None, None),
+            // It can play and be made louder.
+            (Some(16384.0 + 4.0), None, None),
+            (Some(128.0), None, Some(TurnOn)),
+            (Some(256.0), Some(TurnOff), None),
+            (Some(ON_AND_OFF), Some(TurnOff), Some(TurnOn)),
+        ] {
+            for (state, expected) in [("playing", when_on), ("off", when_off)] {
+                let mut player = EntityState::on_off(state);
+                if let Some(features) = features {
+                    player = player.with_number("supported_features", features);
+                }
+                let (_, _, offers) = says(Domain::MediaPlayer, &player);
+                let expected: Vec<ActionKind> = expected.into_iter().collect();
+                assert_eq!(offers, expected, "{features:?} {state}");
+                // What is next goes by the state alone.
+                let next = if state == "off" { TurnOn } else { TurnOff };
+                assert_eq!(next_actions(Domain::MediaPlayer, &player), [next]);
+            }
+        }
+    }
+
+    /// `CoverEntityFeature` of Home Assistant: `OPEN` is 1, `CLOSE` 2 and
+    /// `SET_POSITION` 4. A cover that does not say can do both.
+    #[test]
+    fn a_cover_has_a_button_for_what_it_has_said_it_can_do() {
+        use ActionKind::{Close, Open};
+        for (features, when_open, when_closed) in [
+            (None, Some(Close), Some(Open)),
+            (Some(3.0), Some(Close), Some(Open)),
+            // The gate that has one button for "open".
+            (Some(1.0), None, Some(Open)),
+            (Some(2.0), Some(Close), None),
+            // Its page has a slider for it.
+            (Some(4.0), None, None),
+            (Some(0.0), None, None),
+        ] {
+            for (state, expected) in [("open", when_open), ("closed", when_closed)] {
+                let mut cover = EntityState::on_off(state);
+                if let Some(features) = features {
+                    cover = cover.with_number("supported_features", features);
+                }
+                let (status, _, offers) = says(Domain::Cover, &cover);
+                let expected: Vec<ActionKind> = expected.into_iter().collect();
+                assert_eq!(offers, expected, "{features:?} {state}");
+                assert_eq!(status.to_lowercase(), state);
+            }
         }
     }
 
