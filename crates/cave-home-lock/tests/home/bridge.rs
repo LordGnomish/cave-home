@@ -217,6 +217,18 @@ impl Bridge {
         state.hears(id);
     }
 
+    /// Somebody has rung at the Opener `id` at `time`. `flag`: what the bridge says
+    /// about whether that was just now, if it says it.
+    pub fn is_rung(&self, id: u64, time: &str, flag: Option<bool>) {
+        if let Some(lock) = self.state().locks.get_mut(&id) {
+            match (&mut lock.is, flag) {
+                (Value::Object(is), None) => drop(is.remove("ringactionState")),
+                (is, flag) => is["ringactionState"] = json!(flag),
+            }
+        }
+        self.happens(id, "ringactionTimestamp", time);
+    }
+
     /// Whether the bridge reaches the lock `id` from now on.
     pub fn reaches(&self, id: u64, is_reached: bool) {
         if let Some(lock) = self.state().locks.get_mut(&id) {

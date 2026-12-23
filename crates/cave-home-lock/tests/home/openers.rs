@@ -3,7 +3,7 @@
 
 use crate::bridge::{Bridge, Does, FRONT, OPENER, front_door, opener};
 use crate::lock::{Lock, but};
-use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error};
+use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, ago, error};
 use serde_json::json;
 
 const STREET: &str = "lock.street";
@@ -79,7 +79,7 @@ async fn a_ring_is_an_event_and_only_once() -> TestResult {
         json!({ "device_class": "doorbell", "event_types": ["ring"], "event_type": null });
     assert_eq!(hub.attributes(BELL), expected);
 
-    bridge.happens(OPENER, "ringactionTimestamp", "2026-12-23T18:00:00+00:00");
+    bridge.is_rung(OPENER, &ago(1)?, Some(true));
     assert_eq!(
         rings.next().await?,
         json!({ "entity_id": STREET, "type": "ring" })
@@ -92,10 +92,34 @@ async fn a_ring_is_an_event_and_only_once() -> TestResult {
     assert_eq!(hub.attributes(BELL)["event_type"], "ring");
     // The same ring again, and an older one.
     bridge.is_asked("list", 3).await?;
-    bridge.happens(OPENER, "ringactionTimestamp", "2026-12-23T17:00:00+00:00");
+    bridge.happens(OPENER, "ringactionTimestamp", ago(3600)?);
     bridge.is_asked("list", 3).await?;
     assert!(rings.so_far().is_empty());
     assert_eq!(hub.state(BELL), Some(first));
+    hub.stop().await
+}
+
+/// The home has not heard of it in time.
+#[tokio::test]
+async fn a_ring_that_is_over_is_no_event() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bridge = Bridge::start(&[(OPENER, opener())]).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    let mut rings = Events::of(&hub.home, "nuki_event");
+    hub.until_it_is(STREET, "locked").await?;
+    // The bridge says that it is over. An old bridge says nothing about that,
+    // so it is the time that counts.
+    for (seconds, flag) in [(7200, Some(false)), (3600, None), (20, Some(false))] {
+        bridge.is_rung(OPENER, &ago(seconds)?, flag);
+        bridge.is_asked("list", 3).await?;
+        assert!(rings.so_far().is_empty(), "{seconds} seconds, {flag:?}");
+        assert_eq!(hub.state(BELL).as_deref(), Some("unknown"));
+    }
+    for (seconds, flag) in [(10, None), (5, Some(true))] {
+        bridge.is_rung(OPENER, &ago(seconds)?, flag);
+        assert_eq!(rings.next().await?["type"], "ring", "{flag:?}");
+    }
+    assert!(rings.so_far().is_empty());
     hub.stop().await
 }
 
@@ -140,12 +164,9 @@ async fn an_opener_that_is_connected_itself_rings_as_well() -> TestResult {
     let says = says.map(|(name, value)| (name, value.to_owned())).to_vec();
     let mut opener = Lock::connect(&hub, &says).await?;
     hub.until_it_is(STREET, "locked").await?;
-    for time in [
-        first,
-        "2026-12-23T18:00:00+00:00",
-        "2026-12-23T18:00:00+00:00",
-        first,
-    ] {
+    let ring = ago(1)?;
+    // It does not say that one of them is old.
+    for time in [first, &ago(3600)?, &ring, &ring, first] {
         opener.says("ringactionTimestamp", time).await?;
     }
     opener.says("state", "3").await?;
@@ -172,7 +193,8 @@ async fn an_opener_that_is_connected_itself_rings_as_well() -> TestResult {
     // It is away for a while. Whoever has rung meanwhile is gone.
     opener.loses_connection();
     hub.until_it_is(STREET, "unavailable").await?;
-    let later = [("ringactionTimestamp", "2026-12-23T19:00:00+00:00")];
+    let later = ago(0)?;
+    let later = [("ringactionTimestamp", later.as_str())];
     let _opener = Lock::connect(&hub, &but(says, &later)).await?;
     hub.until_it_is(STREET, "locked").await?;
     assert!(rings.so_far().is_empty());

@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use time::OffsetDateTime;
+use time::macros::format_description;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -36,6 +38,13 @@ pub async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestErr
     timeout(WAIT, step)
         .await
         .map_err(|_| format!("{what}: not within {} seconds", WAIT.as_secs()).into())
+}
+
+/// The time so many `seconds` ago, as a bridge and a lock write it.
+pub fn ago(seconds: i64) -> Result<String, TestError> {
+    let time = OffsetDateTime::now_utc() - time::Duration::seconds(seconds);
+    let form = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]+00:00");
+    Ok(time.format(form)?)
 }
 
 /// Tells the folders of one test process apart.
