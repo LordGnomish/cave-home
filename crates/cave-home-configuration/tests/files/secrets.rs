@@ -331,12 +331,12 @@ fn an_address_has_its_name_in_every_form() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "x: [!secret a, !secret b, !secret c, !secret d, !secret e, !secret f, !secret g]\n",
+            "x: [!secret a, !secret b, !secret c, !secret d, !secret e, !secret f, !secret g, !secret h]\n",
         ),
         (
             "secrets.yaml",
             "a: Gateway.example\nb: http://192.0.2.7/\nc: ' https://Roof.example:8080/ '\n\
-             d: Hub:3671\ne: '[2001:DB8:0::1]:502'\nf: http://\ng: localhost:80\n",
+             d: Hub:3671\ne: '[2001:DB8:0::1]:502'\nf: http://\ng: localhost:80\nh: 'fd00::1:7'\n",
         ),
     ])?;
     let home = folder.read()?;
@@ -353,6 +353,8 @@ fn an_address_has_its_name_in_every_form() -> TestResult {
         ("at [2001:db8:0::1]:502", "at the secret e"),
         ("at 2001:db8:0::1", "at the secret e"),
         ("at 2001:db8::1", "at the secret e"),
+        ("at fd00::1:7", "at the secret h"),
+        ("at fd00::1:9", "at fd00::1:9"),
         ("at http://example.net", "at http://example.net"),
         ("at localhost:81", "at localhost:81"),
     ] {
