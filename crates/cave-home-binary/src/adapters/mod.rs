@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod calendars;
 mod energy;
 mod esphome;
 mod evcc;
@@ -35,11 +36,13 @@ mod presence;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod zigbee;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
+use crate::orders::Orders;
 use cave_home_configuration::Configuration;
 use cave_home_hub::{BoxFuture, Home};
 use std::future::Future;
@@ -54,9 +57,11 @@ use tokio::time::{Instant, sleep, timeout_at};
 const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
+    entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<zigbee::ZigbeeStick>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
@@ -140,6 +145,8 @@ pub struct With {
     pub devices: Option<Clients>,
     /// The address of this computer for the phones of the family.
     pub address: String,
+    /// Here an adapter says that it takes orders of a person while it runs.
+    pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
 }
@@ -447,6 +454,7 @@ mod tests {
                 folder,
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
             }))
         }
@@ -457,6 +465,7 @@ mod tests {
                 folder: self.0.folder.clone(),
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
             }
         }

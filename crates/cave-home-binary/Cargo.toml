@@ -89,6 +89,7 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
 
 # The robot vacuums of the household.
@@ -98,6 +99,9 @@ cave-home-vacuum              = { path = "../cave-home-vacuum" }
 # they are made of. The data of their actions are JSON values.
 cave-home-automation          = { path = "../cave-home-automation" }
 serde_json                    = "1"
+
+# The calendars of the household, from files and from the internet.
+cave-home-calendar            = { path = "../cave-home-calendar" }
 
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
@@ -130,6 +134,8 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
+# The Zigbee stick of the family in the tests.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"

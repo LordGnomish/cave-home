@@ -90,47 +90,49 @@ fn connect(settings: &Settings, with: &With) -> Result<Running, NotNow> {
         language: settings.language,
         ..FreeAtHomeConfig::new(&*settings.address, credentials, &with.folder)
     };
-    // The line comes first: what the system has to say follows it in the log.
-    let line = format!(
-        "your home connects to your free@home system at {}",
-        settings.address
-    );
-    log_line(&with.hiding.without_secrets(&line));
     let system = cave_home_freeathome::FreeAtHome::start(&config, &with.home);
     let system = system.map_err(|error| match error {
         // Somebody may put the file right while the home runs.
         FreeAtHomeError::Stored { .. } => NotNow::Later(Some(error.to_string())),
         error => NotNow::Never(error.to_string()),
     })?;
+    let line = format!(
+        "your home connects to your free@home system at {}",
+        settings.address
+    );
+    log_line(&with.hiding.without_secrets(&line));
     let system = Arc::new(system);
     let watching = tokio::spawn(watch(system.clone()));
     Ok(Running { system, watching })
 }
 
-/// Tells what the system does not say itself: that it is there again, and what to
-/// write if it is another one. What is wrong is in the log from the adapter.
+/// Tells how it is with the system whenever that changes, in the words for the
+/// person who can do something about it. It begins after a moment: the first try
+/// may come too early.
 async fn watch(system: Arc<cave_home_freeathome::FreeAtHome>) {
     let mut before = FreeAtHomeStatus::Connecting;
     loop {
+        sleep(LOOK).await;
         let now = system.status();
         if now != before {
-            if let Some(line) = about(before, now, system.certificate()) {
+            for line in about(before, now, system.certificate()) {
                 log_line(&line);
             }
             before = now;
         }
-        sleep(LOOK).await;
     }
 }
 
-/// The line about a system that was `before` and is `now`, if there is something
-/// new to say. `found` is the certificate of whoever answers.
+/// The lines about a system that was `before` and is `now`, if there is something
+/// to say. `found` is the certificate of whoever answers.
 fn about(
     before: FreeAtHomeStatus,
     now: FreeAtHomeStatus,
     found: Option<Fingerprint>,
-) -> Option<String> {
-    match (now, found) {
+) -> Vec<String> {
+    // The log is in one language.
+    let message = now.message(Lang::En).map(str::to_owned);
+    let more = match (now, found) {
         (FreeAtHomeStatus::Connected, _) if before != FreeAtHomeStatus::Connecting => {
             Some("your free@home system is there again".to_owned())
         }
@@ -139,7 +141,8 @@ fn about(
              below `freeathome:` in configuration.yaml, and start your home again"
         )),
         _ => None,
-    }
+    };
+    message.into_iter().chain(more).collect()
 }
 
 fn settings(section: &Section<'_>, language: Lang) -> Option<Settings> {
@@ -329,21 +332,38 @@ mod tests {
         Ok(())
     }
 
+    /// Each time, also when it has been so before.
     #[test]
-    fn a_person_reads_that_it_is_there_again_and_what_to_do_with_another_one() -> TestResult {
+    fn a_person_reads_what_is_wrong_and_that_it_is_over() -> TestResult {
         use FreeAtHomeStatus::{Away, Connected, Connecting, NotSignedIn, OtherAccessPoint};
         let found: Fingerprint = "ab".repeat(32).parse()?;
-        for (before, now) in [
-            (Connecting, Connected),
-            (Connected, Away),
-            (Away, NotSignedIn),
+        let mut before = Connecting;
+        for (now, expected) in [
+            (Connected, None),
+            (Away, Some("is not responding")),
+            (Connected, Some("your free@home system is there again")),
+            (Away, Some("is not responding")),
+            (Connected, Some("your free@home system is there again")),
+            (
+                NotSignedIn,
+                Some("does not accept the name or the password"),
+            ),
         ] {
-            assert_eq!(about(before, now, Some(found)), None);
+            let lines = about(before, now, Some(found));
+            assert_eq!(lines.len(), usize::from(expected.is_some()), "{lines:?}");
+            let line = lines.concat();
+            assert!(line.contains(expected.unwrap_or_default()), "{line}");
+            before = now;
         }
-        let line = "your free@home system is there again";
-        assert_eq!(about(Away, Connected, Some(found)).as_deref(), Some(line));
-        let line = about(Connecting, OtherAccessPoint, Some(found)).unwrap_or_default();
-        assert!(line.contains(&format!("`certificate: {found}`")), "{line}");
+        let lines = about(Connecting, OtherAccessPoint, Some(found));
+        let certificate = format!("`certificate: {found}`");
+        for (line, expected) in lines
+            .iter()
+            .zip(["This is not the free@home system", &*certificate])
+        {
+            assert!(line.contains(expected), "{line}");
+        }
+        assert_eq!(lines.len(), 2);
         Ok(())
     }
 }

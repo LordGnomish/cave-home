@@ -17,6 +17,9 @@ pub struct Say {
     pub to: GroupAddress,
     pub service: GroupService,
     pub value: Payload,
+    /// Every one counts: another one to the same group does not take its place
+    /// while both wait.
+    pub counts: bool,
 }
 
 impl Say {
@@ -25,6 +28,23 @@ impl Say {
             to,
             service: GroupService::Write,
             value,
+            counts: false,
+        }
+    }
+
+    /// The same, for a step or a scene: two are not one.
+    pub fn each(to: GroupAddress, value: Payload) -> Self {
+        Self {
+            counts: true,
+            ..Self::write(to, value)
+        }
+    }
+
+    /// Ask for the value of `to`.
+    pub fn question(to: GroupAddress) -> Self {
+        Self {
+            service: GroupService::Read,
+            ..Self::write(to, Payload::None)
         }
     }
 }

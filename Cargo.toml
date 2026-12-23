@@ -4,6 +4,7 @@ members = [
     "crates/cave-home-core",
     "crates/cave-home-mqtt",
     "crates/cave-home-zigbee",
+    "crates/cave-home-zigbee-stick",
     "crates/cave-home-zwave",
     "crates/cave-home-matter",
     "crates/cave-home-automation",

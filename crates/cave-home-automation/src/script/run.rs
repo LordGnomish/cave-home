@@ -328,8 +328,11 @@ impl Run {
                 Json::Object(fields) => fields,
                 Json::Null => Map::new(),
                 other => {
+                    // What is said here ends in the log, and a value can be what
+                    // an entity says.
+                    let kind = value::kind(&other);
                     let text =
-                        format!("the data of `{name}` are {other}, and no names with values");
+                        format!("the data of `{action}` are a {kind}, and no names with values");
                     return Err(HassError::Other(text));
                 }
             };
@@ -346,7 +349,7 @@ impl Run {
         let is_name = valid_entity_id(&name);
         let parts = name.split_once('.').filter(|_| is_name);
         let (domain, service) = parts
-            .ok_or_else(|| HassError::Other(format!("`{name}` is not the name of an action")))?;
+            .ok_or_else(|| HassError::Other(format!("`{action}` is not the name of an action")))?;
         self.turn().await;
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
         let call = self
@@ -383,7 +386,10 @@ impl Run {
             Rounds::Count(count) => {
                 let count = self.filled(count, &scope.all()).map_err(aborted)?;
                 let count = whole(&count).ok_or_else(|| {
-                    Halt::Abort(format!("{count} is no number of times to repeat something"))
+                    let kind = value::kind(&count);
+                    Halt::Abort(format!(
+                        "this {kind} is no number of times to repeat something"
+                    ))
                 })?;
                 for number in 1..=count {
                     round(number, Some(count), None);
@@ -576,7 +582,10 @@ fn whole(value: &Json) -> Option<usize> {
 /// The entities a target names: a list, or one of the words `all` and `none`
 /// (`cv.comp_entity_ids`).
 fn entity_ids(value: &Json) -> HassResult<Json> {
-    let wrong = |value: &Json| HassError::Other(format!("{value} is not the id of an entity"));
+    let wrong = |value: &Json| {
+        let kind = value::kind(value);
+        HassError::Other(format!("a {kind} here is not the id of an entity"))
+    };
     if let Json::String(text) = value {
         let word = text.trim().to_lowercase();
         if matches!(word.as_str(), "all" | "none") {
