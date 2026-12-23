@@ -64,11 +64,23 @@ impl Home {
     /// Start the home in `folder`. `http` and `mqtt` are what stands in these
     /// sections; `<encrypted>` is the port.
     fn start(folder: &Path, http: &str, mqtt: &str) -> Result<Self, TestError> {
+        Self::start_as(folder, "", http, mqtt)
+    }
+
+    /// The same for one with these `others` as further sections.
+    fn start_with(folder: &Path, others: &str) -> Result<Self, TestError> {
+        Self::start_as(folder, others, "", "")
+    }
+
+    fn start_as(folder: &Path, others: &str, http: &str, mqtt: &str) -> Result<Self, TestError> {
         let address = own_address();
         let [own, plain, encrypted, page] = free_ports(address)?;
         let mqtt = format!("{{server: {{encrypted_port: {encrypted}, {mqtt}}}}}");
         let settings = folder.join("configuration.yaml");
-        fs::write(&settings, format!("http: {{{http}}}\nmqtt: {mqtt}\n"))?;
+        fs::write(
+            &settings,
+            format!("{others}http: {{{http}}}\nmqtt: {mqtt}\n"),
+        )?;
         fs::set_permissions(folder, PermissionsExt::from_mode(0o700))?;
         let host = address.to_string();
         let [own, for_devices, for_the_page] = [own, plain, page].map(|port| port.to_string());
@@ -292,6 +304,25 @@ fn a_household_can_do_without_plain_connections() -> TestResult {
     )?);
     assert!(home.said("they have to encrypt the connection"));
     home.stop()
+}
+
+/// An address inside the home says nothing about the names of the page outside, under
+/// which somebody may have a proxy.
+#[test]
+fn only_a_name_in_the_internet_says_that_there_is_no_other() -> TestResult {
+    let folder = Scratch::new()?;
+    for (written, status) in [
+        ("internal_url: \"http://192.168.1.20:8123\"", "200"),
+        ("external_url: \"https://home.example.org\"", "421"),
+    ] {
+        let home = Home::start_with(folder.path(), &format!("homeassistant: {{{written}}}\n"))?;
+        let mut stream = connect(home.at(home.page))?;
+        let answer = ask(&mut stream, "home.example.net", "/sign-in")?;
+        let expected = format!("HTTP/1.1 {status}");
+        assert!(answer.starts_with(&expected), "{written}: {answer}");
+        home.stop()?;
+    }
+    Ok(())
 }
 
 /// Only the old lamps are let in without encryption.

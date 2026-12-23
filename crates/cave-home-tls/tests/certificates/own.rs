@@ -127,12 +127,46 @@ async fn a_hub_that_has_lost_the_date_keeps_the_certificate_it_has() -> TestResu
     let before = std::fs::read(folder.kept("home.crt"))?;
     drop(Home::start(&folder, None, &HOME, UNIX_EPOCH)?);
     assert_eq!(std::fs::read(folder.kept("home.crt"))?, before);
-    // Without one it takes the first day on which there was a hub like this.
+    // Without one it takes the first day on which there was a hub like this, and as
+    // long as a phone takes: it may never hear the date.
     drop(Home::start(&new, None, &HOME, UNIX_EPOCH)?);
     let made = std::fs::read(new.kept("home.crt"))?;
     let (_, made) = x509_parser::pem::parse_x509_pem(&made)?;
-    assert_eq!(days(&made.contents)?[0], 20_453);
+    assert_eq!(days(&made.contents)?, [20_787, 20_787 + 824]);
     Ok(())
+}
+
+/// After a power cut the hub is often there before its router, and has no address yet.
+#[tokio::test]
+async fn an_address_that_is_missing_for_a_while_changes_nothing() -> TestResult {
+    let folder = Scratch::new()?;
+    let now = SystemTime::now();
+    let mut home = Home::start(&folder, None, &HOME, now)?;
+    let before = home.open_own("192.168.1.20").await?.shown()?;
+    let all = home.names.clone();
+    home.names.truncate(1);
+    home.look(now);
+    assert_eq!(home.open_own("hub.local").await?.shown()?, before);
+    home.names = all;
+    home.look(now);
+    assert_eq!(home.open_own("192.168.1.20").await?.shown()?, before);
+    drop(home);
+    let home = Home::start(&folder, None, &HOME[..1], now)?;
+    assert_eq!(home.open_own("hub.local").await?.shown()?, before);
+    Ok(())
+}
+
+/// The household has done what the log says when the key of the authority is gone.
+#[tokio::test]
+async fn a_new_authority_signs_a_new_certificate() -> TestResult {
+    let folder = Scratch::new()?;
+    let now = SystemTime::now();
+    drop(Home::start(&folder, None, &HOME, now)?);
+    for name in ["authority.key", "authority.crt"] {
+        std::fs::remove_file(folder.kept(name))?;
+    }
+    let home = Home::start(&folder, None, &HOME, now)?;
+    home.open_own("hub.local").await?.works().await
 }
 
 /// The authority was made for a home that had another name then.

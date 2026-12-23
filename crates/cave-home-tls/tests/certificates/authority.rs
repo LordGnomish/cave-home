@@ -10,6 +10,7 @@ use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
+use x509_parser::prelude::{FromDer, X509Certificate};
 
 #[test]
 fn it_is_made_once_and_only_its_owner_can_read_it() -> TestResult {
@@ -160,5 +161,25 @@ fn it_cannot_speak_for_anybody_outside_a_home() -> TestResult {
         );
         assert_eq!(taken.is_ok(), is_taken, "{name}: {taken:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn it_is_for_pages_and_devices_that_answer() -> TestResult {
+    let folder = Scratch::new()?;
+    let authority = Authority::load_or_create(folder.path(), &names(&["hub"])?)?;
+    let (_, read) = X509Certificate::from_der(authority.der())?;
+    let purposes = read.extended_key_usage()?.ok_or("it does not say")?.value;
+    assert!(purposes.server_auth);
+    let others = [
+        purposes.any,
+        purposes.client_auth,
+        purposes.code_signing,
+        purposes.email_protection,
+        purposes.time_stamping,
+        purposes.ocsp_signing,
+    ];
+    assert_eq!(others, [false; 6]);
+    assert!(purposes.other.is_empty());
     Ok(())
 }
