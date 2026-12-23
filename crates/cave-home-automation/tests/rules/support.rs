@@ -3,7 +3,7 @@
 //! they were called.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use cave_home_automation::automation::{
@@ -39,6 +39,8 @@ pub struct Home {
     bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
     calls: UnboundedReceiver<Option<Call>>,
+    /// When each of them was made, by the clock of the home.
+    moments: Arc<Mutex<Vec<OffsetDateTime>>>,
     rules: Vec<AutomationHandle>,
 }
 
@@ -77,13 +79,19 @@ impl Home {
             bus,
             write,
             calls,
+            moments: Arc::default(),
             rules: Vec::new(),
         };
         for action in actions {
             let (domain, service) = action.split_once('.').ok_or("an action has a dot")?;
             let write = home.write.clone();
+            let (moments, clock) = (home.moments.clone(), home.states.clock().clone());
             let handler = service_handler(move |call| {
                 let write = write.clone();
+                moments
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(clock.now());
                 async move {
                     let call = Call {
                         action: format!("{}.{}", call.domain, call.service),
@@ -134,6 +142,22 @@ impl Home {
         tokio::time::sleep(Duration::from_secs(seconds)).await;
     }
 
+    /// The same, and when actions were called in this time, the end of it
+    /// included: `2027-03-28 03:00:00 +02:00`.
+    pub async fn moments(&mut self, seconds: u64) -> Vec<String> {
+        self.wait(seconds).await;
+        // What happens at the last moment of all has its turn as well.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        while self.calls.try_recv().is_ok() {}
+        let mut moments = self.moments.lock().unwrap_or_else(PoisonError::into_inner);
+        moments.drain(..).map(shown).collect()
+    }
+
+    /// Takes the rule that was added first out of the home.
+    pub fn remove_first(&mut self) {
+        drop(self.rules.remove(0));
+    }
+
     /// The calls since the last time, without those that still wait for
     /// something. The tasks of the runtime of a test take turns, so a task
     /// that starts now is reached after the rules that have started before.
@@ -161,6 +185,19 @@ impl Home {
     pub async fn next_call(&mut self) -> Option<Call> {
         self.calls.recv().await.flatten()
     }
+}
+
+/// `moment` as a clock shows it, to the second.
+fn shown(moment: OffsetDateTime) -> String {
+    let (hours, minutes, _) = moment.offset().as_hms();
+    format!(
+        "{} {:02}:{:02}:{:02} {hours:+03}:{:02}",
+        moment.date(),
+        moment.hour(),
+        moment.minute(),
+        moment.second(),
+        minutes.abs()
+    )
 }
 
 /// A trigger for the moment `entity_id` goes on.

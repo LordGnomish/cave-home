@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules by the clock: when they run, on every day of the year and on the two
+//! on which the clocks are turned, and when somebody sets the clock.
+//!
+//! The behaviour is that of `components/homeassistant/triggers/time.py`,
+//! `time_pattern.py` and `helpers/event.py` of release 2026.5.2.
+
+use std::time::Duration;
+
+use cave_home_automation::automation::{Action, Condition, Trigger, Weekday};
+use cave_home_automation::clock::TestClock;
+use time::OffsetDateTime;
+use time::macros::datetime;
+use tokio::runtime::Handle;
+
+use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+fn at(time: &str) -> Trigger {
+    Trigger::Time { at: time.into() }
+}
+
+fn on(weekday: &[Weekday], time: &str) -> Trigger {
+    Trigger::Weekly {
+        at: time.into(),
+        weekday: weekday.to_vec(),
+    }
+}
+
+/// `hours`, `minutes` and `seconds`, with `-` for one that is not given.
+fn pattern(units: [&str; 3]) -> Trigger {
+    let [hours, minutes, seconds] = units.map(|unit| (unit != "-").then(|| unit.to_owned()));
+    Trigger::TimePattern {
+        hours,
+        minutes,
+        seconds,
+    }
+}
+
+/// A home in `zone` at `start` whose rule `hens` has `triggers` and opens the
+/// hen house.
+fn hens(
+    start: OffsetDateTime,
+    zone: &str,
+    triggers: Vec<Trigger>,
+) -> Result<Home, Box<dyn std::error::Error>> {
+    let mut home = Home::at(start, zone, &["cover.open"])?;
+    let open = vec![call("cover", "open")];
+    home.add(rule("hens", triggers, vec![], open))?;
+    Ok(home)
+}
+
+/// "At seven" is the second in which the clock of the home shows seven, once
+/// a day.
+#[tokio::test(start_paused = true)]
+async fn a_rule_runs_at_its_time_and_not_again() -> TestResult {
+    for (zone, start, expected) in [
+        (
+            "Europe/Istanbul",
+            datetime!(2026-12-24 6:59:58 +3),
+            "2026-12-24 07:00:00 +03:00",
+        ),
+        (
+            "Asia/Kathmandu",
+            datetime!(2026-12-24 1:14:58 UTC),
+            "2026-12-24 07:00:00 +05:45",
+        ),
+        (
+            "America/New_York",
+            datetime!(2026-12-24 11:59:58 UTC),
+            "2026-12-24 07:00:00 -05:00",
+        ),
+    ] {
+        let mut home = hens(start, zone, vec![at("07:00")])?;
+        assert_eq!(home.moments(1).await, NOTHING, "a second before");
+        assert_eq!(home.moments(1).await, [expected]);
+        assert_eq!(home.moments(1).await, NOTHING, "a second after");
+        assert_eq!(home.moments(DAY - 2).await, NOTHING, "the rest of the day");
+        let next = expected.replace("-24", "-25");
+        assert_eq!(home.moments(1).await, [next]);
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_time_can_have_seconds_and_there_can_be_several() -> TestResult {
+    let start = datetime!(2026-12-24 6:00:00 +3);
+    let times = vec![at("19:30:15"), at("7:05"), at("07:05:01")];
+    let mut home = hens(start, "Europe/Istanbul", times)?;
+    assert_eq!(
+        home.moments(DAY).await,
+        [
+            "2026-12-24 07:05:00 +03:00",
+            "2026-12-24 07:05:01 +03:00",
+            "2026-12-24 19:30:15 +03:00",
+        ]
+    );
+    Ok(())
+}
+
+/// Some days of the week, by the calendar of the home: in Kathmandu Friday
+/// begins at a quarter past six on Thursday evening in Greenwich.
+#[tokio::test(start_paused = true)]
+async fn a_rule_for_some_days_of_the_week() -> TestResult {
+    let start = datetime!(2026-12-24 12:00:00 UTC);
+    let days = on(&[Weekday::Mon, Weekday::Fri], "00:30");
+    let mut home = hens(start, "Asia/Kathmandu", vec![days])?;
+    assert_eq!(
+        home.moments(8 * DAY).await,
+        [
+            "2026-12-25 00:30:00 +05:45",
+            "2026-12-28 00:30:00 +05:45",
+            "2027-01-01 00:30:00 +05:45",
+        ]
+    );
+    Ok(())
+}
+
+/// A number, a step or every number for each unit. A unit below one that is
+/// given is 0 if it is not given itself, one above is every number.
+#[tokio::test(start_paused = true)]
+async fn times_that_follow_a_pattern() -> TestResult {
+    for (units, seconds, expected) in [
+        // Every quarter of an hour.
+        (
+            ["-", "/15", "-"],
+            HOUR,
+            &["10:00:00", "10:15:00", "10:30:00", "10:45:00"][..],
+        ),
+        // Twenty past every hour, with a zero in front or without.
+        (["-", "20", "-"], 2 * HOUR, &["10:20:00", "11:20:00"]),
+        (["-", "05", "-"], 2 * HOUR, &["10:05:00", "11:05:00"]),
+        // Every five hours, counted from midnight.
+        (
+            ["/5", "-", "-"],
+            12 * HOUR,
+            &["10:00:00", "15:00:00", "20:00:00"],
+        ),
+        (["*/6", "-", "-"], 12 * HOUR, &["12:00:00", "18:00:00"]),
+        (
+            ["12", "/25", "30"],
+            5 * HOUR,
+            &["12:00:30", "12:25:30", "12:50:30"],
+        ),
+        (["*", "-", "-"], 2 * HOUR, &["10:00:00", "11:00:00"]),
+        (["-", "*", "-"], 2 * MINUTE, &["09:59:00", "10:00:00"]),
+        (
+            ["-", "-", "/40"],
+            2 * MINUTE,
+            &["09:58:40", "09:59:00", "09:59:40", "10:00:00"],
+        ),
+        (["-", "-", "7"], 2 * MINUTE, &["09:59:07", "10:00:07"]),
+    ] {
+        let start = datetime!(2026-12-24 9:58:30 +1);
+        let mut home = hens(start, "Europe/Berlin", vec![pattern(units)])?;
+        let moments = home.moments(seconds).await;
+        let expected: Vec<String> = expected
+            .iter()
+            .map(|time| format!("2026-12-24 {time} +01:00"))
+            .collect();
+        assert_eq!(moments, expected, "{units:?}");
+    }
+    let start = datetime!(2026-12-24 9:58:30 +1);
+    let mut home = hens(start, "Europe/Berlin", vec![pattern(["-", "-", "*"])])?;
+    assert_eq!(home.moments(90).await.len(), 91, "every second");
+    Ok(())
+}
+
+/// In spring an hour is left out. A rule whose time is in it does not run on
+/// that day; one that follows a pattern goes on behind it.
+#[tokio::test(start_paused = true)]
+async fn the_day_with_an_hour_less() -> TestResult {
+    let berlin = datetime!(2027-03-28 1:20:00 +1);
+    let mut home = hens(berlin, "Europe/Berlin", vec![at("02:30")])?;
+    assert_eq!(home.moments(DAY).await, NOTHING);
+    assert_eq!(home.moments(DAY).await, ["2027-03-29 02:30:00 +02:00"]);
+    let mut home = hens(berlin, "Europe/Berlin", vec![pattern(["-", "/30", "-"])])?;
+    assert_eq!(
+        home.moments(HOUR).await,
+        ["2027-03-28 01:30:00 +01:00", "2027-03-28 03:00:00 +02:00",]
+    );
+    let new_york = datetime!(2027-03-14 1:20:00 -5);
+    let times = vec![at("2:30"), at("3:00")];
+    let mut home = hens(new_york, "America/New_York", times)?;
+    assert_eq!(home.moments(DAY).await, ["2027-03-14 03:00:00 -04:00"]);
+    assert_eq!(
+        home.moments(HOUR).await,
+        ["2027-03-15 02:30:00 -04:00", "2027-03-15 03:00:00 -04:00"]
+    );
+    // Istanbul has kept its summer time.
+    let istanbul = datetime!(2027-03-28 1:20:00 +3);
+    let mut home = hens(istanbul, "Europe/Istanbul", vec![at("02:30")])?;
+    assert_eq!(home.moments(DAY).await, ["2027-03-28 02:30:00 +03:00"]);
+    Ok(())
+}
+
+/// In autumn an hour comes twice, and so does everything in it.
+#[tokio::test(start_paused = true)]
+async fn the_day_with_an_hour_more() -> TestResult {
+    let berlin = datetime!(2027-10-31 1:20:00 +2);
+    let mut home = hens(berlin, "Europe/Berlin", vec![at("02:30")])?;
+    assert_eq!(
+        home.moments(2 * DAY).await,
+        [
+            "2027-10-31 02:30:00 +02:00",
+            "2027-10-31 02:30:00 +01:00",
+            "2027-11-01 02:30:00 +01:00",
+        ]
+    );
+    let mut home = hens(berlin, "Europe/Berlin", vec![pattern(["-", "/30", "-"])])?;
+    assert_eq!(
+        home.moments(3 * HOUR).await,
+        [
+            "2027-10-31 01:30:00 +02:00",
+            "2027-10-31 02:00:00 +02:00",
+            "2027-10-31 02:30:00 +02:00",
+            "2027-10-31 02:00:00 +01:00",
+            "2027-10-31 02:30:00 +01:00",
+            "2027-10-31 03:00:00 +01:00",
+        ]
+    );
+    let new_york = datetime!(2027-11-07 0:20:00 -4);
+    let sunday = on(&[Weekday::Sun], "01:30");
+    let mut home = hens(new_york, "America/New_York", vec![sunday])?;
+    assert_eq!(
+        home.moments(6 * DAY).await,
+        ["2027-11-07 01:30:00 -04:00", "2027-11-07 01:30:00 -05:00",]
+    );
+    Ok(())
+}
+
+/// A home whose clock a test can set, with the rule of the hens at seven.
+fn hens_by(hands: &TestClock, triggers: Vec<Trigger>) -> Result<Home, Box<dyn std::error::Error>> {
+    let clock = hands.clock().in_zone("Europe/Istanbul")?;
+    let mut home = Home::by(clock, &["cover.open"])?;
+    let open = vec![call("cover", "open")];
+    home.add(rule("hens", triggers, vec![], open))?;
+    Ok(home)
+}
+
+/// The clock was slow, and the time server puts it right. Nobody tells the
+/// rules, and seven is still seven, within a minute.
+#[tokio::test(start_paused = true)]
+async fn a_clock_that_is_set_forward() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 3:00:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(home.moments(10 * MINUTE).await, NOTHING);
+    hands.set(datetime!(2026-12-24 6:58:30 +3));
+    assert_eq!(home.moments(89).await, NOTHING, "it is not seven yet");
+    let ran = home.moments(MINUTE).await;
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(ran[0].starts_with("2026-12-24 07:00:"), "{ran:?}");
+    assert_eq!(home.moments(23 * HOUR).await, NOTHING);
+    assert_eq!(home.moments(HOUR).await, ["2026-12-25 07:00:00 +03:00"]);
+    Ok(())
+}
+
+/// The clock jumps over seven, because somebody sets it or because the
+/// computer has slept. Nobody makes up for what a home has missed: the hens
+/// are awake long since.
+#[tokio::test(start_paused = true)]
+async fn what_the_clock_jumps_over_is_not_made_up_for() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:30:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00"), pattern(["-", "/20", "-"])])?;
+    assert_eq!(home.moments(5 * MINUTE).await, NOTHING);
+    hands.set(datetime!(2026-12-24 9:05:00 +3));
+    assert_eq!(home.moments(10 * MINUTE).await, NOTHING);
+    assert_eq!(
+        home.moments(10 * MINUTE).await,
+        ["2026-12-24 09:20:00 +03:00"]
+    );
+    // Both triggers fire at seven, and the rule runs once at a time.
+    let next_day = home.moments(DAY).await;
+    let at_seven = next_day.iter().filter(|m| m.contains(" 07:00:00"));
+    assert_eq!(at_seven.count(), 1, "{next_day:?}");
+    assert_eq!(next_day.len(), 3 * 24);
+    Ok(())
+}
+
+/// A second that the time server takes out of the day must not cost the
+/// household its morning.
+#[tokio::test(start_paused = true)]
+async fn a_small_step_over_the_time_does_not_lose_it() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:59:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(home.moments(59).await, NOTHING);
+    hands.set(datetime!(2026-12-24 7:00:02 +3));
+    let ran = home.moments(MINUTE).await;
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(home.moments(DAY - 2 * MINUTE).await, NOTHING);
+    Ok(())
+}
+
+/// The clock was fast and is set back over seven: the hens are out already.
+/// So it is in Home Assistant (`test_periodic_task_clock_rollback` in
+/// `tests/helpers/test_event.py`).
+#[tokio::test(start_paused = true)]
+async fn what_has_run_does_not_run_again_when_the_clock_is_set_back() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:30:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(
+        home.moments(40 * MINUTE).await,
+        ["2026-12-24 07:00:00 +03:00"]
+    );
+    hands.set(datetime!(2026-12-24 6:50:00 +3));
+    assert_eq!(home.moments(DAY).await, NOTHING);
+    assert_eq!(
+        home.moments(10 * MINUTE).await,
+        ["2026-12-25 07:00:00 +03:00"]
+    );
+
+    let hands = TestClock::at(datetime!(2026-12-24 6:30:00 +3));
+    let mut home = hens_by(&hands, vec![pattern(["-", "/10", "-"])])?;
+    assert_eq!(home.moments(35 * MINUTE).await.len(), 4);
+    hands.set(datetime!(2026-12-24 6:42:00 +3));
+    assert_eq!(home.moments(20 * MINUTE).await, NOTHING);
+    assert_eq!(
+        home.moments(20 * MINUTE).await,
+        ["2026-12-24 07:10:00 +03:00", "2026-12-24 07:20:00 +03:00"]
+    );
+    Ok(())
+}
+
+/// Set back before the time has come, and after it was jumped over: then it
+/// is still to come.
+#[tokio::test(start_paused = true)]
+async fn what_has_not_run_waits_for_its_time_on_the_new_clock() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:55:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(home.moments(MINUTE).await, NOTHING);
+    hands.set(datetime!(2026-12-24 5:00:00 +3));
+    assert_eq!(home.moments(HOUR + 59 * MINUTE).await, NOTHING);
+    // By a mistake, which is noticed.
+    hands.set(datetime!(2026-12-24 12:00:00 +3));
+    assert_eq!(home.moments(2 * MINUTE).await, NOTHING);
+    hands.set(datetime!(2026-12-24 6:58:00 +3));
+    let ran = home.moments(3 * MINUTE).await;
+    assert_eq!(ran, ["2026-12-24 07:00:00 +03:00"]);
+    Ok(())
+}
+
+/// A clock that was wrong by days: what has run by it does not count.
+#[tokio::test(start_paused = true)]
+async fn a_clock_that_was_days_ahead_starts_anew() -> TestResult {
+    let hands = TestClock::at(datetime!(2027-03-01 6:59:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    assert_eq!(home.moments(MINUTE).await, ["2027-03-01 07:00:00 +03:00"]);
+    hands.set(datetime!(2026-12-24 6:00:00 +3));
+    assert_eq!(home.moments(2 * HOUR).await, ["2026-12-24 07:00:00 +03:00"]);
+    Ok(())
+}
+
+/// A rule that is made while the clock shows its time is not too late: also
+/// in Home Assistant a second is over when the next one begins.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_is_made_at_its_time_runs() -> TestResult {
+    let start = datetime!(2026-12-24 7:00:00.700 +3);
+    let mut home = hens(start, "Europe/Istanbul", vec![at("07:00")])?;
+    assert_eq!(home.moments(HOUR).await, ["2026-12-24 07:00:00 +03:00"]);
+    let start = datetime!(2026-12-24 7:00:01 +3);
+    let mut home = hens(start, "Europe/Istanbul", vec![at("07:00")])?;
+    assert_eq!(home.moments(HOUR).await, NOTHING);
+    Ok(())
+}
+
+/// The hen house stays shut in the frost, on a day off, and without a rule.
+#[tokio::test(start_paused = true)]
+async fn conditions_and_a_rule_that_is_turned_off_or_removed() -> TestResult {
+    let start = datetime!(2026-12-24 6:00:00 +3);
+    let mut home = Home::at(start, "Europe/Istanbul", &["cover.open"])?;
+    let mild = Condition::NumericState {
+        entity_id: "sensor.garden_air".into(),
+        above: Some(0.0),
+        below: None,
+    };
+    let open = vec![call("cover", "open")];
+    home.add(rule("hens", vec![at("07:00")], vec![mild], open))?;
+    home.set("sensor.garden_air", "-4")?;
+    assert_eq!(home.moments(DAY).await, NOTHING, "frost");
+    home.set("sensor.garden_air", "3")?;
+    assert_eq!(home.moments(DAY).await, ["2026-12-25 07:00:00 +03:00"]);
+    assert!(home.engine.disable("hens"));
+    assert_eq!(home.moments(HOUR + MINUTE).await, NOTHING, "turned off");
+    assert!(home.engine.enable("hens"));
+    assert_eq!(home.moments(HOUR).await, NOTHING, "seven is over");
+    assert_eq!(home.moments(DAY).await, ["2026-12-27 07:00:00 +03:00"]);
+    home.remove_first();
+    assert_eq!(home.moments(2 * DAY).await, NOTHING, "removed");
+    Ok(())
+}
+
+/// A rule runs once at a time, whatever starts it.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_still_runs_at_its_time_does_not_start_again() -> TestResult {
+    let start = datetime!(2026-12-24 7:59:00 +3);
+    let mut home = Home::at(start, "Europe/Istanbul", &["valve.open", "valve.shut"])?;
+    let water = vec![
+        call("valve", "open"),
+        Action::Delay {
+            milliseconds: 25 * MINUTE * 1000,
+        },
+        call("valve", "shut"),
+    ];
+    home.add(rule(
+        "water",
+        vec![pattern(["-", "/10", "-"])],
+        vec![],
+        water,
+    ))?;
+    assert_eq!(
+        home.moments(HOUR).await,
+        [
+            "2026-12-24 08:00:00 +03:00",
+            "2026-12-24 08:25:00 +03:00",
+            "2026-12-24 08:30:00 +03:00",
+            "2026-12-24 08:55:00 +03:00",
+        ]
+    );
+    Ok(())
+}
+
+/// A thousand rules, each at a time of its own, run at that time, and there
+/// is one timer for all of them: no task for each.
+#[tokio::test(start_paused = true)]
+async fn a_thousand_rules_share_one_timer() -> TestResult {
+    let start = datetime!(2026-12-24 0:00:00 +3);
+    let mut home = Home::at(start, "Europe/Istanbul", &["light.next"])?;
+    let tasks = || Handle::current().metrics().num_alive_tasks();
+    let before = tasks();
+    // Backwards, so that each new one is due before all others.
+    let mut expected = Vec::new();
+    for number in (0..1000).rev() {
+        let seconds = 30 + number * 83;
+        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        let time = format!("{hour:02}:{minute:02}:{second:02}");
+        let light = vec![call("light", "next")];
+        home.add(rule(&format!("{number}"), vec![at(&time)], vec![], light))?;
+        expected.push(format!("2026-12-24 {time} +03:00"));
+    }
+    assert_eq!(tasks(), before + 1);
+    expected.reverse();
+    assert_eq!(home.moments(DAY - 1).await, expected);
+    assert_eq!(tasks(), before + 1);
+    for _ in 0..1000 {
+        home.remove_first();
+    }
+    assert_eq!(home.moments(DAY).await, NOTHING);
+    drop(home);
+    tokio::task::yield_now().await;
+    assert_eq!(tasks(), before, "the timer ends with the home");
+    Ok(())
+}
+
+/// Rules for the same time begin in the order in which they were made.
+#[tokio::test(start_paused = true)]
+async fn rules_for_the_same_time_keep_their_order() -> TestResult {
+    let start = datetime!(2026-12-24 6:59:00 +3);
+    let names = ["test.e", "test.d", "test.c", "test.b", "test.a"];
+    let mut home = Home::at(start, "Europe/Istanbul", &names)?;
+    for name in names {
+        let step = vec![call("test", &name[5..])];
+        home.add(rule(name, vec![at("07:00")], vec![], step))?;
+    }
+    home.wait(2 * MINUTE).await;
+    assert_eq!(home.called().await, names);
+    Ok(())
+}
+
+/// Somebody comes home late: the lamp at the door goes off at the time, not
+/// some time after.
+#[tokio::test(start_paused = true)]
+async fn a_rule_waits_for_a_time_in_the_middle_of_its_steps() -> TestResult {
+    let start = datetime!(2026-12-24 22:10:00 +3);
+    let mut home = Home::at(start, "Europe/Istanbul", &["light.on", "light.off"])?;
+    let steps = |timeout_ms| {
+        vec![
+            call("light", "on"),
+            Action::WaitForTrigger {
+                trigger: at("23:45"),
+                timeout_ms,
+            },
+            call("light", "off"),
+        ]
+    };
+    let door = "binary_sensor.front_door";
+    home.add(rule("door", vec![becomes_on(door)], vec![], steps(None)))?;
+    home.set(door, "on")?;
+    assert_eq!(
+        home.moments(3 * HOUR).await,
+        ["2026-12-24 22:10:00 +03:00", "2026-12-24 23:45:00 +03:00"]
+    );
+    // One that does not wait as long as that.
+    home.remove_first();
+    let hour = Some(HOUR * 1000);
+    home.add(rule("door", vec![becomes_on(door)], vec![], steps(hour)))?;
+    home.set(door, "off")?;
+    home.set(door, "on")?;
+    assert_eq!(home.moments(DAY).await, ["2026-12-25 01:10:00 +03:00"]);
+    Ok(())
+}
+
+/// The time of a rule that nobody can read is told when the rule is made. The
+/// one before it stays.
+#[tokio::test(start_paused = true)]
+async fn a_time_that_is_none_is_refused() -> TestResult {
+    let start = datetime!(2026-12-24 6:00:00 +3);
+    let mut home = hens(start, "Europe/Istanbul", vec![at("07:00")])?;
+    for (trigger, reason) in [
+        (at("24:00"), "`24:00` is no time of day"),
+        (at("7"), "`7` is no time of day"),
+        (at("07:00:00:00"), "`07:00:00:00` is no time of day"),
+        (at("sunset"), "`sunset` is no time of day"),
+        (on(&[], "07:00"), "there is no day of the week for `07:00`"),
+        (
+            pattern(["24", "-", "-"]),
+            "`24` is no pattern for the hours",
+        ),
+        (
+            pattern(["-", "60", "-"]),
+            "`60` is no pattern for the minutes",
+        ),
+        (
+            pattern(["-", "-", "/0"]),
+            "`/0` is no pattern for the seconds",
+        ),
+        (
+            pattern(["-", "-", "-5"]),
+            "`-5` is no pattern for the seconds",
+        ),
+        (pattern(["-", "", "-"]), "`` is no pattern for the minutes"),
+        (
+            pattern(["-", "-", "-"]),
+            "a pattern needs hours, minutes or seconds",
+        ),
+    ] {
+        let refused = home
+            .engine
+            .register(rule("hens", vec![trigger], vec![], vec![]));
+        let error = refused.err().ok_or(reason)?.to_string();
+        assert_eq!(error, format!("config invalid: {reason}"));
+    }
+    assert_eq!(home.moments(DAY).await, ["2026-12-24 07:00:00 +03:00"]);
+    Ok(())
+}
+
+/// The timer is a task of Tokio.
+#[test]
+fn a_rule_by_the_clock_needs_a_runtime() -> TestResult {
+    let start = datetime!(2026-12-24 6:00:00 +3);
+    let error = hens(start, "Europe/Istanbul", vec![at("07:00")]).err();
+    let error = error.ok_or("there is no runtime")?.to_string();
+    assert_eq!(
+        error,
+        "a rule by the clock can only be made in a Tokio runtime"
+    );
+    Ok(())
+}
+
+/// A test that holds the clock lets an hour pass at once, and the rules that
+/// were due in it run.
+#[tokio::test(start_paused = true)]
+async fn time_that_a_test_lets_pass_starts_rules() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 6:55:00 +3));
+    let mut home = hens_by(&hands, vec![at("07:00")])?;
+    home.wait(1).await;
+    hands.pass(Duration::from_secs(4 * MINUTE));
+    assert_eq!(home.moments(0).await, NOTHING);
+    hands.pass(Duration::from_secs(HOUR));
+    assert_eq!(home.moments(0).await, ["2026-12-24 07:59:01 +03:00"]);
+    Ok(())
+}
