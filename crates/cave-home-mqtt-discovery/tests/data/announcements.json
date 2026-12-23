@@ -9568,14 +9568,6 @@
   },
   "steps": [
    {
-    "call": [
-     "switch.turn_on",
-     {
-      "entity_id": "switch.hall_a"
-     }
-    ]
-   },
-   {
     "say": [
      "homeassistant/device/node/hall/config",
      "",

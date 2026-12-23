@@ -386,13 +386,6 @@ impl Kind for Climate {
         match wish {
             Wish::TurnOn(_) => self.turn_on(around),
             Wish::TurnOff { .. } => self.turn_off(around),
-            Wish::Toggle => {
-                if self.word(MODE) == Some("off") {
-                    self.turn_on(around)
-                } else {
-                    self.turn_off(around)
-                }
-            }
             Wish::Mode(mode) => self.choose(MODE, mode, around),
             Wish::Preset(preset) => self.choose(PRESET_MODE, preset, around),
             Wish::Fan(mode) => self.choose(FAN_MODE, mode, around),

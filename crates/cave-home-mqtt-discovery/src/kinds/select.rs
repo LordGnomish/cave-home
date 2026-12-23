@@ -57,10 +57,15 @@ impl Kind for Select {
     }
 
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
-        let option = self.wanted(wish)?.ok_or(AskError::Value)?.clone();
-        let payload = worded(self.command_template.as_ref(), &*option, around, [])?;
+        let Wish::Choose(option) = wish else {
+            return Err(AskError::NotSupported);
+        };
+        if !self.options.contains(option) {
+            return Err(AskError::Value);
+        }
+        let payload = worded(self.command_template.as_ref(), &**option, around, [])?;
         if self.is_assumed {
-            self.chosen = Some(option);
+            self.chosen = Some(option.clone());
         }
         Ok(vec![(self.command_topic.clone(), payload)])
     }
@@ -68,36 +73,5 @@ impl Kind for Select {
     fn take_over(&mut self, before: &Self) {
         let chosen = before.chosen.clone();
         self.chosen = chosen.filter(|chosen| self.options.contains(chosen));
-    }
-}
-
-impl Select {
-    /// The option `wish` is about, `None` if there is none.
-    fn wanted(&self, wish: &Wish) -> Result<Option<&String>, AskError> {
-        let options = &self.options;
-        let place = self
-            .chosen
-            .as_ref()
-            .and_then(|chosen| options.iter().position(|option| option == chosen));
-        Ok(match wish {
-            Wish::Choose(option) => options.iter().find(|known| *known == option),
-            Wish::ChooseFirst => options.first(),
-            Wish::ChooseLast => options.last(),
-            Wish::ChooseNext { is_circle } => {
-                let behind = place.map_or(Some(0), |place| place.checked_add(1));
-                let end = if *is_circle {
-                    options.first()
-                } else {
-                    options.last()
-                };
-                behind.and_then(|place| options.get(place)).or(end)
-            }
-            Wish::ChoosePrevious { is_circle } => match place {
-                None => options.last(),
-                Some(0) if *is_circle => options.last(),
-                Some(place) => options.get(place.saturating_sub(1)),
-            },
-            _ => return Err(AskError::NotSupported),
-        })
     }
 }

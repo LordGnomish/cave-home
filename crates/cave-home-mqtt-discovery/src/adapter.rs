@@ -2,9 +2,9 @@
 //! The adapter from its start to its stop.
 
 use crate::announcement::filters;
-use crate::control::{Asked, Order, Services, Whom, ask};
+use crate::control::{Asked, Order};
 use crate::devices::{Devices, Now, not_connected};
-use crate::wish::{AskError, Wish};
+use crate::wish::AskError;
 use cave_home_hub::{Event, Home, ListenerHandle, Refused};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Message, Publisher};
@@ -60,7 +60,6 @@ impl Default for Settings {
 #[derive(Debug)]
 pub struct MqttDiscovery {
     stop: oneshot::Sender<()>,
-    orders: mpsc::Sender<Order>,
     /// One task for all devices.
     running: JoinHandle<()>,
 }
@@ -97,10 +96,9 @@ impl MqttDiscovery {
         }
         let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
         let (stop, stopped) = oneshot::channel();
-        let devices = Devices::new(home.clone(), settings.prefix.clone(), orders.clone());
+        let devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
-        let services = Services::add_to(&home, &orders);
         let mut running = Running {
             publisher: client.publisher(),
             client,
@@ -114,29 +112,15 @@ impl MqttDiscovery {
         };
         if let Err(error) = running.begin().await {
             drop(listening);
-            services.remove_from(&home);
             return Err(error);
         }
         Ok(Self {
             stop,
-            orders,
             running: tokio::spawn(async move {
                 running.run(waiting, stopped, &news).await;
                 drop(listening);
-                services.remove_from(&home);
             }),
         })
-    }
-
-    /// Ask the device of the entity `entity_id` for `wish`.
-    ///
-    /// The services of the home are the way for everybody else. They convert a
-    /// color into one the light has, and this does not.
-    ///
-    /// # Errors
-    /// The device was not asked, and nothing has changed.
-    pub async fn ask(&self, entity_id: &str, wish: Wish) -> Result<(), AskError> {
-        ask(&self.orders, Whom::Entity(entity_id.to_owned()), wish).await
     }
 
     /// Stop listening, and wait until nothing of it runs any more. The devices
@@ -145,14 +129,9 @@ impl MqttDiscovery {
     /// If the broker or the home has been stopped before, it has ended by
     /// itself or ends now.
     pub async fn stop(self) {
-        let Self {
-            stop,
-            orders,
-            running,
-        } = self;
+        let Self { stop, running } = self;
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
-        drop(orders);
         if let Err(error) = running.await {
             tracing::error!(
                 target: "cave_home_mqtt_discovery",
@@ -364,41 +343,20 @@ impl Running {
         if order.is_given_up() {
             return Ok(());
         }
-        let asked = match self.devices.ask(&order.whom, &order.wish, now()) {
+        let asked = match self.devices.ask(order.number, &order.wish, now()) {
             Ok(asked) => asked,
             Err(error) => {
                 order.answer(Err(error));
                 return Ok(());
             }
         };
-        let is_one = !matches!(order.whom, Whom::Named { .. } | Whom::All { .. });
-        let mut failed = Vec::new();
-        let mut done = Ok(());
-        for asked in asked {
-            let asked = match asked {
-                Ok(asked) => asked,
-                Err(why) => {
-                    failed.push(why);
-                    continue;
-                }
-            };
-            match self.tell(&asked).await {
-                Ok(()) => {
-                    let told = self.devices.was_told(asked.number, asked.then, now().0);
-                    done = done.and(told);
-                }
-                Err(error) if is_one => {
-                    order.answer(Err(error));
-                    return done;
-                }
-                Err(error) => failed.push(format!("{}: {error}", asked.entity_id)),
-            }
-        }
-        order.answer(if failed.is_empty() {
-            Ok(())
+        let told = self.tell(&asked).await;
+        let done = if told.is_ok() {
+            self.devices.was_told(asked.number, asked.then, now().0)
         } else {
-            Err(AskError::Several(failed.join("; ")))
-        });
+            Ok(())
+        };
+        order.answer(told);
         done
     }
 

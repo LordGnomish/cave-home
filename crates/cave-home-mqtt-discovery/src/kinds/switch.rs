@@ -75,7 +75,6 @@ impl Kind for Switch {
         let is_on = match wish {
             Wish::TurnOn(_) => true,
             Wish::TurnOff { .. } => false,
-            Wish::Toggle => self.is_on != Some(true),
             _ => return Err(AskError::NotSupported),
         };
         let word = if is_on { &self.on } else { &self.off };

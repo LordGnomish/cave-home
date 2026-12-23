@@ -26,8 +26,6 @@ subpath = "homeassistant/components/mqtt"
 [dependencies]
 # The running home: its entities, their states and its services.
 cave-home-hub        = { path = "../cave-home-hub" }
-# The types of the services the home does not have itself.
-cave-home-automation = { path = "../cave-home-automation" }
 # The broker, for the client inside its process.
 cave-home-mqtt       = { path = "../cave-home-mqtt", features = ["runtime"] }
 # The template engine cave-home-automation uses as well. Here it runs with
@@ -45,6 +43,8 @@ tracing    = "0.1"
 [dev-dependencies]
 # The adapter for Tasmota devices, to see one device with both.
 cave-home-devices = { path = "../cave-home-devices" }
+# Rules from the text of an `automations.yaml`.
+cave-home-automation = { path = "../cave-home-automation" }
 serde = { version = "1", features = ["derive"] }
 # `test-util` is the clock that tests can pause.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

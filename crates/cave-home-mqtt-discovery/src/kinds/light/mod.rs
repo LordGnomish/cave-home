@@ -334,14 +334,6 @@ impl Kind for Light {
     }
 
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
-        let toggled = matches!(wish, Wish::Toggle).then(|| {
-            if self.is_on() {
-                Wish::OFF
-            } else {
-                Wish::TurnOn(crate::wish::LightWish::default())
-            }
-        });
-        let wish = toggled.as_ref().unwrap_or(wish);
         match self {
             Self::Basic(light) => light.ask(wish, around),
             Self::Json(light) => light.ask(wish),
@@ -367,10 +359,6 @@ impl Light {
             Self::Json(light) => light.state(),
             Self::Template(light) => light.state(),
         }
-    }
-
-    const fn is_on(&self) -> bool {
-        matches!(self.state().is_on, Some(true))
     }
 }
 

@@ -5,7 +5,7 @@
 //! The engine is the one of cave-home-automation, `minijinja`. It is set up
 //! here once more because the templates come from devices and not from the
 //! household, and that asks for two things
-//! [`Template`](cave_home_automation::Template) cannot give:
+//! its `Template` cannot give:
 //!
 //! - **A limit.** Anybody who can announce a device can send a template. One
 //!   that is too long is not used ([`MAX_LENGTH`]), each ends after a number

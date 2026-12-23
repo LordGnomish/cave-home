@@ -114,8 +114,6 @@ pub struct Cover {
     movement: Option<Movement>,
     position: Option<u8>,
     tilt: Option<i32>,
-    /// Where it moved last.
-    last: Movement,
 }
 
 impl Kind for Cover {
@@ -204,7 +202,6 @@ impl Kind for Cover {
             movement: None,
             position: None,
             tilt: None,
-            last: Movement::Opening,
         })
     }
 
@@ -258,10 +255,6 @@ impl Kind for Cover {
             Wish::Open => self.tell(self.open.as_ref(), OPEN)?,
             Wish::Close => self.tell(self.close.as_ref(), CLOSE)?,
             Wish::Stop => self.tell(self.stop.as_ref(), STOP)?,
-            Wish::Toggle => {
-                let wish = self.toggled();
-                return self.ask(&wish, around);
-            }
             Wish::Position(percent) => self.tell_position(*percent, around)?,
             Wish::OpenTilt => self.tell_tilt(self.tilt_open, self.tilt_open, around)?,
             Wish::CloseTilt => self.tell_tilt(self.tilt_closed, self.tilt_closed, around)?,
@@ -270,18 +263,6 @@ impl Kind for Cover {
                 let value = value.and_then(|value| i32::try_from(value).ok());
                 let value = value.unwrap_or(self.tilt_closed);
                 self.tell_tilt((*percent).into(), value, around)?
-            }
-            Wish::ToggleTilt => {
-                let is_closed = self
-                    .tilt
-                    .zip(self.tilt_percent(self.tilt_closed))
-                    .is_some_and(|(tilt, closed)| tilt <= closed);
-                let wish = if is_closed {
-                    Wish::OpenTilt
-                } else {
-                    Wish::CloseTilt
-                };
-                return self.ask(&wish, around);
             }
             Wish::StopTilt => {
                 let topic = self
@@ -302,7 +283,6 @@ impl Kind for Cover {
         self.movement = before.movement;
         self.position = before.position;
         self.tilt = before.tilt;
-        self.last = before.last;
     }
 }
 
@@ -345,9 +325,6 @@ impl Cover {
         };
         self.is_closed = is_closed;
         self.movement = movement;
-        if let Some(movement) = movement {
-            self.last = movement;
-        }
         Some(())
     }
 
@@ -403,23 +380,6 @@ impl Cover {
         let is_there = self.features & feature != 0;
         let told = self.command_topic.clone().zip(word.cloned());
         told.filter(|_| is_there).ok_or(AskError::NotSupported)
-    }
-
-    /// What to do when it is to be toggled (`_get_toggle_function`).
-    fn toggled(&self) -> Wish {
-        let is_closing = self.movement == Some(Movement::Closing);
-        if self.movement.is_some() && self.features & STOP != 0 {
-            Wish::Stop
-        } else if self.is_closed == Some(true) || is_closing {
-            Wish::Open
-        } else if self.position == Some(100)
-            || self.movement.is_some()
-            || self.last == Movement::Opening
-        {
-            Wish::Close
-        } else {
-            Wish::Open
-        }
     }
 
     fn tell_position(&self, percent: u8, around: &Around<'_>) -> Result<Told, AskError> {

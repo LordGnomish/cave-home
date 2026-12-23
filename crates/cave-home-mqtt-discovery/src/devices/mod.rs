@@ -2,7 +2,7 @@
 //! Everything that has been announced, and what the home knows of it.
 
 use crate::announcement::{self, Announcement, Id, Part, Place, Says};
-use crate::control::{Asked, Order, Outlet, Whom};
+use crate::control::{Asked, Order, Outlet};
 use crate::entity::{Description, Entity, PLATFORM, View};
 use crate::fields::{Fields, Problem};
 use crate::kinds::Thing;
@@ -398,7 +398,8 @@ impl Devices {
             name,
             device: device.clone(),
         };
-        let control = matches!(&*unique.0, "light" | "switch" | "cover").then(|| {
+        let only_says = ["binary_sensor", "sensor", "event"].contains(&&*unique.0);
+        let control = (!only_says).then(|| {
             Arc::new(Outlet {
                 number,
                 orders: self.orders.clone(),
@@ -629,93 +630,23 @@ impl Devices {
         Ok(())
     }
 
-    /// The things `whom` means that can be asked now. Those that cannot are
-    /// named in the log.
-    fn meant(&self, whom: &Whom) -> Result<Vec<Number>, AskError> {
-        let is_there = |number: Number| {
-            let held = self.held.get(&number);
-            held.is_some_and(|held| held.entity.view() != View::Away)
-        };
-        match whom {
-            Whom::Thing(number) => {
-                if !self.held.contains_key(number) {
-                    return Err(not_connected());
-                }
-                Ok(vec![*number])
-            }
-            Whom::Entity(entity_id) => {
-                let number = self.by_entity_id.get(entity_id).copied();
-                let number = number.ok_or_else(|| AskError::NoEntity(entity_id.clone()))?;
-                if !is_there(number) {
-                    return Err(not_connected());
-                }
-                Ok(vec![number])
-            }
-            Whom::All { domain } => {
-                let mut all: Vec<Number> = self
-                    .held
-                    .iter()
-                    .filter(|(number, held)| {
-                        held.id.0 == *domain && held.entity_id.is_some() && is_there(**number)
-                    })
-                    .map(|(number, _)| *number)
-                    .collect();
-                all.sort_unstable();
-                Ok(all)
-            }
-            Whom::Named {
-                domain,
-                service,
-                entity_ids,
-            } => {
-                let mut named = Vec::new();
-                for entity_id in entity_ids {
-                    let number = self.by_entity_id.get(entity_id).copied();
-                    let is_of_domain = entity_id.split_once('.').map(|(of, _)| of) == Some(domain);
-                    if let Some(number) = number.filter(|number| is_of_domain && is_there(*number))
-                    {
-                        named.push(number);
-                    } else {
-                        tracing::warn!(
-                            target: "cave_home_mqtt_discovery",
-                            "{domain}.{service} is not possible for {entity_id}"
-                        );
-                    }
-                }
-                Ok(named)
-            }
-        }
-    }
-
-    /// What to tell each device that `whom` means for `wish`.
+    /// What to tell the device of the thing `number` for `wish`.
     ///
     /// # Errors
-    /// None of them can be asked.
-    pub fn ask(
-        &self,
-        whom: &Whom,
-        wish: &Wish,
-        now: Now,
-    ) -> Result<Vec<Result<Asked, String>>, AskError> {
-        let is_one = !matches!(whom, Whom::All { .. } | Whom::Named { .. });
-        let mut asked = Vec::new();
-        for number in self.meant(whom)? {
-            let Some(held) = self.held.get(&number) else {
-                continue;
-            };
-            let entity_id = held.entity_id.as_deref().unwrap_or_default();
-            match held.entity.ask(wish, entity_id, now) {
-                Ok((messages, then)) => asked.push(Ok(Asked {
-                    number,
-                    entity_id: entity_id.to_owned(),
-                    messages,
-                    then,
-                })),
-                Err(error) if is_one => return Err(error),
-                Err(error) => asked.push(Err(format!("{entity_id}: {error}"))),
-            }
-        }
-        Ok(asked)
+    /// It cannot do that, or it is not there.
+    pub fn ask(&self, number: Number, wish: &Wish, now: Now) -> Result<Asked, AskError> {
+        let held = self.held.get(&number);
+        let there = held.filter(|held| held.entity.view() != View::Away);
+        let Held {
+            entity, entity_id, ..
+        } = there.ok_or_else(not_connected)?;
+        let entity_id = entity_id.as_deref().unwrap_or_default();
+        let (messages, then) = entity.ask(wish, entity_id, now)?;
+        Ok(Asked {
+            number,
+            messages,
+            then,
+        })
     }
 
     /// The device of the thing `number` was told, and the home assumes that it

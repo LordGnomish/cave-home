@@ -20,7 +20,7 @@
 //! use cave_home_mqtt::broker::auth::Authenticator;
 //! use cave_home_mqtt::broker::{Broker, BrokerConfig};
 //! use cave_home_mqtt::runtime::Server;
-//! use cave_home_mqtt_discovery::{Color, LightWish, MqttDiscovery, Wish};
+//! use cave_home_mqtt_discovery::MqttDiscovery;
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let broker = Broker::new(BrokerConfig::default(), Authenticator::default());
@@ -31,9 +31,6 @@
 //! // … `server.serve_tcp(listener)` lets the devices in. From then on:
 //! let data = serde_json::json!({ "entity_id": "light.reading_lamp", "brightness": 128 });
 //! home.services().call("light", "turn_on", Some(data), None, false).await?;
-//! // Without a service:
-//! let red = LightWish { color: Some(Color::Rgb([255, 0, 0])), ..LightWish::default() };
-//! discovery.ask("light.reading_lamp", Wish::TurnOn(red)).await?;
 //! // Who relies on something stops before it.
 //! discovery.stop().await;
 //! home.stop().await?;
@@ -85,13 +82,10 @@
 //!   nobody waits for it (`optimistic`), is what it was last told to be, with
 //!   the attribute `assumed_state`. Nothing is assumed of any other: it changes
 //!   when it says so.
-//! - **Commands** come from the services of the home for lights, switches and
-//!   covers, from the [`SERVICES`] this crate adds to a home that does not have
-//!   them, and from [`MqttDiscovery::ask`]. The home converts a color into one
-//!   the light has; `ask` takes it as it is. The added services take an
-//!   `entity_id` and no room. If nobody listens at the topic
-//!   of a command, the device is not connected. That is an error for whoever
-//!   asked, and nothing has changed.
+//! - **Commands** come from the services of the home, by entity, by room or by
+//!   device, and from the rules. If nobody listens at the topic of a command,
+//!   the device is not connected. That is an error for whoever asked, and
+//!   nothing has changed.
 //! - **After a restart** of the hub things that were there before are there at
 //!   once, `unavailable` until they have introduced themselves again. The order
 //!   in which the broker hands out what it has kept does not matter. When the
@@ -166,4 +160,3 @@ mod wish;
 
 pub use adapter::{MqttDiscovery, Settings};
 pub use devices::{MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE};
-pub use wish::{AskError, Color, Flash, LightWish, SERVICES, Wish};

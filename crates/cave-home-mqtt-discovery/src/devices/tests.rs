@@ -98,16 +98,20 @@ struct Room {
     home: Home,
     devices: Devices,
     now: Now,
+    orders: mpsc::Receiver<Order>,
+    runtime: tokio::runtime::Runtime,
 }
 
 impl Room {
-    fn new(home: Home) -> Self {
-        let (orders, _) = mpsc::channel(1);
-        Self {
-            devices: Devices::new(home.clone(), "homeassistant".to_owned(), orders),
+    fn new(home: Home) -> Result<Self, TestError> {
+        let (sender, orders) = mpsc::channel(1);
+        Ok(Self {
+            orders,
+            runtime: tokio::runtime::Builder::new_current_thread().build()?,
+            devices: Devices::new(home.clone(), "homeassistant".to_owned(), sender),
             home,
             now: (Instant::now(), OffsetDateTime::now_utc()),
-        }
+        })
     }
 
     fn say(&mut self, topic: &str, payload: &str, is_kept: bool) -> TestResult {
@@ -123,23 +127,38 @@ impl Room {
         Ok(())
     }
 
-    /// Call a service as the home does.
-    fn call(&mut self, service: &str, data: &Value) -> Result<Vec<Message>, AskError> {
+    /// Call a service of the home.
+    fn call(&mut self, service: &str, data: &Value) -> Result<Vec<Message>, String> {
+        let Self {
+            home,
+            devices,
+            now,
+            orders,
+            runtime,
+        } = self;
         let (domain, service) = service.split_once('.').unwrap_or_default();
-        let wish = Wish::from_service(domain, service, data).map_err(|_| AskError::Value)?;
-        let entity_id = data["entity_id"].as_str().unwrap_or_default().to_owned();
+        let services = home.services();
         let mut messages = Vec::new();
-        for asked in self
-            .devices
-            .ask(&Whom::Entity(entity_id), &wish, self.now)?
-        {
-            let asked = asked.map_err(AskError::Several)?;
-            messages.extend(asked.messages);
-            self.devices
-                .was_told(asked.number, asked.then, self.now.0)
-                .map_err(|_| AskError::NotSupported)?;
-        }
-        Ok(messages)
+        runtime.block_on(async {
+            let call = services.call(domain, service, Some(data.clone()), None, false);
+            tokio::pin!(call);
+            loop {
+                let order = tokio::select! {
+                    biased;
+                    done = &mut call => {
+                        return done.map(|_| messages).map_err(|error| error.to_string());
+                    }
+                    Some(order) = orders.recv() => order,
+                };
+                let asked = devices.ask(order.number, &order.wish, *now);
+                order.answer(asked.and_then(|asked| {
+                    messages.extend(asked.messages);
+                    devices
+                        .was_told(asked.number, asked.then, now.0)
+                        .map_err(|_| AskError::NotSupported)
+                }));
+            }
+        })
     }
 
     fn device(&self, entity_id: &str) -> Option<Known> {
@@ -283,7 +302,7 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
         if let Some((service, data)) = &step.call {
             match room.call(service, data) {
                 Ok(messages) => told = messages,
-                Err(problem) => error = Some(problem.to_string()),
+                Err(problem) => error = Some(problem),
             }
         }
         if let Some(seconds) = step.wait {
@@ -353,7 +372,7 @@ fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
     for (case, answers) in cases.iter().zip(&answers) {
         assert_eq!(case.steps.len() + 1, answers.len(), "{}", case.name);
         let _ = std::fs::remove_file(folder.0.join(cave_home_hub::FILE_NAME));
-        let mut room = Room::new(folder.home()?);
+        let mut room = Room::new(folder.home()?)?;
         wrong.extend(differ(case, answers, &mut room)?);
     }
     assert!(
@@ -381,7 +400,7 @@ fn plug(room: &mut Room, name: &str, more: Value) -> TestResult {
 #[test]
 fn nothing_is_due_while_there_is_nothing_to_do() -> TestResult {
     let folder = Folder::new("quiet")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     plug(&mut room, "a", json!({}))?;
     room.say("state", "ON", false)?;
     assert_eq!(room.devices.next_moment(), None);
@@ -417,7 +436,7 @@ fn nothing_is_due_while_there_is_nothing_to_do() -> TestResult {
 #[test]
 fn the_home_is_told_twenty_times_at_once_and_then_five_times_a_second() -> TestResult {
     let folder = Folder::new("often")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let sensor = r#"{"state_topic": "state", "name": "Loud"}"#;
     room.say("homeassistant/sensor/loud/config", sensor, false)?;
     room.wait(Duration::from_secs(60))?;
@@ -438,7 +457,7 @@ fn the_home_is_told_twenty_times_at_once_and_then_five_times_a_second() -> TestR
 #[test]
 fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
     let folder = Folder::new("attributes")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let long = "x".repeat(500);
     let device = json!({ "identifiers": "1", "name": format!("a\n{long}"), "model": long });
     plug(
@@ -488,7 +507,7 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
 #[test]
 fn a_home_has_so_many_things() -> TestResult {
     let folder = Folder::new("full")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
     room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
     let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
@@ -513,7 +532,7 @@ fn a_home_has_so_many_things() -> TestResult {
 #[test]
 fn a_home_has_so_many_devices() -> TestResult {
     let folder = Folder::new("devices")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let of = |id: &str| json!({ "device": { "identifiers": id } });
     plug(&mut room, "a", of("a"))?;
     for number in 1..MAX_DEVICES {
@@ -531,7 +550,7 @@ fn a_home_has_so_many_devices() -> TestResult {
 #[test]
 fn a_device_is_reached_through_another_one() -> TestResult {
     let folder = Folder::new("bridge")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let device = |id: &str, via: &str| json!({ "device": { "identifiers": id, "name": id, "via_device": via } });
     plug(
         &mut room,
@@ -555,42 +574,11 @@ fn a_device_is_reached_through_another_one() -> TestResult {
     Ok(())
 }
 
-/// A light that is to be on with no light at all goes off.
-#[test]
-fn a_call_can_mean_something_else_than_its_name() {
-    let read = |service, data: Value| Wish::from_service("light", service, &data);
-    let off = Ok(Wish::OFF);
-    assert_eq!(read("turn_on", json!({ "brightness": 0 })), off);
-    assert_eq!(read("turn_on", json!({ "white": 0 })), off);
-    let on = read("turn_on", json!({ "white": 1 }));
-    assert!(matches!(on, Ok(Wish::TurnOn(_))), "{on:?}");
-    let warmer = |data: Value| Wish::from_service("climate", "set_temperature", &data);
-    assert!(warmer(json!({ "target_temp_low": 20 })).is_err());
-    assert!(warmer(json!({ "target_temp_high": 20 })).is_err());
-    assert!(warmer(json!({ "target_temp_low": 20, "target_temp_high": 21 })).is_ok());
-}
-
-#[test]
-fn a_light_is_toggled_by_what_it_is_now() -> TestResult {
-    let folder = Folder::new("toggle")?;
-    let mut room = Room::new(folder.home()?);
-    let light = r#"{"command_topic": "set", "state_topic": "state", "name": "Lamp"}"#;
-    room.say("homeassistant/light/lamp/config", light, false)?;
-    for (state, expected) in [("ON", "OFF"), ("OFF", "ON")] {
-        room.say("state", state, false)?;
-        let lamp = Whom::Entity("light.lamp".to_owned());
-        let asked = room.devices.ask(&lamp, &Wish::Toggle, room.now)?;
-        let asked: Result<Vec<Asked>, String> = asked.into_iter().collect();
-        assert_eq!(asked?[0].messages[0].payload, expected);
-    }
-    Ok(())
-}
-
 /// What an event has with it is kept in the home, so it has an end.
 #[test]
 fn an_event_has_a_size() -> TestResult {
     let folder = Folder::new("event")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     let button = r#"{"state_topic": "state", "event_types": ["press"], "name": "Button"}"#;
     room.say("homeassistant/event/button/config", button, false)?;
     let press = |text: &str| json!({ "event_type": "press", "text": text }).to_string();
@@ -606,7 +594,7 @@ fn an_event_has_a_size() -> TestResult {
 #[test]
 fn a_topic_has_so_many_listeners() -> TestResult {
     let folder = Folder::new("listeners")?;
-    let mut room = Room::new(folder.home()?);
+    let mut room = Room::new(folder.home()?)?;
     for number in 0..260 {
         plug(&mut room, &format!("p{number}"), json!({}))?;
     }

@@ -2,9 +2,6 @@
 //! What the home wants of a device, from the call of a service to the message.
 
 use crate::support::{Device, Hub, Scratch, TestError, TestResult, plug_in};
-use cave_home_automation::SupportsResponse;
-use cave_home_automation::service::service_handler;
-use cave_home_mqtt_discovery::{AskError, Color, LightWish, Wish};
 use serde_json::{Value, json};
 use std::task::{Context, Waker};
 
@@ -118,46 +115,6 @@ async fn the_services_of_the_home_have_colors_and_effects() -> TestResult {
         let told = format!(r#"{{"state":"ON","color":{told}}}"#);
         assert_eq!(device.hear().await?.1, told);
     }
-    hub.stop().await
-}
-
-/// What there is without the services of the home.
-#[tokio::test]
-async fn a_lamp_can_be_asked_without_a_service() -> TestResult {
-    let scratch = Scratch::new()?;
-    let hub = Hub::start(&scratch).await?;
-    let mut device = plug_in(&hub, "reading").await?;
-    let mut colored = crate::support::lamp("reading");
-    colored["supported_color_modes"] = json!(["color_temp", "hs"]);
-    device
-        .say(&crate::support::place("reading"), colored)
-        .await?;
-    hub.until("it has colors", |hub| {
-        hub.attribute("light.reading", "supported_color_modes") == json!(["color_temp", "hs"])
-    })
-    .await?;
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    let warm = Wish::TurnOn(LightWish {
-        kelvin: Some(2700),
-        ..LightWish::default()
-    });
-    adapter.ask("light.reading", warm).await?;
-    assert_eq!(device.hear().await?.1, r#"{"state":"ON","color_temp":370}"#);
-    let with = |color| {
-        Wish::TurnOn(LightWish {
-            color: Some(color),
-            ..LightWish::default()
-        })
-    };
-    adapter
-        .ask("light.reading", with(Color::Hs([30.0, 50.5])))
-        .await?;
-    let told = r#"{"state":"ON","color":{"h":30.0,"s":50.5}}"#;
-    assert_eq!(device.hear().await?.1, told);
-    let refused = adapter.ask("light.reading", with(Color::Rgb([1, 2, 3])));
-    assert_eq!(refused.await, Err(AskError::NotSupported));
-    let nobody = adapter.ask("light.moon", Wish::Toggle).await;
-    assert_eq!(nobody, Err(AskError::NoEntity("light.moon".to_owned())));
     hub.stop().await
 }
 
@@ -291,47 +248,31 @@ async fn a_call_that_is_none_is_an_error_and_nobody_hears_of_it() -> TestResult 
         data
     };
     let calls = [
-        ("lock.lock", json!({}), "needs an `entity_id`"),
-        (
-            "lock.lock",
-            json!({ "entity_id": "door" }),
-            "needs an `entity_id`",
-        ),
-        (
-            "lock.lock",
-            json!({ "entity_id": 5 }),
-            "needs an `entity_id`",
-        ),
-        (
-            "lock.lock",
-            json!({ "entity_id": "lock.door", "fast": true }),
-            "does not take `fast`",
-        ),
-        (
-            "cover.open_cover",
-            blind(json!({ "fast": true })),
-            "does not take `fast`",
-        ),
-        (
-            "cover.set_cover_position",
-            blind(json!({})),
-            "needs a `position`",
-        ),
+        ("cover.open_cover_tilt", blind(json!({})), "cannot do that"),
         (
             "cover.set_cover_position",
             blind(json!({ "position": 101 })),
-            "takes 0 to 100",
+            "`position`",
         ),
-        ("cover.open_cover_tilt", blind(json!({})), "cannot do that"),
+        (
+            "lock.open",
+            json!({ "entity_id": "lock.door" }),
+            "cannot do that",
+        ),
         (
             "number.set_value",
             json!({ "entity_id": "number.level", "value": 11 }),
-            "does not have this value",
+            "`value`",
         ),
         (
             "select.select_option",
             json!({ "entity_id": "select.mode", "option": "c" }),
-            "does not have this value",
+            "`option`",
+        ),
+        (
+            "climate.set_temperature",
+            json!({ "entity_id": "climate.heating", "temperature": 90 }),
+            "`temperature`",
         ),
     ];
     for (service, data, reason) in calls {
@@ -429,13 +370,14 @@ async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    let on = adapter.ask("light.reading", Wish::TurnOn(LightWish::default()));
+    let data = json!({ "entity_id": "light.reading" });
+    let services = hub.home.services();
+    let on = services.call("light", "turn_on", Some(data.clone()), None, false);
     let mut on = Box::pin(on);
     let begun = on.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert!(begun.is_pending(), "{begun:?}");
     drop(on);
-    adapter.ask("light.reading", Wish::OFF).await?;
+    hub.call("light.turn_off", data).await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"OFF"}"#);
     // Nobody at all is a call that has nothing to do.
     for whom in ["none", "all"] {
@@ -458,26 +400,5 @@ async fn a_command_that_is_kept_needs_nobody_who_listens() -> TestResult {
         .await?;
     device.listen("plug/set").await?;
     assert_eq!(device.hear().await?.1, "ON");
-    hub.stop().await
-}
-
-/// A part of the program that has these services itself keeps them.
-#[tokio::test]
-async fn services_the_home_has_already_stay_as_they_are() -> TestResult {
-    let scratch = Scratch::new()?;
-    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
-    let own = service_handler(|_| async { Ok(Some(json!("its own"))) });
-    let response = SupportsResponse::Optional;
-    let services = hub.home.services().clone();
-    services.register("lock", "lock", own, None, response);
-    hub.listen().await?;
-    let answer = services.call("lock", "lock", None, None, true).await?;
-    assert_eq!(answer, Some(json!("its own")));
-    assert!(services.has_service("lock", "unlock"));
-    hub.stop_listening().await?;
-    assert!(services.has_service("lock", "lock"));
-    assert!(!services.has_service("lock", "unlock"));
-    assert!(services.has_service("light", "turn_on"));
-    hub.listen().await?;
     hub.stop().await
 }

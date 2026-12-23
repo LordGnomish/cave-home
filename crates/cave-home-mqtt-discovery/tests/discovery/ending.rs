@@ -6,7 +6,7 @@ use cave_home_mqtt_discovery::MqttDiscovery;
 use serde_json::json;
 
 #[tokio::test]
-async fn after_the_stop_the_devices_are_not_available_and_the_services_are_gone() -> TestResult {
+async fn after_the_stop_the_devices_are_not_available() -> TestResult {
     let scratch = Scratch::new()?;
     let mut hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
@@ -14,8 +14,9 @@ async fn after_the_stop_the_devices_are_not_available_and_the_services_are_gone(
     hub.stop_listening().await?;
     assert_eq!(lamp.hear().await?.1, "offline");
     assert_eq!(hub.state("light.reading").as_deref(), Some("unavailable"));
-    assert!(!hub.home.services().has_service("lock", "lock"));
-    assert!(hub.home.services().has_service("light", "turn_on"));
+    // Nobody takes an order any more.
+    let data = json!({ "entity_id": "light.reading" });
+    hub.call("light.turn_on", data).await?;
     // The name at the broker is free again.
     hub.listen().await?;
     hub.until_it_is("light.reading", "off").await?;
