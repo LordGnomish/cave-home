@@ -22,6 +22,7 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::coop::consume_budget;
 use tokio::task::yield_now;
@@ -172,6 +173,52 @@ async fn a_hook_that_panics_holds_up_nobody() -> TestResult {
     // It leaves, and its name is free.
     drop(other);
     within("the client again", server.local_client("other")).await??;
+    within("the stop", server.stop()).await?;
+    Ok(())
+}
+
+/// A device whose packet the hook panics on. The hook is another piece of the
+/// program, and its mistake is not the device's: that message is refused, and the
+/// device is served as before.
+#[tokio::test]
+async fn a_hook_that_panics_on_a_packet_of_a_device_costs_it_nothing_else() -> TestResult {
+    let server = Arc::new(Server::new(broker().with_hook(Arc::new(Careless))));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let accepting = server.clone();
+    tokio::spawn(async move { accepting.serve_tcp(listener).await });
+    let mut hub = server.local_client("hub").await?;
+    hub.subscribe("t").await?;
+
+    let mut device = TcpStream::connect(address).await?;
+    // CONNECT of "a" with Clean Start 1 (5.0 §3.1), and a Will on "t".
+    let connect = b"\x10\x15\x00\x04MQTT\x05\x06\x00\x00\x00\x00\x01a\x00\x00\x01t\x00\x01w";
+    device.write_all(connect).await?;
+    let mut connack = [0; 2];
+    within("the CONNACK", device.read_exact(&mut connack)).await??;
+    let mut rest = vec![0; usize::from(connack[1])];
+    within("the CONNACK", device.read_exact(&mut rest)).await??;
+    assert_eq!((connack[0], rest[1]), (0x20, 0x00));
+
+    // An empty message at QoS 1 and 2: PUBACK and PUBREC with 0x83,
+    // Implementation specific error (§3.4.2.1, §3.5.2.1).
+    for (first, answer) in [(0x32, 0x40), (0x34, 0x50)] {
+        let publish = [first, 0x06, 0x00, 0x01, b't', 0x00, 0x07, 0x00];
+        device.write_all(&publish).await?;
+        let mut ack = [0; 6];
+        within("the answer", device.read_exact(&mut ack)).await??;
+        assert_eq!(ack, [answer, 0x04, 0x00, 0x07, 0x83, 0x00]);
+    }
+    // And one the hook has no trouble with.
+    device
+        .write_all(&[0x30, 0x05, 0x00, 0x01, b't', 0x00, b'x'])
+        .await?;
+    let message = within("the message", hub.next()).await?;
+    assert_eq!(message.ok_or("no message")?.payload, "x");
+    // When it goes the broker hears of it.
+    drop(device);
+    let will = within("the Will", hub.next()).await?;
+    assert_eq!(will.ok_or("no Will")?.payload, "w");
     within("the stop", server.stop()).await?;
     Ok(())
 }
