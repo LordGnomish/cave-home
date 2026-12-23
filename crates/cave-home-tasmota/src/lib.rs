@@ -10,3 +10,8 @@
 //! Everything here is from the public documentation of Tasmota and from the
 //! standards; the firmware was not read (ADR-036). `SOURCES.md` lists the
 //! pages and what was taken from each, and what the documentation leaves open.
+
+mod text;
+mod topic;
+
+pub use topic::{DeviceTopic, FullTopic, FullTopicError, Incoming, TopicError};
