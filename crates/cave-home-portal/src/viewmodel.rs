@@ -489,10 +489,9 @@ fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
     match class.unwrap_or_default() {
         "door" | "garage_door" | "opening" | "window" => phrases([Phrase::Open, Phrase::Closed]),
         "lock" => phrases([Phrase::Unlocked, Phrase::Locked]),
-        "carbon_monoxide" | "cold" | "gas" | "heat" | "light" | "moisture" | "motion"
-        | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper" | "vibration" => {
-            words([words::DETECTED, words::NOTHING_DETECTED])
-        }
+        "carbon_monoxide" | "cold" | "gas" | "glass_break" | "heat" | "light" | "moisture"
+        | "motion" | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper"
+        | "vibration" => words([words::DETECTED, words::NOTHING_DETECTED]),
         "battery" => words([words::NEARLY_EMPTY, words::GOOD]),
         "safety" => words([words::NOT_SAFE, words::SAFE]),
         "presence" => words([words::AT_HOME, words::AWAY]),

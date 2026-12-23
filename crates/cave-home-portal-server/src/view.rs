@@ -133,12 +133,14 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         Domain::Climate => return thermostat(shown, state),
         Domain::MediaPlayer => ("supported_features", number("supported_features")),
         // The state of a sensor is text. Home Assistant takes it for a number
-        // if it has a unit or a state class (frontend 20260429.4,
-        // src/common/number/format_number.ts, `isNumericFromAttributes`): the
+        // if it has a unit, a state class, or a class of something that is
+        // measured (frontend, src/common/entity/compute_state_display.ts): the
         // version "14.10" stays as it is.
         Domain::Sensor => {
+            let class = text("device_class").filter(|class| !NO_NUMBER.contains(class));
             let is_measured = text("unit_of_measurement").or_else(|| text("state_class"));
-            let value: Option<f64> = is_measured.and_then(|_| state.state.parse().ok());
+            let is_measured = is_measured.or(class).is_some();
+            let value: Option<f64> = state.state.parse().ok().filter(|_| is_measured);
             if value.is_some_and(|value| !value.is_finite()) {
                 // `nan` or `inf`: a thermometer that has lost its probe.
                 return EntityState::on_off("unknown");
@@ -155,6 +157,10 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         _ => shown,
     }
 }
+
+/// The classes of a sensor that says no number. All others do
+/// (`NON_NUMERIC_DEVICE_CLASSES`, `homeassistant/components/sensor/const.py`).
+const NO_NUMBER: [&str; 4] = ["date", "enum", "timestamp", "uptime"];
 
 fn text<'s>(state: &'s State, name: &str) -> Option<&'s str> {
     let text = state.attributes.get(name)?.as_str()?;
