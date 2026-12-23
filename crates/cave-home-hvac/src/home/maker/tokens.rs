@@ -41,6 +41,9 @@ pub struct Tokens {
     pub refresh: Secret,
     /// Until when the first one is good, in seconds since 1970.
     pub until: i64,
+    /// The maker does not take them any more.
+    #[serde(default)]
+    pub has_ended: bool,
 }
 
 /// What the maker answers when it hands them out (RFC 6749, 5.1).
@@ -67,11 +70,18 @@ impl Tokens {
             access: granted.access_token,
             refresh: granted.refresh_token.or(before)?,
             until: now + lasts,
+            has_ended: false,
         })
     }
 
-    /// Those in the file at `path`, if they are for `client_id`.
+    /// Those in the file at `path`, if they are for `client_id` and good for
+    /// something.
     pub fn read(path: &Path, client_id: &str) -> Option<Self> {
+        Self::saved(path, client_id).filter(|tokens| !tokens.has_ended)
+    }
+
+    /// The same, also if they have ended.
+    pub fn saved(path: &Path, client_id: &str) -> Option<Self> {
         let content = files::read(path).ok()??;
         let tokens: Self = serde_json::from_slice(&content).ok()?;
         (tokens.client_id == client_id).then_some(tokens)

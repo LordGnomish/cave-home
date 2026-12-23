@@ -2,7 +2,7 @@
 //! Heat pumps by way of their maker: the API of Viessmann Climate Solutions.
 //!
 //! The addresses, the names and the form of the answers are those of `PyViCare`
-//! 2.70.0 (Apache-2.0), which Home Assistant uses.
+//! (Apache-2.0), which Home Assistant uses.
 
 mod api;
 mod budget;
@@ -10,7 +10,7 @@ mod features;
 mod sign_in;
 mod tokens;
 
-pub use sign_in::{SignIn, SignInError, sign_out};
+pub use sign_in::{SignIn, SignInError, SignedIn};
 
 use super::entities::{About, one_line};
 use super::orders::{NotDone, Order};
@@ -24,7 +24,7 @@ use features::Features;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
@@ -64,6 +64,10 @@ pub struct MakerSettings {
     /// is set for the client.
     #[serde(default = "redirect")]
     pub redirect: String,
+    /// Where the sign-in is kept, for its owner only: a name in the data folder of
+    /// the home, or a whole path. Without it the name is `heat-pump-sign-in.json`.
+    #[serde(default)]
+    pub token_file: Option<PathBuf>,
     /// How many seconds to wait from one look to the next, or longer if the
     /// calls would not last for the day.
     #[serde(default = "every")]
@@ -137,6 +141,7 @@ impl MakerSettings {
             data_goes_to_the_maker: false,
             client_id: client_id.into(),
             redirect: redirect(),
+            token_file: None,
             every_seconds: every(),
             calls_in_ten_minutes: in_ten_minutes(),
             calls_in_a_day: in_a_day(),
@@ -607,8 +612,8 @@ impl Account {
             self.said = Some(trouble);
             let what = match trouble {
                 Trouble::NotSignedIn => {
-                    "your home is not signed in with the maker of the heat pump — sign in, in the \
-                     settings of the heat pump"
+                    "your home is not signed in with the maker of the heat pump — sign in with \
+                     `cave-home vicare sign-in`"
                         .to_owned()
                 }
                 Trouble::Saving(until) => format!(

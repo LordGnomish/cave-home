@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entities of a heat pump, made out of what it tells: as Home Assistant
-//! has them (`components/vicare`, release 2026.5.2), and what a command for one
+//! has them (`components/vicare`), and what a command for one
 //! of them means for the device.
 
 use super::looks::{ACTIVITIES, Look, in_language, look};
@@ -317,8 +317,9 @@ impl Drawer<'_> {
 
     /// What the heat pump does for a circuit just now (`hvac_action`).
     ///
-    /// Home Assistant says `heating` whenever the compressor runs. Here a heat
-    /// pump that makes hot water, melts its ice or cools says so.
+    /// Home Assistant says `heating` whenever the compressor runs and does not
+    /// say that it cools. Here a heat pump that makes hot water or melts its ice
+    /// says so.
     fn action(&self, circuit: u8, mode: Option<HvacMode>) -> Option<&'static str> {
         let readings = self.readings;
         let is = |what: What| yes(readings, what.of(0)) == Some(true);
@@ -338,7 +339,7 @@ impl Drawer<'_> {
         match activity {
             Some("heating") => Some("heating"),
             Some("cooling") => Some("cooling"),
-            Some(known) if ACTIVITIES.contains(&known) => Some("idle"),
+            Some(known) if ACTIVITIES.contains(&known) && !runs.contains(&true) => Some("idle"),
             _ if runs.contains(&true) && mode == Some(HvacMode::Cool) => Some("cooling"),
             _ if runs.contains(&true) => Some("heating"),
             _ if runs.is_empty() => None,
@@ -353,17 +354,17 @@ fn on_off(is_on: bool) -> String {
 
 /// The words of the maker for how a circuit runs, in the order in which Home
 /// Assistant looks for the one that stands for a mode
-/// (`VICARE_TO_HA_HVAC_HEATING`), with `cooling` behind them.
+/// (`VICARE_TO_HA_HVAC_HEATING`).
 const MODES: [(&str, HvacMode); 9] = [
-    ("forcedReduced", HvacMode::Off),
     ("standby", HvacMode::Off),
     ("dhw", HvacMode::Off),
+    ("forcedReduced", HvacMode::Off),
     ("dhwAndHeatingCooling", HvacMode::Auto),
     ("dhwAndHeating", HvacMode::Auto),
     ("heatingCooling", HvacMode::Auto),
     ("heating", HvacMode::Auto),
-    ("forcedNormal", HvacMode::Heat),
     ("cooling", HvacMode::Cool),
+    ("forcedNormal", HvacMode::Heat),
 ];
 
 /// The mode that `word` stands for.

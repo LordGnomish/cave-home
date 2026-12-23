@@ -2,7 +2,7 @@
 //! Questions to the maker, with the right to ask them.
 
 use super::budget::{self, Budget, Who};
-use super::tokens::{self, Granted, Secret, Tokens};
+use super::tokens::{Granted, Secret, Tokens};
 use super::{MakerSettings, Servers};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect};
 use serde_json::Value as Json;
@@ -86,7 +86,7 @@ impl Api {
             http,
             servers: settings.servers.clone(),
             client_id: settings.client_id.clone(),
-            file: folder.join(tokens::FILE_NAME),
+            file: settings.tokens_in(folder),
             tokens: None,
             dead: None,
             renewal: None,
@@ -145,7 +145,8 @@ impl Api {
             }
             if is_old {
                 // A new one is not good either.
-                self.dead = self.tokens.take().map(|tokens| tokens.refresh);
+                let dead = self.tokens.take().map(|tokens| tokens.refresh);
+                self.has_ended(dead);
                 return Err(Trouble::NotSignedIn);
             }
             if status == StatusCode::TOO_MANY_REQUESTS {
@@ -202,11 +203,23 @@ impl Api {
             }
             Err(Trouble::Refused) => {
                 self.tokens = None;
-                self.dead = Some(before);
+                self.has_ended(Some(before));
                 Err(Trouble::NotSignedIn)
             }
             Err(trouble) => Err(trouble),
         }
+    }
+
+    /// The maker does not take `dead` any more. That is in the file as well, for
+    /// whoever looks there, if nobody has signed in again meanwhile.
+    fn has_ended(&mut self, dead: Option<Secret>) {
+        let known = Tokens::read(&self.file, &self.client_id);
+        if let Some(mut tokens) = known.filter(|known| Some(&known.refresh) == dead.as_ref()) {
+            tokens.has_ended = true;
+            // Without it the maker is asked once more after the next start.
+            let _ = tokens.write(&self.file);
+        }
+        self.dead = dead;
     }
 
     /// Nothing is asked any more. What is on its way comes to its end.

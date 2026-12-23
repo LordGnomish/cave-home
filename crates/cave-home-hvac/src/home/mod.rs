@@ -81,13 +81,14 @@
 //! heat pump is `unavailable`, and somebody signs in again; the adapter need not
 //! be started again for that.
 //!
-//! Who does not agree any more signs out with [`sign_out`], and switches
+//! Who does not agree any more signs out with [`MakerSettings::sign_out`], and switches
 //! `data_goes_to_the_maker` off. From then on nothing is asked. The client on the
 //! maker's page is removed there.
 //!
 //! # What the home gets
 //!
-//! As in Home Assistant, release 2026.5.2 (`components/vicare`), with names in
+//! As in Home Assistant (`components/vicare`, in the release that
+//! `parity.manifest.toml` names), with names in
 //! the words of a household. The platform is `heat_pump`.
 //!
 //! | | |
@@ -188,7 +189,7 @@ mod services;
 mod table;
 
 pub use extra::ExtraHeat;
-pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, sign_out};
+pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, SignedIn};
 pub use open3e::Open3e;
 pub use point::What;
 pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};

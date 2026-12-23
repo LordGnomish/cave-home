@@ -27,7 +27,10 @@ pub enum NotDone {
     Enough(String),
     #[error("the maker of the heat pump cannot be reached — try it again in a few minutes")]
     MakerAway,
-    #[error("your home is not signed in with the maker of the heat pump — sign in again")]
+    #[error(
+        "your home is not signed in with the maker of the heat pump — sign in again \
+         with `cave-home vicare sign-in`"
+    )]
     NotSignedIn,
     #[error("your home does not listen to the heat pump any more")]
     Ended,
