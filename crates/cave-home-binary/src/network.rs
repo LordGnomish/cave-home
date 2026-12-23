@@ -185,6 +185,142 @@ mod tests {
         Ok(())
     }
 
+    /// The table of the system (proc(5), `/proc/net/route`) for these ways: the
+    /// card, the network, its mask and the flags. The system writes an address
+    /// as one number.
+    fn table(ways: &[(&str, [u8; 4], [u8; 4], u16)]) -> String {
+        let mut table =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\n".to_owned();
+        for (card, network, mask, flags) in ways {
+            let [network, mask] = [network, mask].map(|number| u32::from_ne_bytes(*number));
+            let gateway = if flags & 2 == 0 { 0 } else { network | 1 };
+            table += &format!(
+                "{card}\t{network:08X}\t{gateway:08X}\t{flags:04X}\t0\t0\t50\t{mask:08X}\t0\n"
+            );
+        }
+        table
+    }
+
+    #[test]
+    fn the_networks_of_a_computer_are_those_it_reaches_without_a_router() {
+        let (all, home) = ([0; 4], [192, 0, 2, 0]);
+        let table = table(&[
+            ("wg0", all, all, 1),
+            ("eth0", all, all, 3),
+            ("eth0", home, [255, 255, 255, 0], 1),
+            ("wg0", [198, 51, 100, 128], [255, 255, 255, 128], 1),
+            // One computer, a way that is closed, and one that is down.
+            ("wg0", [203, 0, 113, 9], [255; 4], 5),
+            ("lo", [203, 0, 113, 0], [255, 255, 255, 0], 0x201),
+            ("wlan0", [203, 0, 113, 0], [255, 255, 255, 0], 0),
+            // Behind a router.
+            ("eth0", [203, 0, 113, 0], [255, 255, 255, 0], 3),
+        ]);
+        let found: Vec<_> = networks_in(&table).collect();
+        let expected = [
+            ("eth0", Ipv4Addr::new(192, 0, 2, 1)),
+            ("wg0", Ipv4Addr::new(198, 51, 100, 129)),
+        ];
+        assert_eq!(found, expected);
+        for nothing in ["", "Iface\n", "eth0\nwg0 x y z\n", "eth0 0 0 1 0 0 0 zz\n"] {
+            assert_eq!(networks_in(nothing).count(), 0, "{nothing}");
+        }
+    }
+
+    const HOME: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 7);
+    const WLAN: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 8);
+    const TUNNEL: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 2);
+    const CONTAINERS: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
+
+    /// The networks of a computer: its address in each, and whether the card is
+    /// a real one.
+    fn networks(all: &[(Ipv4Addr, bool)]) -> Vec<Network> {
+        let all = all.iter();
+        all.map(|&(address, is_real)| Network { address, is_real })
+            .collect()
+    }
+
+    /// A phone and a lamp are in the network of the home, and not in the
+    /// tunnel through which the computer goes out.
+    #[test]
+    fn the_address_is_the_one_in_the_home_and_the_others_are_named() {
+        let (real, made_up) = (true, false);
+        for (way_out, networks, address, others) in [
+            (Some(HOME), networks(&[(HOME, real)]), Some(HOME), vec![]),
+            (
+                Some(TUNNEL),
+                networks(&[(HOME, real), (TUNNEL, made_up), (CONTAINERS, made_up)]),
+                Some(HOME),
+                vec![TUNNEL],
+            ),
+            // A tunnel that is no network by itself.
+            (
+                Some(TUNNEL),
+                networks(&[(HOME, real)]),
+                Some(HOME),
+                vec![TUNNEL],
+            ),
+            // By cable and by Wi-Fi.
+            (
+                Some(WLAN),
+                networks(&[(HOME, real), (WLAN, real)]),
+                Some(WLAN),
+                vec![HOME],
+            ),
+            // A network without a way out, and a computer that is none itself.
+            (None, networks(&[(HOME, real)]), Some(HOME), vec![]),
+            (
+                Some(CONTAINERS),
+                networks(&[(CONTAINERS, made_up)]),
+                Some(CONTAINERS),
+                vec![],
+            ),
+            (None, networks(&[(CONTAINERS, made_up)]), None, vec![]),
+            (None, vec![], None, vec![]),
+        ] {
+            let found = Addresses::of(way_out, &networks);
+            assert_eq!(found.in_the_home, address);
+            assert_eq!(found.others, others);
+        }
+    }
+
+    #[test]
+    fn a_card_is_real_if_it_or_one_below_it_is_a_device() -> TestResult {
+        let name = format!("cave-home-cards-{}", std::process::id());
+        let cards = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&cards);
+        for folder in [
+            "eth0/device",
+            "eth1/device",
+            "br0/lower_eth0",
+            "vlan5/lower_br0",
+            "docker0/lower_veth1",
+            "veth1",
+            "wg0",
+        ] {
+            std::fs::create_dir_all(cards.join(folder))?;
+        }
+        let real: Vec<&str> = [
+            "eth0", "eth1", "br0", "vlan5", "docker0", "veth1", "wg0", "none",
+        ]
+        .into_iter()
+        .filter(|card| is_real(&cards, card))
+        .collect();
+        std::fs::remove_dir_all(&cards)?;
+        assert_eq!(real, ["eth0", "eth1", "br0", "vlan5"]);
+        Ok(())
+    }
+
+    /// Whatever this computer has: each address is one of its own.
+    #[test]
+    fn the_addresses_found_are_those_of_this_computer() -> TestResult {
+        let found = Addresses::of_this_computer();
+        for address in found.in_the_home.iter().chain(&found.others) {
+            UdpSocket::bind((*address, 0))?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_place_is_written_as_in_the_address_of_a_page() -> TestResult {
         for (host, expected) in [

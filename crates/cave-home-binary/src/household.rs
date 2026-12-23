@@ -428,3 +428,45 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
     }
     stopped.map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    /// The line about the page for a computer with these addresses in other
+    /// networks.
+    fn line(host: Host, others: &[Ipv4Addr]) -> String {
+        where_the_page_is(&Place { host, port: 8123 }, others)
+    }
+
+    #[test]
+    fn the_line_about_the_page_says_what_to_do_with_it() {
+        let hub = Host::Address(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)));
+        let (tunnel, cable) = (
+            Ipv4Addr::new(198, 51, 100, 2),
+            Ipv4Addr::new(203, 0, 113, 4),
+        );
+        let open = "the page of your home is at http://192.0.2.7:8123 — open it on a phone, a \
+                    tablet or a computer";
+        assert_eq!(line(hub.clone(), &[]), open);
+        assert_eq!(
+            line(hub.clone(), &[tunnel]),
+            format!("{open}; if it does not open there, try 198.51.100.2 instead of 192.0.2.7")
+        );
+        assert_eq!(
+            line(hub, &[tunnel, cable]),
+            format!(
+                "{open}; if it does not open there, try 198.51.100.2 or 203.0.113.4 instead of \
+                 192.0.2.7"
+            )
+        );
+        let here = line(Host::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)), &[]);
+        assert!(here.ends_with("only this computer can open it"), "{here}");
+        let nameless = line(Host::Name("hub".to_owned()), &[]);
+        assert!(
+            nameless.contains("the address your router shows"),
+            "{nameless}"
+        );
+    }
+}
