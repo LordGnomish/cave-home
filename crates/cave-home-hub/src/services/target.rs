@@ -14,8 +14,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const ENTITY_ID: &str = "entity_id";
-const AREA_ID: &str = "area_id";
-const DEVICE_ID: &str = "device_id";
+pub const AREA_ID: &str = "area_id";
+pub const DEVICE_ID: &str = "device_id";
 
 /// What a call can be for. The home has nothing yet that the last two could
 /// mean.

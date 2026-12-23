@@ -9,8 +9,12 @@
 //! told what it takes: a lamp that cannot be dimmed hangs on a `switch` in this
 //! home, and goes on with the others in its room. What none of them takes is a
 //! slip, and then nobody is asked.
+//!
+//! Whoever switches a room on means its lamps and not its scenes, of which the
+//! last one would win, nor a script or the siren. Those go on by their names alone
+//! ([`BY_NAME`]).
 
-use super::target::{ENTITY_ID, Named, TARGETS, Target};
+use super::target::{AREA_ID, DEVICE_ID, ENTITY_ID, Named, TARGETS, Target};
 use super::{find, invalid, named_values, running};
 use crate::home::Inner;
 use cave_home_automation::service::{Service, ServiceResponse, service_handler};
@@ -24,6 +28,10 @@ use std::sync::{Arc, Weak};
 const GENERAL: &str = "homeassistant";
 
 const SERVICES: [&str; 3] = ["turn_on", "turn_off", "toggle"];
+
+/// What has an effect of its own when it goes on. In Home Assistant all of it goes
+/// on with the room.
+const BY_NAME: [&str; 3] = ["scene", "script", "siren"];
 
 /// Whether `domain.name` is one of these.
 pub fn is_own(domain: &str, name: &str) -> bool {
@@ -103,7 +111,8 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
 }
 
 /// What `service` of each domain is told that has entities in `found`: all
-/// `fields`, or those it takes if none of its entities is named.
+/// `fields`, or those it takes if none of its entities is named. Of what goes on
+/// [`BY_NAME`] only those that are named are told anything.
 ///
 /// # Errors
 /// There is a field that none of them is told.
@@ -139,6 +148,13 @@ fn shares(
         };
         // The rooms and devices stay: the service finds what it can ask there.
         let mut share = fields.clone();
+        if service != "turn_off" && BY_NAME.contains(&domain.as_str()) {
+            if ids.is_empty() {
+                continue;
+            }
+            share.remove(AREA_ID);
+            share.remove(DEVICE_ID);
+        }
         if ids.is_empty() {
             share.remove(ENTITY_ID);
             for (name, value) in fields {
