@@ -4,7 +4,9 @@
 # one sign-in for the people of the home and the sessions of their browsers,
 # the page with the states of cave-home-hub, the buttons of the devices, the
 # events that keep an open page up to date, and an end for whatever a browser
-# can take.
+# can take. `cave-home run` starts it: its port, the address that a device is
+# told and the lines about the start are in cave-home-binary
+# (src/household.rs, src/network.rs).
 #
 # Port method: first-party. What a server has to answer is in cave-home-portal
 # (src/serving.rs, src/live.rs); how it speaks to a browser is in the public
@@ -31,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 12 entries under [[mapped]], 13 under [[unmapped]].
-fill_ratio          = 0.48
-fill_ratio_basis    = "12 [[mapped]] of 25 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 12 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "12 [[mapped]] of 24 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.48 / (0.48 + (1-0.48)*(1-1.00))
+honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -89,11 +91,6 @@ spec = "What the person at the hub reads, in the words of the home and with noth
 ours = "src/words.rs, src/error.rs, src/settings.rs::Log, docs/ui-language.md"
 
 # ---- unmapped (not in this crate) --------------------------------------------
-
-[[unmapped]]
-area     = "The Portal in the running program"
-priority = "phase-1b"
-note     = "No program starts it yet, only the tests and examples/portal.rs. The port, the address that a device is told and the lines about the start are for cave-home-binary to add."
 
 [[unmapped]]
 area     = "HTTPS"
