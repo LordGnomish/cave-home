@@ -30,6 +30,8 @@ pub enum Mood {
     Refuses(u8),
     /// The same for what begins at this address only.
     RefusesAt(u16, u8),
+    /// The same once.
+    RefusesOnceAt(u16, u8),
     /// It says nothing to what begins at this address.
     SilentAt(u16),
     /// It answers with these bytes behind the number of the question.
@@ -209,7 +211,11 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
             }
             Mood::RefusesAt(at, why) if at == first => vec![question[0] | 0x80, why],
             Mood::SilentAt(at) if at == first => continue,
-            Mood::Well | Mood::RefusesAt(..) | Mood::SilentAt(_) => {
+            Mood::RefusesOnceAt(at, why) if at == first => {
+                shared.model.lock().mood = Mood::Well;
+                vec![question[0] | 0x80, why]
+            }
+            Mood::Well | Mood::RefusesAt(..) | Mood::RefusesOnceAt(..) | Mood::SilentAt(_) => {
                 shared.model.lock().answer(unit, &question)
             }
             Mood::Silent => continue,

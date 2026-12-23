@@ -104,6 +104,11 @@ fn a_new_day_begins_at_midnight_with_what_was_said_last() -> TestResult {
     // The first one begins again at 0 every night.
     meters.say(midnight, Some(0.0), Some(51.5))?;
     assert_eq!(meters.counted(midnight)?, "Some(\"00:00\") 0.0 0.5");
+    // Or it has counted a little already when it is heard first.
+    meters.say(datetime!(2021-06-02 23:59 UTC), Some(9.0), Some(52.0))?;
+    let next = datetime!(2021-06-03 00:02 UTC);
+    meters.say(next, Some(0.3), Some(52.0))?;
+    assert_eq!(meters.counted(next)?, "Some(\"00:00\") 0.3 0.0");
     Ok(())
 }
 

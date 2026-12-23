@@ -4,7 +4,10 @@
 use crate::device::{Device, Mood};
 use crate::roof::{BASE, Chain, RUNNING, at_pace, home, inverter, look_after, place, roof};
 use cave_home_energy::testing::{Log, TestResult, impatient, within};
+use cave_home_hub::Event;
 use cave_home_solar_sunspec::home::{SunSpec, SunSpecConfig};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const POWER: &str = "sensor.roof_8_ac_power";
@@ -363,6 +366,21 @@ async fn a_model_that_is_refused_is_left_out() -> TestResult {
     assert_eq!(home.state(string), None);
     device.is(Mood::Well);
     home.until_it_is(string, "900").await?;
+    // Once is not worth a word.
+    let gone = Arc::new(AtomicUsize::new(0));
+    let count = gone.clone();
+    let listening = home.home.bus().async_listen_dyn(
+        "state_changed",
+        Arc::new(move |event: &Event| {
+            if event.data["entity_id"] == string {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        }),
+    );
+    device.is(Mood::RefusesOnceAt(of_strings, 6));
+    device.is_asked(10).await?;
+    assert_eq!(gone.load(Ordering::SeqCst), 0);
+    drop(listening);
     device.is(Mood::RefusesAt(of_strings, 2));
     home.until_it_is(string, "unavailable").await?;
     device.put(1, OF_INVERTER, &inverter(4000, 10_000, RUNNING));
@@ -418,7 +436,10 @@ async fn a_meter_that_comes_later_is_found() -> TestResult {
     let before = heads();
     device.is_asked(20).await?;
     assert_eq!(heads(), before);
-    home.clock.pass(Duration::from_secs(6 * 60));
+    home.clock.pass(Duration::from_secs(2 * 60));
+    device.is_asked(20).await?;
+    assert_eq!(heads(), before);
+    home.clock.pass(Duration::from_secs(4 * 60));
     device.is_asked(20).await?;
     assert_eq!(heads(), before + 1);
     device.put(1, BASE, &whole);
