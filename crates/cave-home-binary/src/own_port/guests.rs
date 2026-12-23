@@ -68,11 +68,19 @@ impl Guests {
     pub fn take(&self, address: IpAddr, amount: usize) -> Option<Guest> {
         let amount = amount.min(self.most);
         let counts = self.counts();
-        let has = counts.of(address);
-        if has + amount > self.most || counts.all + amount > self.all {
+        if !self.is_room(&counts, address, amount) {
             return None;
         }
         Some(self.count(counts, address, amount))
+    }
+
+    /// Whether [`Self::take`] would get `amount` for `address` now.
+    pub fn have(&self, address: IpAddr, amount: usize) -> bool {
+        self.is_room(&self.counts(), address, amount.min(self.most))
+    }
+
+    fn is_room(&self, counts: &Counts, address: IpAddr, amount: usize) -> bool {
+        counts.of(address) + amount <= self.most && counts.all + amount <= self.all
     }
 
     /// Count `amount` more for `address`, whether there is so much or not: it is
@@ -206,6 +214,8 @@ mod tests {
         let first = bytes.take("192.0.2.1".parse()?, 40).ok_or("no room")?;
         assert!(bytes.take("192.0.2.1".parse()?, 11).is_none());
         assert!(!bytes.have_no_more_for("192.0.2.1".parse()?));
+        assert!(!bytes.have("192.0.2.1".parse()?, 11));
+        assert!(bytes.have("192.0.2.1".parse()?, 10));
         let second = bytes.take("192.0.2.2".parse()?, 50).ok_or("no room")?;
         assert!(bytes.have_no_more_for("192.0.2.2".parse()?));
         assert!(bytes.take("192.0.2.3".parse()?, 11).is_none());

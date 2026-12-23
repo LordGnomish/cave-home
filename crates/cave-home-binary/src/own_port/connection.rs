@@ -122,11 +122,19 @@ impl Port {
         }
         let is_read_only = matches!(&*request.method, "GET" | "HEAD");
         let mut registry = self.registry.lock().await;
-        // A change is told in any case. So nothing large is changed while there
-        // is no room for the answer.
-        let size = request.body.len();
-        let size = size.max(apirest::weight_of_object(&registry, &request));
-        if !is_read_only && size > SMALL && self.answers.have_no_more_for(caller.from) {
+        // Nothing large is made while there is no room for the answer. That
+        // takes about as much as the objects themselves, or less.
+        let size = match &*request.method {
+            "POST" => request.body.len(),
+            _ => apirest::weight_of_objects(&registry, &request).max(request.body.len()),
+        };
+        let is_room = if is_read_only {
+            self.answers.have(caller.from, size)
+        } else {
+            // It is told in any case what has changed.
+            !self.answers.have_no_more_for(caller.from)
+        };
+        if size > SMALL && !is_room {
             return not_now(NO_ROOM);
         }
         let response = apirest::handle(&mut registry, &request);

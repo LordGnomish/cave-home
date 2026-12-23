@@ -84,9 +84,16 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
     }
 }
 
-/// How much memory the object takes that `req` is about, if it is about one.
-pub(crate) fn weight_of_object(reg: &Registry, req: &HttpRequest) -> usize {
-    path::parse(&req.path).map_or(0, |rp| reg.weight_of(&rp.gvr(), &rp.namespace, &rp.name))
+/// How much memory the objects take that are there and that `req` is about: one,
+/// or all of a kind.
+pub(crate) fn weight_of_objects(reg: &Registry, req: &HttpRequest) -> usize {
+    path::parse(&req.path).map_or(0, |rp| {
+        if rp.is_named() {
+            reg.weight_of(&rp.gvr(), &rp.namespace, &rp.name)
+        } else {
+            reg.weight_of_kind(&rp.gvr())
+        }
+    })
 }
 
 /// What is at `path` besides the objects: how the home is, its version, and

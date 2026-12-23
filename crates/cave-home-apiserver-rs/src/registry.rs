@@ -210,6 +210,13 @@ impl Registry {
             .map_or(0, |stored| stored.weight)
     }
 
+    /// The bytes of all objects of a kind.
+    #[must_use]
+    pub fn weight_of_kind(&self, gvr: &GroupVersionResource) -> usize {
+        let there = self.stores.get(gvr).into_iter().flat_map(BTreeMap::values);
+        there.map(|stored| stored.weight).sum()
+    }
+
     /// The bytes of the history of a kind.
     #[must_use]
     pub fn history_weight(&self, gvr: &GroupVersionResource) -> usize {
@@ -1547,6 +1554,34 @@ mod tests {
         assert_eq!(r.weight(), sum(&r)?);
         assert_eq!(r.weight_of(&pods(), "default", "b"), r.weight());
         assert_eq!(r.weight_of(&pods(), "default", "a"), 0);
+        assert_eq!(r.weight_of_kind(&pods()), r.weight());
+        let services = GroupVersionResource::new("", "v1", "services");
+        assert_eq!(r.weight_of_kind(&services), 0);
+        Ok(())
+    }
+
+    /// An object that is going says so, and can be a little more than there is
+    /// room for. Whoever is waited for can still let it go.
+    #[test]
+    fn an_object_that_is_going_can_change_without_room() -> TestResult {
+        let mut waited_for = noted("a", 1000);
+        let finalizers = obj([
+            ("name", Value::from("a")),
+            ("namespace", Value::from("default")),
+            ("finalizers", Value::Array(vec![Value::from("wait")])),
+        ]);
+        waited_for.insert("metadata", finalizers);
+        let made = Registry::new().create(&pods(), waited_for.clone())?;
+        let mut r = Registry::with_limits(Limits {
+            objects: made.weight(),
+            ..Limits::default()
+        });
+        r.create(&pods(), waited_for)?;
+        let (mut object, is_gone) = r.delete(&pods(), "default", "a")?;
+        assert!(!is_gone && r.weight() > r.limits().objects);
+        object.insert("note", Value::from("x".repeat(999)));
+        r.update(&pods(), object)?;
+        assert!(r.weight() > r.limits().objects);
         Ok(())
     }
 
