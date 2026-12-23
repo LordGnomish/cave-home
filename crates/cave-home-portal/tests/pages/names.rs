@@ -85,6 +85,7 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         theme: &theme,
         lang,
         form_token: name,
+        refused: None,
     }
     .home(&HomeView {
         home: &home,
@@ -123,6 +124,7 @@ fn device_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::erro
         theme: &theme,
         lang,
         form_token: name,
+        refused: None,
     }
     .device(&DeviceView {
         device: &lamp,
@@ -155,6 +157,7 @@ fn room_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error:
         theme: &theme,
         lang,
         form_token: name,
+        refused: None,
     }
     .room(&RoomView {
         room: &room,
@@ -348,6 +351,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
             theme: &theme,
             lang: Lang::En,
             form_token: &name,
+            refused: None,
         };
         for entry in [
             Entry::First { name: &name },

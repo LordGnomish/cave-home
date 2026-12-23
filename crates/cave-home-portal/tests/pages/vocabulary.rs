@@ -8,7 +8,7 @@ use crate::{
 };
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
-use cave_home_portal::page::{Entry, Problem};
+use cave_home_portal::page::{Entry, Pages, Problem};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
@@ -66,6 +66,8 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
     ];
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);
+        let refused = Some(problem);
+        all.push(html::document(&Pages { refused, ..pages }.sign_out())?);
     }
     for (domain, state) in devices_with_a_page() {
         all.push(page_of_a_device(domain, state, lang)?);

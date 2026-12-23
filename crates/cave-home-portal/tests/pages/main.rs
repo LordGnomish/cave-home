@@ -18,6 +18,7 @@ mod room;
 mod serving;
 mod sign_out;
 mod vocabulary;
+mod way_back;
 
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
@@ -153,6 +154,7 @@ const fn pages(theme: &Theme, lang: Lang) -> Pages<'_> {
         theme,
         lang,
         form_token: FORM_TOKEN,
+        refused: None,
     }
 }
 
