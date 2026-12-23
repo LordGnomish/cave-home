@@ -29,9 +29,12 @@ impl Pace {
         }
     }
 
-    /// Begin again, with short pauses.
+    /// Begin again, with short pauses. A round that comes sooner anyway is not
+    /// put off.
     pub fn restart(&mut self, now: Instant, random: &mut Rng) {
+        let next = self.next;
         *self = Self::new(self.first, self.longest, now, random);
+        self.next = self.next.min(next);
     }
 
     pub const fn next(&self) -> Instant {

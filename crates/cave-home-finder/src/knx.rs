@@ -112,7 +112,7 @@ pub mod tests {
         bytes.extend([54, 1, 2, 0, 0x11, 0xfa, 0, 0]);
         bytes.extend(serial);
         bytes.extend([224, 0, 23, 12]);
-        bytes.extend([0x02, 0, 0x5e, 0xaa, 0, 0x30]);
+        bytes.extend([0x02, 0, 0x5e, 0xaa, 0, 0x2c_u8.wrapping_add(serial[5])]);
         let mut text: Vec<u8> = name
             .chars()
             .map(|character| u8::try_from(u32::from(character)).unwrap_or(b'?'))
