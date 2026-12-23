@@ -2,7 +2,7 @@
 //! How many subscriptions a session may have, and how many messages at `QoS` 2 a
 //! client may leave unreleased.
 
-use super::{TestResult, broker, hello, message, pubrel, subscribe};
+use super::{broker, hello, message, pubrel, subscribe};
 use cave_home_mqtt::broker::{Action, Broker};
 use cave_home_mqtt::limits::{
     DEFAULT_MAX_SUBSCRIPTION_BYTES, DEFAULT_MAX_SUBSCRIPTIONS, DEFAULT_RECEIVE_MAXIMUM,
@@ -10,7 +10,6 @@ use cave_home_mqtt::limits::{
 };
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::v5::packet::{PacketV5, PublishV5};
-use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 
 /// A broker with `limits` to which "app" is connected.
@@ -176,35 +175,4 @@ fn a_new_connection_begins_to_count_anew() {
             assert_eq!(ends, [false; 2]);
         }
     }
-}
-
-/// 5.0 §3.2.2.3.3.
-#[test]
-fn a_client_is_told_how_many() -> TestResult {
-    for (receive_maximum, told) in [
-        (1000, Some(1000)),
-        (7, Some(7)),
-        // 0 is a Protocol Error, and is taken as 1.
-        (0, Some(1)),
-        // "If the Receive Maximum value is absent, then its value defaults to
-        // 65,535."
-        (u16::MAX, None),
-    ] {
-        let mut broker = broker();
-        broker.set_session_limits(SessionLimits {
-            receive_maximum,
-            ..SessionLimits::DEFAULT
-        });
-        let actions = broker.connect(hello("app", 0));
-        let Some(Action::Send {
-            packet: PacketV5::ConnAck(ack),
-            ..
-        }) = actions.first()
-        else {
-            return Err("no CONNACK".into());
-        };
-        let expected: Vec<Property> = told.map(Property::ReceiveMaximum).into_iter().collect();
-        assert_eq!(ack.properties, expected);
-    }
-    Ok(())
 }

@@ -140,7 +140,7 @@ fn how_soon_something_has_to_be_on_disk() -> TestResult {
 fn a_calendar_that_is_wrong_after_a_restart() -> TestResult {
     for (set, left) in [
         // By the calendar no time has passed, and nobody knows how much has.
-        (-super::SOME_DAY.cast_signed(), Some(1000)),
+        (-1_710_000_000_000, Some(1000)),
         (-3_600_000, Some(1000)),
         (0, Some(1000)),
         (100_000, Some(900)),

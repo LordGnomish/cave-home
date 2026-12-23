@@ -42,19 +42,19 @@ async fn answer(
 
 /// 0x89, Server busy (5.0 §3.2.2.2); 3.1.1 has 0x03, Server unavailable
 /// (§3.2.2.3).
-const fn busy(version: Version) -> Option<u8> {
+const fn busy(version: Version) -> u8 {
     match version {
-        Version::V5 => Some(0x89),
-        Version::V311 => Some(0x03),
+        Version::V5 => 0x89,
+        Version::V311 => 0x03,
     }
 }
 
 /// 0x97, Quota exceeded: it is about this client's address and will not be
 /// better for waiting.
-const fn too_many_from_there(version: Version) -> Option<u8> {
+const fn too_many_from_there(version: Version) -> u8 {
     match version {
-        Version::V5 => Some(0x97),
-        Version::V311 => Some(0x03),
+        Version::V5 => 0x97,
+        Version::V311 => 0x03,
     }
 }
 
@@ -86,7 +86,7 @@ async fn a_device_too_many_is_told_so_and_the_others_stay() -> TestResult {
         for address in [HERE, THERE] {
             let device = from(address, home.address).await?;
             let (mut device, code) = answer(device, version, "d").await?;
-            assert_eq!(code, busy(version));
+            assert_eq!(code, Some(busy(version)));
             assert_eq!(device.next().await?, None);
         }
         for device in &mut there {
@@ -118,9 +118,9 @@ async fn one_address_does_not_take_all_the_room() -> TestResult {
         for (client_id, address, expected) in [
             ("a", HERE, Some(0)),
             ("b", HERE, Some(0)),
-            ("c", HERE, too_many_from_there(version)),
+            ("c", HERE, Some(too_many_from_there(version))),
             ("d", THERE, Some(0)),
-            ("e", HERE, too_many_from_there(version)),
+            ("e", HERE, Some(too_many_from_there(version))),
         ] {
             let device = from(address, home.address).await?;
             let (device, code) = answer(device, version, client_id).await?;
@@ -152,6 +152,10 @@ async fn a_device_that_comes_back_finds_its_place() -> TestResult {
         let (mut device, code) = answer(device, version, "a").await?;
         assert_eq!(code, Some(0), "{version:?}");
         device.expect_nothing().await?;
+        // The other one is where it was.
+        for device in &mut before[1..] {
+            device.expect_nothing().await?;
+        }
     }
     Ok(())
 }
@@ -209,7 +213,7 @@ async fn the_log_says_that_there_are_too_many() -> TestResult {
     let text = "WARN as many devices are connected from one address as your home takes: \
                 others from there are turned away until some leave address=127.0.0.1 limit=4";
     assert_eq!(log.lines(text).len(), 1);
-    there.clear();
+    assert_eq!(there.len(), 18);
     Ok(())
 }
 
@@ -246,6 +250,42 @@ async fn subscriptions_and_unreleased_messages_are_limited() -> TestResult {
             device.expect(&[0xe0, 2, 0x93, 0]).await?;
         }
         assert_eq!(device.next().await?, None);
+    }
+    Ok(())
+}
+
+/// 5.0 §3.2.2.3.3: Receive Maximum (0x21), behind the Maximum Packet Size of 8
+/// MiB (0x27). "If the Receive Maximum value is absent, then its value defaults to
+/// 65,535."
+#[tokio::test]
+async fn a_client_is_told_how_many_messages_it_may_leave_unreleased() -> TestResult {
+    for (receive_maximum, told) in [
+        (None, &[0x21, 0x03, 0xe8][..]),
+        (Some(7), &[0x21, 0x00, 0x07]),
+        // 0 would be a Protocol Error.
+        (Some(0), &[0x21, 0x00, 0x01]),
+        (Some(u16::MAX), &[]),
+    ] {
+        let mut server = server();
+        if let Some(count) = receive_maximum {
+            server = server.with_receive_maximum(count);
+        }
+        let home = Home::of(server).await?;
+        for version in VERSIONS {
+            let mut device = from(HERE, home.address).await?;
+            device
+                .send(&version.connect(&format!("{version:?}")))
+                .await?;
+            let properties = [&[0x27, 0x00, 0x80, 0x00, 0x00][..], told].concat();
+            let expected = match version {
+                Version::V5 => {
+                    let length = u8::try_from(properties.len())?;
+                    [&[0x20, length + 3, 0, 0, length][..], &properties].concat()
+                }
+                Version::V311 => vec![0x20, 2, 0, 0],
+            };
+            device.expect(&expected).await?;
+        }
     }
     Ok(())
 }

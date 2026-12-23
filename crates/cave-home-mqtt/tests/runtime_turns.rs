@@ -205,9 +205,9 @@ async fn a_hook_that_panics_on_a_packet_of_a_device_costs_it_nothing_else() -> T
     for (first, answer) in [(0x32, 0x40), (0x34, 0x50)] {
         let publish = [first, 0x06, 0x00, 0x01, b't', 0x00, 0x07, 0x00];
         device.write_all(&publish).await?;
-        let mut ack = [0; 5];
+        let mut ack = [0; 6];
         within("the answer", device.read_exact(&mut ack)).await??;
-        assert_eq!(ack[..], [answer, 0x03, 0x00, 0x07, 0x83]);
+        assert_eq!(ack, [answer, 0x04, 0x00, 0x07, 0x83, 0x00]);
     }
     // And one the hook has no trouble with.
     device

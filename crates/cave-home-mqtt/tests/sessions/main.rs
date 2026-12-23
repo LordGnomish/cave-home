@@ -27,8 +27,8 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::v5::packet::{
-    ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5,
-    RetainHandling, SubscribeV5, SubscriptionV5,
+    ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PubRelV5,
+    PublishV5, RetainHandling, SubscribeV5, SubscriptionV5,
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
@@ -117,6 +117,14 @@ const fn pubrec(packet_id: u16, reason_code: ReasonCode) -> PacketV5 {
 
 const fn pubcomp(packet_id: u16) -> PacketV5 {
     PacketV5::PubComp(PubCompV5 {
+        packet_id,
+        reason_code: ReasonCode::Success,
+        properties: vec![],
+    })
+}
+
+const fn pubrel(packet_id: u16) -> PacketV5 {
+    PacketV5::PubRel(PubRelV5 {
         packet_id,
         reason_code: ReasonCode::Success,
         properties: vec![],

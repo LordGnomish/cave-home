@@ -8,6 +8,7 @@
 use crate::storage::Found;
 use std::fmt::{self, Display, Formatter};
 use std::io;
+use std::net::IpAddr;
 
 /// As much of a client identifier as is written, in characters. A server has
 /// to take identifiers of up to 23 (5.0 and 3.1.1 `[MQTT-3.1.3-5]`), and
@@ -31,6 +32,24 @@ pub(super) fn no_room_for_retained(client_id: &str) {
         client = %Client(client_id),
         "too many retained messages are kept: there was no room for one of this client, \
          and there is none for new topics until others are removed"
+    );
+}
+
+/// There are as many connections as the server takes.
+pub(super) fn too_many_connections(limit: usize) {
+    tracing::warn!(
+        limit,
+        "as many devices are connected as your home takes: others are turned away until some leave"
+    );
+}
+
+/// There are as many connections from `address` as the server takes.
+pub(super) fn too_many_from(address: IpAddr, limit: usize) {
+    tracing::warn!(
+        %address,
+        limit,
+        "as many devices are connected from one address as your home takes: others from there \
+         are turned away until some leave"
     );
 }
 

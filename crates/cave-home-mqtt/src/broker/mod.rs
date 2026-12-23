@@ -47,6 +47,7 @@ use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::{NonZeroU16, NonZeroU32};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -196,6 +197,21 @@ impl Broker {
     #[must_use]
     pub const fn retained_limits(&self) -> RetainedLimits {
         self.retained.limits()
+    }
+
+    /// Whether `connect` comes from somebody the broker knows. Nothing happens
+    /// by this, and [`Self::connect`] asks again.
+    #[must_use]
+    pub fn signs_in(&self, connect: &ConnectV5) -> bool {
+        let password = connect.password.as_deref();
+        self.auth
+            .authenticate(connect.username.as_deref(), password)
+    }
+
+    /// `count` messages for a client have been left out on their way to it, for
+    /// the [metrics](BrokerMetrics::deliveries_dropped).
+    pub const fn have_been_left_out(&mut self, count: u64) {
+        self.metrics.on_deliveries_dropped(count);
     }
 
     /// The client identifier of the client whose message was the first one not
@@ -401,6 +417,7 @@ impl Broker {
                 sess.username = username;
             }
             sess.outgoing.connect(intake);
+            sess.earlier.clone_from(&sess.incoming_qos2);
         }
         self.away.remove(&client_id);
         if let Some(w) = will {
@@ -413,9 +430,7 @@ impl Broker {
         self.note_session(&client_id);
 
         self.metrics.on_client_connected();
-        if let Some(h) = self.hook.clone() {
-            h.on_connect(&client_id);
-        }
+        self.tell(|hook| hook.on_connect(&client_id));
 
         let mut props = Vec::new();
         if assigned {
@@ -530,6 +545,14 @@ impl Broker {
         will.filter(|w| session_ends || will_delay_from(&w.properties) == 0)
     }
 
+    /// Tell the hook what is happening. That goes on whatever the hook does with
+    /// it, a panic included.
+    fn tell(&self, news: impl FnOnce(&dyn BrokerHook)) {
+        if let Some(hook) = self.hook.as_deref() {
+            let _ = catch_unwind(AssertUnwindSafe(|| news(hook)));
+        }
+    }
+
     // ---- Clients inside the process --------------------------------------
 
     /// Connect a client that lives in this process, under `name`, and return
@@ -558,9 +581,7 @@ impl Broker {
         session.local = true;
         self.sessions.insert(client_id.clone(), session);
         self.metrics.on_client_connected();
-        if let Some(h) = self.hook.clone() {
-            h.on_connect(&client_id);
-        }
+        self.tell(|hook| hook.on_connect(&client_id));
         Some(client_id)
     }
 
@@ -620,6 +641,7 @@ impl Broker {
                 // Publisher released a QoS 2 message: complete the handshake.
                 if let Some(s) = self.sessions.get_mut(client_id) {
                     s.recalled.remove(&r.packet_id);
+                    s.earlier.remove(&r.packet_id);
                     s.noted.progress &= !s.incoming_qos2.remove(&r.packet_id);
                 }
                 self.note_session(client_id);
@@ -758,6 +780,11 @@ impl Broker {
                 reason_codes.push(ReasonCode::NotAuthorized);
                 continue;
             }
+            let session = self.sessions.get(client_id);
+            if !session.is_none_or(|sess| sess.has_room_for(&sub.topic_filter, &self.limits)) {
+                reason_codes.push(ReasonCode::QuotaExceeded);
+                continue;
+            }
             let granted = qos_min(sub.qos, self.config.max_qos);
             let stored = SubscriptionV5 {
                 qos: granted,
@@ -768,9 +795,7 @@ impl Broker {
                 .get_mut(client_id)
                 .is_some_and(|sess| sess.add_subscription(stored));
             reason_codes.push(granted_code(granted));
-            if let Some(h) = self.hook.clone() {
-                h.on_subscribe(client_id, &sub.topic_filter);
-            }
+            self.tell(|hook| hook.on_subscribe(client_id, &sub.topic_filter));
 
             let send_retained = match sub.retain_handling {
                 RetainHandling::SendOnSubscribe => true,
@@ -865,9 +890,25 @@ impl Broker {
             })
     }
 
+    /// Whether `client_id` has as many messages at `QoS` 2 unreleased as it may
+    /// have: the Receive Maximum of the broker on one connection (§4.9), and
+    /// twice that with those that are left from earlier ones. A client that
+    /// comes back releases these before it sends anything new (§4.6).
+    fn leaves_too_many(&self, client_id: &str) -> bool {
+        let max = usize::from(self.limits.receive_maximum.max(1));
+        self.sessions.get(client_id).is_some_and(|sess| {
+            let all = sess.incoming_qos2.len();
+            all - sess.earlier.len() >= max || all >= 2 * max
+        })
+    }
+
     /// Whether the broker takes the message `p` of the client `client_id`:
     /// its topic name is valid, the hook lets it pass, and the topic rules
     /// allow it. Nothing has been stored or routed yet.
+    ///
+    /// When the hook panics it has not let the message pass. A device is told so
+    /// with 0x83, Implementation specific error (§3.4.2.1), and is served as
+    /// before.
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken.
@@ -878,17 +919,30 @@ impl Broker {
         self.metrics.on_message_received(p.payload.len());
 
         // Automation hook may veto the message (§ cave-home integration).
-        if let Some(h) = self.hook.clone() {
-            let decision = h.on_publish(&PublishEvent {
+        if let Some(hook) = &self.hook {
+            let event = PublishEvent {
                 client_id,
                 topic: &p.topic,
                 qos: p.qos,
                 retain: p.retain,
                 payload: &p.payload,
-            });
-            if decision == PublishDecision::Reject {
-                self.metrics.on_message_dropped();
-                return Err(ReasonCode::NotAuthorized);
+            };
+            match catch_unwind(AssertUnwindSafe(|| hook.on_publish(&event))) {
+                Ok(PublishDecision::Accept) => {}
+                Ok(PublishDecision::Reject) => {
+                    self.metrics.on_message_dropped();
+                    return Err(ReasonCode::NotAuthorized);
+                }
+                Err(panic) => {
+                    self.metrics.on_message_dropped();
+                    let session = self.sessions.get(client_id);
+                    // The part of the program that has published it is told in
+                    // the way programs are.
+                    if session.is_some_and(|sess| sess.local) {
+                        resume_unwind(panic);
+                    }
+                    return Err(ReasonCode::ImplementationSpecificError);
+                }
             }
         }
 
@@ -940,6 +994,13 @@ impl Broker {
     fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
         if let Some(pid) = p.packet_id.filter(|_| self.has_received(client_id, p)) {
             return vec![pubrec(client_id, pid, ReasonCode::Success)];
+        }
+        // §3.3.4: it was told how many it may leave unreleased.
+        if p.qos == QoS::ExactlyOnce && self.leaves_too_many(client_id) {
+            return vec![Action::Drop {
+                client_id: client_id.to_owned(),
+                reason: ReasonCode::ReceiveMaximumExceeded,
+            }];
         }
         if let Err(reason) = self.admit_publish(client_id, p) {
             return ack_publish_error(client_id, p, reason);
@@ -1145,9 +1206,7 @@ impl Broker {
         let is_stored = sess.session_expiry_secs != 0;
         let bytes = sess.outgoing.bytes();
         self.metrics.on_client_disconnected();
-        if let Some(h) = self.hook.clone() {
-            h.on_disconnect(client_id);
-        }
+        self.tell(|hook| hook.on_disconnect(client_id));
         if is_stored {
             let end = self.end_of(client_id);
             self.away.insert(client_id, end, bytes);

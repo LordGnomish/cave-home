@@ -6,6 +6,8 @@
 //! 0) that is also while the client is offline.
 
 use crate::broker::outgoing::Outgoing;
+use crate::limits::SessionLimits;
+use crate::memory::allocation;
 use crate::v5::packet::SubscriptionV5;
 use std::collections::HashSet;
 
@@ -31,6 +33,8 @@ pub struct Session {
     /// Those of them that were on disk when the power failed. The client may
     /// have released them since, and used them for something new.
     pub(super) recalled: HashSet<u16>,
+    /// Those of them that came on an earlier connection.
+    pub(super) earlier: HashSet<u16>,
     /// What the place on disk knows of the session.
     pub(super) noted: Noted,
 }
@@ -59,6 +63,7 @@ impl Session {
             outgoing: Outgoing::default(),
             incoming_qos2: HashSet::new(),
             recalled: HashSet::new(),
+            earlier: HashSet::new(),
             noted: Noted::default(),
         }
     }
@@ -66,6 +71,21 @@ impl Session {
     /// Whether the session outlasts its connection (§3.1.2.11.2).
     pub(super) const fn is_kept(&self) -> bool {
         self.session_expiry_secs != 0 && !self.local
+    }
+
+    /// Whether the session may have a subscription to `filter`: it has one
+    /// already, or it is within `limits` with one more. There is no limit for a
+    /// client inside the process.
+    #[must_use]
+    pub fn has_room_for(&self, filter: &str, limits: &SessionLimits) -> bool {
+        let memory = |filter: &str| size_of::<SubscriptionV5>() + allocation(filter.len());
+        let has_it = |sub: &SubscriptionV5| sub.topic_filter == filter;
+        let all = self.subscriptions.iter();
+        let together: usize = all.map(|sub| memory(&sub.topic_filter)).sum();
+        self.local
+            || self.subscriptions.len() < limits.max_subscriptions
+                && together + memory(filter) <= limits.max_subscription_bytes
+            || self.subscriptions.iter().any(has_it)
     }
 
     /// Add or replace a subscription by topic filter. Returns `true` if a
