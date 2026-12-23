@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::RwLock;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 pub use hands::TestClock;
 pub use times::{Weekday, time_of_day};
@@ -119,12 +119,6 @@ impl Clock {
         self.0.alarms.has_moved();
     }
 
-    /// `moment` as people in the time zone of this clock write it.
-    #[must_use]
-    pub fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
-        self.0.face.zone.show(moment)
-    }
-
     /// Waits for `time` from now on. It is no matter for this whether somebody
     /// sets the clock.
     pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + use<> {
@@ -142,6 +136,29 @@ impl Clock {
     #[must_use]
     pub fn running(&self) -> Duration {
         self.0.face.hands.read().running
+    }
+
+    /// `moment` as people in the time zone of this clock write it.
+    #[must_use]
+    pub fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
+        self.0.face.zone.show(moment)
+    }
+
+    /// What people call the time of this clock at `moment`: `CET`, `CEST`.
+    pub(crate) fn zone_name_at(&self, moment: OffsetDateTime) -> String {
+        self.0.face.zone.name_at(moment)
+    }
+
+    /// How far this clock is from UTC when it shows `wall`.
+    pub(crate) fn offset_at(&self, wall: PrimitiveDateTime) -> UtcOffset {
+        self.0.face.zone.offset_at(wall)
+    }
+
+    /// The time in UTC and how long the clock has been running, both of one
+    /// look: whoever compares the two sees whether somebody has set it.
+    pub(crate) fn look(&self) -> (OffsetDateTime, Duration) {
+        let reading = self.0.face.hands.read();
+        (reading.shown, reading.running)
     }
 
     pub(crate) fn utc_now(&self) -> OffsetDateTime {

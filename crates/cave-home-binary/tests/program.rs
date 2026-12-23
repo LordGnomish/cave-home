@@ -870,7 +870,8 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
     let data_dir = Scratch::new()?;
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
     let (api, devices) = free_places(own_address())?;
-    for (content, reason) in [("rooms", "damaged"), ("{\"version\":2}", "newer version")] {
+    let newer = format!("{{\"version\":{}}}", cave_home_hub::FILE_VERSION + 1);
+    for (content, reason) in [("rooms", "damaged"), (&*newer, "newer version")] {
         fs::write(&path, content)?;
         let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
         let message = refused(&output);
@@ -1522,6 +1523,44 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     Ok(())
 }
 
+/// The page of the home and `cave-home devices` show the name of a room. A rule
+/// goes by its id, which stays when somebody gives it another name. So the line
+/// has what to write, and not that the home does not know the room.
+#[test]
+fn a_room_that_is_called_by_its_name_is_said_with_what_to_write() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let known = data_dir.path().join(cave_home_hub::FILE_NAME);
+    let rooms = r#""rooms": [{ "id": "hall", "name": "Entrance" },
+        { "id": "living_room", "name": "Living room" }]"#;
+    let content = fs::read_to_string(&known)?;
+    let before = r#""rooms": [{ "id": "hall", "name": "Hall" }]"#;
+    assert!(content.contains(before), "{content}");
+    fs::write(&known, content.replace(before, rooms))?;
+    let text = [
+        for_a_room("Evening", "Living room"),
+        for_a_room("Night", "[living room, hall, loft]"),
+        for_a_room("Morning", "Living room"),
+        for_a_room("Noon", "\"entrance\""),
+    ]
+    .concat();
+    fs::write(data_dir.path().join(RULES), text)?;
+    let said = about_rules(data_dir.path())?;
+    let expected = [
+        "line 1, rule \"Evening\" and 1 more rule: the room `Living room` is `living_room` in a \
+         rule: write `area_id: living_room`"
+            .to_owned(),
+        "line 10, rule \"Night\": the room `living room` is `living_room` in a rule: write \
+         `area_id: living_room`"
+            .to_owned(),
+        format!("line 10, rule \"Night\": your home does not know the room `loft` {UNKNOWN_ROOM}"),
+        "line 28, rule \"Noon\": the room `entrance` is `hall` in a rule: write `area_id: hall`"
+            .to_owned(),
+    ];
+    let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
+    assert_eq!(said[..said.len() - 1], expected);
+    Ok(())
+}
+
 #[test]
 fn what_the_home_has_is_not_worth_a_line() -> TestResult {
     let data_dir = home_with_stairs()?;
@@ -1969,6 +2008,29 @@ fn the_devices_are_listed_with_what_they_are_called_in_a_rule() -> TestResult {
     Ok(())
 }
 
+/// The home remembers a lamp that is without its light at the moment, for when
+/// it has it again. Until then no rule can use it.
+#[test]
+fn what_is_out_of_the_home_at_the_moment_is_not_listed() -> TestResult {
+    let data_dir = home_with_a_kitchen()?;
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig {
+        data_dir: data_dir.path().to_owned(),
+    })?;
+    let attic = cave_home_hub::NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "attic".to_owned(),
+        domain: "light".to_owned(),
+        name: "Attic".to_owned(),
+        device: None,
+    };
+    home.add(attic, None)?.remove()?;
+    tokio::runtime::Runtime::new()?.block_on(home.stop())?;
+    let written = fs::read_to_string(data_dir.path().join(cave_home_hub::FILE_NAME))?;
+    assert!(written.contains("light.attic"), "{written}");
+    assert_eq!(devices(data_dir.path())?, (KITCHEN.to_owned(), 0));
+    Ok(())
+}
+
 #[test]
 fn a_home_that_knows_no_device_yet_lists_none() -> TestResult {
     let scratch = Scratch::new()?;
@@ -1994,7 +2056,7 @@ fn names_that_cannot_be_read_are_a_message() -> TestResult {
         (|path| fs::write(path, "rooms"), "damaged"),
         (|path| fs::write(path, "{ \"version\": 1 }"), "damaged"),
         (
-            |path| fs::write(path, "{ \"version\": 2 }"),
+            |path| fs::write(path, "{ \"version\": 99 }"),
             "newer version",
         ),
         (|path| fs::create_dir(path), "cannot be read"),
@@ -2165,11 +2227,9 @@ fn a_home_for_this_computer_says_nothing_about_others() -> TestResult {
 #[test]
 fn a_command_that_is_not_ready_yet_says_so_and_fails() -> TestResult {
     let scratch = Scratch::new()?;
-    let copy = scratch.path().join("copy");
-    let copy = copy.to_string_lossy();
     let invite = "invite-from-the-other-home";
     // The command, as it is typed, and what did not happen.
-    let commands: [(&[&str], &str, &str); 6] = [
+    let commands: [(&[&str], &str, &str); 3] = [
         (&["status"], "`status`", "nothing was changed"),
         (&["node", "list"], "`node list`", "nothing was changed"),
         (
@@ -2177,9 +2237,6 @@ fn a_command_that_is_not_ready_yet_says_so_and_fails() -> TestResult {
             "`node join`",
             "nothing was changed",
         ),
-        (&["backup"], "`backup`", "no copy was made"),
-        (&["backup", &copy], "`backup`", "no copy was made"),
-        (&["restore", &copy], "`restore`", "nothing was put back"),
     ];
     for (arguments, name, not_done) in commands {
         let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
