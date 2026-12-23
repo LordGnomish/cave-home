@@ -317,8 +317,12 @@ impl Reader<'_> {
         })
     }
 
-    /// The entities, rooms and devices in `target`.
     fn aim_of(&mut self, given: &Given<'_>, line: Option<Line<'_>>) -> Read<Aim> {
+        self.target_of(given, line.map(|line| line.kinds()).unwrap_or_default())
+    }
+
+    /// The entities, rooms and devices in `target`, those of `kinds`.
+    pub(super) fn target_of(&mut self, given: &Given<'_>, kinds: Vec<Kind>) -> Read<Aim> {
         let spot = Spot::from(self.need(given, "target")?);
         if !matches!(spot.node.value, Value::Fields(_)) {
             return Err(self.wrong(spot, Expected::Fields));
@@ -337,7 +341,7 @@ impl Reader<'_> {
             entity_ids: entity_ids.transpose()?.unwrap_or_default(),
             device_ids: Vec::new(),
             area_ids: area_ids.transpose()?.unwrap_or_default(),
-            kinds: line.map(|line| line.kinds()).unwrap_or_default(),
+            kinds,
         })
     }
 

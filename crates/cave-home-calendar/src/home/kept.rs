@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The last good content of a calendar from the internet, on the disk of the
+//! home. A home that starts without internet has its calendars all the same.
+//!
+//! There are two files for each calendar, which only the home can read:
+//! `bins.ics` as the server has sent it, and `bins.json` with what the server
+//! has said about it. The address is in neither of them.
+
+use super::address::{Address, mark};
+use super::fetch::Marks;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, ErrorKind, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The folder below that of the home.
+const FOLDER: &str = "calendars-kept";
+
+/// Where the calendars of a home are kept. A clone is the same place.
+#[derive(Debug, Clone)]
+pub struct Shelf {
+    folder: PathBuf,
+    /// Whether something is put there still. Held while it is.
+    is_open: Arc<Mutex<bool>>,
+}
+
+/// What was kept.
+#[derive(Debug)]
+pub struct Kept {
+    pub bytes: Vec<u8>,
+    /// None if this may not be what the server has said them about.
+    pub marks: Marks,
+    /// When the server was asked last, as a second of its own.
+    pub asked: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Note {
+    /// The marks of the address and of the content, which do not say them.
+    address: String,
+    content: String,
+    #[serde(flatten)]
+    marks: Marks,
+    asked: i64,
+}
+
+impl Shelf {
+    pub fn below(folder: &Path) -> Self {
+        Self {
+            folder: folder.join(FOLDER),
+            is_open: Arc::new(Mutex::new(true)),
+        }
+    }
+
+    /// Wait until what is being put there is there. Nothing is afterwards:
+    /// another home may have the folder.
+    pub fn close(&self) {
+        *self.is_open.lock() = false;
+    }
+
+    fn calendar(&self, id: &str) -> PathBuf {
+        self.folder.join(format!("{id}.ics"))
+    }
+
+    fn note(&self, id: &str) -> PathBuf {
+        self.folder.join(format!("{id}.json"))
+    }
+
+    /// What was kept of the calendar `id`, if it was at `address`.
+    pub fn take(&self, id: &str, address: &Address) -> Option<Kept> {
+        let note = fs::read(self.note(id)).ok()?;
+        let note: Note = serde_json::from_slice(&note).ok()?;
+        let bytes = fs::read(self.calendar(id)).ok()?;
+        if note.address != address.mark() {
+            return None;
+        }
+        let is_whole = note.content == mark(&bytes);
+        Some(Kept {
+            marks: if is_whole {
+                note.marks
+            } else {
+                Marks::default()
+            },
+            bytes,
+            asked: if is_whole { note.asked } else { 0 },
+        })
+    }
+
+    /// Keep `bytes`, or what is there already if nothing has changed.
+    ///
+    /// # Errors
+    /// The disk does not take it.
+    pub fn put(
+        &self,
+        id: &str,
+        address: &Address,
+        bytes: Option<&[u8]>,
+        marks: &Marks,
+        asked: i64,
+    ) -> io::Result<()> {
+        let is_open = self.is_open.lock();
+        if !*is_open {
+            return Ok(());
+        }
+        cave_home_files::create_folder(&self.folder)?;
+        let content = if let Some(bytes) = bytes {
+            write(&self.calendar(id), bytes)?;
+            mark(bytes)
+        } else {
+            mark(&fs::read(self.calendar(id))?)
+        };
+        let note = Note {
+            address: address.mark(),
+            content,
+            marks: marks.clone(),
+            asked,
+        };
+        write(&self.note(id), &serde_json::to_vec(&note)?)?;
+        drop(is_open);
+        Ok(())
+    }
+
+    /// Forget everything but the calendars `ids`: what somebody has taken out
+    /// of the home does not stay on its disk.
+    pub fn forget_others(&self, ids: &[&str]) {
+        let Ok(files) = fs::read_dir(&self.folder) else {
+            return;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            let is_ours = path
+                .extension()
+                .is_some_and(|end| end == "ics" || end == "json");
+            let id = path.file_stem().and_then(|name| name.to_str());
+            if is_ours && id.is_some_and(|id| !ids.contains(&id)) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Write a file so that whoever reads it finds the whole one, or the one from
+/// before.
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    match fs::remove_file(&new) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = cave_home_files::create(&new)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&new, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another home may have the folder once this one has let go of it.
+    #[test]
+    fn nothing_is_put_there_after_the_end() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("cave-home-calendar-shelf-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        let address = Address::new("https://example.org/bins.ics")?;
+        let shelf = Shelf::below(&folder);
+        let kept = |shelf: &Shelf| shelf.take("bins", &address).map(|kept| kept.bytes);
+        shelf.put("bins", &address, Some(b"one"), &Marks::default(), 0)?;
+        shelf.close();
+        shelf.put("bins", &address, Some(b"two"), &Marks::default(), 0)?;
+        assert_eq!(kept(&shelf).as_deref(), Some(&b"one"[..]));
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+}

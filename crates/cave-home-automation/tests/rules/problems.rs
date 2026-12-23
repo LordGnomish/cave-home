@@ -126,7 +126,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
     - trigger: state
       entity_id: Kitchen lamp
       form: "on"
-    - trigger: calendar
+    - trigger: webhook
       event: start
   actions:
     - action: turn_on
@@ -143,7 +143,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
          line 12, rule \"Bad\": `Kitchen lamp` is not the id of an entity; an id looks like \
          `light.stairs`\n\
          line 13, rule \"Bad\": `form` is not a field of a `state` trigger; did you mean `from`?\n\
-         line 14, rule \"Bad\": a trigger of the kind `calendar` is not possible yet\n\
+         line 14, rule \"Bad\": a trigger of the kind `webhook` is not possible yet\n\
          line 17, rule \"Bad\": `turn_on` is not the name of an action; a name looks like \
          `light.turn_on`\n\
          line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
@@ -438,8 +438,8 @@ fn triggers_that_are_wrong() {
             (
                 "trigger: xyz",
                 "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
-                 `numeric_state`, `time`, `time_pattern`, `event`, `template`, `sun`, `zone` or \
-                 `homeassistant`",
+                 `numeric_state`, `time`, `time_pattern`, `event`, `template`, `sun`, `zone`, \
+                 `homeassistant` or `calendar`",
             ),
             (
                 "trigger: state\nplatform: state\nentity_id: light.a",
@@ -725,7 +725,6 @@ fn triggers_that_are_not_possible_yet() {
         "mqtt",
         "webhook",
         "tag",
-        "calendar",
         "conversation",
         "geo_location",
         "persistent_notification",
@@ -772,6 +771,55 @@ fn triggers_that_have_become_possible() {
     ] {
         assert_eq!(told_of_trigger(&good), "1 rules", "{good}");
     }
+}
+
+#[test]
+fn triggers_by_a_calendar() {
+    let new = "trigger: calendar.event_ended\ntarget:\n  entity_id: calendar.a\n";
+    for good in [
+        "trigger: calendar\nentity_id: calendar.a".to_owned(),
+        "trigger: calendar\nentity_id: calendar.a\nevent: end\noffset: \"-1:30:00\"".to_owned(),
+        new.to_owned(),
+        format!("{new}options:"),
+        format!("{new}options:\n  offset:\n    days: 1\n  offset_type: after"),
+        "trigger: calendar.event_started\ntarget:\n  area_id: hall".to_owned(),
+    ] {
+        assert_eq!(told_of_trigger(&good), "1 rules", "{good}");
+    }
+    check(
+        &[
+            (
+                "trigger: calendar\nevent: start",
+                "line 4, rule \"A\": a `calendar` trigger needs `entity_id`",
+            ),
+            (
+                "trigger: calendar\nentity_id: light.a\nevent: begin",
+                "line 5, rule \"A\": `entity_id` needs the id of a calendar, such as \
+                 `calendar.family`, not `light.a`\n\
+                 line 6, rule \"A\": `event` cannot be `begin`; it can be `start` or `end`",
+            ),
+            (
+                "trigger: calendar\nentity_id: [calendar.a, calendar.b]",
+                "line 5, rule \"A\": `entity_id` needs the id of a calendar, such as \
+                 `calendar.family`, not a list",
+            ),
+            (
+                "trigger: calendar\nentity_id: calendar.a\noffset: soon",
+                "line 6, rule \"A\": `offset` needs a duration such as `\"00:05:00\"` or \
+                 `minutes: 5`, with a minus in front for before, not `soon`",
+            ),
+            (
+                "trigger: calendar\nentity_id: calendar.a\nfor: 5",
+                "line 6, rule \"A\": `for` is not a field of a `calendar` trigger",
+            ),
+            (
+                "trigger: calendar.event_started\ntarget:\n  entity_id: calendar.a\noptions:\n  \
+                 offset: 5\n  offset_type: later",
+                "line 9, rule \"A\": `offset_type` cannot be `later`; did you mean `after`?",
+            ),
+        ],
+        told_of_trigger,
+    );
 }
 
 /// Of the events that Home Assistant describes
