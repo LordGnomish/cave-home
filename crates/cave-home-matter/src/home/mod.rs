@@ -95,7 +95,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use things::Things;
 use thiserror::Error;
-use tokio::sync::{Mutex as Turn, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Mutex as Turn, RwLock, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -112,6 +112,8 @@ const WAITING_REPORTS: usize = 32;
 const TURNS: usize = 8;
 /// How long to wait until a new device has said how it is.
 const INTRODUCTION: Duration = Duration::from_secs(60);
+/// How long a stop waits for a device that is just being added or removed.
+const LAST_WORDS: Duration = Duration::from_secs(20);
 /// How long a device is waited for that is let go again.
 const FAREWELL: Duration = Duration::from_secs(10);
 
@@ -251,6 +253,8 @@ struct Inner {
     ways: Ways,
     /// One device is added at a time.
     adding: Turn<()>,
+    /// Shared by all that are being removed.
+    removing: RwLock<()>,
     stopped: watch::Receiver<bool>,
 }
 
@@ -314,6 +318,7 @@ impl Matter {
             language: config.language,
             ways: Mutex::default(),
             adding: Turn::new(()),
+            removing: RwLock::new(()),
             stopped,
         });
         for device in known {
@@ -367,7 +372,10 @@ impl Matter {
         let way = self.inner.ways.lock().remove(&node);
         let way = way.ok_or_else(not_there)?;
         let inner = self.inner.clone();
-        let removing = tokio::spawn(async move { inner.remove(node, way).await });
+        let removing = tokio::spawn(async move {
+            let _busy = inner.removing.read().await;
+            inner.remove(node, way).await
+        });
         removing.await.unwrap_or(Err(RemoveError::Stopped))
     }
 
@@ -390,10 +398,14 @@ impl Matter {
     /// Stop listening, and wait until nothing of it runs any more. The devices
     /// stay in the home and are `unavailable`.
     pub async fn stop(self) {
+        // One that is being removed is gone before that.
+        let removed = timeout(LAST_WORDS, self.inner.removing.write()).await;
+        drop(removed);
         // Nobody hears it if they have ended already.
         let _ = self.stop.send(true);
-        // One that is being added is in the home or not, and nothing between.
-        let _turn = self.inner.adding.lock().await;
+        // One that is being added is in the home or not, and nothing between. It
+        // gives up by itself if this is too soon.
+        let _turn = timeout(LAST_WORDS, self.inner.adding.lock()).await;
         let ways = std::mem::take(&mut *self.inner.ways.lock());
         for (_, way) in ways {
             if let Err(error) = way.running.await {

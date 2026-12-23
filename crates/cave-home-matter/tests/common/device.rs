@@ -62,7 +62,8 @@ pub enum Habit {
     SignsForOthers,
     /// It ends each session as soon as somebody listens to it.
     EndsAll,
-    /// It thinks for a second before it says how it is.
+    /// It thinks for a second before it asks for its certificate, and before it
+    /// says how it is.
     Slow,
 }
 
@@ -830,6 +831,9 @@ impl Shared {
         // A door is opened only by a command that was announced.
         let too_slow = command.cluster == 0x101 && !is_timed;
         let refused = refused.or_else(|| too_slow.then_some(0xC6));
+        if name == (0x3E, 4) && self.has(Habit::Slow) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         if refused == Some(NO_ANSWER) {
             return Ok(());
         }

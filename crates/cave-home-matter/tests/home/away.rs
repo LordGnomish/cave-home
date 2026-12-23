@@ -365,12 +365,11 @@ async fn a_device_is_removed_even_if_nobody_waits() -> TestResult {
     let removing = house.matter.remove(LAMP);
     let cut = tokio::time::timeout(Duration::from_millis(300), removing).await;
     assert!(cut.is_err());
-    house.until(|house| house.entities().is_empty()).await?;
-    let devices = async || house.matter.devices().await.len();
-    while devices().await > 0 {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // The hub stops before the device has given up.
+    let begin = std::time::Instant::now();
     let house = house.restart().await?;
+    assert!(begin.elapsed() < Duration::from_secs(15));
+    assert_eq!(house.matter.devices().await, []);
     assert_eq!(house.entities(), Vec::<String>::new());
     Ok(())
 }

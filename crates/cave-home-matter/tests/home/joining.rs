@@ -251,7 +251,7 @@ async fn a_request_from_before_is_not_taken() -> TestResult {
     Ok(())
 }
 
-/// Somebody closes the page before the device has its last answer.
+/// Somebody closes the page while the device is being added.
 #[tokio::test]
 async fn a_lamp_is_in_the_home_even_if_nobody_waits_for_it() -> TestResult {
     let house = House::new().await?;
@@ -261,7 +261,7 @@ async fn a_lamp_is_in_the_home_even_if_nobody_waits_for_it() -> TestResult {
     // What comes last, and only looks nicer.
     lamp.refuse(0x3E, 9, NO_ANSWER);
     let adding = house.matter.add(DIGITS);
-    let joined = until(|| lamp.is_member());
+    let joined = until(|| lamp.sessions().0 + lamp.tries().0 > 0);
     tokio::select! {
         added = adding => return Err(format!("too soon: {added:?}").into()),
         joined = joined => joined?,
