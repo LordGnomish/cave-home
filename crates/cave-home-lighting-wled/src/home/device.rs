@@ -437,7 +437,8 @@ impl Work {
         self.in_doubt = false;
         self.is_here = true;
         // Until it tells of changes by itself.
-        self.look_at = Some(now + self.device.pace.poll);
+        let tells = matches!(self.line, LineTo::Open { .. });
+        self.look_at = (!tells).then(|| now + self.device.pace.poll);
         self.hear(report, now)?;
         if self.is_here {
             self.pause = self.device.pace.first_pause;
@@ -458,10 +459,7 @@ impl Work {
                 .is_some_and(|known| known.mac != info.mac)
             {
                 // Another strip has this address now.
-                self.hide_all()?;
-                self.entities.clear();
-                self.forget();
-                self.device.places.give_up(self.device.place);
+                self.leave()?;
             }
             if !self.device.places.take(&info.mac, self.device.place) {
                 return self.goes(Trouble::Twice, now);
@@ -568,22 +566,16 @@ impl Work {
         for waiting in std::mem::take(&mut self.waiting) {
             answer_all(waiting.answers, &Err(NotDone::NoAnswer));
         }
-        self.forget();
-        self.device.places.give_up(self.device.place);
-        self.hide_all()
-    }
-
-    fn hide_all(&mut self) -> Result<(), Refused> {
-        for entity in self.entities.values_mut() {
-            entity.hide(&self.device)?;
-        }
-        Ok(())
-    }
-
-    fn forget(&mut self) {
         self.effects.forget();
         self.palettes.forget();
         self.presets.forget();
+        // They are added again when it is back: it can be in the home by
+        // another address in the meantime.
+        let mut entities = std::mem::take(&mut self.entities).into_values();
+        let hidden = entities.try_for_each(|mut entity| entity.hide(&self.device));
+        // Only now the other address may have it.
+        self.device.places.give_up(self.device.place);
+        hidden
     }
 
     /// Somebody wants something.
