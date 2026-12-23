@@ -149,6 +149,26 @@ async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// Not even the interface gets rid of the questions. Each one makes room for
+/// the next all the same.
+#[tokio::test]
+async fn a_cable_nobody_is_on_is_told_for_each_address() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.behaves(|conduct| conduct.nobody_takes_it = true);
+    let text = "
+sensor:
+  - {name: One, state_address: 6/0/1, type: temperature}
+  - {name: Two, state_address: 6/0/2, type: temperature}
+  - {name: Three, state_address: 6/0/3, type: temperature}
+";
+    let hub = Hub::start(&interface, text).await?;
+    for name in ["One", "Two", "Three"] {
+        log.line(&format!("the state of \"{name}\"")).await?;
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_value_of_another_type_is_told_once() -> TestResult {
     let (log, _guard) = Log::new();

@@ -171,7 +171,8 @@ fn an_interface_describes_itself() -> TestResult {
         format!("36 01 02 00 11 00 00 00 00 11 22 33 44 55 e0 00 17 0c 00 00 5e 00 53 01 {name}");
     let services = "0a 02 02 02 03 02 04 02 05 01";
     let secured = "04 06 04 01";
-    let tunnels = "0c 07 00 f8 11 fa 00 06 11 fb 00 07";
+    // One is taken, one is free, and one is free and cannot be used.
+    let tunnels = "10 07 00 f8 11 fa 00 06 11 fb 00 07 11 fc 00 01";
     let unknown = "04 fe 01 02";
     let body = format!("{device} {services} {unknown} {secured} {tunnels}");
     let mut answer = bytes("06 10 02 04 00 00")?;
@@ -194,7 +195,7 @@ fn an_interface_describes_itself() -> TestResult {
                 (Family::Routing, 1),
             ],
             secured: vec![(Family::Tunnelling, 1)],
-            tunnels: Some(Tunnels { all: 2, free: 1 }),
+            tunnels: Some(Tunnels { all: 3, free: 1 }),
         }
     );
     assert!(description.offers(Family::Tunnelling));
