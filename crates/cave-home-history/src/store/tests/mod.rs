@@ -6,5 +6,7 @@ mod disk;
 mod files;
 mod model;
 mod power;
+mod questions;
 mod support;
+mod trouble;
 mod windows;

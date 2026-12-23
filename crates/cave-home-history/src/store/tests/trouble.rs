@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A full disk, a damaged file, a wrong clock, a limit.
+
+use super::disk::TestDisk;
+use super::model::{Model, SMALL, START, compare, happenings, open, settings};
+use super::questions::change;
+use super::support::{Dice, TestResult};
+use crate::store::history::{History, Sizes};
+use crate::store::segment::{DAY, HOUR, Unreadable};
+use crate::store::{Period, Settings, Zone};
+use std::io::ErrorKind;
+use std::sync::Arc;
+
+/// `days` days of a home, each of them tidied.
+fn days(history: &History, days: std::ops::Range<i64>, model: &mut Model) -> TestResult {
+    for day in days {
+        let mut dice = Dice::new(day.unsigned_abs());
+        let from = START + day * DAY;
+        for change in happenings(&mut dice, from, from + DAY) {
+            model.add(&change);
+            history.record(&[change]);
+        }
+        history.save()?;
+        history.tidy(from + DAY + HOUR, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_full_disk_stops_the_writing_and_nothing_else() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    let mut model = Model::default();
+    days(&history, 0..5, &mut model)?;
+    disk.set_room(Some(disk.used() + 100));
+    let from = START + 5 * DAY;
+    let mut was_full = 0;
+    for change in happenings(&mut Dice::new(1), from, from + 3 * DAY) {
+        model.add(&change);
+        let now = change.at + 1;
+        assert_eq!(history.record(&[change]), 0);
+        for result in [history.save(), history.tidy(now, true)] {
+            if let Err(error) = result {
+                assert_eq!(error.kind(), ErrorKind::StorageFull);
+                was_full += 1;
+            }
+        }
+    }
+    assert!(was_full > 10);
+    // Everything can be read meanwhile.
+    compare(&history, &model, from + 3 * DAY)?;
+    // Nothing is left half written on the disk.
+    assert!(disk.names().iter().all(|name| !name.contains("unfinished")));
+    disk.set_room(None);
+    history.save()?;
+    history.tidy(from + 3 * DAY + HOUR, true)?;
+    drop(history);
+    compare(&open(&disk)?, &model, from + 3 * DAY)
+}
+
+#[test]
+fn when_the_disk_is_full_for_long_memory_has_an_end() -> TestResult {
+    let disk = TestDisk::default();
+    let sizes = Sizes { most: 100, ..SMALL };
+    let history = History::on(Arc::new(disk.clone()), &settings(), sizes)?;
+    disk.set_room(Some(0));
+    let states = |from: i64| {
+        let of = |n: i64| change("sensor.bath", START + n, &n.to_string());
+        (from..from + 70).map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(history.record(&states(0)), 0);
+    assert_eq!(history.record(&states(70)), 40);
+    assert!(history.save().is_err());
+    disk.set_room(None);
+    history.save()?;
+    history.tidy(START + 1_000, true)?;
+    assert_eq!(history.record(&states(140)), 0);
+    history.save()?;
+    drop(history);
+    let states = open(&disk)?
+        .states(&["sensor.bath"], START, START + DAY)
+        .remove(0);
+    assert_eq!(states.changes.len(), 170);
+    Ok(())
+}
+
+#[test]
+fn some_of_the_disk_stays_free() -> TestResult {
+    let disk = TestDisk::default();
+    disk.set_room(Some(1_000_000));
+    let settings = Settings {
+        keep_free: 999_000,
+        ..settings()
+    };
+    let history = History::on(Arc::new(disk), &settings, SMALL)?;
+    history.record(&[change("light.hall", START, "on")]);
+    let error = history.save().err().map(|error| error.kind());
+    assert_eq!(error, Some(ErrorKind::StorageFull));
+    Ok(())
+}
+
+#[test]
+fn a_damaged_file_costs_its_own_content_and_nothing_else() -> TestResult {
+    let whole = TestDisk::default();
+    let mut model = Model::default();
+    days(&open(&whole)?, 0..14, &mut model)?;
+    let history = open(&whole)?;
+    history.record(&[change("light.hall", START + 14 * DAY, "on")]);
+    history.save()?;
+    drop(history);
+    let names = whole.names();
+    let kinds = ["log-", "detail-", "fiveminutes-", "hours-"];
+    assert!(
+        kinds
+            .iter()
+            .all(|kind| names.iter().any(|name| name.starts_with(kind)))
+    );
+    let mut dice = Dice::new(3);
+    for name in &names {
+        let content = whole.content(name).ok_or("no content")?;
+        for round in 0..12 {
+            let disk = whole.after_power_cut(&mut dice);
+            let mut damaged = content.clone();
+            match round {
+                0 => damaged.clear(),
+                1 => damaged.truncate(content.len() / 2),
+                2 => damaged[3] ^= 1,
+                _ => {
+                    // Something where there is something.
+                    let end = content.iter().rposition(|b| *b != 0).ok_or("empty")?;
+                    damaged[dice.index(end)] ^= 1 << dice.index(8);
+                }
+            }
+            disk.put(name, &damaged);
+            let history = open(&disk).map_err(|error| format!("{name} {round}: {error}"))?;
+            // What was found of other days is right.
+            let of_file = name
+                .split('-')
+                .nth(1)
+                .and_then(|day| day.parse::<i64>().ok());
+            let of_file = of_file.filter(|_| !name.starts_with("log"));
+            let last = name
+                .split('-')
+                .nth(2)
+                .and_then(|days| days.parse::<i64>().ok());
+            let of_file = of_file.map(|first| first..first + last.unwrap_or(1));
+            for tidied in [false, true] {
+                history.know_until(START + 14 * DAY + HOUR);
+                let now = START + 14 * DAY;
+                for id in super::model::IDS {
+                    let found = history
+                        .states(&[id], START + 12 * DAY, now)
+                        .remove(0)
+                        .changes;
+                    let expected = model.states(id, START + 12 * DAY, now);
+                    let is_other = |at: i64| {
+                        of_file
+                            .as_ref()
+                            .is_none_or(|f| !f.contains(&at.div_euclid(DAY)))
+                    };
+                    let found: Vec<_> = found.into_iter().filter(|s| is_other(s.at)).collect();
+                    let expected: Vec<_> =
+                        expected.into_iter().filter(|s| is_other(s.at)).collect();
+                    assert_eq!(found, expected, "{name} {round} {tidied}");
+                    // And no state is claimed that was none.
+                    for hour in 0..14 * 24 {
+                        let at = START + hour * HOUR + 1;
+                        if let Some(found) = history.state_at(id, at).filter(|f| !f.is_average) {
+                            let day = |at: i64| at.div_euclid(DAY);
+                            let since = found.since;
+                            let expected = model.standing(id, at).map(|s| s.since);
+                            let same_day = of_file.as_ref().is_some_and(|f| f.contains(&day(at)));
+                            assert!(
+                                same_day || expected == Some(since),
+                                "{name} {round} {tidied}: {id} at {at} {found:?} {expected:?}"
+                            );
+                        }
+                    }
+                }
+                history.tidy(START + 14 * DAY + HOUR, true)?;
+            }
+            // It is set aside under a name that says what it is, unless what
+            // is damaged is not used for anything.
+            let aside = format!("damaged-{name}");
+            if round < 3 {
+                let is_there = disk.names().iter().any(|name| name == &aside);
+                assert!(is_there, "{aside}: {:?}", disk.names());
+            }
+            // From then on it is as if it was not there.
+            drop(history);
+            let names = disk.names().len();
+            open(&disk)?.tidy(START + 14 * DAY + HOUR, true)?;
+            assert_eq!(disk.names().len(), names);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_of_a_newer_version_is_left_alone() -> TestResult {
+    let disk = TestDisk::default();
+    let mut model = Model::default();
+    days(&open(&disk)?, 0..6, &mut model)?;
+    let history = open(&disk)?;
+    history.record(&[change("light.hall", START + 6 * DAY, "on")]);
+    history.save()?;
+    drop(history);
+    disk.put("unfinished-99", b"");
+    for name in disk.names() {
+        if name.starts_with("unfinished") {
+            continue;
+        }
+        let content = disk.content(&name).ok_or("no content")?;
+        let mut newer = content.clone();
+        newer[4] += 1;
+        disk.put(&name, &newer);
+        let before = disk.names();
+        let refused = History::on(Arc::new(disk.clone()), &settings(), SMALL);
+        assert!(matches!(refused, Err(Unreadable::Newer)), "{name}");
+        assert_eq!(disk.names(), before);
+        disk.put(&name, &content);
+    }
+    open(&disk)?;
+    Ok(())
+}
+
+#[test]
+fn the_oldest_details_go_first_when_there_is_a_limit() -> TestResult {
+    let disk = TestDisk::default();
+    let mut model = Model::default();
+    let long = Settings {
+        keep: crate::store::Keep {
+            detail_days: 100,
+            five_minutes_days: 100,
+            hours_days: 100,
+        },
+        ..settings()
+    };
+    let history = History::on(Arc::new(disk.clone()), &long, SMALL)?;
+    days(&history, 0..12, &mut model)?;
+    drop(history);
+    disk.put("damaged-detail-20000-1-0000000001", &[0; 100]);
+    let count = |disk: &TestDisk, kind: &str| {
+        disk.names()
+            .iter()
+            .filter(|name| name.starts_with(kind))
+            .count()
+    };
+    let now = START + 12 * DAY + HOUR;
+    let mut before = (1, 12, 12, 12);
+    while before != (0, 0, 0, 0) {
+        let limit = disk.used() - 1;
+        let limited = Settings {
+            limit,
+            ..long.clone()
+        };
+        let history = History::on(Arc::new(disk.clone()), &limited, SMALL)?;
+        history.tidy(now, true)?;
+        assert!(disk.used() <= limit);
+        let after = (
+            count(&disk, "damaged"),
+            count(&disk, "detail"),
+            count(&disk, "fiveminutes"),
+            count(&disk, "hours"),
+        );
+        // One kind after the other, and the oldest day first.
+        let expected = match before {
+            (1, a, b, c) => (0, a, b, c),
+            (_, a @ 1.., b, c) => (0, a - 1, b, c),
+            (_, _, b @ 1.., c) => (0, 0, b - 1, c),
+            (_, _, _, c) => (0, 0, 0, c - 1),
+        };
+        assert_eq!(after, expected);
+        if after.1 > 0 {
+            let first = history
+                .states(&["sensor.bath"], START, now)
+                .remove(0)
+                .changes;
+            let gone = 12 - i64::try_from(after.1)?;
+            assert!(
+                first
+                    .iter()
+                    .filter(|s| s.value.number().is_some())
+                    .nth(12)
+                    .is_none_or(|s| s.at >= START + (gone - 6).max(0) * DAY)
+            );
+        }
+        before = after;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clock_that_was_wrong_is_put_right() -> TestResult {
+    let disk = TestDisk::default();
+    let mut model = Model::default();
+    let history = open(&disk)?;
+    days(&history, 0..4, &mut model)?;
+    drop(history);
+    let history = open(&disk)?;
+    let real = START + 4 * DAY;
+    for minute in 0..100_i64 {
+        let states = change("sensor.bath", minute * 60_000, &minute.to_string());
+        history.record(&[states]);
+        history.save()?;
+        // It goes to files of its own meanwhile, or stays in memory.
+        if minute == 70 {
+            history.tidy(minute * 60_000, false)?;
+        }
+    }
+    history.shift(real);
+    let after = change("sensor.bath", real + 100 * 60_000, "100");
+    history.record(&[after]);
+    history.save()?;
+    let check = |history: &History, first: i64| {
+        let found = history
+            .states(&["sensor.bath"], real, real + DAY)
+            .remove(0)
+            .changes;
+        let times = found
+            .iter()
+            .map(|s| (s.at - real) / 60_000)
+            .collect::<Vec<_>>();
+        assert_eq!(times, (first..=100).collect::<Vec<_>>());
+        // What was there before is as it was.
+        compare(history, &model, real)
+    };
+    // The first 71 were in a segment already.
+    check(&history, 71)?;
+    drop(history);
+    check(&open(&disk)?, 71)
+}
+
+#[test]
+fn reading_goes_on_while_the_files_change() -> TestResult {
+    let history = open(&TestDisk::default())?;
+    let count = 4_000_i64;
+    let last = std::sync::atomic::AtomicI64::new(0);
+    let (history, last) = (&history, &last);
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || -> std::io::Result<()> {
+            for n in 0..count {
+                let at = START + n * 120_000;
+                history.record(&[change(
+                    "light.hall",
+                    at,
+                    if n % 2 == 0 { "on" } else { "off" },
+                )]);
+                last.store(n + 1, std::sync::atomic::Ordering::SeqCst);
+                history.know_until(at);
+                if n % 10 == 0 {
+                    history.save()?;
+                    history.tidy(at, true)?;
+                }
+            }
+            Ok(())
+        });
+        let mut looks = 0;
+        while !writer.is_finished() || looks < 3 {
+            let least = last.load(std::sync::atomic::Ordering::SeqCst);
+            let states = history
+                .states(&["light.hall"], START, i64::MAX)
+                .remove(0)
+                .changes;
+            assert!(states.len() as i64 >= least, "{} of {least}", states.len());
+            assert!(states.windows(2).all(|w| w[1].at - w[0].at == 120_000));
+            looks += 1;
+        }
+        writer.join().map_err(|_| "the writer has failed")??;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })?;
+    let days = history.statistics(&["light.hall"], START, i64::MAX, Period::Day, &Zone::utc());
+    assert!(days[0].1.is_empty());
+    Ok(())
+}
