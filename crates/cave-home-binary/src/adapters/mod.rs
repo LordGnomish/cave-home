@@ -16,6 +16,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod calendars;
 mod history;
 mod hue;
 mod knx;
@@ -38,9 +39,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 6] = [
+const ALL: [Entry; 7] = [
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
+    entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),

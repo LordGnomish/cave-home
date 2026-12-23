@@ -79,6 +79,9 @@ cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-automation          = { path = "../cave-home-automation" }
 serde_json                    = "1"
 
+# The calendars of the household, from files and from the internet.
+cave-home-calendar            = { path = "../cave-home-calendar" }
+
 # What the parts of the home say about themselves, for the log.
 tracing                       = "0.1"
 

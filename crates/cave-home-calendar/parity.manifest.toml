@@ -41,13 +41,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 22 entries under [[mapped]] and [[spec_section]], 12
+# Counted, not estimated: 22 entries under [[mapped]] and [[spec_section]], 11
 # under [[unmapped]].
-fill_ratio              = 0.65
-fill_ratio_basis        = "22 [[mapped]] and [[spec_section]] of 34 entries with [[unmapped]] in this file"
+fill_ratio              = 0.67
+fill_ratio_basis        = "22 [[mapped]] and [[spec_section]] of 33 entries with [[unmapped]] in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the RFC worked examples, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
+honest_ratio            = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
 
 # ---- mapped (Home Assistant 2026.5.2, behaviour) -----------------------------
 
@@ -172,11 +172,6 @@ note     = "The Portal has no page for them yet. home::Calendars has no function
 area     = "homeassistant/components/caldav, google, office365 and other accounts"
 priority = "phase-1b"
 note     = "Most of them give an address of the calendar as a file, which works here."
-
-[[unmapped]]
-area     = "Storage of the settings in the program"
-priority = "phase-1b"
-note     = "Which calendars a home has comes from whoever starts it: home::CalendarsConfig."
 
 [[unmapped]]
 area     = "VTODO / VJOURNAL component handling"
