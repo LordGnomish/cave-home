@@ -21,11 +21,12 @@ pub trait Control: Send + Sync {
     /// somebody else who asks does not wait any longer.
     ///
     /// # Errors
-    /// The device was not asked. The error is that of the service call.
+    /// The device was not asked, or it was and has not done it. The error is that
+    /// of the service call.
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>>;
 }
 
-/// Why a device was not asked.
+/// Why a device does not do what somebody wants.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ControlError {
     /// It has no such function.
@@ -39,4 +40,10 @@ pub enum ControlError {
     /// own.
     #[error("{0}")]
     Unsuitable(String),
+    /// It was asked, and it has not done it: its bolt is jammed, it did not come
+    /// to its end, or the bridge between refuses. An adapter that is told so while
+    /// it asks returns this with the reason, for a person. It does not have to
+    /// wait for that.
+    #[error("the device has not done it: {0}")]
+    NotDone(String),
 }

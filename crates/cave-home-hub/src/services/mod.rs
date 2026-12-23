@@ -22,9 +22,9 @@
 //!   If there is no cover at all that can be reached, the log says so.
 //! - Something a service does not take, a value it cannot use or no target at
 //!   all is an error; there has been no call then.
-//! - The devices are asked at the same time. If one of them could not be, the
-//!   others have been all the same, and the call returns the error. A mistake in
-//!   an adapter is one of its device as well.
+//! - The devices are asked at the same time. If one of them could not be, or has
+//!   not done it, the others have been asked all the same, and the call returns
+//!   the error. A mistake in an adapter is one of its device as well.
 //! - The general services pass a call on to the domains of its entities, and
 //!   leave out what has no such service ([`general`]).
 //!
@@ -336,7 +336,7 @@ async fn carry_out(
 /// asked all the same.
 fn mistake() -> Result<ServiceResponse, ControlError> {
     let why = "the part of your home that speaks with it has failed";
-    Err(ControlError::Unreachable(why.to_owned()))
+    Err(ControlError::NotDone(why.to_owned()))
 }
 
 /// An entity that is asked for something as soon as somebody waits for the

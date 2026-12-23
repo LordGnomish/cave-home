@@ -208,7 +208,7 @@ async fn a_mistake_in_one_adapter_is_an_error_of_its_device_alone() -> TestResul
         let error = called.await.err().ok_or("it is no error")?;
         assert_eq!(
             error.to_string(),
-            "light.attic: the device cannot be reached: the part of your home that speaks with it \
+            "light.attic: the device has not done it: the part of your home that speaks with it \
              has failed"
         );
         assert_eq!(asked.try_recv()?, command);

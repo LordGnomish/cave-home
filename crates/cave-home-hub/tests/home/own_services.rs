@@ -259,10 +259,12 @@ async fn who_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
     let home = &kitchen.home;
     let unreachable = ControlError::Unreachable("no power".to_owned());
     let unsuitable = ControlError::Unsuitable("it is boiled already".to_owned());
+    let not_done = ControlError::NotDone("its spring is stuck".to_owned());
     let _handles = [
         home.add_service(service("cancel"), but_egg(ControlError::NotSupported))?,
         home.add_service(service("pause"), but_egg(unreachable))?,
         home.add_service(service("finish"), but_egg(unsuitable))?,
+        home.add_service(service("start"), but_egg(not_done))?,
     ];
     let (ask, mut noted) = notes();
     let _louder = home.add_service(service("louder").needs(&[2, 4 | 8]), ask)?;
@@ -289,6 +291,16 @@ async fn who_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
             "timer.finish",
             &found,
             Some("timer.egg: it is boiled already"),
+        ),
+        (
+            "timer.start",
+            &named,
+            Some("timer.egg: the device has not done it: its spring is stuck"),
+        ),
+        (
+            "timer.start",
+            &found,
+            Some("timer.egg: the device has not done it: its spring is stuck"),
         ),
         (
             "timer.louder",
