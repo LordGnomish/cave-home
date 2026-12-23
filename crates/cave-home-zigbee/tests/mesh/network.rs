@@ -338,12 +338,26 @@ async fn the_network_of_somebody_else_is_not_thrown_away() -> TestResult {
     mesh.stop().await?;
     assert_eq!(stick.with(|world| world.network.clone()), before);
 
-    // Unless somebody says so.
-    let mut config = config(&stick, &ours);
-    config.replace_other_network = true;
-    let mesh = Mesh::start(config)?;
-    crate::support::running(&mesh).await?;
-    assert_ne!(stick.with(|world| world.network.clone()), before);
+    // Unless somebody says so, and that is for once.
+    let mesh = Mesh::start(config(&stick, &ours))?;
+    waiting(&mesh).await?;
+    mesh.begin_anew().await?;
+    let new = stick.with(|world| world.network.clone());
+    assert_ne!(new, before);
+    let again = mesh.begin_anew().await;
+    assert!(matches!(again, Err(MeshError::NothingToReplace)));
+    stick.with(|world| {
+        world.network = before.clone();
+        world.plugged = false;
+    });
+    waiting(&mesh).await?;
+    stick.with(|world| world.plugged = true);
+    is_so(
+        "it waits for somebody",
+        || matches!(&*mesh.status().borrow(), MeshStatus::Waiting(why) if why.contains("another")),
+    )
+    .await?;
+    assert_eq!(stick.with(|world| world.network.clone()), before);
     mesh.stop().await?;
     Ok(())
 }
@@ -401,12 +415,11 @@ async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
     }
 
     // Unless somebody says so, and then the devices are not in the new one.
-    let mut config = config(&stick, &scratch);
-    config.replace_other_network = true;
-    let mesh = Mesh::start(config)?;
+    let mesh = Mesh::start(config(&stick, &scratch))?;
     let (known, mut events) = mesh.subscribe();
     assert_eq!(known.len(), 1);
-    crate::support::running(&mesh).await?;
+    waiting(&mesh).await?;
+    mesh.begin_anew().await?;
     assert_eq!(mesh.devices(), []);
     assert_eq!(events.recv().await, Some(MeshEvent::NewNetwork));
     mesh.stop().await?;
@@ -427,10 +440,14 @@ async fn a_new_network_that_is_interrupted_is_a_new_one() -> TestResult {
     mesh.stop().await?;
     std::fs::remove_file(scratch.path().join(NETWORK_FILE))?;
     stick.with(|world| world.fault = Some(Fault::GoesBeforeForming));
-    let mut settings = config(&stick, &scratch);
-    settings.replace_other_network = true;
-    let mesh = Mesh::start(settings)?;
+    let mesh = Mesh::start(config(&stick, &scratch))?;
     waiting(&mesh).await?;
+    let begun = tokio::spawn({
+        let mesh = mesh.clone();
+        async move { mesh.begin_anew().await }
+    });
+    is_so("it is pulled out", || stick.with(|world| !world.plugged)).await?;
+    begun.abort();
     mesh.stop().await?;
     stick.with(|world| {
         world.fault = None;
@@ -457,6 +474,14 @@ async fn another_stick_is_not_taken_for_the_one_before() -> TestResult {
         "{why}"
     );
     assert_eq!(other.with(|world| world.formed), 0);
+    mesh.stop().await?;
+
+    // It is a new one because the first is broken. Its devices are added again.
+    let mesh = Mesh::start(config(&other, &scratch))?;
+    waiting(&mesh).await?;
+    mesh.begin_anew().await?;
+    mesh.stop().await?;
+    let mesh = start(&other, &scratch).await?;
     mesh.stop().await?;
     Ok(())
 }

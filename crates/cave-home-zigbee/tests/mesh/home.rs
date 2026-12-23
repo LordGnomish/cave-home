@@ -4,14 +4,12 @@
 
 use crate::devices::Device;
 use crate::stick::Stick;
-use crate::support::{
-    Scratch, TestError, TestResult, add, config, is_so, running, start, until, waiting,
-};
+use crate::support::{Scratch, TestError, TestResult, add, config, is_so, start, until, waiting};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
-use cave_home_hub::{Home, HomeConfig, NewEntity, State, color};
-use cave_home_zigbee::home::Zigbee;
-use cave_home_zigbee::mesh::{DEVICES_FILE, Eui64, Mesh, MeshEvent, NETWORK_FILE};
+use cave_home_hub::{Home, HomeConfig, NewEntity, OwnEntity, State, color};
+use cave_home_zigbee::home::{Zigbee, device_of, things_of};
+use cave_home_zigbee::mesh::{DEVICES_FILE, Eui64, Mesh, MeshEvent, MeshStatus, NETWORK_FILE};
 use serde_json::{Value, json};
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -711,6 +709,15 @@ async fn the_things_of_a_removed_device_go() -> TestResult {
     house.until_it_is("switch.plug", "off").await?;
     let stick = house.stop().await?;
     let mesh = start(&stick, &scratch).await?;
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.path().to_owned(),
+    })?;
+    assert_eq!(device_of(&home, "switch.plug"), Some(Eui64(PLUG)));
+    assert_eq!(device_of(&home, "switch.none"), None);
+    let of_the_lamp = things_of(&home, Eui64(LAMP));
+    let of_the_lamp: Vec<_> = of_the_lamp.iter().filter_map(OwnEntity::id).collect();
+    assert_eq!(of_the_lamp, ["light.colour_lamp"]);
+    home.stop().await?;
     mesh.remove(Eui64(PLUG)).await?;
     mesh.stop().await?;
     let house = House::with(stick, &scratch, Vec::new()).await?;
@@ -748,9 +755,7 @@ async fn a_new_network_keeps_the_things_of_the_old_one_for_a_while() -> TestResu
 
     std::fs::remove_file(scratch.path().join(NETWORK_FILE))?;
     stick.with(|world| world.plugged = false);
-    let mut settings = config(&stick, &scratch);
-    settings.replace_other_network = true;
-    let mesh = Mesh::start(settings)?;
+    let mesh = Mesh::start(config(&stick, &scratch))?;
     waiting(&mesh).await?;
     let home = Home::start(HomeConfig {
         data_dir: scratch.path().to_owned(),
@@ -763,7 +768,11 @@ async fn a_new_network_keeps_the_things_of_the_old_one_for_a_while() -> TestResu
         zigbee,
     };
     house.stick.with(|world| world.plugged = true);
-    running(&house.mesh).await?;
+    is_so("it waits for somebody", || {
+        matches!(&*house.mesh.status().borrow(), MeshStatus::Waiting(why) if why.contains("missing"))
+    })
+    .await?;
+    house.mesh.begin_anew().await?;
     assert_eq!(house.mesh.devices(), []);
     let kettle = |is_there| Some(("Kettle".to_owned(), is_there));
     assert_eq!(is_known(&house, "switch.plug"), kettle(false));
