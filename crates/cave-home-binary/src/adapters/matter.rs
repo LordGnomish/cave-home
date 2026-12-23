@@ -258,9 +258,9 @@ impl Devices {
     }
 
     async fn remove(&self, name: &str) -> Result<String, String> {
-        if self.is_left_over(name).await {
-            let matter = self.running().await.ok_or_else(stopped)?;
-            let gone = matter.forget_left_over(name).unwrap_or_default();
+        let matter = self.running().await;
+        let gone = matter.and_then(|matter| matter.forget_left_over(name));
+        if let Some(gone) = gone {
             return Ok(format!(
                 "Not in your home any more: {}. Reset the device, as its manual says, before you \
                  add it again.",
