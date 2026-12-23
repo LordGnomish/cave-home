@@ -298,7 +298,9 @@ impl Sessions {
             }
             (*id, session.used.date(now, today))
         });
-        kept.collect()
+        let kept = kept.collect();
+        drop(open);
+        kept
     }
 
     /// Wait until a session has begun or ended.

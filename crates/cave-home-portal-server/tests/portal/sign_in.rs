@@ -498,6 +498,10 @@ async fn many_tries_at_once_take_the_page_from_nobody() -> TestResult {
         }
     }
     assert_eq!(parent.get("/").await?.status, 200);
+    // The first one was looked at, and the last one was not.
+    assert_eq!(tries[0].answer().await?.status, 403);
+    let last = tries.last_mut().ok_or("nobody has tried")?;
+    assert_eq!(last.answer().await?.status, 429);
     hub.stop().await
 }
 

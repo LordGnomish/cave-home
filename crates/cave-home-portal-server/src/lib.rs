@@ -38,9 +38,10 @@
 //!
 //! Everybody in the home signs in with the same name and password ([`People`]).
 //! The hub makes them up at its first start, in `portal-sign-in.txt` in the
-//! data folder. After a few wrong tries the next one has to wait, up to ten
-//! seconds from the same address and half a second from any other. Nobody is
-//! locked out.
+//! data folder. After some wrong tries the next ones wait for each other, up to
+//! ten seconds for each of the same address and half a second for each other
+//! address. Four of one address may wait, and 32 altogether; one more is told
+//! at once to try again in a moment.
 //!
 //! A browser that has signed in has a cookie with 256 random bits. It stays
 //! signed in, over every restart, until nobody has used it for 90 days: the

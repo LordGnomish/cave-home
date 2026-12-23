@@ -11,7 +11,7 @@ use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
-use crate::tries::Tries;
+use crate::tries::{Tried, Tries};
 use crate::view::View;
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
@@ -189,8 +189,13 @@ impl Site {
         let name = form.field(field::NAME).unwrap_or_default();
         let password = form.field(field::PASSWORD).unwrap_or_default();
         let is_right = || sign_in::is_right(&self.sign_in, password);
-        if !self.tries.look_at(address, is_right).await {
-            return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name });
+        match self.tries.look_at(address, is_right).await {
+            Tried::Right => {}
+            Tried::Wrong => return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name }),
+            Tried::NotNow => {
+                let later = Entry::Later { name };
+                return answer::not_now(reader.entrance(StatusCode::TOO_MANY_REQUESTS, later));
+            }
         }
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);

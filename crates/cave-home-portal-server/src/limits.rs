@@ -122,7 +122,8 @@ pub struct Pace {
 
 /// The tries that come from one address. Five are for a person who has to
 /// look twice. The pauses after that are shorter than typing it once more, up
-/// to ten seconds, which is as long as somebody waits who shares the address.
+/// to ten seconds. They add up for people who share an address, because its
+/// tries are looked at one after the other.
 pub const TRIES_OF_ONE_ADDRESS: Pace = Pace {
     free: 5,
     first_pause: Duration::from_secs(1),
@@ -139,6 +140,19 @@ pub const TRIES_OF_ALL: Pace = Pace {
     first_pause: Duration::from_millis(500),
     longest_pause: Duration::from_millis(500),
 };
+
+/// The tries of one address that wait to be looked at. One more is told at once
+/// to try again in a moment.
+///
+/// So a right password waits for forty seconds at most behind the wrong ones of
+/// somebody who shares the address. A browser waits longer than that, and the
+/// other connections of the address are free for those who are signed in.
+pub const WAITING_TRIES_OF_ONE_ADDRESS: usize = 4;
+
+/// The tries that wait altogether: a quarter of the connections. While half of
+/// these places are taken an address has no second one, so that it takes many
+/// addresses, and not only some, before somebody new has to try again later.
+pub const WAITING_TRIES: usize = 32;
 
 /// After this long without a wrong try the ones before are forgotten.
 pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
@@ -157,6 +171,8 @@ const _: () = {
     assert!(STREAMS < SESSIONS);
     assert!(LONGEST_ABSENCE.as_secs() < LONGEST_COOKIE.as_secs());
     assert!(TRIES_OF_ONE_ADDRESS.free < TRIES_OF_ALL.free);
+    assert!(WAITING_TRIES_OF_ONE_ADDRESS < WAITING_TRIES / 2);
+    assert!(WAITING_TRIES == CONNECTIONS / 4);
 };
 
 #[cfg(test)]

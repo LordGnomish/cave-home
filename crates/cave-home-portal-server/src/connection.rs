@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One connection of a browser, from its first request to its last answer.
 
+use crate::answer;
 use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
 use crate::site::Site;
-use hyper::header::{CONNECTION, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -51,8 +51,7 @@ pub async fn serve<T>(
         async move {
             let mut answer = site.answer(address, request).await;
             if room.is_full() {
-                let close = HeaderValue::from_static("close");
-                answer.headers_mut().insert(CONNECTION, close);
+                answer = answer::last(answer);
             }
             Ok::<_, Infallible>(answer)
         }
