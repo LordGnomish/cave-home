@@ -239,15 +239,15 @@ upstream = "homeassistant/helpers/condition.py::state with for_period"
 ours     = "src/automation/conditions.rs::Condition::Lasting"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_and_from_config"
+upstream = "homeassistant/helpers/condition.py::AndConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::And"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_or_from_config"
+upstream = "homeassistant/helpers/condition.py::OrConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::Or"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_not_from_config"
+upstream = "homeassistant/helpers/condition.py::NotConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::Not"
 
 [[mapped]]
@@ -312,7 +312,23 @@ ours     = "src/clock/alarms.rs — one timer for all, without the random part o
 
 [[mapped]]
 upstream = "homeassistant/helpers/script.py::SCRIPT_MODE_SINGLE"
-ours     = "src/automation/engine.rs::Run"
+ours     = "src/automation/rule.rs::Rule::take_place"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py::{async_turn_off,async_will_remove_from_hass} (what is running stops)"
+ours     = "src/automation/rule.rs::Rule::{turn_off,retire}"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py::async_trigger (skip_condition)"
+ours     = "src/automation/engine.rs::AutomationEngine::run_manual"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py::EVENT_AUTOMATION_TRIGGERED (name and entity_id)"
+ours     = "src/automation/rule.rs::Beginner; rules that follow each other are told one after the other and not one inside the other"
+
+[[mapped]]
+upstream = "homeassistant/helpers/script.py::Script.async_run (a run begins inside the event that starts it)"
+ours     = "src/script.rs::Ahead — as far as the first wait; what asks a device is done by the task of the run"
 
 [[mapped]]
 upstream = "homeassistant/helpers/script.py::_ScriptRun._test_conditions"
@@ -569,7 +585,7 @@ note     = "`Action::Service` holds its data as they are written. A run needs va
 [[unmapped]]
 area     = "homeassistant/helpers/script.py::{SCRIPT_MODE_RESTART,SCRIPT_MODE_QUEUED,SCRIPT_MODE_PARALLEL} and max"
 priority = "phase-1b"
-note     = "Every rule runs as `single`. `restart` needs a run that can be stopped, the other two a count of the runs."
+note     = "Every rule runs as `single`. A run can be ended, which `restart` needs; the other two need a place for more than one."
 
 [[unmapped]]
 area     = "homeassistant/helpers/script.py steps wait_template, event, stop, parallel, variables, set_conversation_response, repeat with while, until or for_each"
@@ -580,6 +596,16 @@ note     = "The runner has no such steps. The step `scene` is refused as well: `
 area     = "homeassistant/helpers/script.py waiting for several triggers, going on after a timeout, continue_on_error, response_variable"
 priority = "phase-1b"
 note     = "A wait is for one trigger, and a rule ends when its time is up; Home Assistant goes on by default, so the reader wants `continue_on_timeout: false` with every `timeout`."
+
+[[unmapped]]
+area     = "The events of Home Assistant that nothing here sends (automation_reloaded, script_started, scene_reloaded, those of the registries, the users and the start), and `source` in automation_triggered"
+priority = "phase-1b"
+note     = "The reader refuses a trigger for one of them by its name (`SILENT_EVENTS` in src/rules/triggers.rs). Whoever begins to send one takes it off that list. `source` is a description of the trigger in words, which triggers do not have."
+
+[[unmapped]]
+area     = "homeassistant/core.py::Context of a run, a new one with that of the event as its parent, and last_triggered from the first step on"
+priority = "phase-1b"
+note     = "A run has the context of the event it follows, and `last_triggered` is the end of the last run that did all its steps."
 
 [[unmapped]]
 area     = "homeassistant/helpers/target.py (device_id, area_id, floor_id, label_id, exclude)"
@@ -853,6 +879,26 @@ ours         = "tests/rules/limits.rs"
 [[spec_test]]
 designed_for = "docs/automation/modes: `single` does not start a rule that is still running"
 ours         = "tests/rules/once.rs"
+
+[[spec_test]]
+designed_for = "A rule that is turned off, replaced or taken away ends in the middle of its steps, and is free again after off and on; one that somebody starts by hand is a run like any other"
+ours         = "tests/rules/ends.rs, tests/rules/by_hand.rs"
+
+[[spec_test]]
+designed_for = "conditions/state, conditions/or and conditions/not: an entity that does not exist, and a part without an answer next to one that decides"
+ours         = "tests/rules/answers.rs"
+
+[[spec_test]]
+designed_for = "building-blocks/wait_for_trigger: a wait in the first step hears of the change right behind the one that starts the rule"
+ours         = "tests/rules/waits.rs"
+
+[[spec_test]]
+designed_for = "docs/configuration/events: automation_triggered, and rules that follow each other"
+ours         = "tests/rules/starts.rs"
+
+[[spec_test]]
+designed_for = "triggers/template and triggers/numeric_state: a trigger without an answer is a warning in the log, once until it has one"
+ours         = "tests/rules/log.rs"
 
 [[spec_test]]
 designed_for = "ROADMAP M1: from the text of a rule to the lamp that is toggled by a change of a state"

@@ -38,6 +38,7 @@ type Row = (
     Option<&'static str>,
 );
 
+/// The devices that can be asked for something.
 fn reports() -> Vec<Row> {
     let nothing = || json!({});
     vec![
@@ -76,6 +77,51 @@ fn reports() -> Vec<Row> {
         ),
         ("cover", "closed", nothing(), Some("Closed"), Some("open")),
         (
+            "cover",
+            "opening",
+            nothing(),
+            Some("Opening"),
+            Some("close"),
+        ),
+        (
+            "cover",
+            "closing",
+            json!({ "current_position": 60 }),
+            Some("Closing"),
+            Some("open"),
+        ),
+        ("lock", "locking", nothing(), Some("Locking"), None),
+        // Two buttons; this is the first one.
+        ("lock", "jammed", nothing(), Some("Jammed"), Some("lock")),
+        (
+            "media_player",
+            "playing",
+            nothing(),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "media_player",
+            "paused",
+            nothing(),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "scene",
+            "2026-12-23T18:00:00+00:00",
+            nothing(),
+            None,
+            Some("run"),
+        ),
+    ]
+}
+
+/// The devices that only say something, and those that say nothing.
+fn measured() -> Vec<Row> {
+    let nothing = || json!({});
+    vec![
+        (
             "climate",
             "heat",
             json!({ "current_temperature": 21.4 }),
@@ -103,28 +149,61 @@ fn reports() -> Vec<Row> {
             Some("3 kW"),
             None,
         ),
-        ("sensor", "-4.25", nothing(), Some("-4.2"), None),
+        (
+            "sensor",
+            "0.045",
+            json!({ "unit_of_measurement": "kWh" }),
+            Some("0.045 kWh"),
+            None,
+        ),
+        (
+            "sensor",
+            "1E3",
+            json!({ "state_class": "measurement" }),
+            Some("1000"),
+            None,
+        ),
+        // Not everything in digits is a number: the version of a program, the
+        // number of a key. It is one with a unit or a state class (Home
+        // Assistant, frontend, `isNumericFromAttributes`).
+        ("sensor", "14.10", nothing(), Some("14.10"), None),
+        ("sensor", "0004123456", nothing(), Some("0004123456"), None),
+        ("sensor", "-4.25", nothing(), Some("-4.25"), None),
+        (
+            "sensor",
+            "007",
+            json!({ "unit_of_measurement": "" }),
+            Some("007"),
+            None,
+        ),
         ("sensor", "Rain", nothing(), Some("Rain"), None),
         // A number to a computer, and none to a person.
         ("sensor", "nan", nothing(), Some("nan"), None),
         ("sensor", "Infinity", nothing(), Some("Infinity"), None),
-        ("binary_sensor", "on", nothing(), Some("Open"), None),
-        ("binary_sensor", "off", nothing(), Some("Closed"), None),
-        ("camera", "streaming", nothing(), Some("On"), None),
         (
-            "media_player",
-            "playing",
-            nothing(),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        (
-            "scene",
-            "2026-12-23T18:00:00+00:00",
-            nothing(),
+            "binary_sensor",
+            "on",
+            json!({ "device_class": "window" }),
+            Some("Open"),
             None,
-            Some("run"),
         ),
+        (
+            "binary_sensor",
+            "off",
+            json!({ "device_class": "door" }),
+            Some("Closed"),
+            None,
+        ),
+        (
+            "binary_sensor",
+            "on",
+            json!({ "device_class": "smoke" }),
+            Some("Detected"),
+            None,
+        ),
+        ("binary_sensor", "on", nothing(), Some("On"), None),
+        ("binary_sensor", "off", nothing(), Some("Off"), None),
+        ("camera", "streaming", nothing(), Some("On"), None),
         // What has reported nothing it could show, and what does not answer.
         ("light", "unknown", nothing(), Some("Not responding"), None),
         (
@@ -142,7 +221,8 @@ fn reports() -> Vec<Row> {
 async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let rows = reports();
+    let mut rows = reports();
+    rows.extend(measured());
     let mut ids = Vec::new();
     for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
         let name = format!("Thing {number}");

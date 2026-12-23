@@ -24,7 +24,7 @@ use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
-use cave_home_hue::home::{HueConfig, HueDevices, Language, StoredError};
+use cave_home_hue::home::{HueConfig, HueDevices, Language, PairedBridge, StoredError};
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
 use std::future::Future;
 use std::io;
@@ -300,11 +300,13 @@ fn start_hue(folder: &Path, home: &Home) -> Option<HueDevices> {
         // The home has no setting for its language yet.
         language: Language::English,
     };
-    match HueDevices::start(&config, home) {
-        Ok(hue) => {
-            log_line("your home connects to your Hue bridge");
-            Some(hue)
-        }
+    // The line comes first: what the bridge has to say follows it in the log.
+    let hue = PairedBridge::load(folder).and_then(|_| {
+        log_line("your home connects to your Hue bridge");
+        HueDevices::start(&config, home)
+    });
+    match hue {
+        Ok(hue) => Some(hue),
         Err(StoredError::NotPaired) => None,
         Err(error) => {
             log_line(&format!(

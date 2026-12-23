@@ -5,6 +5,7 @@
 //! device of its own in it and look at it while it stops. Everybody else talks
 //! to it over the same sockets as always.
 
+use crate::address::own_address;
 use crate::browser::Phone;
 use crate::program::{Access, SignIn};
 use crate::scratch::Scratch;
@@ -44,9 +45,10 @@ impl Hub {
         };
         let config = Config::from_layers(&[ConfigLayer::defaults(), flags])?;
         let config = RuntimeConfig::for_role(ServeRole::Server, &config);
-        let own = TcpListener::bind("127.0.0.1:0").await?;
-        let devices = TcpListener::bind("127.0.0.1:0").await?;
-        let page = TcpListener::bind("127.0.0.1:0").await?;
+        let here = own_address();
+        let own = TcpListener::bind((here, 0)).await?;
+        let devices = TcpListener::bind((here, 0)).await?;
+        let page = TcpListener::bind((here, 0)).await?;
         let (at_devices, at_page) = (devices.local_addr()?, page.local_addr()?);
         let listeners = Listeners {
             own,
