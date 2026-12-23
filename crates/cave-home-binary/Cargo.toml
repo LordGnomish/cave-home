@@ -73,6 +73,7 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-zigbee              = { path = "../cave-home-zigbee" }
 
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.
@@ -110,6 +111,8 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
+# The Zigbee stick of the family in the tests.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util"] }
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
