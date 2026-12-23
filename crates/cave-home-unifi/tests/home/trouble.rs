@@ -211,6 +211,31 @@ async fn a_wrong_password_is_tried_once() -> TestResult {
     house.stop().await
 }
 
+/// The console wants to be left alone. That is said until it is over, and not
+/// that the password is wrong.
+#[tokio::test]
+async fn too_many_attempts_are_no_wrong_password() -> TestResult {
+    let scratch = Scratch::new()?;
+    let console = Console::start(things()).await?;
+    let sign_in = "/api/auth/login";
+    console.mind.fails(sign_in, Some(Fault::Status(429)));
+    let home = scratch.home()?;
+    let mut settings = config(&scratch, &console);
+    settings.protect = false;
+    settings.access = None;
+    let unifi = Unifi::start(settings, &home)?;
+    is_away(&unifi, Trouble::TooManyAttempts).await?;
+    // It has tried to connect once more by then.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let network = unifi.status().network;
+    assert_eq!(network, Some(LineStatus::Away(Trouble::TooManyAttempts)));
+    assert_eq!(console.mind.asked(sign_in).len(), 1);
+    unifi.stop().await;
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_key_that_was_taken_back_is_said() -> TestResult {
     let house = House::with(things(), |config| {

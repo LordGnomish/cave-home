@@ -575,6 +575,24 @@ mod tests {
         Ok(())
     }
 
+    /// Nobody is to look for another password because of that.
+    #[tokio::test(start_paused = true)]
+    async fn to_be_left_alone_is_no_wrong_password() -> TestResult {
+        let t = MockTransport::new();
+        t.push(HttpResponse::json(429, b"{}".to_vec()).with_header("Retry-After", "900"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        for (after, left) in [(0, 900), (200, 700), (699, 1)] {
+            tokio::time::advance(Duration::from_secs(after)).await;
+            let refused = client.ensure_session().await;
+            let Err(UnifiError::RateLimited { retry_after_secs }) = refused else {
+                return Err(format!("after {after} seconds: {refused:?}").into());
+            };
+            assert_eq!(retry_after_secs, Some(left));
+        }
+        assert_eq!(client.transport().request_count(), 1);
+        Ok(())
+    }
+
     /// While it starts it has not looked at the password.
     #[tokio::test]
     async fn a_console_that_is_starting_has_refused_nobody() -> TestResult {
