@@ -47,7 +47,8 @@ fn read(lock: Lock, fields: Fields<'_>) -> Result<Choose, String> {
 }
 
 /// `LockEntity.add_default_code`: an error unless `code` is what the lock
-/// wants. The error does not say what was typed.
+/// wants. The error says neither what was typed nor what the lock takes: that is
+/// between the two.
 fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     let format = device.state.attributes.get("code_format");
     let Some(format) = format.and_then(Value::as_str) else {
@@ -55,7 +56,7 @@ fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     };
     let why = match is_like(format, code) {
         Some(true) => return Ok(()),
-        Some(false) => format!("the device needs a `code` of the form `{format}`"),
+        Some(false) => "the device needs a `code` that suits it".to_owned(),
         None => Code::UNREADABLE_FORMAT.to_owned(),
     };
     Err(ControlError::Unsuitable(why))

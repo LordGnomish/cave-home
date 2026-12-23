@@ -122,7 +122,7 @@ ours     = "src/services/climate.rs. Other than there, a device that goes on is 
 
 [[mapped]]
 upstream = "homeassistant/components/lock/__init__.py::{async_setup,LockEntity.add_default_code} — lock, unlock, open, and the code a lock wants"
-ours     = "src/services/lock.rs, src/command.rs::Code"
+ours     = "src/services/lock.rs, src/command.rs::Code. Other than there, the error about a code that does not suit has the `code_format` of the lock not in it"
 
 [[mapped]]
 upstream = "homeassistant/components/fan/__init__.py::{async_setup,FanEntity._async_adjust_speed,FanEntity._valid_preset_mode_or_raise}, homeassistant/util/percentage.py::{percentage_to_ranged_value,ranged_value_to_percentage} — on, off, a speed, faster and slower, a mode, from side to side, a direction"

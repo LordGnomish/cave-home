@@ -8,6 +8,7 @@
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::settings::Log;
 use crate::words;
+use cave_home_hub::command::Code;
 use cave_home_hub::{ControlError, HassError};
 use cave_home_portal::page::Problem;
 use parking_lot::Mutex;
@@ -69,16 +70,22 @@ impl Refusal {
     }
 
     /// The same for the lock `id`, which was asked with this `code`. What does
-    /// not suit it can only be the code. The reason does not have it: a lock may
-    /// repeat what somebody has typed.
+    /// not suit it can only be the code, unless no code would. The reason has
+    /// neither the code nor what the lock says about it.
     pub fn of_a_code(mut self, id: &str, code: &str) -> Self {
         let Some(reason) = self.reason.take() else {
             return self;
         };
         let said = reason.strip_prefix(&format!("{id}: "));
-        let cannot_at_all = ControlError::NotSupported.to_string();
-        if self.problem == Problem::NotPossible && said.is_some_and(|said| said != cannot_at_all) {
+        let whatever_the_code = [
+            ControlError::NotSupported.to_string(),
+            Code::UNREADABLE_FORMAT.to_owned(),
+        ];
+        let is_the_code = |said: &str| !whatever_the_code.iter().any(|one| one == said);
+        if self.problem == Problem::NotPossible && said.is_some_and(is_the_code) {
             self.problem = Problem::WrongCode;
+            self.reason = Some(format!("{id}: the code does not suit the lock"));
+            return self;
         }
         // An empty code would be between all letters.
         self.reason = Some(if code.is_empty() {
