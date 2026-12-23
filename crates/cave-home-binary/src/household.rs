@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a hub runs for the household, on top of the control plane: the message
+//! broker for its devices, the home core, the devices in the home, the rules
+//! and the page of the home, the Portal.
+//!
+//! [`crate::server`] starts and stops it in three steps:
+//!
+//! 1. [`PreparedHousehold::prepare`] opens the ports and sees to the files.
+//!    Whatever can go wrong is known then, and nothing runs yet, so that a home
+//!    does not run in part.
+//! 2. [`PreparedHousehold::start`] starts the parts in the order of
+//!    [`crate::bootstrap::Plan`]: each one finds those it relies on. The rules
+//!    belong to the home core, and are read when its devices can come.
+//! 3. [`Household::run_until`] stops them the other way round, whatever the
+//!    reason is. Nobody presses a button any more when the rules end, no rule
+//!    takes it for something that happens at home when the devices go, and the
+//!    home core saves what it knows when nobody has anything to tell it.
+
+use crate::automations;
+use crate::log::log_line;
+use crate::messaging::{Messaging, MessagingConfig};
+use crate::network::{Host, Place};
+use crate::server::{RuntimeConfig, bind};
+use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
+use cave_home_devices::tasmota::Tasmota;
+use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
+use cave_home_hue::home::{HueConfig, HueDevices, Language, PairedBridge, StoredError};
+use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+/// The port a device connects to unless a person tells it another one, that of
+/// MQTT.
+const USUAL_PORT: u16 = 1883;
+
+/// Where the page of the home is, and where its files are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageConfig {
+    /// The address for the phones of the family.
+    pub bind_addr: String,
+    /// The port of the page.
+    pub bind_port: u16,
+    /// The data folder, with the sign-in of the family and who is signed in.
+    pub data_dir: PathBuf,
+}
+
+/// Take the data folder, before anything in it is read or created: one program
+/// at a time writes the files of a home. `None` for a node that keeps none.
+pub fn take_folder(cfg: &RuntimeConfig) -> io::Result<Option<DataFolder>> {
+    let home = cfg.home_core.as_ref().map(|home| &home.data_dir);
+    let devices = cfg
+        .device_messaging
+        .as_ref()
+        .map(|devices| &devices.data_dir);
+    let taken = home.or(devices).map(DataFolder::take).transpose();
+    taken.map_err(io::Error::other)
+}
+
+/// A household that can start.
+pub struct PreparedHousehold {
+    devices: Option<Devices>,
+    /// The home core, and the folder with the rules.
+    home: Option<(PreparedHome, PathBuf)>,
+    connected_devices: bool,
+    page: Option<Page>,
+}
+
+/// What device messaging starts with.
+struct Devices {
+    listener: TcpListener,
+    /// Where they find this computer.
+    place: Place,
+    sign_in: SignIn,
+}
+
+/// What the page of the home starts with.
+struct Page {
+    listener: TcpListener,
+    /// Where the family finds it.
+    place: Place,
+    portal: PreparedPortal,
+}
+
+impl PreparedHousehold {
+    /// Open the ports, those for the devices and for the page unless a listener
+    /// is given, and see to the files in `folder`, which has been taken for it.
+    /// A part that `cfg` does not name is left out.
+    ///
+    /// # Errors
+    /// A port is taken, or a file cannot be used, as a sentence for the person
+    /// at the hub.
+    pub async fn prepare(
+        cfg: &RuntimeConfig,
+        folder: Option<&DataFolder>,
+        for_devices: Option<TcpListener>,
+        for_the_page: Option<TcpListener>,
+    ) -> io::Result<Self> {
+        // The ports first: as long as one of them is taken, no file is created.
+        let devices = match &cfg.device_messaging {
+            Some(config) => {
+                let (address, port) = (&config.bind_addr, config.bind_port);
+                let listener = open(for_devices, address, port, "--device-port").await?;
+                Some((config, listener))
+            }
+            None => None,
+        };
+        let page = match &cfg.page {
+            Some(config) => {
+                let (address, port) = (&config.bind_addr, config.bind_port);
+                let listener = open(for_the_page, address, port, "--portal-port").await?;
+                Some((config, listener))
+            }
+            None => None,
+        };
+        let devices = devices.map(|(config, listener)| Devices::prepare(config, listener));
+        let devices = devices.transpose()?;
+        let home = match (&cfg.home_core, folder) {
+            (Some(core), Some(folder)) => {
+                let home = Home::prepare_in(folder, core.clone()).map_err(io::Error::other)?;
+                Some((home, core.data_dir.clone()))
+            }
+            _ => None,
+        };
+        let page = page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref()));
+        Ok(Self {
+            page: page.transpose()?,
+            devices,
+            home,
+            connected_devices: cfg.connected_devices,
+        })
+    }
+
+    /// Start its parts, one after the other. `started` is given the home core
+    /// as soon as it runs, before the rules are read.
+    pub async fn start(self, started: impl FnOnce(&Home)) -> Household {
+        let Self {
+            devices,
+            home,
+            connected_devices,
+            page,
+        } = self;
+        let mut household = Household {
+            messaging: devices.map(Devices::start),
+            home: None,
+            tasmota: Ok(None),
+            hue: None,
+            page: None,
+        };
+        let Some((home, folder)) = home else {
+            return household;
+        };
+        let home = household.home.insert(start_home(home));
+        started(home);
+        if connected_devices {
+            if let Some(messaging) = &household.messaging {
+                household.tasmota = start_tasmota(messaging, home).await.map(Some);
+            }
+            household.hue = start_hue(&folder, home);
+        }
+        automations::follow(home, &folder, log_line);
+        household.page = page.map(|page| page.start(home));
+        household
+    }
+}
+
+/// The open port `listener`, or `port` on `address`, which is chosen with
+/// `option`.
+async fn open(
+    listener: Option<TcpListener>,
+    address: &str,
+    port: u16,
+    option: &str,
+) -> io::Result<TcpListener> {
+    match listener {
+        Some(listener) => Ok(listener),
+        None => bind(address, port, option).await,
+    }
+}
+
+impl Devices {
+    fn prepare(config: &MessagingConfig, listener: TcpListener) -> io::Result<Self> {
+        Ok(Self {
+            place: Place::of(listener.local_addr()?),
+            listener,
+            sign_in: SignIn::load_or_create(&config.data_dir).map_err(io::Error::other)?,
+        })
+    }
+
+    /// Start device messaging, and say where the sign-in of the devices is and
+    /// what a person enters in one. The words are those on the page of a device
+    /// with Tasmota. What the password is, is not said.
+    fn start(self) -> Messaging {
+        let messaging = Messaging::start(self.listener, &self.sign_in);
+        log_line(&sign_in_is_in(
+            "devices",
+            self.sign_in.is_new(),
+            self.sign_in.path(),
+        ));
+        let Place { host, port } = &self.place;
+        log_line(&format!(
+            "your devices can connect to {} — in the settings of a device with Tasmota: Host \
+             {host}, Port {port}, User {USER_NAME}, and the password from that file",
+            self.place
+        ));
+        messaging
+    }
+}
+
+impl Page {
+    /// `devices` is what the first device needs, for the page of a home without
+    /// one.
+    fn prepare(
+        config: &PageConfig,
+        listener: TcpListener,
+        devices: Option<&Devices>,
+    ) -> io::Result<Self> {
+        let place = Place::of(listener.local_addr()?);
+        let hub = match devices {
+            // The page has no line for the port.
+            Some(devices) if devices.place.port != USUAL_PORT => devices.place.to_string(),
+            Some(devices) => devices.place.host.to_string(),
+            None => place.host.to_string(),
+        };
+        let portal = PreparedPortal::prepare(PortalConfig {
+            data_dir: config.data_dir.clone(),
+            device_sign_in: DeviceAccess {
+                address: hub,
+                name: USER_NAME.to_owned(),
+                password_file: FILE_NAME.to_owned(),
+            },
+            log: Log::new(log_line),
+        });
+        Ok(Self {
+            listener,
+            place,
+            portal: portal.map_err(io::Error::other)?,
+        })
+    }
+
+    /// Show `home`, and say where, and where the sign-in for the family is. What
+    /// that is, is not said.
+    fn start(self, home: &Home) -> Portal {
+        let sign_in = self.portal.sign_in();
+        let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
+        let page = self.portal.start(self.listener, home.clone());
+        log_line(&where_it_is);
+        log_line(&where_the_page_is(&self.place));
+        page
+    }
+}
+
+/// Where the page of the home is, and what to do with that.
+fn where_the_page_is(place: &Place) -> String {
+    let next = match &place.host {
+        host if host.is_only_here() => "only this computer can open it".to_owned(),
+        Host::Address(_) => "open it on a phone, a tablet or a computer".to_owned(),
+        Host::Name(name) => format!(
+            "open it on a phone, a tablet or a computer; this one does not know its address in \
+             your network, so if they do not find `{name}`, take the address your router shows \
+             for it, here and for your devices"
+        ),
+    };
+    format!("the page of your home is at http://{place} — {next}")
+}
+
+/// Where the sign-in for `whom` is.
+fn sign_in_is_in(whom: &str, is_new: bool, path: &Path) -> String {
+    let which = if is_new { "a new" } else { "the" };
+    format!("{which} sign-in for your {whom} is in {}", path.display())
+}
+
+/// Start the home core and say where the file is that it keeps. There is none
+/// before the home knows something.
+fn start_home(prepared: PreparedHome) -> Home {
+    let home = prepared.start();
+    log_line(&format!(
+        "what your home knows about its devices and rooms is kept in {}",
+        home.file_path().display()
+    ));
+    home
+}
+
+/// Have the Tasmota devices that connect be a part of `home`.
+async fn start_tasmota(messaging: &Messaging, home: &Home) -> io::Result<Tasmota> {
+    let client = messaging.client("tasmota").await?;
+    let tasmota = Tasmota::start(client, home.clone()).await;
+    tasmota.map_err(io::Error::other)
+}
+
+/// Have what belongs to the Hue bridge be a part of `home`, if somebody has
+/// paired one: then there is a file about it in `folder`. The home does not wait
+/// for the bridge, nor for somebody who mends the file.
+fn start_hue(folder: &Path, home: &Home) -> Option<HueDevices> {
+    let config = HueConfig {
+        data_dir: folder.to_owned(),
+        // The home has no setting for its language yet.
+        language: Language::English,
+    };
+    // The line comes first: what the bridge has to say follows it in the log.
+    let hue = PairedBridge::load(folder).and_then(|_| {
+        log_line("your home connects to your Hue bridge");
+        HueDevices::start(&config, home)
+    });
+    match hue {
+        Ok(hue) => Some(hue),
+        Err(StoredError::NotPaired) => None,
+        Err(error) => {
+            log_line(&format!(
+                "your home starts without your Hue bridge: {error}"
+            ));
+            None
+        }
+    }
+}
+
+/// A household that runs.
+pub struct Household {
+    messaging: Option<Messaging>,
+    home: Option<Home>,
+    /// An error is the end of the start: see [`run_until`](Self::run_until).
+    tasmota: io::Result<Option<Tasmota>>,
+    hue: Option<HueDevices>,
+    page: Option<Portal>,
+}
+
+impl Household {
+    /// Run until `end` resolves or one of the two ports cannot be used any
+    /// more. Then stop everything, and return when nothing of it runs any more.
+    ///
+    /// # Errors
+    /// A port cannot be used any more, a part could not start, or what the home
+    /// knows could not be saved. It has stopped in order all the same.
+    pub async fn run_until<E>(self, end: E) -> io::Result<()>
+    where
+        E: Future<Output = ()>,
+    {
+        let Self {
+            mut messaging,
+            home,
+            tasmota,
+            hue,
+            page,
+        } = self;
+        let (close, closing) = oneshot::channel::<()>();
+        let closing = async {
+            let _ = closing.await;
+        };
+        let mut page = pin!(show(page, closing));
+        let mut shown = None;
+        let (tasmota, started) = match tasmota {
+            Ok(tasmota) => (tasmota, Ok(())),
+            Err(error) => (None, Err(error)),
+        };
+        if started.is_ok() {
+            tokio::select! {
+                () = end => {}
+                () = ends_by_itself(&mut messaging) => {}
+                ended = &mut page => shown = Some(ended),
+            }
+        }
+
+        let _ = close.send(());
+        let shown = match shown {
+            Some(ended) => ended,
+            None => page.await,
+        };
+        if let Some(home) = &home {
+            automations::rest(home);
+        }
+        if let Some(hue) = hue {
+            hue.stop().await;
+        }
+        if let Some(tasmota) = tasmota {
+            tasmota.stop().await;
+        }
+        let saved = stop_home(home).await;
+        let messaging = stop_messaging(messaging).await;
+        // The first one is the reason for the end, if there was one.
+        started.and(shown).and(messaging).and(saved)
+    }
+}
+
+/// Show the page, if the node has one, until `end` resolves or its port cannot
+/// be used any more.
+async fn show(page: Option<Portal>, end: impl Future<Output = ()>) -> io::Result<()> {
+    let Some(page) = page else {
+        end.await;
+        return Ok(());
+    };
+    let outcome = page.run_until(end).await;
+    log_line("the page of your home is closed");
+    outcome
+}
+
+/// Wait until the port for the devices cannot be used any more.
+async fn ends_by_itself(messaging: &mut Option<Messaging>) {
+    match messaging {
+        Some(messaging) => messaging.ends_by_itself().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Disconnect the devices, if the node has any.
+async fn stop_messaging(messaging: Option<Messaging>) -> io::Result<()> {
+    let Some(messaging) = messaging else {
+        return Ok(());
+    };
+    let outcome = messaging.stop().await;
+    log_line("your devices are disconnected");
+    outcome
+}
+
+/// Stop the home core, if the node has one. The log says at once when
+/// something could not be saved: the stop goes on, and may end with another
+/// error than this one.
+async fn stop_home(home: Option<Home>) -> io::Result<()> {
+    let Some(home) = home else {
+        return Ok(());
+    };
+    let stopped: Result<(), HomeError> = home.stop().await;
+    match &stopped {
+        Ok(()) => log_line("what your home knows about its devices and rooms is saved"),
+        Err(error) => log_line(&error.to_string()),
+    }
+    stopped.map_err(io::Error::other)
+}
