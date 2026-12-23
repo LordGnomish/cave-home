@@ -124,7 +124,7 @@ note     = "ADR-012: HeatPumps::start and SignIn are the interface; the program 
 [[unmapped]]
 area     = "HA vicare water_heater"
 priority = "phase-1b"
-note     = "ADR-012: the hub has no such domain; hot water is sensors, a number and buttons until then."
+note     = "ADR-012: the hub has the domain since #91, and the adapter does not use it yet: hot water is sensors, a number and buttons."
 
 [[unmapped]]
 area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode, schedules, holiday programmes, set_vicare_mode"

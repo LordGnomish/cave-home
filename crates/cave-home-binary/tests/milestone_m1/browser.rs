@@ -92,7 +92,11 @@ impl Tile {
             Some((caption.to_owned(), id.to_owned(), action.to_owned()))
         });
         Some(Self {
-            name: between(html, "<h3 dir=\"auto\">", "</h3>")?.to_owned(),
+            // It leads to the page of the device.
+            name: between(html, "<h3><a ", "</a></h3>")?
+                .split_once('>')?
+                .1
+                .to_owned(),
             status: between(html, "<p class=\"status\" dir=\"auto\">", "</p>")?.to_owned(),
             button,
         })
