@@ -34,9 +34,13 @@ async fn what_somebody_does_in_the_app_is_told_over_the_line() -> TestResult {
         model.state["seg"][0]["ix"] = json!(8);
     });
     hub.until_it_has(LIGHT, "effect", json!("Candle")).await?;
-    assert_eq!(hub.attribute(LIGHT, "palette"), json!("Woods"));
-    assert_eq!(hub.attribute(LIGHT, "speed"), json!(7));
-    assert_eq!(hub.attribute(LIGHT, "intensity"), json!(8));
+    for (id, state) in [
+        ("select.television_color_palette", "Woods"),
+        ("number.television_speed", "7"),
+        ("number.television_intensity", "8"),
+    ] {
+        assert_eq!(hub.state(id).as_deref(), Some(state));
+    }
     assert_eq!(strip.times("GET /json/si"), 1);
     hub.stop().await
 }

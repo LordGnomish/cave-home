@@ -173,7 +173,7 @@ async fn of_a_finger_on_the_slider_the_strip_hears_the_end() -> TestResult {
     }
     // The effect goes behind all of them: it comes when they are sorted.
     let effect = json!({ "entity_id": LIGHT, "effect": "Candle" });
-    finger.spawn(call(hub.home.clone(), "wled.turn_on".to_owned(), effect));
+    finger.spawn(call(hub.home.clone(), "light.turn_on".to_owned(), effect));
     for _ in 0..200 {
         tokio::task::yield_now().await;
     }
@@ -202,8 +202,8 @@ async fn what_two_people_want_at_once_is_all_done() -> TestResult {
     let strip = Strip::plug_in(kitchen()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is("light.kitchen_sink", "on").await?;
-    let sink = |data| hub.call("wled.turn_on", "light.kitchen_sink", data);
-    let shelf = |data| hub.call("wled.turn_on", "light.kitchen", data);
+    let sink = |data| hub.call("light.turn_on", "light.kitchen_sink", data);
+    let (speed, palette) = ("number.kitchen_speed", "select.kitchen_color_palette");
     let one = async {
         for brightness in 1..=20 {
             sink(json!({ "brightness": brightness })).await?;
@@ -211,10 +211,12 @@ async fn what_two_people_want_at_once_is_all_done() -> TestResult {
         sink(json!({ "effect": "Blink" })).await
     };
     let other = async {
-        for speed in 1..=20 {
-            shelf(json!({ "speed": speed })).await?;
+        for value in 1..=20 {
+            hub.call("number.set_value", speed, json!({ "value": value }))
+                .await?;
         }
-        shelf(json!({ "palette": "Sea" })).await
+        let choose = json!({ "option": "Sea" });
+        hub.call("select.select_option", palette, choose).await
     };
     let app = async {
         for brightness in 1..=20 {
@@ -231,10 +233,8 @@ async fn what_two_people_want_at_once_is_all_done() -> TestResult {
         .await?;
     hub.until_it_has("light.kitchen_sink", "effect", json!("Blink"))
         .await?;
-    hub.until_it_has("light.kitchen", "speed", json!(20))
-        .await?;
-    hub.until_it_has("light.kitchen", "palette", json!("Sea"))
-        .await?;
+    hub.until_it_is(speed, "20").await?;
+    hub.until_it_is(palette, "Sea").await?;
     assert_eq!(strip.most_at_once(), 1);
     assert_eq!(strip.commands().len(), 42);
     hub.stop().await
@@ -249,10 +249,10 @@ async fn wishes_that_leave_something_behind_are_all_done() -> TestResult {
     strip.answers_commands(false);
     let mut people = JoinSet::new();
     let wishes = [
-        ("wled.turn_on", json!({ "brightness": 11 })),
-        ("wled.turn_on", json!({ "effect": "Candle" })),
+        ("light.turn_on", json!({ "brightness": 11 })),
+        ("light.turn_on", json!({ "effect": "Candle" })),
         ("light.turn_off", json!({})),
-        ("wled.turn_on", json!({ "effect": "Blink" })),
+        ("light.turn_on", json!({ "effect": "Blink" })),
         ("light.turn_on", json!({})),
         ("light.turn_off", json!({})),
     ];
@@ -297,7 +297,7 @@ async fn a_wish_nobody_waits_for_is_not_done() -> TestResult {
         data["entity_id"] = json!(LIGHT);
         data
     };
-    let service = || "wled.turn_on".to_owned();
+    let service = || "wled.effect".to_owned();
     let first = tokio::spawn(call(
         hub.home.clone(),
         service(),
@@ -316,7 +316,7 @@ async fn a_wish_nobody_waits_for_is_not_done() -> TestResult {
     let _ = second.await;
     strip.answers_commands(true);
     within("the first one", first).await???;
-    hub.call("wled.turn_on", LIGHT, json!({ "effect": "Blink" }))
+    hub.call("wled.effect", LIGHT, json!({ "effect": "Blink" }))
         .await?;
     let commands = strip.commands();
     assert_eq!(commands.len(), 2, "{commands:?}");
@@ -431,14 +431,14 @@ async fn a_saved_look_is_not_chosen_twice() -> TestResult {
     hub.until_it_is(presets, "unknown").await?;
     strip.says_once("/json/state", Says::Raw(Vec::new()));
     let why = hub
-        .refused("wled.select_option", presets, dinner.clone())
+        .refused("select.select_option", presets, dinner.clone())
         .await?;
     assert!(why.contains("it does not answer"), "{why}");
     assert_eq!(strip.commands().len(), 1);
     // One that has no time has not done anything.
     strip.says_once("/json/state", Says::Text(503, r#"{"error":3}"#.to_owned()));
     hub.until_it_is(presets, "unknown").await?;
-    hub.call("wled.select_option", presets, dinner).await?;
+    hub.call("select.select_option", presets, dinner).await?;
     assert_eq!(strip.commands().len(), 3);
     assert_eq!(hub.state(presets).as_deref(), Some("Dinner"));
     hub.stop().await
@@ -454,7 +454,7 @@ async fn every_saved_look_somebody_chooses_is_chosen() -> TestResult {
     hub.until_it_is(presets, "unknown").await?;
     strip.answers_commands(false);
     let mut people = JoinSet::new();
-    let service = || "wled.select_option".to_owned();
+    let service = || "select.select_option".to_owned();
     for option in ["Dinner", "Cooking", "Dinner", "Dinner"] {
         let data = json!({ "entity_id": presets, "option": option });
         people.spawn(call(hub.home.clone(), service(), data));
@@ -503,7 +503,7 @@ async fn a_strip_that_loses_power_during_a_command_says_so() -> TestResult {
     let mut people = JoinSet::new();
     for speed in ["speed", "intensity"] {
         let data = json!({ "entity_id": LIGHT, speed: 3 });
-        people.spawn(call(hub.home.clone(), "wled.turn_on".to_owned(), data));
+        people.spawn(call(hub.home.clone(), "wled.effect".to_owned(), data));
     }
     strip.is_asked(COMMAND, 1).await?;
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -525,8 +525,8 @@ async fn a_silent_strip_is_not_told_what_waits() -> TestResult {
     for path in ["/json/state", "/json/si"] {
         strip.says(path, Says::Nothing);
     }
-    let speed = hub.refused("wled.turn_on", LIGHT, json!({ "speed": 1 }));
-    let effect = hub.refused("wled.turn_on", LIGHT, json!({ "effect": "Blink" }));
+    let speed = hub.refused("wled.effect", LIGHT, json!({ "speed": 1 }));
+    let effect = hub.refused("wled.effect", LIGHT, json!({ "effect": "Blink" }));
     let (speed, effect) = tokio::join!(speed, effect);
     assert!(speed?.contains("it does not answer"));
     assert!(effect?.contains("it does not answer"));

@@ -145,6 +145,7 @@ impl Model {
             put(&mut self.state, &preset, &["on", "bri"]);
         }
         put(&mut self.state, wanted, &["on", "bri"]);
+        put(&mut self.state["nl"], &wanted["nl"], &["on"]);
         for change in wanted["seg"].as_array().into_iter().flatten() {
             let parts = self.state["seg"].as_array_mut().into_iter().flatten();
             for part in parts.filter(|part| part["id"] == change["id"]) {

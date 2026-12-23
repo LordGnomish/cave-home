@@ -13,13 +13,11 @@ async fn strips_are_not_available_once_the_adapter_has_stopped() -> TestResult {
     let strip = Strip::plug_in(kitchen()).await?;
     let mut hub = Hub::with(&[&strip])?;
     hub.until_it_is("light.kitchen_sink", "on").await?;
-    assert!(hub.home.services().has_service("wled", "turn_on"));
+    assert!(hub.home.services().has_service("wled", "effect"));
     hub.stop_adapter().await?;
-    assert_eq!(hub.shown().len(), 5);
+    assert_eq!(hub.shown().len(), 12);
     assert!(hub.shown().iter().all(|(_, state)| state == "unavailable"));
-    for service in ["turn_on", "turn_off", "select_option"] {
-        assert!(!hub.home.services().has_service("wled", service));
-    }
+    assert!(!hub.home.services().has_service("wled", "effect"));
     // It can start again.
     hub.look_after(&[&strip], quick(), cave_home_lighting_wled::Lang::En)?;
     hub.until_it_is("light.kitchen_sink", "on").await?;
@@ -48,7 +46,22 @@ async fn an_adapter_that_is_dropped_ends_as_well() -> TestResult {
     hub.until_it_is("light.television", "on").await?;
     drop(hub.adapter.take());
     hub.until_it_is("light.television", "unavailable").await?;
-    assert!(!hub.home.services().has_service("wled", "turn_on"));
+    assert!(!hub.home.services().has_service("wled", "effect"));
+    hub.stop().await
+}
+
+/// The service belongs to the one that has started last.
+#[tokio::test]
+async fn an_adapter_that_ends_takes_no_service_of_another_one() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let mut hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.television", "on").await?;
+    let before = hub.adapter.take().ok_or("no adapter")?;
+    hub.look_after(&[], quick(), cave_home_lighting_wled::Lang::En)?;
+    before.stop().await;
+    assert!(hub.home.services().has_service("wled", "effect"));
+    hub.stop_adapter().await?;
+    assert!(!hub.home.services().has_service("wled", "effect"));
     hub.stop().await
 }
 
@@ -72,6 +85,16 @@ async fn nothing_is_left_of_a_home_that_has_ended() -> TestResult {
     hub.stop_adapter().await?;
     hub.stop().await?;
     assert!(bus.upgrade().is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_adapter_does_not_start_in_a_home_that_has_stopped() -> TestResult {
+    let hub = Hub::empty()?;
+    within("the stop of the home", hub.home.stop()).await??;
+    let error = Wled::start(WledConfig::default(), &hub.home).err();
+    let error = error.ok_or("it has started")?;
+    assert_eq!(error.to_string(), "the home has stopped");
     Ok(())
 }
 

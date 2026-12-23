@@ -3,8 +3,8 @@
 //! interface (<https://kno.wled.ge/interfaces/json-api/>). The messages are
 //! our own.
 
-use cave_home_lighting_wled::change::{Change, Target};
-use cave_home_lighting_wled::message::{Abilities, Message, Names, Presets};
+use cave_home_lighting_wled::change::{Change, Target, nightlight};
+use cave_home_lighting_wled::message::{Abilities, Message, Names, Nightlight, Presets};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -14,6 +14,7 @@ fn both() -> Value {
     json!({
         "state": {
             "on": true, "bri": 90, "transition": 7, "ps": 4, "pl": -1,
+            "nl": { "on": true, "dur": 45, "mode": 1, "tbri": 12, "rem": 600 },
             "seg": [
                 { "id": 0, "start": 0, "stop": 40, "on": true, "bri": 200, "n": "Shelf",
                   "col": [[10, 20, 30, 40], [0, 0, 0, 0], [0, 0, 0, 0]],
@@ -44,6 +45,12 @@ fn every_field_of_the_state_is_read() -> TestResult {
     assert!(strip.on);
     assert_eq!(strip.brightness, 90);
     assert_eq!((strip.preset, strip.playlist), (Some(4), None));
+    let nightlight = Nightlight {
+        on: true,
+        minutes: 45,
+        brightness: 12,
+    };
+    assert_eq!(strip.nightlight, Some(nightlight));
     assert_eq!(strip.parts.keys().copied().collect::<Vec<_>>(), [0, 3]);
     let shelf = &strip.parts[&0];
     assert_eq!(shelf.name.as_deref(), Some("Shelf"));
@@ -132,6 +139,26 @@ fn a_part_that_says_little_is_counted_and_on() -> TestResult {
     assert_eq!(strip.parts[&0].effect, 2);
     assert_eq!(strip.parts[&1].color, None);
     assert_eq!((strip.preset, strip.playlist), (None, None));
+    assert_eq!(strip.nightlight, None);
+    Ok(())
+}
+
+/// The documentation has them with six digits. Some write them with a `#`.
+#[test]
+fn a_color_can_be_a_text() -> TestResult {
+    for (color, expected) in [
+        (json!(["FFA000", "000000"]), Some([255, 160, 0, 0])),
+        (json!(["#0a141e"]), Some([10, 20, 30, 0])),
+        (json!(["FFA0"]), None),
+        (json!(["FFA00\u{e9}"]), None),
+        (json!(["+FA0+0"]), None),
+        (json!(["r"]), None),
+        (json!([]), None),
+    ] {
+        let state = json!({ "on": true, "bri": 5, "seg": [{ "id": 0, "col": color }] });
+        let strip = report(&state)?.strip.ok_or("no state")?;
+        assert_eq!(strip.parts[&0].color, expected, "{color}");
+    }
     Ok(())
 }
 
@@ -304,6 +331,58 @@ fn effects_that_a_device_does_not_have_are_left_out() -> TestResult {
     Ok(())
 }
 
+/// The list a device sends has only those it was built with. The others have
+/// numbers from the end of their range down, and the ranges are others since
+/// 16.0.0 (<https://kno.wled.ge/interfaces/json-api/#palettes>).
+#[test]
+fn palettes_that_somebody_has_made_are_there_as_well() -> TestResult {
+    let built_in = Names::read(br#"["Default","Sea"]"#).ok_or("no names")?;
+    let palettes = |more: Value| {
+        let mut both = both();
+        for (name, value) in more.as_object().into_iter().flatten() {
+            both["info"][name] = value.clone();
+        }
+        let info = report(&both)?.info.ok_or("no info")?;
+        Ok::<_, Box<dyn std::error::Error>>(info.palettes(built_in.clone()))
+    };
+    assert_eq!(palettes(json!({}))?, built_in);
+    let before = palettes(json!({ "palcount": 4, "cpalcount": 2 }))?;
+    assert_eq!(before.list(), ["Default", "Sea", "Custom 2", "Custom 1"]);
+    assert_eq!(
+        (before.id("Custom 1"), before.id("Custom 2")),
+        (Some(255), Some(254))
+    );
+    let since = palettes(json!({
+        "palcount": 6, "cpalcount": 2, "cpalmax": 129, "umpalcount": 2,
+        "umpalnames": ["Weather", " \u{7} "],
+    }))?;
+    assert_eq!(
+        (since.id("Custom 1"), since.id("Custom 2")),
+        (Some(200), Some(199))
+    );
+    assert_eq!(since.name(255), Some("Weather"));
+    assert_eq!(since.name(254), None);
+    // More than there is room for, and a list as long as that.
+    let many = palettes(json!({
+        "cpalcount": 4000, "cpalmax": 129, "umpalnames": vec!["x"; 300],
+    }))?;
+    assert_eq!((many.name(1), many.name(71)), (Some("Sea"), None));
+    assert_eq!(
+        (many.name(72), many.name(200)),
+        (Some("Custom 129"), Some("Custom 1"))
+    );
+    assert_eq!((many.name(201), many.name(255)), (Some("x"), Some("x")));
+    let few = palettes(json!({ "cpalcount": 4000 }))?;
+    assert_eq!((few.name(245), few.name(246)), (None, Some("Custom 10")));
+    Ok(())
+}
+
+/// Small devices have none, and say so with nothing at all.
+#[test]
+fn a_device_can_have_no_palettes() {
+    assert_eq!(Names::read(b"null"), Some(Names::default()));
+}
+
 /// An id is one byte.
 #[test]
 fn there_are_no_more_names_than_ids() -> TestResult {
@@ -353,7 +432,7 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
 #[test]
 fn a_command_for_the_only_part_is_one_for_the_whole_strip() {
     let change = Change {
-        on: true,
+        on: Some(true),
         brightness: Some(40),
         transition: Some(15),
         effect: Some(9),
@@ -364,12 +443,16 @@ fn a_command_for_the_only_part_is_one_for_the_whole_strip() {
         json!({ "on": true, "bri": 40, "tt": 15, "v": true,
                 "seg": [{ "id": 2, "on": true, "bri": 255, "fx": 9 }] })
     );
+    let off = Change {
+        on: Some(false),
+        ..Change::default()
+    };
     assert_eq!(
-        Change::default().body(Target::Part(2), true),
+        off.body(Target::Part(2), true),
         json!({ "on": false, "v": true })
     );
     let on = Change {
-        on: true,
+        on: Some(true),
         ..Change::default()
     };
     assert_eq!(
@@ -381,7 +464,7 @@ fn a_command_for_the_only_part_is_one_for_the_whole_strip() {
 #[test]
 fn a_command_for_one_of_several_parts_leaves_the_others_alone() {
     let change = Change {
-        on: true,
+        on: Some(true),
         brightness: Some(1),
         color: Some([1, 2, 3, 4]),
         temperature: Some(99),
@@ -397,6 +480,7 @@ fn a_command_for_one_of_several_parts_leaves_the_others_alone() {
                 "col": [[1, 2, 3, 4]], "cct": 99, "fx": 5, "pal": 6, "sx": 7, "ix": 8 }] })
     );
     let off = Change {
+        on: Some(false),
         transition: Some(3),
         ..Change::default()
     };
@@ -409,17 +493,43 @@ fn a_command_for_one_of_several_parts_leaves_the_others_alone() {
 #[test]
 fn a_command_for_the_whole_strip_names_no_part() {
     let on = Change {
-        on: true,
+        on: Some(true),
         brightness: Some(9),
         ..Change::default()
     };
     let whole = json!({ "on": true, "bri": 9, "v": true });
     assert_eq!(on.body(Target::Strip, false), whole);
     assert_eq!(on.body(Target::Strip, true), whole);
+    let off = Change {
+        on: Some(false),
+        ..Change::default()
+    };
     assert_eq!(
-        Change::default().body(Target::Strip, false),
+        off.body(Target::Strip, false),
         json!({ "on": false, "v": true })
     );
+    assert_eq!(nightlight(true), json!({ "nl": { "on": true }, "v": true }));
+    assert_eq!(
+        nightlight(false),
+        json!({ "nl": { "on": false }, "v": true })
+    );
+}
+
+/// Another palette is no reason for a light to go on.
+#[test]
+fn a_command_that_does_not_speak_of_the_switch_leaves_it() {
+    let palette = Change {
+        palette: Some(6),
+        ..Change::default()
+    };
+    let expected = json!({ "v": true, "seg": [{ "id": 2, "pal": 6 }] });
+    assert_eq!(palette.body(Target::Part(2), true), expected);
+    assert_eq!(palette.body(Target::Part(2), false), expected);
+    let off = Change {
+        on: Some(false),
+        ..Change::default()
+    };
+    assert!(!palette.covers(&off) && !off.covers(&palette));
 }
 
 /// Of many commands only those count that leave something behind.
@@ -427,7 +537,7 @@ fn a_command_for_the_whole_strip_names_no_part() {
 fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
     type Set = fn(&mut Change);
     let on = Change {
-        on: true,
+        on: Some(true),
         ..Change::default()
     };
     let bright = Change {
@@ -443,7 +553,10 @@ fn a_later_command_covers_an_earlier_one_with_nothing_of_its_own() {
         effect: Some(1),
         ..on
     };
-    let off = Change::default();
+    let off = Change {
+        on: Some(false),
+        ..Change::default()
+    };
     assert!(brighter.covers(&bright) && bright.covers(&brighter));
     assert!(bright.covers(&on));
     assert!(!on.covers(&bright));

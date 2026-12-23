@@ -175,6 +175,13 @@ impl Hub {
         states.map(|state| (state.entity_id, state.state)).collect()
     }
 
+    /// The same for the lights alone.
+    pub fn lights(&self) -> Vec<(String, String)> {
+        let mut shown = self.shown();
+        shown.retain(|(id, _)| id.starts_with("light."));
+        shown
+    }
+
     /// Wait until `is_so`.
     pub async fn until(
         &self,

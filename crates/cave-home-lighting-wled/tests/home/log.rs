@@ -12,7 +12,7 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::{DefaultGuard, set_default};
 use tracing::{Event, Metadata, Subscriber};
 
-/// What the adapter writes into the log.
+/// What the adapter writes into the log, and the home about a call.
 #[derive(Clone, Default)]
 struct Log {
     lines: Arc<Mutex<Vec<String>>>,
@@ -44,7 +44,7 @@ impl Log {
 
 impl Subscriber for Log {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target() == "cave_home_lighting_wled"
+        ["cave_home_lighting_wled", "cave_home_hub"].contains(&metadata.target())
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -183,9 +183,9 @@ async fn a_strip_with_two_addresses_is_named_once() -> TestResult {
 async fn a_call_for_something_that_is_not_there_is_named() -> TestResult {
     let (log, _listening) = Log::new();
     let hub = Hub::with(&[])?;
-    hub.call("wled.turn_on", "light.attic", serde_json::json!({}))
-        .await?;
+    let faster = serde_json::json!({ "speed": 200 });
+    hub.call("wled.effect", "light.attic", faster).await?;
     let line = log.line(1).await?;
-    assert_eq!(line, "wled.turn_on: light.attic missing or not available");
+    assert_eq!(line, "wled.effect: light.attic missing or not available");
     hub.stop().await
 }

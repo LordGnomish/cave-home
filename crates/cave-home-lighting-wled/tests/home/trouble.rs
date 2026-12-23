@@ -16,8 +16,8 @@ async fn ten_strips_lose_their_power_together_and_come_back() -> TestResult {
     let hub = Hub::with(&strips.iter().collect::<Vec<_>>())?;
     let all_are = |state: &'static str| {
         move |hub: &Hub| {
-            let shown = hub.shown();
-            shown.len() == 10 && shown.iter().all(|(_, shown)| shown == state)
+            let lights = hub.lights();
+            lights.len() == 10 && lights.iter().all(|(_, shown)| shown == state)
         }
     };
     hub.until("ten strips", all_are("on")).await?;
@@ -28,7 +28,7 @@ async fn ten_strips_lose_their_power_together_and_come_back() -> TestResult {
     // One without power is left out, as everywhere in the home.
     hub.call("light.turn_off", "light.strip_1", json!({}))
         .await?;
-    hub.call("wled.turn_off", "light.strip_1", json!({}))
+    hub.call("wled.effect", "light.strip_1", json!({ "speed": 1 }))
         .await?;
     for strip in &mut strips {
         strip.with(|model| model.state["on"] = json!(false));
@@ -249,7 +249,7 @@ async fn a_strip_with_two_addresses_is_in_the_home_once() -> TestResult {
     hub.until_it_is(LIGHT, "on").await?;
     one.is_asked("GET /json/si", 1).await?;
     other.is_asked("GET /json/si", 2).await?;
-    assert_eq!(hub.shown().len(), 1);
+    assert_eq!(hub.lights().len(), 1);
     let (first, second) = if other.times("GET /json/eff") == 0 {
         (&mut one, &mut other)
     } else {

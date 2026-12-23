@@ -19,15 +19,20 @@ const RULES: &str = r#"
       entity_id: light.television
       state: "on"
   actions:
-    - action: wled.turn_on
+    - action: light.turn_on
       target:
         entity_id: light.television
       data:
         effect: Candle
-        palette: Woods
         brightness_pct: 20
         transition: 3
-    - action: wled.select_option
+    - action: wled.effect
+      target:
+        entity_id: light.television
+      data:
+        palette: Woods
+        speed: 40
+    - action: select.select_option
       target:
         entity_id: select.kitchen_preset
       data:
@@ -55,7 +60,7 @@ async fn a_rule_sets_an_effect_in_the_evening() -> TestResult {
     for rule in file.rules {
         hub.home.automations().add(rule.config)?;
     }
-    let daylight = hub.home.add_entity(
+    let daylight = hub.home.add(
         NewEntity {
             platform: "test".to_owned(),
             unique_id: "daylight".to_owned(),
@@ -67,14 +72,16 @@ async fn a_rule_sets_an_effect_in_the_evening() -> TestResult {
     )?;
     hub.until_it_is("light.television", "on").await?;
     hub.until_it_is("select.kitchen_preset", "unknown").await?;
-    hub.home.report(&daylight, "300", Attributes::new())?;
-    hub.home.report(&daylight, "12", Attributes::new())?;
+    daylight.report("300", Attributes::new())?;
+    daylight.report("12", Attributes::new())?;
     hub.until_it_has("light.television", "effect", json!("Candle"))
         .await?;
-    assert_eq!(hub.attribute("light.television", "palette"), json!("Woods"));
     assert_eq!(hub.attribute("light.television", "brightness"), json!(51));
     assert_eq!(tv.commands()[0]["tt"], json!(30));
     hub.until_it_is("select.kitchen_preset", "Dinner").await?;
+    let palette = hub.state("select.television_color_palette");
+    assert_eq!(palette.as_deref(), Some("Woods"));
+    assert_eq!(hub.state("number.television_speed").as_deref(), Some("40"));
     // Somebody goes to bed and switches the television off in the app.
     tv.app(|model| model.state["on"] = json!(false));
     hub.until_it_is("light.kitchen_main", "off").await?;
