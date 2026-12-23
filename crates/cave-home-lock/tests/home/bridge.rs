@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -83,6 +83,31 @@ pub struct Bridge {
     state: Arc<Mutex<State>>,
     news: Arc<Notify>,
     serving: JoinHandle<()>,
+}
+
+/// A bridge at whose door so many wait that nobody else gets in.
+pub struct Full {
+    listener: TcpListener,
+    waiting: Vec<TcpStream>,
+    state: Arc<Mutex<State>>,
+}
+
+/// Listen at `address` as soon as it is free, with room for so many in front of
+/// the door.
+async fn listen(address: SocketAddr, room: u32) -> Result<TcpListener, TestError> {
+    within("the address of the bridge", async {
+        loop {
+            let socket = TcpSocket::new_v4()?;
+            socket.set_reuseaddr(true)?;
+            if socket.bind(address).is_ok() {
+                if let Ok(listener) = socket.listen(room) {
+                    return Ok(listener);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?
 }
 
 impl Drop for Bridge {
@@ -175,16 +200,30 @@ impl Bridge {
     pub async fn back(
         (address, state): (SocketAddr, Arc<Mutex<State>>),
     ) -> Result<Self, TestError> {
-        let listener = within("the address of the bridge", async {
-            loop {
-                match TcpListener::bind(address).await {
-                    Ok(listener) => break listener,
-                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
-                }
-            }
+        Self::serve(listen(address, 1024).await?, state)
+    }
+
+    /// Take no connection from now on, neither well nor badly: whoever wants one
+    /// waits for it.
+    pub async fn takes_nobody(self) -> Result<Full, TestError> {
+        let (address, state) = self.loses_power().await;
+        let listener = listen(address, 1).await?;
+        let mut waiting = Vec::new();
+        let long = Duration::from_millis(300);
+        while let Ok(stream) = tokio::time::timeout(long, TcpStream::connect(address)).await {
+            waiting.push(stream?);
+        }
+        Ok(Full {
+            listener,
+            waiting,
+            state,
         })
-        .await?;
-        Self::serve(listener, state)
+    }
+
+    /// Take connections again.
+    pub fn takes_everybody(full: Full) -> Result<Self, TestError> {
+        drop(full.waiting);
+        Self::serve(full.listener, full.state)
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {

@@ -121,6 +121,39 @@ async fn a_busy_bridge_is_asked_again_for_as_long_as_somebody_expects_it() -> Te
     hub.stop().await
 }
 
+/// The way to the bridge is closed for a while, as it is with a bad WLAN.
+#[tokio::test]
+async fn a_command_does_not_arrive_when_nobody_expects_it_any_more() -> TestResult {
+    let (short, long) = (Duration::from_millis(700), Duration::from_secs(30));
+    for (fresh, goes_away) in [(short, false), (long, true)] {
+        let pace = Pace {
+            fresh,
+            trust: long,
+            ..pace()
+        };
+        let (_scratch, bridge, hub) = house(pace).await?;
+        let full = bridge.takes_nobody().await?;
+        let call = hub.asks("lock.unlock", json!({}));
+        tokio::time::sleep(short).await;
+        if goes_away {
+            call.abort();
+        }
+        let bridge = Bridge::takes_everybody(full)?;
+        match call.await {
+            Ok(called) => {
+                let said = error(called);
+                assert!(said.contains("nothing was done"), "{said}");
+            }
+            Err(ended) => assert!(goes_away && ended.is_cancelled()),
+        }
+        bridge.is_asked("list", 2).await?;
+        assert_eq!(bridge.asked("lockAction").len(), 0, "{fresh:?}");
+        assert_eq!(hub.state(FRONT_DOOR).as_deref(), Some("locked"));
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// Somebody removes the lock from the bridge, and the home has not looked since.
 #[tokio::test]
 async fn a_command_for_a_lock_that_the_bridge_does_not_know_is_not_repeated() -> TestResult {
