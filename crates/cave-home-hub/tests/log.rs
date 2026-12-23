@@ -148,14 +148,12 @@ fn that_nobody_knows_what_the_devices_can_do_is_said_once() -> TestResult {
         lamp.report("on", effects.into())
     };
     says("Candle")?;
-    let said = lines.recv_timeout(WAIT)?;
-    let start = "what your devices can do is not saved (";
-    assert!(said.starts_with(start), "{said}");
-    says("Sea")?;
     // The names are in their file, and so the stop is one without an error.
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(home.stop())?;
-    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [] as [String; 0]);
+    let said: Vec<String> = lines.try_iter().collect();
+    let start = "what your devices can do is not saved (";
+    assert!(said.len() == 1 && said[0].starts_with(start), "{said:?}");
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())

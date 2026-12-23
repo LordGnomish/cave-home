@@ -7,7 +7,7 @@
 //! `helpers/entity_registry.py`, and the `capability_attributes` of the
 //! components, release 2026.5.2.
 
-use crate::support::{OneDevice, Scratch, TestError, TestResult, entity, notes, within};
+use crate::support::{OneDevice, Scratch, TestError, TestResult, WAIT, entity, notes, within};
 use cave_home_hub::command::{Command, Lock, TurnOn};
 use cave_home_hub::feature::{alarm_control_panel, climate, cover, fan, light, lock, valve};
 use cave_home_hub::{Attributes, FILE_NAME, Home, Refused};
@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::time::sleep;
 
 /// The file with what the devices can do.
 const ABILITIES: &str = "what-devices-can-do.json";
@@ -587,6 +589,29 @@ async fn what_devices_can_do_has_a_file_of_its_own() -> TestResult {
     home.stop().await?;
     let written: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
     assert_eq!(written, json!({ "version": 1, "entities": [] }));
+    Ok(())
+}
+
+/// A player may say something else about itself with every song. That is no reason
+/// to write a file each time: what is in it is said again after a restart. A name
+/// that a person has given is not.
+#[tokio::test]
+async fn what_a_device_can_do_is_not_written_as_soon_as_a_name_is() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let lamp = home.add(entity("light", "1", "Lamp"), None)?;
+    lamp.report("on", all(&json!({ "effect_list": ["Candle"] })))?;
+    let names = scratch.path().join(FILE_NAME);
+    let abilities = scratch.path().join(ABILITIES);
+    let begun = Instant::now();
+    while !names.exists() {
+        assert!(begun.elapsed() < WAIT, "the name is not there");
+        sleep(Duration::from_millis(20)).await;
+    }
+    sleep(Duration::from_millis(300)).await;
+    assert!(!abilities.exists());
+    home.stop().await?;
+    assert!(fs::read_to_string(&abilities)?.contains("Candle"));
     Ok(())
 }
 
