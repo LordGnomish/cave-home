@@ -66,6 +66,7 @@
 //! device is taken, and [`NewDevice::warning`] says that nobody here knows its
 //! maker. A device that contradicts itself is not taken.
 
+mod keeper;
 mod kinds;
 mod member;
 mod picture;
@@ -78,12 +79,13 @@ pub use words::Language;
 
 use crate::attestation::{Findings, Maker, Trusted};
 use crate::codes::{NotACode, SetupCode};
-use crate::commissioner::{Added, Hub, JoinError, leave, sign};
+use crate::commissioner::{Added, Hub, JoinError, sign};
 use crate::discovery::Network;
 use crate::error::MatterError;
 use crate::link::Link;
 use crate::store::{Known, Remembered, Store, StoreError};
 use cave_home_hub::Home;
+use keeper::Keeper;
 use member::{Member, Request};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -114,8 +116,6 @@ const TURNS: usize = 8;
 const INTRODUCTION: Duration = Duration::from_secs(60);
 /// How long a stop waits for a device that is just being added or removed.
 const LAST_WORDS: Duration = Duration::from_secs(20);
-/// How long a device is waited for that is let go again.
-const FAREWELL: Duration = Duration::from_secs(10);
 
 /// The settings of the adapter.
 #[derive(Debug, Clone)]
@@ -224,7 +224,7 @@ pub enum Removed {
 /// What the tasks of all devices share.
 struct Shared {
     hub: Hub,
-    store: Mutex<Store>,
+    keeper: Arc<Keeper>,
     turns: Semaphore,
 }
 
@@ -289,6 +289,7 @@ impl Matter {
         let (link, _calls) = opened.map_err(StartError::Network)?;
         let authority = store.authority().clone();
         let us = authority.hub().map_err(StoreError::NoKey)?;
+        network.keep_only(authority.home_name().map_err(StoreError::NoKey)?);
         let hub = Hub {
             link,
             network,
@@ -308,10 +309,12 @@ impl Matter {
         }
         let known = store.devices().to_vec();
         let (stop, stopped) = watch::channel(false);
+        let keeper = Arc::new(Keeper::new(store));
+        tokio::spawn(keeper.clone().run(stopped.clone()));
         let inner = Arc::new(Inner {
             shared: Arc::new(Shared {
                 hub,
-                store: Mutex::new(store),
+                keeper,
                 turns: Semaphore::new(TURNS),
             }),
             home,
@@ -412,6 +415,7 @@ impl Matter {
                 tracing::error!(target: LOG, "a Matter device ended: {error}");
             }
         }
+        self.inner.shared.keeper.catch_up().await;
     }
 }
 
@@ -442,6 +446,21 @@ const fn maker_warning(findings: Findings) -> Option<&'static str> {
     }
 }
 
+/// What is remembered of a device that has just been added.
+const fn known(added: &Added) -> Known {
+    Known {
+        node: added.node,
+        maker: added.maker,
+        product: added.product,
+        address: Some(added.address),
+        last_event: None,
+        last_session: Some(Remembered {
+            id: added.resumption.id,
+            secret: added.resumption.secret,
+        }),
+    }
+}
+
 /// How a device is written down that has this number.
 fn id(node: u64) -> String {
     format!("{node:016X}")
@@ -458,28 +477,29 @@ impl Inner {
             session = hub.open(code) => session?,
         };
         let (calls, called) = mpsc::channel(WAITING_REPORTS);
-        let added = hub.take_in(session, calls).await?;
-        let Added {
-            node,
-            session,
-            resumption,
-            ..
-        } = added;
-        let known = Known {
-            node,
-            maker: added.maker,
-            product: added.product,
-            address: Some(added.address),
-            last_event: None,
-            last_session: Some(Remembered {
-                id: resumption.id,
-                secret: resumption.secret,
-            }),
-        };
-        let saved = self.shared.store.lock().put(known.clone());
-        if let Err(error) = saved {
-            return Err(self.let_go(node, &session, &error).await.into());
+        let nearly = hub.prepare(session, calls).await?;
+        let node = nearly.added.node;
+        // Before the last step, so that no device belongs to a home that does
+        // not know it.
+        if let Err(error) = self.shared.keeper.put(known(&nearly.added)).await {
+            nearly.stop().await;
+            self.forget(node).await;
+            return Err(JoinError::NotSaved(error.to_string()).into());
         }
+        let added = match hub.finish(nearly).await {
+            Ok(added) => added,
+            Err(unfinished) => {
+                if unfinished.may_belong {
+                    let known = self.shared.keeper.get(node);
+                    known.map(|known| self.look_after(known, None));
+                } else {
+                    self.forget(node).await;
+                }
+                return Err(unfinished.error.into());
+            }
+        };
+        let known = known(&added);
+        let session = added.session;
         let signed = session.clone();
         tokio::spawn(async move { sign(&signed).await });
         let ready = self.look_after(known, Some((session, called)));
@@ -508,21 +528,9 @@ impl Inner {
         })
     }
 
-    /// The home cannot remember the device `node`, so it is not to be in it.
-    async fn let_go(
-        &self,
-        node: u64,
-        session: &crate::link::Session,
-        error: &StoreError,
-    ) -> JoinError {
-        // It cannot be written down either that it is gone. It never was there.
-        let _ = self.shared.store.lock().forget(node);
-        let has_left = timeout(FAREWELL, leave(session)).await.unwrap_or(false);
-        session.close().await;
-        if has_left {
-            JoinError::NotSaved(error.to_string())
-        } else {
-            JoinError::NotLetGo(error.to_string())
+    async fn forget(&self, node: u64) {
+        if let Err(error) = self.shared.keeper.forget(node).await {
+            tracing::error!(target: LOG, "{error}");
         }
     }
 
@@ -542,10 +550,7 @@ impl Inner {
         request.map_err(|_| RemoveError::Stopped)?;
         let has_heard = answered.await.map_err(|_| RemoveError::Stopped)?;
         let _ = way.running.await;
-        let forgotten = self.shared.store.lock().forget(node);
-        if let Err(error) = forgotten {
-            tracing::error!(target: LOG, "{error}");
-        }
+        self.forget(node).await;
         Ok(if has_heard {
             Removed::Everywhere
         } else {

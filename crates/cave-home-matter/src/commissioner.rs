@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// The clusters that a device is added with.
 const BASIC_INFORMATION: u32 = 0x28;
@@ -40,6 +40,9 @@ const FAIL_SAFE: u16 = 120;
 
 /// How long devices that were found are still called after the search is over.
 const MORE: Duration = Duration::from_secs(10);
+
+/// How long the last answers of a device are waited for.
+const LAST_ANSWER: Duration = Duration::from_secs(10);
 
 /// Which country the device is in. Nobody has told us, and this says so
 /// (11.10.7.4).
@@ -76,16 +79,16 @@ pub enum JoinError {
     )]
     Lost,
     #[error(
-        "your home could not remember the device ({0}), so it has let it go again — add it once \
-         more"
+        "your home could not remember the device ({0}), so it has not taken it — make room on the \
+         disk of your hub, and try again"
     )]
     NotSaved(String),
-    /// The same, and the device could not be told.
+    /// The network has failed at the very end. The home remembers the device.
     #[error(
-        "your home could not remember the device ({0}) — reset the device as its manual says, and \
-         add it once more"
+        "the device does not answer any more, and may belong to your home already — wait some \
+         minutes, and if it does not show up, try again"
     )]
-    NotLetGo(String),
+    Unsure,
 }
 
 /// Have the device say in the app of another maker which home this is. It only
@@ -190,6 +193,67 @@ fn bytes(answer: &Value, name: u8) -> Result<Vec<u8>, JoinError> {
         .ok_or_else(|| JoinError::Refused("its answer is incomplete".into()))
 }
 
+/// A device that has everything a member needs, and is none yet.
+pub struct Nearly {
+    /// The session that was opened with the code.
+    session: Session,
+    pub(crate) added: Added,
+    calls: mpsc::Sender<Exchange>,
+}
+
+impl Nearly {
+    /// Do not go on.
+    pub(crate) async fn stop(self) {
+        self.added.session.close().await;
+        give_up(&self.session).await;
+    }
+}
+
+/// Why the last step did not work.
+pub struct Unfinished {
+    pub(crate) error: JoinError,
+    /// Whether the device may be a member all the same.
+    pub(crate) may_belong: bool,
+}
+
+/// What a device says when it is told that it is a member now.
+enum Completed {
+    Yes,
+    /// It is not, for the reason with this number.
+    No(u8, JoinError),
+    /// It has said nothing.
+    Unknown,
+}
+
+/// The reason of a device that nobody is adding (`NoFailSafe`, 11.10.5.1).
+const NOTHING_BEGUN: u8 = 3;
+
+async fn complete(session: &Session) -> Completed {
+    let done = session.invoke(command(GENERAL_COMMISSIONING, 4), nothing());
+    match timeout(LAST_ANSWER, done).await {
+        Ok(Ok(answer)) => {
+            let answer = answer.unwrap_or_else(nothing);
+            match answer.get(0).and_then(Value::number::<u8>).unwrap_or(0) {
+                0 => Completed::Yes,
+                code => Completed::No(code, JoinError::Refused(format!("reason {code}"))),
+            }
+        }
+        Ok(Err(error @ MatterError::Status { .. })) => Completed::No(0, refused(&error)),
+        Ok(Err(_)) | Err(_) => Completed::Unknown,
+    }
+}
+
+/// Have the device that was opened with its code wait again as before, at once
+/// and not only when its time is over. Returns whether it has heard that. If
+/// not, that comes by itself.
+async fn give_up(session: &Session) -> bool {
+    let fields = Value::structure([(0, Some(Value::from(0_u16))), (1, Some(Value::from(0_u64)))]);
+    let given_up = session.invoke(command(GENERAL_COMMISSIONING, 0), fields);
+    let has_heard = matches!(timeout(LAST_ANSWER, given_up).await, Ok(Ok(_)));
+    session.close().await;
+    has_heard
+}
+
 impl Hub {
     /// Add the device `code` belongs to. What the device begins from then on
     /// goes to `calls`.
@@ -202,30 +266,77 @@ impl Hub {
         calls: mpsc::Sender<Exchange>,
     ) -> Result<Added, JoinError> {
         let session = self.open(code).await?;
-        self.take_in(session, calls).await
+        let nearly = self.prepare(session, calls).await?;
+        let finished = self.finish(nearly).await;
+        finished.map_err(|unfinished| unfinished.error)
     }
 
-    /// Make the device in `session` a member of the home.
+    /// Do everything that makes the device in `session` a member of the home
+    /// but the last step. Whoever wants to remember it does so before that.
     ///
     /// # Errors
-    /// It is none, and is as it was.
-    pub(crate) async fn take_in(
+    /// It is as it was.
+    pub(crate) async fn prepare(
         &self,
         session: Session,
         calls: mpsc::Sender<Exchange>,
-    ) -> Result<Added, JoinError> {
-        let joined = self.join(&session, calls).await;
-        if joined.is_err() {
-            // It waits again at once, and not only when its time is over. If
-            // it does not hear this, that comes by itself.
-            let fields =
-                Value::structure([(0, Some(Value::from(0_u16))), (1, Some(Value::from(0_u64)))]);
-            let _ = session
-                .invoke(command(GENERAL_COMMISSIONING, 0), fields)
-                .await;
+    ) -> Result<Nearly, JoinError> {
+        // After this time the device does not wait any more either.
+        let limit = Duration::from_secs(FAIL_SAFE.into());
+        let joining = timeout(limit, self.join(&session, calls.clone())).await;
+        match joining.unwrap_or(Err(JoinError::Lost)) {
+            Ok(added) => Ok(Nearly {
+                session,
+                added,
+                calls,
+            }),
+            Err(error) => {
+                give_up(&session).await;
+                Err(error)
+            }
         }
-        session.close().await;
-        joined
+    }
+
+    /// The last step: from then on the device belongs to the home for good.
+    pub(crate) async fn finish(&self, nearly: Nearly) -> Result<Added, Unfinished> {
+        let Nearly {
+            session,
+            mut added,
+            calls,
+        } = nearly;
+        let mut last = complete(&added.session).await;
+        if matches!(last, Completed::Unknown) {
+            // Its answer may be lost. Only a member lets us in.
+            added.session.close().await;
+            if let Ok(met) = self.meet(&session, added.node, calls).await {
+                (added.session, added.resumption, added.address) = met;
+                last = match complete(&added.session).await {
+                    // There is nothing left to do.
+                    Completed::No(NOTHING_BEGUN, _) => Completed::Yes,
+                    last => last,
+                };
+            }
+        }
+        let error = match last {
+            Completed::Yes => {
+                session.close().await;
+                return Ok(added);
+            }
+            Completed::No(_, error) => Some(error),
+            Completed::Unknown => None,
+        };
+        added.session.close().await;
+        // The way it was opened with the code is open only for one that is no
+        // member yet.
+        let has_given_up = give_up(&session).await;
+        Err(Unfinished {
+            may_belong: error.is_none() && !has_given_up,
+            error: error.unwrap_or(if has_given_up {
+                JoinError::Lost
+            } else {
+                JoinError::Unsure
+            }),
+        })
     }
 
     /// A session with the device `code` belongs to.
@@ -306,11 +417,6 @@ impl Hub {
         self.certify(session, node, &key).await?;
 
         let (member, resumption, address) = self.meet(session, node, calls).await?;
-        let done = ask(&member, GENERAL_COMMISSIONING, 4, nothing()).await;
-        if let Err(error) = done {
-            member.close().await;
-            return Err(error);
-        }
         Ok(Added {
             node,
             maker,
