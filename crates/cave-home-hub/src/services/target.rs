@@ -59,7 +59,7 @@ pub struct Found {
 
 impl Found {
     /// Whether there is all that the target names.
-    pub const fn is_whole(&self) -> bool {
+    pub fn is_whole(&self) -> bool {
         self.missing.is_empty() && self.by_name.is_empty()
     }
 
