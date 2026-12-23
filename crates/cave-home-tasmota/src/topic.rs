@@ -10,6 +10,7 @@
 //! A household can change the three prefixes too. This crate knows the
 //! documented defaults only.
 
+use crate::message::Incoming;
 use crate::text::is_short_enough;
 use std::fmt;
 use std::str::FromStr;
@@ -252,45 +253,5 @@ impl DeviceTopic {
 impl fmt::Display for DeviceTopic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-/// A message of a device.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Incoming<'m> {
-    device: DeviceTopic,
-    /// On `tele`, not on `stat`.
-    by_itself: bool,
-    /// The last part of the topic, the name of the message.
-    about: &'m str,
-    payload: &'m [u8],
-    retained: bool,
-}
-
-impl Incoming<'_> {
-    /// The device it is from.
-    #[must_use]
-    pub const fn device(&self) -> &DeviceTopic {
-        &self.device
-    }
-
-    /// Whether a hub that does not know the device should begin to get to
-    /// know it: this is a message that only a device sends, its `LWT`, or its
-    /// regular report for a device that is set not to have anything retained
-    /// (`SetOption104`).
-    ///
-    /// Other topics are no proof. A household can have its devices publish
-    /// anything anywhere, and the documentation shows how.
-    #[must_use]
-    pub fn introduces_a_device(&self) -> bool {
-        match self.about {
-            _ if !self.by_itself => false,
-            "LWT" => matches!(self.payload, b"Online" | b"Offline"),
-            "STATE" => matches!(
-                serde_json::from_slice(self.payload),
-                Ok(serde_json::Value::Object(_))
-            ),
-            _ => false,
-        }
     }
 }

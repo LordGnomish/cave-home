@@ -11,9 +11,10 @@ pub struct Hub {
 impl Hub {
     /// A hub that knows nothing of the device yet but its topic.
     pub fn new(topic: &str) -> Result<Self, TopicError> {
-        let full_topic = FullTopic::default();
-        let device = Device::new(full_topic.clone(), DeviceTopic::new(topic)?);
-        Ok(Self { full_topic, device })
+        Ok(Self {
+            full_topic: FullTopic::default(),
+            device: Device::new(DeviceTopic::new(topic)?),
+        })
     }
 
     /// A hub that has just seen the device come online.

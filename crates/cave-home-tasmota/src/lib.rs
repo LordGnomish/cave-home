@@ -11,7 +11,18 @@
 //! standards; the firmware was not read (ADR-036). `SOURCES.md` lists the
 //! pages and what was taken from each, and what the documentation leaves open.
 
+mod address;
+mod device;
+mod light;
+mod message;
+mod output;
+mod report;
 mod text;
 mod topic;
 
-pub use topic::{DeviceTopic, FullTopic, FullTopicError, Incoming, TopicError};
+pub use address::{MacAddress, NotAnAddress};
+pub use device::{Change, Device};
+pub use light::{Color, Light, LightKind};
+pub use message::Incoming;
+pub use output::Output;
+pub use topic::{DeviceTopic, FullTopic, FullTopicError, TopicError};
