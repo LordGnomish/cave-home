@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sensors at devices that are always awake, thermostats and valves.
 
-use crate::modern::{Model, Modern};
-use crate::support::{Hub, TestResult};
+use crate::modern::{Fault, Model, Modern};
+use crate::support::{Hub, TestResult, impatient, settings};
 use cave_home_hub::ControlError;
-use cave_home_shelly::Setting;
+use cave_home_shelly::{Setting, ShellyConfig};
 use serde_json::json;
 
 #[tokio::test]
@@ -218,5 +218,39 @@ async fn a_valve_behind_a_gateway_is_a_device_of_its_own() -> TestResult {
         .set(id, Setting::HvacMode("heat".to_owned()))
         .await?;
     assert_eq!(gateway.asked_for("BluTRV.Call").len(), 1);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_valve_takes_its_time() -> TestResult {
+    let mut model = Model::new("shellyblugwg3", "S3GW-1DBT001", "00005E005355").called("Gateway");
+    let valve = |id: u64, name: &str| {
+        json!({
+            "key": format!("blutrv:{id}"),
+            "config": {"id": id, "addr": format!("00:00:5e:00:54:{}", id - 190), "name": name},
+            "status": {"id": id, "target_C": 19.0, "current_C": 18.2, "pos": 0, "battery": 88},
+        })
+    };
+    model.components = vec![valve(200, "Hall"), valve(201, "Attic")];
+    // This one follows nobody at the moment, which only the valve knows.
+    model.components[1]["remote"] = json!({"enable": false});
+    let gateway = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![gateway.told()?])?
+    })?;
+    hub.until_it_is("climate.hall", "heat").await?;
+    hub.until_it_is("climate.attic", "heat").await?;
+    assert_eq!(hub.attribute("climate.hall", "temperature"), json!(19.0));
+    assert_eq!(hub.attribute("climate.attic", "temperature"), json!(null));
+    // It sleeps, and answers later than others may.
+    let slow = Fault::Slow(impatient().answer * 2);
+    gateway.with(|model| model.answers.insert("BluTRV.Call".to_owned(), slow));
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    adapter
+        .set("climate.hall", Setting::Temperature(21.0))
+        .await?;
+    hub.until_it_has("climate.hall", "temperature", json!(21.0))
+        .await?;
     hub.stop().await
 }

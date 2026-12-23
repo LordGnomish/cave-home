@@ -363,17 +363,20 @@ async fn a_sensor_that_sleeps_is_left_alone() -> TestResult {
     hub.stop().await?;
 
     // One that says nothing for a while has gone to sleep.
+    let server = "ws://192.0.2.10:8126/";
+    sensor.with(|model| model.config["ws"] = json!({"enable": true, "server": server}));
     let hub = Hub::set_up(ShellyConfig {
         pace: Pace {
             longest_pause: pause,
             ..impatient()
         },
-        visitors: None,
         ..settings(vec![sensor.told()?])?
     })?;
     hub.until_it_is("sensor.bath_humidity", "55.0").await?;
     tokio::time::sleep(impatient().answer * 4).await;
     assert_eq!(sensor.lines(), 2);
+    // It has a hub, and is not told another one.
+    assert!(sensor.asked_for("Ws.SetConfig").is_empty());
     assert_eq!(hub.state("sensor.bath_humidity").as_deref(), Some("55.0"));
     hub.stop().await
 }

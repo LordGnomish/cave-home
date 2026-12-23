@@ -363,7 +363,10 @@ impl Inner {
                 Ok(json!({"restart_required": true}))
             }
             ("BluTrv", "GetRemoteConfig") => {
-                Ok(json!({"v": 1, "config": {"trv:0": {"id": 0, "enable": true}}}))
+                let made = self.model.lock().components.clone();
+                let valve = made.iter().find(|made| made["key"] == key);
+                let is_on = valve.is_none_or(|made| made["remote"] != json!({"enable": false}));
+                Ok(json!({"v": 1, "config": {"trv:0": {"id": 0, "enable": is_on}}}))
             }
             ("BluTRV", "Call") => {
                 let target = params["params"]["target_C"].clone();
