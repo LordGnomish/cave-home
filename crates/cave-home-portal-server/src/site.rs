@@ -375,16 +375,18 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     hosts.next().is_none().then_some(host)
 }
 
-/// Where a device finds the hub, when somebody has the page open at `host`:
-/// there as well, if that is an address of the network. `known` is what the hub
-/// itself takes for its address, perhaps with a port, and is right for a name,
-/// which a device may not know, and for a browser on the hub.
+/// Where a device finds the hub, when somebody has the page open at `host`: at
+/// `known`, as the log says, perhaps with a port. The reader can have come
+/// through a tunnel, or to another address than the one that is for devices.
+///
+/// A hub that does not know its address has only a name there, which a device may
+/// not know. Then it is the address of the reader, if that is one in the network.
 fn found_at(host: &str, known: &str) -> String {
-    // `2001:db8::7` has colons, and no port.
-    let port = match known.rsplit_once(':') {
-        Some((_, port)) if known.parse::<IpAddr>().is_err() => port.parse().ok(),
-        _ => None,
-    };
+    if known.parse::<IpAddr>().is_ok() || known.parse::<SocketAddr>().is_ok() {
+        return known.to_owned();
+    }
+    let port = known.rsplit_once(':');
+    let port = port.and_then(|(_, port)| port.parse().ok());
     let address = host.parse().map(|host: SocketAddr| host.ip());
     let address = address.or_else(|_| host.trim_matches(['[', ']']).parse());
     match address {
