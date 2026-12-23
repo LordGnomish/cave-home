@@ -387,7 +387,7 @@ upstream = "homeassistant/helpers/config_validation.py::ACTIONS_MAP, determine_s
 ours     = "src/rules/steps.rs::{KINDS,Reader::step}"
 
 [[mapped]]
-upstream = "homeassistant/helpers/config_validation.py::_backward_compat_service_schema, SERVICE_SCHEMA (entities as the target, no templates)"
+upstream = "homeassistant/helpers/config_validation.py::_backward_compat_service_schema, SERVICE_SCHEMA (entities and rooms as the target, no templates)"
 ours     = "src/rules/steps.rs::Reader::call"
 
 [[mapped]]
@@ -582,9 +582,9 @@ priority = "phase-1b"
 note     = "A wait is for one trigger, and a rule ends when its time is up; Home Assistant goes on by default, so the reader wants `continue_on_timeout: false` with every `timeout`."
 
 [[unmapped]]
-area     = "homeassistant/helpers/target.py (device_id, area_id, floor_id, label_id, exclude)"
+area     = "homeassistant/helpers/target.py (device_id, floor_id, label_id, exclude)"
 priority = "phase-1b"
-note     = "An action is aimed at entities. The rest needs the registries of devices and rooms."
+note     = "An action is aimed at entities and at rooms, which the home finds the entities of (cave-home-hub). A device has another id there after every start, so none can be written into a file, and there are no floors and no labels yet."
 
 [[unmapped]]
 area     = "homeassistant/helpers/template/ `bool`, `states.light`, `is_state_attr`, `expand`, `int` with a base, and the functions of areas, devices, dates and lists"

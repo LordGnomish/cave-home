@@ -87,6 +87,10 @@ power cut. The names with a dot are how the home calls its devices. Once it
 knows a device, you find its name as `entity_id` in `names-and-rooms.json`, in
 the data folder as well.
 
+A rule can be for a whole room: with `area_id: kitchen` in the place of
+`entity_id: light.porch` it is for every light in the kitchen. The rooms stand
+in the same file, each with its `id`.
+
 The home reads the file when it starts. Look for mistakes first; the home can
 keep running meanwhile:
 
@@ -105,9 +109,8 @@ cargo run --bin cave-home -- check-automations --data-dir "$HOME/cave-home-data"
 Rules by the clock go by the time zone of the computer the home runs on.
 
 Not everything Home Assistant can do is possible yet. There are no rules by
-the sun, and an action is aimed at devices and not at a room, for example. The
-home says what it cannot do instead of leaving it out. The parity manifest of
-the reader has
+the sun, for example. The home says what it cannot do instead of leaving it
+out. The parity manifest of the reader has
 [the whole list](crates/cave-home-automation/parity.manifest.toml), under
 `[[unmapped]]`, with what each part needs.
 
