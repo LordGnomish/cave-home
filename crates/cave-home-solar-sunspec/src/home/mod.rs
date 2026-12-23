@@ -273,7 +273,7 @@ impl Station {
     }
 
     /// `found` is behind the unit now.
-    fn meet(&self, unit: &mut Unit, found: Vec<Found>) -> Result<(), Refused> {
+    fn meet(&mut self, unit: &mut Unit, found: Vec<Found>) -> Result<(), Refused> {
         let mut before = std::mem::take(&mut unit.devices);
         let mut is_elsewhere = false;
         for (found, place) in found.into_iter().zip(1..) {

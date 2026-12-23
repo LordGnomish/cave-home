@@ -152,13 +152,22 @@ pub struct Thing {
 }
 
 /// The entities of one adapter: each is added when it is shown for the first
-/// time, and again when its name has changed.
+/// time, and again when its name has changed. One that is as it was is not
+/// reported again.
 #[derive(Debug)]
 pub struct Board {
     home: Home,
     platform: &'static str,
-    /// Entity id and name of what has been added, by domain and unique id.
-    added: BTreeMap<(&'static str, String), (String, String)>,
+    /// What has been added, by domain and unique id.
+    added: BTreeMap<(&'static str, String), Added>,
+}
+
+#[derive(Debug)]
+struct Added {
+    id: String,
+    name: String,
+    /// What the home has, `None` if it is not available.
+    last: Option<(String, Attributes)>,
 }
 
 impl Board {
@@ -203,9 +212,13 @@ impl Board {
         let key = (kind.domain(), unique_id.clone());
         let device_name = device.name.as_ref();
         let name = device_name.map_or_else(|| name.clone(), |device| format!("{device} {name}"));
-        let id = match self.added.get(&key) {
-            Some((id, before)) if *before == name => id.clone(),
-            _ => {
+        let mut attributes = kind.attributes();
+        attributes.extend(more);
+        let now = (state.unwrap_or("unknown").to_owned(), attributes);
+        let known = self.added.remove(&key);
+        let mut added = match known.filter(|added| added.name == name) {
+            Some(added) => added,
+            None => {
                 let entity = NewEntity {
                     platform: self.platform.to_owned(),
                     unique_id: unique_id.clone(),
@@ -214,14 +227,20 @@ impl Board {
                     device: Some(device.clone()),
                 };
                 let id = self.home.add_entity(entity, None)?;
-                self.added.insert(key, (id.clone(), name));
-                id
+                Added {
+                    id,
+                    name,
+                    last: None,
+                }
             }
         };
-        let mut attributes = kind.attributes();
-        attributes.extend(more);
-        let state = state.unwrap_or("unknown");
-        self.home.report(&id, state, attributes)?;
+        if added.last.as_ref() != Some(&now) {
+            let (state, attributes) = &now;
+            self.home.report(&added.id, state, attributes.clone())?;
+            added.last = Some(now);
+        }
+        let id = added.id.clone();
+        self.added.insert(key, added);
         Ok(id)
     }
 
@@ -229,23 +248,19 @@ impl Board {
     ///
     /// # Errors
     /// The home has stopped.
-    pub fn take_away(&self, prefix: &str) -> Result<(), Refused> {
-        for ((_, unique_id), (id, _)) in &self.added {
-            if unique_id.starts_with(prefix) {
-                self.home.set_available(id, false)?;
-            }
-        }
-        Ok(())
+    pub fn take_away(&mut self, prefix: &str) -> Result<(), Refused> {
+        self.take_away_if(|unique_id| unique_id.starts_with(prefix))
     }
 
     /// Have what `is_meant` says of the unique id not available.
     ///
     /// # Errors
     /// The home has stopped.
-    pub fn take_away_if(&self, is_meant: impl Fn(&str) -> bool) -> Result<(), Refused> {
-        for ((_, unique_id), (id, _)) in &self.added {
-            if is_meant(unique_id) {
-                self.home.set_available(id, false)?;
+    pub fn take_away_if(&mut self, is_meant: impl Fn(&str) -> bool) -> Result<(), Refused> {
+        for ((_, unique_id), added) in &mut self.added {
+            if is_meant(unique_id) && added.last.is_some() {
+                self.home.set_available(&added.id, false)?;
+                added.last = None;
             }
         }
         Ok(())

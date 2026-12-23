@@ -11,6 +11,7 @@
 //! log. A value outside the limits is an error before anybody is asked, and
 //! several devices are asked at the same time.
 
+use crate::http::NoAnswer;
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::state::valid_entity_id;
@@ -46,11 +47,23 @@ pub enum NotDone {
     Ended,
 }
 
+impl From<NoAnswer> for NotDone {
+    fn from(why: NoAnswer) -> Self {
+        match why {
+            NoAnswer::Silence => Self::NoAnswer,
+            NoAnswer::Locked => Self::Locked,
+            NoAnswer::Strange | NoAnswer::Refused => Self::NotTaken,
+        }
+    }
+}
+
 /// What can be asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Allowed {
     /// A number from the first to the second.
     Between(f64, f64),
+    /// The same, and nothing behind the point.
+    Whole(f64, f64),
     /// One of these words.
     OneOf(Vec<String>),
 }
@@ -58,7 +71,10 @@ pub enum Allowed {
 impl Allowed {
     fn check(&self, wish: &Wish) -> Result<(), String> {
         match (self, wish) {
-            (Self::Between(least, most), Wish::Number(value)) => {
+            (Self::Whole(..), Wish::Number(value)) if value.fract().abs() > 0.0 => Err(format!(
+                "takes a number without a fraction, and not {value}"
+            )),
+            (Self::Between(least, most) | Self::Whole(least, most), Wish::Number(value)) => {
                 if (least..=most).contains(&value) {
                     Ok(())
                 } else {
