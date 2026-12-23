@@ -97,6 +97,8 @@ impl Weather {
             let kept = kept_there.take(&address);
             let forecast = kept.as_ref().and_then(|kept| kept.forecast.as_deref());
             let forecast = forecast.and_then(|text| Forecast::read(text.as_bytes()));
+            // A note about a forecast that cannot be read is of no use.
+            let kept = kept.filter(|kept| kept.forecast.is_none() || forecast.is_some());
             (kept, forecast)
         });
         let (kept, forecast) = read.await.map_err(|_| WeatherError::Stopped)?;
@@ -329,7 +331,7 @@ impl Asker {
             rest(&self.clock, asked, pause).await;
             asked = self.clock.running();
             let second = self.clock.now().unix_timestamp();
-            let modified = self.kept.modified.as_deref().filter(|_| self.has_one);
+            let modified = self.kept.modified.as_deref();
             let answer = ask::ask(&self.client, &self.url, modified).await;
             let (new, is_kept) = match answer {
                 Ok(answer) => match self.read(answer).await {
