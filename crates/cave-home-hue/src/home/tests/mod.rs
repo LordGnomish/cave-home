@@ -9,5 +9,6 @@ mod house;
 mod lamps;
 mod pairing;
 mod removed;
+mod scenes;
 mod sensors;
 mod support;

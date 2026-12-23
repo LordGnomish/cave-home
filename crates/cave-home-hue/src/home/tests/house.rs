@@ -200,6 +200,94 @@ pub fn sensors() -> Vec<Value> {
     ]
 }
 
+/// What newer bridges have besides: a camera with a bell at the door, that
+/// lamps notice who moves in the kitchen, sensors that count as one, and a
+/// place to watch films.
+pub fn watched() -> Vec<Value> {
+    let service = |name: &str, kind| (name.to_owned(), kind);
+    let motion = |id: &str, kind: &str, owner: &str, owner_kind: &str| {
+        json!({
+            "id": id, "type": kind, "owner": {"rid": owner, "rtype": owner_kind},
+            "enabled": true, "motion": {
+                "motion_report": {"changed": "2026-12-23T09:00:00Z", "motion": false},
+            },
+        })
+    };
+    let level = |id: &str, owner: &str, owner_kind: &str| {
+        json!({
+            "id": id, "type": "grouped_light_level", "enabled": true,
+            "owner": {"rid": owner, "rtype": owner_kind}, "light": {
+                "light_level_report": {"changed": "2026-12-23T09:00:00Z", "light_level": 20001},
+            },
+        })
+    };
+    let sensors = json!([{"rid": "s1", "rtype": "device"}, {"rid": "c1", "rtype": "device"}]);
+    vec![
+        device(
+            "c1",
+            "Porch",
+            "Video doorbell",
+            &[
+                service("camera", "camera_motion"),
+                service("bell", "bell_button"),
+                service("tamper", "tamper"),
+            ],
+        ),
+        motion("camera", "camera_motion", "c1", "device"),
+        json!({
+            "id": "bell", "type": "bell_button", "owner": {"rid": "c1", "rtype": "device"},
+            "metadata": {"control_id": 1}, "button": {},
+        }),
+        json!({
+            "id": "tamper", "type": "tamper", "owner": {"rid": "c1", "rtype": "device"},
+            "tamper_reports": [],
+        }),
+        json!({
+            "id": "area", "type": "motion_area_configuration", "name": "At the stove",
+            "group": {"rid": "r1", "rtype": "room"}, "participants": [], "health": "healthy",
+            "services": [
+                {"rid": "area-safe", "rtype": "security_area_motion"},
+                {"rid": "area-easy", "rtype": "convenience_area_motion"},
+            ],
+            "enabled": true,
+        }),
+        motion(
+            "area-safe",
+            "security_area_motion",
+            "area",
+            "motion_area_configuration",
+        ),
+        motion(
+            "area-easy",
+            "convenience_area_motion",
+            "area",
+            "motion_area_configuration",
+        ),
+        json!({
+            "id": "outside", "type": "service_group", "metadata": {"name": "Outside"},
+            "children": sensors, "services": [],
+        }),
+        motion(
+            "outside-motion",
+            "grouped_motion",
+            "outside",
+            "service_group",
+        ),
+        level("outside-level", "outside", "service_group"),
+        // Of a room with one lamp, and of the whole house: the bridge makes
+        // these by itself.
+        motion("r1-motion", "grouped_motion", "r1", "room"),
+        level("r1-level", "r1", "room"),
+        motion("home-motion", "grouped_motion", "home", "bridge_home"),
+        json!({"id": "home", "type": "bridge_home", "children": sensors, "services": []}),
+        json!({
+            "id": "films", "type": "entertainment_configuration", "status": "inactive",
+            "metadata": {"name": "Film night"}, "configuration_type": "screen",
+            "channels": [], "light_services": [],
+        }),
+    ]
+}
+
 /// The bridge, the home and what connects them.
 pub struct House {
     pub bridge: TestBridge,
