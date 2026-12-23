@@ -89,8 +89,9 @@ fn a_point_as_red_green_and_blue_as_hue_and_saturation_and_as_a_white() {
         assert_eq!(xy_to_hs(x, y), hs, "{given:?}");
         assert_eq!(xy_to_kelvin(x, y), kelvin, "{given:?}");
     }
-    // Python divides by zero there.
-    assert_eq!(xy_to_kelvin(0.332, 0.1858), 1);
+    // Python divides by zero there, and a light is as cold as it can be then.
+    assert_eq!(xy_to_kelvin(0.332, 0.1858), u32::MAX);
+    assert_eq!(xy_to_kelvin(0.5, 0.1858), u32::MAX);
 }
 
 #[test]
@@ -206,16 +207,15 @@ fn a_white_with_a_cold_and_a_warm_lamp() {
             "{given:?}"
         );
     }
-    // Warmer or colder than the light can: one lamp alone. In Python the other
-    // one is below zero.
+    // Warmer or colder than the light can: one lamp alone.
     assert_eq!(kelvin_to_rgbww(1500, 200, USUAL), (0, 0, 0, 0, 200));
     assert_eq!(kelvin_to_rgbww(9000, 200, USUAL), (0, 0, 0, 200, 0));
-    // Only one white.
+    // Only one white: it is the warm one.
     let one = Whites {
         warmest: 3000,
         coldest: 3000,
     };
-    assert_eq!(kelvin_to_rgbww(3000, 200, one), (0, 0, 0, 100, 100));
+    assert_eq!(kelvin_to_rgbww(3000, 200, one), (0, 0, 0, 0, 200));
 }
 
 #[test]
