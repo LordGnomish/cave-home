@@ -773,6 +773,7 @@ async fn somebody_can_be_left_out() -> TestResult {
     // Whoever writes them expects that somebody is left out.
     log().line("`notify.eve`", "left out").await?;
     log().line("`cellar`", "left out").await?;
+    assert_eq!(log().about("the room `none`").len(), 0);
     for (exclude, expected) in [
         (json!({ "entity_id": "all" }), "`all`"),
         (json!({ "entity_id": "Ben" }), "`Ben`"),
