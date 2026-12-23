@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The connection between the home and its bridge, from its start to its stop.
+//! The connection between the home and a bridge, from its start to its stop.
 //!
 //! The bridge says what changes in a stream that stays open. When it is
 //! opened, everything the bridge knows is asked for, so that nothing is missed
 //! that has happened before. The stream comes first and the look after it:
 //! what happens in between is then in the stream.
 
+use super::bridges::BridgeState;
+use super::claims::Claims;
 use super::finding::{self, mdns};
 use super::link::Link;
-use super::pairing::{PairedBridge, StoredError};
-use super::scenes::{self, Scenes};
+use super::pairing::PairedBridge;
+use super::scenes::Scenes;
 use super::shown::Shown;
 use super::view::{View, presses};
 use super::words::Language;
@@ -20,7 +22,6 @@ use crate::v2::events::{CONNECTION_TIMEOUT, HueEvent};
 use crate::v2::eventstream::OpenStream;
 use crate::v2::state::Resources;
 use crate::v2::transport::ReqwestTransport;
-use cave_home_hub::service::ServiceHandle;
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -28,14 +29,14 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::sync::{Notify, oneshot};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 /// The settings of the connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HueConfig {
-    /// The data folder, with the bridge that was paired.
+    /// The data folder, with the bridges that were paired.
     pub data_dir: PathBuf,
     /// The language of the names that a sensor or a button gets.
     pub language: Language,
@@ -126,6 +127,8 @@ pub struct Pace {
     /// After so long somebody looks again when something is not known or
     /// missing.
     pub look_again: Duration,
+    /// How often somebody looks in the data folder which bridges there are.
+    pub look_for_bridges: Duration,
     /// Where the home asks for a bridge that has another address now, how long
     /// it listens for the answer, how long all of that can take, and how often
     /// it does so at most.
@@ -144,6 +147,7 @@ impl Default for Pace {
             longest_pause: Duration::from_secs(30),
             quiet: CONNECTION_TIMEOUT,
             look_again: Duration::from_secs(10),
+            look_for_bridges: Duration::from_secs(10),
             network: mdns::EVERYBODY,
             listen: finding::LISTEN,
             search_limit: finding::LIMIT,
@@ -152,27 +156,29 @@ impl Default for Pace {
     }
 }
 
-/// The lamps, sensors and buttons of the paired bridge in the home, for as
-/// long as this is not stopped. One that is only dropped ends as well, and its
-/// lamps then stay as they were last.
-#[derive(Debug)]
-pub struct HueDevices {
-    shared: Arc<Shared>,
-    /// Dropped to end the task.
-    stop: Option<oneshot::Sender<()>>,
-    task: Option<JoinHandle<()>>,
+/// What others see of a connection.
+pub struct Shared {
+    status: Mutex<HueStatus>,
+    /// The bridge, at the address where it was reached last.
+    pub paired: Mutex<PairedBridge>,
+    pub link: Arc<Link>,
 }
 
-struct Shared {
-    status: Mutex<HueStatus>,
-    link: Arc<Link>,
+impl Shared {
+    /// How it is with the bridge at the moment.
+    pub fn state(&self) -> BridgeState {
+        let paired = self.paired.lock();
+        BridgeState {
+            bridge_id: paired.bridge_id().to_owned(),
+            host: paired.host().to_owned(),
+            status: *self.status.lock(),
+        }
+    }
 }
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Shared")
-            .field("status", &*self.status.lock())
-            .finish_non_exhaustive()
+        self.state().fmt(f)
     }
 }
 
@@ -196,99 +202,10 @@ impl From<Refused> for End {
     }
 }
 
-impl HueDevices {
-    /// Connect `home` with the bridge that was paired in the data folder.
-    ///
-    /// It does not wait for the bridge: that may start later than the home.
-    /// To be called in a tokio runtime.
-    ///
-    /// # Errors
-    /// No bridge has been paired, or what is known of it cannot be read.
-    pub fn start(config: &HueConfig, home: &Home) -> Result<Self, StoredError> {
-        Self::start_at(config, home, Pace::default())
-    }
-
-    pub(super) fn start_at(
-        config: &HueConfig,
-        home: &Home,
-        pace: Pace,
-    ) -> Result<Self, StoredError> {
-        let paired = PairedBridge::load(&config.data_dir)?;
-        let (transport, certificate) =
-            paired
-                .transport()
-                .map_err(|error| StoredError::Unreadable {
-                    path: config.data_dir.clone(),
-                    reason: std::io::Error::other(error),
-                })?;
-        let link = Arc::new(Link::new(transport, pace.light_gap, pace.group_gap));
-        let shared = Arc::new(Shared {
-            status: Mutex::new(HueStatus::Connecting),
-            link: link.clone(),
-        });
-        let scenes = Scenes::default();
-        let mut connection = Connection {
-            // A home that has stopped offers nothing, and the task ends at once.
-            service: scenes::offer(home, &scenes).ok(),
-            shown: Shown::new(home.clone(), link, scenes, pace.look_again),
-            shared: shared.clone(),
-            certificate,
-            known: Resources::default(),
-            language: config.language,
-            pace,
-            has_looked: false,
-            look_at: None,
-            paired,
-            data_dir: config.data_dir.clone(),
-            has_failed: false,
-            searched_at: None,
-        };
-        let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(async move {
-            tokio::select! {
-                () = connection.run() => {}
-                _ = stopped => {}
-            }
-            connection.end();
-        });
-        Ok(Self {
-            shared,
-            stop: Some(stop),
-            task: Some(task),
-        })
-    }
-
-    /// How things are with the bridge at the moment.
-    #[must_use]
-    pub fn status(&self) -> HueStatus {
-        *self.shared.status.lock()
-    }
-
-    /// End the connection, and wait until it has ended. The lamps are not
-    /// available then.
-    pub async fn stop(mut self) {
-        drop(self.stop.take());
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
-        }
-    }
-}
-
-impl Drop for HueDevices {
-    fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-            self.shared.link.is_up(false);
-        }
-    }
-}
-
-/// What the task has.
-struct Connection {
-    /// That for scenes, until the end.
-    service: Option<ServiceHandle>,
+/// The connection to one bridge.
+pub struct Connection {
     shown: Shown,
-    shared: Arc<Shared>,
+    pub shared: Arc<Shared>,
     certificate: Arc<BridgeCertificate>,
     known: Resources,
     language: Language,
@@ -308,6 +225,67 @@ struct Connection {
 }
 
 impl Connection {
+    /// Prepare a connection to `paired`. Nothing happens before
+    /// [`run_until`](Self::run_until).
+    ///
+    /// # Errors
+    /// The address or the key cannot be used.
+    pub fn new(
+        paired: &PairedBridge,
+        config: &HueConfig,
+        home: &Home,
+        scenes: &Scenes,
+        claims: &Claims,
+        pace: Pace,
+    ) -> HueResult<Self> {
+        let (transport, certificate) = paired.transport()?;
+        let link = Arc::new(Link::new(transport, pace.light_gap, pace.group_gap));
+        let bridge = paired.bridge_id().to_owned();
+        let shown = Shown::new(
+            home.clone(),
+            link.clone(),
+            scenes.clone(),
+            claims.clone(),
+            bridge,
+            pace.look_again,
+        );
+        Ok(Self {
+            shown,
+            shared: Arc::new(Shared {
+                status: Mutex::new(HueStatus::Connecting),
+                paired: Mutex::new(paired.clone()),
+                link,
+            }),
+            certificate,
+            known: Resources::default(),
+            language: config.language,
+            pace,
+            has_looked: false,
+            look_at: None,
+            paired: paired.clone(),
+            data_dir: config.data_dir.clone(),
+            has_failed: false,
+            searched_at: None,
+        })
+    }
+
+    /// Stay connected until `stopped` is dropped, or until the home stops,
+    /// which `ended` is told. If `stopped` says something, the bridge is
+    /// forgotten, and what it had leaves the home.
+    pub async fn run_until(mut self, stopped: oneshot::Receiver<()>, ended: Arc<Notify>) {
+        let is_forgotten = tokio::select! {
+            () = self.run() => {
+                ended.notify_one();
+                false
+            }
+            told = stopped => told.is_ok(),
+        };
+        self.end();
+        if is_forgotten {
+            self.shown.forget();
+        }
+    }
+
     /// Stay connected until the home stops.
     async fn run(&mut self) {
         let mut pause = self.pace.first_pause;
@@ -358,6 +336,7 @@ impl Connection {
             return false;
         };
         tracing::info!(target: "cave_home_hue", "the bridge has another address now");
+        *self.shared.paired.lock() = moved.clone();
         if let Err(error) = moved.keep_address(&self.data_dir).await {
             tracing::warn!(target: "cave_home_hue", "{error}");
         }
@@ -419,6 +398,7 @@ impl Connection {
         let link = self.shared.link.clone();
         let everything = link.transport().get("resource").await?;
         self.known = believed(everything.into_data()?)?;
+        self.shown.has_looked();
         let has_changed = self.show(&HashSet::new())?;
         link.is_up(true);
         *self.shared.status.lock() = HueStatus::Connected;
@@ -471,7 +451,6 @@ impl Connection {
 
     fn end(&mut self) {
         self.shared.link.is_up(false);
-        self.service = None;
         // A home that has stopped says so, and shows nothing any more.
         let _ = self.shown.nothing_is_known();
         *self.shared.status.lock() = HueStatus::Stopped;

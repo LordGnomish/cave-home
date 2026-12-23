@@ -5,7 +5,7 @@
 use super::bridge::TestBridge;
 use super::support::{Scratch, TestError, within};
 use crate::home::devices::Pace;
-use crate::home::{HueConfig, HueDevices, Language, PairedBridge};
+use crate::home::{HueConfig, HueDevices, HueStatus, Language, PairedBridge};
 use cave_home_hub::{Home, HomeConfig, State};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -336,10 +336,16 @@ impl House {
         };
         house
             .until("the bridge is connected", || {
-                house.devices.status() == crate::home::HueStatus::Connected
+                house.status() == HueStatus::Connected
             })
             .await?;
         Ok(house)
+    }
+
+    /// How it is with the bridge that was paired first.
+    pub fn status(&self) -> HueStatus {
+        let first = self.devices.bridges().into_iter().next();
+        first.map_or(HueStatus::Stopped, |bridge| bridge.status)
     }
 
     /// Wait until `is_so`, or fail with `what`.

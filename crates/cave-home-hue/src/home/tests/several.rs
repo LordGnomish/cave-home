@@ -230,7 +230,7 @@ async fn a_bridge_that_is_forgotten_goes_with_its_lamps() -> TestResult {
             house.home.states().all(Some("light")).is_empty()
         })
         .await?;
-    assert!(states(&house).is_empty());
+    assert_eq!(states(&house), []);
     within(house.devices.stop()).await?;
     let nobody = connect(&house.folder, &house.home, quick());
     assert!(nobody.is_err());
@@ -247,13 +247,22 @@ async fn a_bridge_that_is_paired_again_is_there_at_once() -> TestResult {
     });
     house.bridge.comes_back().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::PairAgain
-        })
+        .until("the home knows", || house.status() == HueStatus::PairAgain)
         .await?;
+    let other = second("Study").await?;
+    pair(&house.folder, &other).await?;
+    house.is("light.desk", "off").await?;
     pair(&house.folder, &house.bridge).await?;
     house.is("light.lamp_1", "off").await?;
-    assert_eq!(states(&house), [(FIRST.to_owned(), HueStatus::Connected)]);
+    let both = [
+        (FIRST.to_owned(), HueStatus::Connected),
+        (SECOND.to_owned(), HueStatus::Connected),
+    ];
+    house
+        .until("both are connected, in their order", || {
+            states(&house) == both
+        })
+        .await?;
     house.stop().await
 }
 

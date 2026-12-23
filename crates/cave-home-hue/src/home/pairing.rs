@@ -7,7 +7,8 @@
 //! A person presses the button on the bridge, and the bridge then gives the
 //! home a key. The key, the address of the bridge and what its certificate is
 //! told by are in the file [`FILE_NAME`] of the data folder, which only its
-//! owner can read. The file is written in full under another name first, so
+//! owner can read. Each further bridge has a file of its own beside it, with
+//! its id in the name. A file is written in full under another name first, so
 //! that it is there in full or not at all.
 
 use super::words::Language;
@@ -15,10 +16,12 @@ use crate::discovery::BridgeConfig;
 use crate::errors::{HueError, HueResult, from_hue_error};
 use crate::tls::{BridgeCertificate, Fingerprint};
 use crate::util::bridge_id;
+use crate::v2::controllers::base::V2Request;
 use crate::v2::transport::{ReqwestTransport, base_url};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, Permissions};
 use std::io::{self, ErrorKind, Write as _};
@@ -27,8 +30,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
-/// The name of the file in the data folder.
+/// The name of the file in the data folder, for the bridge that was paired
+/// first.
 pub const FILE_NAME: &str = "hue-bridge.json";
+
+/// What the file of a further bridge begins and ends with, around its id.
+const FURTHER: (&str, &str) = ("hue-bridge-", ".json");
+
+/// What a file is called from then on that could not be used, behind its name.
+const DAMAGED: &str = ".damaged";
 
 /// The version of the file, and the only one so far.
 const VERSION: u64 = 1;
@@ -196,7 +206,11 @@ struct Stored {
 
 impl PairedBridge {
     /// Ask the bridge at `host` for a key and keep it in the folder
-    /// `data_dir`, in the place of the one before.
+    /// `data_dir`, beside the other bridges there are. One that is paired once
+    /// more has its new key in the place of the one before.
+    ///
+    /// A damaged file with the name that the bridge needs is not written over:
+    /// its name has `.damaged` at the end from then on.
     ///
     /// `host` is an address, or a name, with a port if it is not the usual
     /// one. The bridge gives a key for a short time after its button has been
@@ -236,12 +250,64 @@ impl PairedBridge {
         Ok(paired)
     }
 
-    /// The bridge that was paired last.
+    /// The bridge that was paired first.
     ///
     /// # Errors
     /// There is none, or the file cannot be used. It has not been changed then.
     pub fn load(data_dir: &Path) -> Result<Self, StoredError> {
-        let path = data_dir.join(FILE_NAME);
+        Self::load_from(&data_dir.join(FILE_NAME))
+    }
+
+    /// All bridges that were paired, the first one before the others, and what
+    /// is the matter with each file that cannot be used.
+    #[must_use]
+    pub fn all(data_dir: &Path) -> Vec<Result<Self, StoredError>> {
+        let mut known = BTreeSet::new();
+        let mut all = Vec::new();
+        for (_, read) in files(data_dir) {
+            match read {
+                Err(StoredError::NotPaired) => {}
+                // Each bridge is there once.
+                Ok(paired) if !known.insert(paired.bridge_id.clone()) => {}
+                read => all.push(read),
+            }
+        }
+        all
+    }
+
+    /// Leave nothing of this bridge in the folder `data_dir`. The bridge itself
+    /// is not told: it lists the home among its apps until somebody removes it
+    /// there.
+    ///
+    /// # Errors
+    /// The disk refuses.
+    pub fn forget(&self, data_dir: &Path) -> io::Result<()> {
+        for path in self.places(data_dir) {
+            fs::remove_file(path)?;
+        }
+        File::open(data_dir)?.sync_all()
+    }
+
+    /// Whether the bridge is at the address `host` and still takes the key.
+    pub async fn is_known_at(&self, host: &str) -> bool {
+        let Ok((transport, _)) = self.at(host.to_owned()).transport() else {
+            return false;
+        };
+        transport.get("resource/bridge").await.is_ok()
+    }
+
+    /// The files in the folder `data_dir` that are about this bridge.
+    fn places(&self, data_dir: &Path) -> Vec<PathBuf> {
+        let files = files(data_dir).into_iter();
+        let mine = files.filter(|(_, read)| {
+            let there = read.as_ref().ok();
+            there.is_some_and(|there| there.bridge_id == self.bridge_id)
+        });
+        mine.map(|(path, _)| path).collect()
+    }
+
+    fn load_from(path: &Path) -> Result<Self, StoredError> {
+        let path = path.to_owned();
         let unreadable = |reason: io::Error| {
             if reason.kind() == ErrorKind::NotFound {
                 StoredError::NotPaired
@@ -313,23 +379,40 @@ impl PairedBridge {
         }
     }
 
-    /// Keep its address in the folder `data_dir`, if this is still the bridge
-    /// that was paired last. Another one stays there.
+    /// Keep its address in the folder `data_dir`, if the bridge is still there
+    /// and has not been paired once more.
     pub(super) async fn keep_address(&self, data_dir: &Path) -> Result<(), PairingError> {
         let (folder, bridge) = (data_dir.to_owned(), self.clone());
-        in_background(move || match Self::load(&folder) {
-            Ok(there) if there.at(bridge.host.clone()) == bridge => {
-                save(&folder, &bridge.to_stored())
+        in_background(move || {
+            for path in bridge.places(&folder) {
+                let there = Self::load_from(&path);
+                if there.is_ok_and(|there| there.at(bridge.host.clone()) == bridge) {
+                    save(&folder, &path, &bridge.to_stored())?;
+                }
             }
-            _ => Ok(()),
+            Ok(())
         })
         .await
     }
 
-    /// Keep it in the folder `data_dir`, in the place of the one before.
+    /// Keep it in the folder `data_dir`: in its own place if it has one, in the
+    /// first one if that is free, or in a new one.
     async fn keep(&self, data_dir: &Path) -> Result<(), PairingError> {
-        let (folder, content) = (data_dir.to_owned(), self.to_stored());
-        in_background(move || save(&folder, &content)).await
+        let (folder, bridge) = (data_dir.to_owned(), self.clone());
+        in_background(move || {
+            let stored = bridge.to_stored();
+            if let Some(path) = bridge.places(&folder).first() {
+                return save(&folder, path, &stored);
+            }
+            let first = folder.join(FILE_NAME);
+            let path = match Self::load_from(&first) {
+                Err(StoredError::NotPaired | StoredError::Damaged { .. }) => first,
+                _ => folder.join(format!("{}{}{}", FURTHER.0, bridge.bridge_id, FURTHER.1)),
+            };
+            set_aside(&path)?;
+            save(&folder, &path, &stored)
+        })
+        .await
     }
 
     /// The way to the bridge, and what says whether it is still the same one.
@@ -420,14 +503,63 @@ fn create_unfinished(folder: &Path) -> io::Result<File> {
     cave_home_files::create(&path)
 }
 
-fn save(folder: &Path, stored: &Stored) -> io::Result<()> {
+/// The files about bridges in `folder`, the first one before the others, and
+/// what is in them. A folder that cannot be read counts as such a file.
+fn files(folder: &Path) -> Vec<(PathBuf, Result<PairedBridge, StoredError>)> {
+    let names = || -> io::Result<BTreeSet<PathBuf>> {
+        let mut paths = BTreeSet::new();
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let is_one = name
+                .to_str()
+                .is_some_and(|name| name.starts_with(FURTHER.0) && name.ends_with(FURTHER.1));
+            if is_one {
+                paths.insert(entry.path());
+            }
+        }
+        Ok(paths)
+    };
+    let mut paths = vec![folder.join(FILE_NAME)];
+    let mut unreadable = None;
+    match names() {
+        Ok(further) => paths.extend(further),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(reason) => {
+            let path = folder.to_owned();
+            let error = StoredError::Unreadable {
+                path: path.clone(),
+                reason,
+            };
+            unreadable = Some((path, Err(error)));
+        }
+    }
+    let read = paths.into_iter().map(|path| {
+        let read = PairedBridge::load_from(&path);
+        (path, read)
+    });
+    read.chain(unreadable).collect()
+}
+
+/// Give what is at `path`, if there is anything, another name.
+fn set_aside(path: &Path) -> io::Result<()> {
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(DAMAGED);
+    match fs::rename(path, aside) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Write `stored` to `path`, which is in `folder`.
+fn save(folder: &Path, path: &Path, stored: &Stored) -> io::Result<()> {
     let mut content = serde_json::to_vec_pretty(stored)?;
     content.push(b'\n');
     let mut file = create_unfinished(folder)?;
     let written = file
         .write_all(&content)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(unfinished(folder), folder.join(FILE_NAME)));
+        .and_then(|()| fs::rename(unfinished(folder), path));
     if let Err(error) = written {
         let _ = fs::remove_file(unfinished(folder));
         return Err(error);

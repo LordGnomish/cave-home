@@ -237,9 +237,7 @@ async fn a_bridge_is_found_again_at_its_new_address() -> TestResult {
     let before = house.bridge.host();
     house.bridge.moves().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     // Another bridge says that it is this one.
     let other = TestBridge::start(Vec::new()).await?;
@@ -249,7 +247,7 @@ async fn a_bridge_is_found_again_at_its_new_address() -> TestResult {
     };
     network.answers.lock().push(answer(&other)?);
     tokio::time::sleep(LISTEN * 3).await;
-    assert_eq!(house.devices.status(), HueStatus::Away);
+    assert_eq!(house.status(), HueStatus::Away);
     assert!(other.seen().is_empty(), "{:?}", other.seen());
 
     network.answers.lock().push(answer(&house.bridge)?);
