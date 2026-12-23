@@ -990,3 +990,54 @@ actions test.start test.stop test.event
 --- course
 +1 start
 +5 stop
+
+=== the fields under options
+state light.desk off
+state sensor.t 5
+actions test.say
+--- rules
+- alias: Options
+  triggers:
+    - trigger: state
+      id: desk
+      options:
+        entity_id: light.desk
+        to: "on"
+    - trigger: numeric_state
+      options: { entity_id: sensor.t, above: 10 }
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.t
+      below: 20
+  actions:
+    - action: test.say
+      data: { id: "{{ trigger.id }}" }
+--- course
++1 set light.desk on
++1 set sensor.t 15
++1 set sensor.t 5
++1 set light.desk off
++1 set sensor.t 25
++1 set light.desk on
+
+=== the time that other entities say
+zone Europe/Berlin
+start 2026-01-14T20:00:00+01:00
+state time.quiet 21:30:00
+state sensor.sunrise 2026-01-15T07:10:00+00:00 {"device_class": "timestamp"}
+actions test.quiet
+--- rules
+- alias: Quiet
+  triggers:
+    - trigger: time_pattern
+      minutes: "/30"
+  conditions:
+    - condition: time
+      after: time.quiet
+      before: sensor.sunrise
+  actions:
+    - action: test.quiet
+--- course
++7200 set time.quiet unavailable
++3600 set time.quiet 23:15:00
++50000

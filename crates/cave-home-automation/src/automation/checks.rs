@@ -472,7 +472,8 @@ pub enum Said {
     Once(OffsetDateTime),
 }
 
-/// The time that a helper for dates or a sensor with a time says.
+/// The time that a helper for dates, an entity for a time of day or a sensor
+/// with a time says.
 ///
 /// # Upstream: `homeassistant/components/homeassistant/triggers/time.py`
 ///   (`update_entity_trigger`)
@@ -484,6 +485,9 @@ pub fn said_by(state: &State, home: &StateMachine) -> Option<Said> {
         return moment
             .filter(|_| matches!(class, Some("timestamp" | "uptime")))
             .map(Said::Once);
+    }
+    if state.domain == "time" {
+        return template::clock_time(&state.state).map(Said::Daily);
     }
     if state.domain != "input_datetime" {
         return None;

@@ -260,3 +260,60 @@ async fn a_template_knows_the_rooms_and_the_devices() -> TestResult {
     home.stop().await?;
     Ok(())
 }
+
+/// `automation.reload` brings what the program finds in its file: rules that
+/// are the same go on, others begin again, come or go.
+#[tokio::test]
+async fn rules_are_read_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (home, _hands, _asked) = home_with(&scratch, TWO)?;
+    assert!(!home.services().has_service("automation", "reload"));
+    let text = Arc::new(std::sync::Mutex::new(TWO.to_owned()));
+    let source = text.clone();
+    home.reload_automations_from(move || {
+        let text = source.lock().map_err(|_| "nobody can read it".to_owned())?;
+        let file = rules::from_text(&text).map_err(|problems| problems[0].to_string())?;
+        Ok(file.rules.into_iter().map(|rule| rule.config).collect())
+    });
+    let write = |new: String| match text.lock() {
+        Ok(mut text) => *text = new,
+        Err(broken) => *broken.into_inner() = new,
+    };
+    let ids = || -> Vec<String> {
+        let list = home.automations().list().into_iter();
+        list.map(|rule| rule.config.id).collect()
+    };
+    let runs = |id: &str| home.automations().get(id).map(|rule| rule.run_count);
+    for id in ["automation.hall_light", "automation.hall_light_2"] {
+        call(&home, "automation.trigger", json!({ "entity_id": id })).await?;
+    }
+
+    // `b` has another action, and `c` is new.
+    let new = TWO.replace("turn_off", "toggle") + &STOPS.replace("stops", "c");
+    write(new);
+    call(&home, "automation.reload", json!({})).await?;
+    assert_eq!(ids(), ["a", "b", "c"]);
+    assert_eq!((runs("a"), runs("b")), (Some(1), Some(0)));
+
+    // A mistake changes nothing.
+    write("- id: a\n".to_owned());
+    let wrong = call(&home, "automation.reload", json!({})).await;
+    let wrong = wrong.err().ok_or("there is a mistake")?.to_string();
+    assert!(wrong.contains("a rule needs `triggers`"), "{wrong}");
+    assert_eq!(ids(), ["a", "b", "c"]);
+    // Nor does a rule that the home does not take.
+    write(
+        TWO.replace("Hall", "Other")
+            + "- id: d\n  triggers: { trigger: time, at: \"{{ 'x' }}\" }\n  actions: [{ delay: 1 }]\n",
+    );
+    assert!(call(&home, "automation.reload", json!({})).await.is_err());
+    assert_eq!(ids(), ["a", "b", "c"]);
+    assert_eq!(state(&home, "automation.hall_light").as_deref(), Some("on"));
+    assert_eq!(state(&home, "automation.other_light"), None);
+
+    write("[]".to_owned());
+    call(&home, "automation.reload", json!({})).await?;
+    assert!(ids().is_empty());
+    home.stop().await?;
+    Ok(())
+}

@@ -78,6 +78,9 @@ const SILENT_EVENTS: [&str; 24] = [
 
 const OLDER: &[(&str, &str)] = &[("platform", "trigger")];
 
+/// The fields that every trigger has. The others can stand under `options`.
+const BASE: [&str; 6] = ["trigger", "platform", "id", "alias", "variables", "enabled"];
+
 const STATE: Shape = Shape {
     part: Part::Trigger(Some("state")),
     fields: &[
@@ -246,7 +249,11 @@ impl Reader<'_> {
             return Err(self.no_kind(node, part, "trigger", &["trigger", "platform"]));
         };
         let spot = Spot::from(field);
-        let shape = match self.word(spot)? {
+        let kind = self.word(spot)?;
+        let in_one = Some(kind).filter(|kind| KINDS.contains(kind));
+        let in_one = in_one.and_then(|_| node.without_options(&BASE));
+        let node = in_one.as_ref().unwrap_or(node);
+        let shape = match kind {
             "state" => &STATE,
             "numeric_state" => &NUMERIC_STATE,
             "time" => &TIME,

@@ -33,7 +33,7 @@ use crate::clock::Clock;
 use crate::error::{HassError, HassResult};
 use crate::state::StateMachine;
 
-pub(crate) use dates::{Span, Stamp};
+pub(crate) use dates::{Span, Stamp, clock_time};
 pub(crate) use lists::boolean;
 use python::{Answer, Given};
 pub(crate) use text::METHODS;
