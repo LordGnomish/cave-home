@@ -23,7 +23,13 @@ use std::time::Instant;
 
 pub use usb::{Usb, by_usb};
 
-type Reader = fn(&Announced) -> Option<Sighting>;
+/// Who reads what a device has announced.
+enum Reader {
+    /// It always says what the device is.
+    All(fn(&Announced) -> Sighting),
+    /// Some are of no interest, or do not say enough to be recognised again.
+    Some(fn(&Announced) -> Option<Sighting>),
+}
 
 /// A service, what the name of a device there begins with (nothing: all are
 /// of interest), and who reads it.
@@ -31,25 +37,29 @@ struct Row(&'static str, &'static [&'static str], Reader);
 
 /// The services. The order has no meaning.
 const SERVICES: [Row; 15] = [
-    Row("_hue._tcp", &[], hue),
-    Row("_wled._tcp", &[], wled),
-    Row("_esphomelib._tcp", &[], esphome),
-    Row("_shelly._tcp", &[], shelly),
+    Row("_hue._tcp", &[], Reader::Some(hue)),
+    Row("_wled._tcp", &[], Reader::All(wled)),
+    Row("_esphomelib._tcp", &[], Reader::All(esphome)),
+    Row("_shelly._tcp", &[], Reader::All(shelly)),
     // Pages of all kinds are announced here, only some are of interest.
-    Row("_http._tcp", &["shelly", "tasmota", "free@home"], page),
-    Row("_matterc._udp", &[], matter_to_add),
-    Row("_matter._tcp", &[], matter),
-    Row("_hap._tcp", &[], homekit),
-    Row("_hap._udp", &[], homekit),
-    Row("_sonos._tcp", &[], sonos),
-    Row("_googlecast._tcp", &[], chromecast),
-    Row("_airplay._tcp", &[], airplay),
-    Row("_raop._tcp", &[], airplay),
-    Row("_ipp._tcp", &[], printer),
-    Row("_ipps._tcp", &[], printer),
+    Row(
+        "_http._tcp",
+        &["shelly", "tasmota", "free@home"],
+        Reader::Some(page),
+    ),
+    Row("_matterc._udp", &[], Reader::Some(matter_to_add)),
+    Row("_matter._tcp", &[], Reader::All(matter)),
+    Row("_hap._tcp", &[], Reader::Some(homekit)),
+    Row("_hap._udp", &[], Reader::Some(homekit)),
+    Row("_sonos._tcp", &[], Reader::All(sonos)),
+    Row("_googlecast._tcp", &[], Reader::Some(chromecast)),
+    Row("_airplay._tcp", &[], Reader::All(airplay)),
+    Row("_raop._tcp", &[], Reader::All(airplay)),
+    Row("_ipp._tcp", &[], Reader::All(printer)),
+    Row("_ipps._tcp", &[], Reader::All(printer)),
 ];
 
-/// Where an adapter reaches a Hue bridge and a UniFi console.
+/// Where an adapter reaches a Hue bridge and a `UniFi` console.
 const HTTPS: u16 = 443;
 
 /// All services to look for.
@@ -66,7 +76,10 @@ pub fn by_service(announced: &Announced) -> Option<Sighting> {
     let Row(_, _, read) = SERVICES
         .iter()
         .find(|Row(service, _, _)| *service == announced.service)?;
-    read(announced)
+    match read {
+        Reader::All(read) => Some(read(announced)),
+        Reader::Some(read) => read(announced),
+    }
 }
 
 /// The sighting of a device that has announced itself: where it is, and that
@@ -109,45 +122,41 @@ fn mac_or_name(announced: &Announced, mac: Option<String>) -> String {
     mac.unwrap_or_else(|| announced.name.to_lowercase())
 }
 
-fn wled(announced: &Announced) -> Option<Sighting> {
+fn wled(announced: &Announced) -> Sighting {
     let mac = announced.txt.text("mac").as_deref().and_then(mac_of);
     let id = mac_or_name(announced, mac.clone());
-    Some(sighting(announced, Kind::Wled, id).mac(mac.as_deref()))
+    sighting(announced, Kind::Wled, id).mac(mac.as_deref())
 }
 
-fn esphome(announced: &Announced) -> Option<Sighting> {
+fn esphome(announced: &Announced) -> Sighting {
     let txt = &announced.txt;
     let mac = txt.text("mac").as_deref().and_then(mac_of);
     let id = mac_or_name(announced, mac.clone());
     let name = txt.text("friendly_name");
     let needs_key = txt.has("api_encryption").then(|| "yes".to_owned());
-    Some(
-        sighting(announced, Kind::EspHome, id)
-            .name(name.or_else(|| clean(&announced.name)))
-            .model(txt.text("board"))
-            .mac(mac.as_deref())
-            .detail("needs_key", needs_key)
-            .detail("version", txt.text("version")),
-    )
+    sighting(announced, Kind::EspHome, id)
+        .name(name.or_else(|| clean(&announced.name)))
+        .model(txt.text("board"))
+        .mac(mac.as_deref())
+        .detail("needs_key", needs_key)
+        .detail("version", txt.text("version"))
 }
 
 /// The name of a Shelly ends with its hardware address, or with a part of it.
-fn shelly(announced: &Announced) -> Option<Sighting> {
+fn shelly(announced: &Announced) -> Sighting {
     let end = announced.name.rsplit('-').next().unwrap_or_default();
     let mac = mac_of(end);
     let id = mac_or_name(announced, mac.clone());
-    Some(
-        sighting(announced, Kind::Shelly, id)
-            .model(announced.txt.text("app"))
-            .mac(mac.as_deref())
-            .detail("generation", announced.txt.text("gen")),
-    )
+    sighting(announced, Kind::Shelly, id)
+        .model(announced.txt.text("app"))
+        .mac(mac.as_deref())
+        .detail("generation", announced.txt.text("gen"))
 }
 
 fn page(announced: &Announced) -> Option<Sighting> {
     let name = announced.name.to_lowercase();
     if name.starts_with("shelly") {
-        shelly(announced)
+        Some(shelly(announced))
     } else if name.starts_with("tasmota") {
         Some(sighting(announced, Kind::Tasmota, name))
     } else if name.starts_with("free@home") {
@@ -174,11 +183,11 @@ fn matter_to_add(announced: &Announced) -> Option<Sighting> {
     )
 }
 
-fn matter(announced: &Announced) -> Option<Sighting> {
+fn matter(announced: &Announced) -> Sighting {
     let mut one = sighting(announced, Kind::Matter, announced.name.to_lowercase());
     one.name = None;
     // It is announced once for each home it belongs to.
-    Some(one.id("host", &announced.host))
+    one.id("host", &announced.host)
 }
 
 fn homekit(announced: &Announced) -> Option<Sighting> {
@@ -201,7 +210,7 @@ fn sonos_ids(one: Sighting, player: &str) -> Sighting {
     one.id("sonos", player).mac(mac)
 }
 
-fn sonos(announced: &Announced) -> Option<Sighting> {
+fn sonos(announced: &Announced) -> Sighting {
     let (player, room) = announced
         .name
         .split_once('@')
@@ -209,7 +218,7 @@ fn sonos(announced: &Announced) -> Option<Sighting> {
     let first = announced.host.split('.').next().unwrap_or_default();
     let mac = first.rsplit('-').next().and_then(mac_of);
     let one = sighting(announced, Kind::Sonos, player).mac(mac.as_deref());
-    Some(sonos_ids(one, player).name(clean(room)))
+    sonos_ids(one, player).name(clean(room))
 }
 
 fn chromecast(announced: &Announced) -> Option<Sighting> {
@@ -228,7 +237,7 @@ fn chromecast(announced: &Announced) -> Option<Sighting> {
     )
 }
 
-fn airplay(announced: &Announced) -> Option<Sighting> {
+fn airplay(announced: &Announced) -> Sighting {
     let txt = &announced.txt;
     // One of the two services has the address in front of the name.
     let (mac, name) = match announced.name.split_once('@') {
@@ -239,26 +248,22 @@ fn airplay(announced: &Announced) -> Option<Sighting> {
         }
     };
     let id = mac_or_name(announced, mac.clone());
-    Some(
-        sighting(announced, Kind::AirPlay, id)
-            .name(clean(name))
-            .model(txt.text("model").or_else(|| txt.text("am")))
-            .mac(mac.as_deref()),
-    )
+    sighting(announced, Kind::AirPlay, id)
+        .name(clean(name))
+        .model(txt.text("model").or_else(|| txt.text("am")))
+        .mac(mac.as_deref())
 }
 
-fn printer(announced: &Announced) -> Option<Sighting> {
+fn printer(announced: &Announced) -> Sighting {
     let txt = &announced.txt;
     let id = txt.text("uuid").map(|id| id.to_lowercase());
     let unique = id.clone().unwrap_or_else(|| announced.name.to_lowercase());
-    Some(
-        sighting(announced, Kind::Printer, unique)
-            .id("uuid", id.as_deref().unwrap_or_default())
-            // It is announced once for each way to print.
-            .id("printer", &announced.name)
-            .model(txt.text("ty"))
-            .detail("place", txt.text("note")),
-    )
+    sighting(announced, Kind::Printer, unique)
+        .id("uuid", id.as_deref().unwrap_or_default())
+        // It is announced once for each way to print.
+        .id("printer", &announced.name)
+        .model(txt.text("ty"))
+        .detail("place", txt.text("note"))
 }
 
 /// The digits with the lines between them.
@@ -312,10 +317,10 @@ pub fn by_description(described: &Described<'_>) -> Option<Sighting> {
         let one = new(Kind::HueBridge, &id).model(about.model_number.clone());
         return Some(hue_ids(one, &id).mac(serial).at(at(HTTPS)));
     }
-    if has(&about.maker, "ubiquiti") && has(&about.model_description, "unifi dream") {
+    if has(&about.maker, "ubiquiti") && has(&about.about_model, "unifi dream") {
         let id = serial.and_then(mac_of);
         let one = new(Kind::UnifiConsole, id.as_deref().unwrap_or(described.uuid));
-        let model = about.model_description.clone();
+        let model = about.about_model.clone();
         return Some(one.mac(serial).model(model).at(at(HTTPS)));
     }
     if kind.contains(":ZonePlayer:") {
@@ -345,7 +350,7 @@ pub fn by_knx(gateway: &knx::Gateway, heard: Instant) -> Sighting {
         )
 }
 
-/// A UniFi device that has answered; none if it does not say who it is.
+/// A `UniFi` device that has answered; none if it does not say who it is.
 pub fn by_unifi(reply: &unifi::Reply, from: IpAddr, heard: Instant) -> Option<Sighting> {
     let mac = reply.mac.as_deref()?;
     let platform = reply.platform.as_deref().unwrap_or_default();

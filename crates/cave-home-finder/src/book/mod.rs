@@ -134,7 +134,7 @@ impl Book {
             .filter(|entry| entry.told_at.is_none())
             .map(|entry| (entry.found.id.clone(), entry.found.clone()))
             .collect();
-        let mut old = std::mem::take(&mut self.entries);
+        let old = std::mem::take(&mut self.entries);
         let mut places: HashMap<String, usize> = HashMap::new();
         for (at, entry) in old.iter().enumerate() {
             for id in &entry.ids {
@@ -159,7 +159,7 @@ impl Book {
                 None => new.push(entry),
             }
         }
-        for (at, entry) in old.drain(..).enumerate() {
+        for (at, entry) in old.into_iter().enumerate() {
             if let Some(entry) = taken.remove(&at) {
                 self.entries.push(entry);
             } else if entry.waits_until.is_some_and(|until| until > now) {
@@ -332,11 +332,11 @@ fn place(best: &[&Sighting], old: Option<&Entry>) -> Place {
         }
     }
     // Two ways that are heard in turn are no change.
-    if let Some(Place::Network(had)) = old.map(|entry| &entry.found.place)
-        && had.len() == addresses.len()
-        && addresses.iter().all(|address| had.contains(address))
-    {
-        addresses.clone_from(had);
+    if let Some(Place::Network(had)) = old.map(|entry| &entry.found.place) {
+        let is_same = |address| had.contains(address);
+        if had.len() == addresses.len() && addresses.iter().all(is_same) {
+            addresses.clone_from(had);
+        }
     }
     Place::Network(addresses)
 }
@@ -370,7 +370,9 @@ fn is_it(known: &Known, entry: &Entry) -> bool {
     }
     match &entry.found.place {
         Place::Stick(path) => known.path.as_ref() == Some(path),
-        place => ips(place).iter().any(|ip| known.addresses.contains(ip)),
+        Place::Network(addresses) => addresses
+            .iter()
+            .any(|address| known.addresses.contains(&address.ip())),
     }
 }
 

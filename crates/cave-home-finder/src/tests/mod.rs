@@ -49,7 +49,10 @@ fn config(folder: &Folder, ports: Ports) -> Config {
 }
 
 /// The next change for which `is_it` says yes.
-async fn change(changes: &mut Changes, is_it: impl Fn(&Change) -> bool) -> io::Result<Change> {
+async fn change(
+    changes: &mut Changes,
+    is_it: impl Fn(&Change) -> bool + Send + Sync,
+) -> io::Result<Change> {
     let next = async {
         while let Some(change) = changes.next().await {
             if is_it(&change) {
@@ -62,7 +65,10 @@ async fn change(changes: &mut Changes, is_it: impl Fn(&Change) -> bool) -> io::R
 }
 
 /// The list, as soon as it is as `is_it` wants it.
-async fn list(finder: &Finder, is_it: impl Fn(&[Found]) -> bool) -> io::Result<Vec<Found>> {
+async fn list(
+    finder: &Finder,
+    is_it: impl Fn(&[Found]) -> bool + Send + Sync,
+) -> io::Result<Vec<Found>> {
     let wait = async {
         loop {
             let list = finder.list();
@@ -79,7 +85,7 @@ async fn list(finder: &Finder, is_it: impl Fn(&[Found]) -> bool) -> io::Result<V
 }
 
 /// Wait until this is so.
-async fn until(is_so: impl Fn() -> bool) -> io::Result<()> {
+async fn until(is_so: impl Fn() -> bool + Send + Sync) -> io::Result<()> {
     let wait = async {
         while !is_so() {
             tokio::time::sleep(Duration::from_millis(20)).await;

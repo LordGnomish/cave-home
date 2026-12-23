@@ -72,15 +72,11 @@ impl Announcers {
                     let Some(message) = Message::read(bytes).ok().filter(|m| !m.is_answer) else {
                         continue;
                     };
-                    let replies: Vec<_> = answers
-                        .lock()
-                        .iter()
-                        .filter(|answer| is_asked(answer, &message))
-                        .map(Answer::bytes)
-                        .collect();
-                    questions.lock().push(message);
-                    for (at, reply) in replies.into_iter().enumerate() {
-                        let _ = socket.send_to(&reply, target).await;
+                    questions.lock().push(message.clone());
+                    let answers = answers.lock().clone();
+                    let asked = answers.iter().filter(|one| is_asked(one, &message));
+                    for (at, answer) in asked.enumerate() {
+                        let _ = socket.send_to(&answer.bytes(), target).await;
                         if at % 20 == 19 {
                             // Devices do not all speak in the same moment.
                             tokio::time::sleep(std::time::Duration::from_millis(5)).await;

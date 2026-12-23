@@ -112,7 +112,7 @@ impl Engine {
                     Some(order) => self.obey(order).await,
                     None => break,
                 },
-                Some(first) = self.heard.recv() => self.hear(first),
+                Some(first) = self.heard.recv() => self.hear(&first),
                 Some(done) = self.fetches.join_next() => {
                     if let Ok((job, description)) = done {
                         self.neighbours.fetched(&job, description, Instant::now());
@@ -163,7 +163,7 @@ impl Engine {
                 network.sockets.search().await;
             }
         }
-        for job in self.neighbours.to_fetch(now) {
+        for job in self.neighbours.fetch(now) {
             self.fetches.spawn(async move {
                 let description = fetch::description(&job).await;
                 if let Err(why) = &description {
@@ -192,7 +192,8 @@ impl Engine {
 
     /// Something is new. More of it may come in the next moment.
     fn has_news(&mut self) {
-        self.update_at.get_or_insert(Instant::now() + UPDATE);
+        self.update_at
+            .get_or_insert_with(|| Instant::now() + UPDATE);
     }
 
     // --- the networks --------------------------------------------------------
@@ -237,9 +238,8 @@ impl Engine {
     /// A network is there: it is new, or it was there before.
     fn enter(&mut self, link: Link, now: Instant) -> std::io::Result<()> {
         let number = link.number;
-        if let Some(network) = self.networks.get_mut(&number)
-            && network.sockets.fit(&link)
-        {
+        let fits = |network: &&mut Network| network.sockets.fit(&link);
+        if let Some(network) = self.networks.get_mut(&number).filter(fits) {
             if network.sockets.link().nets != link.nets {
                 self.listener.link_has(number, &link.nets);
                 network.sockets.set_link(link);
@@ -274,9 +274,9 @@ impl Engine {
 
     // --- hearing -------------------------------------------------------------
 
-    fn hear(&mut self, first: Heard) {
+    fn hear(&mut self, first: &Heard) {
         let now = Instant::now();
-        self.hear_one(&first, now);
+        self.hear_one(first, now);
         for _ in 0..AT_ONCE {
             let Ok(next) = self.heard.try_recv() else {
                 break;

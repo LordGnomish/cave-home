@@ -41,7 +41,7 @@ pub enum Kind {
     Tasmota,
     FreeAtHome,
     KnxGateway,
-    /// What the other UniFi devices are managed with, a Dream Machine or a
+    /// What the other `UniFi` devices are managed with, a Dream Machine or a
     /// video recorder.
     UnifiConsole,
     UnifiDoorbell,

@@ -3,7 +3,7 @@
 //!
 //! 1. The ones that share an id.
 //! 2. At one address: a Hue bridge is an accessory for Apple Home as well, and
-//!    a television plays over AirPlay. Such a side belongs to the one device
+//!    a television plays over `AirPlay`. Such a side belongs to the one device
 //!    at that address. Where several are, a computer with several programs for
 //!    example, nobody can say to which, and everything stays by itself.
 

@@ -55,7 +55,7 @@ impl Wanted {
 }
 
 /// A device that has said where one of its services is.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announced {
     pub service: &'static str,
     /// What it calls itself.

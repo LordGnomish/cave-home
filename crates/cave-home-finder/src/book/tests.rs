@@ -2,8 +2,7 @@
 //! With sightings made for the tests and a clock that they move.
 
 use super::*;
-use crate::testing::at;
-use std::net::IpAddr;
+use crate::testing::{TestResult, at};
 
 const SETTLE: Duration = Duration::from_secs(2);
 
@@ -97,15 +96,16 @@ fn a_hue_bridge_that_is_seen_in_four_ways_is_one_device() {
 }
 
 #[test]
-fn the_same_id_makes_one_device_of_two_addresses() {
+fn the_same_id_makes_one_device_of_two_addresses() -> TestResult {
     // One is in the Wi-Fi and at the cable.
     let mut scene = Scene::new();
     let found = scene.settled(&[wled(SHELF, "192.0.2.9"), wled(SHELF, "198.51.100.9")]);
     assert_eq!(found.len(), 1);
     let Place::Network(addresses) = &found[0].place else {
-        panic!("in the network");
+        return Err("it is in the network".into());
     };
     assert_eq!(addresses.len(), 2);
+    Ok(())
 }
 
 #[test]
@@ -319,10 +319,7 @@ fn a_new_address_of_a_known_device_is_said_once() {
     let moved = [wled(SHELF, "192.0.2.77")];
     let changes = scene.see(5, &moved);
     let expected = format!("moved {SHELF} [192.0.2.9]");
-    assert_eq!(
-        short(&changes),
-        [format!("changed {SHELF}"), expected.clone()]
-    );
+    assert_eq!(short(&changes), [format!("changed {SHELF}"), expected]);
     assert_eq!(scene.see(6, &moved), []);
     // The adapter has followed; then it moves on, and back.
     scene.book.set_known(vec![known(SHELF, "192.0.2.77")]);
@@ -439,7 +436,7 @@ fn a_thousand_devices_are_put_in_order_in_no_time() {
     let mut scene = Scene::new();
     let sightings: Vec<_> = (0..1000_u32)
         .flat_map(|number| {
-            let address = IpAddr::from([198, 51, (number / 250) as u8, (number % 250) as u8]);
+            let address = std::net::Ipv4Addr::from_bits(0xc633_6400 + number);
             let mac = format!("02005e{number:06x}");
             [
                 wled(&mac, &address.to_string()),

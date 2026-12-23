@@ -31,14 +31,10 @@ fn announced(service: &'static str, name: &str, host: &str, port: u16, txt: &[&s
 
 /// What it is, its name, model and unique id.
 fn short(sighting: Option<&Sighting>) -> Option<(Kind, &str, &str, &str)> {
-    sighting.map(|one| {
-        (
-            one.kind,
-            one.name.as_deref().unwrap_or(""),
-            one.model.as_deref().unwrap_or(""),
-            one.unique_id.as_str(),
-        )
-    })
+    let one = sighting?;
+    let name = one.name.as_deref().unwrap_or("");
+    let model = one.model.as_deref().unwrap_or("");
+    Some((one.kind, name, model, one.unique_id.as_str()))
 }
 
 fn detail<'a>(sighting: Option<&'a Sighting>, key: &str) -> Option<&'a str> {
@@ -423,25 +419,25 @@ fn a_printer() {
 
 // --- by its description ------------------------------------------------------
 
-fn described(description: Description, bridge: Option<&str>) -> Option<Sighting> {
+fn described(description: &Description, bridge: Option<&str>) -> Option<Sighting> {
     let place = SocketAddr::new(at("192.0.2.9"), 80);
     by_description(&Described {
         uuid: "0a000000-0000-4000-8000-02005eaa0020",
         place,
-        description: Some(&description),
+        description: Some(description),
         hue_bridge: bridge,
         heard: Instant::now(),
     })
 }
 
 fn text(text: &str) -> Option<String> {
-    Some(text.to_owned())
+    clean(text)
 }
 
 #[test]
 fn a_hue_bridge_by_its_description_is_the_same_as_by_its_service() {
     let seen = described(
-        Description {
+        &Description {
             name: text("Hue Bridge (192.0.2.9)"),
             maker: text("Signify"),
             model: text("Philips hue bridge 2015"),
@@ -464,7 +460,7 @@ fn a_hue_bridge_by_its_description_is_the_same_as_by_its_service() {
 #[test]
 fn a_gateway_of_somebody_else_that_says_the_name_of_philips_is_no_hue_bridge() {
     let seen = described(
-        Description {
+        &Description {
             name: text("Phoscon-GW"),
             maker: text("Royal Philips Electronics"),
             maker_page: text("http://www.dresden-elektronik.de"),
@@ -479,10 +475,10 @@ fn a_gateway_of_somebody_else_that_says_the_name_of_philips_is_no_hue_bridge() {
 #[test]
 fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
     let console = described(
-        Description {
+        &Description {
             name: text("Home"),
             maker: text("Ubiquiti Networks"),
-            model_description: text("UniFi Dream Machine Pro"),
+            about_model: text("UniFi Dream Machine Pro"),
             serial: text("02005eaa0021"),
             kind: text("urn:schemas-upnp-org:device:InternetGatewayDevice:1"),
             ..Description::default()
@@ -502,7 +498,7 @@ fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
     assert_eq!(console.map(|one| one.addresses[0].port()), Some(443));
 
     let speaker = described(
-        Description {
+        &Description {
             name: text("192.0.2.9 - Sonos One - RINCON_02005EAA002201400"),
             maker: text("Sonos, Inc."),
             model: text("Sonos One"),
@@ -520,7 +516,7 @@ fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
     assert!(has(speaker.as_ref(), "mac:02005eaa0022"));
 
     let router = described(
-        Description {
+        &Description {
             name: text("Box at the stairs"),
             model: text("Box 7"),
             kind: text("urn:schemas-upnp-org:device:InternetGatewayDevice:2"),
@@ -542,14 +538,14 @@ fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
         ..Description::default()
     };
     assert_eq!(
-        short(described(printer, None).as_ref()).map(|one| one.0),
+        short(described(&printer, None).as_ref()).map(|one| one.0),
         Some(Kind::Printer)
     );
     let other = Description {
         kind: text("urn:schemas-upnp-org:device:MediaServer:1"),
         ..Description::default()
     };
-    assert_eq!(described(other, None), None);
+    assert_eq!(described(&other, None), None);
 }
 
 #[test]

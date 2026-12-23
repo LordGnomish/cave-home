@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Devices that only answer when somebody searches: SSDP, KNX, UniFi, and
+//! Devices that only answer when somebody searches: SSDP, KNX, `UniFi`, and
 //! sticks.
 
 use super::devices::{Announcers, Neighbour, Page, listen};

@@ -6,7 +6,9 @@ mod message;
 mod name;
 mod txt;
 
-pub use message::{Data, Message, Question, Record, kind, questions, resolving};
+pub use message::{Data, Message, kind, questions, resolving};
+#[cfg(test)]
+pub use message::{Question, Record};
 pub use name::Name;
 pub use txt::Txt;
 

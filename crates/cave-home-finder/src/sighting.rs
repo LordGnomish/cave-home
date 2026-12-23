@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 /// One way in which a device was seen, with what it says about itself there.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sighting {
     pub kind: Kind,
     pub name: Option<String>,
@@ -47,12 +47,12 @@ impl Sighting {
     }
 
     pub fn name(mut self, name: Option<String>) -> Self {
-        self.name = name.as_deref().and_then(clean);
+        self.name = name.and_then(|name| clean(&name));
         self
     }
 
     pub fn model(mut self, model: Option<String>) -> Self {
-        self.model = model.as_deref().and_then(clean);
+        self.model = model.and_then(|model| clean(&model));
         self
     }
 
@@ -80,7 +80,7 @@ impl Sighting {
     }
 
     pub fn detail(mut self, key: &str, value: Option<String>) -> Self {
-        if let Some(value) = value.as_deref().and_then(clean) {
+        if let Some(value) = value.and_then(|value| clean(&value)) {
             self.details.insert(key.to_owned(), value);
         }
         self

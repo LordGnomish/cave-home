@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Searching for UniFi devices.
+//! Searching for `UniFi` devices.
 //!
 //! Ubiquiti has not published how its devices find each other. The messages
 //! are those of `unifi-discovery` 1.4.0 (Apache-2.0), which Home Assistant

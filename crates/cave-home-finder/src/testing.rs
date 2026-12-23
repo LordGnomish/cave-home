@@ -13,7 +13,7 @@ pub const LINK: u32 = 7;
 
 /// The address in `text`, or one that no test expects.
 pub fn at(text: &str) -> IpAddr {
-    text.parse().unwrap_or(IpAddr::from([0, 0, 0, 0]))
+    text.parse().unwrap_or_else(|_| IpAddr::from([0, 0, 0, 0]))
 }
 
 pub fn wanted(services: &[&'static str]) -> Vec<Wanted> {

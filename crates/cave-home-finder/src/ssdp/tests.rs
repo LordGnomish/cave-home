@@ -42,12 +42,12 @@ fn the_question_is_for_root_devices_and_leaves_them_time() {
 fn an_answer_and_an_announcement_lead_to_a_description() {
     for text in [answer(PLACE), notify("ssdp:alive", PLACE)] {
         let (mut neighbours, now) = heard(&text);
-        let jobs = neighbours.to_fetch(now);
+        let jobs = neighbours.fetch(now);
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].uuid, UUID);
         assert_eq!(jobs[0].place.to_string(), "192.0.2.9:80");
         assert_eq!(jobs[0].path, "/description.xml");
-        assert_eq!(neighbours.to_fetch(now), [], "it is on its way");
+        assert_eq!(neighbours.fetch(now), [], "it is on its way");
     }
 }
 
@@ -65,7 +65,7 @@ fn a_description_is_only_fetched_from_where_the_answer_came_from() {
         "",
     ] {
         let (mut neighbours, now) = heard(&answer(place));
-        assert_eq!(neighbours.to_fetch(now), [], "{place}");
+        assert_eq!(neighbours.fetch(now), [], "{place}");
         assert!(neighbours.seen().is_empty(), "{place}");
     }
 }
@@ -73,7 +73,7 @@ fn a_description_is_only_fetched_from_where_the_answer_came_from() {
 #[test]
 fn a_description_without_a_path_or_port_is_at_the_usual_ones() {
     let (mut neighbours, now) = heard(&answer("http://192.0.2.9"));
-    let jobs = neighbours.to_fetch(now);
+    let jobs = neighbours.fetch(now);
     assert_eq!((jobs[0].place.port(), jobs[0].path.as_str()), (80, "/"));
 }
 
@@ -100,7 +100,7 @@ fn what_is_no_answer_is_left_out() {
 fn a_device_is_there_with_its_description() {
     let (mut neighbours, now) = heard(&answer(PLACE));
     assert_eq!(neighbours.seen().len(), 0, "nothing is known about it yet");
-    let job = neighbours.to_fetch(now).remove(0);
+    let job = neighbours.fetch(now).remove(0);
     let about = Description {
         kind: Some("urn:schemas-upnp-org:device:InternetGatewayDevice:1".to_owned()),
         ..Description::default()
@@ -110,7 +110,7 @@ fn a_device_is_there_with_its_description() {
     // It is not fetched again for every announcement.
     let later = now + Duration::from_secs(60);
     neighbours.hear(at("192.0.2.9"), answer(PLACE).as_bytes(), later);
-    assert_eq!(neighbours.to_fetch(later), []);
+    assert_eq!(neighbours.fetch(later), []);
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_description_that_cannot_be_read_is_tried_three_times_with_longer_pauses() {
     let mut tries = Vec::new();
     for second in 0..3000 {
         let moment = now + Duration::from_secs(second);
-        for job in neighbours.to_fetch(moment) {
+        for job in neighbours.fetch(moment) {
             tries.push(second);
             neighbours.fetched(&job, None, moment);
         }
@@ -129,17 +129,17 @@ fn a_description_that_cannot_be_read_is_tried_three_times_with_longer_pauses() {
     let moment = now + Duration::from_secs(3000);
     let other = answer("http://192.0.2.10/d.xml");
     neighbours.hear(at("192.0.2.10"), other.as_bytes(), moment);
-    assert_eq!(neighbours.to_fetch(moment).len(), 1);
+    assert_eq!(neighbours.fetch(moment).len(), 1);
 }
 
 #[test]
 fn a_description_that_comes_after_the_device_has_moved_is_not_the_right_one() {
     let (mut neighbours, now) = heard(&answer(PLACE));
-    let job = neighbours.to_fetch(now).remove(0);
+    let job = neighbours.fetch(now).remove(0);
     let other = answer("http://192.0.2.10/d.xml");
     neighbours.hear(at("192.0.2.10"), other.as_bytes(), now);
     neighbours.fetched(&job, Some(Description::default()), now);
-    let next = neighbours.to_fetch(now);
+    let next = neighbours.fetch(now);
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].place.ip(), at("192.0.2.10"));
 }
@@ -159,10 +159,10 @@ fn a_device_that_is_not_heard_again_is_gone_after_its_time_or_75_minutes() {
     let (mut neighbours, now) = heard(&answer(PLACE));
     let end = now + Duration::from_secs(75 * 60);
     assert_eq!(neighbours.wake(), Some(now), "the description");
-    let job = neighbours.to_fetch(now).remove(0);
+    let job = neighbours.fetch(now).remove(0);
     neighbours.fetched(&job, Some(Description::default()), now);
     assert_eq!(neighbours.wake(), Some(end));
-    neighbours.forget(end - Duration::from_secs(1));
+    neighbours.forget(now + Duration::from_secs(75 * 60 - 1));
     assert_eq!(neighbours.roots.len(), 1);
     neighbours.forget(end);
     assert_eq!(neighbours.roots.len(), 0);
@@ -187,7 +187,7 @@ fn there_is_an_end_to_what_one_sender_and_all_together_can_fill() {
         assert!(neighbours.roots.len() <= (usize::from(sender) + 1) * MOST_OF_ONE);
     }
     assert_eq!(neighbours.roots.len(), MOST);
-    assert!(neighbours.to_fetch(now).len() <= MOST_AT_ONCE);
+    assert!(neighbours.fetch(now).len() <= MOST_AT_ONCE);
 }
 
 // --- descriptions ------------------------------------------------------------
@@ -221,7 +221,7 @@ fn a_description_is_that_of_the_root_device() {
             maker: text("Example"),
             maker_page: text("http://example.com"),
             model: text("Bridge 5"),
-            model_description: text("A bridge"),
+            about_model: text("A bridge"),
             model_number: text("B5"),
             serial: text("02005eaa0020"),
             udn: text("uuid:1"),

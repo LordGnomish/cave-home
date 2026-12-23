@@ -284,7 +284,7 @@ impl Writer {
         fits
     }
 
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.questions == 0 && self.answers == 0
     }
 

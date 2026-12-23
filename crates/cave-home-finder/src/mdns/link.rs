@@ -161,10 +161,11 @@ impl Link {
                 continue;
             };
             let service = wanted.iter().position(|(_, name)| *name == record.name);
-            if let Some((at, (wanted, name))) = service.and_then(|at| Some((at, wanted.get(at)?)))
-                && instance.is_directly_in(name)
-                && wanted.wants(&instance.first())
-            {
+            let Some((at, (wanted, name))) = service.and_then(|at| Some((at, wanted.get(at)?)))
+            else {
+                continue;
+            };
+            if instance.is_directly_in(name) && wanted.wants(&instance.first()) {
                 self.point(instance, at, from, record.ttl, now, random);
             }
         }
@@ -190,9 +191,10 @@ impl Link {
                 _ => continue,
             };
             let is_here = self.nets.iter().any(|net| net.address.is_loopback());
-            if let Some(host) = self.hosts.get_mut(&record.name)
-                && (leads_somewhere(ip) || (ip.is_loopback() && is_here))
-            {
+            if !(leads_somewhere(ip) || (ip.is_loopback() && is_here)) {
+                continue;
+            }
+            if let Some(host) = self.hosts.get_mut(&record.name) {
                 locate(host, ip, record.ttl, record.is_the_only_one, now);
             }
         }
@@ -290,9 +292,7 @@ impl Link {
             });
         }
         for instance in self.instances.values_mut() {
-            if let Some((step, at)) = instance.refresh
-                && at <= now
-            {
+            if let Some((step, _)) = instance.refresh.filter(|(_, at)| *at <= now) {
                 services.insert(instance.service);
                 instance.refresh = instance.refresh_after(step + 1, rng);
             }
@@ -472,7 +472,7 @@ impl Instance {
     }
 
     fn refresh_after(&self, step: usize, random: &mut Rng) -> Option<(usize, Instant)> {
-        let percent = f64::from(*REFRESH.get(step)?) + random.f64() * 2.0;
+        let percent = random.f64().mul_add(2.0, f64::from(*REFRESH.get(step)?));
         Some((
             step,
             self.heard + (self.ends - self.heard).mul_f64(percent / 100.0),
@@ -496,7 +496,7 @@ impl Instance {
     }
 }
 
-fn leads_somewhere(ip: IpAddr) -> bool {
+const fn leads_somewhere(ip: IpAddr) -> bool {
     let is_everybody = matches!(ip, IpAddr::V4(ip) if ip.is_broadcast());
     !(ip.is_unspecified() || ip.is_multicast() || ip.is_loopback() || is_everybody)
 }

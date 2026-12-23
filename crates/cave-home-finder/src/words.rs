@@ -199,10 +199,9 @@ mod tests {
             errors.chain(troubles).collect()
         };
         let all = Language::ALL.map(sentences);
-        for at in 0..all[0].len() {
-            assert!(
-                all[0][at] != all[1][at] && all[1][at] != all[2][at] && all[0][at] != all[2][at]
-            );
+        let [english, german, turkish] = &all;
+        for ((one, two), three) in english.iter().zip(german).zip(turkish) {
+            assert!(one != two && two != three && one != three, "{one}");
         }
         for sentence in all.iter().flatten() {
             let small = sentence.to_lowercase();
@@ -218,6 +217,6 @@ mod tests {
                 assert!(!small.contains(word), "{sentence}");
             }
         }
-        assert_eq!(FinderError::NotThere.to_string(), all[0][2]);
+        assert_eq!(FinderError::NotThere.to_string(), english[2]);
     }
 }

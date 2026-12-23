@@ -7,6 +7,7 @@ use crate::net::Net;
 use crate::testing::{Answer, LINK, TestResult, at, wanted};
 
 const HOUR: u64 = 3600;
+const SECOND: Duration = Duration::from_secs(1);
 
 fn hue(name: &str, address: &str) -> Answer {
     Answer::new("_hue._tcp.local", name, "hue.local", 443)
@@ -55,6 +56,10 @@ fn kinds(message: &Message) -> Vec<u16> {
         .iter()
         .map(|q: &Question| q.kind)
         .collect()
+}
+
+fn a_second_before(moment: Instant) -> Instant {
+    moment.checked_sub(SECOND).unwrap_or(moment)
 }
 
 fn hear(listener: &mut Listener, answer: &Answer, now: Instant) {
@@ -118,7 +123,7 @@ fn what_is_known_is_said_with_the_question_while_it_is_fresh() {
             let said = known(&message);
             assert_eq!(said.len(), 1);
             assert_eq!(said[0].0, hall);
-            assert!((said[0].1 as f64 - (4500.0 - second)).abs() < 2.0);
+            assert!((Duration::from_secs(said[0].1).as_secs_f64() - (4500.0 - second)).abs() < 2.0);
         } else {
             assert_eq!(known(&message), []);
         }
@@ -131,12 +136,7 @@ fn another_hub_that_asks_the_same_saves_this_one_the_question() {
     asked(&mut listener, start, 100);
     let next = listener.wake().unwrap_or(start);
     let other = questions(&[Name::of("_hue._tcp.local")], &[]);
-    listener.hear(
-        LINK,
-        at("192.0.2.2"),
-        &other[0],
-        next - Duration::from_secs(1),
-    );
+    listener.hear(LINK, at("192.0.2.2"), &other[0], a_second_before(next));
     let sent = listener.due(next);
     let message = Message::read(&sent[0].1);
     let names: Vec<_> = message
@@ -160,12 +160,7 @@ fn a_question_of_another_hub_that_knows_more_does_not_count() {
         Duration::from_secs(4000),
     )];
     let other = questions(&[service], &known);
-    listener.hear(
-        LINK,
-        at("192.0.2.2"),
-        &other[0],
-        next - Duration::from_secs(1),
-    );
+    listener.hear(LINK, at("192.0.2.2"), &other[0], a_second_before(next));
     let sent = listener.due(next);
     let count = Message::read(&sent[0].1).map(|message| message.questions.len());
     assert_eq!(count, Ok(2));

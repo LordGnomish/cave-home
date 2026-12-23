@@ -32,7 +32,7 @@ const HIGHEST: usize = 8;
 impl StickPlaces {
     /// All serial ports at the USB. An empty list where there are none, or
     /// where the system does not say.
-    pub fn sticks(&self) -> Vec<Usb> {
+    pub(crate) fn sticks(&self) -> Vec<Usb> {
         let mut sticks = self.of_linux();
         if sticks.is_empty() && !self.ports.exists() {
             sticks = self.of_macos();

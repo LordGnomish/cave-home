@@ -131,7 +131,7 @@ impl Neighbours {
     }
 
     /// The descriptions to fetch now.
-    pub fn to_fetch(&mut self, now: Instant) -> Vec<Job> {
+    pub fn fetch(&mut self, now: Instant) -> Vec<Job> {
         for root in self.roots.values_mut() {
             if root.is_on_its_way && root.fetch_at.is_some_and(|at| at <= now) {
                 root.is_on_its_way = false;

@@ -14,7 +14,7 @@ pub struct Description {
     pub maker: Option<String>,
     pub maker_page: Option<String>,
     pub model: Option<String>,
-    pub model_description: Option<String>,
+    pub about_model: Option<String>,
     pub model_number: Option<String>,
     pub serial: Option<String>,
     pub udn: Option<String>,
@@ -55,12 +55,11 @@ impl Description {
                 Event::CData(piece) => value.push_str(&piece.decode().ok()?),
                 Event::GeneralRef(name) => value.push(character(&name)),
                 Event::End(_) => {
-                    if let [_, device, name] = around.as_slice()
-                        && device == "device"
-                    {
-                        about.take(name, &value);
+                    match around.as_slice() {
+                        [_, device] => has_device |= device == "device",
+                        [_, device, name] if device == "device" => about.take(name, &value),
+                        _ => {}
                     }
-                    has_device |= around.len() == 2 && around.last()? == "device";
                     around.pop()?;
                     value.clear();
                 }
@@ -79,7 +78,7 @@ impl Description {
             "manufacturer" => &mut self.maker,
             "manufacturerURL" => &mut self.maker_page,
             "modelName" => &mut self.model,
-            "modelDescription" => &mut self.model_description,
+            "modelDescription" => &mut self.about_model,
             "modelNumber" => &mut self.model_number,
             "serialNumber" => &mut self.serial,
             "UDN" => &mut self.udn,

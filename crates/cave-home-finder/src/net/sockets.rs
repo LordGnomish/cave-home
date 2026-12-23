@@ -160,7 +160,7 @@ impl Sockets {
         }
     }
 
-    /// Search with SSDP, for KNX gateways and for UniFi devices.
+    /// Search with SSDP, for KNX gateways and for `UniFi` devices.
     pub async fn search(&self) {
         let Some(socket) = &self.search else {
             return;
