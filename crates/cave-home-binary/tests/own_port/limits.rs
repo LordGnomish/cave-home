@@ -143,8 +143,7 @@ async fn the_largest_head_is_answered_and_one_byte_more_is_not() -> TestResult {
     let padded = |padding: &str| home.head("GET /healthz", &format!("X-Padding: {padding}\r\n"));
     let without = padded("").len();
     for (bytes, status) in [(LARGEST_HEAD, 200), (LARGEST_HEAD + 1, 431)] {
-        let answer = Client::connect(home.address).await;
-        let mut client = answer?;
+        let mut client = Client::connect(home.address).await?;
         client.send(padded(&"x".repeat(bytes - without))).await?;
         assert_eq!(client.head().await?.status, status, "{bytes}");
     }
