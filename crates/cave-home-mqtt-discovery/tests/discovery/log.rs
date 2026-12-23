@@ -287,3 +287,66 @@ async fn a_device_that_is_shown_already_is_no_mistake() -> TestResult {
     log.take(0).await?;
     hub.stop().await
 }
+
+/// Locks of one make have a part of their own in the home, and it has them
+/// whatever they call themselves here.
+#[tokio::test]
+async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("door").await?;
+    let gate = json!({ "identifiers": "gate", "name": "Garden gate" });
+    let says = |more: Value| {
+        let mut says = json!({ "name": "Gate", "device": gate });
+        if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+            says.extend(more);
+        }
+        says
+    };
+    // A part of it that says nothing of that comes first.
+    let light = json!({ "command_topic": "gate/light", "unique_id": "light" });
+    device
+        .say("homeassistant/switch/light/config", says(light))
+        .await?;
+    hub.until_it_is("switch.garden_gate_gate", "unknown")
+        .await?;
+    let lock =
+        json!({ "~": "nuki/2B00F1C4", "command_topic": "~/lockAction", "unique_id": "lock" });
+    device
+        .say("homeassistant/lock/gate/config", says(lock.clone()))
+        .await?;
+    let battery = json!({ "state_topic": "nuki/2B00F1C4/batteryChargeState", "unique_id": "b" });
+    device
+        .say("homeassistant/sensor/gate/config", says(battery))
+        .await?;
+    hub.until_it_is_gone("switch.garden_gate_gate").await?;
+    // It says so once for the whole device.
+    let lines = log.take(1).await?;
+    assert_eq!(
+        lines,
+        [
+            "the device at `homeassistant/lock/gate/config` is left to `nuki`, the part of your home that has such locks"
+        ]
+    );
+    // One that only sounds like it is none, and nor is one without a device.
+    for (name, topic) in [("other", "nukis/1/set"), ("far", "home/nuki/1/set")] {
+        let other = json!({ "name": name, "command_topic": topic, "unique_id": name });
+        device
+            .say(&format!("homeassistant/lock/{name}/config"), other)
+            .await?;
+        hub.until_it_is(&format!("lock.{name}"), "unlocked").await?;
+    }
+    assert_eq!(hub.ids(), ["lock.far", "lock.other"]);
+    // Once it is another one, it is there with all it has.
+    let mut own = lock;
+    own["~"] = json!("gate");
+    device
+        .say("homeassistant/lock/gate/config", says(own))
+        .await?;
+    device.say("homeassistant/sensor/gate/config", "").await?;
+    hub.until("all of it is there", |hub| hub.ids().len() == 4)
+        .await?;
+    log.take(0).await?;
+    hub.stop().await
+}
