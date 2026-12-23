@@ -31,8 +31,8 @@ your home.
 - **[Zigbee2MQTT](https://www.zigbee2mqtt.io/guide/usage/integrations/home_assistant.html)**
   does it when `enabled: true` stands below `homeassistant:` in its
   `configuration.yaml`.
-- **Devices with Tasmota** need none of this. Your home knows them anyway, and
-  shows a device that does both once.
+- **Devices with Tasmota and robot vacuums with Valetudo** need none of this.
+  Your home knows them anyway, and shows a device that does both once.
 
 Nobody has tried this with a real device yet. The announcements that your home
 has been tested with are our own.

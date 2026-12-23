@@ -104,12 +104,12 @@
 //! # A device that the hub speaks to itself
 //!
 //! A Tasmota device can introduce itself here and be in the home by the adapter
-//! for Tasmota devices as well. It is in the home once, by its own adapter,
-//! which needs no set-up on the device and knows it by its hardware address. The
-//! announcement is set aside if it gives the same address, in full or by its
-//! last six digits as a name of the device. That can be later, when the
-//! other adapter finds the device; the entity from the announcement is removed
-//! then. It comes back when the other one has gone.
+//! for Tasmota devices as well, and so can a robot vacuum with Valetudo. It is in
+//! the home once, by its own adapter, which knows more about it. The announcement
+//! is set aside if it gives the same hardware address, in full or by its last six
+//! digits as a name of the device; for a robot, if it gives the same name. That
+//! can be later, when the other adapter finds the device; the entity from the
+//! announcement is removed then. It comes back when the other one has gone.
 //!
 //! # Templates
 //!

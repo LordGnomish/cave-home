@@ -49,7 +49,18 @@ const SOON: Duration = Duration::from_millis(500);
 
 /// The device families that the hub speaks to itself, and that can introduce
 /// themselves here as well.
-const NATIVE: [&str; 1] = ["tasmota"];
+const NATIVE: [&str; 2] = ["tasmota", "valetudo"];
+
+/// Those of them that are known by their names, and not by a hardware address.
+const KNOWN_BY_NAME: [&str; 1] = ["valetudo"];
+
+/// The devices that the hub speaks to itself, by what they can be known by here.
+#[derive(Default, PartialEq, Eq)]
+struct Native {
+    /// Their hardware addresses.
+    addresses: HashSet<String>,
+    names: HashSet<String>,
+}
 
 /// Now, by the clock of the runtime and by that on the wall.
 pub type Now = (Instant, OffsetDateTime);
@@ -125,8 +136,8 @@ pub struct Devices {
     remembered: HashSet<(String, String)>,
     pub routes: Routes,
     due: BTreeSet<(Instant, Number)>,
-    /// The hardware addresses of the devices the hub speaks to itself.
-    native: HashSet<String>,
+    /// The devices the hub speaks to itself.
+    native: Native,
     /// When that is looked at again.
     look_at: Option<Instant>,
     notes: Notes,
@@ -167,11 +178,11 @@ impl Devices {
             fails_at: None,
             routes: Routes::default(),
             due: BTreeSet::new(),
-            native: HashSet::new(),
+            native: Native::default(),
             look_at: None,
             notes: Notes::default(),
         };
-        devices.native = devices.native_addresses();
+        devices.native = devices.native_devices();
         devices
     }
 
@@ -863,40 +874,53 @@ impl Devices {
         self.look_at = self.look_at.or(Some(now + SOON));
     }
 
-    /// The hardware addresses of the devices that the hub speaks to itself.
-    fn native_addresses(&self) -> HashSet<String> {
-        let devices = self.home.devices().list();
-        devices
-            .into_iter()
-            .filter(|device| {
-                let mut families = device.config_entries.iter();
-                families.any(|family| NATIVE.contains(&&**family))
-            })
-            .flat_map(|device| device.connections)
-            .filter(|(kind, _)| kind == "mac")
-            .map(|(_, address)| digits(&address))
-            .collect()
+    /// The devices that the hub speaks to itself now.
+    fn native_devices(&self) -> Native {
+        let mut native = Native::default();
+        for device in self.home.devices().list() {
+            let is_of = |families: &[&str]| {
+                let mut of_the_device = device.config_entries.iter();
+                of_the_device.any(|family| families.contains(&&**family))
+            };
+            if is_of(&NATIVE) {
+                let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
+                let addresses = macs.map(|(_, address)| digits(address));
+                native.addresses.extend(addresses);
+            }
+            if is_of(&KNOWN_BY_NAME) {
+                let names = device.identifiers.into_iter().map(|(_, name)| name);
+                native.names.extend(names);
+            }
+        }
+        native
     }
 
-    /// Whether `device` is one the hub speaks to itself: it has the hardware
-    /// address of one, or calls itself by it, whole or by its second half.
+    /// Whether `device` is one the hub speaks to itself: it has the name or the
+    /// hardware address of one, or calls itself by the address, whole or by its
+    /// second half.
     fn is_native(&self, device: &DeviceInfo) -> bool {
-        if self.native.is_empty() {
-            return false;
+        let Native { addresses, names } = &self.native;
+        if device
+            .identifiers
+            .iter()
+            .any(|(_, name)| names.contains(name))
+        {
+            return true;
         }
         let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
-        let names = macs
+        let mut called = macs
             .chain(&device.identifiers)
             .map(|(_, name)| digits(name));
-        names.into_iter().any(|name| {
-            self.native.contains(&name)
-                || name.len() == 6 && self.native.iter().any(|native| native.ends_with(&name))
-        })
+        !addresses.is_empty()
+            && called.any(|name| {
+                addresses.contains(&name)
+                    || name.len() == 6 && addresses.iter().any(|native| native.ends_with(&name))
+            })
     }
 
     /// See whether the hub speaks to other devices itself now than before.
     fn look_for_native(&mut self, now: Now) -> Result<(), Refused> {
-        let native = self.native_addresses();
+        let native = self.native_devices();
         if native == self.native {
             return Ok(());
         }
