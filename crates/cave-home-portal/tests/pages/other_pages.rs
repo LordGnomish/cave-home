@@ -134,6 +134,7 @@ fn an_entry_that_did_not_arrive_as_it_should_says_what_to_try() -> TestResult {
         for (entry, says) in [
             (Entry::Failed { name: "home" }, words::FAILED),
             (Entry::NoCookie { name: "home" }, words::NO_COOKIE_ENTRY),
+            (Entry::OutForNow { name: "home" }, words::OUT_FOR_NOW),
         ] {
             let page = html::document(&pages(&theme, lang).sign_in(entry))?;
             let message = message(&page).ok_or("no message")?;

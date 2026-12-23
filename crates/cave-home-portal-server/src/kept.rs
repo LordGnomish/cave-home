@@ -332,6 +332,22 @@ mod tests {
         Ok(())
     }
 
+    /// Somebody has done what the log says and deleted it. The new list still
+    /// cannot be written, and nobody is in the one that is gone.
+    #[test]
+    fn a_file_that_somebody_has_deleted_has_nobody_in_it() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, _, said) = open(&folder)?;
+        assert!(file.save(sessions(2, 1000)));
+        fs::create_dir(folder.path().join(format!(".{FILE_NAME}.unfinished")))?;
+        fs::remove_file(folder.path().join(FILE_NAME))?;
+        assert!(file.save(sessions(1, 1000)));
+        let lines = said.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot be saved"), "{lines:?}");
+        Ok(())
+    }
+
     #[test]
     fn a_file_that_can_neither_be_written_nor_removed_is_wrong() -> TestResult {
         let folder = Folder::new()?;
