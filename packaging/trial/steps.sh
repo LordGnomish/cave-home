@@ -123,7 +123,8 @@ before_the_restart() {
     step "A setting"
     sed -i 's/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS="--port 7443 --bind localhost"/' "$settings"
     systemctl restart cave-home
-    soon curl --silent --fail --max-time 2 http://127.0.0.1:7443/healthz
+    # By the name: localhost is 127.0.0.1 on one computer and ::1 on another.
+    soon curl --silent --fail --max-time 2 http://localhost:7443/healthz
     sed -i 's/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS="--log-level info"/' "$settings"
     follow "Your rules and settings"
     soon answers
