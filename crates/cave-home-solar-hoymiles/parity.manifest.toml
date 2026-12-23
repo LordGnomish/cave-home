@@ -1,17 +1,14 @@
-# cave-home-solar-hoymiles — clean-room reimplementation manifest.
+# cave-home-solar-hoymiles — clean-room manifest.
 #
-# Per ADR-002 + Charter §6.1: the Hoymiles microinverter references upstream
-# (lumapu/ahoy "AhoyDTU" and tbnobody/OpenDTU) are GPL-3.0, so this crate is
-# implemented strictly from the PUBLIC description of the Hoymiles NRF24 / CMT
-# radio protocol (inverter addressing, command opcodes, numbered-fragment
-# reassembly, the CRC-8 + CRC-16/Modbus checksums) and the public field layout
-# of the real-time data record. The upstream source has NOT been read.
+# Per ADR-002 and Charter §6.1: AhoyDTU (lumapu/ahoy) and OpenDTU
+# (tbnobody/OpenDTU) are GPL. Their source has NOT been read, in no mirror.
 #
-# Honest scoping: the full Hoymiles pillar is the *decode brain* (implemented &
-# tested here) PLUS the hardware radio driver (NRF24L01 / CMT2300A over SPI),
-# the DTU poll loop, the power-limit transmit path, and the cave-home-core /
-# cave-home-history glue. Everything radio/SPI/hardware-bound is deferred to
-# Phase 1b (ROADMAP M5 Solar Tier 2) and enumerated in [[unmapped]] below.
+# Two things: what a Hoymiles inverter says over the radio, from the public
+# description of its frames, and the adapter that asks an OpenDTU the household
+# runs, from the public documentation of its web interface.
+#
+# The radio itself is not here. No real OpenDTU has been connected yet; the one
+# of the tests is our own, written from the documentation.
 
 [crate]
 name             = "cave-home-solar-hoymiles"
@@ -24,26 +21,28 @@ spec_sources     = [
     "CRC-8/NRSC-5 parameters (poly 0x31, init 0xFF, no reflection) — public CRC parameter catalogue",
     "CRC-16/Modbus parameters (poly 0x8005 reflected, init 0xFFFF) — public CRC parameter catalogue",
     "Hoymiles HM-300/350/400/600/700/800/1200/1500 public product datasheets — panel (DC channel) counts per family",
+    "OpenDTU documentation, Web API (https://www.opendtu.solar/firmware/web_api/) — /api/livedata/status with and without ?inv=, /api/limit/config, who may read and write",
+    "OpenDTU documentation, MQTT topics (https://www.opendtu.solar/firmware/mqtt_topics/) — what the names mean and their units; limits that are kept over the night and those that are not",
+    "home-assistant/core 2026.5.2, homeassistant/components/{sensor,binary_sensor,number} — classes, units and attributes",
     "AhoyDTU public API documentation (endpoint/field semantics only — README + JSON shape, NOT source)",
 ]
 # Clean-room declaration (Charter §6.1, mirrors cave-home-zigbee):
 # implemented from the public protocol description; upstream source not read.
 clean_room_note  = "Implemented from public Hoymiles protocol description + public CRC/datasheet docs; GPL upstream source (AhoyDTU / OpenDTU) was NOT read or ported."
 ported_at        = "2026-05-29"
+updated_at       = "2026-12-23"
+rust_min_version = "1.85"
+adr              = "ADR-002, ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (decode brain + radio SPI driver +
-# DTU poll loop + power-limit TX + core/history integration). The decode brain
-# — CRC-8/CRC-16, frame/address model, fragment reassembly, real-time decode
-# with fixed-point scaling, family channel counts, and the grandma-friendly
-# EN/DE/TR status — is implemented and tested in full. The hardware/radio
-# halves are all ADR-justified Phase 1b deferrals.
-fill_ratio              = 0.30
-fill_ratio_basis        = "CRC-8 + CRC-16/Modbus + frame/serial-address model + numbered-fragment reassembly + real-time fixed-point decode + family model + EN/DE/TR status, fully implemented & tested; radio SPI driver + DTU loop + TX + core glue deferred"
-test_port_ratio         = 0.0   # clean-room: tests designed from the protocol description, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.30 / (0.30 + (1-0.30)*(1-1.00)) = 1.00
+# Counted, not estimated: 14 entries under [[spec_section]], 12 that are not here
+# ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
+fill_ratio          = 0.54
+fill_ratio_basis    = "14 [[spec_section]] of 26 entries in this file; the frames and the adapter for OpenDTU are here, the radio is not"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
+adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
+honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
 
 # ---- spec_section (clean-room reimpl present in this crate) -----------------
 
@@ -91,6 +90,18 @@ ours = "src/label.rs::SolarStatus"
 spec = "Localised EN/DE/TR status name + advice + one-line headline"
 ours = "src/label.rs::headline"
 
+[[spec_section]]
+spec = "OpenDTU: the list of inverters and the measurements of each, also of versions that say everything in the list"
+ours = "src/home/message.rs"
+
+[[spec_section]]
+spec = "Each inverter and each panel in the home: power, yield of the day and in total, reachable or not"
+ours = "src/home/{mod,things}.rs"
+
+[[spec_section]]
+spec = "The relative limit that the inverter forgets in the night"
+ours = "src/home/{mod.rs::Way,message.rs::limit}"
+
 # ---- unmapped (NOT in this crate; ADR-002 / ROADMAP M5 disposition) ---------
 
 [[unmapped]]
@@ -119,11 +130,6 @@ priority = "phase-1b"
 note     = "ROADMAP M5: the Command opcodes are modelled, but only the real-time-data record is decoded in Phase 1 (the headline household value). Device-info (firmware/hw ids) and the full alarm-log decode are Phase 1b — same fragment/CRC plumbing, additional record layouts."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
-priority = "phase-1b"
-note     = "ROADMAP M5: surfacing telemetry as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The decode brain is already core-agnostic (no cave-home-* dependency)."
-
-[[unmapped]]
 area     = "cave-home-history time-series persistence of yield/power"
 priority = "phase-1b"
 note     = "ADR-023: today/total yield and power belong in the history database for charts. Persistence is a downstream consumer of Telemetry; no new decode logic."
@@ -142,6 +148,21 @@ note     = "Charter §6.2 / ADR-003 — Linux 7.1+ only."
 area     = "AhoyDTU / OpenDTU GPL source reuse"
 priority = "permanent"
 note     = "Charter §6.1 / ADR-002: the upstream is GPL-3.0 and may not be read or ported. This crate is clean-room from the public protocol description only — this gap is intentional and permanent."
+
+[[unmapped]]
+area     = "OpenDTU: the other kinds of limit, switching an inverter off and on, its event log"
+priority = "phase-1b"
+note     = "The documentation of the web interface has a number for one kind of limit only, and no order for the rest."
+
+[[unmapped]]
+area     = "OpenDTU: the values of single phases of an HMT inverter"
+priority = "phase-1b"
+note     = "The documentation does not name them."
+
+[[unmapped]]
+area     = "AhoyDTU over its web interface"
+priority = "phase-2"
+note     = "Another interface; its documentation would have to be enough."
 
 # ---- spec_test (clean-room: tests designed from the protocol description) ----
 
@@ -176,3 +197,15 @@ ours         = "src/label.rs::tests"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "Inverters with their panels in the home, a day and a night, an OpenDTU that has just started, an inverter that is taken off the list"
+ours         = "tests/home/shown.rs"
+
+[[spec_test]]
+designed_for = "The limit, a wrong password, an order that is not taken"
+ours         = "tests/home/limits.rs"
+
+[[spec_test]]
+designed_for = "Answers that are none, broken or too long, odd names and serial numbers, what the log says"
+ours         = "tests/home/trouble.rs"
