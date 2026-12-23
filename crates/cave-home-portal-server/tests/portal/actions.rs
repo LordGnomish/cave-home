@@ -13,13 +13,17 @@ use cave_home_portal::page::Problem;
 use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words::{self, Words};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use tokio::sync::mpsc::error::TryRecvError;
 
 const ON: Command = Command::ON;
 
 static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
 static NOT_SUPPORTED: ControlError = ControlError::NotSupported;
+
+/// What a device says that has its own reason.
+static BLOCKED: LazyLock<ControlError> =
+    LazyLock::new(|| ControlError::Unsuitable("the motor is\nblocked".to_owned()));
 
 /// Press the button that asks for `action` on the tile of `entity`, on a page
 /// that was loaded just now.
@@ -46,6 +50,7 @@ pub const fn what(problem: Problem) -> Words {
         Problem::NoDevice => words::NO_DEVICE,
         Problem::SilentDevice => words::SILENT_DEVICE,
         Problem::NotAll => words::NOT_ALL,
+        Problem::NotPossible => words::NOT_POSSIBLE,
         Problem::NoRoom => words::GONE_ROOM,
         Problem::RoomExists => words::ROOM_EXISTS,
         Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,
@@ -172,18 +177,77 @@ async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
     hub.stop().await
 }
 
+/// Nothing is wrong with the hub, and to restart it would change nothing.
+#[tokio::test]
+async fn what_a_device_cannot_do_has_a_page_that_says_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
+    let (stuck, _) = hub.add_switched("cover", "Stuck", "closed", Does::Nothing(&BLOCKED))?;
+    // Nothing in the home leads to this door.
+    let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    for (id, action) in [(&odd, "turn_on"), (&stuck, "open"), (&door, "unlock")] {
+        let answer = press(&mut browser, id, action).await?;
+        is_about(&answer, Problem::NotPossible);
+        assert!(!answer.body.contains("restart"), "{answer:?}");
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn what_the_hub_cannot_do_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
-    // Nothing in the home leads to this door.
-    let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
+    let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
-    let answer = press(&mut browser, &odd, "turn_on").await?;
+    let token = browser.get("/").await?.token()?;
+    // The home stops before its page does.
+    within(hub.home.stop()).await??;
+    let answer = press_with(&mut browser, &lamp, "turn_on", &token).await?;
     is_about(&answer, Problem::Hub);
-    let answer = press(&mut browser, &door, "unlock").await?;
-    is_about(&answer, Problem::Hub);
+    assert!(asked.try_recv().is_err());
+    hub.stop().await
+}
+
+/// The page says what helps whoever has pressed the button. Whoever looks after
+/// the hub finds the reason in its log, once for a finger that goes on.
+#[tokio::test]
+async fn the_log_says_why_a_device_was_not_asked() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (lamp, _) = hub.add_switched("light", "Lamp", "on", Does::Nothing(&OUT_OF_REACH))?;
+    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
+    let (stuck, _) = hub.add_switched("cover", "Stuck", "closed", Does::Nothing(&BLOCKED))?;
+    let (fine, _) = hub.add_switched("light", "Fine", "off", Does::AsAsked)?;
+    let mut browser = hub.signed_in("en").await?;
+    let before = hub.lines.all().len();
+    for (id, action) in [
+        (&fine, "turn_on"),
+        (&odd, "turn_on"),
+        (&odd, "turn_on"),
+        (&stuck, "open"),
+        (&lamp, "turn_off"),
+        // Only an old page has these. There is nothing to repair.
+        (&fine, "unlock"),
+        (&"light.none".to_owned(), "turn_on"),
+    ] {
+        press(&mut browser, id, action).await?;
+    }
+    let token = browser.get("/").await?.token()?;
+    let fields = [("action", "lights_off"), ("token", &*token)];
+    let answer = browser.post("/action", &fields).await?;
+    is_about(&answer, Problem::NotAll);
+    let says = |what: &str| format!("a button on the page of your home did not work: {what}");
+    // It is the same line for the lamp and for all lights.
+    assert_eq!(
+        hub.lines.all().split_off(before),
+        [
+            says("switch.odd: the device cannot do that"),
+            says("cover.stuck: the motor is blocked"),
+            says("light.lamp: the device cannot be reached"),
+        ]
+    );
     hub.stop().await
 }
 
