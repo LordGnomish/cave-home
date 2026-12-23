@@ -162,14 +162,16 @@ impl Look {
                 // A device with Tasmota only says the last digits of it in the
                 // network.
                 let digits: String = mac.chars().filter(char::is_ascii_hexdigit).collect();
-                known.push(Known {
-                    kind: Some(Kind::Tasmota),
-                    id: digits.get(6..).map(str::to_owned),
-                    ..Known::default()
-                });
+                // Without them it would stand for all devices with Tasmota.
+                if let Some(last) = digits.get(6..).filter(|last| !last.is_empty()) {
+                    known.push(Known {
+                        kind: Some(Kind::Tasmota),
+                        id: Some(last.to_owned()),
+                        ..Known::default()
+                    });
+                }
             }
         }
-        known.retain(|known| known.kind != Some(Kind::Tasmota) || known.id.is_some());
         known
     }
 }
@@ -271,6 +273,14 @@ mod tests {
         }
     }
 
+    /// What an adapter says that it has.
+    fn knx() -> Known {
+        Known {
+            kind: Some(Kind::KnxGateway),
+            ..Known::default()
+        }
+    }
+
     /// Whichever adapter has brought it: one with this hardware address is there.
     #[tokio::test]
     async fn a_device_that_is_in_the_home_is_nothing_new() -> TestResult {
@@ -281,34 +291,43 @@ mod tests {
         let look = Look {
             home: home.clone(),
             folder: folder.clone(),
-            at_home: AtHome::default(),
+            at_home: AtHome(Arc::new(vec![Box::new(|_| vec![knx()])])),
         };
-        assert_eq!(look.known(), []);
-        let device = DeviceInfo {
-            identifiers: vec![("tasmota".to_owned(), "02005EAA0007".to_owned())],
-            connections: vec![("mac".to_owned(), "02:00:5e:aa:00:07".to_owned())],
-            ..DeviceInfo::default()
-        };
-        let entity = NewEntity {
-            platform: "tasmota".to_owned(),
-            unique_id: "1".to_owned(),
-            domain: "switch".to_owned(),
-            name: "Plug".to_owned(),
-            device: Some(device),
-        };
-        home.add_entity(entity, None)?;
+        assert_eq!(look.known(), [knx()]);
+        // The second one says less than an address has.
+        for (number, mac) in ["02:00:5e:aa:00:07", "02:00:5e"].into_iter().enumerate() {
+            let number = number.to_string();
+            let device = DeviceInfo {
+                identifiers: vec![("test".to_owned(), number.clone())],
+                connections: vec![("mac".to_owned(), mac.to_owned())],
+                ..DeviceInfo::default()
+            };
+            let entity = NewEntity {
+                platform: "test".to_owned(),
+                unique_id: number,
+                domain: "switch".to_owned(),
+                name: "Plug".to_owned(),
+                device: Some(device),
+            };
+            home.add_entity(entity, None)?;
+        }
         let known = look.known();
         home.stop().await?;
         std::fs::remove_dir_all(&folder)?;
-        let expected =
-            [(None, "02:00:5e:aa:00:07"), (Some(Kind::Tasmota), "aa0007")].map(|(kind, id)| {
-                Known {
-                    kind,
-                    id: Some(id.to_owned()),
-                    ..Known::default()
-                }
-            });
-        assert_eq!(known, expected);
+        let with = |kind, id: &str| Known {
+            kind,
+            id: Some(id.to_owned()),
+            ..Known::default()
+        };
+        assert_eq!(known.len(), 4, "{known:?}");
+        for expected in [
+            knx(),
+            with(None, "02:00:5e"),
+            with(None, "02:00:5e:aa:00:07"),
+            with(Some(Kind::Tasmota), "aa0007"),
+        ] {
+            assert!(known.contains(&expected), "{known:?}");
+        }
         Ok(())
     }
 }
