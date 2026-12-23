@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A hub with one device in view.
+//! A hub with one device in view, and a clock that the test moves.
 
-use cave_home_tasmota::{Change, Device, DeviceTopic, FullTopic, Output, TopicError};
+use cave_home_tasmota::{Change, Device, DeviceTopic, FullTopic, Outgoing, Output, TopicError};
+use std::time::{Duration, Instant};
 
 pub struct Hub {
     full_topic: FullTopic,
     pub device: Device,
+    now: Instant,
 }
 
 impl Hub {
     /// A hub that knows nothing of the device yet but its topic.
     pub fn new(topic: &str) -> Result<Self, TopicError> {
+        Self::with_layout(FullTopic::default(), topic)
+    }
+
+    /// The same for devices that put their topics together differently.
+    pub fn with_layout(full_topic: FullTopic, topic: &str) -> Result<Self, TopicError> {
         Ok(Self {
-            full_topic: FullTopic::default(),
-            device: Device::new(DeviceTopic::new(topic)?),
+            device: Device::new(full_topic.clone(), DeviceTopic::new(topic)?),
+            full_topic,
+            now: Instant::now(),
         })
     }
 
@@ -42,6 +50,17 @@ impl Hub {
     ) -> Result<Vec<Change>, TopicError> {
         let message = self.full_topic.incoming(topic, payload.as_ref(), true)?;
         Ok(self.device.receive(&message))
+    }
+
+    /// What the hub asks the device now: the topic and the payload.
+    pub fn asks(&mut self) -> Option<(String, String)> {
+        let Outgoing { topic, payload } = self.device.next_question(self.now)?;
+        Some((topic, payload))
+    }
+
+    /// Time passes.
+    pub fn waits(&mut self, duration: Duration) {
+        self.now += duration;
     }
 
     /// Every output by its number, and whether it is on.

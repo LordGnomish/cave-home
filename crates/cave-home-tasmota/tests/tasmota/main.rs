@@ -6,6 +6,7 @@
 //! the public documentation, <https://tasmota.github.io/docs/>, read on
 //! 2026-12-23. All others are written for these tests.
 
+mod getting_known;
 mod messages;
 mod support;
 mod topics;
