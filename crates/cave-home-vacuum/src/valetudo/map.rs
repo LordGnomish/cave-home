@@ -297,4 +297,18 @@ mod tests {
         let long = read(&map(json!([way, one_more, way])));
         assert_eq!(long, Err("the map is too large".to_owned()));
     }
+
+    /// A flat has some dozen of them.
+    #[test]
+    fn a_map_has_so_many_pieces() {
+        let layer = json!({"type": "wall", "compressedPixels": [1, 1, 1]});
+        let way = json!({"type": "path", "points": [1, 1]});
+        for (count, is_a_map) in [(1000, true), (1001, false)] {
+            let layers = json!({"pixelSize": 5, "layers": vec![&layer; count]});
+            let ways = json!({"pixelSize": 5, "entities": vec![&way; count]});
+            for map in [layers, ways] {
+                assert_eq!(read(&map).is_ok(), is_a_map, "{count}");
+            }
+        }
+    }
 }
