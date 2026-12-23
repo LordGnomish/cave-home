@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
-//! How fast names and passwords can be tried.
+//! How fast passwords can be tried.
 //!
 //! Nobody is ever refused for having been wrong too often: that would let one
 //! person keep the others out. After some wrong tries the next ones are only
 //! looked at more slowly, one after the other:
 //!
 //! - The tries of one address wait for each other. After five wrong ones there
-//!   is a pause before the next, up to ten seconds
-//!   ([`TRIES_OF_ONE_ADDRESS`]).
+//!   is a pause before each, up to ten seconds ([`TRIES_OF_ONE_ADDRESS`]).
 //! - The tries of all addresses wait for each other as well, in the order in
 //!   which they come. After twenty wrong ones two are looked at in a second
 //!   ([`TRIES_OF_ALL`]).
 //!
 //! An address has one try among those of all. So whoever wants to get in waits
 //! half a second for every other address that is trying at the same moment, and
-//! a right password is right at the end of it. Those who are signed in have
-//! nothing to do with any of this.
+//! ten seconds for every try of the same address that is in front. A right
+//! password is right at the end of it.
+//!
+//! Who waits has a connection, and there are not many of them. So only
+//! [`WAITING_TRIES_OF_ONE_ADDRESS`] wait for one address, and
+//! [`WAITING_TRIES`] altogether. One more is not looked at and does not count:
+//! its browser is told at once to try again in a moment.
 
 use crate::limits::{
-    Pace, REMEMBERED_ADDRESSES, TRIES_OF_ALL, TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
+    Pace, REMEMBERED_ADDRESSES, TRIES_OF_ALL, TRIES_OF_ONE_ADDRESS, WAITING_TRIES,
+    WAITING_TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
 };
 use crate::settings::Log;
 use crate::words;
@@ -35,11 +40,20 @@ const BETWEEN_LINES_ABOUT_ONE: Duration = Duration::from_secs(10 * 60);
 /// How long it says nothing more about any address.
 const BETWEEN_LINES: Duration = Duration::from_secs(60);
 
+/// What has become of a try.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tried {
+    Right,
+    Wrong,
+    /// Too many others are waiting. Nobody has looked at it.
+    NotNow,
+}
+
 /// Tries that are looked at one after the other. The lock is given to those who
 /// wait for it in the order in which they came.
-type Line = tokio::sync::Mutex<Past>;
+type Turns = tokio::sync::Mutex<Past>;
 
-/// What there has been in a [`Line`].
+/// What there has been in the [`Turns`] so far.
 #[derive(Default)]
 struct Past {
     /// The wrong tries that count.
@@ -83,11 +97,46 @@ impl Past {
     }
 }
 
-/// The names and passwords that are tried in one home.
+/// The addresses that have tried, and who waits.
+#[derive(Default)]
+struct Lines {
+    of_one: HashMap<IpAddr, Line>,
+    /// How many tries wait altogether.
+    waiting: usize,
+}
+
+/// The tries of one address.
+#[derive(Default)]
+struct Line {
+    /// How many of them wait.
+    waiting: usize,
+    turns: Arc<Turns>,
+}
+
+/// The place of a try that waits, up to the moment when it has been looked at.
+/// It is free again when this is dropped.
+struct Place<'a> {
+    lines: &'a Mutex<Lines>,
+    address: IpAddr,
+    turns: Arc<Turns>,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut lines = self.lines.lock();
+        lines.waiting -= 1;
+        // Nobody forgets an address while a try of it waits.
+        if let Some(line) = lines.of_one.get_mut(&self.address) {
+            line.waiting -= 1;
+        }
+    }
+}
+
+/// The passwords that are tried in one home.
 pub struct Tries {
     log: Log,
-    of_one: Mutex<HashMap<IpAddr, Arc<Line>>>,
-    of_all: Line,
+    lines: Mutex<Lines>,
+    of_all: Turns,
     /// When the log was told of any address.
     said: Mutex<Option<Instant>>,
 }
@@ -96,18 +145,21 @@ impl Tries {
     pub fn new(log: Log) -> Self {
         Self {
             log,
-            of_one: Mutex::default(),
-            of_all: Line::default(),
+            lines: Mutex::default(),
+            of_all: Turns::default(),
             said: Mutex::default(),
         }
     }
 
     /// Look at a try from `address` when it has its turn, and return whether it
-    /// `is_right`. Whoever does not wait for that has not tried.
-    pub async fn look_at(&self, address: IpAddr, is_right: impl FnOnce() -> bool + Send) -> bool {
+    /// `is_right`, or at once that there are too many. Whoever does not wait
+    /// for that has not tried, if the hub notices.
+    pub async fn look_at(&self, address: IpAddr, is_right: impl FnOnce() -> bool + Send) -> Tried {
         let address = address.to_canonical();
-        let line = self.line_of(address);
-        let mut of_one = line.lock().await;
+        let Some(place) = self.place(address) else {
+            return Tried::NotNow;
+        };
+        let mut of_one = place.turns.lock().await;
         of_one.turn(&TRIES_OF_ONE_ADDRESS).await;
         let mut of_all = self.of_all.lock().await;
         of_all.turn(&TRIES_OF_ALL).await;
@@ -119,29 +171,50 @@ impl Tries {
         drop(of_all);
         if is_right {
             *of_one = Past::default();
-        } else {
-            of_one.was_wrong(now);
-            self.say(address, &mut of_one, now);
+            return Tried::Right;
         }
+        of_one.was_wrong(now);
+        self.say(address, &mut of_one, now);
         drop(of_one);
-        is_right
+        Tried::Wrong
     }
 
-    /// The tries of `address`.
-    fn line_of(&self, address: IpAddr) -> Arc<Line> {
-        let mut lines = self.of_one.lock();
-        if lines.len() >= REMEMBERED_ADDRESSES && !lines.contains_key(&address) {
-            // Whoever tried longest ago is forgotten. Where the line is taken,
-            // somebody waits or is looked at.
-            let last = |(address, line): (&IpAddr, &Arc<Line>)| {
-                Some((line.try_lock().ok()?.last, *address))
+    /// A place for a try of `address`, `None` if too many wait already.
+    ///
+    /// The second half of the places is for addresses that have none yet. So
+    /// some that try again and again do not keep out all others.
+    fn place(&self, address: IpAddr) -> Option<Place<'_>> {
+        let mut lines = self.lines.lock();
+        let of_this = lines.of_one.get(&address).map(|line| line.waiting);
+        let most = match of_this {
+            None | Some(0) => WAITING_TRIES,
+            Some(1..WAITING_TRIES_OF_ONE_ADDRESS) => WAITING_TRIES / 2,
+            Some(_) => return None,
+        };
+        if lines.waiting >= most {
+            return None;
+        }
+        if of_this.is_none() && lines.of_one.len() >= REMEMBERED_ADDRESSES {
+            // Whoever tried longest ago is forgotten, but nobody who waits.
+            let last = |(address, line): (&IpAddr, &Line)| {
+                let last = line.turns.try_lock().ok()?.last;
+                (line.waiting == 0).then_some((last, *address))
             };
-            let oldest = lines.iter().filter_map(last).min();
+            let oldest = lines.of_one.iter().filter_map(last).min();
             if let Some((_, address)) = oldest {
-                lines.remove(&address);
+                lines.of_one.remove(&address);
             }
         }
-        lines.entry(address).or_default().clone()
+        lines.waiting += 1;
+        let line = lines.of_one.entry(address).or_default();
+        line.waiting += 1;
+        let turns = line.turns.clone();
+        drop(lines);
+        Some(Place {
+            lines: &self.lines,
+            address,
+            turns,
+        })
     }
 
     /// Tell the log, unless it has been told of this address or of any a short
@@ -169,8 +242,10 @@ mod tests {
     //! then moves to the end of the next wait, so that what it shows is what
     //! was waited for.
 
-    use super::{BETWEEN_LINES, BETWEEN_LINES_ABOUT_ONE, Tries};
-    use crate::limits::{REMEMBERED_ADDRESSES, WRONG_TRIES_COUNT_FOR};
+    use super::{BETWEEN_LINES, BETWEEN_LINES_ABOUT_ONE, Tried, Tries};
+    use crate::limits::{
+        REMEMBERED_ADDRESSES, WAITING_TRIES, WAITING_TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
+    };
     use crate::settings::Log;
     use crate::testing::{Lines, TestResult};
     use parking_lot::Mutex;
@@ -179,7 +254,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use tokio::task::JoinSet;
-    use tokio::time::{Instant, advance, timeout};
+    use tokio::time::{Instant, advance, sleep, timeout};
 
     const fn computer(number: u16) -> IpAddr {
         let [high, low] = number.to_be_bytes();
@@ -193,8 +268,26 @@ mod tests {
     /// Have `address` try once and return how long it waited, in milliseconds.
     async fn waited(tries: &Tries, address: IpAddr, is_right: bool) -> u128 {
         let begun = Instant::now();
-        assert_eq!(tries.look_at(address, || is_right).await, is_right);
+        let expected = if is_right { Tried::Right } else { Tried::Wrong };
+        assert_eq!(tries.look_at(address, || is_right).await, expected);
         begun.elapsed().as_millis()
+    }
+
+    /// Have `address` try a wrong password without an end, on a task of its
+    /// own for each of `count` connections.
+    fn keep_trying(tries: &Arc<Tries>, address: IpAddr, count: usize) -> JoinSet<()> {
+        let mut busy = JoinSet::new();
+        for _ in 0..count {
+            let tries = tries.clone();
+            busy.spawn(async move {
+                loop {
+                    if tries.look_at(address, || false).await == Tried::NotNow {
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                }
+            });
+        }
+        busy
     }
 
     #[tokio::test(start_paused = true)]
@@ -273,17 +366,95 @@ mod tests {
         for _ in 0..30 {
             waited(&tries, computer(1), false).await;
         }
-        let mut busy = JoinSet::new();
-        for _ in 0..64 {
-            let tries = tries.clone();
-            busy.spawn(async move { waited(&tries, computer(1), false).await });
-        }
+        let _busy = keep_trying(&tries, computer(1), 64);
         for _ in 0..20 {
-            tokio::task::yield_now().await;
-            advance(Duration::from_millis(3700)).await;
+            sleep(Duration::from_millis(3700)).await;
             assert!(waited(&tries, computer(2), true).await <= 1000);
         }
-        assert!(busy.try_join_next().is_some(), "they had their turns too");
+    }
+
+    /// Some addresses that try again and again, each as often as it can, leave
+    /// a place for somebody else.
+    #[tokio::test(start_paused = true)]
+    async fn some_addresses_do_not_take_all_the_places() {
+        let tries = Arc::new(quiet());
+        let others: Vec<_> = (1..=12)
+            .map(|number| keep_trying(&tries, computer(number), 8))
+            .collect();
+        for _ in 0..20 {
+            sleep(Duration::from_secs(5)).await;
+            let waits = waited(&tries, computer(100), true).await;
+            assert!(waits <= 500 * (others.len() as u128 + 1), "{waits} ms");
+        }
+    }
+
+    /// Those who come at the same moment, one after the other.
+    async fn at_once(tries: &Arc<Tries>, addresses: &[u16]) -> (JoinSet<Tried>, usize) {
+        let mut waiting = JoinSet::new();
+        let mut refused = 0;
+        for number in addresses {
+            let (tries, address) = (tries.clone(), computer(*number));
+            waiting.spawn(async move { tries.look_at(address, || false).await });
+            tokio::task::yield_now().await;
+            while matches!(waiting.try_join_next(), Some(Ok(Tried::NotNow))) {
+                refused += 1;
+            }
+        }
+        (waiting, refused)
+    }
+
+    /// After this many wrong tries everybody has to wait.
+    async fn wrong_for_long(tries: &Tries, address: u16) {
+        for _ in 0..30 {
+            waited(tries, computer(address), false).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn four_of_one_address_wait_and_no_more() {
+        let tries = Arc::new(quiet());
+        wrong_for_long(&tries, 1).await;
+        let begun = Instant::now();
+        let (mut waiting, refused) = at_once(&tries, &[1; 10]).await;
+        assert_eq!(waiting.len(), WAITING_TRIES_OF_ONE_ADDRESS);
+        assert_eq!(refused, 10 - WAITING_TRIES_OF_ONE_ADDRESS);
+        // One that has had its turn leaves its place to the next one.
+        assert!(matches!(waiting.join_next().await, Some(Ok(Tried::Wrong))));
+        assert_eq!(begun.elapsed(), Duration::from_secs(10));
+        // This one comes last, and it is right.
+        assert_eq!(waited(&tries, computer(1), true).await, 40_000);
+        // Those who were told to come later do not count as wrong, and whoever
+        // gives up makes room as well.
+        assert_eq!(waited(&tries, computer(1), false).await, 0);
+        wrong_for_long(&tries, 1).await;
+        let (waiting, _) = at_once(&tries, &[1; 10]).await;
+        assert_eq!(waiting.len(), WAITING_TRIES_OF_ONE_ADDRESS);
+        drop(waiting);
+        tokio::task::yield_now().await;
+        let (waiting, _) = at_once(&tries, &[1; 10]).await;
+        assert_eq!(waiting.len(), WAITING_TRIES_OF_ONE_ADDRESS);
+    }
+
+    /// The second half of the places is for those who have none.
+    #[tokio::test(start_paused = true)]
+    async fn thirty_two_wait_altogether() {
+        let tries = Arc::new(quiet());
+        for number in 1..=100 {
+            waited(&tries, computer(number), false).await;
+        }
+        let half = u16::try_from(WAITING_TRIES / 2).unwrap_or(u16::MAX);
+        let twice: Vec<u16> = (1..=half).chain(1..=half).collect();
+        let (first, refused) = at_once(&tries, &twice).await;
+        assert_eq!(
+            (first.len(), refused),
+            (WAITING_TRIES / 2, WAITING_TRIES / 2)
+        );
+        let others: Vec<u16> = (half + 1..=2 * half + 5).collect();
+        let (second, refused) = at_once(&tries, &others).await;
+        assert_eq!((second.len(), refused), (WAITING_TRIES / 2, 5));
+        drop((first, second));
+        tokio::task::yield_now().await;
+        assert_eq!(waited(&tries, computer(200), true).await, 500);
     }
 
     /// Those who wait have their turn in the order in which they came.
@@ -348,13 +519,18 @@ mod tests {
         for _ in 0..7 {
             waited(&tries, computer(0), false).await;
         }
+        let waits = tries.place(computer(9999));
         for number in 1..=2 * many {
             waited(&tries, computer(number), false).await;
         }
-        assert_eq!(tries.of_one.lock().len(), REMEMBERED_ADDRESSES);
-        assert!(!tries.of_one.lock().contains_key(&computer(0)));
-        // The last one is remembered, and so is everybody who waits.
-        assert!(tries.of_one.lock().contains_key(&computer(2 * many)));
+        let is_known = |number| tries.lines.lock().of_one.contains_key(&computer(number));
+        assert_eq!(tries.lines.lock().of_one.len(), REMEMBERED_ADDRESSES);
+        assert!(!is_known(0));
+        // The last one is remembered, and so is one that waits.
+        assert!(is_known(2 * many) && is_known(9999));
+        drop(waits);
+        waited(&tries, computer(3 * many), false).await;
+        assert!(!is_known(9999));
     }
 
     #[tokio::test(start_paused = true)]
@@ -368,8 +544,7 @@ mod tests {
         let line = wrong(7).await.pop().ok_or("nothing was said")?;
         assert_eq!(
             line,
-            "somebody at 192.0.0.7 could not sign in to your home: the name or the password was \
-             wrong"
+            "somebody at 192.0.0.7 could not sign in to your home: the password was wrong"
         );
         assert_eq!(wrong(7).await, [""; 0]);
         assert_eq!(wrong(8).await, [""; 0], "another one a moment later");
