@@ -160,7 +160,7 @@ spec = "A mistake in the rules never stops the home. Everything a person has to 
 ours = "src/automations.rs::{RulesError,follow,keep}"
 
 [[mapped]]
-spec = "What the rules name and the home does not have, once at every start, each thing in one line with the first rule that names it: entities (triggers, conditions, templates, actions, the data of an event), actions, and data an action does not take. The rules are followed all the same"
+spec = "What the rules name and the home does not have, once at every start, each thing in one line with the first rule that names it: entities (triggers, conditions, templates, actions, the data of an event), rooms, actions, and data an action does not take. The rules are followed all the same"
 ours = "src/automations/missing.rs::in_home"
 
 [[mapped]]
