@@ -97,8 +97,8 @@ pub enum Entry<'a> {
         /// The name to sign in with. It is in its field already.
         name: &'a str,
     },
-    /// With a name and a password that do not belong together. The name is
-    /// there again, the password is not.
+    /// With a password that is not right. The name is there again, the
+    /// password is not.
     Wrong {
         /// The name as it was typed.
         name: &'a str,
@@ -259,9 +259,7 @@ impl Pages<'_> {
                 main.text_in("p", &attributes, says(message));
             }
             if let Entry::Wrong { .. } = entry {
-                for field in [&mut name, &mut password] {
-                    field.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
-                }
+                password.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
             }
             let form = [("method", "post"), ("action", serving::SIGN_IN)];
             main.element("form", &form, |form| {
