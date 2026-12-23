@@ -11,6 +11,11 @@ its name leads there.
 | Lamps, plugs and blinds with Tasmota | nothing: they [sign in](../../README.md#from-a-fresh-box-to-the-first-lamp) at your home |
 | Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
 | KNX | `knx:` |
+| Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
+| Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
+| Microinverters behind an OpenDTU | [`opendtu:`](solar.md#microinverters-behind-an-opendtu) |
+| What the roofs will make | [`solar_forecast:`](solar.md#what-the-roofs-will-make) |
+| What the roof gives and the house takes | [`energy:`](energy.md) |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
