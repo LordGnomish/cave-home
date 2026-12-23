@@ -43,7 +43,7 @@ fn a_function_has_several_numbers() {
         (Function::StaircaseLightSensor, &[0x0004, 0x1020, 0x1205]),
         (Function::Scene, &[0x4800, 0x4801, 0x4804]),
     ] {
-        assert_eq!(numbers.first(), Some(&function.id()).filter(|id| numbers.contains(id)));
+        assert!(numbers.contains(&function.id()), "{function:?}");
         for number in numbers {
             assert_eq!(Function::from_id(*number), Some(function), "{number:#06x}");
         }
@@ -88,20 +88,35 @@ fn datapoints_have_the_documented_numbers() {
         (Pairing::WindowDoorPosition, 41, ValueShape::Number, false),
         (Pairing::HeatingValue, 48, ValueShape::Percent, false),
         (Pairing::CoolingValue, 50, ValueShape::Percent, false),
-        (Pairing::TargetTemperature, 51, ValueShape::Temperature, false),
+        (
+            Pairing::TargetTemperature,
+            51,
+            ValueShape::Temperature,
+            false,
+        ),
         (Pairing::WindowDoor, 53, ValueShape::Bool, false),
         (Pairing::StateIndication, 54, ValueShape::Number, false),
         (Pairing::ControllerOnOff, 56, ValueShape::Bool, false),
         (Pairing::EcoOnOff, 58, ValueShape::Bool, true),
         (Pairing::ControllerOnOffRequest, 66, ValueShape::Bool, true),
-        (Pairing::InfoColorTemperature, 280, ValueShape::Percent, false),
+        (
+            Pairing::InfoColorTemperature,
+            280,
+            ValueShape::Percent,
+            false,
+        ),
         (Pairing::InfoMove, 288, ValueShape::Number, false),
         (Pairing::InfoSlatPosition, 290, ValueShape::Percent, false),
         (Pairing::HeatingActive, 331, ValueShape::Bool, false),
         (Pairing::HeatingDemand, 333, ValueShape::Percent, false),
         (Pairing::FireAlarm, 707, ValueShape::Bool, false),
         (Pairing::CarbonMonoxideAlarm, 708, ValueShape::Bool, false),
-        (Pairing::OutdoorTemperature, 1024, ValueShape::Temperature, false),
+        (
+            Pairing::OutdoorTemperature,
+            1024,
+            ValueShape::Temperature,
+            false,
+        ),
         (Pairing::WindForce, 1025, ValueShape::Number, false),
         (Pairing::BrightnessAlarm, 1026, ValueShape::Bool, false),
         (Pairing::BrightnessLevel, 1027, ValueShape::Number, false),

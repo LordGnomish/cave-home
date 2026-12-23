@@ -107,7 +107,10 @@ fn a_device_says_whether_it_answers() -> TestResult {
     assert!(sleeping.channels.is_empty());
     // A device that is no device is left out, and the others are not.
     assert_eq!(house.devices.len(), 2);
-    assert_eq!(device(&house, "ABB7F5000001")?.model.as_deref(), Some("900A"));
+    assert_eq!(
+        device(&house, "ABB7F5000001")?.model.as_deref(),
+        Some("900A")
+    );
     Ok(())
 }
 
@@ -117,7 +120,8 @@ fn inputs_and_outputs_with_one_meaning_are_told_apart() -> TestResult {
     let house = SysAp::parse_get_all(HOUSE)?;
     let table = device(&house, "ABB7F5000001")?.channels.first();
     let table = table.ok_or("no channel")?;
-    let id = |point: Option<&cave_home_free_home::Datapoint>| point.map(|point| point.id.to_string());
+    let id =
+        |point: Option<&cave_home_free_home::Datapoint>| point.map(|point| point.id.to_string());
     assert_eq!(id(table.input(SwitchOnOff)).as_deref(), Some("idp0000"));
     assert_eq!(id(table.output(SwitchOnOff)), None);
     assert_eq!(id(table.output(InfoOnOff)).as_deref(), Some("odp0000"));
@@ -131,9 +135,18 @@ fn a_new_value_goes_to_its_datapoint() -> TestResult {
     let serial = device(&house, "ABB7F5000001")?.serial.clone();
     let point = "odp0000".parse_point()?;
     let channel = ChannelId::new(0);
-    assert_eq!(house.set_value(&serial, channel, point, "0"), Some(Some("1".to_owned())));
-    assert_eq!(house.set_value(&serial, channel, point, "0"), Some(Some("0".to_owned())));
-    assert_eq!(house.set_value(&serial, ChannelId::new(9), point, "0"), None);
+    assert_eq!(
+        house.set_value(&serial, channel, point, "0"),
+        Some(Some("1".to_owned()))
+    );
+    assert_eq!(
+        house.set_value(&serial, channel, point, "0"),
+        Some(Some("0".to_owned()))
+    );
+    assert_eq!(
+        house.set_value(&serial, ChannelId::new(9), point, "0"),
+        None
+    );
     let table = device(&house, "ABB7F5000001")?.channels.first();
     let value = table.and_then(|table| table.output(cave_home_free_home::Pairing::InfoOnOff));
     assert_eq!(value.and_then(|point| point.value.as_deref()), Some("0"));
@@ -141,11 +154,14 @@ fn a_new_value_goes_to_its_datapoint() -> TestResult {
 }
 
 trait ParsePoint {
-    fn parse_point(&self) -> Result<cave_home_free_home::DatapointId, cave_home_free_home::IdError>;
+    fn parse_point(&self)
+    -> Result<cave_home_free_home::DatapointId, cave_home_free_home::IdError>;
 }
 
 impl ParsePoint for str {
-    fn parse_point(&self) -> Result<cave_home_free_home::DatapointId, cave_home_free_home::IdError> {
+    fn parse_point(
+        &self,
+    ) -> Result<cave_home_free_home::DatapointId, cave_home_free_home::IdError> {
         cave_home_free_home::DatapointId::parse(self)
     }
 }
@@ -166,12 +182,19 @@ fn a_large_house_is_read_in_a_moment() -> TestResult {
     let started = Instant::now();
     let house = SysAp::parse_get_all(&text)?;
     assert_eq!(house.devices.len(), 4001);
-    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
     Ok(())
 }
 
 #[test]
 fn what_is_nested_without_an_end_is_refused() {
     let text = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));
-    assert!(matches!(SysAp::parse_get_all(&text), Err(ParseError::Malformed(_))));
+    assert!(matches!(
+        SysAp::parse_get_all(&text),
+        Err(ParseError::Malformed(_))
+    ));
 }
