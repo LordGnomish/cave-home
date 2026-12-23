@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::dns::{Data, Question, Record, Txt, kind};
+use crate::net::Net;
 use crate::testing::{Answer, LINK, TestResult, at, wanted};
 
 const HOUR: u64 = 3600;
@@ -17,7 +18,7 @@ fn hue(name: &str, address: &str) -> Answer {
 fn listener() -> (Listener, Instant) {
     let start = Instant::now();
     let mut listener = Listener::new(wanted(&["_hue._tcp", "_wled._tcp"]));
-    listener.link_came(LINK, &[at("192.0.2.1")], start);
+    listener.link_came(LINK, &[Net::new(at("192.0.2.1"), 24)], start);
     (listener, start)
 }
 
@@ -320,7 +321,9 @@ fn a_device_that_says_nothing_any_more_is_asked_for_and_then_gone() {
     let (mut listener, start) = listener();
     // Long enough to have the rounds an hour apart.
     asked(&mut listener, start, 5 * HOUR);
-    let heard = listener.wake().unwrap_or(start) + Duration::from_secs(1);
+    let round = listener.wake().unwrap_or(start);
+    let _ = listener.due(round);
+    let heard = round + Duration::from_secs(1);
     hear(&mut listener, &hue("Hall", "192.0.2.9").ttl(1000), heard);
     let seconds: Vec<_> = asked(&mut listener, heard, 999)
         .into_iter()

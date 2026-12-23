@@ -2,4 +2,10 @@
 //! The home finds what is in it.
 
 mod dns;
+mod mdns;
+mod net;
+mod pace;
 mod text;
+
+#[cfg(test)]
+mod testing;
