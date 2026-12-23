@@ -101,8 +101,8 @@ pub struct Device<D> {
     sleeps: bool,
     /// How many attempts in a row have failed.
     failed: usize,
-    /// What the log says about it at the moment.
-    said: Option<Trouble>,
+    /// What the log has said about it since it last worked well.
+    said: Vec<Trouble>,
 }
 
 impl<D: Dial> Device<D> {
@@ -124,7 +124,7 @@ impl<D: Dial> Device<D> {
             line,
             sleeps: false,
             failed: 0,
-            said: None,
+            said: Vec::new(),
         }
     }
 
@@ -145,6 +145,12 @@ impl<D: Dial> Device<D> {
                     }
                 }
                 Err(end) => {
+                    // One that says goodbye before it has said who it is has
+                    // not been there at all.
+                    let end = match end {
+                        End::Goodbye => Trouble::Closed.into(),
+                        end @ End::Trouble(_) => end,
+                    };
                     self.note(end);
                     (end, Duration::ZERO)
                 }
@@ -188,7 +194,11 @@ impl<D: Dial> Device<D> {
     fn is_expected(&self, greeting: &Greeting) -> Result<(), Trouble> {
         let mac = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
         if mac.is_some() && self.mac.is_some() && mac != self.mac {
-            return Err(Trouble::OtherDevice);
+            return Err(if self.config.mac.is_some() {
+                Trouble::OtherDevice
+            } else {
+                Trouble::Replaced
+            });
         }
         let named = greeting.name.as_ref().zip(self.config.name.as_ref());
         if named.is_some_and(|(name, expected)| name != expected) {
@@ -210,14 +220,23 @@ impl<D: Dial> Device<D> {
             return Ok(Trouble::Nameless.into());
         };
         self.place.settle(&self.config.host, mac, introduction)?;
-        let end = self.exchange(&mut channel, stop).await;
+        let end = tokio::select! {
+            biased;
+            () = stopped(stop) => Err(Stopped),
+            end = self.exchange(&mut channel) => end,
+        };
         let is_asleep = self.sleeps && matches!(end, Ok(End::Goodbye));
         self.line.hang_up(is_asleep);
         let Ok(end) = end else {
-            farewell(channel).await;
+            // Behind half of a message nobody would understand it.
+            if !channel.is_cut_off() {
+                farewell(channel).await;
+            }
             return Err(Stopped);
         };
-        if !is_asleep {
+        if is_asleep {
+            self.place.sleeps()?;
+        } else {
             self.place.goes()?;
         }
         if matches!(end, End::Trouble(trouble) if trouble.is_of_the_device()) {
@@ -226,11 +245,7 @@ impl<D: Dial> Device<D> {
         Ok(end)
     }
 
-    async fn exchange(
-        &mut self,
-        channel: &mut Channel<D::Stream>,
-        stop: &mut watch::Receiver<()>,
-    ) -> Result<End, Stopped> {
+    async fn exchange(&mut self, channel: &mut Channel<D::Stream>) -> Result<End, Stopped> {
         let states = vec![SubscribeStatesRequest {}.body()];
         if let Err(trouble) = channel.send(states).await {
             return Ok(trouble.into());
@@ -242,7 +257,6 @@ impl<D: Dial> Device<D> {
             // everything the device has to say.
             let end = tokio::select! {
                 biased;
-                () = stopped(stop) => return Err(Stopped),
                 Some(order) = orders.recv() => {
                     if order.is_given_up() {
                         continue;
@@ -295,7 +309,7 @@ impl<D: Dial> Device<D> {
     fn pause(&mut self, end: End, lasted: Duration) -> Duration {
         if lasted >= LONGEST_PAUSE {
             self.failed = 0;
-            self.said = None;
+            self.said.clear();
         }
         match end {
             End::Trouble(trouble) if trouble.waits_for_somebody() => LONGEST_PAUSE,
@@ -313,17 +327,18 @@ impl<D: Dial> Device<D> {
         }
     }
 
-    /// Say why there is no connection, once for each reason. A device that is
+    /// Say why there is no connection, once for each reason until it has worked
+    /// well for a while. A device that is
     /// asleep is no reason.
     fn note(&mut self, end: End) {
         let End::Trouble(trouble) = end else {
             return;
         };
         let is_asleep = self.sleeps && !trouble.waits_for_somebody();
-        if is_asleep || self.said == Some(trouble) {
+        if is_asleep || self.said.contains(&trouble) {
             return;
         }
-        self.said = Some(trouble);
+        self.said.push(trouble);
         tracing::warn!(target: TARGET, "{}", trouble.sentence(&self.config.host));
     }
 }

@@ -133,8 +133,9 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
         };
         assert_eq!(
             said(other).await?,
-            "the device at `127.0.0.1` is not the device that belongs there, so your home leaves \
-             it alone; check the address of the device"
+            "the device at `127.0.0.1` has another MAC address than the one you gave for it, so \
+             your home leaves it alone; check its address, and the MAC address if you have replaced \
+             the device"
         );
         let scratch = Scratch::new()?;
         let right = DeviceConfig {
@@ -247,6 +248,16 @@ async fn something_else_is_at_the_address() -> TestResult {
 
     let mut setup = setup();
     setup.things = vec![ListEntitiesSwitchResponse::default().body(); MAX_THINGS + 1];
+    let node = setup.plug_in().await?;
+    assert_eq!(
+        said(at(&node)).await?,
+        "the device at `127.0.0.1` can do more things than your home has room for"
+    );
+    // The same with half of them of a kind that nobody knows here.
+    let mut setup = node.unplug().await?.0;
+    for thing in setup.things.iter_mut().step_by(2) {
+        thing.0 = 43;
+    }
     let node = setup.plug_in().await?;
     assert_eq!(
         said(at(&node)).await?,

@@ -18,6 +18,9 @@ pub enum FreeAtHomeError {
     /// The SysAP has answered, and has not done what was asked.
     #[error("refused: {0}")]
     Refused(String),
+    /// The SysAP has a problem of its own, and nobody knows what it has done.
+    #[error("failed: {0}")]
+    Failed(String),
     /// A WebSocket transport or handshake failure.
     #[error("websocket error: {0}")]
     WebSocket(String),
