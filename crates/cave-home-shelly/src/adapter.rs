@@ -46,6 +46,9 @@ pub struct Shared {
     pub visitors: Option<u16>,
     pub memory: Option<Memory>,
     pub statuses: Mutex<BTreeMap<usize, DeviceStatus>>,
+    /// The MAC addresses of those that have called and have not got in, as far
+    /// as the log has named them.
+    pub refused: Mutex<HashSet<String>>,
 }
 
 /// The Shelly devices of a home, from the start to the stop.
@@ -107,6 +110,7 @@ impl Shelly {
             visitors: visitors.map(|address| address.port()),
             memory: config.memory.map(Memory::open),
             statuses: Mutex::default(),
+            refused: Mutex::default(),
         });
         let mut running = Vec::new();
         if shared.ear.is_some() {

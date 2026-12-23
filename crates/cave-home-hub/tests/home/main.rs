@@ -2,6 +2,7 @@
 //! The running home from the outside: as an adapter of a device family, the
 //! Portal and the program see it.
 
+mod abilities;
 mod alarms;
 mod appliances;
 mod automations;
@@ -19,6 +20,7 @@ mod own_services;
 mod players;
 mod restart;
 mod rooms;
+mod rules;
 mod services;
 mod stop;
 mod support;

@@ -343,3 +343,44 @@ async fn one_answer_that_fails_does_not_take_the_others_with_it() -> TestResult 
     house.until_it_is("switch.robbie_quiet_time", "on").await?;
     house.stop().await
 }
+
+/// The dust bin is taken out and put back in. The status is the same all the
+/// time.
+#[tokio::test]
+async fn a_bin_that_was_emptied_is_seen_at_once() -> TestResult {
+    let robot = TestRobot::start(robbie()).await?;
+    let full = json!([{"__class": "DustBinFullValetudoEvent", "id": "b", "processed": false}]);
+    robot.answers("events", full);
+    let house = House::start(with_robot(&robot)?)?;
+    let bin = "binary_sensor.robbie_dust_bin_full";
+    house.until_it_is(bin, "on").await?;
+    robot.answers("events", json!([]));
+    let out = json!({"__class": "AttachmentStateAttribute", "type": "dustbin", "attached": false});
+    let out = with(&attributes(), out);
+    robot.becomes(out.clone()).await?;
+    house.until_it_is(bin, "off").await?;
+    let full = json!([{"__class": "DustBinFullValetudoEvent", "id": "c", "processed": false}]);
+    robot.answers("events", full);
+    let bag = json!({"__class": "DockComponentStateAttribute", "type": "dustbag", "value": "full"});
+    robot.becomes(with(&out, bag)).await?;
+    house.until_it_is(bin, "on").await?;
+    house.stop().await
+}
+
+/// Some robots say midnight as the end of the day.
+#[tokio::test]
+async fn a_quiet_time_until_24_00() -> TestResult {
+    let robot = TestRobot::start(robbie()).await?;
+    robot.answers(
+        &capability("DoNotDisturbCapability"),
+        json!({
+            "enabled": true, "start": {"hour": 24, "minute": 0}, "end": {"hour": 5, "minute": 0},
+        }),
+    );
+    let house = House::start(with_robot(&robot)?)?;
+    house
+        .until_it_is("time.robbie_quiet_from", "03:00:00")
+        .await?;
+    house.until_it_is("switch.robbie_quiet_time", "on").await?;
+    house.stop().await
+}

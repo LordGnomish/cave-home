@@ -2,6 +2,7 @@
 //! Templates give the answers they give in Home Assistant. Each answer here is
 //! the one of release 2026.5.2, which was asked with the same states.
 
+use cave_home_automation::Template;
 use cave_home_automation::automation::{Condition, Trigger};
 use serde_json::json;
 
@@ -302,6 +303,23 @@ async fn a_text_that_looks_like_a_number_starts_nothing() -> TestResult {
         home.set("sensor.words", "0")?;
         home.set("sensor.words", state)?;
         assert_eq!(home.called().await.len(), usize::from(starts), "{state}");
+    }
+    Ok(())
+}
+
+/// A pattern that would search for longer than anybody waits ends in an error,
+/// and the home goes on.
+#[test]
+fn a_search_comes_to_an_end() -> TestResult {
+    let home = Home::with(&[])?;
+    let ask = |text: String| Template::new(text, home.states.clone()).render(&json!({}));
+    let long = "a".repeat(60);
+    assert_eq!(
+        ask(format!("{{{{ '{long}' is match('(a+)+$') }}}}"))?,
+        "True"
+    );
+    for test in ["match", "search"] {
+        assert!(ask(format!("{{{{ '{long}!' is {test}('(?=a)(a+)+$') }}}}")).is_err());
     }
     Ok(())
 }

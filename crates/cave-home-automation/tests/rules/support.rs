@@ -37,7 +37,7 @@ pub struct Call {
 pub struct Home {
     pub states: Arc<StateMachine>,
     pub engine: Arc<AutomationEngine>,
-    services: Arc<ServiceRegistry>,
+    pub services: Arc<ServiceRegistry>,
     bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
     calls: UnboundedReceiver<Option<Call>>,
@@ -117,6 +117,25 @@ impl Home {
         Ok(home)
     }
 
+    /// The same home with an entity for each rule, and the actions for these.
+    pub fn with_entities(mut self) -> Self {
+        let name = |rule: &AutomationConfig| {
+            let name = rule.alias.as_ref().unwrap_or(&rule.id).to_lowercase();
+            let letter = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+            let name: String = name.chars().map(letter).collect();
+            format!("automation.{name}")
+        };
+        let engine = AutomationEngine::new(
+            self.states.clone(),
+            self.services.clone(),
+            self.bus.clone(),
+            Arc::new(SceneRegistry::new()),
+        );
+        self.engine = Arc::new(engine.with_entity_ids(name));
+        self.engine.offer_services();
+        self
+    }
+
     pub fn add(&mut self, rule: AutomationConfig) -> TestResult {
         self.rules.push(self.engine.register(rule)?);
         Ok(())
@@ -146,6 +165,12 @@ impl Home {
             .fire_parts(event_type, data, EventOrigin::Local, Context::new());
     }
 
+    /// The same event without data, with somebody behind it.
+    pub fn send_as(&self, event_type: &str, context: Context) {
+        self.bus
+            .fire_parts(event_type, Value::Null, EventOrigin::Local, context);
+    }
+
     /// Waits for `seconds`, in a test whose time stands still: they pass at
     /// once, with everything that happens in them.
     pub async fn wait(&self, seconds: u64) {
@@ -163,12 +188,12 @@ impl Home {
         moments.drain(..).map(shown).collect()
     }
 
-    /// The ids of the contexts of the actions that are called from now on, for
+    /// The ids of the contexts that the actions called from now on follow, for
     /// as long as the handle is held.
     pub fn contexts(&self) -> (ListenerHandle, UnboundedReceiver<String>) {
         let (write, contexts) = unbounded_channel();
         let listening = self.listen("call_service", move |event| {
-            let _ = write.send(event.context.id.clone());
+            let _ = write.send(event.context.parent_id.clone().unwrap_or_default());
         });
         (listening, contexts)
     }
@@ -181,6 +206,24 @@ impl Home {
         note: impl Fn(&Event) + Send + Sync + 'static,
     ) -> ListenerHandle {
         self.bus.async_listen_dyn(event_type, Arc::new(note))
+    }
+
+    /// Writes down every call of an action from now on, also of one that is
+    /// not there or fails.
+    pub fn heard_calls(&self) -> Heard {
+        let calls = Arc::<Mutex<Vec<(OffsetDateTime, String, Value)>>>::default();
+        let (list, clock) = (calls.clone(), self.states.clock().clone());
+        let listening = self.listen("call_service", move |event| {
+            let text = |name: &str| event.data[name].as_str().unwrap_or_default();
+            let name = format!("{}.{}", text("domain"), text("service"));
+            let data = event.data["service_data"].clone();
+            let mut calls = list.lock().unwrap_or_else(PoisonError::into_inner);
+            calls.push((clock.now(), name, data));
+        });
+        Heard {
+            calls,
+            _listening: listening,
+        }
     }
 
     /// Takes the rule that was added first out of the home.
@@ -217,6 +260,19 @@ impl Home {
     /// the time a rule waits passes at once.
     pub async fn next_call(&mut self) -> Option<Call> {
         self.calls.recv().await.flatten()
+    }
+}
+
+/// The calls of actions since somebody began to listen.
+pub struct Heard {
+    calls: Arc<Mutex<Vec<(OffsetDateTime, String, Value)>>>,
+    _listening: ListenerHandle,
+}
+
+impl Heard {
+    pub fn calls(&self) -> Vec<(OffsetDateTime, String, Value)> {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *calls)
     }
 }
 
@@ -300,6 +356,7 @@ pub fn rule(
         conditions,
         actions,
         enabled: true,
+        plan: None,
     }
 }
 
