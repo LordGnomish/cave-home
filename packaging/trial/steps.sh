@@ -43,11 +43,17 @@ commands() {
     ' install.md
 }
 
-# Runs them as anna, who answers every question with yes.
+# What anna types in an editor: a line at the top, Ctrl-O and Enter to save,
+# and Ctrl-X to leave.
+types() { sleep 1; printf '# Anna was here\r'; sleep 0.3; printf '\017\r'; sleep 0.3; printf '\030'; sleep 1; }
+
+# Runs them as anna, who answers every question with yes. An editor gets a
+# terminal, and somebody who types.
 follow() {
     step "docs/install.md: $1"
-    commands "$1" > /tmp/commands
-    [ -s /tmp/commands ] || fail "no commands below '$1'"
+    { echo "export TERM=xterm"; declare -f types
+      commands "$1" | sed 's|^sudo nano .*|types \| script -qec "&" /dev/null|'; } > /tmp/commands
+    [ -n "$(commands "$1")" ] || fail "no commands below '$1'"
     echo "$1" >> /trial/followed
     chmod 644 /tmp/commands
     # shellcheck disable=SC2024  # what they say is for this script, not for anna
@@ -96,6 +102,8 @@ phone() {
 
 # Where the log says that the page is.
 page() { log | sed -n 's/.*the page of your home is at \(http:[^ ]*\).*/\1/p' | tail -n 1; }
+
+the_page_has_an_address() { [[ $(page) =~ ^http://[0-9.]+:8123$ ]]; }
 
 # What stands in a hidden field of a form: from the page in the standard input.
 token() { grep -o 'name="token" value="[^"]*"' | head -n 1 | cut -d '"' -f 4; }
@@ -186,7 +194,7 @@ before_the_restart() {
     said "$family"
     the_network
     where=$(page)
-    [[ $where =~ ^http://[0-9.]+:8123$ ]] || fail "the page is at '$where'"
+    the_page_has_an_address || fail "the page is at '$where'"
     said "$where"
     # Only the page of the home says where its news come from.
     sign_in "$where" wrong-password > /tmp/page
@@ -254,6 +262,9 @@ RULE
     follow "Your rules and settings"
     said light.porch
     said switch.door
+    for file in "$data/automations.yaml" "$settings"; do
+        grep --quiet '^# Anna was here' "$file" || fail "nobody could write into $file"
+    done
     soon grep_log "follows 1 rule from"
     the_family_is_at_home
     kill -USR1 "$(cat door.pid)"
@@ -298,10 +309,13 @@ RULE
     same "$(page)" "http://$(hostname):8123" "the page of a computer without an address"
     [ "$(ip netns exec home curl --silent --output /dev/null --write-out '%{http_code}' http://198.51.100.1:8123/sign-in)" = 200 ] \
         || fail "the page does not open"
+    # The router comes later, and nobody starts the home again.
+    local before
+    before=$(main_process)
     # shellcheck disable=SC2086  # these are several words
     ip route add $way
-    systemctl restart cave-home
-    soon answers
+    soon the_page_has_an_address
+    same "$(main_process)" "$before" "the program"
     the_family_is_at_home
 
     step "Installed twice in a row"
@@ -328,6 +342,18 @@ RULE
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 }
 
+# Writes $1 into the settings and starts the home with them.
+options() {
+    sed -i "s/^CAVE_HOME_OPTIONS=.*/CAVE_HOME_OPTIONS=\"$1\"/" "$settings"
+    systemctl restart cave-home || true
+}
+
+purge() {
+    apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
+    same "$(dpkg-query --show --showformat '${Status}' cave-home 2>/dev/null || true)" "" "the package"
+    same "$(find /etc -name '*cave-home*')" "" "what is left in /etc"
+}
+
 older_unit() { grep --quiet --null-data OLDER_UNIT=yes "/proc/$(main_process)/environ"; }
 
 grep_log() { [ "$(count "$1")" -gt 0 ]; }
@@ -351,6 +377,15 @@ after_the_restart() {
     follow "Save your home"
     local copy=/home/anna/cave-home-backup.tar.gz
     same "$(stat -c '%U %a' "$copy")" "anna 600" "the saved copy"
+    the_home_works
+
+    step "The same after su -, for somebody without sudo"
+    grep --quiet 'chown anna /home/anna/cave-home-backup.tar.gz' install.md || fail "the copy stays with root"
+    mv "$copy" "$copy.first"
+    commands "Save your home" | sed 's/sudo //; s|~|/home/anna|' > /tmp/commands
+    echo 'chown anna /home/anna/cave-home-backup.tar.gz' >> /tmp/commands
+    bash -e /tmp/commands
+    sudo --user anna gzip -t "$copy" || fail "anna cannot read the copy"
     the_home_works
 
     step "The home changes after that, and is damaged"
@@ -384,11 +419,46 @@ after_the_restart() {
     mkdir /media/usb
     cp -R "$data" /media/usb/
     mv "$data" /root/before
-    cp -R /media/usb/cave-home /var/lib/
+    # Such a stick keeps no permissions.
+    chmod -R 755 /media/usb/cave-home
+    cp -R -p /media/usb/cave-home /var/lib/
     systemctl start cave-home
     the_home_works
     nothing_is_lost
     the_family_is_at_home
+
+    step "A disk of the family in the folder, and a file that nobody can change"
+    mkdir "$data/disk"
+    mount -t tmpfs tmpfs "$data/disk"
+    install -o anna -m 640 /dev/null "$data/disk/holiday.jpg"
+    echo "from somewhere else" > /root/stuck
+    touch "$data/stuck"
+    mount --bind /root/stuck "$data/stuck"
+    mount -o remount,bind,ro "$data/stuck"
+    systemctl restart cave-home
+    the_home_works
+    same "$(stat -c '%U %a' "$data/disk/holiday.jpg")" "anna 640" "a picture on the other disk"
+    umount "$data/stuck" "$data/disk"
+
+    step "Settings with a slip"
+    cp "$settings" /root/settings
+    # In a container of docker every port is for everybody.
+    echo 1024 > /proc/sys/net/ipv4/ip_unprivileged_port_start
+    options '--portal-port 80'
+    soon grep_log "from 1024 to 65535"
+    options '--name Zuhause-Müller'
+    soon grep_log "the letters a to z"
+    options '--portal-prot 8124'
+    if cave-home check-config > /tmp/said 2>&1; then fail "the settings look good"; fi
+    said "$settings"
+    said --portal-prot
+    options '--portal-port 8124'
+    cave-home check-config > /tmp/said 2>&1 || { cat /tmp/said; fail "the settings do not look good"; }
+    cave-home config show > /tmp/said
+    said "0.0.0.0:8124"
+    cp /root/settings "$settings"
+    systemctl restart cave-home
+    the_home_works
 
     step "A home that was switched off stays off during an update"
     systemctl disable --quiet --now cave-home
@@ -403,8 +473,12 @@ after_the_restart() {
     [ ! -e /usr/bin/cave-home ] || fail "the program is still there"
     nothing_is_lost
 
-    step "Installed again, the home is the same"
-    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the second installation"
+    step "Installed again, by somebody whose folder has another name, the home is the same"
+    grep --quiet "has another name" install.md || fail "nobody says what to do then"
+    mv /home/anna/Downloads /home/anna/İndirilenler
+    commands "Install it" | sed 's/Downloads/İndirilenler/' > /tmp/commands
+    { yes 2>/dev/null || true; } | sudo --login --user anna bash -e /tmp/commands >/dev/null 2>&1 \
+        || fail "the second installation"
     the_home_works
     nothing_is_lost
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
@@ -415,6 +489,65 @@ after_the_restart() {
         -o -name '*cave-home*' -print)
     # The user stays, as with other packages: a file somewhere may be its own.
     same "$left" "" "what is left"
+
+    step "Another disk in the folder outlives everything, and the package goes"
+    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the installation"
+    soon answers
+    mkdir "$data/disk"
+    mount -t tmpfs tmpfs "$data/disk"
+    echo kept > "$data/disk/copy"
+    purge
+    same "$(cat "$data/disk/copy")" kept "the file on the other disk"
+    same "$(ls -A "$data")" disk "what is left of the home"
+    said "Something is still in $data"
+    said "$data/disk"
+    umount "$data/disk"
+    rmdir "$data/disk"
+    # The home itself is on another disk.
+    mount -t tmpfs tmpfs "$data"
+    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the installation"
+    soon answers
+    purge
+    same "$(ls -A "$data")" "" "the home on a disk of its own"
+    umount "$data"
+    rmdir "$data"
+
+    step "No room for the settings at the first installation"
+    mkdir /root/etc-default
+    cp -a /etc/default/. /root/etc-default/
+    mount -t tmpfs -o size=64k tmpfs /etc/default
+    dd if=/dev/zero of=/etc/default/full bs=1k count=64 status=none 2>/dev/null || true
+    if apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1; then fail "it did not notice"; fi
+    rm /etc/default/full
+    dpkg --configure --pending >/dev/null 2>&1 || fail "it does not go on when there is room"
+    cmp --quiet "$settings" /usr/share/cave-home/settings || fail "the settings are not there"
+    same "$(stat -c %a "$settings")" 644 "the settings"
+    soon answers
+    purge
+    umount /etc/default
+
+    step "Masked before the installation"
+    systemctl mask --quiet cave-home
+    apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
+    said "sudo systemctl unmask cave-home"
+    if systemctl is-active --quiet cave-home; then fail "a masked home runs"; fi
+    tr -d '\r' < /tmp/said | sed -n 's/^ *sudo //p' > /tmp/advice
+    bash -e /tmp/advice >/dev/null 2>&1 || fail "the advice of the package"
+    soon answers
+    purge
+
+    step "The start with the computer cannot be set up"
+    mount --bind /etc/systemd/system /etc/systemd/system
+    mount -o remount,bind,ro /etc/systemd/system
+    if apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1; then fail "nobody hears of it"; fi
+    umount /etc/systemd/system
+    dpkg --configure --pending >/dev/null 2>&1 || fail "it does not go on when that is possible"
+    soon answers
+    systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
+    purge
+
+    follow "On a small PC"
+    same "$(systemctl is-enabled suspend.target 2>&1 || true)" masked "going to sleep"
 
     step "Every command of the instructions was followed"
     local heading
