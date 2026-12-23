@@ -144,7 +144,7 @@ fn what_is_no_forecast() -> TestResult {
     // One moment that makes no sense does not take the others with it. They can
     // come in any order, and twice.
     let mut entries = vec![json!("?")];
-    for (hour, temperature) in [(2, 3.0), (0, 1.0), (1, 2.0), (0, 1.0)] {
+    for (hour, temperature) in [(2, 3.0), (0, 1.0), (1, 2.0), (2, 3.0)] {
         let mut one = entry(START + time::Duration::hours(hour), temperature)?;
         next(&mut one, 1, "rain", &json!({}));
         entries.push(one);
