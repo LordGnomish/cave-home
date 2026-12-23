@@ -135,7 +135,13 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
             address: address_on_the_bus.unwrap_or(address),
         })
     } else {
-        let address = house::address(&way, KNXIP_PORT, section.found);
+        let address = if way.field("host").is_some() {
+            house::address(&way, KNXIP_PORT, section.found)
+        } else {
+            // What there is besides is right.
+            let _ = way.field("port");
+            way.needed("host", |_| Ok(())).and(None)
+        };
         let place = address.map(|address| (address.host().to_owned(), address.port()));
         if name == "tunneling" {
             let route_back = way.take("route_back", Node::to_bool).unwrap_or_default();
