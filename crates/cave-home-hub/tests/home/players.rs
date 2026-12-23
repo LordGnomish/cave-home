@@ -197,8 +197,9 @@ async fn a_toggle_and_play_pause_go_by_the_state() -> TestResult {
     let looks = json!({ "supported_features": TURN_ON | TURN_OFF | PLAY | PAUSE });
     for (state, toggled, play_pause) in [
         ("off", MediaPlayer::On, MediaPlayer::Play),
-        ("standby", MediaPlayer::On, MediaPlayer::Play),
         ("idle", MediaPlayer::Off, MediaPlayer::Play),
+        // This was one that is off, before release 2026.12.
+        ("standby", MediaPlayer::Off, MediaPlayer::Play),
         ("paused", MediaPlayer::Off, MediaPlayer::Play),
         ("playing", MediaPlayer::Off, MediaPlayer::Pause),
     ] {
