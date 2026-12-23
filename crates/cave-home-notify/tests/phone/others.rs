@@ -25,6 +25,12 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
 
+/// For a server that takes a message and closes the connection without an
+/// answer.
+pub const HANGS_UP: &str = "nothing";
+/// For one that takes it and says nothing.
+pub const SILENCE: &str = "silence";
+
 /// A request, as it came.
 #[derive(Debug)]
 pub struct Request {
@@ -64,8 +70,11 @@ impl Web {
 
     /// One with a certificate of its own, which is in no list.
     pub async fn with_tls(scratch: &Scratch) -> Result<Self, TestError> {
+        Self::with_tls_at(TcpListener::bind(("127.0.0.1", 0)).await?, scratch)
+    }
+
+    pub fn with_tls_at(listener: TcpListener, scratch: &Scratch) -> Result<Self, TestError> {
         let tls = acceptor(scratch)?;
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
         let (sender, requests) = unbounded_channel();
         let mut tasks = JoinSet::new();
@@ -139,7 +148,10 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     request.body = String::from_utf8_lossy(&body).into_owned();
     let status = status(&request);
     let _ = requests.send(request);
-    if status == "silence" {
+    if status == HANGS_UP {
+        return Ok(());
+    }
+    if status == SILENCE {
         // Until the other side has had enough.
         let _ = stream.read(&mut [0]).await?;
         return Ok(());
@@ -151,7 +163,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Encryption with a new certificate, which is in the file `certificate.pem`
 /// from now on.
-fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
+pub fn acceptor(scratch: &Scratch) -> Result<TlsAcceptor, TestError> {
     let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
     scratch.write("certificate.pem", &made.cert.pem())?;
     let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
@@ -222,8 +234,16 @@ impl Mail {
         starttls: bool,
         answers: &[&str],
     ) -> Result<Self, TestError> {
-        let tls = acceptor(scratch)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        Self::at(listener, acceptor(scratch)?, starttls, answers)
+    }
+
+    pub fn at(
+        listener: TcpListener,
+        tls: TlsAcceptor,
+        starttls: bool,
+        answers: &[&str],
+    ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let mut answers: VecDeque<String> = answers.iter().map(|&it| it.to_owned()).collect();
         let (sender, letters) = unbounded_channel();
@@ -346,6 +366,14 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                         text: String::new(),
                     },
                 ));
+            }
+            if answer == Some(HANGS_UP) {
+                return Ok(());
+            }
+            if answer == Some(SILENCE) {
+                // Until the other side has had enough.
+                let _ = stream.read(&mut [0]).await?;
+                return Ok(());
             }
             answer.unwrap_or("250 a")
         } else {

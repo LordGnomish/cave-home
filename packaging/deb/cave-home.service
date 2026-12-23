@@ -29,9 +29,12 @@ StateDirectory=cave-home
 StateDirectoryMode=0700
 UMask=0077
 # Files of somebody else in it, after a start by hand with sudo or from a copy
-# made with cp, become its own again. The `+` is for this command alone: only
-# root can do that.
-ExecStartPre=+/bin/chown --recursive --no-dereference cave-home:cave-home /var/lib/cave-home
+# made with cp, become its own again, and private again if a USB stick has kept
+# no permissions. Other disks in the folder are left alone (-xdev). `-`: one
+# file that refuses does not keep the home from starting. `+`: only root can do
+# this, and only these two commands are root.
+ExecStartPre=-+/usr/bin/find /var/lib/cave-home -xdev ( ! -user cave-home -o ! -group cave-home ) -exec /bin/chown --no-dereference cave-home:cave-home {} +
+ExecStartPre=-+/usr/bin/find /var/lib/cave-home -xdev -type f -perm /077 -exec /bin/chmod go= {} +
 
 # What the program does not need is closed. packaging/trial/limits.sh proves
 # each of these lines.
@@ -48,9 +51,9 @@ ProtectHostname=yes
 ProtectControlGroups=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
-# The network, and other programs on this computer that know the names of
-# devices (lamp.local).
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The network, other programs on this computer that know the names of devices
+# (lamp.local), and the system, for the list of its networks.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

@@ -5,8 +5,16 @@ set -e
 if [ "$1" = purge ]; then
     # The home, its settings and whether it starts with the computer. The user
     # stays: its number must not go to somebody else while a file has it.
-    rm -rf /var/lib/cave-home /etc/default/cave-home
+    # Another disk that is mounted in the folder keeps its files, and the
+    # folder it is in.
+    rm -rf --one-file-system /var/lib/cave-home /etc/default/cave-home || true
+    if [ -d /var/lib/cave-home ]; then
+        echo "Something is still in /var/lib/cave-home: another disk that is mounted there,"
+        echo "or what could not be deleted."
+    fi
     deb-systemd-helper purge cave-home.service >/dev/null
+    # It does not know the link that somebody has made by hand.
+    rm -f /etc/systemd/system/multi-user.target.wants/cave-home.service
 fi
 
 # During an update the postinst of the new version does this.
