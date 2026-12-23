@@ -4,5 +4,7 @@
 mod coding;
 mod disk;
 mod files;
+mod model;
+mod power;
 mod support;
 mod windows;
