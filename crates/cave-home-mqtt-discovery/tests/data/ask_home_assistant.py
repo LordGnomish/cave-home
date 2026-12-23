@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Asks Home Assistant, release 2026.5.2, what it makes of the announcements in
+`announcements.json` and of the templates in `templates.json`, and writes its
+answers to `home_assistant.json` and back to `templates.json`. What it makes of five
+hundred colors goes to `colors.json`.
+
+It is not part of the tests of the crate, which read the answers. To ask again:
+
+    uv venv -p 3.14 venv
+    uv pip install -p venv/bin/python homeassistant==2026.5.2 \\
+        pytest-homeassistant-custom-component==0.13.331 paho-mqtt janus \\
+        habluetooth==6.1.0 bluetooth-auto-recovery==1.5.3 \\
+        bluetooth-adapters==2.1.0 hassil==3.5.0 ha-ffmpeg==3.2.2 \\
+        home-assistant-intents==2026.5.5 PyTurboJPEG==1.8.3 numpy==2.3.2
+    python3 make_table.py
+    venv/bin/python -m pytest --asyncio-mode=auto ask_home_assistant.py
+"""
+
+import datetime
+import json
+import pathlib
+import random
+import re
+
+import pytest
+from homeassistant.components.mqtt.models import (
+    MqttValueTemplate,
+    MqttValueTemplateException,
+    PayloadSentinel,
+)
+from homeassistant.exceptions import TemplateError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.template import Template
+from homeassistant.setup import async_setup_component
+from homeassistant.util import color
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    async_fire_mqtt_message,
+    async_fire_time_changed,
+)
+
+HERE = pathlib.Path(__file__).parent
+CASES = json.loads((HERE / "announcements.json").read_text())
+ANSWERS = [None] * len(CASES)
+
+
+def write(name, answers):
+    """One line for each case."""
+    lines = ",\n".join(json.dumps(answer, ensure_ascii=False) for answer in answers)
+    (HERE / name).write_text(f"[\n{lines}\n]\n")
+
+
+def state(text):
+    """The moment of a press or an event is when the question was asked."""
+    now = dt_util.utcnow().strftime("%Y-%m-%dT%H")
+    is_now = re.fullmatch(re.escape(now) + r":\d\d:\d\d\.\d+\+00:00", text)
+    return "NOW" if is_now else text
+
+
+def device(hass, entity_id):
+    """The device in the registry, `None` if there is none."""
+    entity = er.async_get(hass).async_get(entity_id)
+    if entity is None or entity.device_id is None:
+        return None
+    known = dr.async_get(hass).async_get(entity.device_id)
+    names = "name manufacturer model hw_version sw_version serial_number".split()
+    return {
+        "identifiers": sorted(name for _, name in known.identifiers),
+        "connections": sorted(list(pair) for pair in known.connections),
+        "area": known.area_id is not None,
+        "via": known.via_device_id is not None,
+    } | {name: getattr(known, name) for name in names}
+
+
+def snapshot(hass, mqtt, before):
+    entities = []
+    for entity in sorted(hass.states.async_all(), key=lambda entity: entity.entity_id):
+        if entity.entity_id in before:
+            continue
+        attributes = json.loads(json.dumps(dict(entity.attributes), default=str))
+        name = attributes.pop("friendly_name", None)
+        entities.append(
+            {
+                "id": entity.entity_id,
+                "name": name,
+                "state": state(entity.state),
+                "attributes": attributes,
+                "device": device(hass, entity.entity_id),
+            }
+        )
+    told = [
+        [call.args[0], str(call.args[1]), call.args[2], call.args[3]]
+        for call in mqtt.async_publish.mock_calls
+        if call.args
+    ]
+    mqtt.async_publish.reset_mock()
+    return {"entities": entities, "told": told}
+
+
+@pytest.mark.parametrize("number", range(len(CASES)))
+async def test_announcement(hass, mqtt_mock, number, freezer):
+    await async_setup_component(hass, "homeassistant", {})
+    case = CASES[number]
+    topic = case.get("topic") or f"homeassistant/{case['component']}/thing/config"
+    payload = case["payload"] if "payload" in case else json.dumps(case["config"])
+    before = {entity.entity_id for entity in hass.states.async_all()}
+    mqtt_mock.async_publish.reset_mock()
+    async_fire_mqtt_message(hass, topic, payload)
+    await hass.async_block_till_done()
+    answers = [snapshot(hass, mqtt_mock, before)]
+    for step in case["steps"]:
+        error = None
+        try:
+            if "say" in step:
+                topic, payload, kept = step["say"]
+                async_fire_mqtt_message(hass, topic, payload, 0, kept)
+            elif "call" in step:
+                domain, service = step["call"][0].split(".")
+                await hass.services.async_call(
+                    domain, service, step["call"][1], blocking=True
+                )
+            else:
+                freezer.tick(datetime.timedelta(seconds=step["wait"]))
+                async_fire_time_changed(hass, dt_util.utcnow())
+        except Exception as raised:  # noqa: BLE001
+            error = type(raised).__name__
+        await hass.async_block_till_done()
+        answer = snapshot(hass, mqtt_mock, before)
+        if error:
+            answer["error"] = error
+        answers.append(answer)
+    ANSWERS[number] = answers
+    if number + 1 == len(CASES):
+        write("home_assistant.json", ANSWERS)
+
+
+async def test_templates(hass):
+    asked = json.loads((HERE / "templates.json").read_text())
+    for entry in asked:
+        answers = []
+        for arguments in ((), (PayloadSentinel.DEFAULT,)):
+            try:
+                template = Template(entry["template"], hass)
+                template.ensure_valid()
+                read = MqttValueTemplate(template).async_render_with_possible_json_value
+                text = read(entry["payload"], *arguments)
+                nothing = text is PayloadSentinel.DEFAULT
+                answers.append({"nothing": True} if nothing else {"text": text})
+            except MqttValueTemplateException as raised:
+                answers.append({"error": type(raised.__cause__).__name__})
+            except TemplateError:
+                answers.append({"invalid": True})
+            except Exception as raised:  # noqa: BLE001
+                answers.append({"error": type(raised).__name__})
+        entry["plain"] = answers[0]
+        entry.pop("optional", None)
+        if answers[1] != answers[0]:
+            entry["optional"] = answers[1]
+    write("templates.json", asked)
+
+
+def test_colors():
+    rolls = random.Random(1)
+    channel = lambda: rolls.choice((0, 255, rolls.randint(0, 255)))
+    asked = []
+    for _ in range(500):
+        rgb = [channel() for _ in range(3)]
+        hs = [round(rolls.uniform(0, 360), 3), round(rolls.uniform(0, 100), 3)]
+        xy = [round(rolls.uniform(0.15, 0.6), 4), round(rolls.uniform(0.06, 0.4), 4)]
+        rgbw = [channel() for _ in range(4)]
+        rgbww = [channel() for _ in range(5)]
+        kelvin = rolls.randint(1000, 12000)
+        asked.append(
+            {
+                "rgb": rgb,
+                "rgb_to_hs": color.color_RGB_to_hs(*rgb),
+                "rgb_to_xy": color.color_RGB_to_xy(*rgb),
+                "hs": hs,
+                "hs_to_rgb": color.color_hs_to_RGB(*hs),
+                "xy": xy,
+                "xy_to_rgb": color.color_xy_to_RGB(*xy),
+                "rgbw": rgbw,
+                "rgbw_to_rgb": color.color_rgbw_to_rgb(*rgbw),
+                "rgbww": rgbww,
+                "rgbww_to_rgb": color.color_rgbww_to_rgb(*rgbww, 2000, 6535),
+                "kelvin": kelvin,
+                "temperature_to_hs": color.color_temperature_to_hs(kelvin),
+            }
+        )
+    lines = ",\n".join(json.dumps(entry) for entry in asked)
+    (HERE / "colors.json").write_text(f"[\n{lines}\n]\n")

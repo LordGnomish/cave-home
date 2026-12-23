@@ -162,6 +162,57 @@ mod tests {
         assert_eq!(m.messages_sent, 1);
     }
 
+    /// A hook that panics whenever it is called.
+    struct Broken;
+
+    impl BrokerHook for Broken {
+        fn on_connect(&self, client_id: &str) {
+            assert_eq!(client_id, "");
+        }
+        fn on_disconnect(&self, client_id: &str) {
+            assert_eq!(client_id, "");
+        }
+        fn on_subscribe(&self, client_id: &str, _: &str) {
+            assert_eq!(client_id, "");
+        }
+    }
+
+    /// It is told what has happened, and that has happened.
+    #[test]
+    fn what_a_hook_is_told_of_does_not_depend_on_it() {
+        let mut auth = Authenticator::default();
+        auth.set_anonymous(true);
+        auth.set_default_allow(true);
+        let mut b = Broker::new(BrokerConfig::default(), auth).with_hook(Arc::new(Broken));
+        let packets = |actions: Vec<Action>| actions.len();
+        assert_eq!(b.connect_local("hub").as_deref(), Some("$local/hub"));
+        let all = SubscribeV5 {
+            packet_id: 1,
+            properties: vec![],
+            subscriptions: vec![SubscriptionV5 {
+                topic_filter: "#".into(),
+                qos: QoS::AtMostOnce,
+                no_local: false,
+                retain_as_published: false,
+                retain_handling: RetainHandling::SendOnSubscribe,
+            }],
+        };
+        assert_eq!(packets(b.handle("$local/hub", PacketV5::Subscribe(all))), 1);
+        let mut connect = connect("c");
+        connect.will = Some(Will {
+            topic: "gone".into(),
+            payload: Bytes::from_static(b"c"),
+            qos: QoS::AtMostOnce,
+            retain: false,
+            properties: vec![],
+        });
+        assert_eq!(packets(b.connect(connect)), 1);
+        assert_eq!((b.session_count(), b.metrics().clients_connected), (2, 2));
+        // The Will.
+        assert_eq!(packets(b.network_disconnect("c")), 1);
+        assert_eq!((b.session_count(), b.metrics().clients_connected), (1, 1));
+    }
+
     #[test]
     fn hook_can_veto_a_publish() {
         let rec = Arc::new(Recorder {

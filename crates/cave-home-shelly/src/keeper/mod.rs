@@ -1,0 +1,513 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Somebody who looks after one device, from the first question to the end of
+//! the adapter.
+//!
+//! One task does everything for a device: it is a small computer that does one
+//! thing after the other. What it says is in the home as soon as it is here,
+//! also while the hub waits for an answer.
+
+mod first;
+mod later;
+
+use crate::adapter::{DeviceStatus, Shared};
+use crate::gen2::line::{Line, Said};
+use crate::memory::Kept;
+use crate::net::{NoAnswer, ask};
+use crate::orders::{NotDone, Orders};
+use crate::places::{Knock, News, Seat, heard};
+use crate::shown::Shown;
+use crate::{Address, LOG, Pace, Password, ShellyDevice, Trouble, gen1, gen2};
+use cave_home_hub::Refused;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::future::pending;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
+
+/// How many of its periods a device that sleeps may be silent before it is
+/// taken for gone (`UPDATE_PERIOD_MULTIPLIER`, `components/shelly/const.py`).
+const PERIODS: f64 = 2.2;
+
+/// Everything the hub knows about the device.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Known {
+    First(gen1::known::Known),
+    Later(gen2::known::Known),
+}
+
+impl Known {
+    fn mac(&self) -> &str {
+        match self {
+            Self::First(known) => &known.info.mac,
+            Self::Later(known) => &known.info.mac,
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Self::First(known) => known.name(),
+            Self::Later(known) => known.name().to_owned(),
+        }
+    }
+
+    fn sleeps(&self) -> Option<Duration> {
+        match self {
+            Self::First(known) => known.sleeps(),
+            Self::Later(known) => known.sleeps(),
+        }
+    }
+
+    /// The same without what no entity is made of: the settings of a device
+    /// have the names of networks in them, and a password.
+    fn for_file(&self) -> Self {
+        match self {
+            Self::First(known) => Self::First(known.for_file()),
+            Self::Later(known) => Self::Later(known.for_file()),
+        }
+    }
+}
+
+/// Why the hub does not talk to the device any more.
+enum End {
+    /// The home has stopped.
+    Stopped(Refused),
+    Trouble(Trouble),
+    /// The device has found the hub by itself, and somebody looks after it.
+    Visits,
+    /// It has gone to sleep.
+    Asleep,
+    /// Another device may be there now: ask again who it is.
+    Again,
+    /// It has called while the hub was talking to it: it had gone to sleep in
+    /// between.
+    Called(Box<Line>, Said),
+}
+
+impl From<Refused> for End {
+    fn from(why: Refused) -> Self {
+        Self::Stopped(why)
+    }
+}
+
+impl From<NoAnswer> for End {
+    fn from(why: NoAnswer) -> Self {
+        Self::Trouble(match why {
+            NoAnswer::Silence => Trouble::Silent,
+            NoAnswer::Strange => Trouble::Strange,
+            NoAnswer::Password => Trouble::WrongPassword,
+        })
+    }
+}
+
+/// Somebody who looks after one device.
+pub struct Keeper {
+    shared: Arc<Shared>,
+    seat: Seat,
+    /// Where the device is, `None` for one that has found the hub by itself.
+    address: Option<Address>,
+    password: Option<Password>,
+    /// The device that has to be there.
+    expected: Option<String>,
+    coiot_port: u16,
+    orders: Arc<Orders>,
+    shown: Shown,
+    known: Option<Known>,
+    /// When it has said something, for a device that sleeps.
+    heard: Instant,
+    /// When to try again.
+    try_at: Option<Instant>,
+    pause: Duration,
+    /// Whether it has been in the home since the hub has begun to talk to it.
+    is_up: bool,
+    /// What the log has said about it.
+    told: Option<Trouble>,
+    /// A call that is to be taken.
+    call: Option<(Box<Line>, Said)>,
+    /// The number of the device in the list of those the hub was told about.
+    place: Option<usize>,
+}
+
+impl Keeper {
+    pub fn of(shared: Arc<Shared>, device: ShellyDevice) -> Self {
+        let place = {
+            let mut statuses = shared.statuses.lock();
+            let place = statuses.len();
+            statuses.insert(
+                place,
+                DeviceStatus {
+                    address: device.address.clone(),
+                    name: None,
+                    trouble: None,
+                },
+            );
+            place
+        };
+        let mut keeper = Self::new(shared, false);
+        keeper.address = Some(device.address);
+        keeper.password = device.password;
+        keeper.expected = device.mac.map(|mac| mac.to_ascii_uppercase());
+        keeper.coiot_port = device.coiot_port;
+        keeper.try_at = Some(Instant::now());
+        keeper.place = Some(place);
+        keeper
+    }
+
+    /// Begin with what the hub knew of it before it was started again.
+    pub fn with(mut self, kept: Kept) -> Self {
+        let now = Instant::now();
+        self.heard = now.checked_sub(kept.age()).unwrap_or(now);
+        self.known = Some(kept.known);
+        self
+    }
+
+    /// For a device that has found the hub before it was started again.
+    pub fn of_known(shared: Arc<Shared>, kept: Kept) -> Self {
+        let mut keeper = Self::new(shared, true);
+        keeper.expected = Some(kept.known.mac().to_owned());
+        keeper.with(kept)
+    }
+
+    /// For the device `mac`, which has called the hub.
+    pub fn of_visitor(shared: Arc<Shared>, mac: String, line: Box<Line>, said: Said) -> Self {
+        let mut keeper = Self::new(shared, true);
+        keeper.expected = Some(mac);
+        keeper.call = Some((line, said));
+        keeper
+    }
+
+    fn new(shared: Arc<Shared>, is_visitor: bool) -> Self {
+        let orders = Arc::<Orders>::default();
+        Self {
+            seat: shared.places.seat(is_visitor),
+            address: None,
+            password: None,
+            expected: None,
+            coiot_port: crate::config::COIOT_PORT,
+            shown: Shown::new(
+                shared.home.clone(),
+                shared.language,
+                orders.clone(),
+                shared.ways.clone(),
+            ),
+            orders,
+            known: None,
+            heard: Instant::now(),
+            try_at: None,
+            pause: shared.pace.first_pause,
+            is_up: false,
+            told: None,
+            call: None,
+            place: None,
+            shared,
+        }
+    }
+
+    fn pace(&self) -> Pace {
+        self.shared.pace
+    }
+
+    /// Look after the device until `stopped` says something or is gone, or the
+    /// home has stopped, or a visitor does not come any more.
+    pub async fn run(mut self, mut stopped: watch::Receiver<()>) {
+        tokio::select! {
+            biased;
+            _ = stopped.changed() => {}
+            _ = self.go_on() => {}
+        }
+        self.orders.close(NotDone::NoAnswer);
+        // It fails if the home has stopped, which shows nothing any more.
+        let _ = self.shown.hide();
+        self.shared.places.give_up(&self.seat);
+    }
+
+    async fn go_on(&mut self) -> Result<(), Refused> {
+        self.recall()?;
+        loop {
+            if let Some((line, said)) = self.call.take() {
+                let end = self.later(*line, Some(said)).await;
+                self.ended(end, None)?;
+                continue;
+            }
+            let now = Instant::now();
+            if self.is_late(now) {
+                self.goes(Trouble::Silent)?;
+                if self.address.is_none() {
+                    return Ok(());
+                }
+            }
+            if self.try_at.is_some_and(|at| at <= now) {
+                self.try_at = None;
+                let end = self.visit().await;
+                self.ended(end, Some(now))?;
+                continue;
+            }
+            let wake = [self.try_at, self.deadline()].into_iter().flatten().min();
+            tokio::select! {
+                biased;
+                Some(news) = self.seat.news.recv() => match news {
+                    News::Called(line, said) => self.call = Some((line, said)),
+                    News::Told(said) => {
+                        self.has_told(&said)?;
+                        // It is awake.
+                        self.try_at = self.address.is_some().then(Instant::now);
+                    }
+                },
+                knock = heard(&mut self.seat.knocks) => self.hears(&knock),
+                () = until(wake) => {}
+            }
+        }
+    }
+
+    /// Have in the home what is known from before, if its time is not over.
+    fn recall(&mut self) -> Result<(), Refused> {
+        let Some(known) = &self.known else {
+            return Ok(());
+        };
+        let mac = known.mac().to_owned();
+        if self.is_late(Instant::now()) || self.shared.places.take(&mac, &self.seat).is_err() {
+            self.known = None;
+            return Ok(());
+        }
+        self.says(None);
+        self.show()
+    }
+
+    /// Have the home show what is known.
+    fn show(&mut self) -> Result<(), Refused> {
+        let address = self.address.as_ref().map(ToString::to_string);
+        let language = self.shown.language;
+        let things = match &self.known {
+            None => return Ok(()),
+            Some(Known::First(known)) => {
+                gen1::things::things(known, &address.unwrap_or_default(), language)
+            }
+            Some(Known::Later(known)) => gen2::things::things(known, address.as_deref(), language),
+        };
+        self.shown.show(things)
+    }
+
+    /// Whether the device sleeps and is in the home until its time is over.
+    fn sleeps(&self) -> Option<Duration> {
+        self.known.as_ref()?.sleeps()
+    }
+
+    /// When a device that sleeps has been silent for too long.
+    fn deadline(&self) -> Option<Instant> {
+        Some(self.heard + self.sleeps()?.mul_f64(PERIODS))
+    }
+
+    fn is_late(&self, now: Instant) -> bool {
+        self.deadline().is_some_and(|deadline| deadline <= now)
+    }
+
+    /// A device of the first generation that nobody looks after is there. It
+    /// may be this one.
+    fn hears(&mut self, knock: &Knock) {
+        let Some(address) = &self.address else {
+            return;
+        };
+        if self.told == Some(Trouble::WrongPassword) {
+            // It tells how it is all the time, and the password is no better.
+            return;
+        }
+        let mac = self
+            .known
+            .as_ref()
+            .map(Known::mac)
+            .or(self.expected.as_deref());
+        if mac.is_some_and(|mac| !mac.ends_with(&knock.mac)) {
+            return;
+        }
+        // Only for a device that is known, and that has no password: whoever
+        // says so is not sure to be this device.
+        let was = address.host().parse::<IpAddr>().ok();
+        let has_moved = mac.is_some() && was.is_some_and(|was| was != knock.from);
+        if has_moved && self.password.is_none() {
+            let new = address.moved_to(knock.from);
+            tracing::info!(target: LOG, "the Shelly device at {address} is at {new} now");
+            self.address = Some(new);
+        }
+        let soon = Instant::now() + self.pace().first_pause;
+        self.try_at = Some(self.try_at.map_or(soon, |at| at.min(soon)));
+    }
+
+    /// Ask the device what it is, and talk to it until something happens.
+    async fn visit(&mut self) -> End {
+        let Some(address) = self.address.clone() else {
+            return End::Asleep;
+        };
+        // Every generation answers this, also without a password.
+        let said = match ask(&address, "/shelly", None, self.pace().answer).await {
+            Ok(said) => said,
+            Err(why) => return why.into(),
+        };
+        if said["gen"]
+            .as_u64()
+            .is_some_and(|generation| generation > 1)
+        {
+            match Line::open(&address, self.pace().answer).await {
+                Ok(line) => self.later(line, None).await,
+                Err(why) => why.into(),
+            }
+        } else {
+            self.first(&address, &said).await
+        }
+    }
+
+    /// Whether this is the device that is meant, and nobody else looks after
+    /// it. It is another one than before if somebody has exchanged it.
+    fn meets(&mut self, mac: &str) -> Result<(), End> {
+        if self
+            .expected
+            .as_deref()
+            .is_some_and(|expected| expected != mac)
+        {
+            return Err(End::Trouble(Trouble::OtherDevice));
+        }
+        if self.known.as_ref().is_some_and(|known| known.mac() != mac) {
+            self.known = None;
+            self.shown.clear()?;
+        }
+        self.shared
+            .places
+            .take(mac, &self.seat)
+            .map_err(|is_visitor| {
+                if is_visitor {
+                    End::Visits
+                } else {
+                    End::Trouble(Trouble::Twice)
+                }
+            })
+    }
+
+    /// The device has said something.
+    fn has_spoken(&mut self) {
+        self.heard = Instant::now();
+        let known = self.known.as_ref().filter(|known| known.sleeps().is_some());
+        if let (Some(memory), Some(known)) = (&self.shared.memory, known) {
+            let address = self.address.as_ref().map(ToString::to_string);
+            memory.keep(known.mac(), Kept::now(address, known.for_file()));
+        }
+    }
+
+    /// The device is in the home.
+    fn is_here(&mut self) {
+        self.is_up = true;
+        self.has_spoken();
+        if self.told.take().is_some() {
+            if let Some(address) = &self.address {
+                tracing::info!(target: LOG, "the Shelly device at {address} is there now");
+            }
+        }
+        self.says(None);
+        self.orders.open();
+    }
+
+    fn says(&self, trouble: Option<Trouble>) {
+        let mut statuses = self.shared.statuses.lock();
+        let status = self.place.and_then(|place| statuses.get_mut(&place));
+        if let Some(status) = status {
+            status.trouble = trouble;
+            if let Some(address) = &self.address {
+                status.address = address.clone();
+            }
+            if let Some(known) = &self.known {
+                status.name = Some(known.name());
+            }
+        }
+    }
+
+    /// The talk is over that began at `began`, or that the device has begun.
+    fn ended(&mut self, end: End, began: Option<Instant>) -> Result<(), Refused> {
+        let now = Instant::now();
+        let pace = self.pace();
+        let was_up = std::mem::take(&mut self.is_up);
+        let trouble = match end {
+            End::Stopped(why) => return Err(why),
+            End::Called(line, said) => {
+                self.call = Some((line, said));
+                return Ok(());
+            }
+            End::Trouble(trouble) => trouble,
+            End::Again => {
+                self.orders.close(NotDone::NoAnswer);
+                self.try_at = Some(now);
+                return Ok(());
+            }
+            End::Visits => {
+                self.try_at = Some(now + pace.longest_pause);
+                return Ok(());
+            }
+            End::Asleep => {
+                // It will call. If it cannot, it may be awake by chance.
+                self.try_at = self.address.as_ref().map(|_| now + pace.longest_pause);
+                return Ok(());
+            }
+        };
+        let is_known = matches!(trouble, Trouble::Silent | Trouble::Strange);
+        if self.sleeps().is_some() && is_known {
+            self.orders.close(NotDone::NoAnswer);
+            self.try_at = self.address.as_ref().map(|_| now + pace.longest_pause);
+            return Ok(());
+        }
+        let lasted = began.map(|began| now - began).unwrap_or_default();
+        if is_known && was_up && lasted > pace.longest_pause {
+            // It was there a moment ago, and may be there again in the next.
+            self.orders.close(NotDone::NoAnswer);
+            self.pause = pace.first_pause;
+            self.try_at = Some(now);
+            return Ok(());
+        }
+        let pause = if trouble == Trouble::WrongPassword {
+            pace.wrong_password
+        } else {
+            let pause = self.pause;
+            self.pause = pace.next_pause(pause);
+            pause
+        };
+        self.try_at = self.address.as_ref().map(|_| now + pause);
+        self.goes(trouble)
+    }
+
+    /// The device is not in the home until it answers again.
+    fn goes(&mut self, trouble: Trouble) -> Result<(), Refused> {
+        self.orders.close(match trouble {
+            Trouble::WrongPassword | Trouble::NoPassword => NotDone::Password,
+            _ => NotDone::NoAnswer,
+        });
+        self.says(Some(trouble));
+        if let (Some(memory), Some(known)) = (&self.shared.memory, &self.known) {
+            memory.forget(known.mac());
+        }
+        if self.told != Some(trouble) {
+            self.told = Some(trouble);
+            let name = self.known.as_ref().map(Known::name);
+            let place = self.address.as_ref().map(|at| format!(" at {at}"));
+            let (name, place) = (
+                name.map(|name| format!(" `{name}`")).unwrap_or_default(),
+                place.unwrap_or_default(),
+            );
+            let message = trouble.message(crate::Language::English);
+            tracing::warn!(target: LOG, "the Shelly device{name}{place} is not in your home: {message}");
+        }
+        // They are added again when it is back: it can be in the home by
+        // another address in the meantime.
+        let hidden = self.shown.clear();
+        self.shared.places.give_up(&self.seat);
+        hidden
+    }
+}
+
+/// Wait until `moment`, for ever if there is none.
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => sleep_until(moment).await,
+        None => pending().await,
+    }
+}
+
+/// What is at `/shelly`, or nothing at all.
+type Hello = Value;

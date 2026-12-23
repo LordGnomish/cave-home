@@ -1,0 +1,493 @@
+# SPDX-License-Identifier: Apache-2.0
+# Homes with helpers, and what happens in them. `tools/compare.py` writes what
+# Home Assistant shows after each step to `helpers.json`.
+
+# ---- input_boolean
+- name: a switch is off until somebody turns it
+  config: |
+    input_boolean:
+      guests:
+        name: Guests are here
+        icon: mdi:account-group
+      quiet:
+  steps:
+    - {call: input_boolean.turn_on, for: input_boolean.guests}
+    - {call: input_boolean.toggle, for: [input_boolean.guests, input_boolean.quiet]}
+    - {call: input_boolean.turn_off, for: all}
+    - {call: input_boolean.turn_on, for: input_boolean.guests, data: {brightness: 3}}
+    - {call: input_boolean.turn_on}
+    - {call: homeassistant.turn_on, for: input_boolean.quiet}
+- name: a switch is what it was before
+  config: |
+    input_boolean:
+      was_on:
+      was_off:
+      begins_on: {initial: true}
+      begins_off: {initial: off}
+      was_nothing:
+  before:
+    input_boolean.was_on: {state: "on"}
+    input_boolean.was_off: {state: "off"}
+    input_boolean.begins_on: {state: "off"}
+    input_boolean.begins_off: {state: "on"}
+    input_boolean.was_nothing: {state: unavailable}
+- name: a switch goes on through a reload
+  config: |
+    input_boolean:
+      stays: {name: One}
+      goes:
+  steps:
+    - {call: input_boolean.turn_on, for: input_boolean.stays}
+    - reload: |
+        input_boolean:
+          stays: {name: Two, initial: false}
+          comes: {initial: true}
+- {name: a switch needs yes or no, config: "input_boolean: {a: {initial: maybe}}"}
+- {name: a switch has no colour, config: "input_boolean: {a: {colour: red}}"}
+- {name: a picture has a colon, config: "input_boolean: {a: {icon: lamp}}"}
+- {name: a key has small letters, config: "input_boolean: {Guests: {}}"}
+- {name: a key has no two lines in a row, config: "input_boolean: {a__b: {}}"}
+
+# ---- input_button
+- name: a button knows when it was pressed
+  zone: Europe/Istanbul
+  config: |
+    input_button:
+      bell: {name: Bell, icon: "mdi:bell"}
+      other:
+  before:
+    input_button.other: {state: "2026-01-01T07:00:00.123456+00:00"}
+  steps:
+    - {call: input_button.press, for: input_button.bell}
+    - {pass: 0.5}
+    - {call: input_button.press, for: input_button.bell}
+
+# ---- counter
+- name: a counter goes up and down between its limits
+  config: |
+    counter:
+      food: {name: Meals, initial: 2, step: 2, minimum: 1, maximum: 7, icon: "mdi:cat"}
+      plain:
+  steps:
+    - {call: counter.increment, for: counter.food}
+    - {call: counter.increment, for: counter.food}
+    - {call: counter.increment, for: counter.food}
+    - {call: counter.decrement, for: counter.food}
+    - {call: counter.reset, for: counter.food}
+    - {call: counter.set_value, for: counter.food, data: {value: 6}}
+    - {call: counter.set_value, for: counter.food, data: {value: 5}}
+    - {call: counter.set_value, for: counter.food, data: {value: 8}}
+    - {call: counter.set_value, for: counter.food, data: {value: 0}}
+    - {call: counter.set_value, for: counter.food, data: {value: -2}}
+    - {call: counter.set_value, for: counter.food, data: {value: "4"}}
+    - {call: counter.set_value, for: counter.food, data: {value: 4.7}}
+    - {call: counter.set_value, for: counter.food}
+    - {call: counter.decrement, for: counter.plain}
+- name: a counter is what it was before
+  config: |
+    counter:
+      kept: {initial: 1}
+      not_kept: {initial: 1, restore: false}
+      too_much: {maximum: 5}
+      too_little: {minimum: 3, maximum: }
+      below: {initial: 1, minimum: 3}
+  before:
+    counter.kept: {state: "12"}
+    counter.not_kept: {state: "12"}
+    counter.too_much: {state: "12"}
+    counter.too_little: {state: "-2"}
+  steps:
+    - {call: counter.increment, for: counter.below}
+- {name: a counter begins at nought at least, config: "counter: {a: {initial: -1}}"}
+- {name: a counter has whole numbers, config: "counter: {a: {step: two}}"}
+- {name: a counter leaves out what is behind the point, config: "counter: {a: {initial: 2.9}}"}
+
+# ---- input_number
+- name: a number stays between its limits
+  config: |
+    input_number:
+      warm:
+        name: Warm enough
+        min: 15
+        max: 25.5
+        step: 0.5
+        unit_of_measurement: "°C"
+        icon: mdi:thermometer
+      box: {min: -10, max: 1.0e+20, mode: box, initial: 3}
+  steps:
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 25.3}}
+    - {call: input_number.increment, for: input_number.warm}
+    - {call: input_number.increment, for: input_number.warm}
+    - {call: input_number.decrement, for: input_number.warm}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: "21"}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 26}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 14.9}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: warm}}
+    - {call: input_number.set_value, for: input_number.warm}
+    - {call: input_number.set_value, for: input_number.box, data: {value: 30000000000000000000}}
+    - {call: input_number.set_value, for: input_number.box, data: {value: 0.00001}}
+    - reload: |
+        input_number:
+          warm: {min: 22, max: 30}
+          box: {min: 1, max: 2, mode: box}
+- name: a number is what it was before
+  config: |
+    input_number:
+      kept: {min: 0, max: 10}
+      beyond: {min: 0, max: 10}
+      begins: {min: 0, max: 10, initial: 4}
+      strange: {min: 2, max: 10}
+      new: {min: 2, max: 10}
+  before:
+    input_number.kept: {state: "7.25"}
+    input_number.beyond: {state: "11.0"}
+    input_number.begins: {state: "7.0"}
+    input_number.strange: {state: unknown}
+- {name: a number needs limits, config: "input_number: {a: {min: 1}}"}
+- {name: the limits of a number are two, config: "input_number: {a: {min: 1, max: 1}}"}
+- {name: a number begins between its limits, config: "input_number: {a: {min: 1, max: 2, initial: 3}}"}
+- {name: a step goes somewhere, config: "input_number: {a: {min: 1, max: 2, step: 0}}"}
+- {name: a number has two modes, config: "input_number: {a: {min: 1, max: 2, mode: wheel}}"}
+
+# ---- input_select
+- name: one of several texts is chosen
+  config: |
+    input_select:
+      mode:
+        name: Mode of the house
+        icon: mdi:home
+        options: [Home, Away, Night]
+      one: {options: alone}
+  steps:
+    - {call: input_select.select_option, for: input_select.mode, data: {option: Away}}
+    - {call: input_select.select_next, for: input_select.mode}
+    - {call: input_select.select_next, for: input_select.mode, data: {cycle: false}}
+    - {call: input_select.select_next, for: input_select.mode}
+    - {call: input_select.select_previous, for: input_select.mode, data: {cycle: false}}
+    - {call: input_select.select_previous, for: input_select.mode}
+    - {call: input_select.select_previous, for: input_select.mode, data: {cycle: "yes"}}
+    - {call: input_select.select_first, for: input_select.mode}
+    - {call: input_select.select_last, for: input_select.mode}
+    - {call: input_select.select_option, for: input_select.mode, data: {option: Gone}}
+    - {call: input_select.select_option, for: input_select.mode}
+    - {call: input_select.set_options, for: input_select.mode, data: {options: [Night, Day]}}
+    - {call: input_select.set_options, for: input_select.mode, data: {options: [Day, Dawn]}}
+    - {call: input_select.set_options, for: input_select.mode, data: {options: [Day, Day]}}
+    - {call: input_select.set_options, for: input_select.mode, data: {options: []}}
+    - {call: input_select.set_options, for: input_select.mode, data: {options: 7}}
+    - {call: input_select.select_next, for: input_select.one}
+- name: a choice is what it was before
+  config: |
+    input_select:
+      kept: {options: [a, b, c]}
+      gone: {options: [a, b, c]}
+      begins: {options: [a, b, c], initial: b}
+      new: {options: [a, b, c, a]}
+  before:
+    input_select.kept: {state: c}
+    input_select.gone: {state: d}
+    input_select.begins: {state: c}
+- name: a choice that is not there any more after a reload
+  config: |
+    input_select:
+      a: {options: [x, y, z]}
+  steps:
+    - {call: input_select.select_last, for: input_select.a}
+    - reload: |
+        input_select:
+          a: {options: [x, y]}
+    - {call: input_select.select_next, for: input_select.a}
+- {name: a choice needs options, config: "input_select: {a: {name: A}}"}
+- {name: a choice needs one option, config: "input_select: {a: {options: []}}"}
+- {name: a choice begins with an option, config: "input_select: {a: {options: [x], initial: y}}"}
+
+# ---- input_text
+- name: a text has a length
+  config: |
+    input_text:
+      note: {name: Note, max: 5, min: 2, icon: "mdi:pen", unit_of_measurement: words}
+      secret: {mode: password, pattern: "[a-z]*", initial: abc}
+  steps:
+    - {call: input_text.set_value, for: input_text.note, data: {value: milk}}
+    - {call: input_text.set_value, for: input_text.note, data: {value: m}}
+    - {call: input_text.set_value, for: input_text.note, data: {value: potatoes}}
+    - {call: input_text.set_value, for: input_text.note, data: {value: äöüşı}}
+    - {call: input_text.set_value, for: input_text.note, data: {value: 12.5}}
+    - {call: input_text.set_value, for: input_text.note, data: {value: [a]}}
+    - {call: input_text.set_value, for: input_text.note}
+    - {call: input_text.set_value, for: input_text.secret, data: {value: ABC}}
+    - {call: input_text.set_value, for: input_text.secret, data: {value: ""}}
+- name: a text is what it was before
+  config: |
+    input_text:
+      kept:
+      too_long: {max: 3}
+      begins: {initial: new}
+      strange:
+  before:
+    input_text.kept: {state: milk}
+    input_text.too_long: {state: milk}
+    input_text.begins: {state: milk}
+    input_text.strange: {state: unknown}
+- {name: a text is not longer than a state, config: "input_text: {a: {max: 256}}"}
+- {name: a text has two modes, config: "input_text: {a: {mode: letter}}"}
+- {name: the limits of a text are in order, config: "input_text: {a: {min: 5, max: 4}}"}
+- {name: a text begins with the right length, config: "input_text: {a: {max: 2, initial: abc}}"}
+
+# ---- input_datetime
+- name: dates and times
+  zone: Europe/Istanbul
+  at: "2026-03-02T22:30:00+00:00"
+  config: |
+    input_datetime:
+      night: {name: The night begins, has_time: true, icon: "mdi:weather-night"}
+      party: {has_date: true, has_time: true}
+      birthday: {has_date: true}
+  steps:
+    - {call: input_datetime.set_datetime, for: input_datetime.night, data: {time: "22:15"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.night, data: {time: "22:15:30"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.night, data: {date: "2026-05-01"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.night, data: {datetime: "2026-05-01 07:00"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {date: "2026-05-01"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {time: "20:00:00"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {datetime: "2025-12-31T21:00:00+01:00"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {timestamp: 1772000000}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {timestamp: 1772000000.75}}
+    - {call: input_datetime.set_datetime, for: input_datetime.birthday, data: {date: "1990-02-03"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.birthday, data: {time: "10:00"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {time: "25:00"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party, data: {time: "10:00", timestamp: 5}}
+    - {call: input_datetime.set_datetime, for: input_datetime.party}
+- name: the hour that is there twice and the one that is not
+  zone: Europe/Berlin
+  config: |
+    input_datetime:
+      a: {has_date: true, has_time: true, initial: "2025-10-26 02:30:00"}
+      b: {has_date: true, has_time: true, initial: "2025-03-30 02:30:00"}
+      c: {has_date: true, has_time: true, initial: "2025-07-01T10:00:00+00:00"}
+- name: a date is what it was before
+  zone: Europe/Istanbul
+  config: |
+    input_datetime:
+      time: {has_time: true}
+      date: {has_date: true}
+      both: {has_date: true, has_time: true}
+      had_no_time: {has_date: true, has_time: true}
+      has_no_date: {has_time: true}
+      begins: {has_time: true, initial: "06:30"}
+      strange: {has_date: true}
+  before:
+    input_datetime.time: {state: "07:45:00"}
+    input_datetime.date: {state: "2026-04-05"}
+    input_datetime.both: {state: "2026-04-05 07:45:10"}
+    input_datetime.had_no_time: {state: "2026-04-05"}
+    input_datetime.has_no_date: {state: "2026-04-05 07:45:10"}
+    input_datetime.begins: {state: "07:45:00"}
+    input_datetime.strange: {state: unknown}
+- {name: a date or a time, config: "input_datetime: {a: {name: A}}"}
+- {name: a time begins with a time, config: "input_datetime: {a: {has_time: true, initial: soon}}"}
+- {name: a date begins with a date, config: "input_datetime: {a: {has_date: true, initial: '10:00'}}"}
+
+# ---- timer
+- name: a timer runs and ends
+  at: "2026-03-02T10:00:00.250000+00:00"
+  config: |
+    timer:
+      bath: {name: Fan in the bathroom, duration: "00:01:30", icon: "mdi:fan"}
+      plain:
+  steps:
+    - {call: timer.start, for: timer.bath}
+    - {pass: 89.5}
+    - {pass: 1}
+    - {call: timer.start, for: timer.bath, data: {duration: 5}}
+    - {pass: 2}
+    - {call: timer.start, for: timer.bath}
+    - {pass: 10}
+    - {call: timer.start, for: timer.bath, data: {duration: {minutes: 1, seconds: 5}}}
+    - {call: timer.finish, for: timer.bath}
+    - {call: timer.finish, for: timer.bath}
+    - {call: timer.start, for: timer.plain}
+    - {pass: 1}
+    - {call: timer.start, for: timer.bath, data: {duration: soon}}
+- name: a timer that is paused and cancelled
+  config: |
+    timer:
+      bath: {duration: 100}
+  steps:
+    - {call: timer.pause, for: timer.bath}
+    - {call: timer.cancel, for: timer.bath}
+    - {call: timer.start, for: timer.bath, data: {duration: "0:01:00"}}
+    - {pass: 20}
+    - {call: timer.pause, for: timer.bath}
+    - {pass: 500}
+    - {call: timer.pause, for: timer.bath}
+    - {call: timer.start, for: timer.bath}
+    - {pass: 39}
+    - {pass: 1}
+    - {call: timer.start, for: timer.bath, data: {duration: 60}}
+    - {call: timer.pause, for: timer.bath}
+    - {call: timer.finish, for: timer.bath}
+    - {call: timer.start, for: timer.bath, data: {duration: 60}}
+    - {call: timer.cancel, for: timer.bath}
+    - {pass: 100}
+- name: the time of a timer is changed
+  config: |
+    timer:
+      oven: {duration: 100}
+  steps:
+    - {call: timer.change, for: timer.oven, data: {duration: 10}}
+    - {call: timer.start, for: timer.oven}
+    - {pass: 50}
+    - {call: timer.change, for: timer.oven, data: {duration: 20}}
+    - {call: timer.change, for: timer.oven, data: {duration: 60}}
+    - {call: timer.change, for: timer.oven, data: {duration: -30}}
+    - {call: timer.change, for: timer.oven, data: {duration: -300}}
+    - {pass: 39}
+    - {pass: 1}
+- name: a timer that ran when the home stopped
+  at: "2026-03-02T10:00:30+00:00"
+  config: |
+    timer:
+      goes_on: {duration: 60, restore: true}
+      is_over: {duration: 60, restore: true}
+      is_paused: {duration: 60, restore: true}
+      was_idle: {duration: 60, restore: true}
+      forgets: {duration: 60}
+      new: {duration: 60, restore: true}
+  before:
+    timer.goes_on:
+      state: active
+      attributes: {duration: "0:02:00", finishes_at: "2026-03-02T10:01:15+00:00", remaining: "0:02:00", last_transition: started, restore: true, editable: false}
+    timer.is_over:
+      state: active
+      attributes: {duration: "0:02:00", finishes_at: "2026-03-02T10:00:30+00:00", remaining: "0:02:00", last_transition: started, restore: true, editable: false}
+    timer.is_paused:
+      state: paused
+      attributes: {duration: "0:02:00", remaining: "0:00:20", last_transition: paused, restore: true, editable: false}
+    timer.was_idle:
+      state: idle
+      attributes: {duration: "0:03:00", last_transition: finished, restore: true, editable: false}
+    timer.forgets:
+      state: active
+      attributes: {duration: "0:02:00", finishes_at: "2026-03-02T10:01:15+00:00", remaining: "0:02:00", last_transition: started, editable: false}
+  steps:
+    - {pass: 44}
+    - {pass: 1}
+    - {call: timer.start, for: timer.is_paused}
+    - {pass: 20}
+- name: somebody sets the clock while a timer runs
+  config: |
+    timer:
+      a: {duration: 60}
+  steps:
+    - {call: timer.start, for: timer.a}
+    - {pass: 30}
+    - {clock: "2026-03-02T11:00:00+00:00"}
+    - {pass: 29}
+    - {pass: 1}
+    - {call: timer.start, for: timer.a}
+    - {pass: 30}
+    - {clock: "2026-03-02T11:00:00+00:00"}
+    - {pass: 30}
+    - {pass: 119}
+    - {pass: 3}
+- name: a timer goes on through a reload
+  config: |
+    timer:
+      a: {duration: 60}
+      b: {duration: 60}
+  steps:
+    - {call: timer.start, for: timer.a}
+    - {pass: 10}
+    - reload: |
+        timer:
+          a: {duration: 90, name: Longer, restore: true}
+          b: {duration: 90}
+    - {pass: 50}
+- {name: a timer needs a length, config: "timer: {a: {duration: long}}"}
+- {name: a timer has no weeks, config: "timer: {a: {duration: {weeks: 1}}}"}
+- {name: a timer has days, config: "timer: {a: {duration: {days: 1, hours: 2}}}"}
+
+# ---- schedule
+- name: a plan for the week
+  zone: Europe/Istanbul
+  at: "2026-03-02T04:59:00+00:00"
+  config: |
+    schedule:
+      heating:
+        name: Heating
+        icon: mdi:radiator
+        monday:
+          - {from: "17:00:00", to: "24:00:00"}
+          - {from: "08:00:00", to: "10:30:00", data: {warm: 21.5, mode: day}}
+        tuesday:
+          - {from: "00:00", to: "01:00"}
+        sunday:
+          - {from: "00:00:00", to: "24:00:00"}
+      never: {name: Never}
+  steps:
+    - {call: schedule.get_schedule, for: schedule.heating}
+    - {pass: 59.5}
+    - {pass: 0.5}
+    - {pass: 9000}
+    - {pass: 23400}
+    - {pass: 25200}
+    - {pass: 3600}
+    - {pass: 342000}
+    - {pass: 90000}
+    - reload: |
+        schedule:
+          heating:
+            name: Heating
+            monday:
+              - {from: "00:00", to: "03:00"}
+          never: {name: Never}
+- name: a plan on the day the clocks are turned forward
+  zone: Europe/Berlin
+  at: "2025-03-30T00:00:00+00:00"
+  config: |
+    schedule:
+      a:
+        name: A
+        sunday:
+          - {from: "01:30", to: "03:30"}
+          - {from: "05:00", to: "06:00"}
+  steps:
+    - {pass: 1800}
+    - {pass: 3600}
+    - {pass: 5400}
+- {name: a plan needs a name, config: "schedule: {a: {monday: []}}"}
+- {name: a plan goes forward, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '09:00'}]}}"}
+- {name: the times of a plan do not overlap, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '12:00'}, {from: '11:00', to: '13:00'}]}}"}
+- {name: a time in a plan has an end, config: "schedule: {a: {name: A, monday: [{from: '10:00'}]}}"}
+- {name: data of a plan is simple, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '11:00', data: {a: [1]}}]}}"}
+
+# ---- scene
+- name: scenes know when they were turned on
+  config: |
+    input_boolean:
+      a: {initial: true}
+    scene:
+      - name: Film
+        id: "1666"
+        icon: mdi:movie
+        entities: {input_boolean.a: on, light.none: {state: "off", brightness: 3}}
+        metadata: {}
+      - name: The evening
+        entities: {input_boolean.a: "on"}
+      - id: 7
+        name: Çok geç
+        entities: {}
+  before:
+    scene.the_evening: {state: "2026-01-01T07:00:00+00:00"}
+  steps:
+    - {call: scene.turn_on, for: scene.film}
+    - {pass: 1}
+    - {call: scene.turn_on, for: [scene.film, scene.the_evening], data: {transition: 2}}
+    - {call: scene.turn_on, for: scene.film, data: {transition: fast}}
+    - {call: scene.turn_on, for: scene.film, data: {speed: 1}}
+- {name: a scene needs a name, config: "scene: [{entities: {light.a: 'on'}}]"}
+- {name: a scene needs entities, config: "scene: [{name: A}]"}
+- {name: a scene has ids of entities, config: "scene: [{name: A, entities: {lamp: 'on'}}]"}
+- {name: a state in a scene is a text, config: "scene: [{name: A, entities: {input_number.a: 5}}]"}
+- {name: an entity in a scene has a state, config: "scene: [{name: A, entities: {light.a: {brightness: 5}}}]"}
