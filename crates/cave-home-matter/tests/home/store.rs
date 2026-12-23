@@ -3,6 +3,8 @@
 
 use crate::TestResult;
 use crate::support::Folder;
+use cave_home_matter::cert::Certificate;
+use cave_home_matter::identity::{compressed_fabric_id, group_key};
 use cave_home_matter::store::{FILE_NAME, Known, Remembered, Store, StoreError};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -119,6 +121,16 @@ fn what_is_printed_has_no_key_in_it() -> TestResult {
         assert!(!printed.contains(secret));
     }
     assert!(!printed.contains("2, 2, 2, 2"), "{printed}");
+    // Numbers are printed in another way than the file has them.
+    let us = store.authority().hub()?;
+    let printed = format!("{store:?} {us:?}");
+    let epoch = format!("{:?}", store.authority().epoch());
+    let root = Certificate::from_bytes(&store.authority().root())?;
+    let group = compressed_fabric_id(root.key(), us.fabric())
+        .and_then(|home| group_key(store.authority().epoch(), &home))?;
+    for key in [epoch, format!("{group:?}")] {
+        assert!(!printed.contains(key.trim_matches(['[', ']'])), "{printed}");
+    }
     Ok(())
 }
 
@@ -131,5 +143,23 @@ fn a_key_that_cannot_be_read_stays() -> TestResult {
     std::os::unix::fs::symlink(&path, &path)?;
     assert!(Store::open(folder.path()).is_err());
     assert!(path.is_symlink());
+    Ok(())
+}
+
+/// The disk with the key is not there. The next start may find it.
+#[test]
+fn a_link_that_leads_nowhere_is_no_new_home() -> TestResult {
+    let folder = Folder::new()?;
+    let path = folder.path().join(FILE_NAME);
+    std::os::unix::fs::symlink(folder.path().join("missing"), &path)?;
+    let opened = Store::open(folder.path());
+    assert!(
+        matches!(opened, Err(StoreError::Unreadable { .. })),
+        "{opened:?}"
+    );
+    assert!(path.is_symlink());
+    fs::remove_file(&path)?;
+    assert!(Store::open(folder.path())?.is_new());
+    assert!(!Store::open(folder.path())?.is_new());
     Ok(())
 }

@@ -21,7 +21,8 @@ use cave_home_matter::session::Timing;
 use cave_home_matter::spake2p::Knowledge;
 use cave_home_matter::tlv::Value;
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -52,6 +53,19 @@ pub const fn at(endpoint: u16, cluster: u32, attribute: u32) -> Attribute {
     }
 }
 
+/// What a device can do in another way than others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Habit {
+    /// It answers with a request it has made for somebody else.
+    OldRequest,
+    /// It signs that request for another conversation.
+    SignsForOthers,
+    /// It ends each session as soon as somebody listens to it.
+    EndsAll,
+    /// It thinks for a second before it says how it is.
+    Slow,
+}
+
 /// What a device keeps when it is without power.
 #[derive(Clone)]
 pub struct Memory {
@@ -63,12 +77,17 @@ pub struct Memory {
     events: Vec<Value>,
     /// How many seconds it is silent at most.
     latest: u16,
-    /// Whether it answers with a request it has made for somebody else.
-    pub has_old_request: bool,
-    /// Whether it signs that request for another conversation.
-    pub signs_for_others: bool,
+    /// What it does in another way than others.
+    pub habits: BTreeSet<Habit>,
     /// How long whoever talks to it has to wait before he says it again.
     pause_ms: u32,
+    /// Where it says that it is, if it is reached by a detour.
+    pub seen_at: Option<SocketAddr>,
+    /// What it is too busy to tell.
+    pub hides: Vec<Attribute>,
+    /// Whether it is in the home of somebody else as well. That is number 1 of
+    /// its homes, and ours number 2.
+    pub has_other_home: bool,
 }
 
 struct State {
@@ -85,6 +104,8 @@ struct State {
     new_root: Option<Vec<u8>>,
     new_member: Option<Membership>,
     challenge: [u8; 16],
+    /// What it is told by whoever has seen that its code is another one.
+    told: Option<Vec<u8>>,
     asked: usize,
     given_up: usize,
     /// How long it may be silent, for whoever has subscribed last.
@@ -128,6 +149,7 @@ impl Memory {
             (at(0, 0x28, 8), Value::from("v2")),
             (at(0, 0x28, 10), Value::from("1.4.0")),
             (at(0, 0x28, 15), Value::from("SN-0001")),
+            (at(0, 0x3E, 5), Value::from(2_u8)),
             (at(0, 0x30, 0), Value::from(0_u64)),
             (at(0, 0x30, 3), Value::from(2_u8)),
         ]);
@@ -139,9 +161,11 @@ impl Memory {
             next_event: 1,
             events: Vec::new(),
             latest: 60,
-            has_old_request: false,
-            signs_for_others: false,
+            habits: BTreeSet::new(),
             pause_ms: 100,
+            seen_at: None,
+            hides: Vec::new(),
+            has_other_home: true,
         })
     }
 
@@ -239,6 +263,7 @@ impl Device {
             new_root: None,
             new_member: None,
             challenge: [0; 16],
+            told: None,
             asked: 0,
             wanted: 0,
             given_up: 0,
@@ -324,6 +349,26 @@ impl Device {
         (state.asked, state.given_up)
     }
 
+    /// What it was told when somebody had another code.
+    pub fn was_told(&self) -> Option<Vec<u8>> {
+        self.shared.state.lock().told.clone()
+    }
+
+    /// Where it really is.
+    pub fn address(&self) -> TestResult<SocketAddr> {
+        Ok(self.shared.link.address()?)
+    }
+
+    /// Whether it is still in the home of somebody else.
+    pub fn has_other_home(&self) -> bool {
+        self.shared.state.lock().memory.has_other_home
+    }
+
+    /// Be too busy to tell this.
+    pub fn hide(&self, at: Attribute) {
+        self.shared.state.lock().memory.hides.push(at);
+    }
+
     /// How many seconds it may be silent.
     pub fn may_be_silent(&self) -> u16 {
         self.shared.state.lock().wanted
@@ -358,6 +403,9 @@ impl Device {
         state.subscriptions.values().any(Session::is_open)
     }
 }
+
+/// In the place of a status: say nothing at all.
+pub const NO_ANSWER: u8 = 0xFF;
 
 /// What a command is answered with: the number and the fields of another one,
 /// nothing, or a status that says why not.
@@ -407,6 +455,17 @@ fn attribute_report(one: Attribute, value: Value) -> Value {
     named([(1, data)])
 }
 
+/// It is busy (`BUSY`), and does not say how it is.
+fn hidden(one: Attribute) -> Value {
+    let path = Value::list([
+        (2, Some(Value::from(one.endpoint))),
+        (3, Some(Value::from(one.cluster))),
+        (4, Some(Value::from(one.attribute))),
+    ]);
+    let status = named([(0, Value::from(0x9C_u8))]);
+    named([(0, named([(0, path), (1, status)]))])
+}
+
 fn success() -> Value {
     named([(0, Value::from(0_u8))])
 }
@@ -417,12 +476,21 @@ impl Shared {
         Ok(format!("{:016X}", self.link.address()?.port()))
     }
 
+    fn has(&self, habit: Habit) -> bool {
+        self.state.lock().memory.habits.contains(&habit)
+    }
+
+    fn place(&self) -> Result<SocketAddr, MatterError> {
+        let seen_at = self.state.lock().memory.seen_at;
+        seen_at.map_or_else(|| self.link.address(), Ok)
+    }
+
     fn announce_member(&self, member: &Membership) -> Result<(), MatterError> {
         let home = u64::from_be_bytes(member.home_name()?);
         let pause = self.state.lock().memory.pause_ms.to_string();
         let device = Announcement {
             instance: format!("{home:016X}-{:016X}", member.node()),
-            addresses: vec![self.link.address()?],
+            addresses: vec![self.place()?],
             text: BTreeMap::from([("SII".into(), pause.clone()), ("SAI".into(), pause)]),
         };
         self.network.announce(Kind::Member, device);
@@ -430,7 +498,7 @@ impl Shared {
     }
 
     fn announce(&self) -> Result<(), MatterError> {
-        let addresses = vec![self.link.address()?];
+        let addresses = vec![self.place()?];
         let (member, waiting) = {
             let state = self.state.lock();
             let product = || state.memory.product.clone();
@@ -503,7 +571,13 @@ impl Shared {
             .await?;
         let (device, pake2) = device.on_pake1(&call.receive(PATIENCE).await?.body)?;
         call.send(SECURE_CHANNEL, steps::PAKE2, pake2).await?;
-        let Ok(established) = device.on_pake3(&call.receive(PATIENCE).await?.body) else {
+        let last = call.receive(PATIENCE).await?;
+        if last.opcode == STATUS_REPORT {
+            // Whoever has called has seen that the code is another one.
+            self.state.lock().told = Some(last.body);
+            return Ok(());
+        }
+        let Ok(established) = device.on_pake3(&last.body) else {
             let no = vec![1, 0, 0, 0, 0, 0, 2, 0];
             call.send(SECURE_CHANNEL, STATUS_REPORT, no).await?;
             return Ok(());
@@ -600,7 +674,13 @@ impl Shared {
         attributes
             .into_iter()
             .filter(|(one, _)| is_asked(*one))
-            .map(|(one, value)| attribute_report(one, value))
+            .map(|(one, value)| {
+                if self.state.lock().memory.hides.contains(&one) {
+                    hidden(one)
+                } else {
+                    attribute_report(one, value)
+                }
+            })
             .collect()
     }
 
@@ -625,6 +705,9 @@ impl Shared {
             let events: Vec<_> = events.map(|event| named([(1, event.clone())])).collect();
             (reports, events, state.memory.latest)
         };
+        if self.has(Habit::Slow) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let id = u32::from(rand::random::<u16>()) + 1;
         send_report(&mut call, Some(id), reports, events).await?;
         let session = {
@@ -637,7 +720,7 @@ impl Shared {
             state.subscriptions.insert(id, session.clone());
             session
         };
-        drop(session);
+        let ends_all = self.has(Habit::EndsAll);
         let answer = named([
             (0, Value::from(id)),
             (2, Value::from(latest)),
@@ -645,6 +728,9 @@ impl Shared {
         ]);
         call.send(INTERACTION, opcode::SUBSCRIBE_RESPONSE, answer.to_bytes())
             .await?;
+        if ends_all {
+            session.close().await;
+        }
         Ok(())
     }
 
@@ -744,6 +830,9 @@ impl Shared {
         // A door is opened only by a command that was announced.
         let too_slow = command.cluster == 0x101 && !is_timed;
         let refused = refused.or_else(|| too_slow.then_some(0xC6));
+        if refused == Some(NO_ANSWER) {
+            return Ok(());
+        }
         let (answer, changes) = match refused {
             Some(status) => (Err(status), vec![]),
             None if command.endpoint == 0 => (self.join(command, &fields)?, vec![]),
@@ -857,7 +946,7 @@ impl Shared {
             }
             (0x3E, 4) => {
                 let key = KeyPair::generate();
-                let old = self.state.lock().memory.has_old_request;
+                let old = self.has(Habit::OldRequest);
                 let nonce = if old {
                     &[0; 32]
                 } else {
@@ -866,7 +955,7 @@ impl Shared {
                 let elements =
                     named([(1, Value::Bytes(request(&key)?)), (2, Value::from(nonce))]).to_bytes();
                 self.state.lock().new_key = Some(key);
-                let is_wrong = self.state.lock().memory.signs_for_others;
+                let is_wrong = self.has(Habit::SignsForOthers);
                 let challenge = if is_wrong { [0; 16] } else { challenge };
                 let signature = product.sign(&elements, &challenge)?;
                 let signature = Value::from(&signature[..]);
@@ -889,8 +978,22 @@ impl Shared {
             }
             (0x3E, 9) => (8, named([(0, Value::from(0_u8))])),
             (0x3E, 0x0A) => {
-                self.state.lock().memory.member = None;
-                (8, named([(0, Value::from(0_u8))]))
+                let mut state = self.state.lock();
+                let status = match fields.get(0).and_then(Value::number) {
+                    Some(1_u8) if state.memory.has_other_home => {
+                        state.memory.has_other_home = false;
+                        0_u8
+                    }
+                    Some(2) if state.memory.member.is_some() => {
+                        state.memory.member = None;
+                        state.is_waiting = true;
+                        0
+                    }
+                    _ => 11,
+                };
+                drop(state);
+                self.announce()?;
+                (8, named([(0, Value::from(status))]))
             }
             _ => return Ok(Err(0x81)),
         })))
