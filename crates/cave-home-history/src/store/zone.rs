@@ -80,7 +80,7 @@ impl Zone {
     /// When `day` begins: a little later than midnight where the clock is
     /// put forward at midnight.
     fn midnight(&self, day: Date) -> Option<i64> {
-        let start = day.to_zoned(self.0.clone()).ok()?.start_of_day().ok()?;
+        let start = day.to_zoned_datetime(self.0.clone()).ok()?.start_of_day().ok()?;
         Some(start.timestamp().as_millisecond())
     }
 }
