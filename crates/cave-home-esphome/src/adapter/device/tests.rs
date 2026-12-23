@@ -3,7 +3,7 @@
 //! clock stands still here and moves on when everybody waits, so that an hour
 //! takes no time. The network is a pipe.
 
-use super::{Claims, Device, Dial, Directory};
+use super::{Claims, Device, Dial, Directory, TARGET};
 use crate::adapter::channel::Channel;
 use crate::adapter::line::Refusal;
 use crate::adapter::wish::Wish;
@@ -16,6 +16,8 @@ use crate::messages::{
 };
 use cave_home_hub::{Home, HomeConfig};
 use futures::FutureExt;
+use parking_lot::Mutex;
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,6 +26,10 @@ use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::set_default;
+use tracing::{Metadata, Subscriber};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 type TestResult = Result<(), TestError>;
@@ -405,6 +411,88 @@ async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
         ..SwitchCommandRequest::default()
     };
     assert_eq!((frame.message_type, frame.payload), off.body());
+    bench.end().await
+}
+
+/// The log of this thread, one line for each sentence.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<String>>>);
+
+impl Log {
+    /// What has been said since the last look.
+    fn news(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock())
+    }
+}
+
+impl Visit for Log {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0.lock().push(format!("{value:?}"));
+        }
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.target() == TARGET
+    }
+
+    fn new_span(&self, _span: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut self.clone());
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+/// The hub tries again and again, and the log is for people.
+#[tokio::test(start_paused = true)]
+async fn the_log_says_each_reason_once() -> TestResult {
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let mut bench = Bench::new("log", None)?;
+    for _ in 0..10 {
+        bench.pause().await?;
+    }
+    let gone = "the device at `plug.example.com` cannot be reached; check that it has power and \
+                Wi-Fi";
+    assert_eq!(log.news(), [gone]);
+    // Now it is there, and says something strange.
+    for _ in 0..3 {
+        let mut channel = bench.connection().await?;
+        let strange = channel.send(vec![(HelloResponse::NUMBER, vec![0xff])]);
+        strange.await.map_err(|_| "it has gone")?;
+        while next(&mut channel).await.is_ok() {}
+    }
+    drop(bench.attempt().await?);
+    let strange = "the device at `plug.example.com` says something your home does not \
+                   understand; restart the device";
+    assert_eq!(log.news(), [strange]);
+
+    // It works for a while. The next time is a new one.
+    let mut plug = bench.plug(true).await?;
+    assert_eq!(log.news(), [gone]);
+    for _ in 0..4 {
+        sleep(Duration::from_secs(19)).await;
+        say(&mut plug, &PingRequest {}).await?;
+    }
+    // It sleeps, so nobody wonders where it is.
+    say(&mut plug, &DisconnectRequest {}).await?;
+    while next(&mut plug).await.is_ok() {}
+    for _ in 0..10 {
+        bench.pause().await?;
+    }
+    assert_eq!(log.news(), [""; 0]);
     bench.end().await
 }
 
