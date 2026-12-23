@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Names and values come from people and from devices, and can be anything.
+//! On a page they are text, never a part of the page itself.
+
+use crate::html::{self, Element, Node};
+use crate::{DEVICE_SIGN_IN, States, TestResult, pages};
+use cave_home_portal::area::{Area, Domain, Entity, Home};
+use cave_home_portal::autogen::auto_dashboard;
+use cave_home_portal::label::Lang;
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages};
+use cave_home_portal::theme::{Mode, Theme};
+use cave_home_portal::view_mode::ViewMode;
+use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::words;
+
+/// Names that would change the page if they were put into it as they are, in
+/// a text, in an attribute, in an address.
+fn unusual() -> Vec<String> {
+    [
+        "<b>Lamp</b>",
+        "<script>document.title = 'x'</script>",
+        "</li></ul></main>",
+        "\"><h1>x</h1>",
+        "\" onfocus=\"x()\" autofocus=\"",
+        "' onfocus='x()",
+        "Tom & Jerry",
+        "&lt;b&gt;",
+        "&amp;amp;",
+        "a\"b'c`d",
+        "javascript:x()",
+        "{}",
+        "%22%3E",
+        "#?/../x",
+        "Çalışma odası ışığı",
+        "Großraumküchenarbeitsflächenbeleuchtung",
+        "👨‍👩‍👧‍👦 Aile 🛋️",
+        "לסלון",
+        "مصباح غرفة المعيشة",
+        // An override of the direction that nobody ends.
+        "abc\u{202e}def",
+        "\u{200f}\u{2067}Lampe",
+        "two\nlines",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain([
+        "Donaudampfschifffahrtsgesellschaftskapitän".repeat(200),
+        "Lampe ".repeat(500).trim_end().to_owned(),
+    ])
+    .collect()
+}
+
+/// How a page is built, without its texts and values.
+fn shape(element: &Element) -> String {
+    let inner: String = element.elements().map(shape).collect();
+    let attributes: Vec<&str> = element
+        .attributes
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    format!("({} {attributes:?} {inner})", element.name)
+}
+
+/// A page where every name and value is `name`.
+fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Error>> {
+    let mut home = Home::new();
+    home.add_area(Area::new(name, name, name));
+    for (number, domain) in Domain::ALL.into_iter().enumerate() {
+        let id = format!("{number}{name}");
+        home.add_entity(Entity::new(id, name, domain, Some(name)));
+    }
+    let states: States = home
+        .entities()
+        .iter()
+        .map(|entity| {
+            let state = EntityState::on_off(name)
+                .with_number("value", 7.0)
+                .with_string("unit", name);
+            (entity.id.clone(), state)
+        })
+        .collect();
+    let theme = Theme::new(name, Mode::Light, "#336699").map_err(|error| format!("{error:?}"))?;
+    let page = Pages {
+        theme: &theme,
+        lang,
+        form_token: name,
+    }
+    .home(&HomeView {
+        home: &home,
+        dashboard: &auto_dashboard(&home, lang),
+        states: &states,
+        mode: ViewMode::default(),
+        device_sign_in: DEVICE_SIGN_IN,
+    });
+    Ok(html::document(&page)?)
+}
+
+#[test]
+fn a_name_is_text_wherever_it_stands() -> TestResult {
+    let plain = shape(&page_with("Lampe", Lang::De)?);
+    for name in unusual() {
+        let page = page_with(&name, Lang::De).map_err(|error| format!("{name:?}: {error}"))?;
+        assert_eq!(shape(&page), plain, "{name:?} changed the page");
+        assert_eq!(page.only("h1")?.words(), name);
+        assert_eq!(page.only("title")?.words(), name);
+        for heading in page.all("h3") {
+            assert_eq!(heading.words(), name);
+        }
+        for input in page.all("input") {
+            let value = input.get("value").ok_or("no value")?;
+            match input.get("name") {
+                Some("entity") => assert_eq!(value[1..], *name),
+                Some("token") => assert_eq!(value, name),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A name that runs from right to left, or that turns the direction, turns
+/// nothing around it: every one of them is alone in an element that is set
+/// apart from the text around it, `<bdi>` or `dir="auto"`.
+#[test]
+fn a_name_does_not_turn_the_text_around_it() -> TestResult {
+    let page = page_with("abc\u{202e}def", Lang::Tr)?;
+    let mut names = 0;
+    for element in page.only("body")?.everything() {
+        for child in &element.children {
+            let Node::Text(text) = child else { continue };
+            if !text.contains('\u{202e}') {
+                continue;
+            }
+            names += 1;
+            assert_eq!(element.children.len(), 1, "{element:?}");
+            assert!(
+                element.name == "bdi" || element.get("dir") == Some("auto"),
+                "{element:?}"
+            );
+        }
+    }
+    assert!(names > 20);
+    Ok(())
+}
+
+#[test]
+fn a_device_without_a_name_is_called_something() -> TestResult {
+    for lang in Lang::ALL {
+        for name in ["", "  ", "\t", "\u{200f}\u{200b}", "\u{feff}"] {
+            let mut home = Home::new();
+            home.add_area(Area::new("a", name, "sofa"));
+            home.add_entity(Entity::new("l", name, Domain::Light, Some("a")));
+            let states = States::from([("l".to_owned(), EntityState::on_off("on"))]);
+            let page = crate::page_of(&home, &states, lang)?;
+            let device = words::DEVICE_WITHOUT_NAME.text(lang);
+            assert_eq!(page.only("h3")?.words(), device, "{name:?}");
+            assert!(page.only("button")?.words().contains(device), "{name:?}");
+            let room = words::ROOM_WITHOUT_NAME.text(lang);
+            assert_eq!(page.only("h2")?.words(), room, "{name:?}");
+        }
+    }
+    Ok(())
+}
+
+/// HTML does not allow these at all, escaped or not.
+#[test]
+fn a_character_that_no_page_may_have_is_left_out() -> TestResult {
+    let theme = Theme::cave_home_default();
+    let entity = Entity::new(
+        "l",
+        "La\u{0}m\u{1b}[1mp\u{7f}e\u{85}",
+        Domain::Light,
+        None::<String>,
+    );
+    let tile = pages(&theme, Lang::De).tile(&entity, None);
+    assert_eq!(html::fragment(&tile)?.only("h3")?.words(), "Lam[1mpe");
+    Ok(())
+}
+
+/// Two devices never get the same place on the page, whatever they are
+/// called, and every place can be named in an address as it is.
+#[test]
+fn every_device_has_a_place_of_its_own() -> TestResult {
+    let ids = [
+        "a b", "a_b", "a~b", "a~20b", "a%20b", "a-b", "a.b", "A.b", "ä", "~", "", "\n", "é",
+        "e\u{301}",
+    ];
+    let mut home = Home::new();
+    for id in ids {
+        home.add_entity(Entity::new(id, "Lampe", Domain::Light, None::<String>));
+    }
+    let states: States = ids
+        .iter()
+        .map(|id| ((*id).to_owned(), EntityState::on_off("on")))
+        .collect();
+    // The reader refuses an id that is there twice.
+    let page = crate::page_of(&home, &states, Lang::En)?;
+    let places = page.all("li");
+    assert_eq!(places.len(), ids.len());
+    for place in places {
+        let id = place.get("id").ok_or("no id")?;
+        assert!(
+            id.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)),
+            "{id:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn what_a_person_typed_is_text_too() -> TestResult {
+    for name in unusual() {
+        let theme = Theme::new(&*name, Mode::Dark, "#336699").map_err(|e| format!("{e:?}"))?;
+        let pages = Pages {
+            theme: &theme,
+            lang: Lang::En,
+            form_token: &name,
+        };
+        let page = html::document(&pages.sign_in(Entry::Wrong { name: &name }))?;
+        let field = page
+            .all("input")
+            .into_iter()
+            .find(|input| input.get("name") == Some("name"))
+            .ok_or("no field for the name")?;
+        assert_eq!(field.get("value"), Some(name.as_str()));
+        let start = pages.home(&HomeView {
+            home: &Home::new(),
+            dashboard: &auto_dashboard(&Home::new(), Lang::En),
+            states: &States::new(),
+            mode: ViewMode::default(),
+            device_sign_in: DeviceSignIn {
+                address: &name,
+                name: &name,
+                password_file: &name,
+            },
+        });
+        let facts = html::document(&start)?;
+        let facts: Vec<String> = facts.all("dd").iter().map(|dd| dd.words()).collect();
+        assert_eq!(facts[..2], [name.clone(), name.clone()]);
+        assert!(facts[2].contains(&name));
+    }
+    Ok(())
+}

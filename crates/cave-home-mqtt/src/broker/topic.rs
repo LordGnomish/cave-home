@@ -1,20 +1,28 @@
 //! MQTT topic names, topic filters and wildcard matching (§4.7) plus
 //! shared-subscription filter parsing (§4.8.2). Clean-room from spec.
 
-/// §4.7.3 — a Topic Name (used in PUBLISH) must be at least one
-/// character, must not contain the wildcards `+` or `#`, and must not
-/// contain the null character U+0000.
-#[must_use]
-pub fn valid_topic_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains('+') && !name.contains('#') && !name.contains('\0')
+/// §4.7.3 — what holds for a Topic Name and a Topic Filter alike: at least
+/// one character `[MQTT-4.7.3-1]`, no U+0000 `[MQTT-4.7.3-2]`, and no more
+/// than 65,535 bytes `[MQTT-4.7.3-3]`. A longer one cannot arrive from the
+/// network, where two bytes hold the length; it can from inside the process.
+fn valid_topic_string(topic: &str) -> bool {
+    !topic.is_empty() && !topic.contains('\0') && u16::try_from(topic.len()).is_ok()
 }
 
-/// §4.7.1 — a Topic Filter (used in SUBSCRIBE) must be at least one
-/// character, contain no U+0000, and place any wildcards on their own
-/// level: `+` occupies a whole level, `#` is the final level only.
+/// §4.7.3 — a Topic Name (used in PUBLISH) must be 1 to 65,535 bytes long,
+/// must not contain the wildcards `+` or `#`, and must not contain the null
+/// character U+0000.
+#[must_use]
+pub fn valid_topic_name(name: &str) -> bool {
+    valid_topic_string(name) && !name.contains('+') && !name.contains('#')
+}
+
+/// §4.7.1 — a Topic Filter (used in SUBSCRIBE) must be 1 to 65,535 bytes
+/// long, contain no U+0000, and place any wildcards on their own level: `+`
+/// occupies a whole level, `#` is the final level only.
 #[must_use]
 pub fn valid_topic_filter(filter: &str) -> bool {
-    if filter.is_empty() || filter.contains('\0') {
+    if !valid_topic_string(filter) {
         return false;
     }
     let levels: Vec<&str> = filter.split('/').collect();

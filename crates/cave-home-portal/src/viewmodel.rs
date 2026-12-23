@@ -76,6 +76,32 @@ impl EntityState {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Whether there is something to show for a device of `domain`.
+    ///
+    /// A device that is reachable but has not reported is not "off", and a
+    /// lock not "unlocked": nobody knows. Where the tile shows a number, the
+    /// number is enough. A scene has nothing to report, so it can be run
+    /// without.
+    pub(crate) fn is_known(&self, domain: Domain) -> bool {
+        self.available
+            && !self.state.eq_ignore_ascii_case("unavailable")
+            && match domain {
+                Domain::Scene => true,
+                Domain::Climate => self.number("current_temperature").is_some(),
+                Domain::Sensor => self.has_state() || self.number("value").is_some(),
+                Domain::Cover => self.has_state() || self.number("position").is_some(),
+                _ => self.has_state(),
+            }
+    }
+
+    /// Whether the state token says anything. The home core says `unknown`
+    /// for a device that has not reported and `unavailable` for one that does
+    /// not answer.
+    pub(crate) fn has_state(&self) -> bool {
+        let nothing = ["", "unknown", "unavailable"];
+        !nothing.contains(&self.state.to_ascii_lowercase().as_str())
+    }
+
     fn is_truthy(&self) -> bool {
         matches!(
             self.state.to_ascii_lowercase().as_str(),
@@ -112,6 +138,41 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
+    /// Every action, for exhaustive iteration.
+    pub const ALL: [Self; 7] = [
+        Self::TurnOn,
+        Self::TurnOff,
+        Self::Open,
+        Self::Close,
+        Self::Lock,
+        Self::Unlock,
+        Self::Run,
+    ];
+
+    /// The word for the action in a form. It is the same in every language and
+    /// is not shown to anybody.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::TurnOn => "turn_on",
+            Self::TurnOff => "turn_off",
+            Self::Open => "open",
+            Self::Close => "close",
+            Self::Lock => "lock",
+            Self::Unlock => "unlock",
+            Self::Run => "run",
+        }
+    }
+
+    /// The action a word of a form stands for, `None` if it is none of them.
+    ///
+    /// The word comes from outside. Whether the device of the form has this
+    /// action at all is for the home to say.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.word() == word)
+    }
+
     /// The localised button caption.
     #[must_use]
     pub const fn caption(self, lang: Lang) -> &'static str {
@@ -147,10 +208,11 @@ pub struct Tile {
 ///
 /// This is the function the (deferred) live-state stream feeds, once per update.
 /// It is total: an unknown state or a missing attribute degrades to a safe,
-/// jargon-free status rather than erroring.
+/// jargon-free status rather than erroring. A device that has not reported is
+/// shown like one that does not answer, without an action.
 #[must_use]
 pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
-    if !state.available {
+    if !state.is_known(entity.domain) {
         return Tile {
             name: entity.name.clone(),
             status: Phrase::Unavailable.text(lang).to_string(),
@@ -226,15 +288,19 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 || Phrase::Unavailable.text(lang).to_string(),
                 format_temperature,
             );
-            let heating = !state.state.eq_ignore_ascii_case("off") && !state.state.is_empty();
+            let heating = state.has_state() && !state.state.eq_ignore_ascii_case("off");
             (status, heating, Vec::new())
         }
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
-                Some(v) => state
-                    .text("unit")
-                    .map_or_else(|| trim_float(v), |u| format!("{} {u}", trim_float(v))),
+                Some(v) => {
+                    let number = trim_float(v, lang);
+                    match state.text("unit") {
+                        Some(unit) => format!("{number} {unit}"),
+                        None => number,
+                    }
+                }
                 None if !state.state.is_empty() => state.state.clone(),
                 None => Phrase::Unavailable.text(lang).to_string(),
             };
@@ -274,15 +340,18 @@ fn format_temperature(celsius: f64) -> String {
 }
 
 /// Render a float without a trailing `.0` ("62" not "62.0"), keeping one
-/// decimal otherwise ("4.2").
-fn trim_float(v: f64) -> String {
+/// decimal otherwise: "4.2" in English, "4,2" in German and Turkish.
+fn trim_float(v: f64, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
     if (v.fract()).abs() < f64::EPSILON {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}")
+        return format!("{v:.0}");
+    }
+    let number = format!("{v:.1}");
+    match lang {
+        Lang::En => number,
+        Lang::De | Lang::Tr => number.replace('.', ","),
     }
 }
 
@@ -435,6 +504,57 @@ mod tests {
             tile(&e, &EntityState::unavailable(), Lang::Tr).status,
             "Yanıt vermiyor"
         );
+    }
+
+    #[test]
+    fn a_device_that_has_not_reported_is_not_shown_in_a_state() {
+        let silent = [
+            EntityState::on_off(""),
+            EntityState::on_off("unknown"),
+            EntityState::on_off("unavailable"),
+            EntityState::on_off("Unavailable"),
+        ];
+        for domain in Domain::ALL.into_iter().filter(|d| *d != Domain::Scene) {
+            for state in &silent {
+                let t = tile(&ent(domain), state, Lang::En);
+                assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
+                assert!(!t.active, "{domain:?}, {state:?}");
+                assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_scene_that_never_ran_can_be_run() {
+        // The state of a scene is when it ran last, and nobody knows that of
+        // a new one.
+        for state in ["", "unknown"] {
+            let t = tile(&ent(Domain::Scene), &EntityState::on_off(state), Lang::En);
+            assert_eq!(t.actions.len(), 1, "{state:?}");
+            assert_eq!(t.status, "", "{state:?}");
+        }
+        let gone = tile(
+            &ent(Domain::Scene),
+            &EntityState::on_off("unavailable"),
+            Lang::En,
+        );
+        assert_eq!(gone.status, "Not responding");
+        assert_eq!(gone.actions, [] as [Action; 0]);
+    }
+
+    #[test]
+    fn a_number_is_written_the_way_its_language_writes_it() {
+        let e = ent(Domain::Sensor);
+        let power = EntityState::on_off("")
+            .with_number("value", 4.25)
+            .with_string("unit", "kW");
+        assert_eq!(tile(&e, &power, Lang::En).status, "4.2 kW");
+        assert_eq!(tile(&e, &power, Lang::De).status, "4,2 kW");
+        assert_eq!(tile(&e, &power, Lang::Tr).status, "4,2 kW");
+        let whole = EntityState::on_off("").with_number("value", 62.0);
+        for lang in Lang::ALL {
+            assert_eq!(tile(&e, &whole, lang).status, "62");
+        }
     }
 
     #[test]
