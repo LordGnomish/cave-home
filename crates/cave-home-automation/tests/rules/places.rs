@@ -14,14 +14,14 @@ use crate::support::{Home, NOTHING, TestResult};
 /// A home with a kitchen, in which there are the entities of this list, and
 /// a device `oven` with the lamp `light.oven`.
 #[derive(Clone, Default)]
-struct Kitchen {
+pub struct Kitchen {
     there: Arc<Mutex<Vec<&'static str>>>,
     /// How often somebody has looked at everything there is.
     looks: Arc<AtomicUsize>,
 }
 
 impl Kitchen {
-    fn has(&self, entity_ids: &[&'static str]) {
+    pub fn has(&self, entity_ids: &[&'static str]) {
         *self.there.lock().unwrap_or_else(PoisonError::into_inner) = entity_ids.to_vec();
     }
 

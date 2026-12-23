@@ -13,6 +13,7 @@ use cave_home_automation::automation::{
 use cave_home_automation::clock::{Clock, TestClock};
 use cave_home_automation::event_bus::{FilterFn, ListenerFn};
 use cave_home_automation::scene::SceneRegistry;
+use cave_home_automation::script::ScriptContext;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, InMemoryEventBus, ListenerHandle, ServiceRegistry,
@@ -224,6 +225,12 @@ impl Home {
             calls,
             _listening: listening,
         }
+    }
+
+    /// What a script needs of the home.
+    pub fn script_home(&self) -> ScriptContext {
+        let (states, services) = (self.states.clone(), self.services.clone());
+        ScriptContext::new(states, services, self.bus(), Arc::default())
     }
 
     pub fn bus(&self) -> Arc<dyn EventBus> {
