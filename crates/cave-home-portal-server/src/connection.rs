@@ -48,8 +48,8 @@ mod tests {
     //! wait, so that what it shows is what was waited for.
 
     use crate::limits::{
-        LARGEST_FORM, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM, TIME_FOR_A_HEAD,
-        TIME_FOR_AN_ANSWER, WAITING_DEVICES,
+        LARGEST_FORM, LARGEST_HEAD, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM,
+        TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
     };
     use crate::sessions::{Cookie, Id};
     use crate::streams::Stream;
@@ -189,6 +189,45 @@ mod tests {
             assert!(heard.starts_with("HTTP/1.1 403"), "{heard}");
             assert_eq!(took, waits, "{length} bytes");
         }
+        Ok(())
+    }
+
+    /// It sends the whole request, whatever the answer is, and reads that when
+    /// it is done.
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_can_send_the_rest_of_what_is_refused() -> TestResult {
+        let hub = Hub::new()?;
+        let cookie = hub.signed_in()?;
+        for (beginning, status) in [
+            (head_of_a_form("/action", &cookie, LARGEST_FORM + 1), 403),
+            (head_of_a_form("/attic", &cookie, 1000), 404),
+            (format!("GET /{} HTTP/1.1", "x".repeat(LARGEST_HEAD)), 431),
+        ] {
+            let mut connection = hub.connect(ROOM);
+            let browser = &mut connection.browser;
+            browser.write_all(beginning.as_bytes()).await?;
+            sleep(TIME_TO_HEAR.saturating_sub(MOMENT)).await;
+            browser.write_all(&[b'x'; 1000]).await?;
+            let (heard, _) = rest(browser).await?;
+            let answer = format!("HTTP/1.1 {status}");
+            assert!(heard.starts_with(&answer), "{heard}");
+        }
+        Ok(())
+    }
+
+    /// Nobody is waited for at the stop who has had an answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_the_rest_of_what_is_refused() -> TestResult {
+        let hub = Hub::new()?;
+        let form = head_of_a_form("/action", &hub.signed_in()?, LARGEST_FORM + 1);
+        let mut connection = hub.connect(ROOM);
+        let browser = &mut connection.browser;
+        browser.write_all(form.as_bytes()).await?;
+        until(browser, "</html>").await?;
+        let begun = Instant::now();
+        connection.close.send(true)?;
+        connection.serving.await?;
+        assert_eq!(begun.elapsed(), Duration::ZERO);
         Ok(())
     }
 
