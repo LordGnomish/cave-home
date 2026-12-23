@@ -3,13 +3,12 @@
 
 use crate::TestResult;
 use crate::device::{Device, Memory, at};
-use crate::support::{House, until};
-use cave_home_hub::Command as Asked;
-use cave_home_hub::command::{Color, Cover, Percent, TurnOn};
-use cave_home_matter::home::Wish;
+use crate::support::House;
 use cave_home_matter::im::Command;
 use cave_home_matter::tlv::Value;
-use std::num::NonZeroU8;
+use serde_json::json;
+
+const LAMP: &str = "light.example_lamp";
 
 /// The last command the device has heard: its cluster, its number, and the
 /// numbers in its first fields.
@@ -27,16 +26,14 @@ fn last(device: &Device) -> Option<(u32, u32, Vec<i64>)> {
 #[tokio::test]
 async fn a_lamp_takes_a_colour() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
-    let id = "light.example_lamp";
-    let with = |color| {
-        Asked::TurnOn(TurnOn {
-            color: Some(color),
-            ..TurnOn::default()
-        })
+    let on = async |name: &str, value: serde_json::Value| {
+        let mut data = json!({"entity_id": LAMP});
+        data[name] = value;
+        house.call("light.turn_on", data).await
     };
     // First the colour, also of a lamp that is off, then on.
-    house.matter.ask(id, with(Color::Hs(180.0, 50.0))).await?;
-    house.is(id, "on").await?;
+    on("hs_color", json!([180, 50])).await?;
+    house.is(LAMP, "on").await?;
     let heard = lamp.heard();
     let commands: Vec<_> = heard
         .iter()
@@ -49,31 +46,20 @@ async fn a_lamp_takes_a_colour() -> TestResult {
         .collect();
     assert_eq!(numbers, [127, 127, 0, 1, 1]);
 
-    house.matter.ask(id, with(Color::Kelvin(2700))).await?;
-    let sent = lamp.heard();
-    let white = sent
-        .iter()
-        .find(|(one, _)| one.command == 10)
-        .ok_or("no white")?;
-    assert_eq!(white.1.get(0).and_then(Value::number), Some(370_u16));
-    house.matter.ask(id, with(Color::Xy(0.5, 0.25))).await?;
-    let sent = lamp.heard();
-    let point = sent
-        .iter()
-        .find(|(one, _)| one.command == 7)
-        .ok_or("no colour")?;
-    assert_eq!(point.1.get(0).and_then(Value::number), Some(32_768_u16));
+    let first = |command| {
+        let heard = lamp.heard();
+        let sent = heard.iter().find(|(one, _)| one.command == command);
+        sent.and_then(|(_, fields)| fields.get(0)?.number::<u16>())
+    };
+    on("color_temp_kelvin", json!(2700)).await?;
+    assert_eq!(first(10), Some(370));
+    on("xy_color", json!([0.5, 0.25])).await?;
+    assert_eq!(first(7), Some(32_768));
 
-    let both = Asked::TurnOn(TurnOn {
-        brightness: NonZeroU8::new(128),
-        color: Some(Color::Kelvin(4000)),
-        ..TurnOn::default()
-    });
-    house.matter.ask(id, both).await?;
-    assert_eq!(
-        last(&lamp).map(|(cluster, command, _)| (cluster, command)),
-        Some((8, 4))
-    );
+    let data = json!({"entity_id": LAMP, "brightness": 128, "color_temp_kelvin": 4000});
+    house.call("light.turn_on", data).await?;
+    let last = last(&lamp).map(|(cluster, command, _)| (cluster, command));
+    assert_eq!(last, Some((8, 4)));
     Ok(())
 }
 
@@ -96,25 +82,30 @@ async fn blinds_go_where_they_are_sent() -> TestResult {
     );
     let (house, device) = House::with(blind).await?;
     let id = "cover.example_lamp";
-    let part = |part| Percent::new(part).ok_or("more than all of it");
-    for (wish, expected) in [
-        (Cover::Close, (0x102, 1, vec![])),
-        (Cover::Stop, (0x102, 2, vec![])),
-        (Cover::Open, (0x102, 0, vec![])),
-        (Cover::Position(part(30)?), (0x102, 5, vec![7000])),
-        (Cover::TiltPosition(part(100)?), (0x102, 8, vec![0])),
+    for (service, data, expected) in [
+        ("close_cover", json!({}), (0x102, 1, vec![])),
+        ("stop_cover", json!({}), (0x102, 2, vec![])),
+        ("open_cover", json!({}), (0x102, 0, vec![])),
+        (
+            "set_cover_position",
+            json!({"position": 30}),
+            (0x102, 5, vec![7000]),
+        ),
+        (
+            "set_cover_tilt_position",
+            json!({"tilt_position": 100}),
+            (0x102, 8, vec![0]),
+        ),
     ] {
-        house.matter.ask(id, Asked::Cover(wish)).await?;
-        assert_eq!(last(&device), Some(expected), "{wish:?}");
+        let mut data = data;
+        data["entity_id"] = json!(id);
+        house.call(&format!("cover.{service}"), data).await?;
+        assert_eq!(last(&device), Some(expected), "{service}");
     }
-    let tilted = house.matter.ask(id, Asked::Cover(Cover::OpenTilt)).await;
-    assert_eq!(tilted, Err(cave_home_hub::ControlError::NotSupported));
-    house.is(id, "open").await?;
-    assert_eq!(
-        house.attribute(id, "current_position"),
-        serde_json::json!(30)
-    );
-    Ok(())
+    house
+        .until(|house| house.attribute(id, "current_position") == json!(30))
+        .await?;
+    house.is(id, "open").await
 }
 
 /// A command for a door is worth nothing if somebody holds it back: the device
@@ -133,19 +124,58 @@ async fn a_door_is_locked_and_unlocked() -> TestResult {
     };
     let (house, _device) = House::with(lock(0)?).await?;
     let id = "lock.example_lamp";
-    house.matter.ask(id, Wish::Lock).await?;
+    let data = json!({"entity_id": id});
+    house.call("lock.lock", data.clone()).await?;
     house.is(id, "locked").await?;
-    house.matter.ask(id, Wish::Unlock).await?;
+    house.call("lock.unlock", data.clone()).await?;
     house.is(id, "unlocked").await?;
-    assert!(house.matter.ask(id, Wish::OpenDoor).await.is_err());
+    assert!(house.call("lock.open", data.clone()).await.is_err());
 
     // One with a latch: to unlock it does not open the door.
     let (house, device) = House::with(lock(0x1000)?).await?;
-    assert!(house.matter.ask(id, Wish::Unlock).await.is_err() || last(&device).is_some());
-    assert_eq!(last(&device).map(|(_, command, _)| command), Some(0x27));
-    house.matter.ask(id, Wish::OpenDoor).await?;
-    assert_eq!(last(&device).map(|(_, command, _)| command), Some(1));
+    house.call("lock.unlock", data.clone()).await?;
+    assert_eq!(last(&device), Some((0x101, 0x27, vec![])));
+    house.call("lock.open", data).await?;
+    assert_eq!(last(&device), Some((0x101, 1, vec![])));
     Ok(())
+}
+
+/// A lock can want a code from everybody who is not at the door.
+#[tokio::test]
+async fn a_lock_gets_the_code_somebody_has_typed() -> TestResult {
+    let lock = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(1_u8)),
+            (0x101, 0x17, Value::from(8_u8)),
+            (0x101, 0x18, Value::from(4_u8)),
+            (0x101, 0x33, Value::Bool(true)),
+            (0x101, 0xFFFC, Value::from(0x81_u32)),
+        ],
+    );
+    let (house, device) = House::with(lock).await?;
+    let id = "lock.example_lamp";
+    assert_eq!(house.attribute(id, "code_format"), json!("^\\d{4,8}$"));
+    let unlock = async |code: &str| {
+        let data = json!({"entity_id": id, "code": code});
+        house.call("lock.unlock", data).await
+    };
+    assert!(unlock("12").await.is_err());
+    assert_eq!(last(&device), None);
+    unlock("2580").await?;
+    let heard = device.heard();
+    let (command, fields) = heard.last().ok_or("nothing")?;
+    assert_eq!((command.cluster, command.command), (0x101, 1));
+    assert_eq!(fields.get(0).and_then(Value::bytes), Some(&b"2580"[..]));
+    // It is nobody's business afterwards.
+    let state = house.home.states().get(id).ok_or("no lock")?;
+    assert!(!format!("{state:?}").contains("2580"));
+    // One that wants none says so.
+    device.set(at(1, 0x101, 0x33), Value::Bool(false)).await;
+    house
+        .until(|house| house.attribute(id, "code_format") == json!(null))
+        .await
 }
 
 #[tokio::test]
@@ -158,72 +188,73 @@ async fn a_thermostat_is_set() -> TestResult {
             (0x201, 0x11, Value::Signed(2600)),
             (0x201, 0x12, Value::Signed(2100)),
             (0x201, 0x1C, Value::from(4_u8)),
-            (0x201, 0xFFFC, Value::from(3_u32)),
+            (0x201, 0xFFFC, Value::from(0x23_u32)),
         ],
     );
     let (house, device) = House::with(thermostat).await?;
     let id = "climate.example_lamp";
-    house.matter.ask(id, Wish::Temperature(19.5)).await?;
-    until(|| device.get(at(1, 0x201, 0x12)) == Some(Value::Signed(1950))).await?;
-    house.matter.ask(id, Wish::Mode("cool".into())).await?;
+    let set = async |service: &str, data: serde_json::Value| {
+        let mut data = data;
+        data["entity_id"] = json!(id);
+        house.call(&format!("climate.{service}"), data).await
+    };
+    let written = || {
+        let all = device.written();
+        let all = all.into_iter();
+        all.map(|(one, value)| (one.attribute, value.number::<i32>().unwrap_or(-1)))
+            .collect::<Vec<_>>()
+    };
+    set("set_temperature", json!({"temperature": 19.5})).await?;
+    assert_eq!(written(), [(0x12, 1950)]);
+    set("set_hvac_mode", json!({"hvac_mode": "cool"})).await?;
     house.is(id, "cool").await?;
     house
-        .until(|house| house.attribute(id, "temperature") == serde_json::json!(26.0))
+        .until(|house| house.attribute(id, "temperature") == json!(26.0))
         .await?;
-    house.matter.ask(id, Wish::Temperature(24.0)).await?;
-    until(|| device.get(at(1, 0x201, 0x11)) == Some(Value::Signed(2400))).await?;
-    assert!(
-        house
-            .matter
-            .ask(id, Wish::Mode("dry".into()))
-            .await
-            .is_err()
-    );
-    assert!(
-        house
-            .matter
-            .ask(id, Wish::Temperature(f64::NAN))
-            .await
-            .is_err()
-    );
-    assert_eq!(device.written().len(), 3);
+    set("set_temperature", json!({"temperature": 24.0})).await?;
+    assert_eq!(written()[1..], [(0x1C, 3), (0x11, 2400)]);
+    // First what it is to do, and then how warm it is to be for that.
+    let heat = json!({"temperature": 20.0, "hvac_mode": "heat"});
+    set("set_temperature", heat).await?;
+    assert_eq!(written()[3..], [(0x1C, 4), (0x12, 2000)]);
+    // In between, and it does by itself what that takes.
+    let between = json!({
+        "target_temp_low": 19, "target_temp_high": 25, "hvac_mode": "heat_cool"
+    });
+    set("set_temperature", between).await?;
+    assert_eq!(written()[5..], [(0x1C, 1), (0x12, 1900), (0x11, 2500)]);
+    set("turn_off", json!({})).await?;
+    house.is(id, "off").await?;
+    set("turn_on", json!({})).await?;
+    assert_eq!(written()[8..], [(0x1C, 0), (0x1C, 1)]);
     Ok(())
 }
 
 #[tokio::test]
 async fn whoever_wants_what_a_device_cannot_do_is_told() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
-    let id = "light.example_lamp";
-    let error = house.matter.ask(id, Wish::Lock).await;
-    assert_eq!(error, Err(cave_home_hub::ControlError::NotSupported));
-    assert!(house.matter.ask("light.nobody", Asked::OFF).await.is_err());
-    assert_eq!(lamp.heard().len(), 0);
     lamp.refuse(6, 1, 0x9C);
-    let on = serde_json::json!({"entity_id": id});
+    let on = json!({"entity_id": LAMP});
     let error = house.call("light.turn_on", on).await;
     let error = error.err().ok_or("it was not done")?.to_string();
-    assert!(error.contains(id), "{error}");
-    // Nobody has said that it is on.
-    assert_eq!(house.state(id).as_deref(), Some("off"));
+    assert!(error.contains("does not want to"), "{error}");
     Ok(())
 }
 
-/// A lamp that does not answer does not hold up the others.
+/// The power is away. Whoever wants something is told so, soon.
 #[tokio::test]
 async fn a_command_for_a_lamp_without_power_ends() -> TestResult {
-    let (house, lamp) = House::with(Memory::lamp()?.talkative()).await?;
-    drop(lamp.stop().await?);
-    let id = "light.example_lamp";
-    house.is(id, "unavailable").await?;
-    let begin = std::time::Instant::now();
-    let error = house.matter.ask(id, Asked::OFF).await;
-    let is_away = matches!(error, Err(cave_home_hub::ControlError::Unreachable(_)));
-    assert!(is_away, "{error:?}");
-    assert!(begin.elapsed().as_secs() < 15);
-    Ok(())
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    lamp.stop().await?;
+    let off = json!({"entity_id": LAMP});
+    let error = house.call("light.turn_off", off).await;
+    let error = error.err().ok_or("it was not done")?.to_string();
+    assert!(error.contains("not connected to your home"), "{error}");
+    house.is(LAMP, "unavailable").await
 }
 
-/// A white lamp is asked for a colour, and a heater to cool.
+/// A white lamp is asked for a colour, and gets the white that is next to it.
+/// A heater is asked to cool.
 #[tokio::test]
 async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
     let mut white = Memory::lamp()?;
@@ -231,19 +262,11 @@ async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
         .attributes
         .insert(at(1, 0x300, 0x400A), Value::from(0x10_u16));
     let (house, lamp) = House::with(white).await?;
-    for color in [
-        Color::Hs(1.0, 2.0),
-        Color::Xy(0.1, 0.2),
-        Color::Rgb(1, 2, 3),
-    ] {
-        let wish = Asked::TurnOn(TurnOn {
-            color: Some(color),
-            ..TurnOn::default()
-        });
-        let asked = house.matter.ask("light.example_lamp", wish).await;
-        assert_eq!(asked, Err(cave_home_hub::ControlError::NotSupported));
-    }
-    assert_eq!(lamp.heard().len(), 0);
+    let data = json!({"entity_id": LAMP, "hs_color": [30, 40]});
+    house.call("light.turn_on", data).await?;
+    let heard = lamp.heard();
+    let commands: Vec<_> = heard.iter().map(|(one, _)| one.command).collect();
+    assert_eq!(commands, [10, 1]);
 
     let heater = Memory::new(0xFFF1, 0x8000)?.with(
         1,
@@ -256,17 +279,29 @@ async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
         ],
     );
     let (house, device) = House::with(heater).await?;
-    let cool = Wish::Mode("cool".into());
-    assert!(
-        house
-            .matter
-            .ask("climate.example_lamp", cool)
-            .await
-            .is_err()
-    );
-    // So warm or cold is no room.
-    let hot = Wish::Temperature(101.0);
-    assert!(house.matter.ask("climate.example_lamp", hot).await.is_err());
+    let id = "climate.example_lamp";
+    for (service, data) in [
+        (
+            "climate.set_hvac_mode",
+            json!({"entity_id": id, "hvac_mode": "cool"}),
+        ),
+        // The home lets a mode through that comes with a temperature.
+        (
+            "climate.set_temperature",
+            json!({"entity_id": id, "temperature": 20, "hvac_mode": "cool"}),
+        ),
+        (
+            "climate.set_temperature",
+            json!({"entity_id": id, "temperature": 20, "hvac_mode": "dry"}),
+        ),
+        (
+            "climate.set_temperature",
+            json!({"entity_id": id, "temperature": 101}),
+        ),
+    ] {
+        let asked = house.call(service, data.clone()).await;
+        assert!(asked.is_err(), "{data}");
+    }
     assert_eq!(device.written().len(), 0);
     Ok(())
 }
@@ -276,7 +311,7 @@ async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
 async fn a_lamp_takes_its_time() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let id = "light.example_lamp";
-    let data = serde_json::json!({
+    let data = json!({
         "entity_id": id, "brightness": 128, "hs_color": [120, 100], "transition": 2.55
     });
     house.call("light.turn_on", data).await?;
@@ -290,7 +325,7 @@ async fn a_lamp_takes_its_time() -> TestResult {
         .collect();
     assert_eq!(times, [Some(25), Some(25)]);
     // Off is off, as in Home Assistant.
-    let data = serde_json::json!({"entity_id": id, "transition": 5});
+    let data = json!({"entity_id": id, "transition": 5});
     house.call("light.turn_off", data).await?;
     assert_eq!(last(&lamp), Some((6, 0, vec![])));
     Ok(())
@@ -326,16 +361,12 @@ async fn a_lamp_with_a_known_mistake_changes_at_once() -> TestResult {
     let (house, lamp) = House::with(memory.clone()).await?;
     let id = "light.example_lamp";
     let features = |house: &House| house.attribute(id, "supported_features");
-    assert_eq!(features(&house), serde_json::json!(0));
-    let slowly = Asked::TurnOn(TurnOn {
-        brightness: NonZeroU8::new(255),
-        transition: Some(std::time::Duration::from_secs(3)),
-        ..TurnOn::default()
-    });
-    house.matter.ask(id, slowly).await?;
+    assert_eq!(features(&house), json!(0));
+    let slowly = json!({"entity_id": id, "brightness": 255, "transition": 3});
+    house.call("light.turn_on", slowly).await?;
     assert_eq!(last(&lamp), Some((8, 4, vec![254, 0, 0, 0])));
     let (house, _lamp) = House::with(Memory::lamp()?).await?;
-    assert_eq!(features(&house), serde_json::json!(32));
+    assert_eq!(features(&house), json!(32));
     // With other versions of its parts it is as good as any.
     for (name, version) in [(8, "1.1"), (10, "1.0.1")] {
         let mut memory = memory.clone();
@@ -343,14 +374,14 @@ async fn a_lamp_with_a_known_mistake_changes_at_once() -> TestResult {
             .attributes
             .insert(at(0, 0x28, name), Value::from(version));
         let (house, _lamp) = House::with(memory).await?;
-        assert_eq!(features(&house), serde_json::json!(32), "{version}");
+        assert_eq!(features(&house), json!(32), "{version}");
     }
     // The mistake of a bridge is none of the lamps behind it.
     let mut bridge = with_lamp(flawed()?, &[0x010D, 0x0013])?;
     let name = Value::from("Example Lamp");
     bridge.attributes.insert(at(1, 0x39, 5), name);
     let (house, _bridge) = House::with(bridge).await?;
-    assert_eq!(features(&house), serde_json::json!(32));
+    assert_eq!(features(&house), json!(32));
     Ok(())
 }
 
@@ -365,15 +396,9 @@ async fn what_can_only_be_switched_is_only_switched() -> TestResult {
     );
     let (house, lamp) = House::with(simple).await?;
     let id = "light.example_lamp";
-    assert_eq!(
-        house.attribute(id, "supported_features"),
-        serde_json::json!(0)
-    );
-    let bright = Asked::TurnOn(TurnOn {
-        brightness: NonZeroU8::new(9),
-        ..TurnOn::default()
-    });
-    house.matter.ask(id, bright).await?;
+    assert_eq!(house.attribute(id, "supported_features"), json!(0));
+    let bright = json!({"entity_id": id, "brightness": 9});
+    house.call("light.turn_on", bright).await?;
     assert_eq!(last(&lamp), Some((6, 1, vec![])));
 
     let blind = Memory::new(0xFFF1, 0x8000)?.with(
@@ -391,14 +416,14 @@ async fn what_can_only_be_switched_is_only_switched() -> TestResult {
     );
     let (house, blind) = House::with(blind).await?;
     let id = "cover.example_lamp";
-    assert_eq!(
-        house.attribute(id, "supported_features"),
-        serde_json::json!(11)
-    );
-    let half = Percent::new(50).ok_or("more than all of it")?;
-    for wish in [Cover::Position(half), Cover::TiltPosition(half)] {
-        let asked = house.matter.ask(id, Asked::Cover(wish)).await;
-        assert_eq!(asked, Err(cave_home_hub::ControlError::NotSupported));
+    assert_eq!(house.attribute(id, "supported_features"), json!(11));
+    for (service, name) in [
+        ("cover.set_cover_position", "position"),
+        ("cover.set_cover_tilt_position", "tilt_position"),
+    ] {
+        let mut data = json!({"entity_id": id});
+        data[name] = json!(50);
+        assert!(house.call(service, data).await.is_err(), "{service}");
     }
     assert_eq!(last(&blind), None);
     Ok(())

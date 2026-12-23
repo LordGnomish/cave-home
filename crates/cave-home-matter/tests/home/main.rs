@@ -16,7 +16,6 @@ mod joining;
 mod kinds;
 mod lamps;
 mod log;
-mod services;
 mod store;
 mod support;
 

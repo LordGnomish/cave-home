@@ -4,7 +4,7 @@
 use crate::TestResult;
 use crate::device::{Device, Memory, at};
 use crate::support::{House, until};
-use cave_home_hub::{Command, NewEntity};
+use cave_home_hub::NewEntity;
 use cave_home_matter::home::RemoveError;
 use cave_home_matter::store::{FILE_NAME, Store};
 use cave_home_matter::tlv::Value;
@@ -221,16 +221,17 @@ async fn a_device_that_is_lost_can_be_removed_as_well() -> TestResult {
 async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let memory = lamp.stop().await?;
+    let lamp_only = || json!({"entity_id": LAMP});
     let briefly = Duration::from_millis(100);
     // The first one is on its way, and the second one waits behind it.
     let (one, other) = tokio::join!(
-        tokio::time::timeout(briefly, house.matter.ask(LAMP, Command::ON)),
-        tokio::time::timeout(briefly, house.matter.ask(LAMP, Command::ON)),
+        tokio::time::timeout(briefly, house.call("light.turn_on", lamp_only())),
+        tokio::time::timeout(briefly, house.call("light.turn_on", lamp_only())),
     );
     assert!(one.is_err() && other.is_err(), "{one:?} {other:?}");
     let lamp = Device::start(memory, &house.network).await?;
     until(|| lamp.is_watched()).await?;
-    house.matter.ask(LAMP, Command::OFF).await?;
+    house.call("light.turn_off", lamp_only()).await?;
     let heard: Vec<_> = lamp.heard().iter().map(|(one, _)| one.command).collect();
     assert_eq!(heard, [0]);
     // One new session is enough for all of it.
@@ -297,5 +298,30 @@ async fn only_what_is_from_matter_can_be_removed() -> TestResult {
         "{removed:?}"
     );
     assert!(lamp.is_member());
+    Ok(())
+}
+
+/// Somebody has removed the lamp from the home, and something else has its id
+/// now. What the lamp says is not about that.
+#[tokio::test]
+async fn a_lamp_does_not_speak_for_what_has_its_id_now() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    house.home.remove_entity(LAMP)?;
+    let other = house.home.add(
+        NewEntity {
+            platform: "example".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "light".to_owned(),
+            name: "Example Lamp".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some(LAMP));
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    lamp.set(at(1, 8, 0), Value::from(9_u8)).await;
+    // The lamp is still a member, so it comes back, by another name.
+    house.is("light.example_lamp_2", "on").await?;
+    assert_eq!(house.state(LAMP).as_deref(), Some("unknown"));
     Ok(())
 }
