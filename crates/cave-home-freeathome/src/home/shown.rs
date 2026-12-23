@@ -236,12 +236,8 @@ impl Shown {
         let is_new = !self.home.entities().list().iter().any(|entry| {
             entry.platform == PLATFORM && entry.domain == key.0 && entry.unique_id == key.1
         });
-        let known_way = before.as_ref().and_then(|entity| entity.way.clone());
-        let way = thing.target.clone().map(|target| {
-            known_way
-                .filter(|way| way.target == target)
-                .unwrap_or_else(|| Arc::new(Way::new(self.link.clone(), target)))
-        });
+        let target = thing.target.clone();
+        let way = target.map(|target| Arc::new(Way::new(self.link.clone(), target)));
         // The services of the home ask lamps and switches, those of this crate
         // everything else.
         let is_switched = ["light", "switch"].contains(&thing.domain);
