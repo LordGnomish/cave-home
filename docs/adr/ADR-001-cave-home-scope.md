@@ -246,8 +246,8 @@ its own ADR with port-method classification.
   components + Z-Wave / Zigbee / Matter lock-domain bindings.
   See `docs/adr/ADR-016-lock.md`.
 - **ADR-017 — Robot vacuum (Valetudo).** `cave-home-vacuum`,
-  line-by-line port of Valetudo + HA vacuum-domain
-  integrations. See `docs/adr/ADR-017-vacuum.md`.
+  behavioural reimplementation of Valetudo's interface + HA
+  vacuum domain. See `docs/adr/ADR-017-vacuum.md`.
 - **ADR-018 — Doorbell + alarm panel.** `cave-home-doorbell` +
   `cave-home-alarm`, line-by-line port of HA doorbell
   integrations (Reolink, DoorBird, Ring RTSP-only) + alarm

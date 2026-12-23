@@ -36,11 +36,13 @@ mod sunspec;
 mod tasmota;
 mod vacuums;
 mod wled;
+mod zigbee;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
+use crate::orders::Orders;
 use cave_home_configuration::Configuration;
 use cave_home_hub::{BoxFuture, Home};
 use std::future::Future;
@@ -59,6 +61,7 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<zigbee::ZigbeeStick>(),
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
@@ -142,6 +145,8 @@ pub struct With {
     pub devices: Option<Clients>,
     /// The address of this computer for the phones of the family.
     pub address: String,
+    /// Here an adapter says that it takes orders of a person while it runs.
+    pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
 }
@@ -449,6 +454,7 @@ mod tests {
                 folder,
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
             }))
         }
@@ -459,6 +465,7 @@ mod tests {
                 folder: self.0.folder.clone(),
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
             }
         }

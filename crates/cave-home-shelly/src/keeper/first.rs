@@ -44,7 +44,11 @@ impl Keeper {
     async fn attend(&mut self, address: &Address, hello: &Hello) -> Result<Infallible, End> {
         let info = Info::read(hello).ok_or(End::Trouble(Trouble::Strange))?;
         // Before it is told a password: another device may be there now.
-        self.meets(&info.mac)?;
+        match self.meets(&info.mac) {
+            // One of this generation never calls: that was something else.
+            Err(End::Visits) => self.claims(&info.mac).await?,
+            other => other?,
+        }
         if !info.is_new_enough() {
             return Err(End::Trouble(Trouble::TooOld));
         }

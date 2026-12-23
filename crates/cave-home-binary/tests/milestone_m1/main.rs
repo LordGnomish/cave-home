@@ -26,6 +26,8 @@ mod esphome;
 mod helpers;
 mod light_strip;
 mod log;
+#[path = "../ports/mod.rs"]
+mod ports;
 mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]
@@ -34,3 +36,4 @@ mod stop;
 mod support;
 mod tasmota;
 mod wire;
+mod zigbee;

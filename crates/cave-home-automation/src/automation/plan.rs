@@ -448,20 +448,6 @@ pub enum Rounds {
     ForEach(Json),
 }
 
-impl Check {
-    /// The simple conditions somewhere in this one.
-    pub(crate) fn simple_parts(&self) -> Vec<Condition> {
-        match self {
-            Self::Simple(condition) => vec![condition.clone()],
-            Self::Enabled { check, .. } => check.simple_parts(),
-            Self::And(checks) | Self::Or(checks) | Self::Not(checks) => {
-                checks.iter().flat_map(Self::simple_parts).collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-}
-
 impl From<&Trigger> for Watched {
     fn from(trigger: &Trigger) -> Self {
         let side = |state: &Option<String>| {
