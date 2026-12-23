@@ -3,6 +3,7 @@
 //! computer, a real home in a folder of its own, and a client that says what a
 //! browser says.
 
+mod actions;
 mod client;
 mod connections;
 mod home_page;

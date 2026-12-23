@@ -2,16 +2,19 @@
 //! What the tests share: a data folder, and a home with its Portal in it.
 
 use crate::client::{Browser, Client};
-use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+};
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
 use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
@@ -94,6 +97,47 @@ pub fn settings(folder: &Path) -> (PortalConfig, Lines) {
     (config, lines)
 }
 
+/// What a device does when it is asked for something.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    /// It does it and reports its new state.
+    AsAsked,
+    /// It does not, for this reason.
+    Nothing(&'static ControlError),
+    /// It has no answer, not even that.
+    NotAnswer,
+}
+
+/// A device that notes what it is asked for.
+struct Device {
+    home: Home,
+    id: OnceLock<String>,
+    does: Does,
+    asked: UnboundedSender<Command>,
+}
+
+impl Control for Device {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let _ = self.asked.send(command);
+            match self.does {
+                Does::AsAsked => {
+                    let state = match command {
+                        Command::TurnOn { .. } => "on",
+                        Command::TurnOff => "off",
+                    };
+                    if let Some(id) = self.id.get() {
+                        let _ = self.home.report(id, state, Attributes::new());
+                    }
+                    Ok(())
+                }
+                Does::Nothing(reason) => Err(reason.clone()),
+                Does::NotAnswer => std::future::pending().await,
+            }
+        })
+    }
+}
+
 /// A home with its Portal, on a port of its own.
 pub struct Hub {
     pub home: Home,
@@ -153,18 +197,35 @@ impl Hub {
         name: &str,
         state: Option<(&str, Value)>,
     ) -> Result<String, TestError> {
-        let entity = NewEntity {
-            platform: "test".to_owned(),
-            unique_id: format!("{domain} {name}"),
-            domain: domain.to_owned(),
-            name: name.to_owned(),
-            device: None,
-        };
-        let id = self.home.add_entity(entity, None)?;
+        let id = self.home.add_entity(entity(domain, name), None)?;
         if let Some((state, attributes)) = state {
             self.report(&id, state, attributes)?;
         }
         Ok(id)
+    }
+
+    /// Add a device that can be switched and is `state`. Returns its id and
+    /// what it is asked for.
+    pub fn add_switched(
+        &self,
+        domain: &str,
+        name: &str,
+        state: &str,
+        does: Does,
+    ) -> Result<(String, UnboundedReceiver<Command>), TestError> {
+        let (sender, asked) = unbounded_channel();
+        let device = Arc::new(Device {
+            home: self.home.clone(),
+            id: OnceLock::new(),
+            does,
+            asked: sender,
+        });
+        let id = self
+            .home
+            .add_entity(entity(domain, name), Some(device.clone()))?;
+        device.id.set(id.clone())?;
+        self.report(&id, state, Value::Object(serde_json::Map::new()))?;
+        Ok((id, asked))
     }
 
     /// Have the device `id` report `state`, with an object of attributes.
@@ -178,5 +239,16 @@ impl Hub {
         within(self.portal.stop()).await??;
         within(self.home.stop()).await??;
         Ok(())
+    }
+}
+
+/// A device of the platform `test`.
+fn entity(domain: &str, name: &str) -> NewEntity {
+    NewEntity {
+        platform: "test".to_owned(),
+        unique_id: format!("{domain} {name}"),
+        domain: domain.to_owned(),
+        name: name.to_owned(),
+        device: None,
     }
 }

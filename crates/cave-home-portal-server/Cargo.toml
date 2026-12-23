@@ -36,6 +36,8 @@ thiserror   = "2"
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 
 [dev-dependencies]
+# The tests register services that no part of the home has yet.
+cave-home-automation = { path = "../cave-home-automation" }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 
 [lints]

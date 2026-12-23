@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The end: nothing of the Portal runs any more, and its port is free.
 
-use crate::support::{Hub, Scratch, TestResult, settings, within};
+use crate::support::{Does, Hub, Scratch, TestResult, settings, within};
 use cave_home_hub::{Home, HomeConfig};
 use cave_home_portal_server::PreparedPortal;
 use std::net::UdpSocket;
@@ -66,6 +66,33 @@ async fn a_portal_that_is_only_dropped_ends_as_well() -> TestResult {
     assert_eq!(client.rest().await?, "");
     TcpListener::bind(address).await?;
     within(home.stop()).await??;
+    Ok(())
+}
+
+/// Requests that are being answered have a few seconds. Then the stop goes on
+/// without them.
+#[tokio::test]
+async fn a_device_that_does_not_answer_holds_up_no_stop() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (lamp, mut asked) = hub.add_switched("light", "Lamp", "off", Does::NotAnswer)?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    let pressed = tokio::spawn(async move {
+        let fields = [
+            ("entity", &*lamp),
+            ("action", "turn_on"),
+            ("token", &*token),
+        ];
+        let answer = browser.post("/action", &fields).await;
+        answer.map_err(|error| error.to_string())
+    });
+    within(asked.recv()).await?.ok_or("nobody was asked")?;
+    let address = hub.address;
+    hub.stop().await?;
+    TcpListener::bind(address).await?;
+    let answer = within(pressed).await??;
+    assert!(answer.is_err(), "the stop has waited for it: {answer:?}");
     Ok(())
 }
 
