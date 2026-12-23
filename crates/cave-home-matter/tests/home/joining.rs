@@ -3,6 +3,7 @@
 
 use crate::TestResult;
 use crate::device::{DIGITS, Device, Habit, Memory, NO_ANSWER, at};
+use crate::relay::Relay;
 use crate::support::{Folder, House, until};
 use cave_home_matter::attestation::{Maker, NotGenuine, Trusted, WhoSigned};
 use cave_home_matter::commissioner::{Added, Hub, JoinError};
@@ -318,4 +319,63 @@ async fn a_device_with_nothing_to_show_can_be_removed() -> TestResult {
     assert!(house.matter.remove_device(&added.id).await.is_err());
     assert!(house.matter.remove_device("lamp").await.is_err());
     Ok(())
+}
+
+/// The device belongs to the home, and its last word about that gets lost.
+#[tokio::test]
+async fn a_lost_last_answer_is_asked_for_again() -> TestResult {
+    let house = House::new().await?;
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::LosesLastAnswer);
+    let lamp = Device::start(memory, &house.network).await?;
+    let added = house.matter.add(DIGITS).await?;
+    assert_eq!(added.entities, ["light.example_lamp"]);
+    assert!(lamp.is_member());
+    Ok(())
+}
+
+/// It says nothing at the end, but takes note that nobody goes on.
+#[tokio::test]
+async fn a_device_that_does_not_finish_is_not_in_the_home() -> TestResult {
+    let house = House::new().await?;
+    let lamp = Device::start(Memory::lamp()?, &house.network).await?;
+    lamp.refuse(0x30, 4, NO_ANSWER);
+    let added = house.matter.add(DIGITS).await;
+    assert!(
+        matches!(added, Err(AddError::Join(JoinError::Lost))),
+        "{added:?}"
+    );
+    assert!(!lamp.is_member());
+    assert_eq!(house.matter.devices().await, []);
+    lamp.refuse(0x30, 4, 0);
+    house.matter.add(DIGITS).await?;
+    assert!(lamp.is_member());
+    Ok(())
+}
+
+/// The network fails at the very end, so nobody knows how it went. The home
+/// remembers the device, and has it when it answers.
+#[tokio::test]
+async fn a_device_that_may_belong_to_the_home_is_not_forgotten() -> TestResult {
+    let relay = Relay::new().await?;
+    let house = House::new().await?;
+    let mut memory = Memory::lamp()?;
+    memory.seen_at = Some(relay.address);
+    memory.habits.insert(Habit::LosesLastAnswer);
+    let lamp = Device::start(memory, &house.network).await?;
+    relay.leads_to(lamp.address()?);
+    let cut = async {
+        until(|| lamp.is_member()).await?;
+        relay.cut(true);
+        TestResult::Ok(())
+    };
+    let (added, cut) = tokio::join!(house.matter.add(DIGITS), cut);
+    cut?;
+    assert!(
+        matches!(added, Err(AddError::Join(JoinError::Unsure))),
+        "{added:?}"
+    );
+    assert_eq!(house.matter.devices().await.len(), 1);
+    relay.cut(false);
+    house.is("light.example_lamp", "off").await
 }

@@ -9,19 +9,18 @@
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/extensions/{type_cast,math,state}.py`
 
 use std::cmp::Ordering;
-use std::sync::Arc;
 
 use minijinja::value::{Kwargs, Rest, Value, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, filters};
 
 use super::operators::{COMPARE, MINUS, POWER, PRODUCT, SUM};
+use super::{dates, lists, text};
 use crate::num::i64_to_f64;
-use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, StateMachine};
 
-type Answer = Result<Value, Error>;
+pub type Answer = Result<Value, Error>;
 
-/// Puts everything of this file into `env`, with the states of `sm`.
-pub(super) fn register(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
+/// Puts everything of this file into `env`.
+pub fn register(env: &mut Environment<'static>) {
     env.add_function(COMPARE, |parts: Rest<Value>| compare(&parts));
     env.add_function(SUM, |parts: Rest<Value>| in_turn(&parts, added));
     env.add_function(PRODUCT, |parts: Rest<Value>| in_turn(&parts, multiplied));
@@ -32,7 +31,7 @@ pub(super) fn register(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
         float(&value, &Given::new(given, &["default"])?)
     });
     env.add_filter("int", |value: Value, given: Rest<Value>| {
-        int(&value, &Given::new(given, &["default"])?)
+        int(&value, &Given::new(given, &["default", "base"])?)
     });
     env.add_filter("round", |value: Value, given: Rest<Value>| {
         round(
@@ -41,17 +40,29 @@ pub(super) fn register(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
         )
     });
     env.add_filter("abs", |value: Value| absolute(&value));
-    env.add_filter("sum", |value: Value| sum(&value));
+    env.add_filter("sum", |value: Value, given: Rest<Value>| {
+        let given = Given::new(given, &["attribute", "start"])?;
+        sum(&value, &given)
+    });
+    let is_number = |value: Value| lists::is_number(&value);
+    env.add_function("is_number", is_number);
+    env.add_filter("is_number", is_number);
+    env.add_test("is_number", is_number);
     env.add_filter("first", |value: Value| {
         items(&value).map(|items| items.into_iter().next().unwrap_or(Value::UNDEFINED))
     });
     env.add_filter("last", |value: Value| {
         items(&value).map(|items| items.into_iter().last().unwrap_or(Value::UNDEFINED))
     });
-    env.add_filter("min", |value: Value| most(&value, Ordering::Less));
-    env.add_filter("max", |value: Value| most(&value, Ordering::Greater));
+    for (name, wanted) in [("min", Ordering::Less), ("max", Ordering::Greater)] {
+        env.add_filter(name, move |value: Value, given: Rest<Value>| {
+            let given = Given::new(given, &["case_sensitive", "attribute"])?;
+            most_of(items(&value)?, wanted, &By::new(&given))
+        });
+    }
     env.add_filter("sort", |value: Value, given: Rest<Value>| {
-        sort(&value, &Given::new(given, &["reverse"])?)
+        let names = &["reverse", "case_sensitive", "attribute"];
+        sort(&value, &Given::new(given, names)?)
     });
 
     for (names, operator) in [
@@ -90,7 +101,6 @@ pub(super) fn register(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
     env.add_test("iterable", |value: Value| is_iterable(&value));
 
     register_lists(env);
-    register_states(env, sm);
 }
 
 /// The filters that go through a list are the engine's. What differs is what
@@ -134,71 +144,19 @@ fn register_lists(env: &mut Environment<'static>) {
     }
 }
 
-/// The functions for states can stand behind a list as well, as a filter or
-/// as a test: `select('is_state', 'on')`, `map('states')`.
-fn register_states(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
-    let states = sm.clone();
-    let is_state = move |id: &str, wanted: Value| {
-        let state = states.get(id).map(|state| state.state);
-        state.is_some_and(|state| is_one_of(&state, &wanted))
-    };
-    env.add_function("is_state", is_state.clone());
-    env.add_test("is_state", is_state);
-
-    let states = sm.clone();
-    let has_value = move |id: &str| {
-        let state = states.get(id).map(|state| state.state);
-        state.is_some_and(|state| !matches!(state.as_str(), STATE_UNAVAILABLE | STATE_UNKNOWN))
-    };
-    env.add_function("has_value", has_value.clone());
-    env.add_filter("has_value", has_value.clone());
-    env.add_test("has_value", has_value);
-
-    let states = sm.clone();
-    env.add_filter("states", move |id: &str| {
-        let state = states.get(id).map(|state| state.state);
-        state.unwrap_or_else(|| STATE_UNKNOWN.to_owned())
-    });
-    let states = sm.clone();
-    let attribute = move |id: &str, name: &str| {
-        let state = states.get(id);
-        let value = state.and_then(|state| state.attributes.get(name).map(Value::from_serialize));
-        value.unwrap_or_else(|| Value::from(()))
-    };
-    env.add_function("state_attr", attribute.clone());
-    env.add_filter("state_attr", attribute);
-
-    let is_number = |value: Value| real(&value).is_some_and(f64::is_finite);
-    env.add_function("is_number", is_number);
-    env.add_filter("is_number", is_number);
-    env.add_test("is_number", is_number);
-}
-
-/// Whether `state` is the one that is wanted, or one of a list of them.
-///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/extensions/state.py::is_state`
-fn is_one_of(state: &str, wanted: &Value) -> bool {
-    let is_it = |wanted: &Value| wanted.as_str() == Some(state);
-    is_it(wanted)
-        || (wanted.kind() == ValueKind::Seq
-            && wanted
-                .try_iter()
-                .is_ok_and(|mut wanted| wanted.any(|wanted| is_it(&wanted))))
-}
-
-fn error(text: impl Into<String>) -> Error {
+pub fn error(text: impl Into<String>) -> Error {
     Error::new(ErrorKind::InvalidOperation, text.into())
 }
 
 /// The arguments behind a filter, by their place or by their name.
-struct Given {
+pub struct Given {
     by_place: Vec<Value>,
     by_name: Option<Kwargs>,
     names: &'static [&'static str],
 }
 
 impl Given {
-    fn new(given: Rest<Value>, names: &'static [&'static str]) -> Result<Self, Error> {
+    pub fn new(given: Rest<Value>, names: &'static [&'static str]) -> Result<Self, Error> {
         let mut by_place = given.0;
         let has_names = by_place.last().is_some_and(Value::is_kwargs);
         let by_name = has_names.then(|| by_place.pop()).flatten();
@@ -219,24 +177,30 @@ impl Given {
     }
 
     /// The argument `name`, `none` as well.
-    fn get(&self, name: &str) -> Option<Value> {
+    pub fn get(&self, name: &str) -> Option<Value> {
         let place = self.names.iter().position(|known| *known == name)?;
         self.by_place.get(place).cloned().or_else(|| {
             let by_name = self.by_name.as_ref()?;
             by_name.has(name).then(|| by_name.get(name).ok())?
         })
     }
+
+    /// The argument `name` of `function`, which has to be there.
+    pub fn need(&self, function: &str, name: &str) -> Answer {
+        self.get(name)
+            .ok_or_else(|| error(format!("`{function}` needs `{name}`")))
+    }
 }
 
 /// A number, as Python tells whole ones from the others. Yes is 1, no is 0.
 #[derive(Debug, Clone, Copy)]
-enum Number {
+pub enum Number {
     Whole(i128),
     Real(f64),
 }
 
 impl Number {
-    fn of(value: &Value) -> Option<Self> {
+    pub fn of(value: &Value) -> Option<Self> {
         match value.kind() {
             ValueKind::Bool => Some(Self::Whole(i128::from(value.is_true()))),
             ValueKind::Number if value.is_integer() => {
@@ -253,7 +217,7 @@ impl Number {
     }
 
     /// The number as Python's `float`.
-    fn real(self) -> f64 {
+    pub fn real(self) -> f64 {
         match self {
             Self::Whole(whole) => i64::try_from(whole).map_or_else(
                 |_| whole.to_string().parse().unwrap_or(f64::NAN),
@@ -283,7 +247,7 @@ impl From<Number> for Value {
 }
 
 /// The whole part of `real`; `None` for one that is not finite.
-fn whole_part(real: f64) -> Option<i128> {
+pub fn whole_part(real: f64) -> Option<i128> {
     format!("{:.0}", real.trunc()).parse().ok()
 }
 
@@ -306,7 +270,7 @@ fn digits(text: &str) -> Option<String> {
 }
 
 /// Python's `float(value)`; `None` where that is an error.
-fn real(value: &Value) -> Option<f64> {
+pub fn real(value: &Value) -> Option<f64> {
     value.as_str().map_or_else(
         || Number::of(value).map(Number::real),
         |text| digits(text)?.parse().ok(),
@@ -317,7 +281,7 @@ fn real(value: &Value) -> Option<f64> {
 /// which need not be a number either.
 ///
 /// # Upstream: `homeassistant/helpers/template/helpers.py::raise_no_default`
-fn default_for(filter: &str, value: &Value, given: &Given) -> Answer {
+pub fn default_for(filter: &str, value: &Value, given: &Given) -> Answer {
     // What is not there at all has no default: `[] | first | float(0)`.
     if value.is_undefined() {
         return Err(Error::new(ErrorKind::UndefinedError, filter.to_owned()));
@@ -328,7 +292,7 @@ fn default_for(filter: &str, value: &Value, given: &Given) -> Answer {
 }
 
 /// # Upstream: `homeassistant/helpers/template/extensions/type_cast.py::forgiving_float`
-fn float(value: &Value, given: &Given) -> Answer {
+pub fn float(value: &Value, given: &Given) -> Answer {
     real(value).map_or_else(
         || default_for("float", value, given),
         |real| Ok(Value::from(real)),
@@ -336,14 +300,18 @@ fn float(value: &Value, given: &Given) -> Answer {
 }
 
 /// # Upstream: `homeassistant/helpers/template/extensions/type_cast.py::forgiving_int`
-fn int(value: &Value, given: &Given) -> Answer {
+pub fn int(value: &Value, given: &Given) -> Answer {
     let whole = value.as_str().map_or_else(
         || match Number::of(value)? {
             Number::Whole(whole) => Some(whole),
             Number::Real(real) => whole_part(real),
         },
         |text| {
-            let whole = digits(text)?.parse().ok();
+            let base = given.get("base").as_ref().and_then(Number::of);
+            let whole = match base {
+                Some(Number::Whole(base)) if base != 10 => based(&digits(text)?, base),
+                _ => digits(text)?.parse().ok(),
+            };
             whole.or_else(|| real(value).and_then(whole_part))
         },
     );
@@ -353,8 +321,31 @@ fn int(value: &Value, given: &Given) -> Answer {
     )
 }
 
+/// The whole number that `text` is in the numerals of `base`, with `0x` and
+/// the like in front of it or not. A base of 0 goes by that.
+fn based(text: &str, base: i128) -> Option<i128> {
+    let (sign, text) = text.strip_prefix('-').map_or_else(
+        || (1, text.strip_prefix('+').unwrap_or(text)),
+        |rest| (-1, rest),
+    );
+    let lower = text.to_lowercase();
+    let prefixed = [("0x", 16), ("0o", 8), ("0b", 2)]
+        .into_iter()
+        .find_map(|(prefix, of)| Some((lower.strip_prefix(prefix)?, of)));
+    let (text, base) = match prefixed {
+        Some((rest, of)) if base == of || base == 0 => (rest, of),
+        _ => (lower.as_str(), if base == 0 { 10 } else { base }),
+    };
+    let base = u32::try_from(base)
+        .ok()
+        .filter(|base| (2..=36).contains(base))?;
+    let is_plain = text.starts_with(|c: char| c.is_ascii_alphanumeric());
+    let whole = i128::from_str_radix(text, base).ok().filter(|_| is_plain);
+    whole.map(|whole| sign * whole)
+}
+
 /// # Upstream: `homeassistant/helpers/template/extensions/math.py::forgiving_round`
-fn round(value: &Value, given: &Given) -> Answer {
+pub fn round(value: &Value, given: &Given) -> Answer {
     let places = given.get("precision").unwrap_or_else(|| Value::from(0));
     let places = Number::of(&places).ok_or_else(|| error("`round` needs a number of places"))?;
     let Number::Whole(places) = places else {
@@ -410,11 +401,11 @@ fn is_all(value: &Value, belongs: fn(char) -> bool) -> bool {
     letters.peek().is_some() && letters.all(belongs)
 }
 
-fn absolute(value: &Value) -> Answer {
+pub fn absolute(value: &Value) -> Answer {
     match Number::of(value) {
         Some(Number::Whole(whole)) => Ok(Number::Whole(whole.saturating_abs()).into()),
         Some(Number::Real(real)) => Ok(Value::from(real.abs())),
-        None => Err(error(format!("{value:?} is no number"))),
+        None => dates::absolute(value).ok_or_else(|| error(format!("{value:?} is no number"))),
     }
 }
 
@@ -429,12 +420,15 @@ fn apart(operator: &str, left: &Value, right: &Value) -> Error {
 
 /// Which of two values comes first: numbers with numbers, texts with texts
 /// and lists with lists. `None` if neither does, as for `nan`.
-fn order(operator: &str, left: &Value, right: &Value) -> Result<Option<Ordering>, Error> {
+pub fn order(operator: &str, left: &Value, right: &Value) -> Result<Option<Ordering>, Error> {
     if let (Some(a), Some(b)) = (Number::of(left), Number::of(right)) {
         return Ok(a.compared_with(b));
     }
     if let (Some(a), Some(b)) = (left.as_str(), right.as_str()) {
         return Ok(Some(a.cmp(b)));
+    }
+    if let Some(order) = dates::order(left, right) {
+        return order.map(Some);
     }
     if left.kind() != ValueKind::Seq || right.kind() != ValueKind::Seq {
         return Err(apart(operator, left, right));
@@ -449,9 +443,12 @@ fn order(operator: &str, left: &Value, right: &Value) -> Result<Option<Ordering>
     }
 }
 
-fn is_equal(left: &Value, right: &Value) -> bool {
+pub fn is_equal(left: &Value, right: &Value) -> bool {
     if let (Some(a), Some(b)) = (Number::of(left), Number::of(right)) {
         return a.compared_with(b) == Some(Ordering::Equal);
+    }
+    if let Some(is_equal) = dates::equal(left, right) {
+        return is_equal;
     }
     if left.kind() != ValueKind::Seq || right.kind() != ValueKind::Seq {
         return left.kind() == right.kind() && left == right;
@@ -470,14 +467,14 @@ fn is_equal(left: &Value, right: &Value) -> bool {
 
 /// Whether `value` has things in it that can be gone through. A name that
 /// nobody has set has none, which is no error.
-fn is_iterable(value: &Value) -> bool {
+pub fn is_iterable(value: &Value) -> bool {
     !matches!(
         value.kind(),
         ValueKind::None | ValueKind::Bool | ValueKind::Number
     ) && value.try_iter().is_ok()
 }
 
-fn is_in(left: &Value, right: &Value) -> Result<bool, Error> {
+pub fn is_in(left: &Value, right: &Value) -> Result<bool, Error> {
     if let Some(text) = right.as_str() {
         let part = left.as_str().ok_or_else(|| apart("in", left, right))?;
         return Ok(text.contains(part));
@@ -534,6 +531,13 @@ fn too_large() -> Error {
 
 /// `signs` times `-` in front of `value`.
 fn minus(signs: u32, value: &Value) -> Answer {
+    if let Some(negative) = dates::negative(value) {
+        return Ok(if signs % 2 == 0 {
+            value.clone()
+        } else {
+            negative
+        });
+    }
     let number = Number::of(value).ok_or_else(|| error(format!("{value:?} is no number")))?;
     let number = match number {
         number if signs % 2 == 0 => number,
@@ -544,7 +548,7 @@ fn minus(signs: u32, value: &Value) -> Answer {
 }
 
 /// Numbers are added, texts and lists are put together.
-fn added(left: &Value, operator: &str, right: &Value) -> Answer {
+pub fn added(left: &Value, operator: &str, right: &Value) -> Answer {
     if let (Some(a), Some(b)) = (Number::of(left), Number::of(right)) {
         let sum = match (operator, a, b) {
             ("+", Number::Whole(a), Number::Whole(b)) => a.checked_add(b).map(Number::Whole),
@@ -553,6 +557,9 @@ fn added(left: &Value, operator: &str, right: &Value) -> Answer {
             (_, a, b) => Some(Number::Real(a.real() - b.real())),
         };
         return sum.map(Value::from).ok_or_else(too_large);
+    }
+    if let Some(sum) = dates::added(left, operator == "+", right) {
+        return sum;
     }
     if operator != "+" {
         return Err(apart(operator, left, right));
@@ -569,6 +576,19 @@ fn added(left: &Value, operator: &str, right: &Value) -> Answer {
 /// Numbers are multiplied and divided, and a text or a list can be repeated.
 fn multiplied(left: &Value, operator: &str, right: &Value) -> Answer {
     let (Some(a), Some(b)) = (Number::of(left), Number::of(right)) else {
+        if let Some(product) = dates::multiplied(left, operator, right) {
+            return product;
+        }
+        if let Some(format) = left.as_str().filter(|_| operator == "%") {
+            // Several values stand in brackets, which make a list here. For one
+            // place a list is one value.
+            let given = if right.kind() == ValueKind::Seq && text::places(format) != 1 {
+                items(right)?
+            } else {
+                vec![right.clone()]
+            };
+            return text::percent(format, given).map(Value::from);
+        }
         let repeated = repeated(left, right).or_else(|| repeated(right, left));
         return repeated
             .filter(|_| operator == "*")
@@ -646,37 +666,74 @@ fn repeated(value: &Value, times: &Value) -> Option<Value> {
 }
 
 /// The things in `value`, or an error if it has none.
-fn items(value: &Value) -> Result<Vec<Value>, Error> {
+pub fn items(value: &Value) -> Result<Vec<Value>, Error> {
     if !is_iterable(value) {
         return Err(error(format!("there is nothing in a {}", value.kind())));
     }
     Ok(value.try_iter()?.collect())
 }
 
-fn sum(value: &Value) -> Answer {
+fn sum(value: &Value, given: &Given) -> Answer {
+    let attribute = given.get("attribute").filter(|name| !name.is_none());
+    let start = given.get("start").unwrap_or_else(|| Value::from(0));
     let mut items = items(value)?.into_iter();
-    items.try_fold(Value::from(0), |sum, item| added(&sum, "+", &item))
+    items.try_fold(start, |sum, item| match &attribute {
+        Some(name) => added(&sum, "+", &item.get_item(name)?),
+        None => added(&sum, "+", &item),
+    })
 }
 
-/// `item` as it is put in order: texts without regard to upper case.
-fn sorted_by(item: &Value) -> Value {
-    item.as_str()
-        .map_or_else(|| item.clone(), |text| Value::from(text.to_lowercase()))
+/// By what things are put in order: themselves or something about them, texts
+/// without regard to upper case unless that is wanted.
+struct By {
+    attribute: Option<Value>,
+    is_exact: bool,
+}
+
+impl By {
+    fn new(given: &Given) -> Self {
+        Self {
+            attribute: given.get("attribute").filter(|name| !name.is_none()),
+            is_exact: given.get("case_sensitive").is_some_and(|yes| yes.is_true()),
+        }
+    }
+
+    fn key(&self, item: &Value) -> Answer {
+        let mut key = item.clone();
+        let attribute = self.attribute.as_ref().map(ToString::to_string);
+        for name in attribute.iter().flat_map(|name| name.split('.')) {
+            key = key.get_attr(name)?;
+        }
+        let lower = key
+            .as_str()
+            .filter(|_| !self.is_exact)
+            .map(str::to_lowercase);
+        Ok(lower.map_or(key, Value::from))
+    }
 }
 
 /// The smallest or the largest of the things in `value`, the first of equals.
-fn most(value: &Value, wanted: Ordering) -> Answer {
-    let mut most: Option<Value> = None;
-    for item in items(value)? {
+pub fn most(value: &Value, wanted: Ordering) -> Answer {
+    let by = By {
+        attribute: None,
+        is_exact: false,
+    };
+    most_of(items(value)?, wanted, &by)
+}
+
+fn most_of(items: Vec<Value>, wanted: Ordering, by: &By) -> Answer {
+    let mut most: Option<(Value, Value)> = None;
+    for item in items {
+        let key = by.key(&item)?;
         let is_more = match &most {
             None => true,
-            Some(most) => order("<", &sorted_by(&item), &sorted_by(most))? == Some(wanted),
+            Some((most, _)) => order("<", &key, most)? == Some(wanted),
         };
         if is_more {
-            most = Some(item);
+            most = Some((key, item));
         }
     }
-    Ok(most.unwrap_or(Value::UNDEFINED))
+    Ok(most.map_or(Value::UNDEFINED, |(_, item)| item))
 }
 
 fn sort(value: &Value, given: &Given) -> Answer {
@@ -688,8 +745,11 @@ fn sort(value: &Value, given: &Given) -> Answer {
     } else {
         Ordering::Less
     };
+    let by = By::new(given);
     let items = items(value)?.into_iter();
-    let items = items.map(|item| (sorted_by(&item), item)).collect();
+    let items = items
+        .map(|item| Ok((by.key(&item)?, item)))
+        .collect::<Result<_, Error>>()?;
     let is_before =
         |a: &(Value, Value), b: &(Value, Value)| Ok(order("<", &a.0, &b.0)? == Some(first));
     let sorted = in_order(items, &is_before)?;

@@ -7,9 +7,10 @@
 //! a computer without these files, or without this one, `jiff` has a copy.
 
 use jiff::Timestamp;
-use jiff::tz::{TimeZone, TimeZoneDatabase};
+use jiff::civil::DateTime;
+use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase};
 use thiserror::Error;
-use time::{OffsetDateTime, UtcOffset};
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 /// There is no time zone with this name.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -50,6 +51,41 @@ impl Zone {
         offset
             .and_then(|offset| moment.checked_to_offset(offset))
             .unwrap_or(moment)
+    }
+
+    /// The short name of the time there at `moment`: `CET`, or `+03`.
+    pub fn name_at(&self, moment: OffsetDateTime) -> String {
+        Timestamp::from_second(moment.unix_timestamp())
+            .map(|moment| self.0.to_offset_info(moment).abbreviation().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// How far the clocks of this place are from UTC when they show `wall`. A
+    /// time they show twice is the first of the two, and one they leave out
+    /// counts as if they had not been turned yet, both as in Python.
+    pub fn offset_at(&self, wall: PrimitiveDateTime) -> UtcOffset {
+        let civil = |number: u8| i8::try_from(number).unwrap_or(0);
+        let shown = DateTime::new(
+            i16::try_from(wall.year()).unwrap_or(i16::MAX),
+            civil(wall.month().into()),
+            civil(wall.day()),
+            civil(wall.hour()),
+            civil(wall.minute()),
+            civil(wall.second()),
+            0,
+        );
+        let offset = shown.map(
+            |shown| match self.0.to_ambiguous_timestamp(shown).offset() {
+                AmbiguousOffset::Unambiguous { offset } => offset,
+                AmbiguousOffset::Gap { before, .. } | AmbiguousOffset::Fold { before, .. } => {
+                    before
+                }
+            },
+        );
+        offset
+            .ok()
+            .and_then(|offset| UtcOffset::from_whole_seconds(offset.seconds()).ok())
+            .unwrap_or(UtcOffset::UTC)
     }
 
     /// When the clocks of this place are turned next, behind `moment`: from
