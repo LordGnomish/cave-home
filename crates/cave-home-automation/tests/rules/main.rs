@@ -9,6 +9,7 @@ mod changes;
 mod clock;
 mod ends;
 mod forms;
+mod functions;
 mod hours;
 mod lasting;
 mod limits;

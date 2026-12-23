@@ -1,0 +1,296 @@
+# numbers
+{{ '0x1F' | int(0, 16) }}
+{{ '1f' | int(base=16) }}
+{{ 'zz' | int(7, base=16) }}
+{{ '1010' | int(base=2) }}
+{{ '12.9' | int }}
+{{ int('5') + 1 }}
+{{ float('2.5') * 2 }}
+{{ float('x', 3) }}
+{{ float('x') }}
+{{ bool('on') }} {{ bool('off') }} {{ bool(0) }} {{ bool(2) }}
+{{ 'enable' | bool }}
+{{ 'maybe' | bool }}
+{{ 'maybe' | bool('x') }}
+{{ none | bool(false) }}
+{{ sqrt(16) }}
+{{ sqrt(-1, 'no') }}
+{{ sqrt(-1) }}
+{{ sin(0) }}
+{{ cos(0) }}
+{{ (pi * 100) | round(2) }}
+{{ log(8, 2) }}
+{{ 1000 | log(10) }}
+{{ log(0, 10, 'none') }}
+{{ (1 | atan) | round(4) }}
+{{ atan2(1, 1) | round(4) }}
+{{ average([1, 2, 4]) }}
+{{ average(1, 2) }}
+{{ [] | average(0) }}
+{{ [] | average }}
+{{ ['a'] | average(default='x') }}
+{{ [0.1, 0.2, 0.3] | average }}
+{{ median([3, 1, 2]) }}
+{{ median(4, 1, 2, 3) }}
+{{ [1, 2] | median }}
+{{ statistical_mode([1, 2, 2, 3]) }}
+{{ min(3, 1, 2) }}
+{{ max([3, 1, 2]) }}
+{{ max(numbers) }}
+{{ min(5) }}
+{{ clamp(15, 0, 10) }}
+{{ -5 | clamp(0, 10) }}
+{{ -5 | abs | clamp(0, 3) }}
+{{ wrap(370, 0, 360) }}
+{{ wrap(-10, 0, 360) }}
+{{ remap(5, 0, 10, 0, 100) }}
+{{ remap(15, 0, 10, 0, 100, edges='clamp') }}
+{{ remap(12, 0, 10, 0, 100, edges='wrap') }}
+{{ remap(12, 0, 10, 0, 100, edges='mirror') }}
+{{ remap(3.3, 0, 10, 0, 100, steps=4) }}
+{{ bitwise_and(12, 10) }}
+{{ 12 | bitwise_or(3) }}
+{{ 5 | add(2) }}
+{{ 'x' | add(2, 'd') }}
+{{ '4' | multiply(2.5) }}
+{{ 21 | ordinal }} {{ 12 | ordinal }} {{ 3 | ordinal }}
+{{ '%.1f' % 21.56 }}
+{{ '%d of %s' % (3, 'five') }}
+{{ '%05.1f|%-5s|%+d' | format(3.14159, 'ab', 7) }}
+{{ '%x %X %o' % (255, 255, 8) }}
+{{ '%s' % [1, 2] }}
+{{ '%d%%' % 50 }}
+{{ '%d' % 'x' }}
+{{ '%d %d' % 1 }}
+{{ '%(a)s' % {'a': 1} }}
+{{ '{:.2f} {}'.format(3.14159, 'x') }}
+{{ '{0} {1} {0}'.format('a', 'b') }}
+{{ '{:>6}|{:<6}|{:^6}|{:06.2f}|{:,}'.format('a', 'b', 'c', 3.14159, 1234567) }}
+{{ '{:.1%}'.format(0.256) }}
+{{ '%.3g %.3g %g' % (1234.5, 0.00001234, 100000) }}
+{{ '%e' % 12345.678 }}
+{{ 7 // 2 }} {{ -7 // 2 }} {{ 7 % 3 }} {{ 2 ** 10 }}
+{{ 1 if 5 > 3 > 1 else 0 }}
+{{ 5 > 10 > 'x' }}
+# choices
+{{ iif(true, 'a', 'b') }}
+{{ iif(false, 'a', 'b') }}
+{{ none | iif('a', 'b', 'c') }}
+{{ none | iif('a', 'b') }}
+{{ iif(ten > 5) }}
+{{ is_state('light.hall', 'on') | iif('open', 'shut') }}
+{{ typeof(1) }} {{ typeof('a') }} {{ typeof(1.5) }} {{ typeof([]) }} {{ typeof({}) }} {{ typeof(none) }} {{ typeof(true) }}
+{{ typeof(now()) }} {{ typeof(timedelta(1)) }}
+# lists
+{{ flatten([1, [2, [3, [4]]]]) }}
+{{ [1, [2, [3, [4]]]] | flatten(1) }}
+{{ 'abc' | flatten }}
+{{ intersect([1, 2, 3], [2]) }}
+{{ [1, 2] | difference([2]) }}
+{{ [1] | union([1]) }}
+{{ [1, 2] | symmetric_difference([2]) }}
+{{ combine({'a': 1}, {'b': 2, 'a': 3}) }}
+{{ {'a': {'b': 1}} | combine({'a': {'c': 2}}, recursive=True) }}
+{{ {'a': {'b': 1}} | combine({'a': {'c': 2}}) }}
+{{ combine(1) }}
+{{ [1, 2] | contains(2) }}
+{{ 'abc' is contains('b') }}
+{{ ['ab', 'cd'] | select('contains', 'b') | list }}
+{{ [1] is list }} {{ 'a' is list }} {{ (1, 2) is list }}
+{{ 'a' is string_like }}
+{{ now() is datetime }} {{ 1 is datetime }}
+{{ words | sort }}
+{{ words | sort(reverse=true) }}
+{{ words | sort(case_sensitive=true) }}
+{{ [{'n': 2}, {'n': 1}] | sort(attribute='n') | map(attribute='n') | list }}
+{{ [{'n': 2}, {'n': 1}] | max(attribute='n') }}
+{{ [{'n': 2}, {'n': 1}] | sum(attribute='n') }}
+{{ [1, 2] | sum(start=10) }}
+{{ block.items() | list }}
+{{ block.keys() | list }}
+{{ block.get('b') }} {{ block.get('x') }} {{ block.get('x', 5) }}
+{{ block.a.c[1] }}
+{{ block['b'] }}
+{{ block | to_json }}
+{{ [1, 'ä', none, true, 1.5] | to_json }}
+{{ [1, 'ä', none, true, 1.5] | to_json(ensure_ascii=true) }}
+{{ {'b': 1} | to_json(pretty_print=true) }}
+{{ {'b': [1, 'ü'], 'c': {}} | to_json(ensure_ascii=true, pretty_print=true) }}
+{{ '{"a": [1, 2]}' | from_json }}
+{{ ('{"a": [1, 2]}' | from_json).a[0] }}
+{{ 'no' | from_json }}
+{{ 'no' | from_json('d') }}
+{{ words[0] }} {{ words[-1] }} {{ words[1:] }}
+{{ words | join(', ') }}
+{{ words.index('A') }}
+{{ [1, 1, 2].count(1) }}
+{{ words | map('upper') | list }}
+{{ words | reject('eq', 'A') | list }}
+{{ numbers | select('gt', 0) | list | count }}
+{{ [3, 1] + [2] }}
+{{ range(3) | list }}
+{{ words | first }} {{ words | last }}
+{{ 'x' in words }} {{ 'A' in words }}
+{% set ns = namespace(total=0) %}{% for n in numbers %}{% set ns.total = ns.total + n %}{% endfor %}{{ ns.total }}
+{% for n in [1, 2, 3, 4] %}{% if n == 3 %}{% break %}{% endif %}{{ n }}{% endfor %}
+{% for n in [1, 2, 3] %}{% if n == 2 %}{% continue %}{% endif %}{{ n }}{% endfor %}
+{% macro twice(x) %}{{ x * 2 }}{% endmacro %}{{ twice(4) }}
+{{ dict(a=1, b='x') }}
+# texts
+{{ word.lower() }} {{ word.upper() }} {{ word.title() }} {{ word.capitalize() }}
+{{ word | title }} {{ word | capitalize }}
+{{ word.split(' ') }}
+{{ 'a,b,,c'.split(',') }}
+{{ '  a  b '.split() }}
+{{ 'a b c'.split(' ', 1) }}
+{{ 'a b c'.rsplit(' ', 1) }}
+{{ states('input_text.words').split(',') | map('trim') | list }}
+{{ ' x '.strip() }}|{{ 'xxaxx'.strip('x') }}|{{ 'xxa'.lstrip('x') }}
+{{ 'light.hall'.startswith('light.') }} {{ 'light.hall'.endswith(('a', 'l')) }}
+{{ 'light.hall'.removeprefix('light.') }}
+{{ 'a-b'.replace('-', '_') }}
+{{ 'abc'.find('c') }} {{ 'abc'.find('x') }}
+{{ '7'.zfill(3) }} {{ '-7'.zfill(3) }}
+{{ '12'.isdigit() }} {{ '1a'.isdigit() }}
+{{ ', '.join(['a', 'b']) }}
+{{ 'a.b.c'.partition('.') }}
+{{ 'abc' | truncate(2, true, '', 0) }}
+{{ 'one two three' | truncate(9, false, '…', 0) }}
+{{ 'one two' | wordcount }}
+{{ 'ab' | center(6) }}|
+{{ 'abc' | ord }}
+{{ 'a' | ord }}
+{{ words }}
+{{ block }}
+{{ ["it's"] }}
+{{ 'Open: ' ~ 5 ~ ' windows' }}
+{{ ('a' * 3) }}
+{{ 'abc'[1] }} {{ 'abc'[-1] }} {{ 'abc'[:2] }}
+{{ 'abc' | length }}
+{{ word | regex_match('abc') }}
+{{ word | regex_match('abc', ignorecase=true) }}
+{{ word | regex_match('d') }}
+{{ word | regex_search('dEf$') }}
+{{ 'a1b22' | regex_replace('[0-9]+', '#') }}
+{{ 'John Smith' | regex_replace('(\\w+) (\\w+)', '\\2, \\1') }}
+{{ 'a1b22' | regex_replace('(?<=b)\\d', 'x') }}
+{{ 'a1b22' | regex_findall('[0-9]+') }}
+{{ 'a1b22' | regex_findall('([a-z])([0-9]+)') }}
+{{ 'a1b22' | regex_findall_index('[0-9]+', 1) }}
+{{ 'a1b22' | regex_findall_index('[0-9]+', 5) }}
+{{ ['a1', 'b'] | select('search', '[0-9]') | list }}
+{{ ['a1', 'b'] | select('match', 'b') | list }}
+{{ 'a' | regex_search('(') }}
+# times
+{{ now() }}
+{{ utcnow() }}
+{{ now().hour }} {{ utcnow().hour }} {{ now().weekday() }} {{ now().isoweekday() }}
+{{ now().strftime('%H:%M %d.%m.%Y %A %a %B %b %j %p %I %y %U %W %V %%') }}
+{{ now().strftime('%-H:%-M %-d %e %z %Z %s') }}
+{{ now().date() }} {{ now().time() }}
+{{ now().isoformat() }}
+{{ now().timestamp() }}
+{{ now() - timedelta(hours=1) }}
+{{ now() + timedelta(days=90) }}
+{{ timedelta(days=1, hours=2, minutes=3) }}
+{{ timedelta(hours=-1) }}
+{{ timedelta(minutes=90).total_seconds() }}
+{{ timedelta(days=1, seconds=30).days }} {{ timedelta(days=1, seconds=30).seconds }}
+{{ timedelta(hours=1) * 2 }} {{ timedelta(hours=1) / 2 }} {{ timedelta(hours=1) / timedelta(minutes=20) }}
+{{ timedelta(hours=1) > timedelta(minutes=59) }}
+{{ -timedelta(hours=1) + timedelta(hours=2) }}
+{{ today_at('07:30') }}
+{{ today_at() }}
+{{ today_at('25:00') }}
+{{ now() > today_at('07:30') }}
+{{ today_at('07:30') < now() < today_at('23:00') }}
+{{ (now() - states.light.hall.last_changed).total_seconds() }}
+{{ (now() - states.light.hall.last_changed) > timedelta(minutes=5) }}
+{{ as_timestamp('2026-01-14 12:00:00') }}
+{{ as_timestamp('2026-01-14T12:00:00+00:00') }}
+{{ as_timestamp('2026-01-14') }}
+{{ as_timestamp('no') }}
+{{ as_timestamp('no', 5) }}
+{{ as_timestamp(now()) }}
+{{ '2026-01-14 12:00' | as_timestamp }}
+{{ as_datetime('2026-01-14 12:00:00') }}
+{{ as_datetime('2026-01-14T12:00:00Z') }}
+{{ as_datetime('2026-01-14T12:00:00.5+02:00') }}
+{{ as_datetime(1700000000) }}
+{{ as_datetime('no') }}
+{{ as_datetime(none, 'd') }}
+{{ as_datetime(states('sensor.bin')) | as_local }}
+{{ (as_datetime(states('sensor.bin')) - now()) }}
+{{ (as_datetime(states('sensor.bin')) - now()).total_seconds() / 3600 }}
+{{ as_datetime('2026-01-14 12:00:00') - now() }}
+{{ as_timedelta('PT10M') }} {{ '01:30:00' | as_timedelta }} {{ as_timedelta('x') }}
+{{ strptime('14.01.2026 08:05', '%d.%m.%Y %H:%M') }}
+{{ strptime('8:05 PM', '%I:%M %p').time() }}
+{{ strptime('x', '%d', 'd') }}
+{{ strptime('x', '%d') }}
+{{ 1700000000 | timestamp_custom('%H:%M') }}
+{{ 1700000000 | timestamp_custom('%H:%M', false) }}
+{{ 1700000000 | timestamp_custom }}
+{{ 1700000000 | timestamp_local }}
+{{ 1700000000.5 | timestamp_utc }}
+{{ 'x' | timestamp_utc('d') }}
+{{ relative_time(now() - timedelta(hours=2, minutes=5)) }}
+{{ relative_time(now() - timedelta(seconds=1)) }}
+{{ time_since(now() - timedelta(days=1, hours=2, minutes=50), 2) }}
+{{ time_since(now() - timedelta(minutes=90)) }}
+{{ time_until(now() + timedelta(days=45, hours=5), precision=3) }}
+{{ time_until(now() - timedelta(1)) }}
+{{ relative_time('x') }}
+{{ now().replace(hour=5, minute=0) }}
+{{ now().replace(hour=30) }}
+{{ (now() + timedelta(days=1)).date() }}
+{{ now().date() == as_datetime('2026-01-14 03:00').date() }}
+{{ now() == now() }}
+{{ (now().date() - as_datetime('2026-01-01').date()).days }}
+{{ now().month in [12, 1, 2] }}
+{{ (now().hour, now().minute) }}
+{{ now().isocalendar()[1] }}
+{{ as_local(utcnow()) }}
+{{ now().time() > strptime('16:00', '%H:%M').time() }}
+{{ now().tzinfo is none }}
+# states
+{{ states('sensor.cellar') }} {{ states.sensor.cellar.state }} {{ states['sensor.cellar'].state }}
+{{ states('sensor.cellar', with_unit=True) }}
+{{ states.sensor.cellar.state_with_unit }}
+{{ states('sensor.none') }}
+{{ states.sensor.none }}
+{{ states.sensor.none.state }}
+{{ states.light | map(attribute='entity_id') | sort }}
+{{ states.light | selectattr('state', 'eq', 'on') | list | count }}
+{{ states.light | rejectattr('state', 'eq', 'on') | map(attribute='name') | list }}
+{{ states | count }}
+{{ states | selectattr('domain', 'in', ['light', 'group']) | list | length }}
+{{ states.light.hall.attributes.brightness }}
+{{ states.light.hall.attributes.none }}
+{{ states.light.hall.attributes['friendly_name'] }}
+{{ states.light.porch.name }} {{ states.light.hall.name }} {{ states.light.hall.object_id }} {{ states.light.hall.domain }}
+{{ states.light.hall.last_changed }}
+{{ is_state('light.hall', ['on', 'off']) }}
+{{ is_state_attr('light.hall', 'brightness', 128) }} {{ is_state_attr('light.hall', 'none', none) }}
+{{ state_attr('sensor.cellar', 'deep').a[0] }}
+{{ ['light.hall', 'light.stairs'] | select('is_state', 'on') | list }}
+{{ ['light.hall', 'light.stairs'] | map('states') | list }}
+{{ ['light.hall', 'light.stairs'] | map('state_attr', 'friendly_name') | list }}
+{{ ['light.hall', 'light.stairs'] | select('is_state_attr', 'brightness', 128) | list }}
+{{ expand('group.lamps') | map(attribute='entity_id') | sort }}
+{{ expand(states.light) | selectattr('state', 'eq', 'on') | list | count }}
+{{ expand(['light.hall'], 'light.stairs') | list | count }}
+{{ has_value('sensor.lost') }} {{ has_value('sensor.cellar') }}
+{{ (states('sensor.cellar') | float) > 65 }}
+{{ states('sensor.lost') | float('unavailable') }}
+# rooms
+{{ areas() }}
+{{ area_id('Kitchen') }} {{ area_id('light.hall') }} {{ area_id('light.stairs') }} {{ area_id('none') }}
+{{ area_name('kitchen') }} {{ area_name('light.stairs') }}
+{{ area_entities('kitchen') }} {{ area_entities('Living room') }} {{ area_entities('none') }}
+{{ area_devices('kitchen') | count }}
+{{ device_id('light.hall') == device_id('Lamp') }}
+{{ device_name('light.hall') }} {{ device_name('light.stairs') }}
+{{ device_attr('light.hall', 'manufacturer') }} {{ device_attr('light.hall', 'none') }}
+{{ is_device_attr('light.hall', 'model', 'M1') }}
+{{ device_entities(device_id('light.hall')) }}

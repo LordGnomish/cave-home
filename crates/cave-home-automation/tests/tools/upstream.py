@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Runs courses of events in Home Assistant and says which actions its rules call.
+
+    python upstream.py courses.yaml > upstream.json
+
+It wants an environment with `homeassistant==2026.5.2`, `time-machine` and what
+the components ask for (see README.md). Time does not pass by itself: the loop
+puts its clock forward whenever nothing is left to do.
+"""
+
+import asyncio
+import datetime as dt
+import json
+import logging
+import selectors
+import sys
+import tempfile
+
+import time_machine
+import yaml
+
+logging.disable(logging.CRITICAL)
+
+
+class Turned(asyncio.SelectorEventLoop):
+    """A loop that never waits: the time it would wait passes at once."""
+
+    def __init__(self, start):
+        self.passed = 0.0
+        self.start = start
+        self.until = 0.0
+        self.travel = time_machine.travel(start, tick=False)
+        self.hands = self.travel.start()
+        super().__init__(Instant(self))
+
+    def time(self):
+        return 1000.0 + self.passed
+
+    def run_in_executor(self, executor, func, *args):
+        """Does it at once: the clock must not run ahead of another thread."""
+        done = self.create_future()
+        try:
+            done.set_result(func(*args))
+        except Exception as error:
+            done.set_exception(error)
+        return done
+
+    def turn(self, seconds):
+        self.passed += seconds
+        self.hands.move_to(self.start + dt.timedelta(seconds=self.passed))
+
+
+class Instant(selectors.DefaultSelector):
+    """Looks whether something is there, and turns the clock instead of waiting."""
+
+    def __init__(self, loop):
+        super().__init__()
+        self.loop = loop
+
+    def select(self, timeout=None):
+        found = super().select(0)
+        if found or timeout == 0:
+            return found
+        if timeout is not None and timeout > 0:
+            self.loop.turn(timeout)
+        return found
+
+
+def plain(value):
+    """A value of Python as JSON has it."""
+    if isinstance(value, dict):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [plain(item) for item in value]
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
+
+
+async def home_of(course, folder):
+    from homeassistant import loader
+    from homeassistant.config_entries import ConfigEntries
+    from homeassistant.core import CoreState, HomeAssistant
+    from homeassistant.helpers import (
+        area_registry, category_registry, condition, device_registry, entity, entity_registry,
+        floor_registry, issue_registry, label_registry, restore_state, translation, trigger,
+    )
+    from homeassistant.setup import async_setup_component
+
+    hass = HomeAssistant(folder)
+    hass.config.skip_pip = True
+    hass.config_entries = ConfigEntries(hass, {})
+    await hass.config.async_set_time_zone(course.get("zone", "UTC"))
+    loader.async_setup(hass)
+    entity.async_setup(hass)
+    translation.async_setup(hass)
+    for registry in (area_registry, category_registry, device_registry, entity_registry,
+                     floor_registry, issue_registry, label_registry):
+        if hasattr(registry, "async_setup") and registry is device_registry:
+            registry.async_setup(hass)
+        await registry.async_load(hass)
+    await restore_state.async_load(hass)
+    await trigger.async_setup(hass)
+    await condition.async_setup(hass)
+    hass.set_state(CoreState.running)
+    return hass, async_setup_component
+
+
+async def run(course, folder):
+    from homeassistant.core import SupportsResponse, callback
+
+    loop = asyncio.get_running_loop()
+    hass, setup = await home_of(course, folder)
+    calls = []
+
+    answers = course.get("answers", {})
+    for name in course.get("actions", []):
+        domain, service = name.split(".")
+        answer = answers.get(name)
+
+        async def handle(call, answer=answer):
+            if answer == "error":
+                from homeassistant.exceptions import HomeAssistantError
+                raise HomeAssistantError("it does not work")
+            return answer
+
+        kind = SupportsResponse.OPTIONAL if isinstance(answer, dict) else SupportsResponse.NONE
+        hass.services.async_register(domain, service, handle, supports_response=kind)
+
+    def set_state(entity_id, state):
+        if state is None:
+            hass.states.async_remove(entity_id)
+        elif isinstance(state, dict):
+            hass.states.async_set(entity_id, state["state"], state.get("attributes", {}))
+        else:
+            hass.states.async_set(entity_id, state)
+
+    for entity_id, state in course.get("states", {}).items():
+        set_state(entity_id, state)
+    from homeassistant.util.yaml import parse_yaml
+    begun = [None]
+
+    @callback
+    def called(event):
+        if event.data["domain"] in ("automation", "homeassistant", "persistent_notification") \
+                and event.data["domain"] + "." + event.data["service"] not in course.get("actions", []):
+            return
+        moment = 0.0 if begun[0] is None else round(loop.passed - begun[0], 3)
+        name = event.data["domain"] + "." + event.data["service"]
+        calls.append([moment, name, plain(event.data["service_data"])])
+
+    hass.bus.async_listen("call_service", called)
+    done = await setup(hass, "automation", {"automation": parse_yaml(course["rules"])})
+    if not done:
+        return "refused"
+    refused = [s.entity_id for s in hass.states.async_all("automation") if s.state == "unavailable"]
+    if refused:
+        return "refused"
+    # Everything the setup has started comes to its end, and the clock is put
+    # back to the moment at which the course begins.
+    for _ in range(20):
+        await asyncio.sleep(0)
+    begun[0] = loop.passed
+    for step in course["course"]:
+        if step.get("after"):
+            await asyncio.sleep(step["after"])
+        if "set" in step:
+            for entity_id, state in step["set"].items():
+                set_state(entity_id, state)
+        if "event" in step:
+            hass.bus.async_fire(step["event"], step.get("data", {}))
+        if "call" in step:
+            await hass.services.async_call(*step["call"].split("."), step.get("data", {}))
+        for _ in range(60):
+            await asyncio.sleep(0)
+    await hass.async_stop(force=True)
+    return calls
+
+
+def one(course):
+    start = dt.datetime.fromisoformat(course.get("start", "2026-01-14T12:00:00+00:00"))
+    loop = Turned(start)
+    asyncio.set_event_loop(loop)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            return loop.run_until_complete(run(course, folder))
+    finally:
+        loop.travel.stop()
+
+
+def main():
+    with open(sys.argv[1], encoding="utf-8") as file:
+        courses = yaml.safe_load(file)
+    wanted = sys.argv[2:]
+    found = {}
+    for course in courses:
+        if not wanted or course["name"] in wanted:
+            try:
+                found[course["name"]] = one(course)
+            except Exception as error:  # what it says is the finding
+                found[course["name"]] = f"{type(error).__name__}: {error}"
+    json.dump(found, sys.stdout, indent=1, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()
