@@ -184,3 +184,25 @@ async fn a_wait_for_a_value_waits_until_it_crosses_the_limit() -> TestResult {
     assert_eq!(home.called().await, ["notify.me"]);
     Ok(())
 }
+
+/// A file of the largest size has thousands of rules, and the home follows
+/// them all. Adding one does not look through the others.
+#[tokio::test(start_paused = true)]
+async fn thousands_of_rules_are_added_one_by_one() -> TestResult {
+    const MANY: usize = 5_000;
+    let mut home = Home::with(&[])?.with_entities();
+    let began = std::time::Instant::now();
+    for number in 0..MANY {
+        let name = format!("many {number}");
+        home.add(rule(
+            &name,
+            vec![becomes_on("binary_sensor.a")],
+            vec![],
+            vec![],
+        ))?;
+    }
+    let took = began.elapsed();
+    assert_eq!(home.states.all(Some("automation")).len(), MANY);
+    assert!(took.as_secs() < 20, "{took:?}");
+    Ok(())
+}

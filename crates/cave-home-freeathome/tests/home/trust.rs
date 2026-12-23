@@ -170,6 +170,7 @@ async fn nobody_reads_the_password_in_the_settings() -> TestResult {
     let refused = refused.err().ok_or("it has started")?;
     let text = format!("{refused} {refused:?} {settings:?}");
     assert!(text.contains("192.0.2.10"), "{text}");
+    assert!(text.contains("settings of their own"), "{text}");
     assert!(!text.contains(PASSWORD), "{text}");
     house.stop().await
 }
@@ -304,4 +305,21 @@ async fn every_connection_shows_its_certificate() -> TestResult {
         house.stop().await?;
     }
     Ok(())
+}
+
+/// Somebody has changed the password in the app. The connection that is open stays
+/// open, and the next question is not answered any more.
+#[tokio::test]
+async fn a_password_that_was_changed_is_said_at_once() -> TestResult {
+    let pace = Pace {
+        longest_pause: Duration::from_secs(120),
+        ..quick()
+    };
+    let house = House::with(AccessPoint::start().await?, pace).await?;
+    house.point.behave(|manners| manners.forgets_users = true);
+    let lamp = "light.kitchen_ceiling";
+    house.refused("light.turn_off", lamp, Value::Null).await?;
+    house.until_it_is(FreeAtHomeStatus::NotSignedIn).await?;
+    assert_eq!(house.state(lamp), "unavailable");
+    house.stop().await
 }

@@ -47,9 +47,11 @@ pub struct Failure {
 
 impl Failure {
     /// Whether the device has no such method. The documentation has no number
-    /// for that, only devices have.
+    /// for that. Most devices say 404, and a display on the wall says it with
+    /// -114, which is otherwise a service that is not there at the moment.
     pub fn is_unknown_method(&self) -> bool {
-        [404, -114].contains(&self.code) || self.message.contains("No handler")
+        let says = |words| self.message.contains(words);
+        self.code == 404 || says("No handler") || says("Method not found")
     }
 }
 
