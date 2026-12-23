@@ -487,6 +487,199 @@ messages! {
         1 key: fixed32;
         2 device_id: uint32;
     }
+
+    63 ListEntitiesMediaPlayerResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 supports_pause: bool;
+        10 device_id: uint32;
+        11 feature_flags: uint32;
+    }
+    64 MediaPlayerStateResponse {
+        1 key: fixed32;
+        2 state: int32;
+        3 volume: float;
+        4 muted: bool;
+        5 device_id: uint32;
+    }
+
+    94 ListEntitiesAlarmControlPanelResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 supported_features: uint32;
+        9 requires_code: bool;
+        10 requires_code_to_arm: bool;
+        11 device_id: uint32;
+    }
+    95 AlarmControlPanelStateResponse Eq {
+        1 key: fixed32;
+        2 state: int32;
+        3 device_id: uint32;
+    }
+
+    97 ListEntitiesTextResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 min_length: uint32;
+        9 max_length: uint32;
+        10 pattern: string;
+        11 mode: int32;
+        12 device_id: uint32;
+    }
+    98 TextStateResponse Eq {
+        1 key: fixed32;
+        2 state: string;
+        3 missing_state: bool;
+        4 device_id: uint32;
+    }
+
+    100 ListEntitiesDateResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_id: uint32;
+    }
+    101 DateStateResponse Eq {
+        1 key: fixed32;
+        2 missing_state: bool;
+        3 year: uint32;
+        4 month: uint32;
+        5 day: uint32;
+        6 device_id: uint32;
+    }
+
+    103 ListEntitiesTimeResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_id: uint32;
+    }
+    104 TimeStateResponse Eq {
+        1 key: fixed32;
+        2 missing_state: bool;
+        3 hour: uint32;
+        4 minute: uint32;
+        5 second: uint32;
+        6 device_id: uint32;
+    }
+
+    107 ListEntitiesEventResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_class: string;
+        9 event_types: string repeated;
+        10 device_id: uint32;
+    }
+    108 EventResponse Eq {
+        1 key: fixed32;
+        2 event_type: string;
+        3 device_id: uint32;
+    }
+
+    109 ListEntitiesValveResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_class: string;
+        9 assumed_state: bool;
+        10 supports_position: bool;
+        11 supports_stop: bool;
+        12 device_id: uint32;
+    }
+    110 ValveStateResponse {
+        1 key: fixed32;
+        2 position: float;
+        3 current_operation: int32;
+        4 device_id: uint32;
+    }
+
+    112 ListEntitiesDateTimeResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_id: uint32;
+    }
+    113 DateTimeStateResponse Eq {
+        1 key: fixed32;
+        2 missing_state: bool;
+        3 epoch_seconds: fixed32;
+        4 device_id: uint32;
+    }
+
+    116 ListEntitiesUpdateResponse Eq {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        5 icon: string;
+        6 disabled_by_default: bool;
+        7 entity_category: int32;
+        8 device_class: string;
+        9 device_id: uint32;
+    }
+    117 UpdateStateResponse {
+        1 key: fixed32;
+        2 missing_state: bool;
+        3 in_progress: bool;
+        4 has_progress: bool;
+        5 progress: float;
+        6 current_version: string;
+        7 latest_version: string;
+        8 title: string;
+        9 release_summary: string;
+        10 release_url: string;
+        11 device_id: uint32;
+    }
+
+    132 ListEntitiesWaterHeaterResponse {
+        1 object_id: string;
+        2 key: fixed32;
+        3 name: string;
+        4 icon: string;
+        5 disabled_by_default: bool;
+        6 entity_category: int32;
+        7 device_id: uint32;
+        8 min_temperature: float;
+        9 max_temperature: float;
+        10 target_temperature_step: float;
+        11 supported_modes: int32 repeated;
+        12 supported_features: uint32;
+    }
+    133 WaterHeaterStateResponse {
+        1 key: fixed32;
+        2 current_temperature: float;
+        3 target_temperature: float;
+        4 mode: int32;
+        5 device_id: uint32;
+        6 state: uint32;
+    }
 }
 
 /// Who the device is.
@@ -551,11 +744,8 @@ pub struct AreaInfo {
 }
 
 /// The numbers of the messages that list things this crate knows no more
-/// about: camera, siren, media player, alarm, text, date, time, event, valve,
-/// date with time, update, water heater, infrared and radio.
-const OTHER_THINGS: [u32; 14] = [
-    43, 55, 63, 94, 97, 100, 103, 107, 109, 112, 116, 132, 135, 148,
-];
+/// about: camera, siren, infrared and radio.
+const OTHER_THINGS: [u32; 4] = [43, 55, 135, 148];
 
 /// Something a device can do or tell, as it lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -572,6 +762,16 @@ pub enum Listed {
     Sensor(ListEntitiesSensorResponse),
     Switch(ListEntitiesSwitchResponse),
     TextSensor(ListEntitiesTextSensorResponse),
+    MediaPlayer(ListEntitiesMediaPlayerResponse),
+    AlarmControlPanel(ListEntitiesAlarmControlPanelResponse),
+    Text(ListEntitiesTextResponse),
+    Date(ListEntitiesDateResponse),
+    Time(ListEntitiesTimeResponse),
+    Event(ListEntitiesEventResponse),
+    Valve(ListEntitiesValveResponse),
+    DateTime(ListEntitiesDateTimeResponse),
+    Update(ListEntitiesUpdateResponse),
+    WaterHeater(ListEntitiesWaterHeaterResponse),
 }
 
 /// How one of them is.
@@ -588,6 +788,16 @@ pub enum State {
     Sensor(SensorStateResponse),
     Switch(SwitchStateResponse),
     TextSensor(TextSensorStateResponse),
+    MediaPlayer(MediaPlayerStateResponse),
+    AlarmControlPanel(AlarmControlPanelStateResponse),
+    Text(TextStateResponse),
+    Date(DateStateResponse),
+    Time(TimeStateResponse),
+    Event(EventResponse),
+    Valve(ValveStateResponse),
+    DateTime(DateTimeStateResponse),
+    Update(UpdateStateResponse),
+    WaterHeater(WaterHeaterStateResponse),
 }
 
 /// The same of every kind of thing: `$from` with the message in it as `$one`.
@@ -606,6 +816,16 @@ macro_rules! each_listed {
             Listed::Sensor($one) => $value,
             Listed::Switch($one) => $value,
             Listed::TextSensor($one) => $value,
+            Listed::MediaPlayer($one) => $value,
+            Listed::AlarmControlPanel($one) => $value,
+            Listed::Text($one) => $value,
+            Listed::Date($one) => $value,
+            Listed::Time($one) => $value,
+            Listed::Event($one) => $value,
+            Listed::Valve($one) => $value,
+            Listed::DateTime($one) => $value,
+            Listed::Update($one) => $value,
+            Listed::WaterHeater($one) => $value,
         }
     };
 }
@@ -718,6 +938,26 @@ impl FromDevice {
             50 => state(body, State::Number),
             53 => state(body, State::Select),
             59 => state(body, State::Lock),
+            63 => listed(body, Listed::MediaPlayer),
+            94 => listed(body, Listed::AlarmControlPanel),
+            97 => listed(body, Listed::Text),
+            100 => listed(body, Listed::Date),
+            103 => listed(body, Listed::Time),
+            107 => listed(body, Listed::Event),
+            109 => listed(body, Listed::Valve),
+            112 => listed(body, Listed::DateTime),
+            116 => listed(body, Listed::Update),
+            132 => listed(body, Listed::WaterHeater),
+            64 => state(body, State::MediaPlayer),
+            95 => state(body, State::AlarmControlPanel),
+            98 => state(body, State::Text),
+            101 => state(body, State::Date),
+            104 => state(body, State::Time),
+            108 => state(body, State::Event),
+            110 => state(body, State::Valve),
+            113 => state(body, State::DateTime),
+            117 => state(body, State::Update),
+            133 => state(body, State::WaterHeater),
             other if OTHER_THINGS.contains(&other) => Ok(Self::ListedOther),
             other => Ok(Self::Other(other)),
         }

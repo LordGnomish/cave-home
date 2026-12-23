@@ -118,6 +118,10 @@ pub fn known<'a>(domain: &str, class: &'a str) -> Option<&'a str> {
         "cover" => COVER,
         "switch" => SWITCH,
         "button" => BUTTON,
+        "event" => &["button", "doorbell", "motion"],
+        "media_player" => &["speaker"],
+        "update" => &["firmware"],
+        "valve" => &["gas", "water"],
         _ => return None,
     };
     classes.contains(&class).then_some(class)

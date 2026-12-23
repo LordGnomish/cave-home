@@ -17,6 +17,7 @@ mod naming;
 mod numbers;
 mod readings;
 mod settings;
+mod shown;
 
 use super::line::Refusal;
 use super::session::Version;
@@ -45,6 +46,16 @@ enum Kind {
     Sensor,
     Switch,
     TextSensor,
+    AlarmControlPanel,
+    Date,
+    DateTime,
+    Event,
+    MediaPlayer,
+    Text,
+    Time,
+    Update,
+    Valve,
+    WaterHeater,
 }
 
 impl Kind {
@@ -63,6 +74,16 @@ impl Kind {
             Self::Sensor => "sensor",
             Self::Switch => "switch",
             Self::TextSensor => "text_sensor",
+            Self::AlarmControlPanel => "alarm_control_panel",
+            Self::Date => "date",
+            Self::DateTime => "datetime",
+            Self::Event => "event",
+            Self::MediaPlayer => "media_player",
+            Self::Text => "text_info",
+            Self::Time => "time",
+            Self::Update => "update",
+            Self::Valve => "valve",
+            Self::WaterHeater => "water_heater",
         }
     }
 
@@ -71,6 +92,7 @@ impl Kind {
         match self {
             // It tells something, like the others.
             Self::TextSensor => Self::Sensor.name(),
+            Self::Text => "text",
             kind => kind.name(),
         }
     }
@@ -89,6 +111,16 @@ impl Kind {
             Listed::Sensor(_) => Self::Sensor,
             Listed::Switch(_) => Self::Switch,
             Listed::TextSensor(_) => Self::TextSensor,
+            Listed::AlarmControlPanel(_) => Self::AlarmControlPanel,
+            Listed::Date(_) => Self::Date,
+            Listed::DateTime(_) => Self::DateTime,
+            Listed::Event(_) => Self::Event,
+            Listed::MediaPlayer(_) => Self::MediaPlayer,
+            Listed::Text(_) => Self::Text,
+            Listed::Time(_) => Self::Time,
+            Listed::Update(_) => Self::Update,
+            Listed::Valve(_) => Self::Valve,
+            Listed::WaterHeater(_) => Self::WaterHeater,
         }
     }
 }
@@ -113,6 +145,16 @@ impl ThingKey {
             State::Sensor(is) => Self(Kind::Sensor, is.device_id, is.key),
             State::Switch(is) => Self(Kind::Switch, is.device_id, is.key),
             State::TextSensor(is) => Self(Kind::TextSensor, is.device_id, is.key),
+            State::AlarmControlPanel(is) => Self(Kind::AlarmControlPanel, is.device_id, is.key),
+            State::Date(is) => Self(Kind::Date, is.device_id, is.key),
+            State::DateTime(is) => Self(Kind::DateTime, is.device_id, is.key),
+            State::Event(is) => Self(Kind::Event, is.device_id, is.key),
+            State::MediaPlayer(is) => Self(Kind::MediaPlayer, is.device_id, is.key),
+            State::Text(is) => Self(Kind::Text, is.device_id, is.key),
+            State::Time(is) => Self(Kind::Time, is.device_id, is.key),
+            State::Update(is) => Self(Kind::Update, is.device_id, is.key),
+            State::Valve(is) => Self(Kind::Valve, is.device_id, is.key),
+            State::WaterHeater(is) => Self(Kind::WaterHeater, is.device_id, is.key),
         }
     }
 }
@@ -126,6 +168,8 @@ pub struct Thing {
     pub state: Option<State>,
     /// When a button was pressed last, as far as this run of the hub knows.
     pressed: Option<String>,
+    /// The same for something that happens, and what it was.
+    happened: Option<(String, String)>,
     /// Whether a cover has been closing last, rather than opening.
     was_closing: bool,
 }
@@ -140,6 +184,7 @@ impl Thing {
             version,
             state: None,
             pressed: None,
+            happened: None,
             was_closing: false,
         }
     }
@@ -159,6 +204,7 @@ impl Thing {
     /// otherwise.
     pub fn goes_on_from(&mut self, before: Self) {
         self.pressed = before.pressed;
+        self.happened = before.happened;
         self.was_closing = before.was_closing;
         if before.listed == self.listed {
             self.state = before.state;
@@ -173,6 +219,10 @@ impl Thing {
                 cover::IS_CLOSING => self.was_closing = true,
                 _ => {}
             }
+        }
+        if let State::Event(event) = &state {
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, false);
+            self.happened = Some((now, event.event_type.clone()));
         }
         self.state = Some(state);
     }
@@ -223,6 +273,32 @@ impl Thing {
             (Listed::Select(listed), state) => {
                 settings::select(listed, only!(state, Select), &mut attributes)
             }
+            (Listed::Event(listed), _) => {
+                let (time, what) = self.happened.clone().unzip();
+                set(&mut attributes, "event_types", json!(listed.event_types));
+                set(&mut attributes, "event_type", json!(what));
+                time
+            }
+            (Listed::Valve(listed), state) => {
+                shown::valve(listed, only!(state, Valve), &mut attributes)
+            }
+            (Listed::Text(listed), state) => {
+                shown::text(listed, only!(state, Text), &mut attributes)
+            }
+            (Listed::Date(_), state) => shown::date(only!(state, Date)),
+            (Listed::Time(_), state) => shown::time(only!(state, Time)),
+            (Listed::DateTime(_), state) => shown::date_time(only!(state, DateTime)),
+            (Listed::Update(_), state) => shown::update(only!(state, Update), &mut attributes),
+            (Listed::WaterHeater(listed), state) => {
+                shown::water_heater(listed, only!(state, WaterHeater), &mut attributes)
+            }
+            (Listed::AlarmControlPanel(listed), state) => {
+                shown::alarm(listed, only!(state, AlarmControlPanel), &mut attributes)
+            }
+            (Listed::MediaPlayer(listed), state) => {
+                let state = only!(state, MediaPlayer);
+                shown::media_player(listed, self.version, state, &mut attributes)
+            }
             (Listed::BinarySensor(_), _) => None,
         };
         self.add_common(&mut attributes);
@@ -252,11 +328,21 @@ impl Thing {
             Listed::Sensor(listed) => (&*listed.device_class, &*listed.unit_of_measurement),
             Listed::Switch(listed) => (&*listed.device_class, ""),
             Listed::TextSensor(listed) => (&*listed.device_class, ""),
+            Listed::Event(listed) => (&*listed.device_class, ""),
+            Listed::Update(listed) => (&*listed.device_class, ""),
+            Listed::Valve(listed) => (&*listed.device_class, ""),
+            Listed::MediaPlayer(_) => ("speaker", ""),
             Listed::Climate(_)
             | Listed::Fan(_)
             | Listed::Light(_)
             | Listed::Lock(_)
-            | Listed::Select(_) => ("", ""),
+            | Listed::Select(_)
+            | Listed::AlarmControlPanel(_)
+            | Listed::Date(_)
+            | Listed::DateTime(_)
+            | Listed::Text(_)
+            | Listed::Time(_)
+            | Listed::WaterHeater(_) => ("", ""),
         };
         let class = classes::known(Kind::of(&self.listed).domain(), class);
         for (name, value) in [

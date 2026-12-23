@@ -35,13 +35,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 26 entries under [[mapped]], 14 under [[unmapped]].
+# Counted, not estimated: 27 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say. The firmware is a scope cut.
-fill_ratio          = 0.65
-fill_ratio_basis    = "26 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.64
+fill_ratio_basis    = "27 [[mapped]] of 42 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
+honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -70,7 +70,7 @@ upstream = "Entity kinds and categories, with words for a household in English, 
 ours     = "src/entity.rs, src/label.rs"
 
 [[mapped]]
-upstream = "aioesphomeapi: api.proto — the bodies of 47 messages: hello, sign-in, device info, ping, time, goodbye, and listing, state and command of binary sensor, button, climate, cover, fan, light, lock, number, select, sensor, switch and text sensor"
+upstream = "aioesphomeapi: api.proto — the bodies of 67 messages: hello, sign-in, device info, ping, time, goodbye, and listing, state and command of binary sensor, button, climate, cover, fan, light, lock, number, select, sensor, switch and text sensor; listing and state of ten more"
 ours     = "src/messages.rs. Checked byte for byte against the client library (tests/bodies). Fields a home has no use for are left out and skipped"
 
 [[mapped]]
@@ -149,6 +149,10 @@ ours     = "src/adapter/entities/{mod,settings}.rs. When a button was pressed is
 upstream = "homeassistant/components/{cover,lock,climate,fan,button,number,select}/__init__.py — the services and their fields"
 ours     = "src/adapter/services.rs, for the entities of this adapter only and as long as nobody else has registered them"
 
+[[mapped]]
+upstream = "homeassistant/components/esphome/{alarm_control_panel,date,datetime,event,media_player,text,time,update,valve,water_heater}.py and the components of these domains — states and attributes"
+ours     = "src/adapter/entities/shown.rs, event in mod.rs. Versions of an update are compared as numbers with points between them; other ones are only the same or not. A player that announces something is playing"
+
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
@@ -177,9 +181,14 @@ priority = "phase-1b"
 note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once."
 
 [[unmapped]]
-area     = "Camera, siren, media player, alarm, text, date, time, event, valve, update, water heater, infrared, radio"
+area     = "Setting valve, text, date, time, date with time, update, water heater, alarm and media player"
+priority = "phase-1b"
+note     = "They are shown. Neither the hub nor this adapter has services for them, and their commands are not in src/messages.rs."
+
+[[unmapped]]
+area     = "Camera, siren, infrared, radio"
 priority = "phase-2"
-note     = "They are counted, and the log says how many a device has."
+note     = "They are counted, and the log says how many a device has. Home Assistant 2026.5.2 has no sirens for these devices either."
 
 [[unmapped]]
 area     = "Actions of the home that a device asks for, states of the home that a device wants to know, and actions a device offers (messages 34 to 42)"

@@ -28,7 +28,7 @@
 //!
 //! | | |
 //! |---|---|
-//! | entities | `sensor` (numbers and texts), `binary_sensor`, `switch`, `light`, `cover`, `lock`, `climate`, `fan`, `button`, `number`, `select`. What the setup of the device has as disabled by default is left out. |
+//! | entities | `sensor` (numbers and texts), `binary_sensor`, `switch`, `light`, `cover`, `lock`, `climate`, `fan`, `button`, `number`, `select`; to look at only: `valve`, `text`, `date`, `time`, `datetime`, `event`, `update`, `water_heater`, `alarm_control_panel`, `media_player`. What the setup of the device has as disabled by default is left out. |
 //! | platform, unique id | `esphome`, and `<MAC address>-<kind>-<object id>`: `00:00:5E:00:53:21-cover-door`. That stays when the device gets another address in the network. |
 //! | name | that of the device and that of the thing: `Garage Door`, and from it the entity id `cover.garage_door` |
 //! | device | connection `mac`, identifier `esphome` with the MAC address; the devices behind it, each with its number |
