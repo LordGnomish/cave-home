@@ -10,6 +10,8 @@
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -36,6 +38,33 @@ fn root_help_lists_every_subcommand() -> TestResult {
         .stdout(contains("hue"))
         .stdout(contains("knx"))
         .stdout(contains("free-home"));
+    Ok(())
+}
+
+/// It is no empty list. The home here is one that gives this answer to
+/// everybody.
+#[test]
+fn what_the_home_does_not_answer_is_said_and_is_a_failure() -> TestResult {
+    let home = TcpListener::bind("127.0.0.1:0")?;
+    let address = home.local_addr()?.to_string();
+    let why = "your home does not know this address: use http://127.0.0.1:6443 instead";
+    let answers = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut stream, _) = home.accept()?;
+        let _ = stream.read(&mut [0; 1024])?;
+        let body = format!(r#"{{"code":421,"kind":"Status","message":"{why}","reason":""}}"#);
+        let length = body.len();
+        write!(
+            stream,
+            "HTTP/1.1 421 Misdirected Request\r\nContent-Length: {length}\r\n\r\n{body}"
+        )
+    });
+    cavehomectl()?
+        .args(["get", "nodes", "--server", &address])
+        .assert()
+        .failure()
+        .stdout("")
+        .stderr(contains(why));
+    answers.join().map_err(|_| "the home has ended")??;
     Ok(())
 }
 
