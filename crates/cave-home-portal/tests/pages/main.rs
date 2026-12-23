@@ -18,6 +18,7 @@ mod other_pages;
 mod room;
 mod serving;
 mod sign_out;
+mod thermostat;
 mod vocabulary;
 mod way_back;
 
