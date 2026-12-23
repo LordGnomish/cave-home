@@ -12,8 +12,8 @@ use std::time::Duration;
 /// What the home asks of a device.
 ///
 /// An entity is only asked for what its domain has: a light and a switch for
-/// [`TurnOn`] and [`TurnOff`], a cover for [`Cover`]. So an adapter matches the
-/// kinds it adds and answers
+/// [`TurnOn`] and [`TurnOff`], a cover for [`Cover`], and so on. So an adapter
+/// matches the kinds it adds and answers
 /// [`NotSupported`](crate::ControlError::NotSupported) to all others, which
 /// never come:
 ///
@@ -55,6 +55,22 @@ pub enum Command {
     TurnOff(TurnOff),
     /// Move a cover, or stop it.
     Cover(Cover),
+    /// Set a heater, a thermostat or an air conditioner.
+    Climate(Climate),
+    /// Lock or unlock, with the code somebody has typed.
+    Lock(Lock, Option<Code>),
+    /// Switch a fan, or say how it is to blow.
+    Fan(Fan),
+    /// Press a button.
+    Press,
+    /// Choose this option of a selection.
+    Select(String),
+    /// Set a number.
+    Number(f64),
+    /// Activate a scene that a device has, in this time.
+    Activate(Option<Duration>),
+    /// Turn a valve, for water or for gas.
+    Valve(Valve),
 }
 
 impl Command {
@@ -169,4 +185,170 @@ impl Percent {
     pub const fn get(self) -> u8 {
         self.0
     }
+}
+
+/// What a heater, a thermostat or an air conditioner can be asked for
+/// (`climate`). Temperatures are in °C.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Climate {
+    /// Go on. A device without a command for that takes up this mode, which is
+    /// `None` if it has none that Home Assistant would choose.
+    On(Option<HvacMode>),
+    /// Go off. For a device without a command for that it is
+    /// [`HvacMode::Off`].
+    Off,
+    /// One of the `hvac_modes` it has reported.
+    Mode(HvacMode),
+    /// Within the `min_temp` and `max_temp` it has reported, or 7 and 35.
+    Temperature {
+        to: Temperature,
+        /// Take up this mode as well. It may be one that it has not reported.
+        mode: Option<HvacMode>,
+    },
+    /// Within the `min_humidity` and `max_humidity` it has reported, or 30 and
+    /// 99.
+    Humidity(Percent),
+    /// One of the `preset_modes` it has reported.
+    Preset(String),
+    /// One of the `fan_modes` it has reported.
+    FanMode(String),
+    /// One of the `swing_modes` it has reported.
+    SwingMode(String),
+    /// One of the `swing_horizontal_modes` it has reported.
+    SwingHorizontalMode(String),
+}
+
+/// How warm it is to be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Temperature {
+    To(f64),
+    /// Heat below the first one, cool above the second one. The first one is
+    /// not the higher one.
+    Between(f64, f64),
+}
+
+/// What a heater or an air conditioner does (`HVACMode`,
+/// `components/climate/const.py`). It is its state as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HvacMode {
+    Off,
+    Heat,
+    Cool,
+    /// Heat or cool, whatever is needed to stay between two temperatures.
+    HeatCool,
+    /// As the device thinks best.
+    Auto,
+    Dry,
+    FanOnly,
+}
+
+impl HvacMode {
+    /// All of them.
+    pub const ALL: [Self; 7] = [
+        Self::Off,
+        Self::Heat,
+        Self::Cool,
+        Self::HeatCool,
+        Self::Auto,
+        Self::Dry,
+        Self::FanOnly,
+    ];
+
+    /// The word for it in a state, in `hvac_modes` and in a call.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Heat => "heat",
+            Self::Cool => "cool",
+            Self::HeatCool => "heat_cool",
+            Self::Auto => "auto",
+            Self::Dry => "dry",
+            Self::FanOnly => "fan_only",
+        }
+    }
+
+    /// The one with this word.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.word() == word)
+    }
+}
+
+/// What a lock can be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    Lock,
+    Unlock,
+    /// Open the door too, by pulling the latch.
+    Open,
+}
+
+/// What a person types so that a lock obeys. The home has compared it with the
+/// `code_format` of the lock and nothing else: whether it is the right one, only
+/// the lock knows.
+///
+/// It does not show up where a [`Command`] is printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Code(String);
+
+impl Code {
+    #[must_use]
+    pub const fn new(code: String) -> Self {
+        Self(code)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Code(..)")
+    }
+}
+
+/// What a valve can be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Valve {
+    /// Only for one that knows no positions.
+    Open,
+    /// Only for one that knows no positions.
+    Close,
+    /// Stay where it is.
+    Stop,
+    /// How far open, 0 is closed. One that has said that it knows positions is
+    /// opened and closed with this as well.
+    Position(Percent),
+}
+
+/// What a fan can be asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fan {
+    /// Go on, with this speed or in this mode, or as the fan likes.
+    On {
+        /// Never 0. On without any speed is [`Off`](Self::Off).
+        speed: Option<Percent>,
+        /// One of the `preset_modes` it has reported.
+        preset: Option<String>,
+    },
+    Off,
+    /// Never 0, which is [`Off`](Self::Off).
+    Speed(Percent),
+    /// One of the `preset_modes` it has reported.
+    Preset(String),
+    /// Turn from side to side, or stop that.
+    Oscillate(bool),
+    Direction(Direction),
+}
+
+/// Which way a fan turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// In summer: it blows at whoever sits below.
+    Forward,
+    /// In winter: it brings the warm air down along the walls.
+    Reverse,
 }
