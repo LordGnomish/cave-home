@@ -646,7 +646,6 @@ impl Side for ProtectSide {
             }
         }
         self.show_cameras()?;
-        self.wire.station.gate.keep();
         Ok(())
     }
 

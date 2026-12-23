@@ -187,6 +187,13 @@ impl NetworkSide {
         format!("{}-{address}", self.wire.site)
     }
 
+    /// The device at `address` has been on the Wi-Fi.
+    fn remember_wireless(&self, address: &str) {
+        if self.memory.remember_wireless(address) {
+            self.wire.station.gate.keep();
+        }
+    }
+
     /// The console has said something about a device that is connected.
     /// Returns its address.
     fn hear_active(&mut self, client: &Value) -> Option<String> {
@@ -196,7 +203,7 @@ impl NetworkSide {
         }
         let is_wired = fields.get("is_wired").and_then(Value::as_bool);
         if is_wired == Some(false) {
-            self.memory.remember_wireless(&address);
+            self.remember_wireless(&address);
         }
         // One that has left may be listed as if it were plugged in.
         let is_mistaken = is_wired == Some(true) && self.memory.is_wireless(&address);
@@ -404,7 +411,7 @@ impl Side for NetworkSide {
                 continue;
             };
             if fields.get("is_wired").and_then(Value::as_bool) == Some(false) {
-                self.memory.remember_wireless(&address);
+                self.remember_wireless(&address);
             }
             if wanted.contains(&address) || self.clients.contains_key(&address) {
                 let client = self.clients.entry(address).or_default();
@@ -436,7 +443,6 @@ impl Side for NetworkSide {
         for id in wifi {
             self.show_wifi(&id)?;
         }
-        self.wire.station.gate.keep();
         Ok(())
     }
 

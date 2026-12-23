@@ -99,11 +99,10 @@ impl Memory {
         self.kept.lock().wireless.contains(address)
     }
 
-    pub fn remember_wireless(&self, address: &str) {
+    /// Returns whether that is new.
+    pub fn remember_wireless(&self, address: &str) -> bool {
         let mut kept = self.kept.lock();
-        if kept.wireless.len() < MOST_WIRELESS && !kept.wireless.contains(address) {
-            kept.wireless.insert(address.to_owned());
-        }
+        kept.wireless.len() < MOST_WIRELESS && kept.wireless.insert(address.to_owned())
     }
 
     pub fn before_privacy(&self, camera: &str) -> Option<Before> {
