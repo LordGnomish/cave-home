@@ -57,7 +57,9 @@ climate:
         .await?;
     hub.until_it_has("climate.bath", "command_value", json!(40))
         .await?;
-    assert_eq!(hub.state("climate.bath").as_deref(), Some("heat"));
+    hub.until_it_is("climate.bath", "heat").await?;
+    hub.until_it_has("climate.bath", "preset_mode", json!("comfort"))
+        .await?;
     assert_eq!(
         hub.attributes("climate.bath"),
         json!({

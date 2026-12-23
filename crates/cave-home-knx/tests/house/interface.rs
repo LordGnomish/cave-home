@@ -189,13 +189,6 @@ impl Interface {
         Ok(())
     }
 
-    /// Nobody knows the value of `address` any more.
-    pub fn forgets(&self, address: &str) -> Result<(), TestError> {
-        let address = group(address)?.raw();
-        self.shared.bus().values.remove(&address);
-        Ok(())
-    }
-
     /// A device does what it is told at `command` and tells it at `state`.
     pub fn has_actuator(&self, command: &str, state: &str) -> Result<(), TestError> {
         let pair = (group(command)?.raw(), group(state)?.raw());

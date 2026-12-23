@@ -82,7 +82,7 @@ fn who_does_not_answer_makes_room_after_two_seconds() {
         talk.asking.is_asked(group, talk.now);
     }
     assert_eq!(talk.goes_on(), Some(ms(2_000)));
-    assert_eq!(talk.asked(), [3]);
+    assert_eq!(talk.asking.due(talk.now), [GroupAddress::from_raw(3)]);
     assert_eq!(talk.silent(), [1, 2]);
     // A question that did not get to the bus has no answer either.
     talk.asking
@@ -141,9 +141,25 @@ fn a_command_is_looked_after() {
     assert_eq!(talk.asked(), [1]);
     talk.hears(1);
     assert_eq!(talk.goes_on(), Some(minutes(60)));
+    assert_eq!(talk.asked(), [1]);
+    talk.hears(1);
     // One that is never to be asked is not asked then either.
     talk.asking.check(GroupAddress::from_raw(2), talk.now);
     assert_eq!(talk.asked(), [0; 0]);
+}
+
+/// A question from before the command has no answer. The one after it is asked
+/// all the same.
+#[test]
+fn a_command_is_looked_after_while_a_question_waits() {
+    let mut talk = Talk::begin(&[Sync::Once]);
+    assert_eq!(talk.asked(), [1]);
+    talk.asking
+        .check(GroupAddress::from_raw(1), talk.now + ms(1_000));
+    assert_eq!(talk.goes_on(), Some(ms(2_000)));
+    assert_eq!(talk.asked(), [1]);
+    talk.hears(1);
+    assert_eq!(talk.goes_on(), None);
 }
 
 /// The same group for two things: it is asked once, for the one that wants it

@@ -149,7 +149,7 @@ async fn a_house_with_many_groups() -> TestResult {
             "  - {{name: S{number}, state_address: 5/0/{number}, type: pulse}}"
         )?;
         // Three do not answer.
-        if number % 50 != 0 && number != 130 {
+        if number % 50 != 0 && number != 20 {
             let value = Payload::Bytes(vec![number]);
             interface.knows(&format!("5/0/{number}"), value)?;
         }
@@ -207,7 +207,7 @@ async fn the_end_comes_in_every_order() -> TestResult {
     hub.until_it_is("light.lamp", "on").await?;
     assert_eq!(hub.home.entities().list().len(), 1);
     let refusal = hub.refusal("cover.open_cover", "cover.none", json!({}));
-    assert!(refusal.await.is_err());
+    assert!(refusal.await?.contains("cover"));
     interface.behaves(|conduct| conduct.is_silent = true);
     // The goodbye is not answered, and the stop does not wait for ever.
     hub.stop().await?;

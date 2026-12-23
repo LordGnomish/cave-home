@@ -27,13 +27,23 @@ default = ["runtime"]
 # Without it (`--no-default-features`) the crate is the codec alone, which needs
 # nothing but the standard library.
 runtime = [
+    "dep:cave-home-automation",
+    "dep:cave-home-hub",
+    "dep:futures",
     "dep:granit-parser",
+    "dep:serde_json",
     "dep:socket2",
+    "dep:time",
     "dep:tokio",
     "dep:tracing",
 ]
 
 [dependencies]
+# The home the lamps and blinds are in, and the way a service of it is written.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+futures              = { version = "0.3", optional = true }
+serde_json           = { version = "1", optional = true }
 # Reads YAML into events that know their lines. Pure Rust without `unsafe`, kept
 # up, for Rust 1.81; cave-home-automation reads `automations.yaml` with it. Only
 # `src/installation/yaml.rs` knows it.
@@ -42,6 +52,8 @@ granit-parser = { version = "3", default-features = false, features = ["std"], o
 # neither the standard library nor tokio can set before a socket is bound.
 # tokio is built on it.
 socket2 = { version = "0.6", optional = true }
+# The moment a scene was called, as Home Assistant writes it.
+time    = { version = "0.3", features = ["formatting", "macros"], optional = true }
 tokio   = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"], optional = true }
 tracing = { version = "0.1", optional = true }
 

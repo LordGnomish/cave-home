@@ -86,6 +86,8 @@ pub mod cemi;
 pub mod dpt;
 pub mod error;
 #[cfg(feature = "runtime")]
+pub mod home;
+#[cfg(feature = "runtime")]
 pub mod installation;
 pub mod knxip;
 pub mod label;

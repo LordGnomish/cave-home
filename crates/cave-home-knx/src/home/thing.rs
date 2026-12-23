@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What all things in the home have in common.
+
+use super::point::{Heard, Say};
+use crate::installation::{Kind, Sync};
+use crate::{GroupAddress, GroupTelegram};
+use cave_home_hub::{Attributes, Clock};
+use serde_json::Value;
+use std::num::NonZeroU8;
+use tokio::time::Instant;
+
+/// What somebody wants of a thing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wish {
+    On {
+        brightness: Option<NonZeroU8>,
+    },
+    Off,
+    Toggle,
+    Open,
+    Close,
+    Stop,
+    /// From 0, closed, to 100, open, as Home Assistant counts.
+    Position(u8),
+    OpenTilt,
+    CloseTilt,
+    TiltPosition(u8),
+    ToggleTilt,
+    Temperature {
+        degrees: f64,
+        mode: Option<String>,
+    },
+    Mode(String),
+    Preset(String),
+}
+
+/// Why a wish is not one that can be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The thing has no such function.
+    NotSupported,
+    /// The value does not fit, for this reason.
+    Wrong(String),
+    /// Not at the moment, for this reason.
+    NotNow(&'static str),
+}
+
+pub type Answer = Result<Vec<Say>, Refusal>;
+
+/// One entity of the home.
+pub trait Thing: Send {
+    /// The groups it wants to hear.
+    fn groups(&self) -> Vec<GroupAddress>;
+
+    /// The groups it wants to be asked, and when.
+    fn questions(&self) -> Vec<(GroupAddress, Sync)>;
+
+    /// Somebody has said `telegram`; `is_own` if it was the hub.
+    fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, now: Instant) -> Heard;
+
+    /// Its state and its attributes. `None` for the state is one nobody knows.
+    fn shown(&self, now: Instant) -> (Option<String>, Attributes);
+
+    /// What to send so that `wish` comes true.
+    ///
+    /// # Errors
+    /// It cannot, and nothing is to be sent.
+    fn wish(&mut self, _wish: &Wish, _now: Instant) -> Answer {
+        Err(Refusal::NotSupported)
+    }
+
+    /// When something happens to it by itself.
+    fn next_at(&self, _now: Instant) -> Option<Instant> {
+        None
+    }
+
+    /// It is `now`: do what is due. Returns what is to be sent.
+    fn due(&mut self, _now: Instant) -> Vec<Say> {
+        Vec::new()
+    }
+
+    /// The bus is gone: whatever was known may be another way now.
+    fn forget(&mut self);
+}
+
+/// The thing that `kind` describes, in a home that goes by `clock`.
+pub fn thing(kind: Kind, clock: &Clock) -> Box<dyn Thing> {
+    match kind {
+        Kind::Light(light) => Box::new(super::light::Lamp::new(light)),
+        Kind::Switch {
+            address,
+            state,
+            invert,
+            answers,
+            device_class,
+        } => Box::new(super::simple::Switch::new(
+            address,
+            state,
+            invert,
+            answers,
+            device_class,
+        )),
+        Kind::Cover(cover) => Box::new(super::cover::Blind::new(*cover)),
+        Kind::Climate(climate) => Box::new(super::climate::Thermostat::new(*climate)),
+        Kind::Sensor {
+            state,
+            value,
+            sync,
+            unit,
+            device_class,
+            state_class,
+        } => {
+            let words = [
+                ("unit_of_measurement", unit),
+                ("device_class", device_class.map(str::to_owned)),
+                ("state_class", state_class.map(str::to_owned)),
+            ];
+            Box::new(super::simple::Sensor::new(state, value, sync, words))
+        }
+        Kind::BinarySensor {
+            state,
+            invert,
+            sync,
+            reset_after,
+            device_class,
+        } => Box::new(super::simple::BinarySensor::new(
+            state,
+            invert,
+            sync,
+            reset_after,
+            device_class,
+        )),
+        Kind::Scene { address, number } => {
+            Box::new(super::simple::Scene::new(address, number, clock.clone()))
+        }
+    }
+}
+
+pub fn on_or_off(is_on: bool) -> String {
+    if is_on { "on" } else { "off" }.to_owned()
+}
+
+/// Attributes from names and values. Those without a value are left out.
+pub fn attributes<const N: usize>(all: [(&str, Option<Value>); N]) -> Attributes {
+    let there = all.into_iter();
+    there
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+        .collect()
+}
