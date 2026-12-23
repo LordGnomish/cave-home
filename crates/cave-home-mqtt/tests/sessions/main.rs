@@ -13,6 +13,7 @@ mod in_flight;
 mod packet_size;
 mod repeated;
 mod resume;
+mod waiting;
 
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
@@ -24,6 +25,7 @@ use cave_home_mqtt::v5::packet::{
 };
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
+use std::collections::VecDeque;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -171,12 +173,16 @@ impl Home {
         Self { broker }
     }
 
+    /// Publish `message`. What the broker does then.
+    fn publish_message(&mut self, message: &PublishV5) -> Vec<Action> {
+        self.broker
+            .publish_local(HUB, message)
+            .map_or_else(|_| vec![], |(_, actions)| actions)
+    }
+
     /// Publish `payload` on "t". What the broker does then.
     fn publish(&mut self, qos: QoS, payload: &str) -> Vec<Action> {
-        let message = message("t", qos, None, payload);
-        self.broker
-            .publish_local(HUB, &message)
-            .map_or_else(|_| vec![], |(_, actions)| actions)
+        self.publish_message(&message("t", qos, None, payload))
     }
 
     /// Publish `payload` on "t". What the lamp is sent then.
@@ -187,5 +193,27 @@ impl Home {
     /// The lamp sends `packet`. What it is sent then.
     fn answer(&mut self, packet: PacketV5) -> Vec<String> {
         sent(&self.broker.handle("lamp", packet), "lamp")
+    }
+
+    /// The lamp is sent `actions`, sends PUBACK for every message, and is sent
+    /// more, until nothing comes any more. The messages, in order.
+    fn read(&mut self, actions: Vec<Action>) -> Vec<PublishV5> {
+        let mut coming = VecDeque::from(actions);
+        let mut read = Vec::new();
+        while let Some(action) = coming.pop_front() {
+            match action {
+                Action::Send {
+                    client_id,
+                    packet: PacketV5::Publish(message),
+                } if client_id == "lamp" => {
+                    if let Some(id) = message.packet_id {
+                        coming.extend(self.broker.handle("lamp", puback(id)));
+                    }
+                    read.push(message);
+                }
+                _ => {}
+            }
+        }
+        read
     }
 }
