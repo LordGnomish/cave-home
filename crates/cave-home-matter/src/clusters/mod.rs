@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Per-cluster client implementations.
+//! What seven clusters would remember of a command. Nothing here reaches a
+//! device: that is what [`crate::client`] and [`crate::home`] do.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/app/clusters/
-//!
-//! Phase 1 ships **commissioner-perspective clients** for the 5
-//! essential lighting/HVAC/lock clusters plus Network Commissioning
-//! (Thread credentials). Server-side (accessory) handlers are
-//! `[[unmapped]] phase-1b`.
 
 pub mod color_control;
 pub mod door_lock;
