@@ -48,6 +48,9 @@ async fn a_meter_has_a_part_for_each_phase() -> TestResult {
     ] {
         assert_eq!(hub.state(id).as_deref(), Some(state), "{id}");
     }
+    let factor = hub.attributes("sensor.cellar_phase_c_power_factor");
+    assert_eq!(factor["device_class"], json!("power_factor"));
+    assert_eq!(factor["unit_of_measurement"], json!(null));
     // Nobody measures the neutral wire here.
     assert_eq!(hub.state("sensor.cellar_neutral_current"), None);
     assert_eq!(hub.home.devices().list().len(), 4);

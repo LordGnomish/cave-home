@@ -182,6 +182,7 @@ async fn a_button_counts_how_often_it_is_pressed() -> TestResult {
         (&data["channel"], &data["click_type"], &data["generation"]),
         (&json!(1), &json!("single_long"), &json!(1))
     );
+    assert_eq!(data["device"], json!("shelly-00005E005312"));
     // It says the same again, as it does every quarter of a minute.
     stairs.tells(hub.changes()?).await?;
     stairs.with(|model| model.set("input_1", "input", json!(0)));
@@ -267,7 +268,9 @@ async fn a_bulb_changes_between_white_and_colours() -> TestResult {
 async fn an_older_blind_is_a_blind_and_no_relays() -> TestResult {
     let mut model = Model::new("SHSW-25", "00005E005314")
         .called("Kitchen")
+        .having("relay_0", "output", "", json!(0))
         .having("relay_0", "input", "", json!(0))
+        .having("relay_1", "output", "", json!(0))
         .having("relay_1", "input", "", json!(0))
         .having("roller_0", "roller", "", json!("stop"))
         .having("roller_0", "rollerPos", "", json!(100))
@@ -288,7 +291,16 @@ async fn an_older_blind_is_a_blind_and_no_relays() -> TestResult {
             "current_position": 100, "friendly_name": "Kitchen",
         })
     );
-    assert_eq!(hub.state("switch.kitchen"), None);
+    let ids = hub.shown().into_iter().map(|(id, _)| id);
+    let ids: Vec<_> = ids.filter(|id| !id.contains("input")).collect();
+    assert_eq!(
+        ids,
+        [
+            "cover.kitchen",
+            "sensor.kitchen_power",
+            "update.kitchen_update"
+        ]
+    );
     kitchen.with(|model| model.set("roller_0", "roller", json!("close")));
     kitchen.tells(hub.changes()?).await?;
     hub.until_it_is("cover.kitchen", "closing").await?;
@@ -901,5 +913,23 @@ async fn many_messages_are_no_reason_to_ask_more_often() -> TestResult {
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(washer.asked_for("/"), ["/shelly"]);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_tells_is_asked_less_often() -> TestResult {
+    let washer = Classic::plug_in(washer()).await?;
+    let mut config = settings(vec![washer.told()?])?;
+    config.pace.look = Duration::from_secs(600);
+    let hub = Hub::set_up(config)?;
+    // It is asked again and again until it has told something by itself.
+    washer.is_asked("/status", 4).await?;
+    washer.tells(hub.changes()?).await?;
+    hub.until_it_is("binary_sensor.washer_overheating", "off")
+        .await?;
+    tokio::time::sleep(quick().ask * 2).await;
+    let asked = washer.asked_for("/status").len();
+    tokio::time::sleep(quick().ask * 4).await;
+    assert_eq!(washer.asked_for("/status").len(), asked);
     hub.stop().await
 }

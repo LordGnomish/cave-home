@@ -203,3 +203,182 @@ fn with_color(params: &mut Value, rgb: [u8; 3]) {
         params[name] = json!(part);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `kind` is asked for `wish`: the parameters and what they set.
+    fn asked(kind: &Kind, wish: &Wish) -> Option<(Value, Vec<&'static str>)> {
+        let target = Target {
+            block: "one_0".to_owned(),
+            path: "one/0".to_owned(),
+            kind: kind.clone(),
+        };
+        let mut orders = target.orders(wish).ok()?;
+        let order = orders.pop().filter(|_| orders.is_empty())?;
+        assert_eq!((order.to.as_str(), order.part.as_str()), ("one/0", "one_0"));
+        Some((Value::Object(order.params), order.sets))
+    }
+
+    fn every_wish() -> Vec<Wish> {
+        vec![
+            Wish::On(Glow::default()),
+            Wish::Off { transition: None },
+            Wish::Open,
+            Wish::Close,
+            Wish::Stop,
+            Wish::Position(30),
+            Wish::OpenTilt,
+            Wish::CloseTilt,
+            Wish::StopTilt,
+            Wish::Tilt(20),
+            Wish::Set(Setting::Temperature(20.5)),
+            Wish::Set(Setting::HvacMode("heat".to_owned())),
+            Wish::Set(Setting::HvacMode("off".to_owned())),
+            Wish::Set(Setting::HvacMode("cool".to_owned())),
+            Wish::Set(Setting::PresetMode("none".to_owned())),
+            Wish::Set(Setting::PresetMode("Weekday".to_owned())),
+            Wish::Set(Setting::PresetMode("Never".to_owned())),
+            Wish::Set(Setting::Number(12.0)),
+            Wish::Set(Setting::Option("One".to_owned())),
+            Wish::Set(Setting::Text("a".to_owned())),
+        ]
+    }
+
+    /// The numbers of the wishes `kind` can do, and what it is asked for.
+    fn can(kind: &Kind) -> Vec<(usize, Value)> {
+        let wishes = every_wish().into_iter().enumerate();
+        wishes
+            .filter_map(|(place, wish)| Some((place, asked(kind, &wish)?.0)))
+            .collect()
+    }
+
+    #[test]
+    fn each_kind_does_what_it_can_and_nothing_else() {
+        let (on, off) = (json!({"turn": "on"}), json!({"turn": "off"}));
+        let switches = vec![(0, on), (1, off)];
+        assert_eq!(can(&Kind::Relay), switches);
+        assert_eq!(can(&Kind::Light(Lamp::default())), switches);
+        let mut moves = vec![
+            (2, json!({"go": "open"})),
+            (3, json!({"go": "close"})),
+            (4, json!({"go": "stop"})),
+        ];
+        let has_position = false;
+        assert_eq!(can(&Kind::Blind { has_position }), moves);
+        moves.push((5, json!({"go": "to_pos", "roller_pos": 30})));
+        let has_position = true;
+        assert_eq!(can(&Kind::Blind { has_position }), moves);
+        assert_eq!(can(&Kind::Valve), [(17, json!({"pos": 12}))]);
+        for (is_fahrenheit, warm, last, cold) in
+            [(false, 20.5, 22.0, 4.0), (true, 68.9, 71.6, 39.2)]
+        {
+            let kind = Kind::Thermostat {
+                last: 22.0,
+                presets: vec!["none".to_owned(), "Weekday".to_owned()],
+                is_fahrenheit,
+            };
+            let degrees = |degrees: f64| json!({"target_t": degrees, "target_t_enabled": 1});
+            assert_eq!(
+                can(&kind),
+                [
+                    (10, degrees(warm)),
+                    (11, degrees(last)),
+                    (12, degrees(cold)),
+                    (14, json!({"schedule": 0})),
+                    (15, json!({"schedule": 1, "schedule_profile": 1})),
+                ]
+            );
+            for degrees in [3.9, 31.1] {
+                let wish = Wish::Set(Setting::Temperature(degrees));
+                assert_eq!(asked(&kind, &wish), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_lamp_is_told_only_what_it_knows() {
+        const EFFECTS: &[&str] = &["Off", "Flash"];
+        let glow = |color, effect: Option<&str>| {
+            Wish::On(Glow {
+                brightness: Some(128),
+                color,
+                effect: effect.map(str::to_owned),
+                transition: Some(9.0),
+            })
+        };
+        let colors = Lamp {
+            levels: vec!["gain"],
+            has_transition: true,
+            has_colors: true,
+            whites: Some((3000, 6500)),
+            effects: Some(EFFECTS),
+            mode: Some("white"),
+            ..Lamp::default()
+        };
+        let four = Lamp {
+            has_colors: true,
+            has_white: true,
+            ..Lamp::default()
+        };
+        let (kelvin, rgb) = (Color::Kelvin(9000), Color::Rgb([1, 2, 3]));
+        let rgbw = Color::Rgbw([1, 2, 3, 4]);
+        let all = vec!["on", "brightness", "color"];
+        for (lamp, wish, asks) in [
+            (
+                &colors,
+                glow(Some(kelvin), None),
+                Some((
+                    json!({"turn": "on", "gain": 50, "temp": 6500, "transition": 5000}),
+                    all.clone(),
+                )),
+            ),
+            (
+                &colors,
+                glow(Some(rgb), None),
+                Some((
+                    json!({
+                        "turn": "on", "gain": 50, "red": 1, "green": 2, "blue": 3,
+                        "mode": "color", "transition": 5000,
+                    }),
+                    all.clone(),
+                )),
+            ),
+            (&colors, glow(Some(rgbw), None), None),
+            (
+                &colors,
+                glow(None, Some("Flash")),
+                Some((
+                    json!({
+                        "turn": "on", "gain": 50, "effect": 1, "mode": "color",
+                        "transition": 5000,
+                    }),
+                    vec!["on", "brightness", "effect"],
+                )),
+            ),
+            (&colors, glow(None, Some("Candle")), None),
+            (
+                &four,
+                glow(Some(rgbw), None),
+                Some((
+                    json!({"turn": "on", "red": 1, "green": 2, "blue": 3, "white": 4}),
+                    all,
+                )),
+            ),
+            (&four, glow(Some(rgb), None), None),
+            (&four, glow(Some(kelvin), None), None),
+            (&four, glow(None, Some("Flash")), None),
+            (&Lamp::default(), glow(Some(rgb), None), None),
+            (
+                &colors,
+                Wish::Off {
+                    transition: Some(1.5),
+                },
+                Some((json!({"turn": "off", "transition": 1500}), vec!["on"])),
+            ),
+        ] {
+            assert_eq!(asked(&Kind::Light(lamp.clone()), &wish), asks, "{wish:?}");
+        }
+    }
+}

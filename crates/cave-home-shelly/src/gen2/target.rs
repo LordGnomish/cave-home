@@ -218,3 +218,252 @@ fn with_transition(params: &mut Value, seconds: Option<f64>) {
         params["transition_duration"] = json!(seconds.max(SHORTEST));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `kind` is asked for `wish`: the method and the parameters. Nothing
+    /// if it does nothing, `None` if it cannot do it.
+    fn asked(kind: &Kind, wish: &Wish) -> Option<Vec<(String, Value)>> {
+        let target = Target {
+            key: "one:3".to_owned(),
+            id: 3,
+            kind: kind.clone(),
+        };
+        let orders = target.orders(wish).ok()?.into_iter();
+        let orders = orders.map(|order| {
+            assert_eq!(order.part, "one:3");
+            (order.to, Value::Object(order.params))
+        });
+        Some(orders.collect())
+    }
+
+    /// The wishes `kind` can do, by their numbers, and what it is asked for.
+    fn can(kind: &Kind) -> Vec<(usize, String, Value)> {
+        let mode = |mode: &str| Wish::Set(Setting::HvacMode(mode.to_owned()));
+        let wishes = [
+            Wish::On(Glow::default()),
+            Wish::Off { transition: None },
+            Wish::Open,
+            Wish::Close,
+            Wish::Stop,
+            Wish::Position(30),
+            Wish::OpenTilt,
+            Wish::CloseTilt,
+            Wish::StopTilt,
+            Wish::Tilt(20),
+            Wish::Set(Setting::Temperature(20.5)),
+            mode("heat"),
+            mode("cool"),
+            mode("off"),
+            Wish::Set(Setting::PresetMode("none".to_owned())),
+            Wish::Set(Setting::Number(12.5)),
+            Wish::Set(Setting::Option("Two".to_owned())),
+            Wish::Set(Setting::Text("a".to_owned())),
+        ];
+        let mut can = Vec::new();
+        for (place, wish) in wishes.iter().enumerate() {
+            for (method, params) in asked(kind, wish).unwrap_or_default() {
+                can.push((place, method, params));
+            }
+        }
+        can
+    }
+
+    /// The same with the method in short.
+    fn told(place: usize, method: &str, params: Value) -> (usize, String, Value) {
+        (place, method.to_owned(), params)
+    }
+
+    #[test]
+    fn each_kind_does_what_it_can_and_nothing_else() {
+        assert_eq!(
+            can(&Kind::Relay),
+            [
+                told(0, "Switch.Set", json!({"id": 3, "on": true})),
+                told(1, "Switch.Set", json!({"id": 3, "on": false})),
+            ]
+        );
+        assert_eq!(
+            can(&Kind::Boolean),
+            [
+                told(0, "Boolean.Set", json!({"id": 3, "value": true})),
+                told(1, "Boolean.Set", json!({"id": 3, "value": false})),
+            ]
+        );
+        let light = Kind::Light {
+            method: "Light.Set",
+            has_modes: false,
+        };
+        assert_eq!(
+            can(&light),
+            [
+                told(0, "Light.Set", json!({"id": 3, "on": true})),
+                told(1, "Light.Set", json!({"id": 3, "on": false})),
+            ]
+        );
+        let go = |place, params| told(place, "Cover.GoToPosition", params);
+        let position = go(5, json!({"id": 3, "pos": 30}));
+        let slats = [
+            go(6, json!({"id": 3, "slat_pos": 100})),
+            go(7, json!({"id": 3, "slat_pos": 0})),
+            told(8, "Cover.Stop", json!({"id": 3})),
+            go(9, json!({"id": 3, "slat_pos": 20})),
+        ];
+        for (has_position, has_slats) in [(false, false), (true, false), (true, true)] {
+            let mut moves = vec![
+                told(2, "Cover.Open", json!({"id": 3})),
+                told(3, "Cover.Close", json!({"id": 3})),
+                told(4, "Cover.Stop", json!({"id": 3})),
+            ];
+            moves.extend(has_position.then(|| position.clone()));
+            moves.extend(slats.iter().filter(|_| has_slats).cloned());
+            let kind = Kind::Cover {
+                has_position,
+                has_slats,
+            };
+            assert_eq!(can(&kind), moves);
+        }
+    }
+
+    #[test]
+    fn settings_go_to_what_has_them() {
+        let config = |place, name: &str, value: Value| {
+            let params = json!({"config": {"id": 3, name: value}});
+            told(place, "Thermostat.SetConfig", params)
+        };
+        for (mode, place) in [("heat", 11), ("cool", 12)] {
+            assert_eq!(
+                can(&Kind::Thermostat { mode }),
+                [
+                    config(10, "target_C", json!(20.5)),
+                    config(place, "enable", json!(true)),
+                    config(13, "enable", json!(false)),
+                ]
+            );
+        }
+        let params =
+            json!({"id": 3, "method": "Trv.SetTarget", "params": {"id": 0, "target_C": 20.5}});
+        assert_eq!(can(&Kind::Valve), [told(10, "BluTRV.Call", params)]);
+        // It is always heating.
+        let heat = Wish::Set(Setting::HvacMode("heat".to_owned()));
+        assert_eq!(asked(&Kind::Valve, &heat), Some(Vec::new()));
+        let number = Kind::Number {
+            least: 0.0,
+            most: 20.0,
+        };
+        let value = |value: Value| json!({"id": 3, "value": value});
+        assert_eq!(can(&number), [told(15, "Number.Set", value(json!(12.5)))]);
+        let names = [("One", "a"), ("Two", "b")];
+        let names = names.map(|(name, own)| (name.to_owned(), own.to_owned()));
+        let choice = Kind::Choice(names.to_vec());
+        assert_eq!(can(&choice), [told(16, "Enum.Set", value(json!("b")))]);
+        assert_eq!(can(&Kind::Text), [told(17, "Text.Set", value(json!("a")))]);
+        let (warm, count) = (Setting::Temperature, Setting::Number);
+        for (kind, setting) in [
+            (Kind::Thermostat { mode: "heat" }, warm(4.9)),
+            (Kind::Thermostat { mode: "heat" }, warm(35.1)),
+            (Kind::Valve, warm(3.9)),
+            (Kind::Valve, warm(30.1)),
+            (number.clone(), count(-0.1)),
+            (number, count(20.1)),
+            (choice, Setting::Option("Three".to_owned())),
+        ] {
+            assert_eq!(
+                asked(&kind, &Wish::Set(setting.clone())),
+                None,
+                "{setting:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_light_is_told_the_colours_it_has() {
+        let (kelvin, rgb) = (Color::Kelvin(3000), Color::Rgb([1, 2, 3]));
+        let rgbw = Color::Rgbw([1, 2, 3, 4]);
+        for (method, color, params) in [
+            ("CCT.Set", kelvin, Some(json!({"ct": 3000}))),
+            ("CCT.Set", rgb, None),
+            ("RGB.Set", rgb, Some(json!({"rgb": [1, 2, 3]}))),
+            ("RGB.Set", kelvin, None),
+            ("RGB.Set", rgbw, None),
+            (
+                "RGBW.Set",
+                rgbw,
+                Some(json!({"rgb": [1, 2, 3], "white": 4})),
+            ),
+            ("RGBW.Set", rgb, None),
+            (
+                "RGBCCT.Set",
+                kelvin,
+                Some(json!({"ct": 3000, "mode": "cct"})),
+            ),
+            (
+                "RGBCCT.Set",
+                rgb,
+                Some(json!({"rgb": [1, 2, 3], "mode": "rgb"})),
+            ),
+            ("Light.Set", kelvin, None),
+        ] {
+            let kind = Kind::Light {
+                method,
+                has_modes: method == "RGBCCT.Set",
+            };
+            let wish = Wish::On(Glow {
+                brightness: Some(128),
+                color: Some(color),
+                effect: None,
+                transition: Some(0.1),
+            });
+            let asks = params.map(|mut params| {
+                for (name, value) in [
+                    ("id", json!(3)),
+                    ("on", json!(true)),
+                    ("brightness", json!(50)),
+                    // The shortest it knows.
+                    ("transition_duration", json!(0.5)),
+                ] {
+                    params[name] = value;
+                }
+                vec![(method.to_owned(), params)]
+            });
+            assert_eq!(asked(&kind, &wish), asks, "{method} {color:?}");
+            let effect = Wish::On(Glow {
+                effect: Some("Flash".to_owned()),
+                ..Glow::default()
+            });
+            assert_eq!(asked(&kind, &effect), None);
+        }
+    }
+
+    #[test]
+    fn an_order_says_what_it_sets() -> Result<(), NotDone> {
+        let sets = |kind: Kind, wish: &Wish| -> Result<Vec<&'static str>, NotDone> {
+            let key = "one:3".to_owned();
+            let orders = Target { key, id: 3, kind }.orders(wish)?;
+            Ok(orders.into_iter().flat_map(|order| order.sets).collect())
+        };
+        let cover = || Kind::Cover {
+            has_position: true,
+            has_slats: true,
+        };
+        // Slats that wait are not to be seen any more once it opens, and the
+        // other way round they are.
+        assert_eq!(sets(cover(), &Wish::Open)?, ["position", "tilt"]);
+        assert_eq!(sets(cover(), &Wish::Stop)?, ["position", "tilt"]);
+        assert_eq!(sets(cover(), &Wish::Position(3))?, ["position"]);
+        assert_eq!(sets(cover(), &Wish::Tilt(3))?, ["tilt"]);
+        let light = Kind::Light {
+            method: "RGB.Set",
+            has_modes: false,
+        };
+        let wish = Wish::On(Glow {
+            brightness: Some(1),
+            color: Some(Color::Rgb([1, 2, 3])),
+            ..Glow::default()
+        });
+        assert_eq!(sets(light, &wish)?, ["on", "brightness", "color"]);
+        Ok(())
+    }
+}

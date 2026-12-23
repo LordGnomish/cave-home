@@ -505,4 +505,142 @@ mod tests {
         assert!(!info.is_new_enough());
         Ok(())
     }
+
+    #[test]
+    fn each_kind_of_block_has_its_values_in_the_status() {
+        let leak = crate::gen2::things::LEAK;
+        let status = json!({
+            "relays": [{}, {"ison": true, "overpower": false}],
+            "lights": [{}, {
+                "ison": true, "temp": 3000, "gain": 10, "brightness": 20, "red": 1, "green": 2,
+                "blue": 3, "white": 4, "effect": 5, "mode": "white",
+            }],
+            "rollers": [{}, {"state": "open", "current_pos": 70, "power": 40.0}],
+            "meters": [{"power": 2.0}, {"power": 7.5, "total": 60}],
+            "emeters": [{}, {
+                "power": 8.0, "total": 9.0, "total_returned": 10.0, "pf": 0.5, "voltage": 230.0,
+            }],
+            "inputs": [{}, {"input": 1, "event": "L", "event_cnt": 3}],
+            "thermostats": [{}, {
+                "tmp": {"value": 68.0, "units": "F"}, "target_t": {"value": 21.0, "units": "C"},
+                "pos": 33.0,
+            }],
+            "ext_temperature": {"1": {"tC": 5.5}}, "ext_humidity": {"1": {"hum": 44.0}},
+            "tmp": {"value": 19.0, "units": "C", "tC": 19.5}, "hum": {"value": 60.0},
+            "lux": {"value": 300}, "accel": {"tilt": 12, "vibration": 1},
+            "sensor": {"motion": true, "active": true, "state": "open"},
+            "bat": {"value": 88}, "overtemperature": true, "cfg_changed_cnt": 6, "smoke": true,
+            leak: false, "voltage": 231.0,
+        });
+        for (kind, channel, name, value) in [
+            ("relay", 1, "output", json!(true)),
+            ("relay", 1, "overpower", json!(false)),
+            ("relay", 1, "power", json!(7.5)),
+            ("relay", 1, "energy", json!(60)),
+            ("relay", 1, "input", json!(1)),
+            ("relay", 1, "inputEvent", json!("L")),
+            ("relay", 1, "inputEventCnt", json!(3)),
+            ("light", 1, "output", json!(true)),
+            ("light", 1, "colorTemp", json!(3000)),
+            ("light", 1, "gain", json!(10)),
+            ("light", 1, "brightness", json!(20)),
+            ("light", 1, "white", json!(4)),
+            ("light", 1, "effect", json!(5)),
+            ("light", 1, "mode", json!("white")),
+            ("light", 1, "power", json!(7.5)),
+            ("roller", 1, "roller", json!("open")),
+            ("roller", 1, "rollerPos", json!(70)),
+            ("roller", 1, "rollerPower", json!(40.0)),
+            ("roller", 1, "rollerEnergy", json!(60)),
+            ("emeter", 1, "power", json!(8.0)),
+            ("emeter", 1, "energy", json!(9.0)),
+            ("emeter", 1, "energyReturned", json!(10.0)),
+            ("emeter", 1, "powerFactor", json!(0.5)),
+            ("emeter", 1, "voltage", json!(230.0)),
+            ("input", 1, "input", json!(1)),
+            ("sensor", 1, "temp", json!(20.0)),
+            ("sensor", 1, "targetTemp", json!(21.0)),
+            ("sensor", 1, "extTemp", json!(5.5)),
+            ("sensor", 0, "extTemp", json!(19.5)),
+            ("sensor", 1, "humidity", json!(44.0)),
+            ("sensor", 0, "humidity", json!(60.0)),
+            ("sensor", 0, "luminosity", json!(300)),
+            ("sensor", 0, "tilt", json!(12)),
+            ("sensor", 0, "vibration", json!(1)),
+            ("sensor", 0, "motion", json!(true)),
+            ("sensor", 0, "motionActive", json!(true)),
+            ("sensor", 0, "dwIsOpened", json!(true)),
+            ("sensor", 0, "smoke", json!(true)),
+            ("sensor", 0, leak, json!(false)),
+            ("sensor", 1, "inputEventCnt", json!(3)),
+            ("device", 0, "battery", json!(88)),
+            ("device", 0, "deviceTemp", json!(19.5)),
+            ("device", 0, "overtemp", json!(true)),
+            ("device", 0, "cfgChanged", json!(6)),
+            ("device", 1, "valvePos", json!(33.0)),
+            ("device", 0, "power", json!(2.0)),
+            ("device", 0, "voltage", json!(231.0)),
+        ] {
+            let block = Block {
+                kind: kind.to_owned(),
+                channel: Some(channel),
+                values: BTreeMap::new(),
+            };
+            let found = in_status(&status, &block, name);
+            assert_eq!(found, Some(value), "{kind}_{channel} {name}");
+        }
+        // Some have only one of the forms.
+        let sensor = Block {
+            kind: "sensor".to_owned(),
+            channel: Some(0),
+            values: BTreeMap::new(),
+        };
+        let status = json!({"tmp": {"value": 50.0, "units": "F"}, "sensor": {"vibration": false}});
+        for (name, value) in [("extTemp", json!(10.0)), ("vibration", json!(false))] {
+            assert_eq!(in_status(&status, &sensor, name), Some(value), "{name}");
+        }
+    }
+
+    #[test]
+    fn it_tells_how_it_is_every_quarter_of_a_minute() -> Result<(), &'static str> {
+        let mut known = known().ok_or("nothing is known")?;
+        for (settings, seconds) in [
+            (json!({}), 15),
+            (json!({"coiot": {"update_period": 60}}), 60),
+            (json!({"coiot": {"update_period": 0}}), 15),
+        ] {
+            known.settings = settings;
+            assert_eq!(known.tells().as_secs(), seconds);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn new_settings_leave_the_values_as_they_are() -> Result<(), &'static str> {
+        let mut before = known().ok_or("nothing is known")?;
+        before.is_now(&json!({"G": [[0, 11, 1]]}));
+        before.warm = Some(21.0);
+        let mut now = known().ok_or("nothing is known")?;
+        now.keep(&before);
+        assert_eq!(now.value(&now.blocks[0], "output"), Some(&json!(1)));
+        assert_eq!(now.warm, Some(21.0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_has_only_so_many_values() -> Result<(), &'static str> {
+        let mut known = known().ok_or("nothing is known")?;
+        let values: Vec<Value> = (0..2000).map(|id| json!([0, id, 1])).collect();
+        known.is_now(&json!({"G": values}));
+        assert_eq!(known.values.len(), VALUES);
+        // Those that it has go on changing.
+        known.is_now(&json!({"G": [[0, 11, 0]]}));
+        assert_eq!(known.values.get(&11), Some(&json!(0)));
+        let parts = |count: usize| {
+            let parts: Vec<Value> = (0..count).map(|id| json!({"I": id, "D": "x"})).collect();
+            blocks(&json!({"blk": parts, "sen": []})).map(|blocks| blocks.len())
+        };
+        assert_eq!((parts(BLOCKS), parts(BLOCKS + 1)), (Some(BLOCKS), None));
+        Ok(())
+    }
 }
