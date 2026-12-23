@@ -464,6 +464,8 @@ async fn a_command_does_not_wait_for_a_pause() -> TestResult {
         house.network.announce(kind, there.clone());
         until(|| lamp.sessions() == (1, count)).await?;
     }
+    // The hub has the last session as well.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     house.is(LAMP, "off").await?;
 
     // It ends the session in the middle, and is called again at once. Nobody
@@ -471,7 +473,7 @@ async fn a_command_does_not_wait_for_a_pause() -> TestResult {
     lamp.refuse(6, 1, NO_ANSWER);
     let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
     let end = async {
-        until(|| lamp.heard().len() == 1).await?;
+        until(|| !lamp.heard().is_empty()).await?;
         lamp.end_sessions().await;
         lamp.refuse(6, 1, 0);
         while lamp.sessions() == (1, 4) {

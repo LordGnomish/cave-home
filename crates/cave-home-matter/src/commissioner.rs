@@ -194,26 +194,28 @@ fn bytes(answer: &Value, name: u8) -> Result<Vec<u8>, JoinError> {
 }
 
 /// A device that has everything a member needs, and is none yet.
+#[derive(Debug)]
 pub struct Nearly {
     /// The session that was opened with the code.
     session: Session,
-    pub(crate) added: Added,
+    pub added: Added,
     calls: mpsc::Sender<Exchange>,
 }
 
 impl Nearly {
     /// Do not go on.
-    pub(crate) async fn stop(self) {
+    pub async fn stop(self) {
         self.added.session.close().await;
         give_up(&self.session).await;
     }
 }
 
 /// Why the last step did not work.
+#[derive(Debug)]
 pub struct Unfinished {
-    pub(crate) error: JoinError,
+    pub error: JoinError,
     /// Whether the device may be a member all the same.
-    pub(crate) may_belong: bool,
+    pub may_belong: bool,
 }
 
 /// What a device says when it is told that it is a member now.
@@ -276,7 +278,7 @@ impl Hub {
     ///
     /// # Errors
     /// It is as it was.
-    pub(crate) async fn prepare(
+    pub async fn prepare(
         &self,
         session: Session,
         calls: mpsc::Sender<Exchange>,
@@ -298,7 +300,10 @@ impl Hub {
     }
 
     /// The last step: from then on the device belongs to the home for good.
-    pub(crate) async fn finish(&self, nearly: Nearly) -> Result<Added, Unfinished> {
+    ///
+    /// # Errors
+    /// It does not, or nobody knows.
+    pub async fn finish(&self, nearly: Nearly) -> Result<Added, Unfinished> {
         let Nearly {
             session,
             mut added,
@@ -340,7 +345,10 @@ impl Hub {
     }
 
     /// A session with the device `code` belongs to.
-    pub(crate) async fn open(&self, code: &SetupCode) -> Result<Session, JoinError> {
+    ///
+    /// # Errors
+    /// It is not there, or has another code.
+    pub async fn open(&self, code: &SetupCode) -> Result<Session, JoinError> {
         let mut changes = self.network.changes();
         let end = Instant::now() + self.patience;
         let mut tried: Vec<Announcement> = Vec::new();
