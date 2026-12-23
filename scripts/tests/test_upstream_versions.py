@@ -73,6 +73,13 @@ class Asked(http.server.BaseHTTPRequestHandler):
         if reply == "silence":
             server.over.wait()
             return
+        if reply == "drops":
+            self.send_response(200)
+            self.end_headers()
+            with contextlib.suppress(OSError):
+                while not server.over.wait(0.01):
+                    self.wfile.write(b" ")
+            return
         body = reply.body.encode()
         self.send_response(reply.status)
         for name, text in reply.headers.items():
@@ -405,6 +412,25 @@ class Newest(Case):
         row = self.newest("github")
         self.assertEqual((row["newest"], row["behind since"]), ("v3.100.0", "2026-03-01"))
 
+    def test_of_github_corrections_of_an_old_line_do_not_end_the_search(self):
+        """They come out beside the newer lines, so the first page can have them
+        while the first newer release is on the second."""
+        first = [(f"v1.0.{number}", "2026-12-20") for number in range(100, 0, -1)]
+        self.sources.replies["/github/example/doors/releases?per_page=100&page=1"] = github(*first)
+        self.sources.replies["/github/example/doors/releases?per_page=100&page=2"] = github(
+            ("v1.1.1", "2026-12-19"), ("v1.1.0", "2026-03-01"), ("v1.0.0", "2026-01-01"))
+        self.assertEqual(self.newest("github")["behind since"], "2026-03-01")
+
+    def test_of_github_one_page_is_enough_to_know_the_newest(self):
+        """When no crate says which release it follows, since when is no question."""
+        self.sources.replies["/github/example/doors/releases?per_page=100&page=1"] = github(
+            *[(f"v3.{number}.0", "2026-08-01") for number in range(100, 0, -1)])
+        self.home.write("docs/upstream/newest.toml", '[releases]\n"example/doors" = { ask = "github" }\n')
+        self.home.crate("porch", 'upstream_repo = "example/doors"')
+        self.look()
+        self.assertEqual(self.row("porch", "example/doors")["newest"], "v3.100.0")
+        self.assertEqual(len(self.sources.asked), 1)
+
     def test_of_github_the_tags_of_a_project_without_releases(self):
         self.sources.replies["/github/example/doors/releases?per_page=100&page=1"] = github()
         self.sources.replies["/github/example/doors/tags?per_page=100&page=1"] = Reply(
@@ -447,6 +473,17 @@ class Newest(Case):
         self.assertEqual((row["newest"], row["behind since"], row["how far behind"]),
                          ("v1.38.2", "2026-08-26", "2 releases, 120 days"))
 
+    def test_of_two_crates_the_older_one_says_how_far_back_to_look(self):
+        self.sources.replies["/kubernetes/stable.txt"] = Reply("v1.38.0")
+        for release, day in (("v1.37.0", "26 Aug"), ("v1.38.0", "16 Dec")):
+            self.sources.replies[f"/kubernetes/{release}/bin/linux/amd64/kubectl.sha256"] = Reply(
+                "0" * 64, Last_Modified=f"Wed, {day} 2026 16:28:20 GMT")
+        self.home.write("docs/upstream/newest.toml", '[releases]\n"example/doors" = { ask = "kubernetes" }\n')
+        for crate, release in (("attic", "v1.37.4"), ("porch", "v1.36.1")):
+            self.home.crate(crate, f'upstream_repo = "example/doors"\nupstream_release = "{release}"')
+        self.look()
+        self.assertEqual(self.row("porch", "example/doors")["behind since"], "2026-08-26")
+
     def test_of_k3s(self):
         """Its channel says which release is the stable one, GitHub since when."""
         self.sources.replies["/k3s"] = Reply({"data": [
@@ -458,6 +495,13 @@ class Newest(Case):
         row = self.newest("k3s", ours="v1.36.1+k3s1", name="k3s-io/k3s")
         self.assertEqual((row["newest"], row["behind since"], row["how far behind"]),
                          ("v1.37.4+k3s1", "2026-09-10", "1 release, 105 days"))
+
+    def test_of_k3s_the_stable_one_can_be_the_first_newer_one(self):
+        self.sources.replies["/k3s"] = Reply({"data": [{"name": "stable", "latest": "v1.38.0+k3s1"}]})
+        self.sources.replies["/github/k3s-io/k3s/releases?per_page=100&page=1"] = github(
+            ("v1.38.0+k3s1", "2026-12-20"), ("v1.37.4+k3s1", "2026-12-10"))
+        row = self.newest("k3s", ours="v1.37.4+k3s1", name="k3s-io/k3s")
+        self.assertEqual((row["newest"], row["behind since"]), ("v1.38.0+k3s1", "2026-12-20"))
 
     def test_a_day_that_nobody_knows_is_no_reason_to_wait(self):
         self.sources.replies["/k3s"] = Reply({"data": [{"name": "stable", "latest": "v1.37.4+k3s1"}]})
@@ -493,12 +537,25 @@ class Failures(Case):
             with self.subTest(reply=reply.body):
                 self.assertEqual(self.lamps(reply)["newest"], "not asked")
 
-    def test_a_source_that_is_silent(self):
+    def test_a_source_that_is_slow(self):
+        """It says nothing, or it never comes to an end."""
         self.versions.PATIENCE = 0.2
-        row = self.lamps("silence")
-        self.assertEqual(row["newest"], "not asked")
-        self.assertIn("no answer", row["how far behind"])
-        self.assertEqual(len(self.sources.asked), 3)
+        for reply in ("silence", "drops"):
+            with self.subTest(reply=reply):
+                self.sources.asked.clear()
+                row = self.lamps(reply)
+                self.assertEqual(row["newest"], "not asked")
+                self.assertIn("no answer", row["how far behind"])
+                self.assertEqual(len(self.sources.asked), 3)
+
+    def test_an_answer_that_is_cut_off(self):
+        """What has come looks whole, and the newest release is not in it."""
+        self.sources.replies["/crates.io/do/or/doors"] = Reply(
+            index("doors", v1_0_0="2026-01-01").body, Content_Length="900")
+        self.home.write("docs/upstream/newest.toml", '[releases]\n"example/doors" = { ask = "crates.io doors" }\n')
+        self.home.crate("porch", 'upstream_repo = "example/doors 1.0.0"')
+        self.look()
+        self.assertEqual(self.row("porch", "example/doors")["newest"], "not asked")
 
     def test_nobody_is_there(self):
         with Sources() as gone:
@@ -507,19 +564,18 @@ class Failures(Case):
         self.assertEqual(self.lamps(Reply(""))["newest"], "not asked")
 
     def test_more_than_a_quarter_that_was_not_asked_is_red(self):
-        names = ["porch", "attic", "cellar", "shed"]
-        self.home.write("docs/upstream/newest.toml", "[releases]\n" + "\n".join(
-            f'"example/{name}" = {{ ask = "pypi {name}" }}' for name in names))
-        for name in names:
-            self.home.crate(name, f'upstream_repo = "example/{name}"\nupstream_release = "1.0.0"')
-            self.sources.replies[f"/pypi/{name}/json"] = pypi(v1_0_0="2026-01-01")
-        self.sources.replies["/pypi/porch/json"] = Reply("busy", 503)
-        self.look()
-        self.assertEqual(self.red, [], "one of four")
-        self.sources.replies["/pypi/attic/json"] = Reply("busy", 503)
-        self.look()
-        self.assertEqual(len(self.red), 1, "two of four")
-        self.assertIn("2 of 4", self.red[0])
+        for silent, all_, red in ((1, 4, 0), (2, 8, 0), (2, 7, 1)):
+            with self.subTest(silent=silent, all=all_):
+                self.home.write("docs/upstream/newest.toml", "[releases]\n" + "\n".join(
+                    f'"example/p{number}" = {{ ask = "pypi p{number}" }}' for number in range(all_)))
+                for number in range(8):
+                    self.home.crate(f"p{number}", 'upstream_repo = "none"' if number >= all_ else (
+                        f'upstream_repo = "example/p{number}"\nupstream_release = "1.0.0"'))
+                    self.sources.replies[f"/pypi/p{number}/json"] = (
+                        Reply("busy", 503) if number < silent else pypi(v1_0_0="2026-01-01"))
+                self.look()
+                self.assertEqual(len(self.red), red, self.text)
+                self.assertIn(f"{silent} of {all_} projects", self.text)
 
 
 # ---- what is red ------------------------------------------------------------
@@ -702,6 +758,12 @@ class PullRequests(Case):
         self.assertEqual(len(self.changes('upstream_repo = "example/lamps"')), 1)
         self.assertEqual(self.changes('upstream_repo = "none"'), [], "it does not follow the project any more")
 
+    def test_an_edition_is_no_release_that_can_be_taken_away(self):
+        for home, says in ((self.main, "Door phone specification v2 (public)"), (self.home, "Door phone specification")):
+            home.crate("attic", f'upstream_repo = "{says}"')
+        self.look(before=self.main)
+        self.assertEqual(self.red, [])
+
     def test_a_release_that_was_missing_is_added(self):
         self.main.crate("porch", 'upstream_repo = "example/lamps"')
         self.assertEqual(self.changes('upstream_repo = "example/lamps"\nupstream_release = "1.0.0"'), [],
@@ -718,6 +780,11 @@ class PullRequests(Case):
 
     def test_a_crate_that_begins_to_follow_an_old_release(self):
         self.assertEqual(len(self.changes('upstream_repo = "example/lamps 1.1.0 + example/heating 4.0.0"')), 1)
+
+    def test_a_manifest_that_can_be_read_again(self):
+        """What it says was old before, nobody could see it."""
+        self.main.crate("porch", 'upstream_repo = "none"\nupstream_repo = "none"')
+        self.assertEqual(self.changes('upstream_repo = "example/lamps"\nupstream_release = "1.0.0"'), [])
 
     def test_a_project_that_nobody_would_ask_for(self):
         self.assertEqual(len(self.changes('upstream_repo = "example/doors 1.0.0"', crate="cellar")), 1)
@@ -785,10 +852,11 @@ class Libraries(Case):
         self.asks('[target."cfg(unix)".dependencies]\nsprocket = "=0.12.3"\n', "cellar")
         self.asks('[dev-dependencies]\nwheel = { package = "sprocket", version = "^0.12.1", optional = true }\n', "garden")
         self.asks('[build-dependencies]\nsprocket = { version = "~0.12" }\n', "shed")
+        self.asks('[dev-dependencies]\nsprocket = "0.12"\n[dependencies]\nsprocket = "0.12"\n', "yard")
         self.asks('[dependencies]\ncave-home-shed = { path = "../cave-home-shed", version = "0.1" }\n', "porch")
         self.look()
         self.assertEqual(self.library("sprocket", "0.12, =0.12.3, ^0.12.1, ~0.12")["by"],
-                         "attic, cellar, garden (tests), shed (build)")
+                         "attic, cellar, garden (tests), shed (build), yard")
         self.assertEqual(len(self.libraries), 1)
 
     def test_a_dependency_of_the_workspace_that_no_crate_takes(self):
@@ -884,6 +952,12 @@ class Libraries(Case):
             self.assertEqual(len(self.red), 1)
             for word in ("cave-home-attic", "sprocket", "0.12"):
                 self.assertIn(word, self.red[0])
+
+            for home in (before, self.home):
+                self.asks('[dependencies]\ncog = "2"\n', home=home)
+            self.asks('[dependencies]\ncog = "1"\n', "attic")
+            self.look(before=before)
+            self.assertEqual(len(self.red), 1, "older than on main, though it is not late yet")
 
 
 # ---- the table --------------------------------------------------------------

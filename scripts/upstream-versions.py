@@ -278,6 +278,11 @@ def follows(crate, manifest, known):
     def about(project, unknown=False):
         return claims.setdefault(project, Claim(crate, project, unknown))
 
+    def say(claim, release):
+        # Which edition of a specification is followed stands in newest.toml.
+        if claim.upstream not in known.editions:
+            claim.releases.append(release)
+
     named_in = [(repository, release) for repository, release in tables(manifest) if written(repository).strip()]
     if not named_in:
         return [Claim(crate, "-", unread=True, trouble="does not say what it follows")]
@@ -286,7 +291,7 @@ def follows(crate, manifest, known):
         for project, is_known, behind in known.projects(written(repository)):
             named.append(about(project or behind, not is_known))
             if project and behind and numbers(behind):
-                named[-1].releases.append(behind)
+                say(named[-1], behind)
         for project, is_known, behind in known.projects(written(release)):
             if not behind or not numbers(behind):
                 odd = True
@@ -294,22 +299,22 @@ def follows(crate, manifest, known):
                 alone.append(behind)
             else:
                 # `doors 0.4.0` can be about `example/doors`.
-                short = [claim for claim in named if claim.unknown
-                         and claim.upstream.casefold().split("/")[-1] == project.casefold()]
-                (short or [about(project, not is_known)])[0].releases.append(behind)
+                named_in_full = [claim for claim in named if claim.unknown
+                                 and claim.upstream.casefold().split("/")[-1] == project.casefold()]
+                say((named_in_full or [about(project, not is_known)])[0], behind)
         # Releases alone are those of the projects that have none, in their order.
         takers = [claim for claim in named if claim.upstream not in known.editions]
         takers = [claim for claim in takers if not claim.releases] or takers
         if len(alone) == len(takers) and not odd:
             for claim, behind in zip(takers, alone, strict=True):
-                claim.releases.append(behind)
+                say(claim, behind)
         elif alone or odd:
             for claim in takers or [about("-")]:
                 claim.trouble = f"cannot be read: {written(release)}"
     head = manifest.get("crate")
     for source in head.get("spec_sources", []) if isinstance(head, dict) else []:
         for project, release in known.pairs(written(source)):
-            about(project).releases.append(release)
+            say(about(project), release)
     return list(claims.values())
 
 
@@ -526,7 +531,7 @@ def k3s(package, ours, token):
     newest = ask(ASK["k3s"], read)
     if ours and line(ours) < line(newest.numbers):
         with contextlib.suppress(Unasked):
-            return [release for release in github(package, ours, token) if release.numbers < newest.numbers] + [newest]
+            return [release for release in github(package, ours, token) if release.numbers <= newest.numbers] + [newest]
     return [newest]
 
 
@@ -541,12 +546,15 @@ def github(repository, ours, token):
     if not token:
         raise Unasked("GitHub is asked only with a GITHUB_TOKEN")
 
-    def listed(what, read, enough):
+    def pages(what, read):
+        """All pages: corrections of an old line come out beside the newer ones,
+        so none of them says that the rest is older. When nobody knows which
+        release is followed, the newest one is enough."""
         found = []
         for page in range(1, PAGES + 1):
             length, more = ask(f"{ASK['github']}/{repository}/{what}?per_page=100&page={page}", read, token)
             found += more
-            if length < 100 or enough(more):
+            if length < 100 or found and not ours:
                 break
         return sorted(found, key=lambda release: release.numbers)
 
@@ -559,17 +567,14 @@ def github(repository, ours, token):
         every = json.loads(body)
         return len(every), stable((tag(each["name"]), each["commit"]["sha"]) for each in every)
 
-    # The latest releases are on the first page. The one that is followed is
-    # farther back, and since when there are newer ones stands before it.
-    found = listed("releases", releases, lambda more: any(not ours or line(each.numbers) <= line(ours) for each in more))
-    if not found:
-        # Tags have no day. The first one that is newer gets that of its commit.
-        found = listed("tags", tags, lambda _: False)
-        first = next((each for each in found if ours and line(each.numbers) > line(ours)), None)
-        since = first and ask(f"{ASK['github']}/{repository}/commits/{first.day}",
-                              lambda body, _: day(json.loads(body)["commit"]["committer"]["date"]), token)
-        found = [each._replace(day=since if each is first else None) for each in found]
-    return found
+    if found := pages("releases", releases):
+        return found
+    # A tag has no day. The first one that is newer gets the day of its commit.
+    found = pages("tags", tags)
+    first = next((each for each in found if ours and line(each.numbers) > line(ours)), None)
+    since = first and ask(f"{ASK['github']}/{repository}/commits/{first.day}",
+                          lambda body, _: day(json.loads(body)["commit"]["committer"]["date"]), token)
+    return [each._replace(day=since if each is first else None) for each in found]
 
 
 SOURCES = {"pypi": pypi, "crates.io": crates_io, "kubernetes": kubernetes, "k3s": k3s, "github": github}
@@ -826,7 +831,7 @@ def check(root, before=None, today=None, token=None):
     mute = {row.of.crate for row in rows if row.used and row.state == SILENT and not row.of.oldest()}
     free = {folder.name for folder in crates(root)} - {claim.crate for claim in said}
     lines += ["", f"{count(len(mute), 'crate')} of the program do not say which release they follow: {short(mute)}."] if mute else []
-    lines += ["", f"{silent[0][0]}."] if silent[0][0] else []
+    lines += ["", f"{silent[0][0]}."] if silent[0][0] and silent[0][0] not in red else []
     lines += ["", f"These follow no other project: {', '.join(sorted(free))}."] if free else []
 
     shown = [row for row in libraries if row.state != FINE or row.far != "-"]
@@ -839,7 +844,7 @@ def check(root, before=None, today=None, token=None):
                            row.of.by()] for row in shown)), ""]
     if fine:
         lines += [f"{count(len(fine), 'library is', 'libraries are')} asked for in {'its' if len(fine) == 1 else 'their'} newest version."]
-    lines += ["", f"{silent[1][0]}."] if silent[1][0] else []
+    lines += ["", f"{silent[1][0]}."] if silent[1][0] and silent[1][0] not in red else []
     return "\n".join(lines).rstrip("\n") + "\n", red
 
 
