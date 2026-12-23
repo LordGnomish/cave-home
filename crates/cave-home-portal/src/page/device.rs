@@ -8,14 +8,14 @@
 //! hides that one and sends by itself.
 
 use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
-use crate::area::{Domain, Entity};
+use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
 use crate::icon;
 use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
-use crate::serving::{self, Address, field};
+use crate::serving::{Address, field};
 use crate::viewmodel::{self, EntityState};
 use crate::words::{self, Words};
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use std::collections::HashMap;
 /// What the page of one device shows.
 #[derive(Clone, Copy)]
 pub struct DeviceView<'a> {
-    /// The device, for its name and kind.
+    /// The device, for its name, its kind and its room.
     pub device: &'a Entity,
     /// When its state has changed last.
     pub changed: Option<Moment>,
@@ -33,6 +33,8 @@ pub struct DeviceView<'a> {
     /// The state of each of them, by its id. One without a state is shown like
     /// one that does not answer.
     pub states: &'a HashMap<String, EntityState>,
+    /// The rooms of the home. The device can be brought to any of them.
+    pub rooms: &'a [Area],
 }
 
 /// The id of the part of the page that is about the device alone.
@@ -102,21 +104,16 @@ impl Pages<'_> {
             changed,
             others,
             states,
+            rooms,
         } = *view;
         let address = Address::Device(device.id.clone());
         let name = shown(&device.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
         let title = format!("{name} – {}", self.theme.brand);
+        let room = rooms
+            .iter()
+            .find(|room| device.area.as_deref() == Some(&*room.id));
         self.document(&title, Some(&address), |body| {
-            body.element("header", &[], |header| {
-                let label = words::WAY_BACK.text(self.lang);
-                header.element("nav", &[("aria-label", label)], |nav| {
-                    let home = [("href", serving::HOME)];
-                    nav.element("a", &home, |a| {
-                        a.drawing(icon::drawing("house", false));
-                        a.text_in("span", &[ANY_DIRECTION], &self.theme.brand);
-                    });
-                });
-            });
+            self.ways_back(body, room);
             body.element("main", &[], |main| {
                 let place = [
                     ("id", HERE),
@@ -133,12 +130,15 @@ impl Pages<'_> {
                         class: None,
                         heading: words::SAME_DEVICE.text(self.lang),
                         icon: None,
+                        room: None,
                         devices: others.iter().collect(),
                     };
                     self.section(main, &others, states, &address);
                 }
+                let action = format!("{}#{HERE}", address.forms());
+                self.name_and_room(main, device, !others.is_empty(), rooms, &action);
             });
-            self.below(body);
+            self.below(body, &address);
         })
     }
 

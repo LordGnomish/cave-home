@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The pages a household opens: the home, a device, the sign-in, and the one
-//! for when something went wrong.
+//! The pages a household opens: the home, a room, a device, signing in and out,
+//! and the one for when something went wrong.
 //!
 //! Everything here makes a text from what is known. Nothing is read and
 //! nothing is sent; [`crate::serving`] says what a server does with it.
@@ -23,8 +23,11 @@
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
 mod device;
+mod names;
+mod room;
+mod sign_out;
 
-use crate::area::{Domain, Entity, Home};
+use crate::area::{Area, Domain, Entity, Home};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
 use crate::html::{Attribute, Markup};
@@ -33,6 +36,7 @@ use crate::label::{Lang, Phrase};
 use crate::live;
 use crate::serving::{self, Address, field};
 use crate::theme::{Mode, Theme};
+use crate::together::Kinds;
 use crate::view_mode::ViewMode;
 use crate::viewmodel::{self, EntityState, Tile};
 use crate::words::{self, Words};
@@ -40,6 +44,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 pub use device::DeviceView;
+pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
 /// found faster by looking.
@@ -128,17 +133,30 @@ pub enum Problem {
     NoDevice,
     /// The device of a form does not answer.
     SilentDevice,
+    /// Something was to be done to everything of a kind, and not all of it has
+    /// answered. The others have done it.
+    NotAll,
+    /// The room of a form or of an address does not exist (any more).
+    NoRoom,
+    /// Another room has the name a room was to get.
+    RoomExists,
+    /// A room was to get a name without a letter or a digit.
+    RoomWithoutName,
     /// Anything else.
     Hub,
 }
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
         Self::SilentDevice,
+        Self::NotAll,
+        Self::NoRoom,
+        Self::RoomExists,
+        Self::RoomWithoutName,
         Self::Hub,
     ];
 
@@ -147,9 +165,11 @@ impl Problem {
     #[must_use]
     pub const fn status(self) -> u16 {
         match self {
-            Self::NoPage | Self::NoDevice => 404,
+            Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
-            Self::SilentDevice => 503,
+            Self::RoomExists => 409,
+            Self::RoomWithoutName => 422,
+            Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
     }
@@ -161,6 +181,10 @@ impl Problem {
             Self::OldPage => (words::OLD_PAGE, words::OLD_PAGE_NEXT),
             Self::NoDevice => (words::NO_DEVICE, words::NO_DEVICE_NEXT),
             Self::SilentDevice => (words::SILENT_DEVICE, words::SILENT_DEVICE_NEXT),
+            Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
+            Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
+            Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
+            Self::RoomWithoutName => (words::ROOM_NEEDS_A_NAME, words::OTHER_NAME_NEXT),
             Self::Hub => (words::HUB_PROBLEM, words::HUB_PROBLEM_NEXT),
         }
     }
@@ -169,12 +193,14 @@ impl Problem {
 /// The class of a section with a room.
 const ROOM: Option<&str> = Some("room");
 
-/// A part of the home's page: a heading and the devices under it.
+/// A part of a page: a heading and the devices under it.
 struct Section<'a> {
     id: String,
     class: Option<&'static str>,
     heading: &'a str,
     icon: Option<&'a str>,
+    /// The id of the room this is, if the heading leads to its page.
+    room: Option<&'a str>,
     devices: Vec<&'a Entity>,
 }
 
@@ -200,21 +226,47 @@ impl Pages<'_> {
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
                 } else {
+                    let kinds = Kinds::among(view.home.entities(), view.states);
+                    self.together(main, &kinds, &address);
                     self.links(main, &sections);
                     for section in &sections {
                         self.section(main, section, view.states, &address);
                     }
                 }
             });
-            self.below(body);
+            self.below(body, &address);
         })
     }
 
-    /// What is at the end of a page with devices on it.
-    fn below(&self, body: &mut Markup) {
+    /// The links at the top of a page: to the home, and to `room` if what the
+    /// page is about is in one.
+    fn ways_back(&self, body: &mut Markup, room: Option<&Area>) {
+        body.element("header", &[], |header| {
+            let label = words::WAY_BACK.text(self.lang);
+            header.element("nav", &[("aria-label", label)], |nav| {
+                nav.element("a", &[("href", serving::HOME)], |a| {
+                    a.drawing(icon::drawing("house", false));
+                    a.text_in("span", &[ANY_DIRECTION], &self.theme.brand);
+                });
+                if let Some(room) = room {
+                    let name = shown(&room.name, words::ROOM_WITHOUT_NAME.text(self.lang));
+                    let path = Address::Room(room.id.clone()).path();
+                    nav.text_in("a", &[("href", &path), ANY_DIRECTION], name);
+                }
+            });
+        });
+    }
+
+    /// What is at the end of a page with devices on it. The way out is at the
+    /// end of the home alone.
+    fn below(&self, body: &mut Markup, address: &Address) {
         body.element("footer", &[], |footer| {
             let still = words::STANDS_STILL.text(self.lang);
             footer.text_in("p", &[("class", "still")], still);
+            if *address == Address::Home {
+                let link = [("href", serving::SIGN_OUT)];
+                footer.text_in("a", &link, words::SIGN_OUT.text(self.lang));
+            }
         });
         // The script puts a text into these two. A screen reader says what
         // changes in them, once it is done with what it is saying.
@@ -409,11 +461,21 @@ impl Pages<'_> {
             attributes.push(("class", class));
         }
         main.element("section", &attributes, |part| {
-            part.element("h2", &[("id", &section.id)], |h2| {
+            let mut heading = vec![("id", &*section.id)];
+            if let Address::Room(_) = address {
+                // The name of the room is above it already.
+                heading.push(("class", "unseen"));
+            }
+            part.element("h2", &heading, |h2| {
                 if let Some(icon) = section.icon {
                     h2.drawing(icon::drawing(icon, false));
                 }
-                h2.text_in("span", &[ANY_DIRECTION], section.heading);
+                if let Some(room) = section.room {
+                    let page = Address::Room(room.to_owned()).path();
+                    h2.text_in("a", &[("href", &page), ANY_DIRECTION], section.heading);
+                } else {
+                    h2.text_in("span", &[ANY_DIRECTION], section.heading);
+                }
             });
             // A list without its bullets is no list for some screen readers,
             // unless it says that it is one.
@@ -568,6 +630,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: ROOM,
             heading: shown(&view.title, without_name),
             icon: Some(&view.icon),
+            room: view.room.as_deref(),
             devices: found(&known, view.cards.iter().flat_map(devices_of)),
         })
         .collect();
@@ -592,6 +655,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: None,
             heading: Phrase::Favorites.text(lang),
             icon: None,
+            room: None,
             devices: favourites,
         },
         Section {
@@ -599,6 +663,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: Some("scenes"),
             heading: Phrase::Scenes.text(lang),
             icon: None,
+            room: None,
             devices: found(&known, &dashboard.scenes),
         },
     ];

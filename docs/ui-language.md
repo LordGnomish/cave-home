@@ -108,6 +108,13 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … not at home | Dışarıda | Away | Unterwegs |
 | Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
+| Room: heading of its devices, for a screen reader | Cihazlar | Devices | Geräte |
+| Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
+| Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
+| Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |
+| … behind it, before the names of doors and windows | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
+| … the answer that leaves them alone | Hayır, yalnızca panjurlar | No, only the blinds | Nein, nur die Rollläden |
+| … the answer that closes them as well | Evet, hepsini kapat | Yes, close everything | Ja, alles schließen |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |
 | First device, step 1 | Cihazı, örneğin bir lambayı, Wi-Fi ağına bağla. Nasıl yapılacağı kılavuzunda yazar. | Connect the device, a lamp for example, to your Wi-Fi. Its instructions say how. | Verbinde das Gerät, zum Beispiel eine Lampe, mit deinem WLAN. Wie das geht, steht in seiner Anleitung. |
 | First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
@@ -165,9 +172,20 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Blind: its slats | Lameller | Slats | Lamellen |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
+| Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
+| … field for the room | Oda | Room | Raum |
+| … in place of a room | Oda yok | No room | Kein Raum |
+| … field for a room there is not yet | Ya da yeni bir oda | Or a new room | Oder ein neuer Raum |
+| … whether the rest of the device goes there too | Aynı cihazdan olan her şey birlikte gelsin | Take everything from this device along | Alles vom selben Gerät mitnehmen |
+| … button | Kaydet | Save | Speichern |
+| Room: opens the form for its name | Odanın adını değiştir | Rename this room | Raum umbenennen |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
+| Sign-out: heading, link at the end of the home | Çıkış yap | Sign out | Abmelden |
+| … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
+| … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |
+| … below the buttons | Her yerden demek, bütün telefonlardan, tabletlerden ve bilgisayarlardan demektir. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
@@ -177,6 +195,12 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle. | Go back to your home. If you still use the device, add it again. | Geh zurück zu deinem Zuhause. Wenn du das Gerät noch benutzt, füge es neu hinzu. |
 | Device did not take the command | Cihaz yanıt vermiyor | The device is not responding | Das Gerät antwortet nicht |
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
+| All lights or blinds: one of them did not take the command | Bazı cihazlar yanıt vermedi | Not everything has responded | Nicht alles hat geantwortet |
+| … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
+| Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
+| Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
+| Room: a name without a letter or a digit | Odanın adında harf ya da rakam olmalı | A room needs a name with letters or digits | Ein Raum braucht einen Namen mit Buchstaben oder Ziffern |
+| … what to do, for both | Hiçbir şey değişmedi. Geri dön ve başka bir ad yaz. | Nothing was changed. Go back and write another name. | Es wurde nichts geändert. Geh zurück und schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
 

@@ -94,6 +94,14 @@ h3 {
   line-height: 1.25;
 }
 
+/* The name of a room leads to its page. */
+h2 a {
+  display: inline-block;
+  padding: 0.625rem 0;
+  color: inherit;
+  text-decoration: none;
+}
+
 svg {
   flex: none;
   width: 1.5rem;
@@ -152,7 +160,8 @@ nav svg {
 /* ---- buttons ---- */
 
 button,
-.main {
+.main,
+summary {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -180,7 +189,34 @@ button,
   color: var(--on-accent);
 }
 
+/* It opens what is below it, and its arrow says so. Older browsers have no
+   flexible box for it, but they know the middle of a line. */
+summary {
+  list-style: none;
+  text-align: center;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  margin-left: 0.625em;
+  border: solid var(--edge);
+  border-width: 0 0.125em 0.125em 0;
+  transform: translateY(-0.125em) rotate(45deg);
+  content: "";
+}
+
+[open] > summary::after {
+  transform: translateY(0.125em) rotate(225deg);
+}
+
 /* On its way to the device. */
+[aria-busy="true"] summary,
 [aria-busy="true"] button {
   opacity: 0.6;
 }
@@ -195,13 +231,108 @@ button[aria-disabled="true"] {
 @media (hover: hover) {
   button:hover,
   .main:hover,
+  summary:hover,
   nav a:hover {
     border-color: var(--ink);
   }
 
-  .tile a:hover {
+  .tile a:hover,
+  h2 a:hover {
     text-decoration: underline;
   }
+}
+
+/* ---- everything of one kind at once ---- */
+
+.together {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.625rem;
+  max-width: 40rem;
+  margin-top: 0.875rem;
+}
+
+.together form {
+  display: grid;
+}
+
+.together svg {
+  margin-right: 0.5rem;
+  color: var(--quiet);
+}
+
+/* The question has the whole width, and the button above it with it. */
+.together [open] {
+  grid-column: 1 / -1;
+}
+
+.question {
+  display: grid;
+  gap: 0.625rem;
+  margin-top: 0.625rem;
+  padding: 0.875rem 1rem;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.question bdi {
+  font-weight: 600;
+}
+
+.nothing {
+  margin-top: 0.875rem;
+  color: var(--quiet);
+}
+
+/* ---- names and rooms ---- */
+
+.names {
+  max-width: 26rem;
+  margin-top: 1.5rem;
+}
+
+.names form {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.625rem;
+  padding: 0.875rem 1rem;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.names label {
+  margin-top: 0.5rem;
+  font-weight: 600;
+}
+
+.names button {
+  margin-top: 1rem;
+}
+
+/* A box to tick, and next to it what it is for. A finger can use either. */
+.along {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.along input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.along label {
+  margin: 0;
+  padding: 0.75rem;
+  font-weight: 400;
 }
 
 /* ---- tiles ---- */
@@ -258,7 +389,8 @@ ul {
   content: "";
 }
 
-.tile a::after {
+.tile a::after,
+h2 a::after {
   display: inline-block;
   width: 0.4375em;
   height: 0.4375em;
@@ -608,7 +740,7 @@ input[type="range"]::-moz-range-thumb {
   gap: 0.625rem;
 }
 
-.control select,
+select,
 input[type="color"] {
   width: 100%;
   height: 3rem;
@@ -622,7 +754,7 @@ input[type="color"] {
 }
 
 /* Three dots where a name is too long. */
-.control select {
+select {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -715,7 +847,8 @@ dd bdi {
   font-weight: 600;
 }
 
-.card input {
+.card input,
+.names [type="text"] {
   width: 100%;
   min-height: 3rem;
   padding: 0.375rem 0.875rem;
@@ -729,6 +862,17 @@ dd bdi {
 
 .card .main {
   margin-top: 1.5rem;
+}
+
+.second {
+  margin-top: 0.75rem;
+}
+
+.back {
+  display: inline-block;
+  margin-top: 0.75rem;
+  padding: 0.625rem 0;
+  color: inherit;
 }
 
 .next {
@@ -754,6 +898,13 @@ dd bdi {
 
 [data-connection="open"] .still {
   display: none;
+}
+
+footer a {
+  display: inline-block;
+  margin-bottom: 1.25rem;
+  padding: 0.625rem 0;
+  color: var(--quiet);
 }
 
 .notice {
@@ -941,6 +1092,7 @@ html:has(.notice:not(:empty)) {
 @media (prefers-reduced-motion: no-preference) {
   button,
   .main,
+  summary,
   nav a {
     transition:
       border-color 0.15s,

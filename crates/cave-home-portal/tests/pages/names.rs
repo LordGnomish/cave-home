@@ -181,7 +181,7 @@ fn a_name_is_text_on_the_page_of_a_room_too() -> TestResult {
         let mut fields = fields.filter(|one| one.get("name") == Some("name"));
         let field = fields.next().ok_or("no field for the name")?;
         assert_eq!(field.get("value"), Some(&*name));
-        let address = Address::Room(name.clone());
+        let address = Address::Room(name);
         assert_eq!(Address::of(&address.path()), Some(address));
     }
     Ok(())

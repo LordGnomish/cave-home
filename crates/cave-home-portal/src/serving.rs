@@ -8,6 +8,13 @@
 //! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or [`Pages::problem`] with [`Problem::status`] |
 //! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
 //! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
+//! | `GET` [`Address::Room`] | [`Pages::room`], with [`PAGE_HEADERS`] |
+//! | `POST` [`Address::Room`] with the fields of [`ACTION`] | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], and [`field::TOKEN`] | the same, for everything in the home or in the room |
+//! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
+//! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
+//! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
 //! | `GET` [`Address::events`] | the events for that page |
 //! | `GET` [`SIGN_IN`] | [`Pages::sign_in`], with [`PAGE_HEADERS`] |
@@ -20,7 +27,10 @@
 //! whether a form comes from the script or from the browser itself; the answer
 //! is the same.
 //!
+//! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
+//! [`Pages::room`]: crate::page::Pages::room
+//! [`Pages::sign_out`]: crate::page::Pages::sign_out
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
@@ -43,8 +53,22 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The page for signing out, and where its forms go.
+pub const SIGN_OUT: &str = "/sign-out";
+
+/// The word that gives a device or a room another name, in
+/// [`field::ACTION`].
+pub const RENAME: &str = "rename";
+
+/// How many characters a name can have that somebody writes on a page. A name
+/// that a device has given itself may be longer.
+pub const LONGEST_NAME: usize = 100;
+
 /// In front of the id of a device.
 const DEVICE: &str = "/device/";
+
+/// In front of the id of a room.
+const ROOM: &str = "/room/";
 
 /// In the address of the events, in front of the page they are for.
 const FOR_THE_PAGE: &str = "page=";
@@ -60,6 +84,8 @@ pub enum Address {
     Home,
     /// The page of the device with this id.
     Device(String),
+    /// The page of the room with this id.
+    Room(String),
 }
 
 impl Address {
@@ -69,8 +95,12 @@ impl Address {
         if path == HOME {
             return Some(Self::Home);
         }
-        let id = decoded(path.strip_prefix(DEVICE)?)?;
-        (!id.is_empty()).then_some(Self::Device(id))
+        let (page, id): (fn(String) -> Self, _) = match path.strip_prefix(DEVICE) {
+            Some(id) => (Self::Device, id),
+            None => (Self::Room, path.strip_prefix(ROOM)?),
+        };
+        let id = decoded(id)?;
+        (!id.is_empty()).then(|| page(id))
     }
 
     /// The page that asks for its events with `query`, the part of the address
@@ -88,6 +118,7 @@ impl Address {
         match self {
             Self::Home => HOME.to_owned(),
             Self::Device(id) => format!("{DEVICE}{}", encoded(id)),
+            Self::Room(id) => format!("{ROOM}{}", encoded(id)),
         }
     }
 
@@ -96,7 +127,7 @@ impl Address {
     pub fn forms(&self) -> String {
         match self {
             Self::Home => ACTION.to_owned(),
-            Self::Device(_) => self.path(),
+            Self::Device(_) | Self::Room(_) => self.path(),
         }
     }
 
@@ -105,7 +136,9 @@ impl Address {
     pub fn events(&self) -> String {
         match self {
             Self::Home => EVENTS.to_owned(),
-            Self::Device(_) => format!("{EVENTS}?{FOR_THE_PAGE}{}", self.path()),
+            Self::Device(_) | Self::Room(_) => {
+                format!("{EVENTS}?{FOR_THE_PAGE}{}", self.path())
+            }
         }
     }
 }
@@ -154,10 +187,47 @@ pub mod field {
     pub const VALUE: &str = "value";
     /// The form token the server gave with the page.
     pub const TOKEN: &str = "token";
-    /// The name of the person who signs in.
+    /// The name of the person who signs in, or another one for a device or a
+    /// room.
     pub const NAME: &str = "name";
+    /// The id of the room a device is to be in, empty for none.
+    pub const ROOM: &str = "room";
+    /// The name of a room that is to be made for a device, if it is not empty.
+    pub const NEW_ROOM: &str = "new-room";
+    /// Whether what belongs to the same device goes to that room as well. A
+    /// form without this field means that it does not.
+    pub const OTHERS: &str = "others";
     /// The password of the person who signs in.
     pub const PASSWORD: &str = "password";
+}
+
+/// Where somebody can sign out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignOut {
+    /// In the browser that asks for it.
+    Here,
+    /// In every browser there is.
+    Everywhere,
+}
+
+impl SignOut {
+    /// Both of them, in the order of the page.
+    pub const ALL: [Self; 2] = [Self::Here, Self::Everywhere];
+
+    /// The word for it in a form ([`field::ACTION`]).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Here => "here",
+            Self::Everywhere => "everywhere",
+        }
+    }
+
+    /// What `word` from a form asks for.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.word() == word)
+    }
 }
 
 /// A header: name and value.

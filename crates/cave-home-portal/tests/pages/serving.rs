@@ -395,10 +395,10 @@ fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     let sheet = style_sheet()?;
     for (control, height) in [
         ("\nnav a {", "min-height: "),
-        ("\nbutton,\n.main {", "min-height: "),
-        ("\n.card input {", "min-height: "),
+        ("\nbutton,\n.main,\nsummary {", "min-height: "),
+        ("\n.card input,\n.names [type=\"text\"] {", "min-height: "),
         ("\ninput[type=\"range\"] {", " height: "),
-        ("\n.control select,\ninput[type=\"color\"] {", " height: "),
+        ("\nselect,\ninput[type=\"color\"] {", " height: "),
     ] {
         let height: f64 = sheet
             .split_once(control)
@@ -476,7 +476,7 @@ fn the_script_finds_on_the_page_what_it_looks_for() -> TestResult {
 }
 
 /// Whether one of the simple selectors the script uses fits: `h3`, `.next`,
-/// `[data-entity]`, `[type=range]`, `link[href], script[src]`.
+/// `[data-entity]`, `[type=range]`, `link[href], script[src]`, `*`.
 fn fits(element: &Element, selector: &str) -> bool {
     selector.split(", ").any(|one| {
         let (rest, attribute) = one
@@ -488,7 +488,7 @@ fn fits(element: &Element, selector: &str) -> bool {
             Some((attribute, value)) => element.get(attribute) == Some(value),
             None => element.get(attribute).is_some(),
         };
-        (name.is_empty() || element.name == name)
+        (["", "*"].contains(&name) || element.name == name)
             && (class.is_empty() || element.has_class(class))
             && attribute.is_none_or(has)
     })
@@ -515,22 +515,24 @@ fn what_the_script_selects_is_on_a_page() -> TestResult {
     Ok(())
 }
 
-/// The mark of a button on its way is on the place of the tile, or on the form
-/// of a page about one device. The tile may be replaced meanwhile, and a mark
-/// on it would go with it.
+/// The mark of a button on its way is on the place of the tile, or on a form or
+/// a question that stays. The tile may be replaced meanwhile, and a mark on it
+/// would go with it.
 #[test]
 fn a_button_on_its_way_looks_like_it() -> TestResult {
     let script = script()?;
     let marks = names_after(&script, "spot.setAttribute(\"");
     assert_eq!(marks, BTreeSet::from(["aria-busy"]));
     assert!(style_sheet()?.contains("\n[aria-busy=\"true\"] button {"));
-    // It is no difference between two pages. Otherwise all of the page would
-    // be replaced while somebody presses a button.
+    // It is no difference between two pages, and neither is what somebody has
+    // opened. Otherwise all of the page would be replaced while somebody
+    // presses a button or reads a question.
     let (_, compared) = script
         .split_once("const frame = ")
         .ok_or("no page is compared with another")?;
     let (without, _) = compared.split_once("return copy").ok_or("no end")?;
-    assert!(without.contains("place.removeAttribute(\"aria-busy\");"));
+    let left_out = "[\"aria-busy\", \"open\", \"tabindex\"]) one.removeAttribute(name);";
+    assert!(without.contains(left_out));
     Ok(())
 }
 

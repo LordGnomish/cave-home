@@ -171,6 +171,58 @@ pub const CHECK_BATTERY: Words = Words {
     tr: "Pili bitmiş olabilir. Yenisini dene.",
 };
 
+// ---- a room, and everything at once -----------------------------------------
+
+/// The heading of what is in a room, for a screen reader.
+pub const DEVICES: Words = Words {
+    en: "Devices",
+    de: "Geräte",
+    tr: "Cihazlar",
+};
+
+/// On the page of a room without a device.
+pub const EMPTY_ROOM: Words = Words {
+    en: "There is nothing in this room yet. Open a device and choose the room there.",
+    de: "In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum.",
+    tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
+};
+
+/// A button for all lights of a room, or of the home.
+pub const LIGHTS_OFF: Words = Words {
+    en: "All lights off",
+    de: "Alle Lichter aus",
+    tr: "Tüm ışıkları kapat",
+};
+
+/// A button for all blinds of a room, or of the home.
+pub const BLINDS_DOWN: Words = Words {
+    en: "All blinds down",
+    de: "Alle Rollläden runter",
+    tr: "Tüm panjurları indir",
+};
+
+/// Behind that button, if something would close that is no blind. The names
+/// of the doors follow.
+pub const CLOSE_THESE_TOO: Words = Words {
+    en: "Close these too?",
+    de: "Das auch schließen?",
+    tr: "Bunlar da kapansın mı?",
+};
+
+/// The answer that leaves the doors alone.
+pub const ONLY_BLINDS: Words = Words {
+    en: "No, only the blinds",
+    de: "Nein, nur die Rollläden",
+    tr: "Hayır, yalnızca panjurlar",
+};
+
+/// The answer that closes the doors as well.
+pub const EVERYTHING_CLOSED: Words = Words {
+    en: "Yes, close everything",
+    de: "Ja, alles schließen",
+    tr: "Evet, hepsini kapat",
+};
+
 // ---- the first device -------------------------------------------------------
 
 /// The heading above the three steps.
@@ -569,6 +621,57 @@ pub const SAME_DEVICE: Words = Words {
     tr: "Aynı cihazdan",
 };
 
+// ---- names and rooms --------------------------------------------------------
+
+/// What opens the form for another name and another room of a device.
+pub const NAME_AND_ROOM: Words = Words {
+    en: "Name and room",
+    de: "Name und Raum",
+    tr: "Ad ve oda",
+};
+
+/// A field for the room a device is in.
+pub const ROOM: Words = Words {
+    en: "Room",
+    de: "Raum",
+    tr: "Oda",
+};
+
+/// In place of a room, for a device that is in none.
+pub const NO_ROOM: Words = Words {
+    en: "No room",
+    de: "Kein Raum",
+    tr: "Oda yok",
+};
+
+/// The field below that, for a room there is not yet.
+pub const NEW_ROOM: Words = Words {
+    en: "Or a new room",
+    de: "Oder ein neuer Raum",
+    tr: "Ya da yeni bir oda",
+};
+
+/// Whether what belongs to the same device goes to that room too.
+pub const TAKE_ALONG: Words = Words {
+    en: "Take everything from this device along",
+    de: "Alles vom selben Gerät mitnehmen",
+    tr: "Aynı cihazdan olan her şey birlikte gelsin",
+};
+
+/// The button of a form for names.
+pub const SAVE: Words = Words {
+    en: "Save",
+    de: "Speichern",
+    tr: "Kaydet",
+};
+
+/// What opens the form for another name of a room.
+pub const RENAME_ROOM: Words = Words {
+    en: "Rename this room",
+    de: "Raum umbenennen",
+    tr: "Odanın adını değiştir",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -591,6 +694,36 @@ pub const LATER_ENTRY: Words = Words {
     en: "Others are signing in right now. Wait a moment and try again.",
     de: "Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal.",
     tr: "Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene.",
+};
+
+// ---- signing out ------------------------------------------------------------
+
+/// The heading of the page for signing out, and the link to it.
+pub const SIGN_OUT: Words = Words {
+    en: "Sign out",
+    de: "Abmelden",
+    tr: "Çıkış yap",
+};
+
+/// The button for this browser alone.
+pub const SIGN_OUT_HERE: Words = Words {
+    en: "Sign out here",
+    de: "Hier abmelden",
+    tr: "Buradan çıkış yap",
+};
+
+/// The button for every browser there is.
+pub const SIGN_OUT_EVERYWHERE: Words = Words {
+    en: "Sign out everywhere",
+    de: "Überall abmelden",
+    tr: "Her yerden çıkış yap",
+};
+
+/// What the second button does, and what it does not.
+pub const SIGN_OUT_NOTE: Words = Words {
+    en: "Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again.",
+    de: "Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden.",
+    tr: "Her yerden demek, bütün telefonlardan, tabletlerden ve bilgisayarlardan demektir. Şifreyi bilen herkes yeniden giriş yapabilir.",
 };
 
 // ---- when something went wrong ----------------------------------------------
@@ -659,6 +792,47 @@ pub const SILENT_DEVICE_NEXT: Words = Words {
     tr: "Elektriği var mı, kontrol et ve yeniden dene.",
 };
 
+/// One of all lights or blinds has not done it. The others have.
+pub const NOT_ALL: Words = Words {
+    en: "Not everything has responded",
+    de: "Nicht alles hat geantwortet",
+    tr: "Bazı cihazlar yanıt vermedi",
+};
+
+pub const NOT_ALL_NEXT: Words = Words {
+    en: "Look what has not changed, and check that it has power.",
+    de: "Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat.",
+    tr: "Nelerin değişmediğine bak ve elektriği var mı, kontrol et.",
+};
+
+/// A room that somebody has removed.
+pub const GONE_ROOM: Words = Words {
+    en: "This room is no longer in your home",
+    de: "Dieser Raum ist nicht mehr in deinem Zuhause",
+    tr: "Bu oda artık evinde değil",
+};
+
+/// A room was to get the name of another one.
+pub const ROOM_EXISTS: Words = Words {
+    en: "There is a room with this name already",
+    de: "Einen Raum mit diesem Namen gibt es schon",
+    tr: "Bu adda bir oda zaten var",
+};
+
+/// A room was to get a name of signs alone.
+pub const ROOM_NEEDS_A_NAME: Words = Words {
+    en: "A room needs a name with letters or digits",
+    de: "Ein Raum braucht einen Namen mit Buchstaben oder Ziffern",
+    tr: "Odanın adında harf ya da rakam olmalı",
+};
+
+/// What to do about a name that a room cannot have.
+pub const OTHER_NAME_NEXT: Words = Words {
+    en: "Nothing was changed. Go back and write another name.",
+    de: "Es wurde nichts geändert. Geh zurück und schreib einen anderen Namen.",
+    tr: "Hiçbir şey değişmedi. Geri dön ve başka bir ad yaz.",
+};
+
 /// Something else went wrong in the hub.
 pub const HUB_PROBLEM: Words = Words {
     en: "Your hub had a problem",
@@ -695,6 +869,13 @@ pub const ALL: &[Words] = &[
     AWAY,
     CHECK_POWER,
     CHECK_BATTERY,
+    DEVICES,
+    EMPTY_ROOM,
+    LIGHTS_OFF,
+    BLINDS_DOWN,
+    CLOSE_THESE_TOO,
+    ONLY_BLINDS,
+    EVERYTHING_CLOSED,
     FIRST_DEVICE,
     STEP_WIFI,
     STEP_ENTER,
@@ -752,9 +933,20 @@ pub const ALL: &[Words] = &[
     SLATS,
     SET,
     SAME_DEVICE,
+    NAME_AND_ROOM,
+    ROOM,
+    NO_ROOM,
+    NEW_ROOM,
+    TAKE_ALONG,
+    SAVE,
+    RENAME_ROOM,
     SIGN_IN,
     WRONG_ENTRY,
     LATER_ENTRY,
+    SIGN_OUT,
+    SIGN_OUT_HERE,
+    SIGN_OUT_EVERYWHERE,
+    SIGN_OUT_NOTE,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,
@@ -764,6 +956,12 @@ pub const ALL: &[Words] = &[
     NO_DEVICE_NEXT,
     SILENT_DEVICE,
     SILENT_DEVICE_NEXT,
+    NOT_ALL,
+    NOT_ALL_NEXT,
+    GONE_ROOM,
+    ROOM_EXISTS,
+    ROOM_NEEDS_A_NAME,
+    OTHER_NAME_NEXT,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
 ];

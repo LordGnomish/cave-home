@@ -261,13 +261,15 @@
     const main = document.querySelector("main");
     if (!fresh) return;
     document.title = page.title;
-    // Everything but the tiles.
+    // The way back, which has the name of a room in it.
+    const [head, now] = [document, page].map((one) => one.querySelector("header"));
+    if (head.innerHTML !== now.innerHTML) head.replaceWith(now);
+    // Everything but the tiles, and but what somebody has opened or pressed.
     const frame = (root) => {
       const copy = root.cloneNode(true);
-      for (const place of places(copy)) {
-        place.textContent = "";
-        place.removeAttribute("tabindex");
-        place.removeAttribute("aria-busy");
+      for (const place of places(copy)) place.textContent = "";
+      for (const one of copy.querySelectorAll("*")) {
+        for (const name of ["aria-busy", "open", "tabindex"]) one.removeAttribute(name);
       }
       return copy.innerHTML;
     };
@@ -283,11 +285,23 @@
     }
     const { activeElement } = document;
     const place = activeElement && activeElement.closest("[data-entity]");
+    // What is open stays open, with what somebody has begun to write in it.
+    for (const old of main.querySelectorAll("details")) {
+      const same = page.getElementById(old.id);
+      if (!old.open || !same) continue;
+      same.open = true;
+      for (const field of old.querySelectorAll("[type=text], select")) {
+        const other = page.getElementById(field.id);
+        if (other) other.value = field.value;
+      }
+    }
     main.replaceWith(fresh);
     // Every button may be somewhere else now.
     places(fresh).forEach(touch);
     const same = place && document.getElementById(place.id);
-    const button = same && same.querySelector("button");
+    const button = same
+      ? same.querySelector("button")
+      : activeElement && document.getElementById(activeElement.id);
     if (button) focus(button);
   };
 
@@ -351,8 +365,9 @@
   };
 
   // What a press is about: a tile, whose one button is a new one after each
-  // change, or a form on the page of a device, which stays.
-  const spotOf = (form, place) => (place.dataset.panel ? form : place);
+  // change, a question, or a form that stays.
+  const spotOf = (form, place) =>
+    place.dataset.entity && !place.dataset.panel ? place : form.closest("details") || form;
 
   // The press that is on its way, by spot.
   const asked = new WeakMap();
@@ -374,14 +389,15 @@
     const { target } = event;
     if (target.closest("[type=range], select")) typed = performance.now();
     // A key that is held down is one press, however late it begins to repeat.
-    if (event.repeat && event.key === "Enter" && target.closest("[data-entity]")) {
+    if (event.repeat && event.key === "Enter" && target.closest("[data-entity], .together")) {
       event.preventDefault();
     }
   });
 
   document.addEventListener("submit", async (event) => {
     const form = event.target;
-    const place = form.closest("[data-entity]");
+    // A form for a name leaves the page, as every form does by itself.
+    const place = form.closest("[data-entity], .together");
     if (!place) return;
     if (form.querySelector("button").getAttribute("aria-disabled")) {
       event.preventDefault();
@@ -407,6 +423,12 @@
     const request = send(form);
     // Not before the request: a browser that cannot make it sends the form.
     event.preventDefault();
+    const question = form.closest("details");
+    if (question) {
+      // It has its answer.
+      question.open = false;
+      focus(question.querySelector("summary"));
+    }
     asked.set(spot, request);
     spot.setAttribute("aria-busy", "true");
     await request;

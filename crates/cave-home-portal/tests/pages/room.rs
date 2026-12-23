@@ -15,7 +15,9 @@ use cave_home_portal::words;
 fn hidden<'a>(form: &'a Element, name: &str) -> Option<&'a str> {
     let inputs = form.all("input").into_iter();
     let mut inputs = inputs.filter(|one| one.get("type") == Some("hidden"));
-    inputs.find(|one| one.get("name") == Some(name))?.get("value")
+    inputs
+        .find(|one| one.get("name") == Some(name))?
+        .get("value")
 }
 
 /// The forms that are for everything of one kind, with their words.
@@ -148,12 +150,15 @@ fn a_room_on_the_home_leads_to_its_page() -> TestResult {
     Ok(())
 }
 
+/// How many lights, blinds and doors there are, and the buttons for that.
+type Case = ((usize, usize, usize), &'static [Together]);
+
 /// One lamp has a button of its own. For two of a kind there is one for both.
 /// Doors alone have none: nobody closes a garage by "All blinds down".
 #[test]
 fn there_is_a_button_for_everything_of_a_kind() -> TestResult {
     use Together::{BlindsDown, EverythingClosed, LightsOff};
-    let cases: [((usize, usize, usize), &[Together]); 9] = [
+    let cases: [Case; 9] = [
         ((0, 0, 0), &[]),
         ((1, 0, 0), &[]),
         ((2, 0, 0), &[LightsOff]),
@@ -225,9 +230,10 @@ fn a_door_does_not_close_without_a_question() -> TestResult {
             assert_eq!(names, ["Ding-3", "Tor"]);
             // The answer that leaves the doors alone comes first, and there is
             // no other way to either of them.
-            let answers = for_all(question);
-            let answers: Vec<_> = answers.iter().map(|(what, one)| (*what, one.words()));
-            let answers: Vec<_> = answers.collect();
+            let answers: Vec<(Together, String)> = for_all(question)
+                .into_iter()
+                .map(|(what, form)| (what, form.words()))
+                .collect();
             let only = words::ONLY_BLINDS.text(lang).to_owned();
             let all = words::EVERYTHING_CLOSED.text(lang).to_owned();
             assert_eq!(
@@ -274,7 +280,9 @@ fn a_blind_is_what_covers_a_window() {
 /// not answer.
 #[test]
 fn only_what_can_close_counts() -> TestResult {
-    let only_opens = cover(Some("garage")).with_number("supported_features", 1.0);
+    let only_opens = EntityState::on_off("open")
+        .with_string("device_class", "garage")
+        .with_number("supported_features", 1.0);
     for other in [Some(only_opens), Some(EntityState::unavailable()), None] {
         let (mut home, mut states) = home_with(0, 2, 0);
         home.add_entity(Entity::new("cover.x", "Tor", Domain::Cover, Some("a")));
@@ -284,7 +292,8 @@ fn only_what_can_close_counts() -> TestResult {
         let page = page_of_a_room(&home, &states, "a", Lang::En)?;
         let offered: Vec<Together> = for_all(&page).iter().map(|(what, _)| *what).collect();
         assert_eq!(offered, [Together::BlindsDown], "{other:?}");
-        assert_eq!(page.all("bdi").iter().filter(|b| b.words() == "Tor").count(), 0);
+        let place = page.by_id("together").ok_or("no buttons")?;
+        assert_eq!(place.all("bdi").len(), 0, "{other:?}");
     }
     Ok(())
 }
