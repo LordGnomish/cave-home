@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::automation::conditions::{Condition, all_met};
 use crate::automation::triggers::Trigger;
@@ -113,7 +113,10 @@ impl Follower for Rule {
     }
 
     fn start(self: Arc<Self>, context: Context) {
-        if self.is_on() && all_met(&self.conditions, &self.home.sm) && !self.begin(context) {
+        if !self.is_on() || !all_met(&self.conditions, &self.home.sm) {
+            return;
+        }
+        if self.begin(context).is_none() {
             tracing::warn!(
                 target: "cave_home_automation::engine",
                 automation = %self.id,
@@ -124,24 +127,27 @@ impl Follower for Rule {
 }
 
 impl Rule {
-    /// Starts a run, unless there is one: `false` then.
-    fn begin(self: &Arc<Self>, context: Context) -> bool {
+    /// Starts a run, unless there is one.
+    fn begin(self: &Arc<Self>, context: Context) -> Option<JoinHandle<HassResult<()>>> {
         let mut run = self.run.lock();
         if run.as_ref().is_some_and(|run| !run.task.is_finished()) {
-            return false;
+            return None;
         }
         let is_over = Arc::<AtomicBool>::default();
-        let task = tokio::spawn(self.clone().go(context, is_over.clone())).abort_handle();
-        *run = Some(Run { task, is_over });
+        let task = tokio::spawn(self.clone().go(context, is_over.clone()));
+        *run = Some(Run {
+            task: task.abort_handle(),
+            is_over,
+        });
         drop(run);
-        true
+        Some(task)
     }
 
     /// The run.
-    async fn go(self: Arc<Self>, context: Context, is_over: Arc<AtomicBool>) {
+    async fn go(self: Arc<Self>, context: Context, is_over: Arc<AtomicBool>) -> HassResult<()> {
         let done = self.script.run_until(&self.home, &context, is_over).await;
         let mut automation = self.automation.write();
-        match done {
+        match &done {
             Ok(()) => {
                 automation.run_count += 1;
                 automation.last_triggered = Some(self.home.sm.clock().utc_now());
@@ -156,6 +162,8 @@ impl Rule {
                 automation.error_count += 1;
             }
         }
+        drop(automation);
+        done
     }
 
     fn turn_off(&self) {
@@ -324,14 +332,41 @@ impl AutomationEngine {
         self.rule(id).map(|rule| rule.automation.read().clone())
     }
 
-    /// Manually fire an automation (bypassing triggers, but conditions
-    /// still apply). Useful for the cavectl `automate run <id>`
-    /// command.
-    pub async fn run_manual(&self, id: &str, context: Option<Context>) -> HassResult<()> {
+    /// Runs the automation `id` once, whatever its triggers say and also if it
+    /// is turned off, and waits until it has done all of its steps. With
+    /// `skip_condition` its conditions do not count, which is what
+    /// `automation.trigger` of Home Assistant does unless it is told otherwise.
+    ///
+    /// Returns whether it has run: `false` if its conditions are not met. It is
+    /// a run like any other. It goes on if nobody waits for this any more, and
+    /// ends when the automation is turned off.
+    ///
+    /// # Errors
+    /// There is no such automation, it is at work already, a step has failed,
+    /// or somebody has ended it.
+    ///
+    /// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
+    pub async fn run_manual(
+        &self,
+        id: &str,
+        context: Option<Context>,
+        skip_condition: bool,
+    ) -> HassResult<bool> {
         let rule = self
             .rule(id)
             .ok_or_else(|| HassError::Other(format!("unknown automation: {id}")))?;
-        rule.script.run(&rule.home, context).await
+        if !skip_condition && !all_met(&rule.conditions, &rule.home.sm) {
+            return Ok(false);
+        }
+        let run = rule
+            .begin(context.unwrap_or_default())
+            .ok_or_else(|| HassError::Other(format!("the automation is still running: {id}")))?;
+        let ended = |_| {
+            HassError::Other(format!(
+                "the automation was ended before its last step: {id}"
+            ))
+        };
+        run.await.map_err(ended)?.map(|()| true)
     }
 }
 
