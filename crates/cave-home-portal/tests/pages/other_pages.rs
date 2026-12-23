@@ -80,6 +80,8 @@ fn the_sign_in_asks_for_a_name_and_a_password() -> TestResult {
     Ok(())
 }
 
+/// The name is the same for everybody and makes no difference, so it is the
+/// password that somebody has to look at.
 #[test]
 fn a_wrong_entry_says_what_to_do_and_keeps_the_name() -> TestResult {
     for lang in Lang::ALL {
@@ -87,17 +89,20 @@ fn a_wrong_entry_says_what_to_do_and_keeps_the_name() -> TestResult {
         let page = html::document(&pages(&theme, lang).sign_in(Entry::Wrong { name: "Ayşe" }))?;
         let message = message(&page).ok_or("no message")?;
         assert_eq!(message.words(), words::WRONG_ENTRY.text(lang));
+        let spoken_of = |word: words::Words| {
+            let word = word.text(lang).to_lowercase();
+            message.words().to_lowercase().contains(&word)
+        };
+        assert!(spoken_of(words::PASSWORD) && !spoken_of(words::NAME));
         let id = message.get("id").ok_or("a message without an id")?;
-        for name in [serving::field::NAME, serving::field::PASSWORD] {
-            let field = field(&page, name)?;
-            assert_eq!(field.get("aria-describedby"), Some(id));
-            assert_eq!(field.get("aria-invalid"), Some("true"));
-        }
-        assert_eq!(
-            field(&page, serving::field::NAME)?.get("value"),
-            Some("Ayşe")
-        );
-        assert_eq!(field(&page, serving::field::PASSWORD)?.get("value"), None);
+        let password = field(&page, serving::field::PASSWORD)?;
+        assert_eq!(password.get("aria-describedby"), Some(id));
+        assert_eq!(password.get("aria-invalid"), Some("true"));
+        assert_eq!(password.get("value"), None);
+        let name = field(&page, serving::field::NAME)?;
+        assert_eq!(name.get("aria-describedby"), None);
+        assert_eq!(name.get("aria-invalid"), None);
+        assert_eq!(name.get("value"), Some("Ayşe"));
     }
     Ok(())
 }

@@ -271,12 +271,12 @@ pub const SIGN_IN: Words = Words {
     tr: "Giriş yap",
 };
 
-/// The name and the password do not belong together. Which of the two is
-/// wrong is not said.
+/// The name is not spoken of: it is the same for everybody and in its field
+/// from the start.
 pub const WRONG_ENTRY: Words = Words {
-    en: "The name or the password is not right. Check both and try again.",
-    de: "Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal.",
-    tr: "Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene.",
+    en: "The password is not right. Check it and try again.",
+    de: "Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal.",
+    tr: "Şifre doğru değil. Kontrol et ve yeniden dene.",
 };
 
 /// Too many others are signing in at the same moment.
