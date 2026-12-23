@@ -133,7 +133,8 @@ impl Place {
         self.listens_from.or_else(|| self.device.next_question_at())
     }
 
-    /// What to ask the device now.
+    /// What to ask the device now, `None` if there is nothing to ask or an
+    /// answer may still come.
     pub fn ask(&mut self, now: Instant) -> Option<Outgoing> {
         if self.listens_from.is_some_and(|from| now < from) {
             return None;
@@ -141,7 +142,7 @@ impl Place {
         self.listens_from = None;
         let question = self.device.next_question(now);
         let is_done = question.is_none() && self.next_moment().is_none();
-        if is_done && self.address.is_none() && !self.is_said_nameless {
+        if is_done && self.device.address().is_none() && !self.is_said_nameless {
             self.is_said_nameless = true;
             tracing::warn!(
                 target: "cave_home_devices",

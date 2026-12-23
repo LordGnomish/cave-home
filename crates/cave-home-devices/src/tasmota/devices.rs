@@ -313,11 +313,8 @@ impl Devices {
 
     /// The questions that are due.
     pub fn due(&mut self, now: Instant) -> Vec<Outgoing> {
-        self.places
-            .values_mut()
-            .filter(|place| place.next_moment().is_some_and(|at| at <= now))
-            .filter_map(|place| place.ask(now))
-            .collect()
+        let places = self.places.values_mut();
+        places.filter_map(|place| place.ask(now)).collect()
     }
 
     /// What to tell the device with this address, and where it is reached now.
