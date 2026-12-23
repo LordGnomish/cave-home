@@ -33,13 +33,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 30 entries under [[mapped]], 14 under [[unmapped]].
+# Counted, not estimated: 30 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say, not the whole of ntfy or Home Assistant.
-fill_ratio          = 0.68
-fill_ratio_basis    = "30 [[mapped]] of 44 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.67
+fill_ratio_basis    = "30 [[mapped]] of 45 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -209,6 +209,11 @@ note     = "homeassistant/components/notify/__init__.py: a message on the page o
 area     = "Devices, floors and labels as targets of notify.send_message"
 priority = "phase-1b"
 note     = "homeassistant/helpers/target.py: the entities of the people belong to no device, and cave-home-hub has no floors and labels"
+
+[[unmapped]]
+area     = "Taking a message away on another server for the app"
+priority = "phase-2"
+note     = "ntfy docs/publish.md, Updating + deleting notifications: clear and delete are for the phones of this home. What waits for the other server is left out, and what it has stays there"
 
 [[unmapped]]
 area     = "The state of a notify entity over a restart"
