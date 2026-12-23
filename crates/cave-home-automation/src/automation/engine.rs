@@ -555,11 +555,11 @@ mod tests {
             enabled: true,
         };
         let _handle = engine.register(cfg)?;
-        engine.run_manual("manual", None).await?;
+        assert!(engine.run_manual("manual", None, false).await?);
         assert_eq!(count.load(Ordering::SeqCst), 1);
 
         let err = engine
-            .run_manual("ghost", None)
+            .run_manual("ghost", None, false)
             .await
             .err()
             .ok_or("run_manual(ghost) should fail for an unknown id")?;

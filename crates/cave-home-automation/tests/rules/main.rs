@@ -4,6 +4,7 @@
 
 mod answers;
 mod any_text;
+mod by_hand;
 mod changes;
 mod clock;
 mod ends;
