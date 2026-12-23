@@ -5,6 +5,7 @@
 mod automations;
 mod covers;
 mod data_folder;
+mod ends;
 mod entities;
 mod hours;
 mod lights;
