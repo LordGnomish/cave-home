@@ -84,6 +84,7 @@ cave-home-solar-sunspec       = { path = "../cave-home-solar-sunspec" }
 cave-home-core                = { path = "../cave-home-core" }
 cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
+cave-home-hvac                = { path = "../cave-home-hvac" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }

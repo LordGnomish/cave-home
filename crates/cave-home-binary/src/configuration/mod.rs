@@ -793,7 +793,9 @@ pub fn check(folder: &Path) -> Result<String, String> {
     }
     let mut reading = Reading::of(folder);
     let home = HomeSettings::read(&mut reading);
-    let _ = crate::adapters::read(&mut reading, &home, |_| true);
+    for part in crate::adapters::read(&mut reading, &home, |_| true) {
+        reading.of_other_files.extend(part.advice(folder));
+    }
     let checked = reading.finish().checked(&home.clock());
     checked
         .map(|lines| lines.join("\n"))

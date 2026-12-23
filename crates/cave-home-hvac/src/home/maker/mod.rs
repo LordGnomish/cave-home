@@ -149,7 +149,11 @@ impl MakerSettings {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), NoMaker> {
+    /// Whether the maker can be asked with these.
+    ///
+    /// # Errors
+    /// Something is missing, or not safe.
+    pub fn check(&self) -> Result<(), NoMaker> {
         if !self.data_goes_to_the_maker {
             return Err(NoMaker::NobodyAgreed);
         }

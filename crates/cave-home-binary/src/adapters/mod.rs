@@ -35,7 +35,10 @@ mod presence;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod vicare;
 mod zigbee;
+
+pub use vicare::{account, for_its_user};
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -45,7 +48,7 @@ use crate::orders::Orders;
 use cave_home_configuration::Configuration;
 use cave_home_hub::{BoxFuture, Home};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
@@ -68,6 +71,7 @@ const ALL: &[Entry] = &[
     entry::<esphome::Esphome>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    entry::<vicare::HeatPump>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),
@@ -116,6 +120,12 @@ trait Adapter: 'static {
         settings: &Self::Settings,
         with: &With,
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
+
+    /// What `cave-home check-config` says beside the mistakes: that somebody has to
+    /// do something so that it works, by what is in `folder`, the data folder.
+    fn advice(_: &Self::Settings, _folder: &Path) -> Option<String> {
+        None
+    }
 
     /// The home follows its rules from now on. It is told once, and one that
     /// starts later than the rules hears it right after its start.
@@ -171,6 +181,10 @@ const fn entry<A: Adapter>() -> Entry {
 /// An adapter that has read its sections, whichever it is.
 pub trait Part: Send {
     fn name(&self) -> &'static str;
+    /// See [`Adapter::advice`].
+    fn advice(&self, _folder: &Path) -> Option<String> {
+        None
+    }
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
     /// The rules are there, and it runs.
     fn rules_are_there(&self);
@@ -186,6 +200,10 @@ struct Ready<A: Adapter> {
 impl<A: Adapter> Part for Ready<A> {
     fn name(&self) -> &'static str {
         A::NAME
+    }
+
+    fn advice(&self, folder: &Path) -> Option<String> {
+        A::advice(&self.settings, folder)
     }
 
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
