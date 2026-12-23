@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use cave_home_binary::node::LocalNode;
 use cave_home_binary::server::{RuntimeConfig, run_until_on_listener};
-use cave_home_orchestration::role::NodeIntent;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -74,16 +73,10 @@ async fn pod_created_over_the_wire_is_persisted_and_reconciled_to_running() {
     let addr = listener.local_addr().expect("addr");
 
     let cfg = RuntimeConfig {
-        intent: NodeIntent::PrimaryHub,
-        node: LocalNode::new("hub-01", "127.0.0.1"),
-        bind_addr: "127.0.0.1".to_string(),
         bind_port: addr.port(),
         // Fast reconcile so schedule→run happens within the test deadline.
         reconcile_interval: Duration::from_millis(25),
-        device_messaging: None,
-        home_core: None,
-        #[cfg(feature = "tls")]
-        tls: None,
+        ..RuntimeConfig::server(LocalNode::new("hub-01", "127.0.0.1"))
     };
 
     let (stop_tx, stop_rx) = watch::channel(false);
