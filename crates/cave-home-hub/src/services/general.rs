@@ -63,18 +63,28 @@ fn checked(data: &Value) -> Result<Value, String> {
 async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResponse> {
     let service = call.service.as_str();
     let refused = |why: String| invalid(GENERAL, service, &why);
-    let fields = named_values(&call.data).map_err(refused)?;
-    let target = Target::read(&fields).map_err(refused)?;
-    let (services, found) = {
-        let home = running(&home)?;
-        let found = target.map(|target| target.found(&home).entities);
-        (home.services.clone(), found.flatten().unwrap_or_default())
+    let is_for_nobody =
+        || tracing::error!(target: "cave_home_hub", "{GENERAL}.{service} is for no entity");
+    let mut fields = named_values(&call.data).map_err(refused)?;
+    let Some(target) = Target::read(&fields).map_err(refused)? else {
+        is_for_nobody();
+        return Ok(None);
     };
-    if found.is_empty() {
-        tracing::error!(target: "cave_home_hub", "{GENERAL}.{service} is for no entity");
+    let (services, mut found) = {
+        let home = running(&home)?;
+        (home.services.clone(), target.found(&home))
+    };
+    // Here and once, and not again by each kind of device.
+    found.say(GENERAL, service);
+    found.known.write(&mut fields);
+    let entities = found.entities.take().unwrap_or_default();
+    if entities.is_empty() {
+        if found.is_whole() {
+            is_for_nobody();
+        }
         return Ok(None);
     }
-    let shares = shares(&services, service, &fields, found)?;
+    let shares = shares(&services, service, &fields, entities)?;
     let calls = shares.into_iter().map(|(domain, data)| {
         let (services, context) = (&services, Some(call.context.clone()));
         async move {
@@ -82,11 +92,14 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
             services.call(&domain, service, data, context, false).await
         }
     });
-    // All of them, and only then the error of one.
-    for answer in join_all(calls).await {
-        answer?;
+    // All of them, and only then what went wrong with whom.
+    let failed = join_all(calls).await.into_iter().filter_map(Result::err);
+    let mut failed: Vec<HassError> = failed.collect();
+    if failed.len() > 1 {
+        let failed: Vec<String> = failed.into_iter().map(why).collect();
+        return Err(HassError::Other(failed.join("; ")));
     }
-    Ok(None)
+    failed.pop().map_or(Ok(None), Err)
 }
 
 /// What `service` of each domain is told that has entities in `found`: all
@@ -162,8 +175,14 @@ fn refusal(service: &Service, name: &str, value: &Value) -> Option<String> {
         return (!takes).then(|| format!("{domain}.{named} does not take `{name}`"));
     }
     let check = service.schema.as_ref()?;
-    match check(&json!({ ENTITY_ID: [], name: value })).err()? {
-        HassError::ServiceValidationError(why) => Some(why),
-        other => Some(other.to_string()),
+    let refused = check(&json!({ ENTITY_ID: [], name: value })).err();
+    refused.map(why)
+}
+
+/// What `error` says, without what kind of error it is.
+fn why(error: HassError) -> String {
+    match error {
+        HassError::ServiceValidationError(why) => why,
+        other => other.to_string(),
     }
 }

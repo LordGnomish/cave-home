@@ -345,9 +345,10 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
-    let found = target.found(home);
-    let wanted = found.entities.unwrap_or_else(|| home.everything());
-    let (mut there, mut of_others, mut missing) = (Vec::new(), Vec::new(), found.missing);
+    let mut found = target.found(home);
+    let wanted = found.entities.take();
+    let wanted = wanted.unwrap_or_else(|| home.everything());
+    let (mut there, mut of_others) = (Vec::new(), Vec::new());
     for (id, is_named) in wanted {
         let known = home.known.read().entities.get(&id);
         let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
@@ -356,21 +357,19 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
         } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
             there.push((entity, is_named, control));
         } else {
-            missing.extend(is_named.then_some(id));
+            found.missing.extend(is_named.then_some(id));
         }
     }
-    let warn = |what: String| {
-        tracing::warn!(target: "cave_home_hub", "{}.{}{what}", offer.domain, offer.name);
-    };
     if !of_others.is_empty() {
-        warn(format!(" is not for {}", of_others.join(", ")));
+        tracing::warn!(
+            target: "cave_home_hub",
+            "{}.{} is not for {}",
+            offer.domain,
+            offer.name,
+            of_others.join(", ")
+        );
     }
-    for (name, id) in found.by_name {
-        warn(format!(": the room `{name}` is `{id}` in a call"));
-    }
-    if !missing.is_empty() {
-        warn(format!(": {} missing or not available", missing.join(", ")));
-    }
+    found.say(offer.domain, offer.name);
     let mut asked = Vec::new();
     for (entity, is_named, control) in there {
         let features = entity.features();

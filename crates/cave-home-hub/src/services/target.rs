@@ -44,17 +44,41 @@ pub enum Target {
 pub type Named = BTreeMap<String, bool>;
 
 /// Whom a target stands for in a home.
-#[derive(Default)]
 pub struct Found {
     /// The entities, of whatever domain. `None` for all of them.
     pub entities: Option<Named>,
-    /// The rooms and devices it names that the home does not have, as a person
-    /// reads it.
+    /// The target without the rooms and devices that the home does not have.
+    pub known: Target,
+    /// Those, as a person reads it.
     pub missing: Vec<String>,
     /// The rooms that it calls by their names, each with its id. They are not
     /// taken for the rooms: a name is another one as soon as somebody changes
     /// it, and a call goes by what stays, as in Home Assistant.
     pub by_name: Vec<(String, String)>,
+}
+
+impl Found {
+    /// Whether there is all that the target names.
+    pub const fn is_whole(&self) -> bool {
+        self.missing.is_empty() && self.by_name.is_empty()
+    }
+
+    /// Have the log say what a call of `domain.service` names in vain.
+    pub fn say(&self, domain: &str, service: &str) {
+        for (name, id) in &self.by_name {
+            tracing::warn!(
+                target: "cave_home_hub",
+                "{domain}.{service}: the room `{name}` is `{id}` in a call"
+            );
+        }
+        if !self.missing.is_empty() {
+            tracing::warn!(
+                target: "cave_home_hub",
+                "{domain}.{service}: {} missing or not available",
+                self.missing.join(", ")
+            );
+        }
+    }
 }
 
 impl Target {
@@ -123,7 +147,12 @@ impl Target {
             devices,
         } = self
         else {
-            return Found::default();
+            return Found {
+                entities: None,
+                known: Self::All,
+                missing: Vec::new(),
+                by_name: Vec::new(),
+            };
         };
         let known = home.known.read();
         let mut found = Named::new();
@@ -139,18 +168,28 @@ impl Target {
             }
         }
         found.extend(entities.iter().map(|id| (id.clone(), true)));
+        let rooms = rooms.iter().cloned();
+        let (rooms, no_rooms): (Vec<_>, Vec<_>) =
+            rooms.partition(|id| known.areas.get(id).is_some());
+        let devices = devices.iter().cloned();
+        let (devices, no_devices): (Vec<_>, Vec<_>) =
+            devices.partition(|id| known.devices.get(id).is_some());
         let (mut missing, mut by_name) = (Vec::new(), Vec::new());
-        for room in rooms.iter().filter(|id| known.areas.get(id).is_none()) {
-            match known.areas.get_by_name(room) {
-                Some(called) => by_name.push((room.clone(), called.id)),
+        for room in no_rooms {
+            match known.areas.get_by_name(&room) {
+                Some(called) => by_name.push((room, called.id)),
                 None => missing.push(format!("the room `{room}`")),
             }
         }
-        let missing_devices = devices.iter().filter(|id| known.devices.get(id).is_none());
-        missing.extend(missing_devices.map(|id| format!("the device `{id}`")));
+        missing.extend(no_devices.iter().map(|id| format!("the device `{id}`")));
         drop(known);
         Found {
             entities: Some(found),
+            known: Self::These {
+                entities: entities.clone(),
+                rooms,
+                devices,
+            },
             missing,
             by_name,
         }
