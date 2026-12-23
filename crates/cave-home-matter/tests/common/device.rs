@@ -720,10 +720,11 @@ impl Shared {
                 is_now(0x300, 8, Value::from(2_u8)),
             ],
             (0x101, 0) => vec![is_now(0x101, 0, Value::from(1_u8))],
-            (0x101, 1) => vec![is_now(0x101, 0, Value::from(2_u8))],
+            (0x101, 1 | 0x27) => vec![is_now(0x101, 0, Value::from(2_u8))],
             (0x102, 0) => vec![is_now(0x102, 14, Value::from(0_u16))],
             (0x102, 1) => vec![is_now(0x102, 14, Value::from(10_000_u16))],
             (0x102, 5) => vec![is_now(0x102, 14, field(0))],
+            (0x102, 8) => vec![is_now(0x102, 15, field(0))],
             _ => vec![],
         }
     }
