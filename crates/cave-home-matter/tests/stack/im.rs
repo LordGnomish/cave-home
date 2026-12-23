@@ -29,8 +29,10 @@ fn a_question_for_attributes_is_written_as_specified() -> TestResult {
     ];
     assert_eq!(
         read_request(&paths),
-        hex("15 36 00  17 24 02 01 24 03 06 24 04 00 18  17 24 02 00 24 03 28 18  18
-             28 03 24 ff 0b 18")?
+        hex(
+            "15 36 00  17 24 02 01 24 03 06 24 04 00 18  17 24 02 00 24 03 28 18  18
+             28 03 24 ff 0b 18"
+        )?
     );
     Ok(())
 }
@@ -44,8 +46,10 @@ fn a_command_is_written_as_specified() -> TestResult {
     };
     assert_eq!(
         invoke_request(on, Value::Struct(vec![]), false),
-        hex("15 28 00 28 01 36 02  15 37 00 24 00 01 24 01 06 24 02 01 18 35 01 18 18  18
-             24 ff 0b 18")?
+        hex(
+            "15 28 00 28 01 36 02  15 37 00 24 00 01 24 01 06 24 02 01 18 35 01 18 18  18
+             24 ff 0b 18"
+        )?
     );
     assert_eq!(timed_request(10_000), hex("15 25 00 10 27 24 ff 0b 18")?);
     assert_eq!(status_response(0), hex("15 24 00 00 24 ff 0b 18")?);
@@ -56,8 +60,10 @@ fn a_command_is_written_as_specified() -> TestResult {
 fn a_change_is_written_as_specified() -> TestResult {
     assert_eq!(
         write_request(ON_OFF, Value::Bool(true), true),
-        hex("15 28 00 29 01 36 02  15 37 01 24 02 01 24 03 06 24 04 00 18 29 02 18  18
-             28 03 24 ff 0b 18")?
+        hex(
+            "15 28 00 29 01 36 02  15 37 01 24 02 01 24 03 06 24 04 00 18 29 02 18  18
+             28 03 24 ff 0b 18"
+        )?
     );
     Ok(())
 }
@@ -76,8 +82,10 @@ fn a_subscription_is_written_as_specified() -> TestResult {
     };
     assert_eq!(
         subscribe_request(&request),
-        hex("15 28 00 24 01 00 24 02 3c 36 03 17 18 18  36 04 17 24 02 3b 29 04 18 18
-             36 05 15 24 01 07 18 18  28 07 24 ff 0b 18")?
+        hex(
+            "15 28 00 24 01 00 24 02 3c 36 03 17 18 18  36 04 17 24 02 3b 29 04 18 18
+             36 05 15 24 01 07 18 18  29 07 24 ff 0b 18"
+        )?
     );
     let (id, latest) = subscribe_response(&hex("15 26 00 78 56 34 12 25 02 2c 01 24 ff 0b 18")?)?;
     assert_eq!((id, latest), (0x1234_5678, 300));
@@ -86,15 +94,13 @@ fn a_subscription_is_written_as_specified() -> TestResult {
 
 #[test]
 fn a_report_says_what_has_changed() -> TestResult {
-    let report = Report::from_bytes(&hex(
-        "15 24 00 05 36 01
+    let report = Report::from_bytes(&hex("15 24 00 05 36 01
            15 35 01 24 00 09 37 01 24 02 01 24 03 06 24 04 00 18 29 02 18 18
            15 35 00 37 00 24 02 01 24 03 07 24 04 00 18 35 01 24 00 c3 18 18 18
          18 36 02
            15 35 01 37 00 24 01 01 24 02 3b 24 03 01 18 24 01 2a 24 02 01 24 04 09
               35 07 24 00 01 18 18 18
-         18 29 03 24 ff 0b 18",
-    )?)?;
+         18 29 03 24 ff 0b 18")?)?;
     assert_eq!(report.subscription, Some(5));
     assert!(report.has_more);
     assert!(report.wants_answer);
@@ -117,12 +123,10 @@ fn a_report_says_what_has_changed() -> TestResult {
 /// 10.6.4.3.1: a list that is too long for one message comes in parts.
 #[test]
 fn a_part_of_a_list_is_told_from_the_whole() -> TestResult {
-    let report = Report::from_bytes(&hex(
-        "15 36 01
+    let report = Report::from_bytes(&hex("15 36 01
            15 35 01 37 01 24 02 00 24 03 1d 24 04 03 18 36 02 18 18 18
            15 35 01 37 01 24 02 00 24 03 1d 24 04 03 34 05 18 24 02 07 18 18
-         18 29 04 24 ff 0b 18",
-    )?)?;
+         18 29 04 24 ff 0b 18")?)?;
     assert_eq!(report.subscription, None);
     assert!(!report.has_more);
     assert!(!report.wants_answer);
@@ -144,10 +148,8 @@ fn the_answer_to_a_command_is_a_status_or_values() -> TestResult {
     assert!(refused.is_err());
     let own_reason = command_response(&status("24 00 01 24 01 02")?);
     assert!(own_reason.is_err());
-    let values = hex(
-        "15 28 00 36 01 15 35 00 37 00 24 00 00 24 01 30 24 02 01 18
-             35 01 24 00 00 2c 01 00 18 18 18 18 24 ff 0b 18",
-    )?;
+    let values = hex("15 28 00 36 01 15 35 00 37 00 24 00 00 24 01 30 24 02 01 18
+             35 01 24 00 00 2c 01 00 18 18 18 18 24 ff 0b 18")?;
     let values = command_response(&values)?.ok_or("there are values")?;
     assert_eq!(values.get(0).and_then(Value::number::<u8>), Some(0));
     Ok(())
