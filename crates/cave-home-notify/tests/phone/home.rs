@@ -526,6 +526,70 @@ async fn the_same_again_is_left_out_if_somebody_wants_that() -> TestResult {
     Ok(())
 }
 
+/// It is the same only if all of it is, and what takes a message away is always
+/// done.
+#[tokio::test]
+async fn the_same_words_can_be_another_message() -> TestResult {
+    let hub = Hub::with(&format!("no_repeats_within: 1h\n{HOUSEHOLD}"), wide()).await?;
+    for priority in [2, 5, 5] {
+        let data = json!({ "message": "smoke", "data": { "priority": priority } });
+        hub.call("anna", data).await?;
+    }
+    for tag in ["w", "d", "d"] {
+        let data = json!({ "message": "clear_notification", "data": { "tag": tag } });
+        hub.call("anna", data).await?;
+    }
+    let all = hub.all("anna").await?;
+    let said: Vec<_> = all
+        .iter()
+        .map(|it| (&it["priority"], &it["sequence_id"]))
+        .collect();
+    let nothing = Value::Null;
+    assert_eq!(
+        said,
+        [
+            (&json!(2), &nothing),
+            (&json!(5), &nothing),
+            (&nothing, &json!("w")),
+            (&nothing, &json!("d")),
+            (&nothing, &json!("d")),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn somebody_who_is_named_twice_gets_it_once() -> TestResult {
+    let hub = Hub::new().await?;
+    let data = json!({ "message": "a", "target": ["anna", "anna"] });
+    hub.call("family", data).await?;
+    assert_eq!(hub.all("anna").await?.len(), 1);
+    Ok(())
+}
+
+/// A phone can be given a room, that of whoever sleeps there say.
+#[tokio::test]
+async fn a_room_gets_a_message() -> TestResult {
+    let hub = Hub::new().await?;
+    let room = hub.home.areas().create("Upstairs")?.id;
+    hub.home.entities().set_area("notify.ben", Some(&room))?;
+    let to = |area: &str| json!({ "area_id": area, "message": "a" });
+    hub.call("send_message", to(&room)).await?;
+    assert_eq!(hub.all("ben").await?.len(), 1);
+    // Somebody who is named and in the room is one person.
+    let both = json!({ "area_id": [room], "entity_id": "notify.ben, notify.anna", "message": "b" });
+    hub.call("send_message", both).await?;
+    assert_eq!(texts(&hub.all("ben").await?), ["a", "b"]);
+    assert_eq!(texts(&hub.all("anna").await?), ["b"]);
+    // A room nobody has is left out, like an entity.
+    hub.call("send_message", to("cellar")).await?;
+    let wrong = hub
+        .wrong("send_message", json!({ "message": "a", "device_id": "x" }))
+        .await;
+    assert!(wrong.contains("does not take `device_id`"), "{wrong}");
+    Ok(())
+}
+
 /// A rule that has gone wild does not fill a phone.
 #[tokio::test]
 async fn the_home_has_a_pace_for_each_person() -> TestResult {
