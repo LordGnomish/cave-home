@@ -14,17 +14,13 @@ use crate::installation::{Climate, Groups, Sync};
 use crate::telegram::Payload;
 use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::Attributes;
+use cave_home_hub::feature::climate as can;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 /// What a thermostat can be set to if nobody says otherwise.
 const LEAST: f64 = 7.0;
 const MOST: f64 = 35.0;
-
-/// `ClimateEntityFeature` of Home Assistant.
-const CAN_SET_TEMPERATURE: u16 = 1;
-const HAS_PRESETS: u16 = 16;
-const CAN_TURN_ON_AND_OFF: u16 = 128 | 256;
 
 /// How far from its own temperature a thermostat is, as it came.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +80,7 @@ fn status(payload: &Payload) -> Option<Status> {
 }
 
 fn say_degrees(value: f64) -> Result<Payload, Refusal> {
-    let bytes = dpt9::encode(value).map_err(|error| Refusal::Wrong(error.to_string()))?;
+    let bytes = dpt9::encode(value).map_err(|error| Refusal::Unsuitable(error.to_string()))?;
     Ok(Payload::Bytes(bytes.to_vec()))
 }
 
@@ -276,19 +272,12 @@ impl Thermostat {
     }
 
     fn set_temperature(&self, wanted: f64) -> Answer {
-        let (least, most) = self.limits();
-        if !(tenths(least)..=tenths(most)).contains(&wanted) {
-            let (least, most) = (tenths(least), tenths(most));
-            let why = format!("it can be set from {least} to {most}, and not to {wanted}");
-            return Err(Refusal::Wrong(why));
-        }
         let mut say = Vec::new();
         let target = self.target.target();
         if let Some(to) = self.shift.target() {
             let Some(base) = self.base() else {
-                return Err(Refusal::NotNow(
-                    "the thermostat has not said yet from which temperature it starts",
-                ));
+                let why = "the thermostat has not said yet from which temperature it starts";
+                return Err(Refusal::Unsuitable(why.to_owned()));
             };
             let shift = (wanted - base).clamp(self.config.shift_min, self.config.shift_max);
             let is_temperature = self
@@ -302,7 +291,7 @@ impl Thermostat {
                 let fits = (f64::from(i8::MIN)..=f64::from(i8::MAX)).contains(&steps);
                 if !fits {
                     let why = "that is more steps than the thermostat can count".to_owned();
-                    return Err(Refusal::Wrong(why));
+                    return Err(Refusal::Unsuitable(why));
                 }
                 Payload::Bytes(dpt6::encode(steps as i8).to_vec())
             };
@@ -320,9 +309,8 @@ impl Thermostat {
 
     fn set_preset(&self, word: &str) -> Answer {
         let presets = self.presets();
-        let Some(mode) = presets.iter().find(|mode| mode.word() == word) else {
-            return Err(one_of(word, presets.iter().map(|mode| mode.word())));
-        };
+        let mode = presets.iter().find(|mode| mode.word() == word);
+        let mode = mode.ok_or(Refusal::NotSupported)?;
         let mut say = Vec::new();
         if let Some(to) = self.operation.target() {
             say.push(Say::write(to, say_byte(mode.encode())));
@@ -369,9 +357,8 @@ impl Thermostat {
     }
 
     fn set_mode(&self, word: &str) -> Answer {
-        let modes = self.modes();
-        if !modes.contains(&word) {
-            return Err(one_of(word, modes.into_iter()));
+        if !self.modes().contains(&word) {
+            return Err(Refusal::NotSupported);
         }
         let mode = controller_mode(word).filter(|mode| self.controls().contains(mode));
         let mut say = mode.map_or_else(Vec::new, |mode| self.control(mode));
@@ -404,15 +391,15 @@ impl Thermostat {
         something(mode.map_or_else(Vec::new, |mode| self.control(mode)))
     }
 
-    fn features(&self) -> u16 {
-        let mut features = CAN_SET_TEMPERATURE;
+    fn features(&self) -> u32 {
+        let mut features = can::TARGET_TEMPERATURE;
         if !self.presets().is_empty() {
-            features |= HAS_PRESETS;
+            features |= can::PRESET_MODE;
         }
         let controls = self.controls();
         let by_mode = controls.len() >= 2 && controls.contains(&ControllerMode::Off);
         if self.on.is_there() || by_mode {
-            features |= CAN_TURN_ON_AND_OFF;
+            features |= can::TURN_ON | can::TURN_OFF;
         }
         features
     }
@@ -460,20 +447,11 @@ impl Thermostat {
 /// yet what is to be changed.
 fn something(say: Vec<Say>) -> Answer {
     if say.is_empty() {
-        Err(Refusal::NotNow(
-            "the thermostat has not said yet in which mode it is",
-        ))
+        let why = "the thermostat has not said yet in which mode it is";
+        Err(Refusal::Unsuitable(why.to_owned()))
     } else {
         Ok(say)
     }
-}
-
-fn one_of(word: &str, words: impl Iterator<Item = &'static str>) -> Refusal {
-    let words: Vec<String> = words.map(|word| format!("`{word}`")).collect();
-    if words.is_empty() {
-        return Refusal::NotSupported;
-    }
-    Refusal::Wrong(format!("it can be {}, and not `{word}`", words.join(", ")))
 }
 
 impl Thing for Thermostat {
@@ -568,16 +546,15 @@ impl Thing for Thermostat {
     fn wish(&mut self, wish: &Wish, _now: Instant) -> Answer {
         match wish {
             Wish::Temperature { degrees, mode } => {
-                let mode = mode.as_deref().map(|mode| self.set_mode(mode));
+                let mode = mode.map(|mode| self.set_mode(mode.word()));
                 let mut say = mode.transpose()?.unwrap_or_default();
                 say.extend(self.set_temperature(*degrees)?);
                 Ok(say)
             }
-            Wish::Mode(mode) => self.set_mode(mode),
+            Wish::Mode(mode) => self.set_mode(mode.word()),
             Wish::Preset(preset) => self.set_preset(preset),
             Wish::On { .. } => self.turn(true),
             Wish::Off => self.turn(false),
-            Wish::Toggle => self.turn(self.mode() == Some("off")),
             _ => Err(Refusal::NotSupported),
         }
     }

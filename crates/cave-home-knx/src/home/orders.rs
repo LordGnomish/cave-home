@@ -3,9 +3,8 @@
 
 use super::thing::{Refusal, Wish};
 use crate::line::NotSent;
-use cave_home_hub::command::{Cover, TurnOn};
+use cave_home_hub::command::{Climate, Cover, Temperature, TurnOn};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
-use std::fmt;
 use tokio::sync::{mpsc, oneshot};
 
 /// What somebody wants of the thing at `place`.
@@ -21,17 +20,6 @@ pub struct Order {
 pub enum Failed {
     Refused(Refusal),
     NotSent(NotSent),
-}
-
-impl fmt::Display for Failed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Refused(Refusal::NotSupported) => ControlError::NotSupported.fmt(f),
-            Self::Refused(Refusal::Wrong(why)) => f.write_str(why),
-            Self::Refused(Refusal::NotNow(why)) => f.write_str(why),
-            Self::NotSent(why) => why.fmt(f),
-        }
-    }
 }
 
 /// One end of the way. Everybody who can want something has one.
@@ -55,8 +43,7 @@ impl Way {
     }
 }
 
-/// The way for the services of the home itself: lights,
-/// switches and covers.
+/// The way for the services of the home.
 pub struct Handle {
     pub way: Way,
     pub place: usize,
@@ -69,7 +56,8 @@ impl Control for Handle {
             let answer = self.way.ask(self.place, wish).await;
             answer.map_err(|failed| match failed {
                 Failed::Refused(Refusal::NotSupported) => ControlError::NotSupported,
-                other => ControlError::Unreachable(other.to_string()),
+                Failed::Refused(Refusal::Unsuitable(why)) => ControlError::Unsuitable(why),
+                Failed::NotSent(why) => ControlError::Unreachable(why.to_string()),
             })
         })
     }
@@ -96,6 +84,31 @@ fn wish(command: &Command) -> Result<Wish, ControlError> {
             Cover::CloseTilt => Wish::CloseTilt,
             Cover::TiltPosition(position) => Wish::TiltPosition(position.get()),
         },
+        Command::Climate(command) => match command {
+            // It goes on in the mode it was in, or the bus knows.
+            Climate::On(_) => Wish::ON,
+            Climate::Off => Wish::Off,
+            Climate::Mode(mode) => Wish::Mode(*mode),
+            Climate::Temperature {
+                to: Temperature::To(degrees),
+                mode,
+            } => Wish::Temperature {
+                degrees: *degrees,
+                mode: *mode,
+            },
+            Climate::Preset(preset) => Wish::Preset(preset.clone()),
+            // No thermostat here says that it has any of these.
+            Climate::Temperature {
+                to: Temperature::Between(..),
+                ..
+            }
+            | Climate::Humidity(_)
+            | Climate::FanMode(_)
+            | Climate::SwingMode(_)
+            | Climate::SwingHorizontalMode(_) => return Err(ControlError::NotSupported),
+        },
+        // A scene on the bus knows no transition, as in Home Assistant.
+        Command::Activate(_) => Wish::Activate,
         _ => return Err(ControlError::NotSupported),
     })
 }

@@ -9,19 +9,17 @@ use super::thing::Thing;
 use super::{PLATFORM, Pace};
 use crate::line::{LineEvent, NotSent, Trouble};
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress, LOG, Payload};
-use cave_home_hub::{Home, Refused};
+use cave_home_hub::{OwnEntity, Refused};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 /// A state nobody knows, in the words of Home Assistant.
 const UNKNOWN: &str = "unknown";
 
-/// A thing and what the home calls it.
+/// A thing, and what it is in the home.
 pub struct Entity {
-    pub id: String,
+    pub own: OwnEntity,
     pub name: String,
     pub line: usize,
     pub thing: Box<dyn Thing>,
@@ -29,7 +27,6 @@ pub struct Entity {
 
 /// See the [module](self).
 pub struct House {
-    home: Home,
     /// Where the bus is, for the log.
     way: String,
     entities: Vec<Entity>,
@@ -37,7 +34,8 @@ pub struct House {
     listeners: HashMap<u16, Vec<usize>>,
     asking: Asking,
     pace: Pace,
-    is_up: Arc<AtomicBool>,
+    /// Whether the bus is there.
+    is_up: bool,
     /// The address of the hub on the bus.
     own: IndividualAddress,
     /// What is on its way to the bus, by ticket.
@@ -76,13 +74,7 @@ struct Told {
 }
 
 impl House {
-    pub fn new(
-        home: Home,
-        way: String,
-        entities: Vec<Entity>,
-        pace: Pace,
-        is_up: Arc<AtomicBool>,
-    ) -> Self {
+    pub fn new(way: String, entities: Vec<Entity>, pace: Pace) -> Self {
         let mut listeners: HashMap<u16, Vec<usize>> = HashMap::new();
         let mut asking = Asking::new(pace.answer);
         for (place, entity) in entities.iter().enumerate() {
@@ -97,13 +89,12 @@ impl House {
             }
         }
         Self {
-            home,
             way,
             entities,
             listeners,
             asking,
             pace,
-            is_up,
+            is_up: false,
             own: IndividualAddress::from_raw(0),
             under_way: HashMap::new(),
             next_ticket: 0,
@@ -124,7 +115,7 @@ impl House {
                 self.own = address;
                 self.told.trouble = None;
                 tracing::info!(target: LOG, "connected to {}", self.way);
-                self.is_up.store(true, Ordering::Relaxed);
+                self.is_up = true;
                 self.asking.begin(now);
                 for place in 0..self.entities.len() {
                     self.show(place, now)?;
@@ -167,11 +158,11 @@ impl House {
     }
 
     fn down(&mut self, trouble: Trouble) -> Result<(), Refused> {
-        self.is_up.store(false, Ordering::Relaxed);
+        self.is_up = false;
         self.asking.end();
         for entity in &mut self.entities {
             entity.thing.forget();
-            still(self.home.set_available(&entity.id, false))?;
+            still(entity.own.set_available(false))?;
         }
         if self.told.trouble.as_ref() != Some(&trouble) {
             tracing::warn!(target: LOG, "there is no connection to {}: {trouble}", self.way);
@@ -295,7 +286,7 @@ impl House {
 
     /// When something is due if nobody says anything until then.
     pub fn next_at(&self, now: Instant) -> Option<Instant> {
-        if !self.is_up.load(Ordering::Relaxed) {
+        if !self.is_up {
             return None;
         }
         let things = self.entities.iter();
@@ -308,7 +299,7 @@ impl House {
     /// # Errors
     /// The home has stopped.
     pub fn due(&mut self, now: Instant) -> Result<(), Refused> {
-        if !self.is_up.load(Ordering::Relaxed) {
+        if !self.is_up {
             return Ok(());
         }
         for place in 0..self.entities.len() {
@@ -348,7 +339,7 @@ impl House {
         let entity = &self.entities[place];
         let (state, attributes) = entity.thing.shown(now);
         let state = state.as_deref().unwrap_or(UNKNOWN);
-        still(self.home.report(&entity.id, state, attributes))
+        still(entity.own.report(state, attributes))
     }
 
     /// One sentence about the entity at `place` and its `group`. A person finds
@@ -378,11 +369,11 @@ impl House {
     }
 
     /// The adapter ends: nothing of it is there any more.
-    pub fn leave(&self) {
-        self.is_up.store(false, Ordering::Relaxed);
+    pub fn leave(&mut self) {
+        self.is_up = false;
         for entity in &self.entities {
             // It fails if the home has stopped, which is as good.
-            let _ = self.home.set_available(&entity.id, false);
+            let _ = entity.own.set_available(false);
         }
     }
 }

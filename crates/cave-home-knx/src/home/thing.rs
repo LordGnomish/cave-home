@@ -4,7 +4,7 @@
 use super::point::{Heard, Say};
 use crate::installation::{Kind, Sync};
 use crate::{GroupAddress, GroupTelegram};
-use cave_home_hub::command::Color;
+use cave_home_hub::command::{Color, HvacMode};
 use cave_home_hub::{Attributes, Clock};
 use serde_json::Value;
 use std::num::NonZeroU8;
@@ -18,8 +18,6 @@ pub enum Wish {
         color: Option<Color>,
     },
     Off,
-    /// For a thermostat; the home toggles the others itself.
-    Toggle,
     Open,
     Close,
     Stop,
@@ -30,10 +28,20 @@ pub enum Wish {
     TiltPosition(u8),
     Temperature {
         degrees: f64,
-        mode: Option<String>,
+        mode: Option<HvacMode>,
     },
-    Mode(String),
+    Mode(HvacMode),
     Preset(String),
+    /// Call a scene.
+    Activate,
+}
+
+impl Wish {
+    /// On, as the thing likes.
+    pub const ON: Self = Self::On {
+        brightness: None,
+        color: None,
+    };
 }
 
 /// Why a wish is not one that can be sent.
@@ -41,10 +49,9 @@ pub enum Wish {
 pub enum Refusal {
     /// The thing has no such function.
     NotSupported,
-    /// The value does not fit, for this reason.
-    Wrong(String),
-    /// Not at the moment, for this reason.
-    NotNow(&'static str),
+    /// It has, and not for this value or not at the moment. This says why, in a
+    /// sentence of its own.
+    Unsuitable(String),
 }
 
 pub type Answer = Result<Vec<Say>, Refusal>;

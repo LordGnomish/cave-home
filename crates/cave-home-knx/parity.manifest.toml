@@ -30,7 +30,7 @@ spec_sources     = [
     "KNX Standard — Datapoint Types",
     "XKNX/xknx 3.15.0, xknx/{knxip,cemi,io,core,dpt,devices,remote_value,telegram}",
     "home-assistant/core 2026.5.2, homeassistant/components/knx/{schema,validation,const,dpt,entity,light,switch,cover,climate,sensor,binary_sensor,scene}.py",
-    "home-assistant/core 2026.5.2, homeassistant/components/{cover,climate,scene}/__init__.py and const.py — states, attributes and services",
+    "home-assistant/core 2026.5.2, homeassistant/components/{cover,climate,scene}/__init__.py and const.py — states and attributes",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
 ]
 ported_at        = "2026-12-23"
@@ -38,9 +38,9 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 33 entries under [[mapped]], 20 under [[unmapped]].
+# Counted, not estimated: 32 entries under [[mapped]], 20 under [[unmapped]].
 fill_ratio          = 0.62
-fill_ratio_basis    = "33 [[mapped]] of 53 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "32 [[mapped]] of 52 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant or xknx
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
@@ -179,10 +179,6 @@ ours     = "src/home/simple.rs::{Sensor,BinarySensor}. A binary sensor that has 
 upstream = "homeassistant/components/knx/scene.py — call a scene, and when it was called last"
 ours     = "src/home/simple.rs::Scene"
 
-[[mapped]]
-upstream = "homeassistant/components/{climate,scene}/__init__.py — the services of these domains"
-ours     = "src/home/services.rs. For what is on the bus; rooms and devices in the place of entities are refused as in the services of the home"
-
 # ---- unmapped ----------------------------------------------------------------
 
 [[unmapped]]
@@ -203,7 +199,7 @@ note     = "ADR-011: the fields are taken, and a note says that the thermostat w
 [[unmapped]]
 area     = "fan, button, number, select, text, date, time, datetime, notify, weather"
 priority = "phase-1b"
-note     = "ADR-011: a note names them. The home has no services for these domains yet."
+note     = "ADR-011: a note names them. The home has services for most of these domains; nothing here is one yet."
 
 [[unmapped]]
 area     = "expose: values of the home that the hub tells the bus, the time of day for instance"

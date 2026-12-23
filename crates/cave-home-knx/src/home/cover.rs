@@ -135,9 +135,10 @@ impl Blind {
         }
         // Up or down, and a stop after the time it takes.
         let from = self.travel.position(now);
-        let from = from.ok_or(Refusal::NotNow(
-            "nobody knows yet where it is; open or close it once to its end",
-        ))?;
+        let from = from.ok_or_else(|| {
+            let why = "nobody knows yet where it is; open or close it once to its end";
+            Refusal::Unsuitable(why.to_owned())
+        })?;
         let to = self.config.long.first().ok_or(Refusal::NotSupported)?;
         let direction = match position.cmp(&from) {
             std::cmp::Ordering::Less => Direction::Up,

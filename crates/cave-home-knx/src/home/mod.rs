@@ -12,7 +12,7 @@
 //! // The text of `knx.yaml`, or what a person has to change in it.
 //! let installation = installation::from_text(&text).map_err(|problems| problems[0].clone())?;
 //! let config = KnxConfig::new(Way::tunnel("192.0.2.20"), installation);
-//! let knx = Knx::start(config, home.clone())?;
+//! let knx = Knx::start(config, &home)?;
 //! // … everything in the file is in `home.states()`, and from now on:
 //! let data = serde_json::json!({ "entity_id": "cover.kitchen", "position": 30 });
 //! home.services().call("cover", "set_cover_position", Some(data), None, false).await?;
@@ -39,9 +39,7 @@
 //!
 //! # Commands
 //!
-//! `light`, `switch` and `cover` have the services of the home. Those of
-//! `climate` and `scene` are registered here for as long as the adapter runs, if
-//! the file has something of the kind. A call returns when the interface has said
+//! They are the services of the home. A call returns when the interface has said
 //! that everything was on the bus. Without a connection nothing waits for later.
 //!
 //! # What only the log says
@@ -58,7 +56,6 @@ mod house;
 mod light;
 mod orders;
 mod point;
-mod services;
 mod simple;
 #[cfg(test)]
 mod tests;
@@ -71,11 +68,8 @@ use crate::line::{Line, LineConfig, Way};
 use cave_home_hub::{Control, Home, NewEntity, Refused};
 use house::{Entity, House};
 use orders::{Handle, Order};
-use services::{Services, Things};
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -135,7 +129,6 @@ pub struct Knx {
     stop: oneshot::Sender<()>,
     /// One task for the connection and all things.
     running: JoinHandle<()>,
-    services: Services,
 }
 
 impl fmt::Debug for Knx {
@@ -153,7 +146,7 @@ impl Knx {
     ///
     /// # Errors
     /// The home has stopped already.
-    pub fn start(config: KnxConfig, home: Home) -> Result<Self, Refused> {
+    pub fn start(config: KnxConfig, home: &Home) -> Result<Self, Refused> {
         let KnxConfig {
             line,
             installation,
@@ -165,7 +158,6 @@ impl Knx {
         let (sender, orders) = mpsc::channel(WAITING_ORDERS);
         let way = orders::Way(sender);
         let mut entities = Vec::new();
-        let mut places = HashMap::new();
         for (place, described) in installation.entities.into_iter().enumerate() {
             let part = described.kind.part();
             let new = NewEntity {
@@ -176,49 +168,33 @@ impl Knx {
                 device: None,
             };
             let control: Option<Arc<dyn Control>> = match part {
-                Part::Light | Part::Switch | Part::Cover => {
+                Part::Sensor | Part::BinarySensor => None,
+                Part::Light | Part::Switch | Part::Cover | Part::Climate | Part::Scene => {
                     let way = way.clone();
                     Some(Arc::new(Handle { way, place }))
                 }
-                _ => None,
             };
-            let id = home.add_entity(new, control)?;
-            home.set_available(&id, false)?;
-            if matches!(part, Part::Climate | Part::Scene) {
-                places.insert(id.clone(), place);
-            }
+            let own = home.add(new, control)?;
+            own.set_available(false)?;
             entities.push(Entity {
-                id,
+                own,
                 name: described.name,
                 line: described.line,
                 thing: thing::thing(described.kind, home.clock()),
             });
         }
-        let is_up = Arc::new(AtomicBool::new(false));
-        let things = Arc::new(Things {
-            places,
-            way,
-            is_up: is_up.clone(),
-        });
-        let services = Services::register(home.services().clone(), &things);
-        let house = House::new(home, line.way.to_string(), entities, pace, is_up);
+        let house = House::new(line.way.to_string(), entities, pace);
         let (stop, stopped) = oneshot::channel();
         Ok(Self {
             stop,
             running: tokio::spawn(run(Line::new(line), house, orders, stopped)),
-            services,
         })
     }
 
     /// End the connection, and wait until nothing of it runs any more. The things
     /// stay in the home and are `unavailable`.
     pub async fn stop(self) {
-        let Self {
-            stop,
-            running,
-            services,
-        } = self;
-        drop(services);
+        let Self { stop, running } = self;
         // Nobody hears it if the home has been stopped before.
         let _ = stop.send(());
         if let Err(error) = running.await {
