@@ -295,6 +295,56 @@ fn a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order() -> TestRe
     Ok(())
 }
 
+/// A pipe holds a few hundred lines. Whoever reads them can be slow, or stopped
+/// with Ctrl-S, and that is no reason for a lamp to stay dark.
+#[test]
+fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // Each of them is a line.
+    let many: String = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
+    fs::write(data_dir.path().join("configuration.yaml"), many)?;
+    let (api, devices) = free_places(own_address())?;
+    let mut program = start_at("run", data_dir.path(), api, devices)
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let begun = Instant::now();
+    let mut answer = String::new();
+    while !answer.starts_with("HTTP/1.1 200") {
+        if begun.elapsed() > WAIT {
+            program.kill()?;
+            return Err("it waits for whoever reads its log".into());
+        }
+        thread::sleep(Duration::from_millis(5));
+        answer.clear();
+        if let Ok(mut home) = connect(api) {
+            home.write_all(b"GET /healthz HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n")?;
+            let _ = home.read_to_string(&mut answer);
+        }
+    }
+    // Now somebody reads.
+    let output = program.stdout.take().ok_or("no output")?;
+    let reading = thread::spawn(move || {
+        let lines = BufReader::new(output).lines().map_while(Result::ok);
+        lines.collect::<Vec<String>>()
+    });
+    terminate(&program)?;
+    let printed = reading.join().map_err(|_| "nobody could read it")?;
+    assert!(program.wait()?.success());
+    let missing: Vec<&String> = printed
+        .iter()
+        .filter(|line| line.contains("lines are missing here"))
+        .collect();
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    let last = printed.last().ok_or("it said nothing")?;
+    assert_eq!(last, "cave-home: home stopped cleanly");
+    // The first ones are all there, in their order.
+    for n in 0..500 {
+        let line = format!("`number_{n}` yet");
+        assert!(printed.iter().any(|one| one.ends_with(&line)), "{line}");
+    }
+    Ok(())
+}
+
 // ---- a program with room for few connections --------------------------------------
 
 /// How many files the program may have open at the same time in the tests
