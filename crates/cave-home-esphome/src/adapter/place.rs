@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The things of one device in the home: which there are, and how they are.
+
+use super::entities::{Thing, ThingKey, describe};
+use super::line::{Line, Way};
+use super::mac::MacAddress;
+use super::session::Introduction;
+use super::{PLATFORM, TARGET};
+use crate::messages::State;
+use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Something that a device does, in the home.
+struct Shown {
+    thing: Thing,
+    own: OwnEntity,
+}
+
+/// The things of one device.
+pub struct Place {
+    home: Home,
+    line: Arc<Line>,
+    /// By what the device calls them in its messages.
+    things: HashMap<ThingKey, Shown>,
+    /// Whether the log says that two things cannot be told apart, or that some
+    /// are not shown.
+    is_said_alike: bool,
+    is_said_unknown: bool,
+}
+
+impl Place {
+    pub fn new(home: Home, line: Arc<Line>) -> Self {
+        Self {
+            home,
+            line,
+            things: HashMap::new(),
+            is_said_alike: false,
+            is_said_unknown: false,
+        }
+    }
+
+    /// The device `mac` at `host` has introduced itself. The home has exactly
+    /// what it does from now on: what it does not do any more is removed.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn settle(
+        &mut self,
+        host: &str,
+        mac: MacAddress,
+        introduction: Introduction,
+    ) -> Result<(), Refused> {
+        let mut before = std::mem::take(&mut self.things);
+        let version = introduction.version;
+        let mut unique = BTreeSet::new();
+        let mut found = Vec::new();
+        for listed in introduction.things {
+            if listed.is_disabled_by_default() {
+                continue;
+            }
+            let entity = describe(&listed, &introduction.info, mac);
+            if unique.insert((entity.domain.clone(), entity.unique_id.clone())) {
+                found.push((entity, Thing::new(listed, version)));
+            } else {
+                self.note_alike(host);
+            }
+        }
+        self.remove_all_but(mac, &unique)?;
+
+        for (entity, mut thing) in found {
+            let key = thing.key();
+            let line = self.line.clone();
+            let way = || Arc::new(Way { key, line }) as _;
+            let control = thing.can_be_asked().then(way);
+            let own = self.home.add(entity, control)?;
+            // The same key can stand for something else now.
+            let before = before.remove(&key);
+            if let Some(before) = before.filter(|shown| shown.own.unique_id() == own.unique_id()) {
+                thing.goes_on_from(before.thing);
+            }
+            self.things.insert(key, Shown { thing, own });
+        }
+        if introduction.unknown > 0 {
+            self.note_unknown(host, introduction.unknown);
+        }
+        for shown in self.things.values() {
+            show(shown)?;
+        }
+        Ok(())
+    }
+
+    /// Remove what the home knows of the device `mac` and is not in `unique`.
+    fn remove_all_but(
+        &self,
+        mac: MacAddress,
+        unique: &BTreeSet<(String, String)>,
+    ) -> Result<(), Refused> {
+        let prefix = format!("{mac}-");
+        for own in self.home.own_entities(PLATFORM) {
+            let name = (own.domain().to_owned(), own.unique_id().to_owned());
+            if own.unique_id().starts_with(&prefix) && !unique.contains(&name) {
+                unless_stopped(own.remove())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The device has said how something is.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn hear(&mut self, state: State) -> Result<(), Refused> {
+        let key = ThingKey::of(&state);
+        let Some(shown) = self.things.get_mut(&key) else {
+            return Ok(());
+        };
+        shown.thing.hears(state);
+        self.show_one(key)
+    }
+
+    fn show_one(&self, key: ThingKey) -> Result<(), Refused> {
+        self.things.get(&key).map_or(Ok(()), show)
+    }
+
+    /// The message for the device when the home asks `command` of `key`.
+    pub fn message(
+        &self,
+        key: ThingKey,
+        command: &Command,
+    ) -> Result<(u32, Vec<u8>), ControlError> {
+        let shown = self.things.get(&key).ok_or(ControlError::NotSupported)?;
+        shown.thing.message(command)
+    }
+
+    /// The device has been told `command`. Only a button changes with that: it
+    /// has no state of its own but when it was pressed last.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn told(&mut self, key: ThingKey, command: &Command) -> Result<(), Refused> {
+        if *command != Command::Press {
+            return Ok(());
+        }
+        if let Some(shown) = self.things.get_mut(&key) {
+            shown.thing.is_pressed();
+        }
+        self.show_one(key)
+    }
+
+    /// The device is not there. What says whether it is there says so, and
+    /// nothing is known about the rest until the device is back.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn goes(&mut self) -> Result<(), Refused> {
+        for shown in self.things.values_mut() {
+            shown.thing.state = None;
+            if let Some((state, attributes)) = shown.thing.shown_without_the_device() {
+                unless_stopped(shown.own.report(&state, attributes))?;
+            } else {
+                unless_stopped(shown.own.set_available(false))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Nobody speaks for the device any more.
+    pub fn leave(&self) {
+        for shown in self.things.values() {
+            // The home may have stopped before.
+            let _ = shown.own.set_available(false);
+        }
+    }
+
+    fn note_alike(&mut self, host: &str) {
+        if !std::mem::replace(&mut self.is_said_alike, true) {
+            tracing::warn!(
+                target: TARGET,
+                "two things of the device at `{host}` have names your home cannot tell apart, so \
+                 it shows only one of them; give them names that differ in a letter from a to z or \
+                 a digit"
+            );
+        }
+    }
+
+    fn note_unknown(&mut self, host: &str, unknown: usize) {
+        if !std::mem::replace(&mut self.is_said_unknown, true) {
+            tracing::info!(
+                target: TARGET,
+                "the device at `{host}` can do {unknown} more things that your home cannot show yet"
+            );
+        }
+    }
+}
+
+/// Tell the home how something is.
+fn show(shown: &Shown) -> Result<(), Refused> {
+    let (state, attributes) = shown.thing.shown();
+    unless_stopped(shown.own.report(&state, attributes))
+}
+
+/// An error only if the home has stopped. Otherwise a person has removed the
+/// entity, and it is back when the device is.
+fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
+    match told {
+        Err(stopped @ Refused::Stopped) => Err(stopped),
+        _ => Ok(()),
+    }
+}
