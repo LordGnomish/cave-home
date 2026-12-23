@@ -5,7 +5,7 @@ use crate::log::{Log, own};
 use crate::portal::{Mood, Portal, winter};
 use crate::support::{Changes, Hub, TestError, TestResult, quick, within};
 use cave_home_hvac::home::{
-    HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError, sign_out,
+    HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError, SignedIn,
 };
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt as _;
@@ -874,7 +874,7 @@ async fn with_the_last_questions_people_reach_the_heat_pump() -> TestResult {
 async fn somebody_can_sign_out() -> TestResult {
     let (hub, portal) = signed_in().await?;
     hub.until_it_is(HOT_WATER, "50").await?;
-    sign_out(hub.scratch.path())?;
+    portal.settings().sign_out(hub.scratch.path())?;
     hub.until_it_is(HOT_WATER, "unavailable").await?;
     assert!(!hub.scratch.path().join(TOKENS).exists());
     let asked = || portal.with(|model| (model.questions.len(), model.token_requests));
@@ -882,7 +882,7 @@ async fn somebody_can_sign_out() -> TestResult {
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(asked(), before);
     // Nobody is signed in: that is all right as well.
-    sign_out(hub.scratch.path())?;
+    portal.settings().sign_out(hub.scratch.path())?;
     sign_in(&hub, &portal).await?;
     hub.until_it_is(HOT_WATER, "50").await?;
     hub.stop().await
@@ -970,5 +970,114 @@ async fn what_is_wished_does_not_go_by_an_old_answer() -> TestResult {
     hub.call("number.set_value", HOT_WATER, json!({ "value": 53 }))
         .await?;
     hub.until_it_is(HOT_WATER, "53").await?;
+    hub.stop().await
+}
+
+/// A heat pump has more than one word for off. The one that says it wins, and not
+/// the one for a cool night.
+#[tokio::test]
+async fn off_is_standby_where_there_is_one() -> TestResult {
+    let mut model = winter();
+    let mode = "heating.circuits.0.operating.modes.active";
+    let words = json!({ "enum": ["forcedReduced", "dhw", "standby", "dhwAndHeating"] });
+    model.offer(mode, "setMode", "mode", &words);
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(model).await?;
+    sign_in(&hub, &portal).await?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    hub.call("climate.turn_off", HEATING, json!({})).await?;
+    let told: Vec<Value> = portal
+        .commands()
+        .into_iter()
+        .map(|(_, body)| body)
+        .collect();
+    assert_eq!(told, [json!({ "mode": "standby" })]);
+    hub.stop().await
+}
+
+/// The compressor says what it runs for, each maker in its own spelling.
+#[tokio::test]
+async fn the_compressor_says_whether_it_cools() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    let activity = "sensor.e3_vitocal_250a_activity";
+    for (phase, runs, action, shown) in [
+        ("cooling", true, "cooling", Some("cooling")),
+        ("heating", true, "heating", Some("heating")),
+        ("passive-defrost", true, "defrosting", Some("defrosting")),
+        ("Pause", false, "idle", Some("off")),
+        // It runs, whatever it calls that.
+        ("ready", true, "heating", None),
+        ("something new", true, "heating", None),
+    ] {
+        portal.with(|model| {
+            model.set("heating.compressors.0", "phase", json!(phase));
+            model.set("heating.compressors.0", "active", json!(runs));
+        });
+        hub.until_it_has(HEATING, "hvac_action", json!(action))
+            .await?;
+        if let Some(shown) = shown {
+            hub.until_it_is(activity, shown).await?;
+        }
+    }
+    hub.stop().await
+}
+
+/// Whoever looks at the settings hears of it, also when the home does not run.
+#[tokio::test]
+async fn a_sign_in_that_has_ended_is_known_after_a_restart() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    let (settings, folder) = (portal.settings(), hub.scratch.path().to_owned());
+    assert_eq!(settings.signed_in(&folder), SignedIn::Never);
+    sign_in(&hub, &portal).await?;
+    assert_eq!(settings.signed_in(&folder), SignedIn::Yes);
+    let mut another = settings.clone();
+    another.client_id = "another".to_owned();
+    assert_eq!(another.signed_in(&folder), SignedIn::Never);
+    let path = folder.join(TOKENS);
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["until"] = json!(0);
+    tokens["refresh"] = json!("one that has ended");
+    std::fs::write(&path, tokens.to_string())?;
+    hub.start(config(&hub, &portal)).await?;
+    within("the end of the sign-in", async {
+        while settings.signed_in(&folder) != SignedIn::Ended {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    hub.stop_adapter().await?;
+    assert!(own(&log)[0].contains("`cave-home vicare sign-in`"));
+    // The maker is not asked about it again.
+    let asked = portal.with(|model| model.token_requests);
+    hub.start(config(&hub, &portal)).await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(portal.with(|model| model.token_requests), asked);
+    sign_in(&hub, &portal).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn the_sign_in_can_lie_somewhere_else() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    let mut settings = portal.settings();
+    settings.token_file = Some("of-the-maker.json".into());
+    let sign_in = SignIn::begin(&settings, hub.scratch.path())?;
+    sign_in.finish(&portal.sign_in(sign_in.address())?).await?;
+    let folder = hub.scratch.path().to_owned();
+    assert!(folder.join("of-the-maker.json").exists());
+    assert!(!folder.join(TOKENS).exists());
+    let config = HeatPumpConfig {
+        maker: Some(settings.clone()),
+        ..config(&hub, &portal)
+    };
+    hub.start(config).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    settings.sign_out(&folder)?;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
     hub.stop().await
 }

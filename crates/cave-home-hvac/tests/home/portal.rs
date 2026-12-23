@@ -213,6 +213,13 @@ impl Model {
         }
     }
 
+    /// Have a feature take a command with these words, or numbers.
+    pub fn offer(&mut self, name: &str, command: &str, param: &str, constraints: &Value) {
+        if let Some(feature) = self.find(name) {
+            feature["commands"][command]["params"][param]["constraints"] = constraints.clone();
+        }
+    }
+
     fn carry_out(&mut self, name: &str, command: &str, body: &Value) {
         match command {
             "setTargetTemperature" => self.set(name, "value", body["temperature"].clone()),
@@ -313,7 +320,7 @@ impl Portal {
         let of = |name: &str| query.get(name).cloned().ok_or_else(|| format!("no {name}"));
         assert_eq!(of("response_type")?, "code");
         assert_eq!(of("client_id")?, CLIENT);
-        assert_eq!(of("scope")?, "IoT User offline_access");
+        assert_eq!(of("scope")?, "IoT offline_access");
         assert_eq!(of("code_challenge_method")?, "S256");
         let code = self.with(|model| {
             let code = format!("code-{}", model.codes.len() + 1);
