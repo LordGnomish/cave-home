@@ -57,7 +57,9 @@
 //! A forecast reaches ten days into the future, and it is kept on the disk of
 //! the home. So `weather.home` goes on from hour to hour with the last one, also
 //! after a restart, and is `unavailable` only when that has nothing to say about
-//! this hour any more.
+//! this hour any more. Its attribute `last_answer` says when the service has
+//! answered for the last time, so that a rule or a page can tell an old forecast
+//! from a new one.
 
 mod ask;
 mod condition;
@@ -78,7 +80,8 @@ pub const SERVICE: &str = "https://api.met.no/weatherapi/locationforecast/2.0/co
 
 /// What `weather.home` says about where the forecast comes from, as the terms of
 /// the data want it.
-pub const ATTRIBUTION: &str = "Based on data from MET Norway (https://api.met.no), CC BY 4.0";
+pub const ATTRIBUTION: &str = "Based on data from MET Norway (https://api.met.no), CC BY 4.0 \
+                               (https://creativecommons.org/licenses/by/4.0/)";
 
 /// Which weather a home has.
 #[derive(Debug, Clone, PartialEq)]
