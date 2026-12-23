@@ -116,6 +116,18 @@ fn what_is_left_out_of_an_event() -> TestResult {
     Ok(())
 }
 
+/// In the order of the lines, whatever they are about.
+#[test]
+fn problems_are_told_by_line() -> TestResult {
+    let (problems, _) = told("BEGIN:VEVENT\nEND:VEVENT\nnonsense\nEND:VALARM")?;
+    let lines: Vec<&str> = problems
+        .iter()
+        .filter_map(|told| told.split(':').next())
+        .collect();
+    assert_eq!(lines, ["line 2", "line 4", "line 5"]);
+    Ok(())
+}
+
 /// Letters of an older file are not guessed.
 #[test]
 fn letters_that_cannot_be_read() -> TestResult {

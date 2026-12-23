@@ -63,6 +63,8 @@ async fn a_calendar_is_sent_once() -> TestResult {
         "{}",
         server.last()
     );
+    let modified = "\r\nif-modified-since: mon, 04 jan 2027 10:00:00 gmt\r\n";
+    assert!(server.last().contains(modified), "{}", server.last());
     moment().await;
     assert_eq!(rig.message(BINS), "Paper");
     server.answer(|_| reply("200 OK", "ETag: \"two\"\n", &whole_day("20270106", "Glass")));

@@ -176,3 +176,72 @@ fn days_besides_the_rule() -> TestResult {
     assert_eq!(shown(&calendar(text)?, "UTC", from, to)?.len(), 2);
     Ok(())
 }
+
+/// The first starts of a rule, for an event that starts first at `start`.
+fn first(start: &str, rule: &str, most: usize) -> Result<String, Box<dyn std::error::Error>> {
+    let event = format!("BEGIN:VEVENT\nDTSTART:{start}\nRRULE:{rule}\nEND:VEVENT");
+    let since = datetime!(2024-01-01 0:00 UTC);
+    let to = datetime!(2030-01-01 0:00 UTC);
+    let events = calendar(&event)?.events(&clock("UTC")?, since, to, most);
+    let days: Vec<String> = events.iter().map(|event| event.start_text()).collect();
+    Ok(days.join(" "))
+}
+
+/// What the RFC leaves open, or rules out, and dateutil answers.
+#[test]
+fn rules_that_leave_something_open() -> TestResult {
+    // The first week begins with the first start, a Wednesday.
+    assert_eq!(
+        first("20270106", "FREQ=WEEKLY;BYDAY=MO,WE,FR;BYSETPOS=1", 3)?,
+        "2027-01-06 2027-01-11 2027-01-18"
+    );
+    // The number says nothing here.
+    assert_eq!(
+        first("20270104", "FREQ=WEEKLY;BYDAY=2MO", 3)?,
+        "2027-01-04 2027-01-11 2027-01-18"
+    );
+    // The first week of 2025 begins in 2024, and the last one of 2026 ends in
+    // 2027.
+    assert_eq!(
+        first("20240108", "FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO,TU", 4)?,
+        "2024-12-30 2024-12-31 2025-12-29 2025-12-30"
+    );
+    assert_eq!(
+        first("20270101", "FREQ=YEARLY;BYWEEKNO=53", 3)?,
+        "2027-01-01 2027-01-02 2027-01-03"
+    );
+    Ok(())
+}
+
+/// A calendar that takes longer to read than anybody waits still has the event
+/// whose end was not found by then.
+#[test]
+fn a_rule_whose_end_takes_long_to_find() -> TestResult {
+    let long = "BEGIN:VEVENT\nDTSTART:12000101\nRRULE:FREQ=DAILY;COUNT=290000\nEND:VEVENT\n";
+    let now = "BEGIN:VEVENT\nSUMMARY:now\nDTSTART:13000101\nRRULE:FREQ=DAILY;COUNT=290000\n\
+               END:VEVENT";
+    let calendar = calendar(&format!("{}{now}", long.repeat(10)))?;
+    let from = datetime!(2027-01-05 0:00 UTC);
+    let found = shown(&calendar, "UTC", from, datetime!(2027-01-06 0:00 UTC))?;
+    assert_eq!(found, ["2027-01-05 2027-01-06 now"]);
+    assert!(calendar.is_complete(&clock("UTC")?, from));
+    Ok(())
+}
+
+/// A calendar with more odd rules than a home can follow says so, and its other
+/// events are there.
+#[test]
+fn more_than_a_home_can_follow() -> TestResult {
+    let odd = "BEGIN:VEVENT\nDTSTART:20200101T000000\n\
+               RRULE:FREQ=SECONDLY;BYHOUR=3;BYMINUTE=59;BYSECOND=59;BYSETPOS=2\nEND:VEVENT\n";
+    let good = "BEGIN:VEVENT\nSUMMARY:good\nDTSTART:20270105\nEND:VEVENT";
+    let calendar = calendar(&format!("{}{good}", odd.repeat(200)))?;
+    let now = datetime!(2027-01-04 0:00 UTC);
+    assert!(!calendar.is_complete(&clock("UTC")?, now));
+    let next = calendar.next(&clock("UTC")?, now);
+    assert_eq!(
+        next.map(|event| event.summary().to_owned()).as_deref(),
+        Some("good")
+    );
+    Ok(())
+}

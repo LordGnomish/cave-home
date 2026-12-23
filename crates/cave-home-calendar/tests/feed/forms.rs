@@ -172,6 +172,13 @@ fn events_between_two_moments() -> TestResult {
         )?,
         [""; 0]
     );
+    assert_eq!(
+        names(
+            nine - Duration::from_secs(60),
+            nine + Duration::from_millis(1)
+        )?,
+        ["long", "short"]
+    );
     let clock = clock("UTC")?;
     assert_eq!(calendar.events(&clock, nine, ten, 1).len(), 1);
     // The one that has begun first is the one that is shown.

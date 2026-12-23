@@ -121,6 +121,12 @@ fn other_descriptions() -> TestResult {
     assert_eq!(at("20190101T120000")?, "2019-01-01T12:00:00+00:00");
     assert_eq!(at("20270501T120000")?, "2027-05-01T15:30:00+00:00");
     assert_eq!(at("20270701T120000")?, "2027-07-01T14:30:15+00:00");
+    // The clocks are turned for the last time at the very end of a rule, which
+    // is given in Greenwich.
+    let last = DESCRIBED.replace("BYMONTH=3", "BYMONTH=3;UNTIL=20260329T010000Z");
+    let last = |time| start(&last, "Our place", time);
+    assert_eq!(last("20260701T090000")?, "2026-07-01T07:00:00+00:00");
+    assert_eq!(last("20270701T090000")?, "2027-07-01T08:00:00+00:00");
     // A name that the world knows counts before its description, and the
     // description can stand behind the event.
     let wrong = DESCRIBED.replace("Our place", "Asia/Tokyo");
@@ -197,6 +203,23 @@ fn the_nights_in_which_clocks_are_turned() -> TestResult {
     );
     // The same without a zone: it is that of the home.
     let own = "DTSTART:20270101T023000";
+    assert_eq!(
+        nightly("Europe/Berlin", own, spring.0, spring.1)?[1],
+        "2027-03-28T03:30:00+02:00 2027-03-28T04:00:00+02:00 ."
+    );
+    // At a quarter past two for the second time, it has begun at half past two
+    // for the first time.
+    let long = calendar(&format!(
+        "BEGIN:VEVENT\nSUMMARY:.\n{berlin}\nDURATION:PT2H\nRRULE:FREQ=DAILY\nEND:VEVENT"
+    ))?;
+    let (from, to) = (
+        datetime!(2027-10-31 1:00 UTC),
+        datetime!(2027-10-31 1:15 UTC),
+    );
+    assert_eq!(
+        shown(&long, "Europe/Berlin", from, to)?,
+        ["2027-10-31T02:30:00+02:00 2027-10-31T03:30:00+01:00 ."]
+    );
     assert_eq!(nightly("Europe/Berlin", own, autumn.0, autumn.1)?, expected);
     // A day begins at midnight there, whatever happens in its night.
     let day = "DTSTART:20270101";
