@@ -50,7 +50,7 @@ pub const NAME: &str = "cave-home-session";
 
 /// Its name over HTTPS. A browser takes a cookie with such a name from an encrypted
 /// page only, for all of the host (draft-ietf-httpbis-rfc6265bis, section 4.1.3).
-pub const ENCRYPTED_NAME: &str = "__Host-cave-home-session";
+const ENCRYPTED_NAME: &str = "__Host-cave-home-session";
 
 /// How a request has come. A session belongs to the way on which it began: what was
 /// sent over a plain connection can be known to others, and is nobody over HTTPS.

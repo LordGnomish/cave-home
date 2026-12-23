@@ -26,7 +26,7 @@ use crate::entrance::{Entrance, Known, Plain};
 use crate::forwarded;
 use crate::guests::counted_as;
 use crate::language;
-use crate::sessions::{ENCRYPTED_NAME, NAME, Way};
+use crate::sessions::{NAME, Way};
 use crate::settings::Log;
 use crate::site::Site;
 use crate::words;
@@ -362,15 +362,9 @@ fn cookie_in(pair: &[u8], is_encrypted: bool) -> Option<&[u8]> {
     let Some(inside) = inside.find(|inside| is_ours(inside)) else {
         return (!is_encrypted || !is_ours(pair)).then_some(pair);
     };
-    let name = |pair: &[u8]| pair.split(|byte| *byte == b'=').next().map(<[u8]>::to_vec);
-    if !is_encrypted {
-        None
-    } else if name(inside).as_deref() == Some(NAME.as_bytes()) {
-        // That of a session is known by its whole name, and has only one.
-        (name(pair).as_deref() == Some(ENCRYPTED_NAME.as_bytes())).then_some(pair)
-    } else {
-        Some(inside)
-    }
+    let is_of_a_session = inside.split(|byte| *byte == b'=').next() == Some(NAME.as_bytes());
+    // That one is known by its whole name.
+    is_encrypted.then_some(if is_of_a_session { pair } else { inside })
 }
 
 /// Give the cookies in an answer over HTTPS the names for that.
