@@ -297,14 +297,16 @@
     const place = activeElement && activeElement.closest("[data-entity], details");
     const controls = (one) => [...one.querySelectorAll("a, button, input, select, summary")];
     const at = place ? controls(place).indexOf(activeElement) : -1;
-    // What is open stays open, with what somebody has written in it.
+    // What is open stays open, with what somebody has written or ticked in it.
     for (const old of main.querySelectorAll("details")) {
       const same = page.getElementById(old.id);
       if (!old.open || !same) continue;
       same.open = true;
-      for (const field of old.querySelectorAll("[type=text], select")) {
+      for (const field of old.querySelectorAll("[type=text], [type=checkbox], select")) {
         const other = page.getElementById(field.id);
-        if (other) other.value = field.value;
+        if (!other) continue;
+        other.value = field.value;
+        other.checked = field.checked;
       }
     }
     main.replaceWith(fresh);

@@ -24,7 +24,7 @@ const KNOWN: [&str; 3] = [
     "async await catch const continue delete else false for if in let new \
      of return true try undefined",
     "abort AbortController abs activeElement add addEventListener appendChild \
-     assign body Boolean ceil childNodes clear clearTimeout clientX clientY \
+     assign body Boolean ceil checked childNodes clear clearTimeout clientX clientY \
      cloneNode close closest contains content createElement credentials data \
      dataset Date document DOMParser entries EventSource every fetch filter \
      firstElementChild floor focus forEach form FormData get getAttribute \
