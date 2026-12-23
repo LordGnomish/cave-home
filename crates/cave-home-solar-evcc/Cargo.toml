@@ -6,11 +6,55 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-solar-evcc — solar-surplus EV charge-control decision engine (evcc-class semantics, first-party spec-based); port method: spec-based"
+description = "cave-home-solar-evcc — a running evcc in the home: grid, roof, battery and charge points, with their mode, limit and current; and a decision engine for charging a car from the sun"
 
 [package.metadata.cave-home]
 upstream    = "evcc-io/evcc (semantics only — first-party clean-room implementation)"
 port-method = "spec-based"
+
+spec-source = "evcc: the description of its REST interface and of its state (server/openapi.yaml, server/openapi.state.yaml, MIT), and how its WebSocket sends changes (server/socket.go, assets/js/store.ts, MIT)"
+spec-url    = "https://docs.evcc.io/en/integrations/rest-api"
+
+[features]
+# The adapter that puts a running evcc into the home. Without it the crate is
+# the decision engine, and has no network.
+default = ["home"]
+home = [
+    "dep:cave-home-energy",
+    "dep:cave-home-hub",
+    "dep:futures",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:tracing",
+]
+
+[dependencies]
+# Sensors as Home Assistant has them, and HTTP.
+cave-home-energy = { path = "../cave-home-energy", optional = true }
+cave-home-hub    = { path = "../cave-home-hub", optional = true }
+futures    = { version = "0.3", optional = true }
+serde_json = { version = "1", optional = true }
+thiserror  = { version = "2", optional = true }
+tokio      = { version = "1", features = ["macros", "net", "rt", "sync", "time"], optional = true }
+# The version cave-home-mqtt has.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+tracing    = { version = "0.1", optional = true }
+
+[dev-dependencies]
+# Rules from the text of a file.
+cave-home-automation = { path = "../cave-home-automation" }
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+futures     = "0.3"
+parking_lot = "0.12"
+serde_json  = "1"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
 
 [lints]
 workspace = true

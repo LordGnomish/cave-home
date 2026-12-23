@@ -235,6 +235,14 @@ fn refuse(tx: &Outbox, reason_code: ReasonCode) {
 /// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
 /// (`[MQTT-3.1.4-1]`), or it has been refused with one.
 fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
+    let limits = Limits {
+        // Too many altogether, or from this address: there is one return code
+        // for both, 0x03, Server unavailable (§3.2.2.3).
+        surplus: limits
+            .surplus
+            .map(|surplus| surplus.for_reason(ReasonCode::ServerBusy)),
+        ..limits
+    };
     match connect_packet(frame).ok()?.into_v5() {
         Ok(connect) => hub.connect(connect, tx, limits),
         Err(reason_code) => {

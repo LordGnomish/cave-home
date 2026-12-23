@@ -2,9 +2,12 @@
 
 ## Status
 
-**Accepted** — 2026-05-31. Phase-1 ships the **native-API wire codec**
-(`cave-home-esphome`); the transport, encryption and message bodies are
-Phase-1b / Phase-2.
+**Accepted** — 2026-05-31. Phase-1 shipped the **native-API wire codec**
+(`cave-home-esphome`), and what is below describes that. Since 2026-12-23 the
+transport, the encryption, the message bodies and the adapter for the home are
+there as well, and `cave-home run` starts it from the section `esphome:`
+(`docs/devices/esphome.md`). What is still missing is in
+`parity.manifest.toml`.
 
 ## Context
 
@@ -36,9 +39,7 @@ a behavioural reimplementation of the public wire format. Phase-1 MVP:
 - **Message registry** — `MessageType` for the core `api.proto` block,
   ids `1..=29` (handshake, device-info, list-entities, subscribe-states,
   state responses, subscribe-logs).
-- **Entity model** — `EntityKind`, `EntityCategory` (0/1/2), `EntityInfo`
-  with the FNV-1 `key()` ESPHome derives from an `object_id`.
-- **FNV-1 hash** — `fnv1_hash`, the device-side entity-key function.
+- **Entity model** — `EntityKind`, `EntityCategory` (0/1/2), `EntityInfo`.
 - **EN/DE/TR labels** — grandma-friendly names per entity kind (ADR-007).
 
 Port method: **behavioural reimplementation** of the public native-API
@@ -69,7 +70,7 @@ GPL-3.0 device firmware; cave-home is the hub and does not reimplement it.
 
 - A clean, license-safe path to ESPHome devices: the wire engine is real,
   tested and dependency-free, ready for the transport to drive it.
-- The framing/registry/key layers are settled, so the Phase-2 message
+- The framing and registry layers are settled, so the Phase-2 message
   bodies and state machine have a stable foundation to fill in.
 
 ### Costs / risks
@@ -85,3 +86,7 @@ GPL-3.0 device firmware; cave-home is the hub and does not reimplement it.
   table — public protocol facts.
 - `aioesphomeapi` (MIT) — public client behaviour, reference only.
 - `esphome/esphome` firmware + codegen (GPL-3.0) — **NOT read**.
+- Removed on 2026-12-23: `fnv1_hash` and `EntityInfo::key()`. The comment on
+  the function named a file of the firmware as its source, and where it came
+  from could not be established. A device says the key of each entity itself,
+  so nothing needed them.

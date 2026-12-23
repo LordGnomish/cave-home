@@ -16,14 +16,31 @@
 //! `ws`, `https` → `wss`.
 
 use crate::auth::Credentials;
+use std::fmt;
 
 /// Everything needed to reach one SysAP.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ClientConfig {
     host: String,
     auth: Credentials,
     origin: Option<String>,
     sysap_uuid: Option<String>,
+}
+
+impl fmt::Debug for ClientConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientConfig")
+            .field("host", &without_sign_in(&self.host))
+            .field("auth", &self.auth)
+            .field("origin", &self.origin.as_deref().map(without_sign_in))
+            .field("sysap_uuid", &self.sysap_uuid)
+            .finish()
+    }
+}
+
+/// `address` without what somebody has typed in front of an `@`.
+pub(crate) fn without_sign_in(address: &str) -> &str {
+    address.rsplit_once('@').map_or(address, |(_, place)| place)
 }
 
 impl ClientConfig {

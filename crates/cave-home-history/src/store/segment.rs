@@ -6,7 +6,7 @@
 use super::bits::{ByteReader, ByteWriter};
 use super::coding::{decode_states, decode_windows, encode_states, encode_windows};
 use super::disk::{Disk, Input, Output};
-use super::log::{UNFINISHED, is_newer, texts, version};
+use super::log::{UNFINISHED, VERSION, is_newer, texts, version};
 use super::value::{Description, Entry, Value};
 use super::window::{Standing, Window};
 use std::collections::HashMap;
@@ -40,6 +40,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// What the beginning of an average is counted in, in a file of `version`.
+    /// Hours were whole ones in version 1, and may begin at half past now.
+    const fn step(self, version: u16) -> i64 {
+        match self {
+            Self::Hours if version > 1 => HOUR / 4,
+            _ => self.width(),
+        }
+    }
+
     const ALL: [Self; 3] = [Self::Detail, Self::FiveMinutes, Self::Hours];
 
     const fn name(self) -> &'static str {
@@ -267,7 +276,11 @@ impl<'a> SegmentWriter<'a> {
         }
         self.entities.size(entity.windows.len().div_ceil(BLOCK));
         for windows in entity.windows.chunks(BLOCK) {
-            let block = encode_windows(windows, self.about.kind.width());
+            let block = encode_windows(
+                windows,
+                self.about.kind.step(VERSION),
+                self.about.kind.width(),
+            );
             let times = windows.iter().map(|window| window.start);
             self.block(&block, times)?;
         }
@@ -382,6 +395,8 @@ fn ends(mut times: impl DoubleEndedIterator<Item = i64>) -> (i64, i64) {
 #[derive(Debug)]
 pub struct Segment {
     pub about: About,
+    /// The version of the program that wrote it.
+    version: u16,
     /// How many bytes the file has.
     pub size: u64,
     file: Box<dyn Input>,
@@ -423,6 +438,7 @@ impl Segment {
             read_index(&mut ByteReader(&index)).ok_or(Unreadable::Damaged)?;
         Ok(Self {
             about,
+            version: u16::from_le_bytes([version[0], version[1]]),
             size,
             file,
             words,
@@ -462,9 +478,9 @@ impl Segment {
     pub fn windows(&self, entity: &Listed, from: i64, to: i64) -> Vec<Window> {
         let mut windows = Vec::new();
         for block in overlapping(&entity.windows, from, to) {
-            let width = self.about.kind.width();
+            let (step, width) = (self.about.kind.step(self.version), self.about.kind.width());
             let read = self.read(block);
-            let decoded = read.and_then(|bytes| decode_windows(&bytes, block.count, width));
+            let decoded = read.and_then(|bytes| decode_windows(&bytes, block.count, step, width));
             windows.extend(self.or_damaged(decoded).unwrap_or_default());
         }
         windows.retain(|window| (from..to).contains(&window.start));

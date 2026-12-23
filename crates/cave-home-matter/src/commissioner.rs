@@ -1,605 +1,440 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `DeviceCommissioner` — the commissioner-side state machine.
+//! Adding a device to the home (Matter core specification, 5.5), for a device
+//! that is in the network already.
 //!
-//! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/controller/CHIPDeviceController.cpp
-//!
-//! The commissioner walks a paired device through:
-//! 1. Setup payload decode (QR or manual code).
-//! 2. PASE (Spake2+) over BLE.
-//! 3. `AddNOC` / `FabricTable` commit.
-//! 4. `NetworkCommissioning` (Thread / Wi-Fi).
-//! 5. CASE handshake on the operational network.
-//! 6. Per-cluster onboarding events.
-//!
-//! Phase 1 wires the steps together against the in-memory transports
-//! and crypto modules. Each step is a separately-tested unit; the
-//! end-to-end `pair_device` integration test sequences them.
+//! The device is found, opened with the code from its box, and asked who it is.
+//! Then it is given a certificate that makes it a member of the home, and is
+//! called as such. Only when that has worked does it belong to the home:
+//! everything before counts for two minutes, or until one of the two gives up.
 
+use crate::attestation::{Findings, NotGenuine, Proof, Trusted};
+use crate::case::Resumption;
+use crate::cert::request_key;
+use crate::client::PATIENCE;
+use crate::codes::SetupCode;
+use crate::crypto::random;
+use crate::discovery::{Announcement, Network};
+use crate::error::MatterError;
+use crate::handshake::{with_member, with_passcode};
+use crate::identity::Membership;
+use crate::im::{Attribute, Command, nothing};
+use crate::link::{Exchange, Link, Session};
+use crate::store::{Authority, new_node};
+use crate::tlv::Value;
+use crate::x509::X509;
+use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
+use thiserror::Error;
+use tokio::sync::mpsc;
+use tokio::time::{Instant, timeout_at};
 
-use parking_lot::Mutex;
+/// The clusters that a device is added with.
+const BASIC_INFORMATION: u32 = 0x28;
+const GENERAL_COMMISSIONING: u32 = 0x30;
+const OPERATIONAL_CREDENTIALS: u32 = 0x3E;
 
-use crate::acl::{AccessControl, AuthMode, Entry, Privilege};
-use crate::case::{CaseSession, OperationalCredentials};
-use crate::clusters::network_commissioning::{
-    NetworkCommissioningClient, ThreadOperationalDataset,
-};
-use crate::error::{MatterError, Result};
-use crate::fabric::{FabricId, FabricIndex, FabricInfo, FabricTable, NodeId};
-use crate::pase::{PaseSession, PbkdfParameters};
-use crate::setup_payload::{
-    QR_CODE_PREFIX, SetupPayload, parse_manual_pairing_code, parse_qr_payload,
-};
+/// How many seconds a device waits for the rest before it goes back to how it
+/// was.
+const FAIL_SAFE: u16 = 120;
 
-/// A device that has been successfully paired.
-///
-/// In the UI ADR-007 calls this **"Cihaz"**; the type keeps the chip
-/// vocabulary for parity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PairedDevice {
-    pub fabric_index: FabricIndex,
-    pub node_id: NodeId,
-    pub vendor_id: u16,
-    pub product_id: u16,
-    pub fabric_label: String,
+/// How long devices that were found are still called after the search is over.
+const MORE: Duration = Duration::from_secs(10);
+
+/// Which country the device is in. Nobody has told us, and this says so
+/// (11.10.7.4).
+const NO_COUNTRY: &str = "XX";
+
+/// Who has made the hub. The project has no number of its own from the
+/// alliance, and this one is for those who have none (2.5.2.1).
+const OWN_MAKER: u16 = 0xFFF1;
+
+/// What the home is called in the list of homes that a device can show in the
+/// app of another maker.
+const HOME_LABEL: &str = "cave-home";
+
+/// Why a device was not added. The sentences are for whoever typed the code.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum JoinError {
+    #[error(
+        "no new device with this code was found — check that it has power and is in your home \
+         network, and that it waits to be added: its light usually blinks then"
+    )]
+    NotFound,
+    #[error("the code does not fit the device — check the digits and type them once more")]
+    OtherCode,
+    #[error(
+        "the device is not what it says it is, so your home has not taken it — ask the shop where \
+         you bought it"
+    )]
+    NotGenuine(NotGenuine),
+    #[error("the device could not be added ({0}) — switch it off and on, and try again")]
+    Refused(String),
+    #[error(
+        "the device was found and does not answer any more — move it closer to your router, and \
+         try again"
+    )]
+    Lost,
+    #[error(
+        "your home could not remember the device ({0}), so it has let it go again — add it once \
+         more"
+    )]
+    NotSaved(String),
+    /// The same, and the device could not be told.
+    #[error(
+        "your home could not remember the device ({0}) — reset the device as its manual says, and \
+         add it once more"
+    )]
+    NotLetGo(String),
 }
 
-/// Configuration for a commissioner.
-#[derive(Clone, Debug)]
-pub struct CommissionerConfig {
-    pub admin_fabric_id: FabricId,
-    pub admin_node_id: NodeId,
-    pub admin_vendor_id: u16,
-    pub admin_fabric_label: String,
-    pub admin_root_ca_public_key: [u8; 32],
-    pub admin_noc_public_key: [u8; 32],
-    pub default_thread_dataset: Option<ThreadOperationalDataset>,
+/// Have the device say in the app of another maker which home this is. It only
+/// looks nicer, and whoever has added the device remembers it before.
+pub async fn sign(session: &Session) {
+    let label = Value::structure([(0, Some(Value::from(HOME_LABEL)))]);
+    let _ = ask(session, OPERATIONAL_CREDENTIALS, 9, label).await;
 }
 
-/// `DeviceCommissioner`.
-///
-/// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner`
-pub struct Commissioner {
-    cfg: CommissionerConfig,
-    fabrics: Arc<FabricTable>,
-    acl: Arc<AccessControl>,
-    network: Arc<NetworkCommissioningClient>,
-    paired: Mutex<Vec<PairedDevice>>,
-    next_node_id_inc: Mutex<u64>,
+/// Have the device in `session` forget the home. Returns whether it says that
+/// it has.
+pub async fn leave(session: &Session) -> bool {
+    // Which of its homes we are. The others are none of our business, so
+    // nobody guesses.
+    let own = Attribute {
+        endpoint: 0,
+        cluster: OPERATIONAL_CREDENTIALS,
+        attribute: 5,
+    };
+    let index = session.read_one(own).await.ok();
+    let Some(index) = index.and_then(|index| index.number::<u8>()) else {
+        return false;
+    };
+    let fields = Value::structure([(0, Some(Value::from(index)))]);
+    let left = ask(session, OPERATIONAL_CREDENTIALS, 0x0A, fields).await;
+    left.is_ok()
 }
 
-impl Commissioner {
-    /// Build a commissioner.
-    pub const fn new(
-        cfg: CommissionerConfig,
-        fabrics: Arc<FabricTable>,
-        acl: Arc<AccessControl>,
-        network: Arc<NetworkCommissioningClient>,
-    ) -> Self {
-        Self {
-            cfg,
-            fabrics,
-            acl,
-            network,
-            paired: Mutex::new(Vec::new()),
-            next_node_id_inc: Mutex::new(0),
+/// What adding a device takes.
+#[derive(Clone)]
+pub struct Hub {
+    pub link: Link,
+    pub network: Network,
+    pub authority: Arc<Authority>,
+    /// The hub as a member of its home.
+    pub us: Arc<Membership>,
+    pub trusted: Arc<Trusted>,
+    /// How long to look for a device.
+    pub patience: Duration,
+}
+
+/// A device that belongs to the home now.
+#[derive(Debug)]
+pub struct Added {
+    pub node: u64,
+    pub maker: u16,
+    pub product: u16,
+    pub findings: Findings,
+    pub address: SocketAddr,
+    pub session: Session,
+    pub resumption: Resumption,
+}
+
+fn refused(error: &MatterError) -> JoinError {
+    match error {
+        MatterError::Timeout => JoinError::Lost,
+        error => JoinError::Refused(error.to_string()),
+    }
+}
+
+/// A command of the endpoint every device has for itself.
+const fn command(cluster: u32, command: u32) -> Command {
+    Command {
+        endpoint: 0,
+        cluster,
+        command,
+    }
+}
+
+/// Have the device do something, and take a look at how it says it went, which
+/// is in the first field of the answers of these commands.
+async fn ask(
+    session: &Session,
+    cluster: u32,
+    number: u32,
+    fields: Value,
+) -> Result<Value, JoinError> {
+    let answer = session.invoke(command(cluster, number), fields).await;
+    let answer = answer.map_err(|error| refused(&error))?;
+    let answer = answer.unwrap_or_else(nothing);
+    match answer.get(0).and_then(Value::number::<u8>) {
+        None | Some(0) => Ok(answer),
+        Some(code) => {
+            // A text of the device: one short line, and only for the log.
+            let text = answer.get(if cluster == GENERAL_COMMISSIONING {
+                1
+            } else {
+                2
+            });
+            let text = text.and_then(Value::text).unwrap_or_default();
+            let text: String = text.chars().filter(|c| !c.is_control()).take(100).collect();
+            tracing::debug!(target: "cave_home_matter", code, text, "a device refuses");
+            Err(JoinError::Refused(format!("reason {code}")))
         }
     }
+}
 
-    /// Parse either a QR or manual pairing code.
-    ///
-    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::DecodeSetupPayload`
+fn bytes(answer: &Value, name: u8) -> Result<Vec<u8>, JoinError> {
+    let bytes = answer.get(name).and_then(Value::bytes);
+    bytes
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| JoinError::Refused("its answer is incomplete".into()))
+}
+
+impl Hub {
+    /// Add the device `code` belongs to. What the device begins from then on
+    /// goes to `calls`.
     ///
     /// # Errors
-    /// [`MatterError::SetupPayloadParse`] if `code` is neither a valid QR
-    /// payload nor a valid manual pairing code.
-    pub fn decode_setup_payload(code: &str) -> Result<SetupPayload> {
-        if code.starts_with(QR_CODE_PREFIX) {
-            parse_qr_payload(code)
-        } else {
-            parse_manual_pairing_code(code)
-        }
-    }
-
-    /// Pair a device. Drives:
-    /// PASE → `AddNOC` → `NetworkCommissioning` → CASE → ACL provisioning.
-    ///
-    /// `device_pase` is the device-side counterpart needed so the
-    /// in-process Phase 1 handshake can complete; in the production
-    /// path it'd be replaced with the BLE-tunnelled remote half.
-    ///
-    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::PairDevice`
-    ///
-    /// # Errors
-    /// The first error of the sequence: from PASE ([`MatterError::Handshake`]
-    /// if the passcodes or PBKDF parameters differ, [`MatterError::IncorrectState`]
-    /// if `device_pase` is not a responder), from the fabric table if the fabric
-    /// cannot be staged or committed, from the network client if the default
-    /// Thread dataset is rejected, from CASE, or from the access control list.
-    pub fn pair_device(
+    /// It was not added, and is as it was.
+    pub async fn add(
         &self,
-        setup_payload: &SetupPayload,
-        mut device_pase: PaseSession,
-    ) -> Result<PairedDevice> {
-        // 1. PASE.
-        let params = PbkdfParameters {
-            iterations: 10_000,
-            salt: vec![0xAB; 16],
-        };
-        let mut commissioner_pase = PaseSession::new_initiator(setup_payload.passcode, params)?;
-        device_pase.wait_for_establishment()?;
-        commissioner_pase.pair(&mut device_pase)?;
-
-        // 2. Assign the device a node id and add the fabric (pending then commit).
-        let device_node_id = self.allocate_node_id()?;
-        let fabric = FabricInfo {
-            index: FabricIndex(0),
-            fabric_id: self.cfg.admin_fabric_id,
-            node_id: device_node_id,
-            vendor_id: setup_payload.vendor_id,
-            fabric_label: self.cfg.admin_fabric_label.clone(),
-            root_ca_public_key: self.cfg.admin_root_ca_public_key,
-            icac_public_key: None,
-            noc_public_key: derive_device_noc(self.cfg.admin_noc_public_key, device_node_id),
-        };
-        self.fabrics.add_pending(fabric.clone())?;
-        let fabric_index = match self.fabrics.commit_pending() {
-            Ok(committed) => committed,
-            Err(e) => {
-                self.fabrics.revert_pending();
-                return Err(e);
-            }
-        };
-
-        // 3. NetworkCommissioning — Thread is the credential-required path.
-        if let Some(dataset) = &self.cfg.default_thread_dataset {
-            self.network
-                .add_thread_network(device_node_id, dataset.clone())?;
-            self.network.connect_network(device_node_id)?;
-        }
-
-        // 4. CASE on the operational network.
-        let initiator_creds = OperationalCredentials {
-            fabric_id: self.cfg.admin_fabric_id,
-            node_id: self.cfg.admin_node_id,
-            noc_public_key: self.cfg.admin_noc_public_key,
-            root_ca_public_key: self.cfg.admin_root_ca_public_key,
-        };
-        let device_creds = OperationalCredentials {
-            fabric_id: self.cfg.admin_fabric_id,
-            node_id: device_node_id,
-            noc_public_key: fabric.noc_public_key,
-            root_ca_public_key: self.cfg.admin_root_ca_public_key,
-        };
-        let mut initiator = CaseSession::new_initiator(initiator_creds.clone())?;
-        let mut responder = CaseSession::new_responder(device_creds)?;
-        let s1 = initiator.send_sigma1();
-        let s2 = responder.handle_sigma1(&s1)?;
-        let s3 = initiator.handle_sigma2(&s2)?;
-        responder.handle_sigma3(&s3, &initiator_creds.root_ca_public_key)?;
-        initiator.finalize_initiator()?;
-
-        // 5. Provision an ACL entry granting the commissioner Administer.
-        self.acl.create_entry(Entry {
-            fabric_index,
-            privilege: Privilege::Administer,
-            auth_mode: AuthMode::Case,
-            subjects: std::iter::once(self.cfg.admin_node_id).collect(),
-            targets: Vec::new(),
-        })?;
-
-        let paired = PairedDevice {
-            fabric_index,
-            node_id: device_node_id,
-            vendor_id: setup_payload.vendor_id,
-            product_id: setup_payload.product_id,
-            fabric_label: self.cfg.admin_fabric_label.clone(),
-        };
-        self.paired.lock().push(paired.clone());
-        Ok(paired)
+        code: &SetupCode,
+        calls: mpsc::Sender<Exchange>,
+    ) -> Result<Added, JoinError> {
+        let session = self.open(code).await?;
+        self.take_in(session, calls).await
     }
 
-    /// Unpair a device — delete the fabric row.
-    ///
-    /// # Upstream: `src/controller/CHIPDeviceController.cpp::DeviceCommissioner::UnpairDevice`
+    /// Make the device in `session` a member of the home.
     ///
     /// # Errors
-    /// [`MatterError::NotFound`] if `node_id` is not paired, or if its fabric is
-    /// no longer in the fabric table.
-    pub fn unpair_device(&self, node_id: NodeId) -> Result<PairedDevice> {
-        let mut paired = self.paired.lock();
-        let pos = paired
-            .iter()
-            .position(|p| p.node_id == node_id)
-            .ok_or_else(|| MatterError::NotFound(format!("paired device {node_id:?}")))?;
-        let device = paired.remove(pos);
-        // The fabric row goes while the paired list is still locked, so a
-        // reader of the list never sees the removal half done.
-        let deleted = self.fabrics.delete_fabric(device.fabric_index);
-        drop(paired);
-        deleted?;
-        Ok(device)
-    }
-
-    /// Read the list of paired devices — used by the Portal admin page.
-    pub fn list_paired(&self) -> Vec<PairedDevice> {
-        self.paired.lock().clone()
-    }
-
-    fn allocate_node_id(&self) -> Result<NodeId> {
-        let mut n = self.next_node_id_inc.lock();
-        let next = n
-            .checked_add(1)
-            .ok_or_else(|| MatterError::Internal("node id counter overflow".into()))?;
-        *n = next;
-        drop(n);
-        Ok(NodeId(0x1000_0000_0000_0000 | next))
-    }
-}
-
-fn derive_device_noc(admin_pk: [u8; 32], node: NodeId) -> [u8; 32] {
-    let mut out = admin_pk;
-    let bytes = node.0.to_be_bytes();
-    for (i, b) in bytes.iter().enumerate() {
-        out[i] ^= *b;
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-    fn config(default_thread: bool) -> CommissionerConfig {
-        let dataset = if default_thread {
-            Some(ThreadOperationalDataset {
-                network_name: "cave-home".into(),
-                extended_pan_id: [1, 2, 3, 4, 5, 6, 7, 8],
-                master_key: [0xAA; 16],
-                channel: 15,
-                pan_id: 0x1234,
-            })
-        } else {
-            None
-        };
-        CommissionerConfig {
-            admin_fabric_id: FabricId(1),
-            admin_node_id: NodeId(0x1000_0000_0000_0001),
-            admin_vendor_id: 0xFFF1,
-            admin_fabric_label: "Cave Home".into(),
-            admin_root_ca_public_key: [0xCC; 32],
-            admin_noc_public_key: [0xDD; 32],
-            default_thread_dataset: dataset,
+    /// It is none, and is as it was.
+    pub(crate) async fn take_in(
+        &self,
+        session: Session,
+        calls: mpsc::Sender<Exchange>,
+    ) -> Result<Added, JoinError> {
+        let joined = self.join(&session, calls).await;
+        if joined.is_err() {
+            // It waits again at once, and not only when its time is over. If
+            // it does not hear this, that comes by itself.
+            let fields =
+                Value::structure([(0, Some(Value::from(0_u16))), (1, Some(Value::from(0_u64)))]);
+            let _ = session
+                .invoke(command(GENERAL_COMMISSIONING, 0), fields)
+                .await;
         }
+        session.close().await;
+        joined
     }
 
-    fn commissioner(default_thread: bool) -> Commissioner {
-        Commissioner::new(
-            config(default_thread),
-            Arc::new(FabricTable::new()),
-            Arc::new(AccessControl::new()),
-            Arc::new(NetworkCommissioningClient::new()),
-        )
-    }
-
-    /// # Upstream: `src/controller/tests/TestCommissioner.cpp::TestPairDevice`
-    #[test]
-    fn pair_device_drives_pase_then_case() -> TestResult {
-        let c = commissioner(true);
-        let payload = SetupPayload {
-            version: 0,
-            vendor_id: 0xFFF1,
-            product_id: 0x8001,
-            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
-            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
-                crate::setup_payload::RendezvousInformationFlags::BLE,
-            ),
-            discriminator: 0xF00,
-            passcode: 20_202_021,
-        };
-        let device_pase = PaseSession::new_responder(
-            20_202_021,
-            PbkdfParameters {
-                iterations: 10_000,
-                salt: vec![0xAB; 16],
-            },
-        )?;
-        let paired = c.pair_device(&payload, device_pase)?;
-        assert_eq!(paired.vendor_id, 0xFFF1);
-        assert_eq!(paired.fabric_label, "Cave Home");
-        assert_eq!(c.list_paired().len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn pair_device_then_unpair_removes_fabric() -> TestResult {
-        let c = commissioner(false);
-        let payload = SetupPayload {
-            version: 0,
-            vendor_id: 0x1234,
-            product_id: 0x5678,
-            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
-            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
-                crate::setup_payload::RendezvousInformationFlags::BLE,
-            ),
-            discriminator: 0x123,
-            passcode: 12_345_679,
-        };
-        let device_pase = PaseSession::new_responder(
-            12_345_679,
-            PbkdfParameters {
-                iterations: 10_000,
-                salt: vec![0xAB; 16],
-            },
-        )?;
-        let paired = c.pair_device(&payload, device_pase)?;
-        let removed = c.unpair_device(paired.node_id)?;
-        assert_eq!(removed.node_id, paired.node_id);
-        assert_eq!(c.list_paired().len(), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn pair_rejects_passcode_mismatch() -> TestResult {
-        let c = commissioner(false);
-        let payload = SetupPayload {
-            version: 0,
-            vendor_id: 0,
-            product_id: 0,
-            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
-            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
-                crate::setup_payload::RendezvousInformationFlags::BLE,
-            ),
-            discriminator: 0x10,
-            passcode: 11_111_119,
-        };
-        let device_pase = PaseSession::new_responder(
-            22_222_229,
-            PbkdfParameters {
-                iterations: 10_000,
-                salt: vec![0xAB; 16],
-            },
-        )?;
-        assert!(c.pair_device(&payload, device_pase).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn unpair_unknown_errors() {
-        let c = commissioner(false);
-        assert!(c.unpair_device(NodeId(99)).is_err());
-    }
-
-    #[test]
-    fn decode_setup_payload_qr_round_trip() -> TestResult {
-        let p = SetupPayload {
-            version: 0,
-            vendor_id: 0xFFF1,
-            product_id: 0x8001,
-            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
-            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
-                crate::setup_payload::RendezvousInformationFlags::BLE,
-            ),
-            discriminator: 0xF00,
-            passcode: 20_202_021,
-        };
-        let qr = crate::setup_payload::encode_qr_payload(&p)?;
-        let parsed = Commissioner::decode_setup_payload(&qr)?;
-        assert_eq!(parsed, p);
-        Ok(())
-    }
-
-    // --- Pinning tests: allocated ids, stored rows, error variants and texts -
-
-    fn payload_with(passcode: u32) -> SetupPayload {
-        SetupPayload {
-            version: 0,
-            vendor_id: 0xFFF1,
-            product_id: 0x8001,
-            commissioning_flow: crate::setup_payload::CommissioningFlow::Standard,
-            rendezvous_information: crate::setup_payload::RendezvousInformationFlags(
-                crate::setup_payload::RendezvousInformationFlags::BLE,
-            ),
-            discriminator: 0xF00,
-            passcode,
-        }
-    }
-
-    fn device_pase(passcode: u32) -> Result<PaseSession> {
-        PaseSession::new_responder(
-            passcode,
-            PbkdfParameters {
-                iterations: 10_000,
-                salt: vec![0xAB; 16],
-            },
-        )
-    }
-
-    #[test]
-    fn pin_pair_assigns_sequential_ids_and_stores_fabric_acl_and_network() -> TestResult {
-        let fabrics = Arc::new(FabricTable::new());
-        let acl = Arc::new(AccessControl::new());
-        let network = Arc::new(NetworkCommissioningClient::new());
-        let c = Commissioner::new(
-            config(true),
-            Arc::clone(&fabrics),
-            Arc::clone(&acl),
-            Arc::clone(&network),
-        );
-        let first = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        let second = c.pair_device(&payload_with(12_345_679), device_pase(12_345_679)?)?;
-        assert_eq!(
-            first,
-            PairedDevice {
-                fabric_index: FabricIndex(1),
-                node_id: NodeId(0x1000_0000_0000_0001),
-                vendor_id: 0xFFF1,
-                product_id: 0x8001,
-                fabric_label: "Cave Home".into(),
+    /// A session with the device `code` belongs to.
+    pub(crate) async fn open(&self, code: &SetupCode) -> Result<Session, JoinError> {
+        let mut changes = self.network.changes();
+        let end = Instant::now() + self.patience;
+        let mut tried: Vec<Announcement> = Vec::new();
+        let mut error = JoinError::NotFound;
+        loop {
+            changes.borrow_and_update();
+            for device in self.network.waiting(code) {
+                if tried.contains(&device) {
+                    continue;
+                }
+                for address in device.in_order() {
+                    // There can be more of them than anybody can call.
+                    if Instant::now() >= end + MORE {
+                        return Err(error);
+                    }
+                    let session =
+                        with_passcode(&self.link, address, device.timing(), code.passcode);
+                    match session.await {
+                        Ok(session) => return Ok(session),
+                        Err(MatterError::Timeout) => error = JoinError::Lost,
+                        Err(MatterError::Handshake(why)) if why.contains("code") => {
+                            error = JoinError::OtherCode;
+                            break;
+                        }
+                        Err(other) => error = refused(&other),
+                    }
+                }
+                tried.push(device);
             }
-        );
-        assert_eq!(second.fabric_index, FabricIndex(2));
-        assert_eq!(second.node_id, NodeId(0x1000_0000_0000_0002));
-        assert_eq!(c.list_paired(), vec![first.clone(), second]);
+            // Several devices can have a number that fits these digits.
+            match timeout_at(end, changes.changed()).await {
+                Ok(Ok(())) => {}
+                _ => return Err(error),
+            }
+        }
+    }
 
-        // The committed fabric row; the device NOC is the admin NOC key with
-        // the node id XORed into its first eight bytes.
-        let mut noc = [0xDD; 32];
-        noc[0] = 0xCD;
-        noc[7] = 0xDC;
-        assert_eq!(
-            fabrics.get(FabricIndex(1)),
-            Some(FabricInfo {
-                index: FabricIndex(1),
-                fabric_id: FabricId(1),
-                node_id: first.node_id,
-                vendor_id: 0xFFF1,
-                fabric_label: "Cave Home".into(),
-                root_ca_public_key: [0xCC; 32],
-                icac_public_key: None,
-                noc_public_key: noc,
+    async fn join(
+        &self,
+        session: &Session,
+        calls: mpsc::Sender<Exchange>,
+    ) -> Result<Added, JoinError> {
+        let arm = Value::structure([
+            (0, Some(Value::from(FAIL_SAFE))),
+            (1, Some(Value::from(1_u64))),
+        ]);
+        ask(session, GENERAL_COMMISSIONING, 0, arm).await?;
+        let own = |cluster, attribute| Attribute {
+            endpoint: 0,
+            cluster,
+            attribute,
+        };
+        // Where the device may be used, inside or outside. It knows that
+        // better than we do.
+        let place = session.read_one(own(GENERAL_COMMISSIONING, 3)).await;
+        let place = place.ok().and_then(|place| place.number::<u8>());
+        let rules = Value::structure([
+            (0, Some(Value::from(place.unwrap_or(2)))),
+            (1, Some(Value::from(NO_COUNTRY))),
+            (2, Some(Value::from(2_u64))),
+        ]);
+        ask(session, GENERAL_COMMISSIONING, 2, rules).await?;
+
+        let number = async |attribute| {
+            let value = session.read_one(own(BASIC_INFORMATION, attribute)).await;
+            let value = value.map_err(|error| refused(&error))?;
+            value
+                .number::<u16>()
+                .ok_or_else(|| JoinError::Refused("its answer is incomplete".into()))
+        };
+        let (maker, product) = (number(2).await?, number(4).await?);
+        let (findings, key) = self.who_is_it(session, maker, product).await?;
+        let node = new_node();
+        self.certify(session, node, &key).await?;
+
+        let (member, resumption, address) = self.meet(session, node, calls).await?;
+        let done = ask(&member, GENERAL_COMMISSIONING, 4, nothing()).await;
+        if let Err(error) = done {
+            member.close().await;
+            return Err(error);
+        }
+        Ok(Added {
+            node,
+            maker,
+            product,
+            findings,
+            address,
+            session: member,
+            resumption,
+        })
+    }
+
+    /// Ask the device who it is, and for the request for its certificate.
+    /// Returns what can be said about it, and that request.
+    async fn who_is_it(
+        &self,
+        session: &Session,
+        maker: u16,
+        product: u16,
+    ) -> Result<(Findings, Vec<u8>), JoinError> {
+        let certificate = async |kind: u8| {
+            let fields = Value::structure([(0, Some(Value::from(kind)))]);
+            let answer = session.invoke(command(OPERATIONAL_CREDENTIALS, 2), fields);
+            let answer = answer.await.map_err(|error| refused(&error))?;
+            bytes(&answer.unwrap_or_else(nothing), 0)
+        };
+        let (device, middle) = (certificate(1).await?, certificate(2).await?);
+        let challenge = session.challenge().ok_or(JoinError::Lost)?;
+
+        let signed = async |number, nonce: &[u8; 32]| {
+            let fields = Value::structure([(0, Some(Value::from(&nonce[..])))]);
+            let answer = session.invoke(command(OPERATIONAL_CREDENTIALS, number), fields);
+            let answer = answer.await.map_err(|error| refused(&error))?;
+            let answer = answer.unwrap_or_else(nothing);
+            Ok::<_, JoinError>((bytes(&answer, 0)?, bytes(&answer, 1)?))
+        };
+        let nonce = random();
+        let (elements, signature) = signed(0, &nonce).await?;
+        let proof = Proof {
+            elements,
+            signature,
+            challenge,
+            nonce,
+            device: device.clone(),
+            middle,
+            maker,
+            product,
+        };
+        let findings = proof.check(&self.trusted).map_err(JoinError::NotGenuine)?;
+
+        // The key for its certificate comes from the same device.
+        let nonce = random();
+        let (elements, signature) = signed(4, &nonce).await?;
+        let genuine = X509::from_der(&device)
+            .and_then(|device| {
+                let text = [&elements[..], &challenge].concat();
+                device.key().verify(&text, &signature)
             })
-        );
-        assert_eq!(
-            acl.entries_for_fabric(FabricIndex(1)),
-            vec![Entry {
-                fabric_index: FabricIndex(1),
-                privilege: Privilege::Administer,
-                auth_mode: AuthMode::Case,
-                subjects: std::iter::once(NodeId(0x1000_0000_0000_0001)).collect(),
-                targets: Vec::new(),
-            }]
-        );
-        assert_eq!(acl.len(), 2);
-        assert!(network.read_state(first.node_id)?.connected);
+            .map_err(|_| JoinError::NotGenuine(NotGenuine::Signature));
+        genuine?;
+        let elements = Value::from_bytes(&elements).unwrap_or(Value::Null);
+        if elements.get(2).and_then(Value::bytes) != Some(&nonce) {
+            return Err(JoinError::NotGenuine(NotGenuine::OldAnswer));
+        }
+        Ok((findings, bytes(&elements, 1)?))
+    }
+
+    /// Give the device what makes it the member `node` of the home, for the key
+    /// in `request`. With it goes the rule that the hub may do everything, and
+    /// nobody else anything (9.10.4.2).
+    async fn certify(&self, session: &Session, node: u64, request: &[u8]) -> Result<(), JoinError> {
+        let key = request_key(request).map_err(|_| JoinError::NotGenuine(NotGenuine::Signature))?;
+        let certificate = self.authority.certify(node, &key);
+        let certificate = certificate.map_err(|error| refused(&error))?;
+        let root = Value::structure([(0, Some(Value::Bytes(self.authority.root())))]);
+        ask(session, OPERATIONAL_CREDENTIALS, 0x0B, root).await?;
+        let member = Value::structure([
+            (0, Some(Value::Bytes(certificate))),
+            (2, Some(Value::from(&self.authority.epoch()[..]))),
+            (3, Some(Value::from(self.authority.hub_node()))),
+            (4, Some(Value::from(OWN_MAKER))),
+        ]);
+        ask(session, OPERATIONAL_CREDENTIALS, 6, member).await?;
         Ok(())
     }
 
-    #[test]
-    fn pin_pair_while_a_fabric_is_pending_fails_and_uses_up_a_node_id() -> TestResult {
-        let fabrics = Arc::new(FabricTable::new());
-        let c = Commissioner::new(
-            config(false),
-            Arc::clone(&fabrics),
-            Arc::new(AccessControl::new()),
-            Arc::new(NetworkCommissioningClient::new()),
-        );
-        fabrics.add_pending(FabricInfo {
-            index: FabricIndex(0),
-            fabric_id: FabricId(9),
-            node_id: NodeId(9),
-            vendor_id: 0,
-            fabric_label: "pending".into(),
-            root_ca_public_key: [1; 32],
-            icac_public_key: None,
-            noc_public_key: [2; 32],
-        })?;
-        let Err(MatterError::IncorrectState(msg)) =
-            c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)
-        else {
-            return Err("pairing succeeded while another fabric was pending".into());
-        };
-        assert_eq!(msg, "another fabric is already pending");
-        assert_eq!(c.list_paired(), Vec::new());
-        // The foreign pending fabric is left in place and can be committed.
-        assert_eq!(fabrics.commit_pending()?, FabricIndex(1));
-        // The failed attempt used up node id 1, but no fabric index.
-        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        assert_eq!(paired.node_id, NodeId(0x1000_0000_0000_0002));
-        assert_eq!(paired.fabric_index, FabricIndex(2));
-        Ok(())
-    }
-
-    #[test]
-    fn pin_passcode_mismatch_fails_before_a_node_id_is_allocated() -> TestResult {
-        let c = commissioner(false);
-        let Err(MatterError::Handshake(msg)) =
-            c.pair_device(&payload_with(11_111_119), device_pase(22_222_229)?)
-        else {
-            return Err("a passcode mismatch was accepted".into());
-        };
-        assert_eq!(msg, "passcode or PBKDF params mismatch");
-        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        assert_eq!(paired.node_id, NodeId(0x1000_0000_0000_0001));
-        Ok(())
-    }
-
-    #[test]
-    fn pin_node_id_counter_reaches_its_last_value() -> TestResult {
-        let c = commissioner(false);
-        *c.next_node_id_inc.lock() = u64::MAX - 1;
-        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        assert_eq!(paired.node_id, NodeId(u64::MAX));
-        let counter = *c.next_node_id_inc.lock();
-        assert_eq!(counter, u64::MAX);
-        Ok(())
-    }
-
-    /// The counter cannot run out in practice (2^64 pairings). If it did,
-    /// pairing reports an internal error and stores nothing.
-    #[test]
-    fn node_id_counter_overflow_is_an_internal_error() -> TestResult {
-        let fabrics = Arc::new(FabricTable::new());
-        let c = Commissioner::new(
-            config(false),
-            Arc::clone(&fabrics),
-            Arc::new(AccessControl::new()),
-            Arc::new(NetworkCommissioningClient::new()),
-        );
-        *c.next_node_id_inc.lock() = u64::MAX;
-        let Err(MatterError::Internal(msg)) =
-            c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)
-        else {
-            return Err("pairing succeeded with an exhausted node id counter".into());
-        };
-        assert_eq!(msg, "node id counter overflow");
-        let counter = *c.next_node_id_inc.lock();
-        assert_eq!(counter, u64::MAX);
-        assert_eq!(fabrics.len(), 0);
-        assert_eq!(c.list_paired(), Vec::new());
-        Ok(())
-    }
-
-    #[test]
-    fn pin_unpair_removes_the_fabric_and_reports_what_is_missing() -> TestResult {
-        let fabrics = Arc::new(FabricTable::new());
-        let c = Commissioner::new(
-            config(false),
-            Arc::clone(&fabrics),
-            Arc::new(AccessControl::new()),
-            Arc::new(NetworkCommissioningClient::new()),
-        );
-        let Err(MatterError::NotFound(msg)) = c.unpair_device(NodeId(99)) else {
-            return Err("an unknown device was unpaired".into());
-        };
-        assert_eq!(msg, "paired device NodeId(99)");
-
-        let paired = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        assert_eq!(c.unpair_device(paired.node_id)?, paired);
-        assert_eq!(fabrics.get(paired.fabric_index), None);
-        assert_eq!(fabrics.len(), 0);
-
-        // When the fabric row is already gone the device still leaves the
-        // paired list, and the fabric table's error is returned.
-        let again = c.pair_device(&payload_with(20_202_021), device_pase(20_202_021)?)?;
-        fabrics.delete_fabric(again.fabric_index)?;
-        let Err(MatterError::NotFound(msg)) = c.unpair_device(again.node_id) else {
-            return Err("unpairing succeeded without a fabric row".into());
-        };
-        assert_eq!(msg, "fabric index FabricIndex(2)");
-        assert_eq!(c.list_paired(), Vec::new());
-        Ok(())
-    }
-
-    #[test]
-    fn pin_derive_device_noc_xors_the_node_id_into_the_first_eight_bytes() {
-        let out = derive_device_noc([0xDD; 32], NodeId(0x0102_0304_0506_0708));
-        assert_eq!(
-            hex::encode(out),
-            "dcdfded9d8dbdad5dddddddddddddddddddddddddddddddddddddddddddddddd"
-        );
-        assert_eq!(derive_device_noc([0; 32], NodeId(0)), [0; 32]);
+    /// Call the device as the member `node`, where it says it is, or where it
+    /// has been all the time.
+    async fn meet(
+        &self,
+        session: &Session,
+        node: u64,
+        calls: mpsc::Sender<Exchange>,
+    ) -> Result<(Session, Resumption, SocketAddr), JoinError> {
+        let instance = self.authority.instance(node);
+        let instance = instance.map_err(|error| refused(&error))?;
+        let mut changes = self.network.changes();
+        let end = Instant::now() + PATIENCE.min(self.patience);
+        let known = session.address();
+        loop {
+            changes.borrow_and_update();
+            if let Some(device) = self.network.member(&instance) {
+                for address in device.in_order() {
+                    if Instant::now() >= end {
+                        break;
+                    }
+                    let timing = device.timing();
+                    let way = (address, timing);
+                    let met =
+                        with_member(&self.link, way, &self.us, node, None, calls.clone()).await;
+                    if let Ok((session, resumption)) = met {
+                        return Ok((session, resumption, address));
+                    }
+                }
+            }
+            if !matches!(timeout_at(end, changes.changed()).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+        // It does not say under its new name that it is there. It may still
+        // listen.
+        let address = known.ok_or(JoinError::Lost)?;
+        let way = (address, crate::session::Timing::default());
+        let met = with_member(&self.link, way, &self.us, node, None, calls).await;
+        let (session, resumption) = met.map_err(|error| refused(&error))?;
+        Ok((session, resumption, address))
     }
 }

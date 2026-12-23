@@ -14,35 +14,36 @@
 //! far as it can be seen without running the template; what cannot be seen
 //! ends in an error when it runs, and the condition is not met.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::template::Names;
 use crate::template::operators::{self, Comparison};
 use crate::template::pieces::{Block, Token, blocks};
+use crate::template::{METHODS, Names};
 
 use super::cut;
 use super::nearest::nearest;
 use super::problem::ProblemKind;
 
-/// The functions for states, each with the number of its arguments.
+/// The functions for states, each with the least and the most arguments.
 const STATES: &str = "states";
-const FUNCTIONS: [(&str, usize); 5] = [
-    (STATES, 1),
-    ("is_state", 2),
-    ("state_attr", 2),
-    ("has_value", 1),
-    ("is_number", 1),
+const FUNCTIONS: [(&str, usize, usize); 6] = [
+    (STATES, 1, 3),
+    ("is_state", 2, 2),
+    ("is_state_attr", 3, 3),
+    ("state_attr", 2, 2),
+    ("has_value", 1, 1),
+    ("is_number", 1, 1),
 ];
 
-/// Functions the engine has and that mean something else in Home Assistant:
-/// `now()` and `today_at()` are the time of the home there, with an hour to
-/// ask for. Here they are texts, and in UTC. `debug` is the engine's own.
-const OTHER_FUNCTIONS: [&str; 3] = ["now", "today_at", "debug"];
+/// The functions that can be named without being called: `states.light`.
+const OBJECTS: [&str; 1] = [STATES];
+
+/// Functions that only the engine has.
+const OTHER_FUNCTIONS: [&str; 1] = ["debug"];
 
 /// Filters the engine has and Home Assistant has not, or with another
-/// meaning: every text is true for `bool` here, `off` and `false` as well,
-/// and `indent` takes everything for a text.
-const OTHER_FILTERS: [&str; 6] = ["bool", "chain", "indent", "lines", "split", "zip"];
+/// meaning: `indent` takes everything for a text.
+const OTHER_FILTERS: [&str; 5] = ["chain", "indent", "lines", "split", "zip"];
 
 /// Tests that only the engine has.
 const OTHER_TESTS: [&str; 4] = ["endingwith", "int", "safe", "startingwith"];
@@ -52,22 +53,23 @@ const OTHER_TESTS: [&str; 4] = ["endingwith", "int", "safe", "startingwith"];
 /// time.
 const FILTERS: &[(&str, usize, &[&str])] = &[
     ("float", 1, &["default"]),
-    ("int", 1, &["default"]),
+    ("int", 2, &["default", "base"]),
+    ("bool", 1, &["default"]),
     ("round", 3, &["precision", "method", "default"]),
-    ("sort", 1, &["reverse"]),
+    ("sort", 3, &["reverse", "case_sensitive", "attribute"]),
     ("state_attr", 1, &[]),
     ("default", 2, &[]),
     ("d", 2, &[]),
     ("replace", 2, &[]),
     ("join", 1, &[]),
     ("trim", 1, &[]),
-    (STATES, 0, &[]),
+    (STATES, 2, &["rounded", "with_unit"]),
     ("has_value", 0, &[]),
     ("is_number", 0, &[]),
     ("abs", 0, &[]),
-    ("sum", 0, &[]),
-    ("min", 0, &[]),
-    ("max", 0, &[]),
+    ("sum", 2, &["attribute", "start"]),
+    ("min", 2, &["case_sensitive", "attribute"]),
+    ("max", 2, &["case_sensitive", "attribute"]),
     ("first", 0, &[]),
     ("last", 0, &[]),
     ("list", 0, &[]),
@@ -90,6 +92,10 @@ const FILTERS: &[(&str, usize, &[&str])] = &[
 /// does. A template in a rule is a line or two; one beyond this is not shown
 /// to the engine at all.
 const MAX_TOKENS: usize = 600;
+/// The same for all of its blocks together: a message has more of them.
+const MAX_ALL_TOKENS: usize = 6_000;
+/// How many `{% elif %}` and blocks inside one another there can be.
+const MAX_BLOCKS: usize = 64;
 const MAX_BRACKETS: usize = 16;
 
 /// Blocks that take in another file.
@@ -112,11 +118,48 @@ const SUGGESTED: [&str; 13] = [
     "replace",
 ];
 
+/// What a template can use.
+#[derive(Clone, Copy)]
+pub(super) struct Known<'k> {
+    /// What the engine has.
+    pub names: &'k Names,
+    /// The variables of the rule.
+    pub variables: &'k BTreeSet<String>,
+    /// Set if it has to get along without the home: the names that have no
+    /// value then either.
+    pub before: Option<&'k [&'static str]>,
+}
+
+/// How deep the engine goes for the blocks of a template: an `{% elif %}`
+/// stands inside the one before.
+fn depth(blocks: &[Block<'_>]) -> usize {
+    let (mut open, mut most) = (0_usize, 0);
+    for block in blocks.iter().filter(|block| block.is_tag) {
+        match block.tokens.first() {
+            Some(Token::Name("if" | "elif" | "for" | "macro" | "call" | "with" | "filter")) => {
+                open += 1;
+                most = most.max(open);
+            }
+            Some(Token::Name(
+                "endif" | "endfor" | "endmacro" | "endcall" | "endwith" | "endfilter",
+            )) => open = open.saturating_sub(1),
+            _ => {}
+        }
+    }
+    most
+}
+
 /// What keeps `template` from being used, nothing if it can be.
-pub(super) fn check(names: &Names, template: &str) -> Vec<ProblemKind> {
+pub(super) fn check(known: Known<'_>, template: &str) -> Vec<ProblemKind> {
+    let names = known.names;
     let blocks = blocks(template);
     let count: usize = blocks.iter().map(|block| block.tokens.len()).sum();
-    if count > MAX_TOKENS || blocks.iter().any(|block| block.brackets() > MAX_BRACKETS) {
+    if count > MAX_ALL_TOKENS
+        || blocks
+            .iter()
+            .any(|block| block.tokens.len() > MAX_TOKENS || block.brackets() > MAX_BRACKETS)
+        || depth(&blocks) > MAX_BLOCKS
+    {
         return vec![ProblemKind::LongTemplate];
     }
     let Some(written) = operators::write(template) else {
@@ -133,9 +176,13 @@ pub(super) fn check(names: &Names, template: &str) -> Vec<ProblemKind> {
     }
     for name in looked_up {
         let is_there = !OTHER_FUNCTIONS.contains(&name.as_str()) && names.has(&name);
-        if !is_there && !is_set(&blocks, &name) {
+        let is_there = is_there || known.variables.contains(&name);
+        if !is_there && !is_set(&blocks, &name) && !is_only_looked_for(&blocks, &name) {
             problems.push(unknown(&name));
         }
+    }
+    if let Some(before) = known.before {
+        problems.extend(of_the_home(names, before, &blocks));
     }
     let variables = variables(&blocks);
     let compared = written.comparisons.iter();
@@ -167,9 +214,10 @@ fn check_token(names: &Names, tokens: &[Token<'_>], index: usize) -> Option<Prob
         Some(Token::Sign('|')) => filter(names, name, &arguments),
         Some(Token::Name("is")) if name != "not" => test(names, name),
         Some(Token::Name("not")) if before(2) == Some(Token::Name("is")) => test(names, name),
-        // A value has no functions of its own here; a loop does.
+        // The functions that a text, a list or a time has. A loop has others.
         Some(Token::Sign('.')) => {
-            (is_called && before(2) != Some(Token::Name("loop"))).then(|| unknown(name))
+            let is_loop = before(2) == Some(Token::Name("loop"));
+            (is_called && !is_loop && !METHODS.contains(&name)).then(|| unknown(name))
         }
         _ => function(name, tokens, index, is_called, &arguments),
     }
@@ -239,20 +287,67 @@ fn function(
     is_called: bool,
     arguments: &[&[Token<'_>]],
 ) -> Option<ProblemKind> {
-    let (_, expected) = FUNCTIONS.iter().find(|(function, _)| *function == name)?;
+    let (_, least, most) = FUNCTIONS.iter().find(|(function, ..)| *function == name)?;
     if !is_called {
-        return match (name, tokens.get(index + 1), tokens.get(index + 2)) {
-            (STATES, Some(Token::Sign('.')), Some(Token::Name(domain))) => {
-                Some(unknown(&format!("{STATES}.{domain}")))
-            }
-            _ => Some(unknown(name)),
-        };
+        // `{% if x is defined %}` and the like ask for nothing.
+        let is_named = OBJECTS.contains(&name) || tokens.get(index + 1) == Some(&Token::Sign('='));
+        return (!is_named).then(|| unknown(name));
     }
-    if let Some(extra) = arguments.get(*expected) {
+    let named = ["rounded", "with_unit"];
+    let other = arguments.iter().find_map(|argument| by_name(argument));
+    if let Some(other) = other.filter(|other| name != STATES || !named.contains(other)) {
+        return Some(unknown(other));
+    }
+    if let Some(extra) = arguments.get(*most) {
         let extra = by_name(extra).map_or_else(|| unknown(&format!("{name}(…)")), unknown);
         return Some(extra);
     }
-    (arguments.len() < *expected).then_some(ProblemKind::BrokenTemplate)
+    (arguments.len() < *least).then_some(ProblemKind::BrokenTemplate)
+}
+
+/// Whether every place that has `name` asks whether it is there, or says what
+/// to take instead.
+fn is_only_looked_for(blocks: &[Block<'_>], name: &str) -> bool {
+    blocks.iter().all(|block| {
+        let tokens = &block.tokens;
+        tokens.iter().enumerate().all(|(index, token)| {
+            let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+            if *token != Token::Name(name) || matches!(before, Some(Token::Sign('.' | '|'))) {
+                return true;
+            }
+            match tokens.get(index + 1..index + 3) {
+                Some(
+                    [Token::Sign('|'), Token::Name("default" | "d")]
+                    | [Token::Name("is"), Token::Name("defined" | "undefined")],
+                ) => true,
+                Some([Token::Name("is"), Token::Name("not")]) => matches!(
+                    tokens.get(index + 3),
+                    Some(Token::Name("defined" | "undefined"))
+                ),
+                _ => false,
+            }
+        })
+    })
+}
+
+/// What a template without the home names all the same.
+fn of_the_home(names: &Names, without: &[&str], blocks: &[Block<'_>]) -> Vec<ProblemKind> {
+    let mut problems = Vec::new();
+    for block in blocks {
+        for (index, token) in block.tokens.iter().enumerate() {
+            let before = index
+                .checked_sub(1)
+                .and_then(|before| block.tokens.get(before));
+            let Token::Name(name) = token else { continue };
+            let is_field = before == Some(&Token::Sign('.'));
+            if !is_field && (!names.is_limited(name) || without.contains(name)) {
+                problems.push(ProblemKind::AskedBefore {
+                    name: (*name).to_owned(),
+                });
+            }
+        }
+    }
+    problems
 }
 
 fn unknown(name: &str) -> ProblemKind {
@@ -483,6 +578,14 @@ fn kind(tokens: &[Token<'_>], variables: &BTreeMap<&str, Kind>) -> Kind {
         [Token::Text(_)] => Kind::Text,
         [Token::Name(name)] => variables.get(name).copied().unwrap_or(Kind::Other),
         [Token::Name(STATES), Token::Sign('('), ..] if outside.len() == 2 => Kind::Text,
+        // `trigger.to_state.state`, `states.sensor.cellar.state`
+        [
+            Token::Name(STATES | "trigger" | "wait"),
+            Token::Sign('.'),
+            ..,
+            Token::Sign('.'),
+            Token::Name("state"),
+        ] if outside.len() == tokens.len() => Kind::Text,
         [Token::Sign('('), inside @ .., Token::Sign(')')] if outside.len() == 1 => {
             kind(inside, variables)
         }

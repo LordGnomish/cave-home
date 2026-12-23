@@ -3,11 +3,10 @@
 //! The `ESPHome` entity data model.
 //!
 //! An `ESPHome` device exposes a list of *entities* — a light, a temperature
-//! sensor, a relay switch. Each has an `object_id` (a stable slug) from which
-//! the native API derives a 32-bit `key` via [`crate::hash::fnv1_hash`]; the
-//! key is what state updates and commands reference on the wire.
+//! sensor, a relay switch. Each has an `object_id`, a stable slug. The number
+//! that states and commands name on the wire, the `key`, is said by the device
+//! and is not worked out here.
 
-use crate::hash::fnv1_hash;
 use crate::message::MessageType;
 
 /// The kind of an `ESPHome` entity. Each kind has a matching `ListEntities*` and
@@ -104,7 +103,7 @@ impl EntityCategory {
 pub struct EntityInfo {
     /// What kind of entity this is.
     pub kind: EntityKind,
-    /// The stable slug the device assigns; the [`Self::key`] is derived from it.
+    /// The stable slug the device assigns.
     pub object_id: String,
     /// The human-facing name ("Living Room Light").
     pub name: String,
@@ -121,11 +120,5 @@ impl EntityInfo {
             name: name.into(),
             category: EntityCategory::None,
         }
-    }
-
-    /// The native-API `key` for this entity: the FNV-1 hash of its `object_id`.
-    #[must_use]
-    pub fn key(&self) -> u32 {
-        fnv1_hash(&self.object_id)
     }
 }

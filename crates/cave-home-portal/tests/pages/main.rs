@@ -7,18 +7,24 @@
 //! letter.
 
 mod browsers;
+mod device;
 mod home;
 mod html;
 mod live;
 mod names;
+mod other_names;
 mod other_pages;
+mod room;
 mod serving;
+mod sign_out;
 mod vocabulary;
+mod way_back;
 
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, HomeView, Pages};
+use cave_home_portal::moment::Moment;
+use cave_home_portal::page::{DeviceSignIn, DeviceView, HomeView, Pages, RoomView};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
 use cave_home_portal::viewmodel::EntityState;
@@ -37,11 +43,118 @@ const DEVICE_SIGN_IN: DeviceSignIn<'static> = DeviceSignIn {
 
 type States = HashMap<String, EntityState>;
 
+/// The page of one device in a room, with another one that belongs to it.
+fn page_of_a_device(
+    domain: Domain,
+    state: Option<EntityState>,
+    lang: Lang,
+) -> Result<html::Element, String> {
+    let device = Entity::new("a.b", "Ding-1", domain, Some("living"));
+    let other = Entity::new("sensor.b", "Ding-2", Domain::Sensor, None::<String>);
+    let mut states: States = state
+        .into_iter()
+        .map(|one| (device.id.clone(), one))
+        .collect();
+    let warm = EntityState::on_off("")
+        .with_number("value", 4.2)
+        .with_string("unit", "kW");
+    states.insert(other.id.clone(), warm);
+    let changed = Moment {
+        days_ago: 1,
+        year: 2026,
+        month: 12,
+        day: 22,
+        hour: 14,
+        minute: 20,
+    };
+    let theme = Theme::default_in(lang);
+    html::document(&pages(&theme, lang).device(&DeviceView {
+        device: &device,
+        changed: Some(changed),
+        others: &[other],
+        states: &states,
+        rooms: &[Area::new("living", "Zimmer-A", "sofa")],
+    }))
+}
+
+/// The page of the room `id`.
+fn page_of_a_room(
+    home: &Home,
+    states: &States,
+    id: &str,
+    lang: Lang,
+) -> Result<html::Element, String> {
+    let theme = Theme::default_in(lang);
+    html::document(&pages(&theme, lang).room(&RoomView {
+        room: home.area(id).ok_or("no such room")?,
+        devices: &home.entities_in(id),
+        states,
+    }))
+}
+
+/// The page of a room that asks before it closes everything.
+fn page_with_a_question(lang: Lang) -> Result<html::Element, String> {
+    let mut home = Home::new();
+    home.add_area(Area::new("living", "Zimmer-A", "sofa"));
+    let mut states = States::new();
+    for (id, name, class) in [
+        ("cover.a", "Ding-1", "blind"),
+        ("cover.b", "Ding-2", "garage"),
+        ("cover.c", "Ding-3", "window"),
+    ] {
+        home.add_entity(Entity::new(id, name, Domain::Cover, Some("living")));
+        let state = EntityState::on_off("open").with_string("device_class", class);
+        states.insert(id.to_owned(), state);
+    }
+    page_of_a_room(&home, &states, "living", lang)
+}
+
+/// A light and a cover that can do everything, in every state that shows
+/// something else, and one device that does not answer.
+fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
+    let lamp = |mode: &str| {
+        EntityState::on_off("on")
+            .with_list("supported_color_modes", ["color_temp", "xy"])
+            .with_list("effect_list", ["Ding-3", "Ding-4"])
+            .with_number("supported_features", 4.0)
+            .with_number("brightness", 102.0)
+            .with_number("color_temp_kelvin", 2700.0)
+            .with_string("color_mode", mode)
+    };
+    let blind = |state: &str| {
+        EntityState::on_off(state)
+            .with_number("position", 40.0)
+            .with_number("tilt_position", 70.0)
+    };
+    let mut plain = lamp("");
+    plain.lists.clear();
+    vec![
+        (Domain::Light, Some(lamp("color_temp"))),
+        (
+            Domain::Light,
+            Some(lamp("xy").with_string("colour", "#0000ff")),
+        ),
+        (
+            Domain::Light,
+            Some(plain.with_list("supported_color_modes", ["hs", "white"])),
+        ),
+        (Domain::Cover, Some(blind("open"))),
+        (Domain::Cover, Some(blind("closing"))),
+        (
+            Domain::Cover,
+            Some(EntityState::on_off("open").with_number("supported_features", 112.0)),
+        ),
+        (Domain::Sensor, None),
+        (Domain::Lock, Some(EntityState::on_off("jammed"))),
+    ]
+}
+
 const fn pages(theme: &Theme, lang: Lang) -> Pages<'_> {
     Pages {
         theme,
         lang,
         form_token: FORM_TOKEN,
+        refused: None,
     }
 }
 

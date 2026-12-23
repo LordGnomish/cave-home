@@ -1,120 +1,224 @@
 # cave-home-esphome — parity manifest.
 #
-# Phase 1 ships the ESPHome native-API *wire codec*: the plaintext frame
-# framing, the protobuf base-128 (LEB128) varint used by every field, the
-# message-type registry for the core handshake / entity-listing / state / log
-# message block (api.proto IDs 1–29), the FNV-1 entity-key hash, a small entity
-# data model, and EN/DE/TR grandma-friendly labels. All of it is pure byte/logic
-# code — std-only, no network, no TLS, no Noise crypto.
+# Three layers: the frames of the ESPHome native API, the messages in them, and
+# the adapter that connects to the devices and shows them in the home.
 #
-# This is the layer every higher ESPHome feature consumes: a TCP transport only
-# moves these frames; the encrypted (Noise) helper only wraps the same frames;
-# the protobuf message bodies only fill the payload these frames carry. Those
-# I/O- and codegen-bound layers are deferred (Phase 1b / Phase 2), each
-# enumerated below with an ADR-032 disposition.
+# Port method: the messages, the order in which they go and the times are those
+# of `aioesphomeapi` 44.24.1 (MIT), the client library, whose source and
+# `api.proto` were read. How a device becomes entities, their attributes and the
+# services were read in Home Assistant 2026.5.2 (Apache-2.0). Both are written
+# anew; numbers.rs follows the Python line by line. The services are the hub's.
 #
-# Port method: BEHAVIOURAL reimplementation of the PUBLIC native-API wire format
-# (plaintext frame = 0x00 preamble + varint length + varint message-type +
-# payload) and the public api.proto message-ID table, cross-checked against the
-# MIT aioesphomeapi client. The GPL-3.0 esphome/esphome firmware + Python
-# codegen was NOT read — cave-home is the HUB and only needs to SPEAK the API,
-# not BE an ESPHome firmware (Charter §6.1 / ADR-002 / ADR-032). No
-# backward-compatibility / legacy mode is shipped (Charter §8 no-backcompat).
+# The firmware (`esphome/esphome`, GPL-3.0) was not opened, neither its C++ nor
+# its Python (ADR-032). cave-home is the hub: it speaks to these devices and is
+# none.
+#
+# Until 2026-12-23 the crate had a function that worked out the key of an entity
+# from its object id. Its comment named a file of the firmware as the source, and
+# where it came from could not be established. Neither of the two sources above
+# has it, and nothing needed it, because a device says the key. It was removed.
 
 [crate]
 name             = "cave-home-esphome"
-upstream_repo    = "ESPHome native-API protocol (public api.proto message IDs + plaintext frame format); aioesphomeapi (MIT, public client behaviour referenced); esphome/esphome firmware (GPL-3.0, NOT read — clean-room recusal)"
-port_method      = "behavioural-reimplementation (public ESPHome native-API plaintext wire format) + spec-based (protobuf base-128/LEB128 varint)"
-upstream_license = "Apache-2.0 (own) / MIT (aioesphomeapi, referenced)"
+upstream_repo    = "esphome/aioesphomeapi (MIT) and home-assistant/core (Apache-2.0); esphome/esphome firmware (GPL-3.0, NOT read)"
+upstream_release = "aioesphomeapi 44.24.1, home-assistant/core 2026.5.2"
+port_method      = "behavioural reimplementation (read in the source of the releases above; not line-by-line, but for the rounding of numbers)"
+upstream_license = "MIT (aioesphomeapi), Apache-2.0 (home-assistant/core)"
+adr              = "ADR-032, ADR-035"
 spec_sources     = [
-    "ESPHome native-API plaintext frame: <0x00 preamble> <varint payload-length> <varint message-type> <payload bytes>; 0x01 preamble indicates a Noise-encrypted frame",
+    "esphome/aioesphomeapi 44.24.1, api.proto — numbers, names and types of the messages and their fields",
+    "esphome/aioesphomeapi 44.24.1, _frame_helper/*.py, connection.py, client.py, reconnect_logic.py, object_id.py, model.py, util.py",
+    "home-assistant/core 2026.5.2, homeassistant/components/esphome/*.py",
+    "home-assistant/core 2026.5.2, homeassistant/components/{button,climate,cover,fan,light,lock,number,select,sensor}/*.py, helpers/entity.py, util/{color,percentage,scaling}.py",
+    "https://noiseprotocol.org/noise.html — the handshake, which the library snow does",
     "Protobuf base-128 (LEB128) unsigned varint: little-endian groups of 7 bits, high bit = continuation",
-    "ESPHome api.proto message-ID table, core block: 1 HelloRequest .. 29 SubscribeLogsResponse (handshake, device-info, list-entities, subscribe-states, state responses, subscribe-logs)",
-    "ESPHome fnv1_hash (esphome/core/helpers.cpp): 32-bit FNV-1 (offset 2166136261, prime 16777619, multiply-then-xor) — derives the per-entity API key from the object_id",
-    "ESPHome EntityCategory enum: 0 = none, 1 = config, 2 = diagnostic",
+    "docs/adr/ADR-032-esphome-native-api.md, docs/adr/ADR-035-one-home-core.md, docs/CHARTER.md §6.3 and §8",
 ]
-ported_at        = "2026-05-31"
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
 
 [ratios]
-# fill_ratio is against the FULL native-API *client* scope (wire codec + TCP
-# transport + Noise encrypted helper + full protobuf message bodies + connection
-# state machine + reconnection + mDNS discovery + cave-home-core integration).
-# The wire codec — framing, varint, message-ID registry, entity-key hash, entity
-# model, EN/DE/TR UX — is implemented and tested in full; the I/O / crypto /
-# codegen layers remain and are all ADR-032 justified Phase-1b/Phase-2. The
-# ESPHome *firmware* side (YAML config, on-device drivers, OTA, web UI) is a
-# permanent scope-cut: cave-home is the hub, not an ESPHome firmware.
-fill_ratio              = 0.20
-fill_ratio_basis        = "plaintext frame codec + base-128 varint + api.proto message-ID registry (1–29) + FNV-1 entity-key hash + entity model + EN/DE/TR UX, fully implemented & tested; TCP/Noise/protobuf-bodies/discovery/core-integration deferred; firmware side scope-cut"
-test_port_ratio         = 0.0   # tests designed from the spec & independent reference vectors, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-032 disposition
-honest_ratio            = 1.00  # 0.20 / (0.20 + unjustified_gap=0)
+# Counted, not estimated: 25 entries under [[mapped]], 13 under [[unmapped]].
+# The scope is what these two lists say. The firmware is a scope cut.
+fill_ratio          = 0.66
+fill_ratio_basis    = "25 [[mapped]] of 38 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.66 / (0.66 + (1-0.66)*(1-1.00))
 
-# ---- mapped (real implementation present in this crate) --------------------
+# ---- mapped (implemented and tested in this crate) ---------------------------
 
 [[mapped]]
-spec = "Protobuf base-128 (LEB128) unsigned varint — encode, encoded-length, and decode with incomplete/overflow signalling"
-ours = "src/varint.rs"
+upstream = "Protobuf base-128 (LEB128) unsigned varint: encode, encoded length, decode with incomplete and overflow"
+ours     = "src/varint.rs"
 
 [[mapped]]
-spec = "ESPHome plaintext native-API frame — encode (0x00 + varint len + varint type + payload) and streaming decode (partial-buffer aware, returns bytes-consumed)"
-ours = "src/frame.rs::ApiFrame"
+upstream = "Plain frame: 0x00, varint length, varint message number, body; read as far as it has arrived, and refused when it is longer than the reader takes"
+ours     = "src/frame.rs::ApiFrame::{encode,decode,decode_within}"
 
 [[mapped]]
-spec = "Noise / bad-preamble detection — 0x01 → EncryptedFrame, other non-0x00 → BadPreamble"
-ours = "src/frame.rs (decode preamble handling) + src/error.rs::EsphomeError"
+upstream = "Preamble: 0x01 is an encrypted frame, anything but 0x00 is no frame"
+ours     = "src/frame.rs, src/error.rs::EsphomeError"
 
 [[mapped]]
-spec = "ESPHome api.proto message-type registry, core block (IDs 1–29): id ⇄ variant ⇄ name"
-ours = "src/message.rs::MessageType"
+upstream = "api.proto message numbers 1 to 29: number, variant, name"
+ours     = "src/message.rs::MessageType"
 
 [[mapped]]
-spec = "ESPHome fnv1_hash — 32-bit FNV-1 entity-key derivation from object_id"
-ours = "src/hash.rs::fnv1_hash"
+upstream = "Entity kinds and categories, with words for a household in English, German and Turkish"
+ours     = "src/entity.rs, src/label.rs"
 
 [[mapped]]
-spec = "Entity data model — EntityKind, EntityCategory (0/1/2), EntityInfo with FNV-1 key()"
-ours = "src/entity.rs"
+upstream = "aioesphomeapi: api.proto — the bodies of 76 messages: hello, sign-in, device info, ping, time, goodbye, and listing, state and command of binary sensor, button, climate, cover, fan, light, lock, number, select, sensor, switch and text sensor, of valve, text, date, time, date with time, update, water heater, alarm and media player; listing and events of event"
+ours     = "src/messages.rs. Checked byte for byte against the client library (tests/bodies). Fields a home has no use for are left out and skipped"
 
 [[mapped]]
-spec = "Grandma-friendly EN/DE/TR descriptions of entity kinds (Charter §2 persona-1, ADR-007)"
-ours = "src/label.rs"
+upstream = "aioesphomeapi: _frame_helper/noise.py — Noise_NNpsk0_25519_ChaChaPoly_SHA256, the name and the address in the first frame, the words of a device with another key, a device that speaks in the clear"
+ours     = "src/adapter/channel.rs, with the library snow"
 
-# ---- unmapped (deferred, each with an ADR-032 disposition) -----------------
+[[mapped]]
+upstream = "aioesphomeapi: connection.py — hello with the password behind it, the version, ping after 20 seconds of quiet, given up 90 seconds later, the answers to ping, time and goodbye"
+ours     = "src/adapter/{session,device}.rs. The time goes out without a time zone"
+
+[[mapped]]
+upstream = "aioesphomeapi: client.py::device_info_and_list_entities, object_id.py — who the device is and what it can do in one question; an object id that is left out is made of the name"
+ours     = "src/adapter/session.rs::begin, src/adapter/entities/naming.rs"
+
+[[mapped]]
+upstream = "aioesphomeapi: reconnect_logic.py — pauses that grow to a minute, a minute at once when the key or the password is wrong, five seconds after a goodbye"
+ours     = "src/adapter/device.rs::Device::pause. Other than there, a connection counts as good only after a minute, so that a device that drops it at once is not asked without a pause"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/entry_data.py::build_device_unique_id, entity.py::EsphomeEntity._on_static_info_update — unique id, name, picture, what is disabled by default"
+ours     = "src/adapter/entities/naming.rs::describe, src/adapter/place.rs. What is disabled by default is left out, because the hub has no such entry"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/manager.py::_async_setup_device_registry — the device and those behind it: name, maker, model, version, room"
+ours     = "src/adapter/entities/naming.rs::device. The device itself has an identifier as well"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/manager.py::ESPHomeManager._on_connect — another device at the same address is left alone"
+ours     = "src/adapter/device.rs::Device::is_expected. The address is remembered until the hub starts again, or for ever if it is in the settings; it is tried again every minute"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/entity.py::async_static_info_updated — a device that is set up anew: what is new is added, what is gone is removed"
+ours     = "src/adapter/place.rs::Place::settle"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/entity.py::EsphomeEntity._on_entry_data_changed — available while connected; one with deep sleep stays available when it has said that it goes"
+ours     = "src/adapter/place.rs, src/adapter/line.rs, src/adapter/device.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/sensor.py, components/sensor/__init__.py — numbers and texts, points in time, state class, unit, device class; the digits the device meant (aioesphomeapi: util.py)"
+ours     = "src/adapter/entities/{readings,numbers,classes}.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/binary_sensor.py — also the one that says whether the device is there"
+ours     = "src/adapter/entities/mod.rs::Thing::{shown,shown_without_the_device}"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/switch.py"
+ours     = "src/adapter/entities/mod.rs::Thing::{shown,message}"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/light.py, components/light/__init__.py — the color mode for each set of abilities, the attributes, on and off with brightness, color, white, effect, flash and transition, the mode that is kept or the simplest one"
+ours     = "src/adapter/entities/light.rs. A light with two whites has min_color_temp_kelvin and max_color_temp_kelvin as well, because the hub goes by them"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/cover.py, components/cover/__init__.py — states, position, slats"
+ours     = "src/adapter/entities/cover.rs. The services, and what one button for everything means, are the hub's"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/lock.py, components/lock/__init__.py"
+ours     = "src/adapter/entities/lock.rs. The hub compares the code with code_format"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/climate.py, components/climate/__init__.py — modes, one or two temperatures, humidity, fan, swing, presets"
+ours     = "src/adapter/entities/climate.rs. The hub keeps to the limits that are reported"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/fan.py, components/fan/__init__.py"
+ours     = "src/adapter/entities/fan.rs. A preset that is given with turn_on is passed on"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/{button,number,select}.py and the components of these domains"
+ours     = "src/adapter/entities/{mod,settings}.rs. When a button was pressed is known until the hub starts again"
+
+[[mapped]]
+upstream = "homeassistant/components/esphome/{alarm_control_panel,date,datetime,event,media_player,text,time,update,valve,water_heater}.py and the components of these domains — states, attributes and what they are told"
+ours     = "src/adapter/entities/{shown,commands}.rs, event in mod.rs. The state of a text that is a password is unknown here, because a state is on the page and in the history. An operation mode that comes with a temperature is told as well. Versions of an update are compared as numbers with points between them; other ones are only the same or not. A player that announces something is playing"
+
+# ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-spec     = "TCP transport (connect to port 6053, frame the byte stream off the socket)"
+area     = "Finding devices in the network (mDNS, _esphomelib._tcp), and connecting at once when a device says there that it is awake"
 priority = "phase-1b"
-note     = "Network/IO-bound: this crate is the pure framing engine the transport drives. The transport only moves the frames decoded here; it adds no protocol logic. Deferred to the async-runtime integration (ADR-032)."
+note     = "A later item. Until then a device that sleeps is tried every five seconds."
 
 [[unmapped]]
-spec     = "Noise-encrypted frame helper (the 0x01 indicator path: handshake + per-frame ChaCha20-Poly1305)"
+area     = "Whether a device sleeps, and which device is at an address, after a restart of the hub"
 priority = "phase-1b"
-note     = "Crypto-bound: requires a Noise/ChaCha20-Poly1305 implementation. The plaintext path is complete and the encrypted path wraps the SAME message frames (this crate already detects and reports the 0x01 indicator). Deferred per ADR-032."
+note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once."
 
 [[unmapped]]
-spec     = "Full protobuf message bodies (HelloResponse fields, DeviceInfoResponse, ListEntities*/*StateResponse field decoding)"
-priority = "phase-2"
-note     = "Codegen-bound: the per-message field schemas are a large generated surface. The framing + message-ID registry that route to them is complete; the bodies fill the payload these frames carry. Deferred per ADR-032."
+area     = "A board that was replaced and keeps the entities of the one before (repairs.py, manager.py::async_replace_device)"
+priority = "phase-1b"
+note     = "The log says how to take in the new one. Its entities have new ids next to the old ones, because the hub cannot give an entity another unique id."
 
 [[unmapped]]
-spec     = "Connection state machine (Hello → Connect → DeviceInfo → ListEntities → SubscribeStates) + reconnection/backoff"
+area     = "What a media player is to play: files and stations of the home, and a change into a format that the player takes (media_player.py::_get_proxy_url)"
 priority = "phase-2"
-note     = "Sits on top of the transport (also deferred) and sequences the framed messages this crate produces. No new wire logic. Deferred per ADR-032."
+note     = "An address on the network is passed on as it is."
 
 [[unmapped]]
-spec     = "mDNS discovery of _esphomelib._tcp devices on the LAN"
+area     = "Camera, siren, infrared, radio"
 priority = "phase-2"
-note     = "Network/IO-bound device discovery; shares the cave-home mDNS responder. Independent of the wire codec. Deferred per ADR-032."
+note     = "They are counted, and the log says how many a device has. Home Assistant 2026.5.2 has no sirens for these devices either."
 
 [[unmapped]]
-spec     = "cave-home-core integration (surface ESPHome entities as cave-home devices)"
+area     = "Actions of the home that a device asks for, states of the home that a device wants to know, and actions a device offers (messages 34 to 42)"
 priority = "phase-2"
-note     = "Integration-bound: maps decoded entities onto the cave-home device model. Consumes this crate's entity model unchanged; lands with the core device-registry work. Deferred per ADR-032."
+note     = "A device that shows the temperature of another room does not hear of it yet."
 
-# ---- scope_cut (deliberately NOT in this crate's scope) --------------------
+[[unmapped]]
+area     = "A new key for a device that has none yet (message 124)"
+priority = "phase-2"
+note     = "Home Assistant makes one and stores it. Here the connection stays plain until a person enters a key."
+
+[[unmapped]]
+area     = "The time zone in the answer to a device that asks for the time"
+priority = "phase-2"
+note     = "The home knows its zone by name, and a device wants it as a rule in the form of POSIX. A device uses the zone it has been set up with."
+
+[[unmapped]]
+area     = "An entity that moves to another device behind the same one and keeps its entity id"
+priority = "phase-2"
+note     = "Its unique id is another one then, and the hub cannot change it. It is removed and added."
+
+[[unmapped]]
+area     = "Units: temperatures that a device says in Fahrenheit"
+priority = "phase-2"
+note     = "The field temperature_unit is not read. Home Assistant 2026.5.2 takes no notice of it either."
+
+[[unmapped]]
+area     = "Categories (settings, diagnostics) and force_update"
+priority = "phase-2"
+note     = "The registry of the hub has no place for the first, and its states no way for the second."
+
+[[unmapped]]
+area     = "Bluetooth proxy, voice, Z-Wave and serial proxies, the log of a device"
+priority = "phase-2"
+note     = "Nothing in the home uses them."
+
+[[unmapped]]
+area     = "Devices with software from before version 1.6 of the protocol"
+priority = "permanent"
+note     = "Charter §8, no legacy. The log asks to update them."
+
+# ---- scope_cut ---------------------------------------------------------------
 
 [[scope_cut]]
-spec     = "ESPHome firmware compiler, YAML configuration parser, on-device component framework + 500+ on-device drivers, on-device OTA, on-device web UI, captive portal"
+spec     = "The firmware: the YAML compiler, the framework and drivers on the device, updates over the air, its web page"
 priority = "permanent"
-note     = "Device-side / GPL-3.0: this is the esphome/esphome FIRMWARE (GPL-3.0, NOT read). cave-home is the HUB — it SPEAKS the native API to talk to ESPHome devices; it does not BE an ESPHome firmware. Permanently out of scope per ADR-032 / ADR-002 (no GPL line-port, no-backcompat Charter §8)."
+note     = "It is GPL-3.0 and is not read (ADR-032, ADR-002). The hub speaks to these devices and is none."

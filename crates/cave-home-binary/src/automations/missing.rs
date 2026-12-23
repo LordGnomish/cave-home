@@ -16,10 +16,10 @@ use cave_home_automation::automation::{Action, Condition, Trigger};
 use cave_home_automation::rules::{Rule, RuleName};
 use cave_home_automation::service::Service;
 use cave_home_automation::state::valid_entity_id;
-use cave_home_hub::{HassError, Home};
+use cave_home_hub::{Areas, HassError, Home};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 /// The kinds of entities whose actions are for themselves alone, as in Home
 /// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
@@ -89,15 +89,16 @@ pub(super) struct Missing {
     what: String,
 }
 
-impl fmt::Display for Missing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}, {}", self.line, self.rule)?;
-        match self.others {
-            0 => {}
-            1 => f.write_str(" and 1 more rule")?,
-            others => write!(f, " and {others} more rules")?,
-        }
-        write!(f, ": {}", self.what)
+impl Missing {
+    /// The line of the text, and what stands behind it in a message.
+    pub(super) fn line_and_rest(&self) -> (usize, String) {
+        let others = match self.others {
+            0 => String::new(),
+            1 => " and 1 more rule".to_owned(),
+            others => format!(" and {others} more rules"),
+        };
+        let rest = format!(", {}{others}: {}", self.rule, self.what);
+        (self.line, rest)
     }
 }
 
@@ -106,10 +107,9 @@ impl fmt::Display for Missing {
 /// nothing.
 pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
     let entities = home.entities().list().into_iter();
-    let rooms = home.areas().list().into_iter();
     let known = Known {
         entities: entities.map(|entity| entity.entity_id).collect(),
-        rooms: rooms.map(|room| room.id).collect(),
+        rooms: Some(home.areas()),
         actions: home.services().services(),
     };
     of(Some(&known), rules)
@@ -120,7 +120,7 @@ pub(super) fn in_every_home(rules: &[Rule]) -> Vec<Missing> {
     of(None, rules)
 }
 
-fn of(home: Option<&Known>, rules: &[Rule]) -> Vec<Missing> {
+fn of(home: Option<&Known<'_>>, rules: &[Rule]) -> Vec<Missing> {
     let mut missing: Vec<Missing> = Vec::new();
     // Where each of them is in the list.
     let mut places: HashMap<String, usize> = HashMap::new();
@@ -156,11 +156,11 @@ fn of(home: Option<&Known>, rules: &[Rule]) -> Vec<Missing> {
 
 /// What a home has.
 #[derive(Default)]
-struct Known {
+struct Known<'h> {
     /// The ids of the entities.
     entities: BTreeSet<String>,
-    /// Those of the rooms.
-    rooms: BTreeSet<String>,
+    /// `None` for a home without rooms.
+    rooms: Option<Areas<'h>>,
     /// What it can do, by domain and name.
     actions: HashMap<String, HashMap<String, Service>>,
 }
@@ -168,7 +168,7 @@ struct Known {
 /// A look through one rule.
 struct Look<'h> {
     /// `None` if nobody knows the home.
-    home: Option<&'h Known>,
+    home: Option<&'h Known<'h>>,
     /// What the home does not have, each thing once, in the order of the rule.
     found: Vec<String>,
     seen: BTreeSet<String>,
@@ -310,17 +310,34 @@ impl Look<'_> {
 
     /// The rooms under `area_id` in `data`. The word `none` is no room, and
     /// stands there without a list.
+    ///
+    /// One that is called by its name is not taken for the room. The rule would
+    /// stop to work as soon as somebody gives the room another name, and it
+    /// would never have worked in Home Assistant.
     fn rooms_in(&mut self, data: &Value) {
         let Some(home) = self.home else { return };
         let rooms = data.get("area_id").and_then(Value::as_array);
-        for id in rooms.into_iter().flatten().filter_map(Value::as_str) {
-            if !home.rooms.contains(id) {
-                self.miss(format!(
-                    "your home does not know the room `{}` yet — check the name; if the room is \
-                     still to come, the rule works as soon as it is there",
-                    short(id)
-                ));
+        for room in rooms.into_iter().flatten().filter_map(Value::as_str) {
+            if home.rooms.is_some_and(|rooms| rooms.get(room).is_some()) {
+                continue;
             }
+            let by_name = home.rooms.and_then(|rooms| rooms.by_name(room));
+            self.miss(by_name.map_or_else(
+                || {
+                    format!(
+                        "your home does not know the room `{}` yet — check the name; if the room \
+                         is still to come, the rule works as soon as it is there",
+                        short(room)
+                    )
+                },
+                |known| {
+                    format!(
+                        "the room `{}` is `{id}` in a rule: write `area_id: {id}`",
+                        short(room),
+                        id = short(&known.id)
+                    )
+                },
+            ));
         }
     }
 

@@ -38,6 +38,9 @@
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
 //!
+//! What is to be there after a restart is written to disk by a thread of its
+//! own, now and then, if there is a place for it ([`saving`]).
+//!
 //! The program the server runs in has clients of its own ([`LocalClient`]).
 //! In the registry such a client stands where a connection would, with a
 //! mailbox ([`mailbox`]) in the place of a writer. It has neither a
@@ -52,20 +55,26 @@ mod local;
 mod log;
 mod mailbox;
 mod outbox;
+mod saving;
+mod seats;
 mod timer;
 pub mod tls;
 mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
+use crate::limits::{ConnectionLimits, DecodeLimits, RetainedLimits, SessionLimits};
 pub use crate::limits::{
-    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_RETAINED_BYTES,
-    DEFAULT_MAX_RETAINED_MESSAGES, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_STORED_SESSIONS,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS_PER_ADDRESS, DEFAULT_MAX_IN_FLIGHT,
+    DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_RETAINED_BYTES, DEFAULT_MAX_RETAINED_MESSAGES,
+    DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_STORED_SESSIONS, DEFAULT_MAX_SUBSCRIPTIONS,
     DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
+    DEFAULT_RECEIVE_MAXIMUM,
 };
-use crate::limits::{DecodeLimits, RetainedLimits, SessionLimits};
+use crate::packet::QoS;
+use crate::storage::{SaveTimes, Schedule};
 use crate::v5::codec::decode_v5_within;
-use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
+use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PublishV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use accept::next_connection;
@@ -75,10 +84,12 @@ pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
 pub use mailbox::Message;
 use mailbox::Slot;
 use outbox::{Full, Outbox, outbox};
-use std::collections::{HashMap, VecDeque};
+use saving::Saving;
+use seats::{Seats, Surplus};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
@@ -178,6 +189,18 @@ impl Registered {
         }
     }
 
+    /// Hand over a message that can be left out if it does not fit into the queue
+    /// of the connection. Returns whether it has been handed over.
+    fn offer(&self, message: PublishV5) -> bool {
+        match &self.destination {
+            Destination::Connection(outbox) => outbox.offer(message),
+            Destination::Mailbox(slot) => {
+                slot.post(message);
+                true
+            }
+        }
+    }
+
     /// Have the broker's side of the connection closed by its writer, after
     /// everything that is already queued for it. A 5.0 client is first sent
     /// DISCONNECT with `reason` (5.0 §3.14, `[MQTT-4.13.2-1]`); 3.1.1 has no
@@ -212,11 +235,22 @@ struct State {
     broker: Broker,
     conns: HashMap<String, Registered>,
     last_conn: u64,
+    /// When to save what has changed, `None` when nobody keeps it.
+    schedule: Option<Schedule>,
     /// Whether a CONNECT was refused because of its user name or its password.
     has_not_let_in: bool,
 }
 
 impl State {
+    /// When there is something to be saved, as of `now`.
+    fn save_due(&mut self, now: Instant) -> Option<Instant> {
+        let schedule = self.schedule.as_mut()?;
+        if let Some(pressing) = self.broker.take_pressing() {
+            schedule.changed(pressing, now.into_std());
+        }
+        schedule.due().map(Instant::from_std)
+    }
+
     /// Tell the broker the time, and send what that makes it send: the Wills
     /// that have been held back until now ([`Broker::advance`]).
     fn advance(&mut self, now: Instant) {
@@ -275,7 +309,9 @@ impl State {
     ///
     /// The CONNACK that accepts a connection announces the listener's
     /// maximum packet size in the property Maximum Packet Size (5.0
-    /// §3.2.2.3.6); a 3.1.1 CONNACK has no properties, and the connection's
+    /// §3.2.2.3.6), and how many messages at `QoS` 2 the client may leave
+    /// unreleased in Receive Maximum (§3.2.2.3.3) if that is less than it would
+    /// take for granted; a 3.1.1 CONNACK has no properties, and the connection's
     /// writer leaves it out.
     ///
     /// The Will of the connection that is taken over is published as the
@@ -291,12 +327,25 @@ impl State {
     /// under way. If something does not fit into its queue, the connection is
     /// closed like any other for which a packet does not fit
     /// ([`Self::lost`]), and `None` is returned.
+    ///
+    /// Where there are too many connections already, the broker does not hear of
+    /// the CONNECT ([`seats`]), unless it is for the client identifier of a
+    /// connected client.
     fn connect(
         &mut self,
         connect: ConnectV5,
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
+        if let Some(surplus) = limits.surplus.filter(|_| self.is_one_more(&connect)) {
+            let _ = outbox.send(PacketV5::ConnAck(ConnAckV5 {
+                session_present: false,
+                reason_code: surplus.reason,
+                properties: vec![],
+            }));
+            outbox.close();
+            return None;
+        }
         let keep_alive = KeepAlive::of(connect.keep_alive_secs);
         self.broker.set_session_limits(limits.of_sessions());
         self.broker.set_retained_limits(limits.retained);
@@ -353,6 +402,12 @@ impl State {
                     if let PacketV5::ConnAck(ack) = &mut packet {
                         ack.properties
                             .push(Property::MaximumPacketSize(limits.max_packet_size));
+                        // §3.2.2.3.3: 65 535 when it is absent.
+                        let receive_maximum = limits.sessions.receive_maximum.max(1);
+                        if receive_maximum < u16::MAX {
+                            ack.properties
+                                .push(Property::ReceiveMaximum(receive_maximum));
+                        }
                     }
                     let queued = if comes_again(&packet) {
                         outbox.send_again(packet)
@@ -379,6 +434,13 @@ impl State {
         Some(registration)
     }
 
+    /// Whether `connect` would make one more connection, and not take the place
+    /// of one there is. Whoever the broker does not know is not told: it refuses
+    /// that one itself.
+    fn is_one_more(&self, connect: &ConnectV5) -> bool {
+        self.broker.signs_in(connect) && !self.conns.contains_key(&connect.client_id)
+    }
+
     /// Bring a packet from a connection to the broker. Returns `false`,
     /// without the broker having seen the packet, when the connection is no
     /// longer the registered one; it is to be closed then.
@@ -386,9 +448,51 @@ impl State {
         if !self.is_current(registration) {
             return false;
         }
+        let subscribes = matches!(packet, PacketV5::Subscribe(_));
         let actions = self.broker.handle(&registration.client_id, packet);
-        self.apply(actions);
+        if subscribes {
+            self.apply_offers(actions);
+        } else {
+            self.apply(actions);
+        }
         true
+    }
+
+    /// Carry out the answer to a SUBSCRIBE: the SUBACK and what else has to
+    /// arrive ([`Self::apply`]), and then what can be left out if it does not fit,
+    /// the retained messages at `QoS` 0.
+    ///
+    /// Filters that overlap bring a message once each (5.0 §3.8.4), and that can
+    /// be any number of times what is kept. So each message is offered once, and
+    /// the copies after that. What does not fit is left out
+    /// ([`Outbox::offer`]): at `QoS` 0 a client cannot count on a message (§4.3.1),
+    /// and it can on its connection.
+    fn apply_offers(&mut self, actions: Vec<Action>) {
+        let mut rest = Vec::new();
+        let mut offers = Vec::new();
+        let mut copies = Vec::new();
+        let mut topics = HashSet::new();
+        for action in actions {
+            match action {
+                Action::Send {
+                    client_id,
+                    packet: PacketV5::Publish(message),
+                } if message.qos == QoS::AtMostOnce => {
+                    let is_first = topics.insert(message.topic.clone());
+                    let list = if is_first { &mut offers } else { &mut copies };
+                    list.push((client_id, message));
+                }
+                other => rest.push(other),
+            }
+        }
+        self.apply(rest);
+        let mut left_out = 0;
+        for (client_id, message) in offers.into_iter().chain(copies) {
+            let registered = self.conns.get(&client_id);
+            let fits = registered.is_none_or(|registered| registered.offer(message));
+            left_out += u64::from(!fits);
+        }
+        self.broker.have_been_left_out(left_out);
     }
 
     /// The network connection of `registration` has ended. If it is still
@@ -458,8 +562,8 @@ impl State {
     /// Code 0x00" (5.0 §3.1.2.5), after the connection has been closed
     /// (`[MQTT-3.1.2-8]` in both versions). The server MAY put that off to
     /// its next start (§3.1.2.5 in both versions); it does not, because it
-    /// keeps nothing for a next start. Only a Will that has to wait for its
-    /// Will Delay Interval is not published: its session would go on, and
+    /// need not have a place to keep them. Only a Will that has to wait for its
+    /// Will Delay Interval is not published: its session goes on, on disk, or
     /// goes together with the server. All connections are closed before
     /// the first Will is published, so a Will reaches the retained messages
     /// and the stored sessions, and no client: one that has been sent
@@ -552,6 +656,14 @@ struct Hub {
     due: watch::Sender<Option<Instant>>,
     /// Locked by the one that waits for that moment ([`Self::keep_time`]).
     timekeeper: tokio::sync::Mutex<()>,
+    /// The place on disk, if there is one.
+    saving: OnceLock<Saving>,
+    /// When to save next, in the same way.
+    save_due: watch::Sender<Option<Instant>>,
+    /// Locked by the one that waits for that moment ([`Self::keep_saving`]).
+    saver: tokio::sync::Mutex<()>,
+    /// How many network connections there are.
+    seats: Seats,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -579,6 +691,7 @@ impl Hub {
                 broker,
                 conns: HashMap::new(),
                 last_conn: 0,
+                schedule: None,
                 has_not_let_in: false,
             }),
             departed: Departed::default(),
@@ -586,6 +699,10 @@ impl Hub {
             running: watch::Sender::new(0),
             due: watch::Sender::new(None),
             timekeeper: tokio::sync::Mutex::new(()),
+            saving: OnceLock::new(),
+            save_due: watch::Sender::new(None),
+            saver: tokio::sync::Mutex::new(()),
+            seats: Seats::default(),
         })
     }
 
@@ -625,6 +742,9 @@ impl Hub {
         let due = state.broker.next_due().map(Instant::from_std);
         self.due
             .send_if_modified(|before| std::mem::replace(before, due) != due);
+        let save_due = state.save_due(Instant::now());
+        self.save_due
+            .send_if_modified(|before| std::mem::replace(before, save_due) != save_due);
         let full_sessions = state.broker.take_full_sessions();
         let full_retained = state.broker.take_full_retained();
         let has_not_let_in = std::mem::take(&mut state.has_not_let_in);
@@ -674,7 +794,11 @@ impl Hub {
             if *self.stopping.borrow() {
                 return None;
             }
-            state.connect(connect, outbox, limits)
+            let registration = state.connect(connect, outbox, limits)?;
+            if let Some(surplus) = limits.surplus {
+                self.seats.has_its_place(surplus);
+            }
+            Some(registration)
         })
     }
 
@@ -1021,6 +1145,14 @@ struct Limits {
     /// [`Server::with_max_retained_messages`] and
     /// [`Server::with_max_retained_bytes`].
     retained: RetainedLimits,
+    /// [`Server::with_save_times`].
+    save_times: SaveTimes,
+    /// [`Server::with_max_connections`] and
+    /// [`Server::with_max_connections_per_address`].
+    connections: ConnectionLimits,
+    /// Why the client of this connection is to be turned away, if there are too
+    /// many ([`seats`]).
+    surplus: Option<Surplus>,
 }
 
 impl Limits {
@@ -1033,6 +1165,9 @@ impl Limits {
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
         sessions: SessionLimits::DEFAULT,
         retained: RetainedLimits::DEFAULT,
+        save_times: SaveTimes::DEFAULT,
+        connections: ConnectionLimits::DEFAULT,
+        surplus: None,
     };
 
     /// What the broker is to keep in its sessions. What is under way to a
@@ -1132,8 +1267,9 @@ impl Limits {
 /// Session 1, and when too much is stored for clients that are away: too many
 /// sessions ([`with_max_stored_sessions`](Self::with_max_stored_sessions)) or
 /// too many messages in them
-/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). The server stores
-/// nothing on disk: a [stop](Self::stop) ends all of them.
+/// ([`with_max_stored_bytes`](Self::with_max_stored_bytes)). A
+/// [stop](Self::stop) ends all of them, unless they have a place on disk
+/// ([`with_storage`](Self::with_storage)).
 ///
 /// The Will of a 5.0 client that names a Will Delay Interval is published when
 /// that has passed since the connection was lost, or when the session ends, and
@@ -1155,14 +1291,18 @@ impl Limits {
 ///
 /// # The log
 ///
-/// The server writes two things to the log, as warnings and with [`tracing`]:
+/// The server writes a few things to the log, as warnings and with [`tracing`]:
 ///
 /// * that more messages wait for a client than its session keeps
 ///   ([`with_max_waiting_messages`](Self::with_max_waiting_messages)), once each
 ///   time a session gets there;
 /// * that there is no room for another retained message
 ///   ([`with_max_retained_messages`](Self::with_max_retained_messages)), once,
-///   and again when half of the room has been free in between.
+///   and again when half of the room has been free in between;
+/// * with a [place on disk](Self::with_storage): that what was saved is damaged
+///   or cannot be read, that nothing can be saved at the moment, once, and that
+///   it can again (as information), and that a stop has not waited any longer.
+///   These lines name the file.
 ///
 /// It does not say so for every message. A line names the client identifier,
 /// escaped and cut off after 64 characters, and neither a topic nor a payload nor
@@ -1363,8 +1503,14 @@ impl Server {
     ///
     /// A packet for which nothing has to wait is taken whatever its size,
     /// so a packet of the maximum packet size is delivered under any
-    /// limit. What is sent to a client at once has to fit as a whole, such as
-    /// the retained messages at `QoS` 0 that a subscription matches.
+    /// limit.
+    ///
+    /// The retained messages at `QoS` 0 that a subscription matches come all at
+    /// once. They are counted by themselves, up to the same limit, and what does
+    /// not fit of them is left out: the connection stays, and nothing else has
+    /// less room. As many as are retained by default fit once. With filters that
+    /// overlap a message comes once for each (5.0 §3.8.4), and the second copies
+    /// are the ones to be left out.
     ///
     /// Messages at `QoS` 1 and 2 come as the client acknowledges them
     /// ([`Self::with_max_in_flight`]), and those that are under way take no
@@ -1587,6 +1733,116 @@ impl Server {
         self.limits.sessions.max_stored_bytes
     }
 
+    /// Set how many network connections the listeners of this server have at a
+    /// time, all of them together; the default is [`DEFAULT_MAX_CONNECTIONS`],
+    /// which gives the reason for the number. Call it before the listeners are
+    /// started.
+    ///
+    /// A connection counts from the moment it is accepted, also when it has not
+    /// said anything yet. A client that would be one more is answered and closed:
+    /// with CONNACK and Reason Code 0x89, Server busy (5.0 §3.2.2.2), or return
+    /// code 0x03, Server unavailable (3.1.1 §3.2.2.3). One that connects a second
+    /// time takes the place of its first connection as always, so a device that
+    /// has lost its connection finds its place before the server has noticed. Up
+    /// to 32 connections above the limit are heard out like that at a time, and
+    /// one that has found its place is not among them any more; any others are
+    /// closed at once, without a packet. With those that are being closed there
+    /// are never more than twice as many as the limit, and these 32.
+    ///
+    /// The log has a line when the limit is reached, and not again until half of
+    /// the connections were free. A [`LocalClient`] is no connection.
+    ///
+    /// `count` is taken as 1 when it is 0. Where it is raised, the program needs
+    /// more file descriptors.
+    #[must_use]
+    pub const fn with_max_connections(mut self, count: usize) -> Self {
+        self.limits.connections.max_connections = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many network connections there are at a time
+    /// ([`Self::with_max_connections`]).
+    #[must_use]
+    pub const fn max_connections(&self) -> usize {
+        self.limits.connections.max_connections
+    }
+
+    /// Set how many network connections the listeners of this server have from one
+    /// IP address at a time; the default is
+    /// [`DEFAULT_MAX_CONNECTIONS_PER_ADDRESS`], which gives the reason for the
+    /// number. Call it before the listeners are started.
+    ///
+    /// What happens above it is said at [`Self::with_max_connections`]. The
+    /// Reason Code is 0x97, Quota exceeded (5.0 §3.2.2.2), because it is no use to
+    /// this client that others leave; 3.1.1 has no other return code for it.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_connections_per_address(mut self, count: usize) -> Self {
+        self.limits.connections.max_per_address = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many network connections there are from one address at a time
+    /// ([`Self::with_max_connections_per_address`]).
+    #[must_use]
+    pub const fn max_connections_per_address(&self) -> usize {
+        self.limits.connections.max_per_address
+    }
+
+    /// Set how many subscriptions a session has at most; the default is
+    /// [`DEFAULT_MAX_SUBSCRIPTIONS`], which gives the reason for the number. Call
+    /// it before the listeners are started.
+    ///
+    /// One more is refused, and the others stay: the SUBACK has Reason Code 0x97
+    /// for it, Quota exceeded (5.0 §3.9.3), or return code 0x80, Failure (3.1.1
+    /// §3.9.3). A filter the client is subscribed to already is not one more.
+    /// There is a second limit, on the memory of all of them
+    /// ([`DEFAULT_MAX_SUBSCRIPTION_BYTES`](crate::limits::DEFAULT_MAX_SUBSCRIPTION_BYTES)),
+    /// with the same answer. A [`LocalClient`] has neither.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_subscriptions(mut self, count: usize) -> Self {
+        self.limits.sessions.max_subscriptions = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many subscriptions a session has at most
+    /// ([`Self::with_max_subscriptions`]).
+    #[must_use]
+    pub const fn max_subscriptions(&self) -> usize {
+        self.limits.sessions.max_subscriptions
+    }
+
+    /// Set how many messages at `QoS` 2 a client may leave unreleased; the default
+    /// is [`DEFAULT_RECEIVE_MAXIMUM`], which gives the reason for the number. Call
+    /// it before the listeners are started; it applies to the connections accepted
+    /// afterwards.
+    ///
+    /// A message at `QoS` 2 is unreleased from its PUBLISH to its PUBREL (5.0 and
+    /// 3.1.1 §4.3.3). 5.0 clients are told the number in the CONNACK (Receive
+    /// Maximum, 5.0 §3.2.2.3.3), unless it is 65 535, and keep to it. The
+    /// connection of a client that sends one more is closed: with DISCONNECT and
+    /// Reason Code 0x93, Receive Maximum exceeded (5.0 §3.3.4), or without a packet
+    /// (3.1.1 §4.8). The message has reached nobody. When the client comes back to
+    /// its session it releases what it had left and goes on. Messages at `QoS` 0
+    /// and 1 are done with at once and never too many.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_receive_maximum(mut self, count: u16) -> Self {
+        self.limits.sessions.receive_maximum = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many messages at `QoS` 2 a client may leave unreleased
+    /// ([`Self::with_receive_maximum`]).
+    #[must_use]
+    pub const fn receive_maximum(&self) -> u16 {
+        self.limits.sessions.receive_maximum
+    }
+
     /// Set how many retained messages are kept at most, and so how many topics
     /// have one; the default is [`DEFAULT_MAX_RETAINED_MESSAGES`], which gives
     /// the reason for the number. Call it before the listeners are started and
@@ -1652,6 +1908,25 @@ impl Server {
     #[must_use]
     pub const fn max_retained_bytes(&self) -> usize {
         self.limits.retained.max_bytes
+    }
+
+    /// Set how long changes are collected before they are written to disk; the
+    /// default is [`SaveTimes::DEFAULT`], which gives the reasons for the
+    /// numbers. Call it before [`with_storage`](Self::with_storage).
+    ///
+    /// Shorter times mean that less is lost when the power fails, and that a
+    /// memory card wears out sooner.
+    #[must_use]
+    pub const fn with_save_times(mut self, times: SaveTimes) -> Self {
+        self.limits.save_times = times;
+        self
+    }
+
+    /// How long changes are collected before they are written to disk
+    /// ([`Self::with_save_times`]).
+    #[must_use]
+    pub const fn save_times(&self) -> SaveTimes {
+        self.limits.save_times
     }
 
     /// Make a client of the broker inside this process, under the name
@@ -1741,7 +2016,8 @@ impl Server {
 
     /// The accept loop of every listener: `serve` each connection in a task
     /// of its own, until the server is told to stop or the listening socket
-    /// cannot be used. Next to that it keeps the [`timer`].
+    /// cannot be used. Next to that it keeps the [`timer`] and sees to it that
+    /// what has changed is [saved](saving).
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
         S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F + Sync,
@@ -1755,11 +2031,19 @@ impl Server {
             while let Some((sock, peer)) =
                 next_connection(|| listener.accept(), running.0.stopping()).await?
             {
-                let deadline = self.limits.connect_deadline();
-                let connection = serve(self.hub.clone(), sock, self.limits, deadline);
+                let Some(seat) = self.hub.seat(peer.ip(), self.limits.connections) else {
+                    continue;
+                };
+                let limits = Limits {
+                    surplus: seat.surplus,
+                    ..self.limits
+                };
+                let deadline = limits.connect_deadline();
+                let connection = serve(self.hub.clone(), sock, limits, deadline);
                 let running = Running::new(&self.hub);
                 tokio::spawn(log::FROM.scope(peer.ip(), async move {
                     connection.await;
+                    drop(seat);
                     drop(running);
                 }));
             }
@@ -1768,6 +2052,7 @@ impl Server {
         tokio::select! {
             ended = accept => ended,
             never = self.hub.keep_time() => match never {},
+            never = self.hub.keep_saving() => match never {},
         }
     }
 
@@ -1803,9 +2088,12 @@ impl Server {
     /// `[MQTT-3.1.2-8]`), after all connections have been closed. No client
     /// is therefore sent the Will of another one. Both standards allow a
     /// server that shuts down to publish the Wills after its next start
-    /// (§3.1.2.5); this one does not, it stores nothing for a next start. That
-    /// is also why the Wills that wait for their Will Delay Interval (5.0
-    /// §3.1.3.2.2) go with it.
+    /// (§3.1.2.5); this one does not. The Wills that wait for their Will Delay
+    /// Interval (5.0 §3.1.3.2.2) go with it.
+    ///
+    /// With a [place on disk](Self::with_storage) everything that is kept is
+    /// there when this returns, those Wills among it. The disk is given 20
+    /// seconds; when that is not enough, the log says so.
     ///
     /// A [`LocalClient`] is ended as well: it can still take the messages
     /// that wait for it, and is not sent the Wills either. The stop does not
@@ -1822,7 +2110,9 @@ impl Server {
     /// it.
     pub async fn stop(&self) {
         self.hub.stop();
+        let saved = self.hub.save_last();
         self.hub.ended().await;
+        saved.await;
     }
 }
 
@@ -1906,6 +2196,7 @@ mod tests {
             broker: Broker::new(BrokerConfig::default(), auth),
             conns: HashMap::new(),
             last_conn: 0,
+            schedule: None,
             has_not_let_in: false,
         }
     }

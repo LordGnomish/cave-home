@@ -27,7 +27,7 @@ Mosquitto's EPL test suite).
 | 3.1.1 codec | `codec.rs`, `packet.rs` | all 14 control packets (pre-existing base) |
 | 3.1.1 server side | `v311/inbound.rs`, `v311/outbound.rs` | whole CONNECT (§3.1), the checks a server owes a client's packets, mapping to and from the broker's 5.0 packets — see **MQTT 3.1.1 clients** |
 | 5.0 properties | `v5/property.rs` | §2.2.2 — 27 identifiers, dup detection, each property only in the packets Table 2-4 lists it for |
-| limits | `limits.rs` | properties in one block, topic filters in one packet — see **Network connections**; what a session keeps and how many are stored — see **Sessions**; how many retained messages are kept — see **Retained messages** |
+| limits | `limits.rs` | properties in one block, topic filters in one packet — see **Network connections**; what a session keeps and how many are stored — see **Sessions**; how many retained messages are kept — see **Retained messages**; how many connections there are — see **Network connections** |
 | 5.0 reason codes | `v5/reason.rs` | §2.4 full table + error classification |
 | 5.0 wire types | `v5/wire.rs` | §1.5 cursor primitives |
 | 5.0 packets | `v5/packet.rs`, `v5/codec.rs` | all 15 incl. AUTH; sub options; compact acks |
@@ -38,6 +38,7 @@ Mosquitto's EPL test suite).
 | router | `broker/mod.rs` | full QoS 0/1/2 both ways, LWT, takeover, No Local |
 | hooks | `broker/hooks.rs` | automation seam: observe + veto publish |
 | metrics | `metrics.rs` | counters/gauges + Prometheus exposition |
+| place on disk | `broker/kept.rs`, `storage/*`, `runtime/saving.rs` (feature) | what is there after a restart, and what a power cut costs — see **After a restart** |
 | bridge | `bridge.rs` | Mosquitto `topic` directive parse + prefix mapping |
 | runtime | `runtime/*` (feature) | TCP + TLS (rustls/ring) + WebSocket (§6); MQTT 5.0 and 3.1.1 clients side by side |
 | client inside the process | `runtime/local.rs`, `runtime/mailbox.rs` (feature); `Broker::{connect_local,publish_local}` | how the hub hears its devices and speaks to them — see **Clients inside the process** |
@@ -51,9 +52,10 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **470** unit/integration tests pass, 108
-  of them on sessions, Wills and topic rules (`tests/sessions/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+307** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **530** unit/integration tests pass, 113
+  of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
+  is there after a restart (`tests/storage/`).
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+338** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -73,7 +75,11 @@ and everything that takes time unit-testable without sockets.
   the memory it holds; 40 the sessions and the retained messages: 32 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody). 777 total; the tests of the wait for
+  for everybody; 28 what is there after a restart of the server, 16 of them
+  with real files, slow and broken disks and a program that is killed, and the
+  limits on connections, subscriptions and unreleased messages, a hook that
+  panics on a packet). 868 total; the
+  tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of Keep Alive about 9, those of the client inside the process about 3,
   those of the sessions about 6, those of the stop about 1. CI's workspace
@@ -280,8 +286,13 @@ carried out or has not touched the lock.
 - *A hook runs under this lock* (`BrokerHook`). It must not call the broker, the
   server or a client inside the process: the call would wait for the hook, and
   the hook for the call. It leaves word in a channel, and whoever reads that
-  publishes. If a hook panics, what it was asked about is not done, and the
-  broker goes on.
+  publishes.
+- *A hook that panics* costs what it was asked about and nothing else. The
+  message of a device is refused with 0x83 (Implementation specific error, 5.0
+  §3.4.2.1; a 3.1.1 client is answered as always), and the device is served as
+  before. `publish` of a client inside the process panics. What a hook is only
+  told of (a client connects, subscribes, leaves) has happened whatever the hook
+  does with it.
 
 The pins are `tests/runtime_turns.rs` and the tests in `runtime/local.rs`.
 
@@ -417,6 +428,37 @@ these limits a packet of the maximum packet size made of the smallest
 thing it can repeat takes memory for its frame and little else; four
 tests measure that (`tests/runtime_memory_*.rs`, one binary each because
 the peak resident memory of a process never goes down; `tests/memory/mod.rs`).
+
+**How many connections there are** (`runtime/seats.rs`; pinned by
+`tests/runtime_sessions/connections.rs`).
+
+| limit | default | set with | why |
+|---|---|---|---|
+| altogether | 512 | `Server::with_max_connections` | two hundred devices, each once more while the server has not noticed that a connection is lost, and a hundred for apps; a program has 1024 file descriptors unless it asks for more |
+| from one address | 256 | `Server::with_max_connections_per_address` | half of all: whatever one device does, the others have room, and a home that has one address altogether (a second router, a container) still fits |
+
+A connection counts from `accept` until its socket is closed. The client of one
+that is too many is heard out up to its CONNECT and told:
+
+| | altogether | from this address |
+|---|---|---|
+| 5.0 (§3.2.2.2) | CONNACK 0x89, Server busy | CONNACK 0x97, Quota exceeded |
+| 3.1.1 (§3.2.2.3) | CONNACK 0x03, Server unavailable | the same |
+
+- *A client identifier that is connected takes the place of its connection,* also
+  above the limits. A device whose connection was cut does not have to wait until
+  the server has noticed.
+- *Who cannot sign in is told that,* 0x86 as always, and not whether there is room
+  or whether a client identifier is connected.
+- *32 of these are heard out at a time.* A device that has its place back is not one
+  of them any more, so a whole home can come back at once. With the connections
+  that are being closed there are never more than twice the limit and 32. Any
+  others are closed at once without a
+  packet.
+- *The log has one line* for each of the two limits when it is reached, and the
+  next one when half of the places have been free.
+- An IPv6 address counts as it is, and not its network: all devices of a home
+  have the same one.
 
 **The wait for CONNECT.** `Server::with_connect_timeout(duration)`,
 default `DEFAULT_CONNECT_TIMEOUT` = 10 seconds (5.0 §3.1.4 and 3.1.1
@@ -566,16 +608,16 @@ What was decided where the standards leave room:
   first receiving a DISCONNECT packet with a Reason Code 0x00" (5.0
   §3.1.2.5), and 3.1.1 `[MQTT-3.1.2-8]` excepts only a DISCONNECT from the
   client. Both allow a server that shuts down to defer that "until a
-  subsequent restart" (§3.1.2.5). Deferring needs something that outlives the
-  process, and the broker keeps nothing on disk, so it does not defer. It
+  subsequent restart" (§3.1.2.5). It does not defer, with or without a place on disk. It
   hears of the lost connections when the registry is empty: a Will goes to
   the retained messages and the sessions, and to no client. The other order
   would send every subscriber the Will of every device of the home, for a
   moment in which none of them is broken, and a client that has been sent
   its DISCONNECT may not be sent a packet after it (5.0
-  `[MQTT-3.14.4-1]`). As the retained messages end with the process, a
-  client learns about the stop from its own connection. A Will that waits for
-  its Will Delay Interval goes with the server.
+  `[MQTT-3.14.4-1]`). A client learns about the stop from its own connection,
+  and with a place on disk it finds the Wills among the retained messages of the
+  next server. A Will that waits for its Will Delay Interval is kept there too,
+  and goes with the server where there is no such place.
 - *How it is built.* The hub has a flag that is set under the lock of the
   registry, after the registered connections have been closed: a CONNECT
   that comes later does not reach the broker. The accept loops, the
@@ -640,6 +682,19 @@ with the constants in `limits.rs`.
 | their memory | 16 MiB | `Server::with_max_waiting_bytes` | some are dropped; the newest waits whatever its size |
 | sessions stored for clients that are away | 1000 | `Server::with_max_stored_sessions` | the one ends whose client has been away longest |
 | the memory of the messages in them, together | 256 MiB | `Server::with_max_stored_bytes` | the one ends that takes the most |
+| subscriptions of a client | 4096 | `Server::with_max_subscriptions` | the one more is refused: SUBACK 0x97, Quota exceeded (5.0 §3.9.3), 0x80 for a 3.1.1 client; a filter it has already is not one more |
+| their memory | 1 MiB | `SessionLimits::max_subscription_bytes` | the same |
+| messages at QoS 2 a client leaves unreleased | 65 535, all the packet identifiers there are; a lower number holds for one connection, and twice that with those of earlier ones | `Server::with_receive_maximum` | its connection ends: DISCONNECT 0x93, Receive Maximum exceeded (5.0 §3.3.4), nothing for a 3.1.1 client; the message has reached nobody |
+
+The last limit is off by default, and the identifiers take 128 KiB at most. 5.0
+clients have to be told a lower number, which the CONNACK does (Receive Maximum,
+5.0 §3.2.2.3.3), and the tests of the hub program have the CONNACK of today byte
+by byte (`crates/cave-home-binary/tests/milestone_m1.rs`). Whoever changes these
+can lower the default; 1000 is well above what a client has under way in a round
+trip. A client that comes back releases what it had left before it sends
+anything new (§4.6), so it does not end like that again and again. The clients
+inside the process have none of the last three limits
+(`tests/sessions/quota.rs`).
 
 A message that waits counts as 552 bytes, its topic twice, its payload and its
 properties, one that is under way as 432 bytes and its buffers
@@ -747,7 +802,9 @@ happens: it waits for the one next moment (`Broker::next_due`, handed over in a
 it next to accepting connections, one at a time does (`Hub::keep_time`), and it
 ends with them. In the core nothing expires before it has been told the time.
 
-Not done: nothing is stored on disk, so all sessions end with the server. A
+Whether the sessions end with the server is a matter of **After a restart**.
+
+Not done: a
 QoS 0 message is not kept for a client that is away, which the standards leave
 open (§4.1).
 
@@ -768,9 +825,20 @@ and over TCP by `tests/runtime_sessions/retained.rs`).
 
 The defaults are what waits for one client (see **Sessions**) and what the
 queue of one connection takes. So whoever subscribes to `#` is sent all of it, at
-every QoS, and a connection is not closed because too much is retained. Whoever
+every QoS. Whoever
 raises them raises those, too. `RetainedLimits` has both for the core
 (`Broker::set_retained_limits`).
+
+A connection is not closed because too much is retained. At QoS 1 and 2 the
+messages wait in the session. At QoS 0 they come all at once and have a queue of
+their own (`Outbox::offer`), as long as the other one. What does not fit is left
+out and counted in `mqtt_deliveries_dropped_total`, and nothing else has less
+room for it. That can happen where filters overlap, as each brings a message once
+(5.0 §3.8.4): `#` and `home/#`, in one SUBSCRIBE or in two. The answer to a
+SUBSCRIBE has the first copy of every message in front of the second ones, so
+these are what is left out. A client that subscribes several times without
+reading can miss a message for which there was no room at all; at QoS 0 it
+cannot count on any (§4.3.1).
 
 | at the limit | |
 |---|---|
@@ -804,8 +872,145 @@ twice, its payload and its properties. In the store it takes a little less.
 `tests/runtime_memory_retained.rs` measures it: of 64 pictures of 1 MiB 14 are
 kept, and the process grows by 14 MiB.
 
-Not done: the retained messages are not stored on disk either, and are gone after
-a restart until the devices publish them again.
+## After a restart
+
+An update, or the power fails: afterwards the last word of every topic is there
+again, and a device that slept is sent what it has missed, if the server has a
+place on disk. Without one everything is as it was before there was one, and ends
+with the server.
+
+```rust
+let folder = Folder::at("/var/lib/cave-home/messaging");
+let server = Server::new(broker).with_storage(folder)?;   // after the limits, before anything else
+```
+
+**Who does what.** The core has no files. It remembers what has changed and hands
+it out (`broker/kept.rs`, `Broker::{restore,take_changes,take_pressing}`): keys
+without their history, so a topic with sixty messages since the last time is one
+change. `storage/journal.rs` writes that down and `storage/record.rs` says in what
+form. A `Disk` is where: twelve calls, five of them optional, `Folder` has real files, and the tests have
+one that fails, is slow or stops in the middle. `runtime/saving.rs` does it at the
+right moment, in a thread of its own.
+
+**What is kept.** Retained messages with their properties and what is left of
+their time. The sessions that outlast their connection: user, subscriptions, what
+waits, what is under way with its packet identifiers (it comes again with DUP 1),
+the identifiers of messages at QoS 2 from the client, who is away since when.
+Wills that are held back, and those of the clients that are connected. Not kept:
+sessions that end with their connection, clients inside the process, the metrics.
+
+**The file.** One file, `messages`, that only the user of the program may read.
+Changes are appended, each with a checksum, and what belongs together ends with a
+mark. What has no mark behind it does not count.
+
+| the power fails | afterwards |
+|---|---|
+| at any byte that is being written | the state before or the one after |
+| while a new file is written or takes the place of the old one | one of the two, whole |
+
+When more than half of the file and 4 MiB is not needed any more, all of it is
+written into a new file (`messages.new`), which takes the place of the old one
+once it is on disk. A value that is said again is not written again.
+
+`Folder` asks how much room there is (statvfs). A new file is begun earlier when
+there would soon be none for it. If there is none, the old file goes on: what has
+changed is written behind it, and what is gone by then is removed, as long as
+there is room for that. A disk that is really full is an error like any other.
+
+| at the start | |
+|---|---|
+| the end is damaged, as a power cut leaves it | it is cut off, with a line in the log |
+| it is damaged somewhere else (a whole change stands behind that) | what stands in front of it is there; the file stays as `messages.unreadable`, with a line in the log |
+| the disk does not give it | it is asked once more, and then as in the next line |
+| nothing can be read | the file is put aside as `messages.unreadable`, with a line in the log, and the home starts with nothing |
+| the file is from a newer version | it is left alone, and the start ends with a sentence that names it (`StorageError::Newer`) |
+
+**What a power cut costs.** No acknowledgement waits for the disk. Whoever kills
+the program or pulls the plug loses what has been said since the last write, also
+what has been acknowledged at QoS 1 and 2:
+
+| what | at most | in a quiet home |
+|---|---|---|
+| what is said once: the first retained message of a topic, a removal, a subscription, a session, a message for a client that is away | the last minute | the last second |
+| what is soon said again: the next retained message of a topic, what is under way to a client that is there, who is connected, Wills | the last five minutes | the same |
+
+Why not before the acknowledgement: then every message at QoS 1 is a write, and a
+home has sensors that send one every second. A stop costs nothing.
+`Server::with_save_times` sets the three times. (Mosquitto, by its manual, saves
+every half hour unless told otherwise.)
+
+The broker can therefore be a little behind its clients after a power cut, and
+goes on like this:
+
+- *Packet identifiers begin 40 503 further on* (of 65 536, by the golden ratio, so
+  that ten starts in a row are all far from each other). A client may still
+  have one that was given to it after the last write, and would take a new message
+  under it for the old one.
+- *A message at QoS 2 under an identifier that was not released* is taken for the
+  old one only if it has DUP 1. Without it the client has used the identifier
+  anew.
+- *A message at QoS 2 can come twice, or be lost,* if its exchange fell into the
+  time that is lost. That is the one promise of the standard (§4.3.3) a power cut
+  breaks.
+- The first two hold after every start, also after a stop: another server may have
+  gone on in between that could not write anything, and the file does not know.
+  (Two starts between which nothing could be written begin at the same
+  identifiers.)
+- *The Wills of the clients that were connected are published at the start* (5.0
+  and 3.1.1 §3.1.2.5). A device that comes back says so itself, and one that does
+  not is not taken for present. One that said goodbye in the minutes that are lost
+  is reported as gone, too.
+- *A client that was connected has left now:* its session lasts for its whole
+  interval from the start.
+
+**The calendar.** Moments are kept by the calendar, and what has ended while the
+hub was off has ended. If the calendar has been set back, or the hub has no clock
+of its own and begins somewhere in the past, no time is taken off: things last
+longer rather than shorter. If it was wrong when the file was written and is right
+afterwards, what is limited may end too early. When the calendar is set while the
+server runs, by more than ten seconds, everything is written anew.
+
+**The disk is slow, full or broken.** Devices do not notice it. The broker is asked
+for a thousand changes at a time, and nothing is written under its lock. After
+sixteen portions each next one may be twice as large, so that there is an end to
+it also when changes come faster than they are written. A disk
+that fails has one line in the log, and one more when it works again. It is tried
+again after a minute, then after two, up to an hour, each time with everything
+there is; the old file stays good meanwhile. `Server::stop` gives the disk 20
+seconds.
+
+**How much is written** (`tests/storage/day.rs`): a hundred devices, a meter that
+speaks every second, 20 plugs every ten seconds, 60 sensors every minute, 9 lamps
+and 10 valves that sleep and are sent a command every hour. That is 350 000
+messages in a day, all of them retained but the commands.
+
+| | writes | bytes in the file | on 4 KiB pages |
+|---|---|---|---|
+| a day | 486 | 5.2 MB | 8.0 MB |
+| an hour with one more client that wants everything at QoS 1 and stays away | 60 | 2.8 MB | 3.1 MB |
+
+As many writes of that size, each synced, were 7.2 MB from the program for the
+kernel (`/proc/self/io`) and 9.2 MB on the device on ext4, whatever else ran at
+that time included. A card inside erases larger blocks than that; how much it
+wears was not measured.
+
+**For `cave-home run`** (`crates/cave-home-binary/src/messaging.rs`) three lines
+are needed, and `Messaging::start` returns a `Result`:
+
+```rust
+use cave_home_mqtt::storage::Folder;
+let folder = Folder::at(data_dir.join("messaging"));
+let server = Server::new(broker).with_storage(folder).map_err(io::Error::other)?;
+```
+
+**One program, one folder.** The server has a lock (flock) on `messages.lock` in
+the folder. A second one does not start and says which process has it
+(`StorageError::InUse`). The system takes the lock away when the program ends,
+also when it is killed. A disk or a file system that has no locks does not keep a
+home from starting.
+
+Not done: there is no way to
+have an acknowledgement wait for the disk. The file is not encrypted.
 
 ## Topic rules
 

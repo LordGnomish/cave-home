@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, without_sign_in};
 use crate::error::{FreeAtHomeError, Result};
 use crate::event::{FreeAtHomeEvent, parse_ws_frame};
 use crate::metrics::Metrics;
@@ -83,7 +83,17 @@ impl FreeAtHomeClient {
         Url::parse(&config.rest_base_url())
             .ok()
             .filter(|url| is_plain && url.has_host())
-            .ok_or_else(|| FreeAtHomeError::Config(format!("`{}` is no address", config.host())))?;
+            .ok_or_else(|| {
+                let host = without_sign_in(config.host());
+                FreeAtHomeError::Config(if config.host().contains('@') {
+                    format!(
+                        "the name and the password have no place in the address `{host}`: they \
+                         are settings of their own"
+                    )
+                } else {
+                    format!("`{host}` is no address")
+                })
+            })?;
         let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(certificate.client().map_err(failed)?)
@@ -318,6 +328,9 @@ async fn read(mut response: reqwest::Response) -> Result<String> {
         return Err(FreeAtHomeError::Auth(format!(
             "SysAP rejected credentials ({status})"
         )));
+    }
+    if status.is_server_error() {
+        return Err(FreeAtHomeError::Failed(format!("SysAP returned {status}")));
     }
     if !status.is_success() {
         return Err(FreeAtHomeError::Refused(format!("SysAP returned {status}")));

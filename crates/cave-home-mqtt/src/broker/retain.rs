@@ -23,11 +23,13 @@
 //! into the store fits into a session with the same limits, and whoever
 //! subscribes to everything can be sent all of it.
 
+use crate::broker::kept::{Clock, KeptMessage, Pressing};
 use crate::broker::outgoing;
 use crate::broker::topic::topic_matches;
 use crate::limits::RetainedLimits;
 use crate::memory;
 use crate::packet::QoS;
+use crate::v5::packet::PublishV5;
 use crate::v5::property::Property;
 use bytes::Bytes;
 use std::collections::{BTreeSet, HashMap};
@@ -44,7 +46,7 @@ pub struct RetainedMessage {
 
 /// The memory `message` counts as on `topic`, in bytes. Both have the topic
 /// name, the store and the index of the messages whose time is limited.
-fn memory_of(topic: &str, message: &RetainedMessage) -> usize {
+pub(super) fn memory_of(topic: &str, message: &RetainedMessage) -> usize {
     outgoing::PLACE_WAITING
         + 2 * memory::allocation(topic.len())
         + memory::binary(&message.payload)
@@ -58,6 +60,20 @@ struct Stored {
     message: RetainedMessage,
     expires: Option<Instant>,
     bytes: usize,
+    /// Whether the topic had a message when it was last taken note of for the
+    /// place on disk.
+    noted: bool,
+}
+
+/// What has changed since it was last taken note of for the place on disk
+/// ([`RetainedStore::take_message`]).
+#[derive(Debug, Default)]
+struct News {
+    /// The topics that have another message, or none any more. One that had none
+    /// then and has none now is not here: nobody knows of it.
+    topics: BTreeSet<String>,
+    /// How soon it has to be on disk, once somebody has not asked yet.
+    pressing: Option<Pressing>,
 }
 
 /// Topic → retained message. Keys are exact Topic Names.
@@ -71,6 +87,8 @@ pub struct RetainedStore {
     bytes: usize,
     /// [`Self::is_full`].
     full: bool,
+    /// `None` when nobody keeps it.
+    news: Option<News>,
 }
 
 impl RetainedStore {
@@ -109,11 +127,44 @@ impl RetainedStore {
             return true;
         }
         let bytes = memory_of(topic, &message);
-        let had_one = self.remove(topic);
+        let before = self.remove(topic);
+        let had_one = before.is_some();
         if !self.has_room(bytes, had_one) {
+            if let Some(before) = before {
+                self.is_gone(topic, before.noted);
+            }
             self.full = true;
             return false;
         }
+        let news = self.news.as_ref();
+        let noted = match before {
+            Some(before) => before.noted,
+            // It is on the list only if there was one.
+            None => news.is_some_and(|news| news.topics.contains(topic)),
+        };
+        self.insert(topic, message, expires, noted);
+        if let Some(news) = &mut self.news {
+            news.topics.insert(topic.to_owned());
+            let pressing = if had_one {
+                Pressing::Later
+            } else {
+                Pressing::Soon
+            };
+            news.pressing = news.pressing.max(Some(pressing));
+        }
+        self.look_whether_half_is_free();
+        true
+    }
+
+    /// Put `message` on `topic`, which has none.
+    fn insert(
+        &mut self,
+        topic: &str,
+        message: RetainedMessage,
+        expires: Option<Instant>,
+        noted: bool,
+    ) {
+        let bytes = memory_of(topic, &message);
         self.expiring
             .extend(expires.map(|expires| (expires, topic.to_owned())));
         self.bytes += bytes;
@@ -121,10 +172,9 @@ impl RetainedStore {
             message,
             expires,
             bytes,
+            noted,
         };
         self.map.insert(topic.to_owned(), stored);
-        self.look_whether_half_is_free();
-        true
     }
 
     /// Whether there is room for a message that counts as `bytes`, on a topic
@@ -144,7 +194,8 @@ impl RetainedStore {
 
     /// Explicitly clear a topic's retained message.
     pub fn clear(&mut self, topic: &str) {
-        if self.remove(topic) {
+        if let Some(stored) = self.remove(topic) {
+            self.is_gone(topic, stored.noted);
             self.look_whether_half_is_free();
         }
     }
@@ -160,16 +211,91 @@ impl RetainedStore {
         }
     }
 
-    /// Take out the message on `topic`. Returns whether there was one.
-    fn remove(&mut self, topic: &str) -> bool {
-        let Some(stored) = self.map.remove(topic) else {
-            return false;
-        };
+    /// Take out the message on `topic` if there is one.
+    fn remove(&mut self, topic: &str) -> Option<Stored> {
+        let stored = self.map.remove(topic)?;
         self.bytes -= stored.bytes;
         if let Some(expires) = stored.expires {
             self.expiring.remove(&(expires, topic.to_owned()));
         }
-        true
+        Some(stored)
+    }
+
+    /// The message on `topic` has been taken out, and there is no other one.
+    /// Whether it had one when it was last taken note of is in `noted`.
+    fn is_gone(&mut self, topic: &str, noted: bool) {
+        let Some(news) = &mut self.news else {
+            return;
+        };
+        if noted {
+            news.topics.insert(topic.to_owned());
+            news.pressing = Some(Pressing::Soon);
+        } else {
+            news.topics.remove(topic);
+        }
+    }
+
+    // ---- The place on disk -----------------------------------------------
+
+    /// Somebody keeps the messages from now on, and nothing of them is on disk.
+    pub(super) fn all_is_new(&mut self) {
+        for stored in self.map.values_mut() {
+            stored.noted = false;
+        }
+        self.news = Some(News {
+            topics: self.map.keys().cloned().collect(),
+            pressing: None,
+        });
+    }
+
+    /// How soon that has to be on disk which has changed since this was last
+    /// asked; `None` when nothing has.
+    pub(super) fn take_pressing(&mut self) -> Option<Pressing> {
+        self.news.as_mut()?.pressing.take()
+    }
+
+    /// Take note of one topic that has another message or none any more, with
+    /// `clock` for its expiry.
+    pub(super) fn take_message(&mut self, clock: &Clock) -> Option<(String, Option<KeptMessage>)> {
+        let topic = self.news.as_mut()?.topics.pop_first()?;
+        let stored = self.map.get_mut(&topic);
+        let message = stored.map(|stored| {
+            stored.noted = true;
+            let message = stored.message.clone();
+            KeptMessage {
+                message: PublishV5 {
+                    topic: topic.clone(),
+                    qos: message.qos,
+                    retain: true,
+                    dup: false,
+                    packet_id: None,
+                    properties: message.properties,
+                    payload: message.payload,
+                },
+                expires: stored.expires.map(|expires| clock.date(expires)),
+            }
+        });
+        Some((topic, message))
+    }
+
+    /// Put back the message on `topic` that was taken note of, unless its time
+    /// is over or there is another one. It is not asked whether there is room:
+    /// there was, and what is stored stays ([`Self::set_limits`]).
+    pub(super) fn restore(&mut self, topic: &str, kept: KeptMessage, clock: &Clock) {
+        if self.map.contains_key(topic) {
+            return;
+        }
+        if kept.expires.is_some_and(|date| date <= clock.calendar) {
+            self.is_gone(topic, true);
+            return;
+        }
+        let message = RetainedMessage {
+            payload: kept.message.payload,
+            qos: kept.message.qos,
+            properties: kept.message.properties,
+        };
+        let expires = kept.expires.map(|date| clock.moment(date));
+        self.insert(topic, message, expires, true);
     }
 
     /// Whether a message has found no room, and more than half of the store has

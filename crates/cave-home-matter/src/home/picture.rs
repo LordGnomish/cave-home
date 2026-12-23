@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a device has said about itself, all of it.
+
+use crate::im::{Attribute, AttributeReport};
+use crate::tlv::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The clusters that say what a device is.
+pub const DESCRIPTOR: u32 = 0x1D;
+pub const BASIC: u32 = 0x28;
+pub const BRIDGED: u32 = 0x39;
+
+/// The features of a cluster, and the commands it understands: attributes that
+/// every cluster has (7.13).
+pub const FEATURES: u32 = 0xFFFC;
+pub const COMMANDS: u32 = 0xFFF9;
+
+/// The kinds of endpoints that are not a thing themselves.
+const AGGREGATOR: u32 = 0x0E;
+const BRIDGED_NODE: u32 = 0x13;
+
+/// How many attributes are kept of one device, and how many things in a list. A
+/// bridge with 200 lamps has 15000 of them.
+const MOST_ATTRIBUTES: usize = 50_000;
+const LONGEST_LIST: usize = 5_000;
+
+#[derive(Debug, Clone, Default)]
+pub struct Picture {
+    all: BTreeMap<Attribute, Value>,
+}
+
+/// What has changed in a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changes {
+    /// What these endpoints say, and nothing about what there is.
+    Of(BTreeSet<u16>),
+    All,
+}
+
+impl Changes {
+    fn add(&mut self, at: Attribute) {
+        // What there is, how it is called, and what belongs together.
+        let is_about_all = [DESCRIPTOR, BASIC, BRIDGED].contains(&at.cluster);
+        if is_about_all || at.attribute >= COMMANDS {
+            *self = Self::All;
+        } else if let Self::Of(endpoints) = self {
+            endpoints.insert(at.endpoint);
+        }
+    }
+}
+
+impl Picture {
+    /// Take in what the device says. Returns what is new.
+    pub fn take(&mut self, reports: Vec<AttributeReport>) -> Changes {
+        let mut changes = Changes::Of(BTreeSet::new());
+        for report in reports {
+            // A device may not want to tell something. What it has told before
+            // stays.
+            let Ok(value) = report.value else { continue };
+            if report.is_added {
+                if let Some(Value::Array(items)) = self.all.get_mut(&report.at) {
+                    if items.len() < LONGEST_LIST {
+                        items.push(value);
+                        changes.add(report.at);
+                    }
+                }
+                continue;
+            }
+            if self.all.get(&report.at) == Some(&value) {
+                continue;
+            }
+            if self.all.len() < MOST_ATTRIBUTES || self.all.contains_key(&report.at) {
+                // An entity can hang on whether something is there.
+                match self.all.insert(report.at, value) {
+                    Some(before) if before != Value::Null => changes.add(report.at),
+                    _ => changes = Changes::All,
+                }
+            }
+        }
+        changes
+    }
+
+    /// Whether the device has said nothing yet.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    pub fn get(&self, endpoint: u16, cluster: u32, attribute: u32) -> Option<&Value> {
+        self.all.get(&Attribute {
+            endpoint,
+            cluster,
+            attribute,
+        })
+    }
+
+    pub fn number<N: TryFrom<i128>>(
+        &self,
+        endpoint: u16,
+        cluster: u32,
+        attribute: u32,
+    ) -> Option<N> {
+        self.get(endpoint, cluster, attribute)?.number()
+    }
+
+    /// A text as one short line, `None` if there is nothing in it.
+    pub fn line(&self, endpoint: u16, cluster: u32, attribute: u32) -> Option<String> {
+        one_line(self.get(endpoint, cluster, attribute)?.text()?)
+    }
+
+    /// The numbers in a list, or the first ones of the structures in it.
+    fn numbers<N: TryFrom<i128>>(&self, endpoint: u16, attribute: u32) -> Vec<N> {
+        let items = self.get(endpoint, DESCRIPTOR, attribute);
+        let items = items.and_then(Value::items).unwrap_or_default();
+        let number = |item: &Value| item.get(0).unwrap_or(item).number();
+        items.iter().filter_map(number).collect()
+    }
+
+    /// What kinds of things `endpoint` says it is.
+    pub fn kinds(&self, endpoint: u16) -> Vec<u32> {
+        self.numbers(endpoint, 0)
+    }
+
+    pub fn parts(&self, endpoint: u16) -> Vec<u16> {
+        self.numbers(endpoint, 3)
+    }
+
+    /// The endpoints the device has now. A bridge may have had others before.
+    pub fn endpoints(&self) -> BTreeSet<u16> {
+        self.parts(0).into_iter().chain([0]).collect()
+    }
+
+    pub fn is_bridged(&self, endpoint: u16) -> bool {
+        self.kinds(endpoint).contains(&BRIDGED_NODE)
+    }
+
+    /// Whether the device has others behind it.
+    pub fn is_bridge(&self) -> bool {
+        let mut endpoints = self.endpoints().into_iter();
+        endpoints.any(|endpoint| self.kinds(endpoint).contains(&AGGREGATOR))
+    }
+
+    /// The endpoint that stands for the thing `endpoint` is a part of, which is
+    /// itself for most (`get_compose_parent` of Home Assistant).
+    pub fn whole(&self, endpoint: u16) -> u16 {
+        let is_whole = |other: &u16| {
+            *other != 0
+                && *other != endpoint
+                && !self.kinds(*other).contains(&AGGREGATOR)
+                && self.parts(*other).contains(&endpoint)
+        };
+        self.endpoints()
+            .into_iter()
+            .find(is_whole)
+            .unwrap_or(endpoint)
+    }
+
+    /// Whether another endpoint has this attribute as well.
+    pub fn is_repeated(&self, endpoint: u16, cluster: u32, attribute: u32) -> bool {
+        let mut endpoints = self.endpoints().into_iter();
+        endpoints.any(|other| other != endpoint && self.get(other, cluster, attribute).is_some())
+    }
+}
+
+/// How many characters of a name are kept. A page breaks a name into lines
+/// however long it is, and with this one a tile is still a tile among others.
+const LONGEST: usize = 64;
+
+/// `text` without line breaks and other characters that are no text, cut to
+/// [`LONGEST`]. `None` if nothing is left.
+pub fn one_line(text: &str) -> Option<String> {
+    let text = text.replace(char::is_control, " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line: String = words.join(" ").chars().take(LONGEST).collect();
+    let line = line.trim_end();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device can add to a list for ever, and it is not kept for ever.
+    #[test]
+    fn a_list_has_an_end() {
+        let at = Attribute {
+            endpoint: 1,
+            cluster: 2,
+            attribute: 3,
+        };
+        let report = |value, is_added| AttributeReport {
+            at,
+            value: Ok(value),
+            is_added,
+        };
+        let mut picture = Picture::default();
+        assert_eq!(
+            picture.take(vec![report(Value::Array(vec![]), false)]),
+            Changes::All
+        );
+        let more = || report(Value::from(1_u8), true);
+        let one = Changes::Of([1].into());
+        let taken = picture.take((0..LONGEST_LIST).map(|_| more()).collect());
+        assert_eq!(taken, one);
+        assert_eq!(picture.take(vec![more()]), Changes::Of([].into()));
+        let items = picture.get(1, 2, 3).and_then(Value::items);
+        assert_eq!(items.map(<[Value]>::len), Some(LONGEST_LIST));
+    }
+
+    #[test]
+    fn a_device_has_only_so_many_attributes() {
+        let report = |attribute| AttributeReport {
+            at: Attribute {
+                endpoint: 1,
+                cluster: 2,
+                attribute,
+            },
+            value: Ok(Value::from(attribute)),
+            is_added: false,
+        };
+        let mut picture = Picture::default();
+        let most = u32::try_from(MOST_ATTRIBUTES).unwrap_or(u32::MAX);
+        assert_eq!(picture.take((0..most).map(report).collect()), Changes::All);
+        assert_eq!(picture.take(vec![report(most)]), Changes::Of([].into()));
+        assert!(picture.get(1, 2, most).is_none());
+    }
+}
