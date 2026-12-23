@@ -2,6 +2,8 @@
 // Copyright 2026 cave-home contributors
 //! Error type for the free@home SysAP client.
 
+use std::path::PathBuf;
+
 use thiserror::Error;
 
 /// Anything that can go wrong talking to a System Access Point.
@@ -10,6 +12,12 @@ pub enum FreeAtHomeError {
     /// An HTTP/REST transport failure (connection, status, body).
     #[error("http transport error: {0}")]
     Http(String),
+    /// The SysAP has not answered in time.
+    #[error("no answer in time: {0}")]
+    Timeout(String),
+    /// The SysAP has answered, and has not done what was asked.
+    #[error("refused: {0}")]
+    Refused(String),
     /// A WebSocket transport or handshake failure.
     #[error("websocket error: {0}")]
     WebSocket(String),
@@ -22,6 +30,13 @@ pub enum FreeAtHomeError {
     /// A free@home domain rule was violated (wraps a `cave-home-free-home` error).
     #[error("free@home domain error: {0}")]
     Domain(String),
+    /// What is remembered about the SysAP in this file cannot be read.
+    #[error(
+        "the file `{}` about your free@home system cannot be read ({reason}) — put a saved copy back, \
+         or delete it: the next free@home system that answers at the address is then yours",
+        path.display()
+    )]
+    Stored { path: PathBuf, reason: String },
     /// The supplied configuration is invalid.
     #[error("configuration error: {0}")]
     Config(String),

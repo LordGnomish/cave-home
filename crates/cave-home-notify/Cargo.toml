@@ -44,6 +44,7 @@ runtime = [
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
+    "dep:socket2",
     "dep:thiserror",
     "dep:time",
     "dep:tokio",
@@ -81,6 +82,8 @@ reqwest     = { version = "0.12", default-features = false, features = ["json", 
 serde       = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json  = { version = "1", optional = true }
 sha2        = { version = "0.10", optional = true }
+# How long the system waits for a phone that does not confirm anything any more.
+socket2     = { version = "0.6", features = ["all"], optional = true }
 thiserror   = { version = "2", optional = true }
 time        = { version = "0.3", features = ["formatting", "macros", "parsing"], optional = true }
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "macros", "time"], optional = true }
