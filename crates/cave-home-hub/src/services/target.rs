@@ -6,7 +6,8 @@
 //! device, each of them one or several, and all of that together.
 //!
 //! A room has the entities that are placed in it and those of its devices that
-//! have no room of their own.
+//! have no room of their own. What only sets a device up
+//! ([`Home::add_setting`](crate::Home::add_setting)) is not among them.
 
 use crate::home::Inner;
 use cave_home_automation::state::valid_entity_id;
@@ -117,7 +118,9 @@ impl Target {
         if !(rooms.is_empty() && devices.is_empty()) {
             let is_meant =
                 |ids: &[String], id: Option<&String>| id.is_some_and(|id| ids.contains(id));
-            for entity in known.entities.list() {
+            // A setting is asked when it is named (`_include_entry`).
+            let used = known.entities.list().into_iter();
+            for entity in used.filter(|entity| entity.entity_category.is_none()) {
                 let room = known.area_of(&entity.entity_id).map(|room| room.id);
                 let device = entity.device_id.as_ref();
                 if is_meant(rooms, room.as_ref()) || is_meant(devices, device) {
