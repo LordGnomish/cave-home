@@ -388,13 +388,14 @@ mod tests {
             let streams = Arc::new(Streams::default());
             let stream = streams.open(SOMEBODY);
             let begun = Instant::now();
-            let waits = poll_fn(|context| stream.poll_next(context));
-            let then = async {
-                yield_now().await;
-                happens(&streams)
-            };
-            let (next, _others) = tokio::join!(timeout(Duration::from_secs(1), waits), then);
-            assert_eq!(next?, told);
+            // A task of its own runs again when somebody wakes it.
+            let waits = tokio::spawn(async move {
+                let next = poll_fn(|context| stream.poll_next(context));
+                timeout(Duration::from_secs(1), next).await
+            });
+            yield_now().await;
+            let _others = happens(&streams);
+            assert_eq!(waits.await??, told);
             assert_eq!(begun.elapsed(), Duration::ZERO);
         }
         Ok(())
