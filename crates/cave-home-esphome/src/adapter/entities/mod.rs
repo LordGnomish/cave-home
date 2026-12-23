@@ -409,8 +409,16 @@ mod tests {
             position: 1.0,
             ..CoverCommandRequest::default()
         };
-        let told = door.message(&Wish::Cover(CoverWish::Toggle));
-        assert_eq!(told, Ok(open.body()));
+        let press = Wish::Cover(CoverWish::Toggle);
+        assert_eq!(door.message(&press), Ok(open.body()));
+        // It opens, is stopped, and closes with the next press.
+        door.hears(is(1));
+        door.hears(is(0));
+        let close = CoverCommandRequest {
+            position: 0.0,
+            ..open
+        };
+        assert_eq!(door.message(&press), Ok(close.body()));
     }
 
     #[test]

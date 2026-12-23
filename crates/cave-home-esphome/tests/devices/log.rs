@@ -330,6 +330,13 @@ async fn a_door_that_is_not_there_is_left_out() -> TestResult {
         "{:?}",
         log.lines()
     );
+    // Whoever means all of them means those that are there.
+    hub.call("cover.open_cover", "all", serde_json::json!({}))
+        .await?;
+    garage.is_told::<CoverCommandRequest>().await?;
+    let lines = log.lines();
+    let count = lines.iter().filter(|line| line.contains("missing"));
+    assert_eq!(count.count(), 1, "{lines:?}");
     hub.stop().await
 }
 

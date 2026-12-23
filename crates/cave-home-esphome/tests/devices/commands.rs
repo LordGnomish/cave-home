@@ -4,8 +4,14 @@
 
 use crate::node::{Node, Setup};
 use crate::support::{Changes, Hub, Scratch, TestError, TestResult, at};
+use cave_home_automation::SupportsResponse;
+use cave_home_automation::service::service_handler;
+use cave_home_esphome::adapter::Esphome;
 use cave_home_esphome::messages::*;
+use cave_home_hub::{Home, HomeConfig};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 fn setup() -> Setup {
     Setup::new("garage-node", "Garage", "00:00:5E:00:53:26")
@@ -920,6 +926,36 @@ async fn all_of_a_kind_can_be_asked_at_once() -> TestResult {
     assert!(node.is_told::<CoverCommandRequest>().await?.stop);
     assert_eq!(node.commands_left(), 0);
     hub.stop().await
+}
+
+/// Another part of the program has covers of its own.
+#[tokio::test]
+async fn a_service_of_somebody_else_stays() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.path().to_owned(),
+    })?;
+    let asked = Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    let handler = service_handler(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        async { Ok(None) }
+    });
+    let services = home.services();
+    services.register("cover", "open_cover", handler, None, SupportsResponse::None);
+    let adapter = Esphome::start(Vec::new(), home.clone())?;
+    assert!(services.has_service("cover", "close_cover"));
+    services
+        .call("cover", "open_cover", None, None, false)
+        .await?;
+    adapter.stop().await;
+    assert!(!services.has_service("cover", "close_cover"));
+    services
+        .call("cover", "open_cover", None, None, false)
+        .await?;
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    home.stop().await?;
+    Ok(())
 }
 
 /// The services are there for as long as somebody answers them, and those of
