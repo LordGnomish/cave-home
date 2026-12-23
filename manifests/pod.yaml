@@ -1,12 +1,12 @@
 # Example workload for the single-binary cave-home control plane.
 #
-#   cargo run --bin cave-home server --data-dir "$HOME/cave-home-data"
-#                                             # start the node (apiserver :8123)
+#   cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
+#                                    # start the home (apiserver 127.0.0.1:6443)
 #   export KUBECONFIG=/dev/null
-#   kubectl --server=http://127.0.0.1:8123 apply -f manifests/pod.yaml
-#   kubectl --server=http://127.0.0.1:8123 get pods        # → nginx 1/1 Running
-#   kubectl --server=http://127.0.0.1:8123 logs nginx
-#   kubectl --server=http://127.0.0.1:8123 get pods --watch
+#   kubectl --server=http://127.0.0.1:6443 apply -f manifests/pod.yaml
+#   kubectl --server=http://127.0.0.1:6443 get pods        # → nginx 1/1 Running
+#   kubectl --server=http://127.0.0.1:6443 logs nginx
+#   kubectl --server=http://127.0.0.1:6443 get pods --watch
 #
 # The pod is scheduled to the local node and run through the in-process mock CRI.
 apiVersion: v1

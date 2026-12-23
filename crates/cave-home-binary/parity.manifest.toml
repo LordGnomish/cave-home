@@ -58,7 +58,7 @@ spec = "Layered node config: defaults < file < env < flags, deterministic merge"
 ours = "src/config.rs::{Config::from_layers,ConfigLayer::overlay}"
 
 [[mapped]]
-spec = "Node config model: name / role (hub|secondary|ml) / pillars / data dir / network bind / log level"
+spec = "Node config model: name / role (hub|secondary|ml) / pillars / data dir / address and port of the home itself / address and port for the devices / log level"
 ours = "src/config.rs::{Config,NodeRole,LogLevel}"
 
 [[mapped]]
@@ -66,15 +66,27 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run/serve, status, config check/show, node join/list, backup/restore, version, help)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
+
+[[mapped]]
+spec = "`run` starts the home: the same start as `server` / `serve`, with the same options and exit codes, under the name the household knows"
+ours = "src/main.rs::boot, src/cli.rs::Command::Run"
+
+[[mapped]]
+spec = "`run --plan` prints the bring-up plan, marks the parts a home does not start yet, and starts nothing: no port, no file, no folder"
+ours = "src/main.rs::show_plan, src/server.rs::starts, src/cli.rs::Command::Plan"
+
+[[mapped]]
+spec = "A command that is not ready yet (status, node list, node join, backup, restore) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
+ours = "src/main.rs::not_ready, src/cli.rs::help_text"
 
 [[mapped]]
 spec = "Arg-parse error cases → typed errors, no panic"
 ours = "src/cli.rs::ParseError"
 
 [[mapped]]
-spec = "Grandma-friendly help text (Charter §6.3, ADR-007) — no implementation jargon"
+spec = "Grandma-friendly help text (Charter §6.3, ADR-007) — no implementation jargon in the overview and on the pages of the household's commands; `server`, `agent` and `etcd` have pages that name the parts, and the overview does not list them"
 ours = "src/cli.rs::help_text"
 
 [[mapped]]
@@ -116,12 +128,16 @@ spec = "Per-component start/stop wiring with restart-on-failure + bounded restar
 ours = "src/supervisor.rs + src/lifecycle.rs"
 
 [[mapped]]
-spec = "Device messaging (Component::Broker, \"Device messaging\") in the hub's own process (Charter §5): the broker of cave-home-mqtt on plain TCP, on the address of --bind and a port of its own, for `server` / `serve` with the component; started after the control plane, stopped before it with every device disconnected; no such port for `agent`, `etcd` and the ml role's features"
+spec = "Device messaging (Component::Broker, \"Device messaging\") in the hub's own process (Charter §5): the broker of cave-home-mqtt on plain TCP, on an address and a port of its own, for `run` / `server` / `serve` with the component; started after the control plane, stopped before it with every device disconnected; no such port for `agent`, `etcd` and the ml role's features"
 ours = "src/messaging.rs + src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners}"
 
 [[mapped]]
-spec = "The port of the household's devices as a layered setting: 1883 by default, --device-port, 1 to 65535, not the port of the home itself"
-ours = "src/config.rs::Config::device_port, src/cli.rs (--device-port), src/config.rs::Config::summary"
+spec = "The address and the port for the household's devices as layered settings: 0.0.0.0 and 1883 by default, --device-bind, --device-port, 1 to 65535, not the port of the home itself; --bind does not move them"
+ours = "src/config.rs::Config::{device_addr,device_port}, src/cli.rs (--device-bind, --device-port), src/config.rs::Config::summary"
+
+[[mapped]]
+spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by default, where cavehomectl looks for it; --bind, --port. When other computers can reach it, the log says once at the start that whoever does can change the home, because it does not ask for a sign-in yet; it goes by the address of the socket and says nothing for 127.0.0.0/8 and ::1, nor when the listener asks for certificates (feature tls with a client CA)"
+ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
 spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
@@ -134,6 +150,26 @@ ours = "src/server.rs::{bind,prepare_messaging}"
 [[mapped]]
 spec = "A home keeps running through errors of accept(2) that pass, on both of its ports: one of a single connection, and that there is no room for another connection at the moment, which is waited out in pauses of 10 ms to a second. Only an error of the listening socket itself stops the home, with a failing exit code; the devices are disconnected first. For the home's own port the log says once that it cannot take new connections at the moment and once that it can again, in the words of the home (Charter §6.3)"
 ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs"
+
+[[unmapped]]
+area     = "The other parts of the plan in the running program: automations and rules, connected devices, cameras, voice control, the dashboard (Component::Core to Component::Portal)"
+priority = "next"
+note     = "Milestone M1 needs the automations and the dashboard. src/bootstrap.rs plans all of them; src/server.rs::starts says which parts a home starts, and `run --plan` marks the others as not ready yet."
+
+[[unmapped]]
+area     = "Options for a sign-in or TLS on the home's own port"
+priority = "next"
+note     = "The port asks nobody for a sign-in, so it is only open to programs on this computer unless --bind says otherwise. The listener can do TLS and ask for certificates (feature tls, RuntimeConfig::tls), and no option of the program turns that on yet."
+
+[[unmapped]]
+area     = "`agent` that joins another home, and `etcd` as a datastore of its own"
+priority = "later"
+note     = "`agent` starts the node-side parts next to an apiserver of its own; `etcd` starts what `server` starts, without the port for devices. Their pages in the help say so."
+
+[[unmapped]]
+area     = "The level of detail of the log (--log-level)"
+priority = "later"
+note     = "Parsed, validated and shown by `config show`; nothing reads it, and the help says that it makes no difference yet."
 
 [[unmapped]]
 area     = "Device messaging connected to the rest of the hub (automations, connected devices, the Portal)"
@@ -161,9 +197,9 @@ priority = "phase-1b"
 note     = "ADR-005: the binary is the unit of install/upgrade/rollback. The atomic-swap + health-gated rollback mechanics are filesystem/OS-bound and land with the deployment-bootstrap work; the health verdict they gate on is implemented here."
 
 [[unmapped]]
-area     = "Live `status` / `node list` / `backup` / `restore` execution"
+area     = "Live `status` / `node list` / `node join` / `backup` / `restore` execution"
 priority = "phase-1b"
-note     = "These verbs parse to typed Commands today; their action needs a running home (state to read, nodes to enumerate, snapshots to take). The command surface is complete; the execution is deferred with the runtime."
+note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate, snapshots to take). Until then each of them says that it is not ready yet and ends with exit code 1."
 
 [[unmapped]]
 area     = "Pre-7.1-kernel / 32-bit / legacy compatibility shims"
@@ -181,8 +217,12 @@ designed_for = "Config validation rejects bad name/data-dir/port/empty-component
 ours         = "src/config.rs::tests (bad_*_rejected, pillars_without_orchestration_rejected, ml_role_without_cameras_rejected)"
 
 [[spec_test]]
-designed_for = "argv parse for each subcommand + bad args + help routing"
-ours         = "src/cli.rs::tests (run_parses_all_flags, config_*, node_*, backup_*, restore_*, *help*)"
+designed_for = "argv parse for each subcommand + bad args + help routing: `run` takes every option of `server`, --plan belongs to `run` only, every command shows its page with --help"
+ours         = "src/cli.rs::tests (run_*, the_plan_*, config_*, node_*, backup_*, restore_*, *help*)"
+
+[[spec_test]]
+designed_for = "The help says what is true: every option is explained, with the default from src/config.rs; the commands and parts that are not ready yet are marked; every `cave-home ...` in it is a command"
+ours         = "src/cli.rs::tests (the_help_*, the_page_*, the_pages_*, the_overview_marks_the_commands_that_are_not_ready_yet)"
 
 [[spec_test]]
 designed_for = "Bring-up plan ordering + single-binary invariant (Charter §5)"
@@ -201,7 +241,7 @@ designed_for = "Build/version info never fabricates a git sha (env or \"unknown\
 ours         = "src/version.rs::tests (absent_sha_reports_unknown_not_fabricated, current_does_not_fabricate_a_sha)"
 
 [[spec_test]]
-designed_for = "Grandma-friendly text carries no implementation jargon (Charter §6.3)"
+designed_for = "Grandma-friendly text carries no implementation jargon (Charter §6.3): the overview and the pages of the household's commands"
 ours         = "src/cli.rs::tests::help_text_is_grandma_friendly + src/lib.rs::tests::friendly_names_carry_no_implementation_jargon"
 
 [[spec_test]]
@@ -225,9 +265,21 @@ designed_for = "The sign-in file: permissions from the first moment, form and st
 ours         = "tests/device_sign_in.rs::*"
 
 [[spec_test]]
+designed_for = "The commands of the program as processes: `run` starts a home that answers, takes a device and stops in order, and ends as `server` does when the home cannot start; `run --plan` shows the parts in their order with both ports taken, creates no folder and fails for a setting that is not valid; a command that is not ready yet fails with one sentence; the home's own port on 127.0.0.2 and the one for devices on 127.0.0.3, neither on the other's address"
+ours         = "tests/program.rs (the addresses of the two ports; `run`, and its plan; commands that are not ready yet)"
+
+[[spec_test]]
+designed_for = "What the log says about a home whose own port other computers can reach: for which addresses, IPv4 in IPv6 among them, once, not when it asks for certificates, in the words of the home"
+ours         = "src/server.rs::tests (a_home_that_*, the_log_says_*, what_a_home_says_*), tests/program.rs::a_home_for_this_computer_says_nothing_about_others"
+
+[[spec_test]]
 designed_for = "The program as a process: exit codes and messages, SIGTERM stops the devices first and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
 ours         = "tests/program.rs::*"
 
 [[spec_test]]
-designed_for = "The port for devices as a setting and as an option: default, order of the layers, port 0, the same port twice, `config show`, help and messages without technical words"
-ours         = "src/config.rs::tests (the port for the household's devices), src/cli.rs::tests (the_device_port_is_an_option_of_every_start, a_device_port_that_is_no_port_errors, the_help_explains_the_device_port_in_the_words_of_the_home)"
+designed_for = "The address and the port for devices as settings and as options: defaults, order of the layers, an empty address, port 0, the same port twice, `config show`, help and messages without technical words; --bind and --device-bind do not move each other's port"
+ours         = "src/config.rs::tests (the address and the port for the household's devices), src/cli.rs::tests (the_address_for_the_devices_is_an_option_of_every_start, an_address_for_the_devices_that_is_missing_errors, the_device_port_is_an_option_of_every_start, a_device_port_that_is_no_port_errors, the_help_explains_the_device_port_in_the_words_of_the_home), src/server.rs::tests::a_server_opens_each_of_its_ports_on_the_address_that_belongs_to_it"
+
+[[spec_test]]
+designed_for = "The home's own port at 127.0.0.1:6443 by default, in the settings, in RuntimeConfig::server and in `config show`"
+ours         = "src/config.rs::tests::the_home_itself_is_only_open_to_programs_on_this_computer_by_default, src/server.rs::tests::a_server_without_settings_listens_where_one_with_the_defaults_does, tests/program.rs::config_show_names_the_address_and_the_port_of_the_home_itself"

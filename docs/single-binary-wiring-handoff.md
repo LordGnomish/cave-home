@@ -65,6 +65,16 @@ No pods found.                                       # empty list
 now, on port 1883 or `--device-port`, and keeps the sign-in of the devices in
 its data folder. It needs a data folder it can write: `--data-dir`.)
 
+(2026-12-23, one change later: `cave-home run` starts what `cave-home server`
+starts; it only printed the bring-up plan before, which is `run --plan` now.
+The home's own port is on 127.0.0.1:6443 unless `--bind` and `--port` say
+otherwise, so `cavehomectl get nodes` finds the home without `--server`. The
+port for the devices has an address of its own, `--device-bind`, by default
+0.0.0.0. When other computers can reach the home's own port, the log says at
+the start what that means: the port asks nobody for a sign-in. `status`, `node
+list`, `node join`, `backup` and `restore` say that they are not ready yet and
+end with exit code 1.)
+
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.
 - **Gate:** `cargo clippy -p cave-home-binary --lib` clean on the new files.

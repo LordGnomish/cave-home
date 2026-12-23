@@ -4,7 +4,9 @@
 //! No `clap` (std-only). `argv` (the program name already stripped) is parsed
 //! into one of the supported subcommands plus its options. Help text is written
 //! in plain, grandma-friendly language (Charter §6.3): it talks about *your
-//! home*, not about pods, brokers, or manifests.
+//! home*, not about pods, brokers, or manifests. Only the pages of `server`,
+//! `agent` and `etcd` name the parts under the hood; the overview does not
+//! list these commands.
 
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
 use std::fmt;
