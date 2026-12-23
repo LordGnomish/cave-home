@@ -4,12 +4,14 @@
 //! Prometheus text exposition.
 
 use bytes::Bytes;
+use cave_home_mqtt::broker::outgoing::{Intake, Outgoing};
 use cave_home_mqtt::broker::retain::{RetainedMessage, RetainedStore};
 use cave_home_mqtt::broker::session::Session;
 use cave_home_mqtt::metrics::BrokerMetrics;
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::v5::packet::{PublishV5, RetainHandling, SubscriptionV5};
 use cave_home_mqtt::v5::property::Property;
+use std::num::NonZeroU16;
 
 // ---- retained store -------------------------------------------------------------
 
@@ -118,16 +120,19 @@ fn subscription(filter: &str, qos: QoS, no_local: bool) -> SubscriptionV5 {
     }
 }
 
-fn in_flight(packet_id: u16) -> PublishV5 {
-    PublishV5 {
+/// Send the client of `session` a message. Its packet identifier.
+fn sent(session: &mut Session, qos: QoS) -> Option<u16> {
+    let message = PublishV5 {
         topic: "t".to_owned(),
-        qos: QoS::AtLeastOnce,
+        qos,
         retain: false,
         dup: false,
-        packet_id: Some(packet_id),
+        packet_id: None,
         properties: vec![],
         payload: Bytes::new(),
-    }
+    };
+    session.outgoing.push(message, None);
+    session.outgoing.next_message(None)?.packet_id
 }
 
 #[test]
@@ -138,45 +143,52 @@ fn a_new_session_is_offline_and_empty() {
     assert_eq!(session.session_expiry_secs, 3600);
     assert!(!session.connected);
     assert_eq!(session.subscriptions, []);
-    assert_eq!(session.outgoing_unacked.len(), 0);
-    assert_eq!(session.outgoing_pubrel.len(), 0);
+    assert_eq!(session.outgoing.under_way(), 0);
     assert_eq!(session.incoming_qos2.len(), 0);
-    assert_eq!(session.queued.len(), 0);
+    assert_eq!(session.outgoing.waiting(), 0);
 }
 
 #[test]
 fn packet_identifiers_count_up_from_one_and_skip_zero_when_wrapping() {
-    let mut session = Session::new("c".to_owned(), 0);
+    let mut outgoing = Outgoing::default();
     for expected in 1..=u16::MAX {
-        assert_eq!(session.next_id(), expected);
+        assert_eq!(outgoing.next_id(), Some(expected));
     }
     // §2.2.1: a packet identifier is never zero.
-    assert_eq!(session.next_id(), 1);
-    assert_eq!(session.next_id(), 2);
+    assert_eq!(outgoing.next_id(), Some(1));
+    assert_eq!(outgoing.next_id(), Some(2));
 }
 
 #[test]
 fn packet_identifiers_skip_those_still_in_flight() {
     let mut session = Session::new("c".to_owned(), 0);
-    session.outgoing_unacked.insert(1, in_flight(1));
-    session.outgoing_unacked.insert(2, in_flight(2));
-    session.outgoing_pubrel.insert(3);
+    session.outgoing.connect(Intake {
+        places: NonZeroU16::MAX,
+        bytes: usize::MAX,
+        max_packet_size: None,
+    });
+    assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(1));
+    assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(2));
+    // 3 has reached PUBREC and waits for the PUBCOMP.
+    assert_eq!(sent(&mut session, QoS::ExactlyOnce), Some(3));
+    session.outgoing.received(3, true);
     // Inbound QoS 2 identifiers belong to the client's own number space.
     session.incoming_qos2.insert(4);
-    assert_eq!(session.next_id(), 4);
-    assert_eq!(session.next_id(), 5);
-
-    session
-        .outgoing_unacked
-        .insert(u16::MAX, in_flight(u16::MAX));
-    session.outgoing_unacked.remove(&2);
-    let mut last = 5;
-    while last < u16::MAX - 1 {
-        last = session.next_id();
+    assert_eq!(session.outgoing.next_id(), Some(4));
+    assert_eq!(session.outgoing.next_id(), Some(5));
+    // Once around: 1, 2 and 3 are passed over.
+    for expected in 6..=u16::MAX {
+        assert_eq!(session.outgoing.next_id(), Some(expected));
     }
-    assert_eq!(last, u16::MAX - 1);
+    assert_eq!(session.outgoing.next_id(), Some(4));
+
+    session.outgoing.acknowledged(2);
+    for expected in 5..u16::MAX {
+        assert_eq!(session.outgoing.next_id(), Some(expected));
+    }
+    assert_eq!(sent(&mut session, QoS::AtLeastOnce), Some(u16::MAX));
     // 65535 and 1 are in flight, 0 is never used, 2 has been acknowledged.
-    assert_eq!(session.next_id(), 2);
+    assert_eq!(session.outgoing.next_id(), Some(2));
 }
 
 #[test]
@@ -223,6 +235,7 @@ fn metrics_start_at_zero_and_count_each_event() {
             messages_received: 0,
             messages_sent: 0,
             messages_dropped: 0,
+            deliveries_dropped: 0,
             bytes_received: 0,
             bytes_sent: 0,
             retained_messages: 0,
@@ -238,6 +251,9 @@ fn metrics_start_at_zero_and_count_each_event() {
     metrics.on_message_sent(8);
     metrics.on_message_sent(1);
     metrics.on_message_dropped();
+    metrics.on_deliveries_dropped(4);
+    metrics.on_deliveries_dropped(0);
+    metrics.on_deliveries_dropped(2);
     metrics.set_retained(3);
     metrics.set_subscriptions(5);
     assert_eq!(
@@ -248,6 +264,7 @@ fn metrics_start_at_zero_and_count_each_event() {
             messages_received: 2,
             messages_sent: 3,
             messages_dropped: 1,
+            deliveries_dropped: 6,
             bytes_received: 10,
             bytes_sent: 17,
             retained_messages: 3,
@@ -274,6 +291,7 @@ fn prometheus_exposition_is_byte_exact() {
         messages_received: 3,
         messages_sent: 4,
         messages_dropped: 5,
+        deliveries_dropped: 9,
         bytes_received: 6,
         bytes_sent: 7,
         retained_messages: 8,
@@ -295,6 +313,9 @@ mqtt_messages_sent_total 4
 # HELP mqtt_messages_dropped_total PUBLISH packets dropped.
 # TYPE mqtt_messages_dropped_total counter
 mqtt_messages_dropped_total 5
+# HELP mqtt_deliveries_dropped_total Messages dropped on their way to a subscriber.
+# TYPE mqtt_deliveries_dropped_total counter
+mqtt_deliveries_dropped_total 9
 # HELP mqtt_bytes_received_total Payload bytes received.
 # TYPE mqtt_bytes_received_total counter
 mqtt_bytes_received_total 6

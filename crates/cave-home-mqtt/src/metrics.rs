@@ -22,6 +22,12 @@ pub struct BrokerMetrics {
     pub messages_sent: u64,
     /// Counter — PUBLISH packets dropped (denied / no subscriber, `QoS` 0).
     pub messages_dropped: u64,
+    /// Counter — messages dropped on their way to a subscriber: more waited for
+    /// it than its session keeps, its session had to go because too much was
+    /// stored, or it does not take packets of that size. A message that is
+    /// dropped for two subscribers counts twice. One whose Message Expiry
+    /// Interval has passed does not count: its publisher wanted it to go.
+    pub deliveries_dropped: u64,
     /// Counter — payload bytes received.
     pub bytes_received: u64,
     /// Counter — payload bytes delivered.
@@ -54,6 +60,10 @@ impl BrokerMetrics {
 
     pub const fn on_message_dropped(&mut self) {
         self.messages_dropped += 1;
+    }
+
+    pub const fn on_deliveries_dropped(&mut self, count: u64) {
+        self.deliveries_dropped += count;
     }
 
     pub const fn set_retained(&mut self, n: u64) {
@@ -95,6 +105,11 @@ impl BrokerMetrics {
                 "PUBLISH packets dropped.",
             ),
             (
+                "mqtt_deliveries_dropped_total",
+                "counter",
+                "Messages dropped on their way to a subscriber.",
+            ),
+            (
                 "mqtt_bytes_received_total",
                 "counter",
                 "Payload bytes received.",
@@ -117,6 +132,7 @@ impl BrokerMetrics {
             "mqtt_messages_received_total" => self.messages_received,
             "mqtt_messages_sent_total" => self.messages_sent,
             "mqtt_messages_dropped_total" => self.messages_dropped,
+            "mqtt_deliveries_dropped_total" => self.deliveries_dropped,
             "mqtt_bytes_received_total" => self.bytes_received,
             "mqtt_bytes_sent_total" => self.bytes_sent,
             "mqtt_retained_messages" => self.retained_messages,
