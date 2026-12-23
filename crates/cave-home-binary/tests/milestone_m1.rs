@@ -31,8 +31,8 @@ use cave_home_binary::server::{
 };
 use cave_home_binary::sign_in::FILE_NAME;
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, NewEntity,
-    Refused,
+    Attributes, BoxFuture, Command, Context, Control, ControlError, DataFolder, Event, EventOrigin,
+    NewEntity, Refused,
 };
 use scratch::Scratch;
 use serde_json::json;
@@ -590,6 +590,38 @@ async fn a_home_core_runs_where_the_household_starts_its_home() -> TestResult {
     Ok(())
 }
 
+/// Whatever a node keeps in the data folder, one program at a time does that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_with_files_does_not_start_when_its_folder_is_taken() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let taken = DataFolder::take(data_dir.path())?;
+    let hub = settings(NodeRole::Hub, data_dir.path());
+    let hub_with = |part| {
+        let mut flags = hub.clone();
+        flags.components = Some(BTreeSet::from([Component::Orchestration, part]));
+        flags
+    };
+    for flags in [
+        &hub,
+        &hub_with(Component::Core),
+        &hub_with(Component::Broker),
+    ] {
+        let started = has_a_home_core(ServeRole::Server, flags).await;
+        let error = started.err().ok_or("it has started")?;
+        assert!(error.to_string().contains("another cave-home"), "{error}");
+    }
+    // Before anything was read or created.
+    assert_eq!(std::fs::read_dir(data_dir.path())?.count(), 0);
+    // These keep nothing in there.
+    let helper = settings(NodeRole::Ml, data_dir.path());
+    has_a_home_core(ServeRole::Agent, &hub).await?;
+    has_a_home_core(ServeRole::Etcd, &hub).await?;
+    has_a_home_core(ServeRole::Server, &helper).await?;
+    drop(taken);
+    assert!(has_a_home_core(ServeRole::Server, &hub).await?);
+    Ok(())
+}
+
 // ---- where no device connects ---------------------------------------------------------
 
 /// Start a node whose port for the devices is in use, by this test: it
@@ -919,6 +951,8 @@ async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -
     display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
     // The home core, which speaks to the devices, has stopped before them.
     assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
+    // The data folder is not free before everything has.
+    assert!(DataFolder::take(data_dir.path()).is_err());
     // One of them is for a hub that stops everything else at the same time
     // or before: its own port is closed by then.
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -929,6 +963,7 @@ async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -
     within("the stop of the hub", running).await???;
     TcpListener::bind(api).await?;
     TcpListener::bind(devices).await?;
+    DataFolder::take(data_dir.path())?;
     drop(lamp);
     Ok(())
 }
