@@ -170,7 +170,13 @@ fn not_ready(sentence: &str) -> ExitCode {
 fn check_config(flags: &ConfigLayer) -> ExitCode {
     let is_the_service = flags.data_dir.is_none();
     let started = if is_the_service {
-        of_the_household()
+        of_the_household().and_then(|cfg| {
+            let refused = options::refused_port(&cfg, options::first_port());
+            refused.map_or(Ok(cfg), |refused| {
+                eprintln!("cave-home: in {}: {refused}", options::PATH);
+                Err(ExitCode::FAILURE)
+            })
+        })
     } else {
         resolve(Some(flags))
     };
