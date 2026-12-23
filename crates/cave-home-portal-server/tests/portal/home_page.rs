@@ -21,6 +21,8 @@ async fn every_page_has_the_name_of_the_home() -> TestResult {
     ] {
         let folder = Scratch::new()?;
         let hub = Hub::start_called(name, folder.path()).await?;
+        let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
+        let room = hub.home.areas().create("Attic")?.id;
         let mut browser = hub.signed_in(language).await?;
         let home = browser.get("/").await?.body;
         for part in ["<title>", "<h1 dir=\"auto\">"] {
@@ -28,8 +30,17 @@ async fn every_page_has_the_name_of_the_home() -> TestResult {
         }
         let entrance = hub.browser(language).get("/sign-in").await?.body;
         let problem = browser.get("/attic").await?.body;
-        for page in [entrance, problem] {
+        let gone = browser.get("/device/light.none").await?.body;
+        let way_out = browser.get("/sign-out").await?.body;
+        for page in [entrance, problem, gone, way_out] {
             for part in [" – ", "<bdi>"] {
+                assert!(page.contains(&format!("{part}{shown}</")), "{page}");
+            }
+        }
+        // On these the link to the home is called like it.
+        for address in [format!("/device/{lamp}"), format!("/room/{room}")] {
+            let page = browser.get(&address).await?.body;
+            for part in [" – ", "<span dir=\"auto\">"] {
                 assert!(page.contains(&format!("{part}{shown}</")), "{page}");
             }
         }
