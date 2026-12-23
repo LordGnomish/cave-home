@@ -13,6 +13,7 @@ mod identifiers;
 mod in_flight;
 mod message_expiry;
 mod packet_size;
+mod quota;
 mod repeated;
 mod resume;
 mod together;
