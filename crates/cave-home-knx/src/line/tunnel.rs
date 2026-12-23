@@ -36,9 +36,8 @@ pub enum News {
     /// This telegram was on the bus.
     Sent(u64),
     NotSent(u64, NotSent),
-    /// This telegram of the hub was on the bus, although nobody has said so in
-    /// time.
-    Late(GroupTelegram),
+    /// This one was on the bus after all: nobody has said so in time.
+    Late(u64),
     /// A router was too slow and has lost so many telegrams.
     RouterLost(u16),
     /// Somebody speaks and wants a key for it.
@@ -63,7 +62,7 @@ pub struct Tunnel {
     waiting: VecDeque<(u64, GroupTelegram)>,
     under_way: Option<UnderWay>,
     /// The last one that nobody has confirmed in time.
-    unconfirmed: Option<GroupTelegram>,
+    unconfirmed: Option<(u64, GroupTelegram)>,
     /// When the frame that is missing has to be there.
     missing: Option<Instant>,
     pub out: VecDeque<Out>,
@@ -318,9 +317,9 @@ impl Tunnel {
         let Some(under_way) = under_way.filter(|sent| is_for(&sent.telegram)) else {
             // Whoever wanted it has been told that nobody knows. Now somebody
             // does.
-            if let Some(late) = self.unconfirmed.take_if(|late| is_for(late)) {
+            if let Some((ticket, _)) = self.unconfirmed.take_if(|(_, late)| is_for(late)) {
                 if !confirmation.failed {
-                    self.news.push_back(News::Late(late));
+                    self.news.push_back(News::Late(ticket));
                 }
             }
             return;
@@ -358,7 +357,7 @@ impl Tunnel {
         }) = self.under_way.take()
         {
             if result == Err(NotSent::NotConfirmed) {
-                self.unconfirmed = Some(telegram);
+                self.unconfirmed = Some((ticket, telegram));
             }
             self.news.push_back(match result {
                 Ok(()) => News::Sent(ticket),

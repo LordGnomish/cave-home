@@ -249,7 +249,7 @@ fn a_late_confirmation_is_not_mistaken_for_another() -> TestResult {
     talk.acks(1);
     talk.confirms(telegram(1)?, 0, false)?;
     // It was on the bus after all, and the home hears of it once.
-    assert_eq!(talk.news(), [News::Late(telegram(1)?)]);
+    assert_eq!(talk.news(), [News::Late(1)]);
     // The same group, and another value, or another service.
     let mut off = telegram(2)?;
     off.payload = Payload::Small(0);

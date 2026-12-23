@@ -64,7 +64,7 @@ pub trait Thing: Send {
     /// The groups it wants to be asked, and when.
     fn questions(&self) -> Vec<(GroupAddress, Sync)>;
 
-    /// Somebody has said `telegram`; `is_own` if it was the hub.
+    /// Somebody has said `telegram`; `is_own` if it was the hub for this thing.
     fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, now: Instant) -> Heard;
 
     /// Its state and its attributes. `None` for the state is one nobody knows.
@@ -88,11 +88,11 @@ pub trait Thing: Send {
         Vec::new()
     }
 
-    /// Something it wanted to say to `group` does not get to the bus.
-    fn is_not_sent(&mut self, _group: GroupAddress) {}
+    /// What it wanted to say to `group` was on the bus, or will not be.
+    fn is_over(&mut self, _group: GroupAddress) {}
 
-    /// What it has said by itself did not get to the bus: what of it is to be
-    /// said once more.
+    /// What it has said by itself is not on the bus yet: what of it is still to be
+    /// said.
     fn once_more(&self) -> Vec<Say> {
         Vec::new()
     }

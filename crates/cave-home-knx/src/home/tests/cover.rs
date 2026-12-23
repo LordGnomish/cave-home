@@ -56,6 +56,9 @@ impl Bench {
             service: GroupService::Write,
             payload,
         };
+        if is_own {
+            self.blind.is_over(telegram.destination);
+        }
         Ok(self.blind.hear(&telegram, is_own, self.now))
     }
 
@@ -149,9 +152,9 @@ fn no_stop_behind_a_newer_command() -> TestResult {
     bench.wants(80);
     assert_eq!(bench.waits(200), []);
     // Something else that does not come through is not meant.
-    bench.blind.is_not_sent(GroupAddress::parse(STEP)?);
+    bench.blind.is_over(GroupAddress::parse(STEP)?);
     assert_eq!(bench.waits(1), []);
-    bench.blind.is_not_sent(GroupAddress::parse(LONG)?);
+    bench.blind.is_over(GroupAddress::parse(LONG)?);
     assert_eq!(bench.waits(1), one(STEP, UP));
     Ok(())
 }

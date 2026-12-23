@@ -14,6 +14,16 @@ pub enum Direction {
     Down,
 }
 
+impl Direction {
+    /// Where it leads.
+    pub const fn end(self) -> u8 {
+        match self {
+            Self::Up => 0,
+            Self::Down => 100,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Travel {
     /// From one end to the other.

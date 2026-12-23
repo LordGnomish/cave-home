@@ -47,6 +47,8 @@ pub struct House {
     /// they are here, a newer value can take the place of an older one.
     waiting: VecDeque<u64>,
     in_line: Option<u64>,
+    /// The last one that nobody has confirmed in time, and whose it was.
+    late: Option<(u64, GroupTelegram, Option<usize>)>,
     next_ticket: u64,
     /// What people wait for, by number.
     orders: HashMap<u64, Waiting>,
@@ -91,6 +93,18 @@ struct Told {
     has_lost: bool,
 }
 
+impl By {
+    /// The thing that has said it. With several orders it is the one of the
+    /// newest, whose value it is.
+    fn place(&self) -> Option<usize> {
+        match self {
+            Self::Orders(orders) => orders.first().map(|(_, place)| *place),
+            Self::Thing { place, .. } => Some(*place),
+            Self::House => None,
+        }
+    }
+}
+
 impl House {
     pub fn new(way: String, entities: Vec<Entity>, pace: Pace) -> Self {
         let mut listeners: HashMap<u16, Vec<usize>> = HashMap::new();
@@ -120,6 +134,7 @@ impl House {
             next_order: 0,
             waiting: VecDeque::new(),
             in_line: None,
+            late: None,
             told: Told::default(),
         }
     }
@@ -141,10 +156,7 @@ impl House {
                 }
             }
             LineEvent::Down(trouble) => self.down(trouble)?,
-            LineEvent::Telegram(telegram) => {
-                let is_own = telegram.source.raw() == self.own.raw();
-                self.hear(&telegram, is_own, now)?;
-            }
+            LineEvent::Telegram(telegram) => self.hear(&telegram, None, now)?,
             LineEvent::Sent(ticket) => {
                 if let Some(UnderWay { telegram, by, .. }) = self.take(ticket) {
                     if telegram.service == GroupService::Read {
@@ -152,7 +164,8 @@ impl House {
                     } else {
                         // It was on the bus like any other, and those who
                         // listen there have heard it.
-                        self.hear(&telegram, true, now)?;
+                        self.is_over(&by, telegram.destination);
+                        self.hear(&telegram, by.place(), now)?;
                     }
                     self.is_done(&by, None);
                 }
@@ -164,10 +177,21 @@ impl House {
                     if telegram.service == GroupService::Read && is_there {
                         self.asking.is_not_asked(group, now);
                     }
-                    self.is_not_sent(&by, group);
+                    self.is_over(&by, group);
                     self.is_done(&by, Some(why));
+                    if why == NotSent::NotConfirmed {
+                        self.late = Some((ticket, telegram, by.place()));
+                    }
                     if let (By::Thing { place, times }, true) = (by, is_there) {
                         self.again(place, times, group, now)?;
+                    }
+                }
+            }
+            LineEvent::Late(ticket) => {
+                let late = self.late.take_if(|(late, ..)| *late == ticket);
+                if let Some((_, telegram, place)) = late {
+                    if telegram.service != GroupService::Read {
+                        self.hear(&telegram, place, now)?;
                     }
                 }
             }
@@ -201,11 +225,12 @@ impl House {
         Ok(())
     }
 
-    /// `telegram` was on the bus.
+    /// `telegram` was on the bus. The thing at `own` has wanted it, if it is from
+    /// the hub.
     fn hear(
         &mut self,
         telegram: &GroupTelegram,
-        is_own: bool,
+        own: Option<usize>,
         now: Instant,
     ) -> Result<(), Refused> {
         let group = telegram.destination;
@@ -223,7 +248,7 @@ impl House {
                 check,
                 is_unfit,
                 say,
-            } = entity.thing.hear(telegram, is_own, now);
+            } = entity.thing.hear(telegram, own == Some(place), now);
             for group in check {
                 self.asking.check(group, now + self.pace.check);
             }
@@ -299,12 +324,10 @@ impl House {
         }
     }
 
-    /// The things that wanted something of `group` know that it is not said.
-    fn is_not_sent(&mut self, by: &By, group: GroupAddress) {
-        if let By::Orders(orders) = by {
-            for (_, place) in orders {
-                self.entities[*place].thing.is_not_sent(group);
-            }
+    /// The thing that wanted something of `group` does not wait for it any more.
+    fn is_over(&mut self, by: &By, group: GroupAddress) {
+        if let Some(place) = by.place() {
+            self.entities[place].thing.is_over(group);
         }
     }
 
@@ -365,7 +388,7 @@ impl House {
             let older = older.and_then(|older| self.waiting.remove(older));
             let older = older.and_then(|ticket| self.under_way.remove(&ticket));
             if let Some(UnderWay { by: older, .. }) = older {
-                self.is_not_sent(&older, say.to);
+                self.is_over(&older, say.to);
                 if let By::Orders(older) = older {
                     orders.extend(older);
                 }
@@ -398,7 +421,13 @@ impl House {
                     let waiting = self.orders.get(number);
                     waiting.is_some_and(|one| one.has_begun || !one.answer.is_closed())
                 }),
-                By::Thing { .. } | By::House => true,
+                // It may have been overtaken: what stops one movement would
+                // stop the next one as well.
+                By::Thing { place, .. } => {
+                    let thing = &self.entities[*place].thing;
+                    !thing.once_more().is_empty()
+                }
+                By::House => true,
             };
             if is_wanted {
                 if let By::Orders(orders) = &sent.by {
@@ -412,7 +441,7 @@ impl House {
                 return Some((ticket, telegram));
             }
             if let Some(UnderWay { by, .. }) = self.under_way.remove(&ticket) {
-                self.is_not_sent(&by, telegram.destination);
+                self.is_over(&by, telegram.destination);
                 self.is_done(&by, Some(NotSent::NoConnection));
             }
         }
