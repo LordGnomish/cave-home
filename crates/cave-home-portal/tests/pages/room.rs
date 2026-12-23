@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page of a room, and the buttons for everything of one kind at once.
 
-use crate::html::Element;
+use crate::html::{self, Element};
 use crate::serving::script;
-use crate::{FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room};
+use crate::{FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room, pages};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::label::Lang;
+use cave_home_portal::page::RoomView;
 use cave_home_portal::serving::{self, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::together::{Together, is_blind};
@@ -131,6 +132,40 @@ fn a_room_with_nothing_in_it_says_how_that_changes() -> TestResult {
     Ok(())
 }
 
+/// A robot is in it, and no page has a tile for one. The room is not empty, so
+/// there is no button to remove it.
+#[test]
+fn a_room_with_something_that_no_page_shows_says_so() -> TestResult {
+    let room = Area::new("spare", "Zimmer-C", "door");
+    for (lang, says) in [
+        (
+            Lang::En,
+            "There is something in this room that has no page here yet.",
+        ),
+        (
+            Lang::De,
+            "In diesem Raum ist etwas, das hier noch keine Seite hat.",
+        ),
+        (
+            Lang::Tr,
+            "Bu odada burada henüz sayfası olmayan bir şey var.",
+        ),
+    ] {
+        let theme = Theme::default_in(lang);
+        let page = html::document(&pages(&theme, lang).room(&RoomView {
+            room: &room,
+            devices: &[],
+            states: &States::new(),
+            is_empty: false,
+        }))?;
+        let main = page.only("main")?;
+        assert!(main.words().contains(says), "{}", main.words());
+        assert!(!main.words().contains(words::EMPTY_ROOM.text(lang)));
+        assert!(!main.words().contains(words::REMOVE_ROOM.text(lang)));
+    }
+    Ok(())
+}
+
 /// A room that nobody needs any more. One with something in it has no button to
 /// remove it.
 #[test]
@@ -184,16 +219,17 @@ fn whoever_removes_a_room_is_on_the_way_home() -> TestResult {
     Ok(())
 }
 
-/// The home has a tile for everything, so a room without a device is not on its
-/// page. Its name is at the end, because nothing else leads to it.
+/// A room without a tile is not on the page of the home. Its name is at the end,
+/// because nothing else leads to it. It need not be empty: a robot has no tile
+/// yet.
 #[test]
-fn the_home_names_its_empty_rooms_at_the_end() -> TestResult {
+fn the_home_names_the_rooms_without_a_tile_at_the_end() -> TestResult {
     let (mut home, states) = furnished();
     home.add_area(Area::new("attic", " ", "door"));
     for (lang, says, unnamed) in [
-        (Lang::En, "Empty rooms", "Room without a name"),
-        (Lang::De, "Leere Räume", "Raum ohne Namen"),
-        (Lang::Tr, "Boş odalar", "Adsız oda"),
+        (Lang::En, "Other rooms", "Room without a name"),
+        (Lang::De, "Weitere Räume", "Raum ohne Namen"),
+        (Lang::Tr, "Diğer odalar", "Adsız oda"),
     ] {
         let page = page_of(&home, &states, lang)?;
         let last = page
@@ -218,7 +254,7 @@ fn the_home_names_its_empty_rooms_at_the_end() -> TestResult {
     // A home without one, and one without any device.
     let (home, states) = home_with(1, 0, 0);
     let page = page_of(&home, &states, Lang::En)?;
-    assert!(!page.words().contains("Empty rooms"));
+    assert!(!page.words().contains("Other rooms"));
     Ok(())
 }
 
@@ -239,7 +275,7 @@ fn a_room_on_the_home_leads_to_its_page() -> TestResult {
         ("Zimmer-A", Some("/room/living")),
         ("Zimmer-B", Some("/room/bed")),
         ("Other", None),
-        ("Empty rooms", None),
+        ("Other rooms", None),
     ];
     assert_eq!(rooms, expected.map(|(name, link)| (name.to_owned(), link)));
     Ok(())
