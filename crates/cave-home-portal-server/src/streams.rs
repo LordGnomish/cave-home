@@ -10,8 +10,8 @@
 //!
 //! What waits for a page is a list of devices, each of them once, and never an
 //! old state. When there are more than [`WAITING_DEVICES`] the page does not
-//! keep up. It is told once to load itself again instead: that is less than so
-//! many tiles, and has everything in it.
+//! keep up. It is told once to load itself again instead. That has everything
+//! in it, and is not more for whatever else happens until then.
 
 use crate::limits::{STREAMS, STREAMS_OF_A_SESSION, WAITING_DEVICES};
 use crate::sessions::Id;

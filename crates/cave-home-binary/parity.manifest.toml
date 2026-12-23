@@ -212,8 +212,8 @@ spec = "A home keeps running through errors of accept(2) that pass, on all of it
 ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs; that of the page: cave-home-portal-server, src/accept.rs"
 
 [[mapped]]
-spec = "A service for systemd: `run` with its default settings, a user that systemd makes up, the data folder for that user only, no rights beyond the folder and the network, a new start after an error"
-ours = "packaging/systemd/cave-home.service"
+spec = "A service for systemd: `run` with its default settings, a user of its own, the data folder for that user only, no rights beyond the folder and the network, a new start after an error"
+ours = "packaging/deb/cave-home.service, in the package of packaging/build.sh"
 
 [[unmapped]]
 area     = "Rules: a change without a new start, a page in the Portal, what is not possible of Home Assistant's format"
