@@ -292,8 +292,15 @@ impl Shared {
             Order::Open => matches!(said.door, Door::Open | Door::Opening),
             Order::Close => matches!(said.door, Door::Closed | Door::Closing),
         };
+        // Somebody else can move it as well, at the wall or with a remote
+        // control.
+        let moves = match said.door {
+            Door::Opening => Some(Order::Open),
+            Door::Closing => Some(Order::Close),
+            _ => None,
+        };
         // A door that goes the other way still is where it was.
-        let is_turned = goes.is_some_and(|goes| goes != order);
+        let is_turned = goes.or(moves).is_some_and(|way| way != order);
         if goes == Some(order) || (is_done && !is_turned) {
             return Ok(());
         }

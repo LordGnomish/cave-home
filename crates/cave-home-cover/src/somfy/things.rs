@@ -15,7 +15,6 @@ use cave_home_hub::command::Cover;
 use cave_home_hub::feature::cover as can;
 use cave_home_hub::{Command, Control, ControlError};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The name of these devices in the home, as in Home Assistant.
@@ -584,18 +583,6 @@ pub fn order(
         order.parameters.push(json!(0));
     }
     Ok(order)
-}
-
-/// Those in the wishes of the household that no device answers to, by the names
-/// they were given in the app.
-pub fn unknown_wishes(wishes: &BTreeMap<String, Wish>, devices: &[Device]) -> Vec<String> {
-    let is_there = |name: &str| {
-        devices
-            .iter()
-            .any(|one| one.label == name || one.url == name)
-    };
-    let names = wishes.keys().filter(|name| !is_there(name));
-    names.cloned().collect()
 }
 
 #[cfg(test)]

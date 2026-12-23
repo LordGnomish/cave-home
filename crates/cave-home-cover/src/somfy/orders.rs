@@ -11,6 +11,7 @@
 use super::Pace;
 use super::failures::Failure;
 use super::line::{Failed, Line};
+use super::names::Names;
 use super::said::{Device, Progress};
 use super::things::{self, Order, Way, Wish};
 use crate::shown::now;
@@ -41,8 +42,8 @@ pub struct Shared {
     pub runs: Mutex<Runs>,
     /// Told when there is something to show or to ask for.
     pub news: Notify,
-    /// What the household says of its devices, by their names in the app.
-    wishes: BTreeMap<String, Wish>,
+    /// What the household says of its devices.
+    pub names: Mutex<Names>,
     /// The orders for one motor go out one after the other, in the order in
     /// which they come. Those for others do not wait for them.
     turns: Mutex<HashMap<String, Arc<Turn<()>>>>,
@@ -183,14 +184,14 @@ impl Runs {
 }
 
 impl Shared {
-    pub fn new(pace: Pace, wishes: BTreeMap<String, Wish>) -> Arc<Self> {
+    pub fn new(pace: Pace, names: Names) -> Arc<Self> {
         Arc::new(Self {
             pace,
             line: Mutex::default(),
             devices: Mutex::default(),
             runs: Mutex::default(),
             news: Notify::new(),
-            wishes,
+            names: Mutex::new(names),
             turns: Mutex::default(),
             room: Semaphore::new(TOGETHER),
         })
@@ -202,9 +203,7 @@ impl Shared {
 
     /// What the household says of `device`.
     pub fn wish(&self, device: &Device) -> Wish {
-        let wish = self.wishes.get(&device.label);
-        let wish = wish.or_else(|| self.wishes.get(&device.url));
-        wish.cloned().unwrap_or_default()
+        self.names.lock().wish(device)
     }
 
     fn device(&self, url: &str) -> Result<(Arc<Line>, Device), ControlError> {
