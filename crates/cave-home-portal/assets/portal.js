@@ -284,8 +284,16 @@
       return;
     }
     const { activeElement } = document;
-    const place = activeElement && activeElement.closest("[data-entity]");
-    // What is open stays open, with what somebody has begun to write in it.
+    if (activeElement && activeElement.closest("[type=text]")) {
+      // Whoever writes is not disturbed, and a phone keeps its keyboard. The
+      // rest is there as soon as the field is left.
+      activeElement.addEventListener("blur", load, { once: true });
+      return;
+    }
+    const place = activeElement && activeElement.closest("[data-entity], details");
+    const controls = (one) => [...one.querySelectorAll("a, button, input, select, summary")];
+    const at = place ? controls(place).indexOf(activeElement) : -1;
+    // What is open stays open, with what somebody has written in it.
     for (const old of main.querySelectorAll("details")) {
       const same = page.getElementById(old.id);
       if (!old.open || !same) continue;
@@ -298,11 +306,9 @@
     main.replaceWith(fresh);
     // Every button may be somewhere else now.
     places(fresh).forEach(touch);
-    const same = place && document.getElementById(place.id);
-    const button = same
-      ? same.querySelector("button")
-      : activeElement && document.getElementById(activeElement.id);
-    if (button) focus(button);
+    const same = at >= 0 && document.getElementById(place.id);
+    const control = same && (controls(same)[at] || same.querySelector("button"));
+    if (control) focus(control);
   };
 
   // Somebody who has to sign in first is sent to that page, whatever was asked

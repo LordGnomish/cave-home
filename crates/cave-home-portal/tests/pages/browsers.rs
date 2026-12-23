@@ -30,8 +30,8 @@ const KNOWN: [&str; 3] = [
      firstElementChild floor focus forEach form FormData get getAttribute \
      getAttributeNames getDate getElementById has hasAttribute id includes \
      indexOf innerHTML join JSON key length location Map map Math max method \
-     min nodeName nodeValue now Number ok onerror onmessage onopen OPEN open \
-     parse parseFromString pathname performance persisted preventDefault \
+     min nodeName nodeValue now Number ok once onerror onmessage onopen OPEN \
+     open parse parseFromString pathname performance persisted preventDefault \
      prototype querySelector querySelectorAll readyState redirected reload \
      remove removeAttribute repeat replace replaceWith Request scrollTo \
      scrollX scrollY Set set setAttribute setInterval setTimeout signal size \
