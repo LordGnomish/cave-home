@@ -10,6 +10,11 @@
 //! belongs to. The script of the home's page (assets/portal.js) only saves
 //! loading the page again: it takes the changes from [`crate::live`].
 //!
+//! The script is for Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later.
+//! That is every iPad since the iPad Air and the iPad mini 2 of 2013, an
+//! Android tablet with a Chrome of 2018 or later, and a television of LG or
+//! Samsung since 2020. A browser that is older has the page without it.
+//!
 //! What a person or a device has named is text on a page and never a part of
 //! it (src/html.rs). It stands in an element of its own that is set apart
 //! from the direction of the text around it, so that a name which runs from

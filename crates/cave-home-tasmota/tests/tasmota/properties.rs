@@ -239,9 +239,12 @@ proptest! {
             now += message.after;
             receive(&mut device, message)?;
             check(&device)?;
+            let mut questions = 0;
             while let Some(question) = device.next_question(now) {
                 prop_assert_eq!(device.is_online(), Some(true));
                 prop_assert!(question.topic.starts_with("cmnd/lamp/"));
+                questions += 1;
+                prop_assert!(questions < 100, "it asks and asks: {:?}", question);
             }
         }
     }

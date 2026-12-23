@@ -53,7 +53,7 @@ fn file(end: &str) -> Result<File, Box<dyn std::error::Error>> {
     Ok(serving::file(address).ok_or("there is no such file")?)
 }
 
-fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
+pub fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
     let text = file("/portal-")?.body.into_owned();
     // Without its remarks.
     let mut rest = text.as_str();
@@ -66,7 +66,7 @@ fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
     Ok(rules)
 }
 
-fn script() -> Result<String, Box<dyn std::error::Error>> {
+pub fn script() -> Result<String, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let page = page_of(&home, &states, Lang::En)?;
     let address = page.only("script")?.get("src").ok_or("no address")?;
@@ -452,6 +452,24 @@ fn what_the_script_selects_is_on_a_page() -> TestResult {
             .any(|element| fits(element, selector));
         assert!(found, "nothing is {selector:?}");
     }
+    Ok(())
+}
+
+/// The mark of a button on its way is on the place of the tile. The tile may
+/// be replaced meanwhile, and a mark on it would go with it.
+#[test]
+fn a_button_on_its_way_looks_like_it() -> TestResult {
+    let script = script()?;
+    let marks = names_after(&script, "place.setAttribute(\"");
+    assert_eq!(marks, BTreeSet::from(["aria-busy"]));
+    assert!(style_sheet()?.contains("\n[aria-busy=\"true\"] button {"));
+    // It is no difference between two pages. Otherwise all of the page would
+    // be replaced while somebody presses a button.
+    let (_, compared) = script
+        .split_once("const frame = ")
+        .ok_or("no page is compared with another")?;
+    let (without, _) = compared.split_once("return copy").ok_or("no end")?;
+    assert!(without.contains("place.removeAttribute(\"aria-busy\");"));
     Ok(())
 }
 

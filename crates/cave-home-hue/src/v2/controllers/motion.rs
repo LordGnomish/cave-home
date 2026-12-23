@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/controllers/sensors.py (MotionController)
-//! v2 motion-sensor controller. Mirrors `aiohue.v2.controllers.sensors`'s
+//! v2 motion-sensor controller.
+//!
+//! Mirrors `aiohue.v2.controllers.sensors`'s
 //! `MotionController`: tracks the typed motion map, the `enabled` PUT, and
 //! ingests live state via the `EventStream` router (`apply_event`).
 

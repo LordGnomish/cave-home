@@ -265,7 +265,7 @@ upstream = "homeassistant/helpers/entity.py::Entity + DeviceInfo + EntityCategor
 ours     = "src/entity.rs"
 
 [[foundation_mapped]]
-upstream = "homeassistant/helpers/area_registry.py::AreaRegistry"
+upstream = "homeassistant/helpers/area_registry.py::AreaRegistry + helpers/normalized_name_base_registry.py::normalize_name (2026.5.2)"
 ours     = "src/area_registry.rs"
 
 [[foundation_mapped]]

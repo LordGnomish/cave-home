@@ -2,7 +2,7 @@
 //! Names and rooms, as a person gives them.
 
 use crate::support::{Scratch, TestResult, attributes, device, entity};
-use cave_home_hub::Refused;
+use cave_home_hub::{DeviceInfo, Refused};
 use serde_json::json;
 
 #[test]
@@ -167,19 +167,41 @@ async fn a_room_has_a_name_in_any_alphabet() -> TestResult {
     ] {
         assert_eq!(home.areas().create(name)?.id, id);
     }
-    // Without its marks it is the same name.
-    assert_eq!(
-        home.areas().create("Cocuk Odasi"),
-        Err(Refused::RoomExists("Cocuk Odasi".to_owned()))
-    );
+    // Without its marks it is another name with the same id.
+    let without = home.areas().create("Cocuk Odasi")?;
+    assert_eq!(without.id, "cocuk_odasi_2");
     // A picture is no name.
     assert_eq!(home.areas().create("🛁"), Err(Refused::RoomWithoutName));
     home.stop().await?;
 
     let home = scratch.home()?;
     let rooms: Vec<_> = home.areas().list().into_iter().map(|r| r.name).collect();
-    assert_eq!(rooms, ["Çocuk odası", "Küche 2", "Кухня"]);
+    assert_eq!(rooms, ["Çocuk odası", "Cocuk Odasi", "Küche 2", "Кухня"]);
     home.stop().await?;
+    Ok(())
+}
+
+/// `1. Kat` is one flight up, `-1. Kat` is below the ground.
+#[tokio::test]
+async fn rooms_whose_names_differ_in_a_sign_are_two() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let up = home.areas().create("1. Kat")?;
+    let down = home.areas().create("-1. Kat")?;
+    assert_eq!((up.id.as_str(), down.id.as_str()), ("1_kat", "1_kat_2"));
+    // A device that suggests one of them is in that one.
+    let mut pump = entity("switch", "1", "Pump");
+    pump.device = Some(DeviceInfo {
+        suggested_area: Some("-1. Kat".to_owned()),
+        ..device("pump")
+    });
+    let pump = home.add_entity(pump, None)?;
+    assert_eq!(home.entities().area_of(&pump), Some(down.clone()));
+    home.stop().await?;
+
+    let home = scratch.home()?;
+    assert_eq!(home.areas().list(), [up, down.clone()]);
+    assert_eq!(home.entities().area_of(&pump), Some(down));
     Ok(())
 }
 

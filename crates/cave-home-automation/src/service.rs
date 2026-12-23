@@ -131,13 +131,16 @@ impl ServiceRegistry {
             schema,
             supports_response,
         };
-        {
+        let replaced = {
             let mut services = self.services.write();
             services
                 .entry(domain.clone())
                 .or_default()
-                .insert(service.clone(), svc);
-        }
+                .insert(service.clone(), svc)
+        };
+        // Not under the lock: what a handler owns goes with it, and may ask
+        // for a service while it does.
+        drop(replaced);
         self.bus.fire_parts(
             EVENT_SERVICE_REGISTERED,
             serde_json::json!({"domain": domain, "service": service}),
@@ -154,9 +157,7 @@ impl ServiceRegistry {
         let service = service.to_ascii_lowercase();
         let removed = {
             let mut services = self.services.write();
-            let removed = services
-                .get_mut(&domain)
-                .is_some_and(|m| m.remove(&service).is_some());
+            let removed = services.get_mut(&domain).and_then(|m| m.remove(&service));
             if let Some(m) = services.get(&domain) {
                 if m.is_empty() {
                     services.remove(&domain);
@@ -164,7 +165,8 @@ impl ServiceRegistry {
             }
             removed
         };
-        if removed {
+        // The handler goes at the end of this function, without the lock.
+        if removed.is_some() {
             self.bus.fire_parts(
                 EVENT_SERVICE_REMOVED,
                 serde_json::json!({"domain": domain, "service": service}),
@@ -301,6 +303,43 @@ mod tests {
         reg.call("LIGHT", "TURN_ON", None, None, false).await?;
         assert_eq!(counter.load(Ordering::SeqCst), 2);
         Ok(())
+    }
+
+    /// Something a handler owns, which asks for a service when it goes.
+    struct Owned(Arc<ServiceRegistry>, std::sync::mpsc::Sender<bool>);
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            let _ = self.1.send(self.0.has_service("light", "toggle"));
+        }
+    }
+
+    /// A handler that is replaced or removed may use the registry while it
+    /// goes. A thread that waited for a lock it holds itself would wait for
+    /// ever, so the test looks at it from another one.
+    #[test]
+    fn what_a_handler_owns_may_use_the_registry_when_it_goes() {
+        let (answer, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let registry = make();
+            let handler = || {
+                let owned = Arc::new(Owned(registry.clone(), answer.clone()));
+                service_handler(move |_call| {
+                    let owned = owned.clone();
+                    async move {
+                        drop(owned);
+                        Ok(None)
+                    }
+                })
+            };
+            let none = SupportsResponse::None;
+            registry.register("light", "toggle", handler(), None, none);
+            registry.register("light", "toggle", handler(), None, none);
+            registry.remove("light", "toggle");
+        });
+        let next = || answers.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(next(), Ok(true), "replaced: the new one is there already");
+        assert_eq!(next(), Ok(false), "removed");
     }
 
     /// Upstream-test: `tests/test_core.py::test_service_registry_not_found`

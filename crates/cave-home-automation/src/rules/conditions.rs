@@ -14,13 +14,19 @@ use super::values::is_template;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine can answer.
-const KINDS: [&str; 6] = ["state", "numeric_state", "template", "and", "or", "not"];
+const KINDS: [&str; 7] = [
+    "state",
+    "numeric_state",
+    "time",
+    "template",
+    "and",
+    "or",
+    "not",
+];
 
-/// The other general kinds of Home Assistant. The engine has `time` too, and
-/// reads its hours in UTC: nobody has told the home where it stands, so
-/// `after: "22:00"` would be hours off in most places. The kinds with a dot
+/// The other general kinds of Home Assistant. The kinds with a dot
 /// (`light.is_on`) belong to them as well.
-const OTHER_KINDS: [&str; 5] = ["time", "sun", "zone", "trigger", "device"];
+const OTHER_KINDS: [&str; 4] = ["sun", "zone", "trigger", "device"];
 
 /// `and:`, `or:` and `not:` stand for a condition by themselves.
 pub(super) const SHORT: [&str; 3] = ["and", "or", "not"];
@@ -29,10 +35,10 @@ const NO_EFFECT: &[&str] = &["alias"];
 
 const STATE: Shape = Shape {
     part: Part::Condition(Some("state")),
-    fields: &["condition", "entity_id", "state", "match", "enabled"],
+    fields: &["condition", "entity_id", "state", "match", "for", "enabled"],
     older: &[],
     no_effect: NO_EFFECT,
-    not_yet: &[("for", NotYet::Lasting), ("attribute", NotYet::Attribute)],
+    not_yet: &[("attribute", NotYet::Attribute)],
 };
 
 const NUMERIC_STATE: Shape = Shape {
@@ -44,6 +50,14 @@ const NUMERIC_STATE: Shape = Shape {
         ("attribute", NotYet::Attribute),
         ("value_template", NotYet::CalculatedNumber),
     ],
+};
+
+const TIME: Shape = Shape {
+    part: Part::Condition(Some("time")),
+    fields: &["condition", "after", "before", "weekday", "enabled"],
+    older: &[],
+    no_effect: NO_EFFECT,
+    not_yet: &[],
 };
 
 const TEMPLATE: Shape = Shape {
@@ -127,30 +141,43 @@ impl Reader<'_> {
         Ok(Condition::Template { value_template })
     }
 
+    /// The fields of a condition in its short form, of which `first` says what
+    /// it is. Another such field in the same block is a second condition, for
+    /// which a dash is missing: it is told, and what is wrong in it as well.
+    fn brief(&mut self, node: &Node, first: &'static str) {
+        self.given(node, &BRIEF);
+        for second in SHORT {
+            if let Some(field) = node.field(second).filter(|_| second != first) {
+                self.tell(field.at, ProblemKind::SecondCondition { first, second });
+                self.some_conditions(field.into());
+            }
+        }
+    }
+
     /// A condition that is a block of fields.
     fn block(&mut self, node: &Node) -> Read<Option<Condition>> {
         let Some(field) = node.field("condition") else {
-            let short = SHORT.iter().find_map(|short| {
-                let field = node.field(short)?;
-                Some((*short, field))
-            });
+            let short = SHORT
+                .into_iter()
+                .filter_map(|short| Some((short, node.field(short)?)))
+                .min_by_key(|(_, field)| field.at);
             let Some((short, field)) = short else {
                 let names: &[&str] = &["condition", "and", "or", "not"];
                 self.no_kind(node, Part::Condition(None), "condition", names);
                 return Ok(None);
             };
-            self.given(node, &BRIEF);
+            self.brief(node, short);
             let conditions = self.some_conditions(field.into());
             return Ok(Some(combined(short, conditions)));
         };
         let spot = Spot::from(field);
         match &spot.node.value {
             Value::List(_) | Value::Fields(_) => {
-                self.given(node, &BRIEF);
+                self.brief(node, "condition");
                 return Ok(Some(all_of(self.some_conditions(spot))));
             }
             Value::Text { text, .. } if is_template(text) => {
-                self.given(node, &BRIEF);
+                self.brief(node, "condition");
                 return self.template_condition(spot).map(Some);
             }
             _ => {}
@@ -158,6 +185,7 @@ impl Reader<'_> {
         match self.word(spot)? {
             "state" => self.state_condition(node).map(Some),
             "numeric_state" => self.numeric_state_condition(node).map(Some),
+            "time" => self.time_condition(node).map(Some),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
                 let field = self.need(&given, "value_template")?;
@@ -190,6 +218,7 @@ impl Reader<'_> {
         let given = self.given(node, &STATE);
         let entity_ids = self.need(&given, "entity_id");
         let entity_ids = entity_ids.and_then(|field| self.entity_ids(field.into()));
+        let milliseconds = self.lasting(&given);
         if node.field("attribute").is_some() {
             // `state` is a value of the attribute then, of any kind.
             return Err(Findings::told_before());
@@ -200,6 +229,7 @@ impl Reader<'_> {
             .get("match")
             .map_or(Ok(false), |field| self.is_any(field.into()));
         let (entity_ids, states, any) = (entity_ids?, states?, any?);
+        let milliseconds = milliseconds?;
         self.spend(given.at, entity_ids.len().saturating_mul(states.len()))?;
         let state = match states.as_slice() {
             [only] => ConditionStateValue::Single(only.clone()),
@@ -207,9 +237,17 @@ impl Reader<'_> {
         };
         let conditions: Vec<Condition> = entity_ids
             .into_iter()
-            .map(|entity_id| Condition::State {
-                entity_id,
-                state: state.clone(),
+            .map(|entity_id| {
+                let state = state.clone();
+                if milliseconds == 0 {
+                    Condition::State { entity_id, state }
+                } else {
+                    Condition::Lasting {
+                        entity_id,
+                        state,
+                        milliseconds,
+                    }
+                }
             })
             .collect();
         Ok(if any && conditions.len() > 1 {
@@ -274,6 +312,25 @@ impl Reader<'_> {
             })
             .collect();
         Ok(all_of(conditions))
+    }
+
+    /// Some hours of the day, some days of the week, or both.
+    fn time_condition(&mut self, node: &Node) -> Read<Condition> {
+        let given = self.given(node, &TIME);
+        self.need_one(&given, &["after", "before", "weekday"])?;
+        let mut hour = |name| {
+            let field = given.get(name);
+            let hour = field.map(|field| self.time_of_day(field.into(), name));
+            hour.transpose()
+        };
+        let (after, before) = (hour("after"), hour("before"));
+        let weekday = given.get("weekday");
+        let weekday = weekday.map(|field| self.weekdays(field.into()));
+        let (after, before, weekday) = (after?, before?, weekday.transpose()?);
+        let hours =
+            (after.is_some() || before.is_some()).then_some(Condition::Time { after, before });
+        let days = weekday.map(|weekday| Condition::Weekday { weekday });
+        Ok(all_of(hours.into_iter().chain(days).collect()))
     }
 }
 

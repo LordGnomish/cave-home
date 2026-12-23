@@ -70,6 +70,9 @@ struct Known {
     device_name: Option<String>,
     output_names: BTreeMap<Output, String>,
     model: Option<String>,
+    /// The model that the broker has kept. It can be that of the device that
+    /// had this topic before.
+    kept_model: Option<String>,
     firmware: Option<String>,
     /// The last word of each output for its state, `None` if it was not to
     /// be read.
@@ -99,6 +102,11 @@ impl Device {
     /// Take in what a message says, and return what it has changed. A message
     /// of another device, one that cannot be read and one that says nothing
     /// new change nothing.
+    ///
+    /// What the broker has kept can be older than anything the device has
+    /// said itself, so it answers no question. The last will counts all the
+    /// same, and a state, a model and a version are used where nothing is
+    /// known yet.
     pub fn receive(&mut self, message: &Incoming<'_>) -> Vec<Change> {
         if message.device != self.topic {
             return Vec::new();
@@ -106,10 +114,17 @@ impl Device {
         let before = self.known.clone();
         let mut report = Report::read(message);
         self.note_connection(message, &report);
-        let shared_topic = self.note_address(&mut report);
-        let has_reported = self.interview.is_answered(Question::State);
-        self.interview.note_answers(&report.answers);
-        self.known.learn(report, has_reported);
+        let mut shared_topic = None;
+        if message.retained {
+            let mut kept = Known::default();
+            kept.learn(report, false);
+            self.known.fill_gaps(kept);
+        } else {
+            shared_topic = self.note_address(&mut report);
+            let has_reported = self.interview.is_answered(Question::State);
+            self.interview.note_answers(&report.answers);
+            self.known.learn(report, has_reported);
+        }
         self.known.ready |= self.is_introduced();
         let mut changes = changes(&before, &self.known);
         changes.extend(shared_topic);
@@ -119,28 +134,52 @@ impl Device {
     /// What to ask the device now, `None` if there is nothing to ask at the
     /// moment.
     ///
-    /// To be called after every message of the device, and about once a
-    /// second in between: a question without an answer is repeated after a
-    /// while, a limited number of times. `now` is the time of a clock that
-    /// does not go back.
+    /// To be called after every message of the device, and in between when it
+    /// is [time for it](Self::next_question_at): a question without an answer
+    /// is repeated after a while, a limited number of times. `now` is the
+    /// time of a clock that does not go back.
     ///
     /// There is one question at a time, and only for what the device has not
-    /// said by itself since it connected.
+    /// said by itself since it connected. Behind the others it is asked once
+    /// more who it is. A device says that it is there before it listens, so a
+    /// second one with this topic can have missed the first question; by now
+    /// it hears what is asked, and its answer is a [`Change::SharedTopic`].
     pub fn next_question(&mut self, now: Instant) -> Option<Outgoing> {
         if self.known.online != Some(true) {
             return None;
         }
         for question in self.questions() {
             match self.interview.turn(question, now) {
-                Turn::Ask => {
-                    let (name, payload) = question.command();
-                    return Some(self.message(&name, payload.to_owned()));
-                }
+                Turn::Ask => return Some(self.ask(question)),
                 Turn::Wait => return None,
                 Turn::GiveUp => {}
             }
         }
-        None
+        let is_known = self.known.address.is_some();
+        let asks_once_more = is_known && self.interview.asks_once_more(Question::Address);
+        asks_once_more.then(|| self.ask(Question::Address))
+    }
+
+    fn ask(&self, question: Question) -> Outgoing {
+        let (name, payload) = question.command();
+        self.message(&name, payload.to_owned())
+    }
+
+    /// When to ask for the [next question](Self::next_question) again if the
+    /// device says nothing until then: when it has had its time for the last
+    /// one. `None` if no answer is waited for.
+    ///
+    /// A hub looks at it after `next_question`. For all of its devices it
+    /// needs one timer, set to the earliest of these moments, and none when
+    /// there is none.
+    #[must_use]
+    pub fn next_question_at(&self) -> Option<Instant> {
+        if self.known.online != Some(true) {
+            return None;
+        }
+        self.questions()
+            .first()
+            .and_then(|question| self.interview.waits_until(*question))
     }
 
     /// The message that gives the device the command `name`.
@@ -270,7 +309,7 @@ impl Device {
     /// What it is: the name of its module or of its template.
     #[must_use]
     pub fn model(&self) -> Option<&str> {
-        self.known.model.as_deref()
+        self.known.model()
     }
 
     /// The version of its firmware.
@@ -345,6 +384,22 @@ impl Known {
         }
     }
 
+    /// Take in what the broker has `kept`: a state, a model and a version,
+    /// where nothing is known yet.
+    ///
+    /// Everything else is left to the device, which is asked for it: who it
+    /// is, which outputs it has and what the household calls them.
+    fn fill_gaps(&mut self, kept: Self) {
+        if !self.has_all_outputs {
+            for (output, word) in kept.outputs {
+                self.outputs.entry(output).or_insert(word);
+            }
+            self.light = self.light.or(kept.light);
+        }
+        self.firmware = self.firmware.take().or(kept.firmware);
+        update(&mut self.kept_model, kept.model);
+    }
+
     /// The outputs that can have a name and have not said one.
     fn nameless_outputs(&self) -> impl Iterator<Item = Output> {
         let outputs = self.outputs.keys().copied();
@@ -361,6 +416,10 @@ impl Known {
         self.outputs
             .iter()
             .any(|(output, word)| word.is_some() && self.is_on(*output).is_none())
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref().or(self.kept_model.as_deref())
     }
 
     /// The name of the device is that of its first output unless it has one
@@ -422,7 +481,7 @@ fn changes(before: &Known, after: &Known) -> Vec<Change> {
     }
     note(before.online != after.online, Change::Online);
     note(before.name() != after.name(), Change::Name);
-    note(before.model != after.model, Change::Model);
+    note(before.model() != after.model(), Change::Model);
     note(before.firmware != after.firmware, Change::Firmware);
     let names = |known: &Known| -> Vec<(Output, Option<String>)> {
         let outputs = known.outputs.keys().chain(known.output_names.keys());

@@ -33,10 +33,11 @@ port_method      = "line-by-line"
 # Caveat: against the *whole* HA core (~500 kLOC) the ratio is
 # closer to 0.005; we deliberately report against the MVP slice per
 # Charter golden-rule 7 ("honest measured fill_ratio").
-# The reader for `automations.yaml` (src/rules/, about 4 kLOC) and its
-# upstream (the schemas in helpers/config_validation.py and
-# components/automation/config.py) are in neither of these numbers; they have
-# not been measured again.
+# The reader for `automations.yaml` (src/rules/, about 4 kLOC), the clock
+# (src/clock/) and their upstream (the schemas in helpers/config_validation.py
+# and components/automation/config.py; the times in util/dt.py and
+# helpers/event.py) are in neither of these numbers; they have not been
+# measured again.
 fill_ratio       = 0.42
 adr_justified_ratio = 1.00  # measured: every [[unmapped]]/[[scope_cut]] entry carries both priority and note
 honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
@@ -202,12 +203,12 @@ upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py"
 ours     = "src/automation/triggers.rs::NumericStateTrigger"
 
 [[mapped]]
-upstream = "homeassistant/components/homeassistant/triggers/time.py"
-ours     = "src/automation/triggers.rs::TimeTrigger"
+upstream = "homeassistant/components/homeassistant/triggers/time.py (times of day, on some days of the week)"
+ours     = "src/automation/triggers.rs::Trigger::{Time,Weekly}"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/triggers/time_pattern.py"
-ours     = "src/automation/triggers.rs::TimePatternTrigger"
+ours     = "src/automation/triggers.rs::Trigger::TimePattern"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/triggers/template.py"
@@ -230,8 +231,12 @@ upstream = "homeassistant/helpers/condition.py::async_numeric_state"
 ours     = "src/automation/conditions.rs::Condition::NumericState"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::time"
-ours     = "src/automation/conditions.rs::Condition::Time"
+upstream = "homeassistant/helpers/condition.py::time (times of day, on some days of the week)"
+ours     = "src/automation/conditions.rs::Condition::{Time,Weekday}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/condition.py::state with for_period"
+ours     = "src/automation/conditions.rs::Condition::Lasting"
 
 [[mapped]]
 upstream = "homeassistant/helpers/condition.py::async_and_from_config"
@@ -283,11 +288,27 @@ ours     = "src/script.rs::Action::Scene"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py::armed_entities"
-ours     = "src/automation/triggers.rs::Watch"
+ours     = "src/automation/watch.rs::Watch"
 
 [[mapped]]
 upstream = "homeassistant/components/template/trigger.py::armed"
-ours     = "src/automation/triggers.rs::Watch"
+ours     = "src/automation/watch.rs::Watch"
+
+[[mapped]]
+upstream = "homeassistant/helpers/event.py::async_track_same_state, and `for` in triggers/{state,numeric_state}.py and components/template/trigger.py"
+ours     = "src/automation/triggers.rs::Trigger::Lasting, src/automation/watch.rs"
+
+[[mapped]]
+upstream = "homeassistant/util/dt.py::{get_time_zone,now,utcnow}"
+ours     = "src/clock/mod.rs::Clock"
+
+[[mapped]]
+upstream = "homeassistant/util/dt.py::{parse_time,parse_time_expression,find_next_time_expression_time}"
+ours     = "src/clock/times.rs — the same moments, looked for from the other side: along the time from one turn of the clocks to the next"
+
+[[mapped]]
+upstream = "homeassistant/helpers/event.py::async_track_time_change"
+ours     = "src/clock/alarms.rs — one timer for all, without the random part of a second; looks at the clock once a minute, because nobody says that it was set"
 
 [[mapped]]
 upstream = "homeassistant/helpers/script.py::SCRIPT_MODE_SINGLE"
@@ -314,24 +335,36 @@ upstream = "homeassistant/helpers/config_validation.py::_base_trigger_list_flatt
 ours     = "src/rules/triggers.rs::Reader::triggers"
 
 [[mapped]]
-upstream = "homeassistant/components/homeassistant/triggers/state.py::TRIGGER_STATE_SCHEMA (entity_id, from, to)"
+upstream = "homeassistant/components/homeassistant/triggers/state.py::TRIGGER_STATE_SCHEMA (entity_id, from, to, for)"
 ours     = "src/rules/triggers.rs::STATE"
 
 [[mapped]]
-upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py::_TRIGGER_SCHEMA (entity_id, above and below as numbers)"
+upstream = "homeassistant/components/homeassistant/triggers/numeric_state.py::_TRIGGER_SCHEMA (entity_id, above and below as numbers, for)"
 ours     = "src/rules/triggers.rs::NUMERIC_STATE"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/time.py::TRIGGER_SCHEMA (at as one time of day or several, weekday)"
+ours     = "src/rules/triggers.rs::TIME, src/rules/hours.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/homeassistant/triggers/time_pattern.py::{TRIGGER_SCHEMA,TimePattern}"
+ours     = "src/rules/triggers.rs::TIME_PATTERN, src/rules/hours.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/triggers/event.py::TRIGGER_SCHEMA (event_type, event_data without lists)"
 ours     = "src/rules/triggers.rs::EVENT"
 
 [[mapped]]
-upstream = "homeassistant/components/template/trigger.py::TRIGGER_SCHEMA (without for)"
+upstream = "homeassistant/components/template/trigger.py::TRIGGER_SCHEMA"
 ours     = "src/rules/triggers.rs::TEMPLATE"
 
 [[mapped]]
-upstream = "homeassistant/helpers/config_validation.py::STATE_CONDITION_STATE_SCHEMA (without for)"
+upstream = "homeassistant/helpers/config_validation.py::STATE_CONDITION_STATE_SCHEMA"
 ours     = "src/rules/conditions.rs::STATE"
+
+[[mapped]]
+upstream = "homeassistant/helpers/config_validation.py::TIME_CONDITION_SCHEMA (after and before as times of day, weekday)"
+ours     = "src/rules/conditions.rs::TIME, src/rules/hours.rs"
 
 [[mapped]]
 upstream = "homeassistant/helpers/config_validation.py::NUMERIC_STATE_CONDITION_SCHEMA (above and below as numbers)"
@@ -414,12 +447,20 @@ upstream = "homeassistant/helpers/template/__init__.py::AllStates"
 ours     = "src/template.rs::states_function"
 
 [[mapped]]
-upstream = "homeassistant/helpers/template/__init__.py::is_state"
-ours     = "src/template.rs::is_state_function"
+upstream = "homeassistant/helpers/template/extensions/state.py::{is_state,state_attr,has_value,states} as functions, filters and tests"
+ours     = "src/template/python.rs::register_states"
 
 [[mapped]]
-upstream = "homeassistant/helpers/template/__init__.py::state_attr"
-ours     = "src/template.rs::state_attr_function"
+upstream = "homeassistant/helpers/template/extensions/type_cast.py::{forgiving_float,forgiving_int,is_number}"
+ours     = "src/template/python.rs::{float,int,real}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/template/extensions/math.py::forgiving_round"
+ours     = "src/template/python.rs::round"
+
+[[mapped]]
+upstream = "homeassistant/helpers/template/__init__.py::_IS_NUMERIC"
+ours     = "src/template.rs::is_number_but_zero"
 
 [[mapped]]
 upstream = "homeassistant/helpers/template/__init__.py::now"
@@ -496,19 +537,19 @@ note     = "Auth/RBAC will reuse cave-home-portal's session layer; HA's home-ass
 # and its rule, because the engine cannot do them yet.
 
 [[unmapped]]
-area     = "homeassistant/components/homeassistant/triggers/{time,time_pattern,homeassistant}.py in a home that runs"
+area     = "homeassistant/components/homeassistant/triggers/homeassistant.py in a home that runs"
 priority = "phase-1b"
-note     = "The engine knows when they are due (`Trigger::matches_tick`, `Trigger::HassStart`), but nothing in a home asks it every second or fires `homeassistant_start`. The reader refuses them until the hub does both."
+note     = "The engine knows the trigger (`Trigger::Homeassistant`), but nothing in a home fires `homeassistant_start` or `homeassistant_stop`. The reader refuses it until the hub does."
 
 [[unmapped]]
-area     = "homeassistant/helpers/condition.py::time and the functions `now`, `today_at` in the time of the home"
+area     = "The functions `now` and `today_at` of a template in the time of the home"
 priority = "phase-1b"
-note     = "The engine compares in UTC. The reader refuses `condition: time` and the two functions until a home knows its time zone."
+note     = "Both give UTC. A home knows its time zone now (`Clock`), but in Home Assistant a template that asks for the time is also asked again every minute. The reader refuses the two until a template does both."
 
 [[unmapped]]
-area     = "`for` of state, numeric_state and template triggers and of state conditions"
+area     = "The time of an entity (`input_datetime`, a sensor, with an offset) or of a template as `at`, `after` or `before`, and `for` with a template"
 priority = "phase-1b"
-note     = "Needs a timer for each trigger that is stopped when the state changes back, and for conditions the time since when a state holds. Of all that is refused, this and the trigger `time` stand most often in the documentation's examples."
+note     = "The first needs a trigger that watches the entity as well as the clock, the others the variables of a trigger. The reader refuses each in its own words."
 
 [[unmapped]]
 area     = "homeassistant/components/homeassistant/triggers/state.py::{not_from,not_to,attribute} and an empty `from` or `to`"
@@ -546,9 +587,14 @@ priority = "phase-1b"
 note     = "An action is aimed at entities. The rest needs the registries of devices and rooms."
 
 [[unmapped]]
-area     = "homeassistant/helpers/template/__init__.py functions has_value, is_number, `int` with a default, `bool`, `states.light`, a list in is_state"
+area     = "homeassistant/helpers/template/ `bool`, `states.light`, `is_state_attr`, `expand`, `int` with a base, and the functions of areas, devices, dates and lists"
 priority = "phase-1b"
-note     = "The reader looks up every name in a template with the engine and refuses those it does not have, or has with another meaning."
+note     = "The reader looks up every name in a template with the engine, also those in quotes behind `map` and `select`, and refuses the ones it does not have, or has with another meaning."
+
+[[unmapped]]
+area     = "Python's operators in templates where they do more than calculate and compare: `%` that formats a text, and `a < b < c` that does not look at `c` when `a < b` does not hold"
+priority = "deferred"
+note     = "The operators are calls of `src/template/python.rs` (`src/template/operators.rs` writes them) and end in an error where Python does. In these two cases they do so where Python has an answer; the condition is not met then."
 
 [[unmapped]]
 area     = "triggers mqtt, webhook, tag, calendar, conversation, geo_location, persistent_notification, and the triggers and conditions of integrations (`light.turned_on`, `light.is_on`)"
@@ -679,6 +725,38 @@ file = "tests/components/homeassistant/triggers/test_numeric_state.py::test_if_f
 ours = "src/automation/triggers.rs::tests::numeric_state_trigger_fires_when_crosses_threshold"
 
 [[upstream_test]]
+file = "tests/components/homeassistant/triggers/test_time.py::{test_if_fires_using_at,test_if_fires_using_multiple_at,test_if_fires_using_weekday_single,test_if_fires_using_weekday_multiple}"
+ours = "tests/rules/moments.rs::{a_rule_runs_at_its_time_and_not_again,a_time_can_have_seconds_and_there_can_be_several,a_rule_for_some_days_of_the_week}"
+
+[[upstream_test]]
+file = "tests/components/homeassistant/triggers/test_time_pattern.py::{test_if_fires_when_hour_matches,test_if_fires_periodic_minutes,test_default_values}"
+ours = "tests/rules/moments.rs::times_that_follow_a_pattern"
+
+[[upstream_test]]
+file = "tests/helpers/test_event.py::{test_periodic_task_entering_dst,test_periodic_task_leaving_dst}"
+ours = "tests/rules/moments.rs::{the_day_with_an_hour_less,the_day_with_an_hour_more}"
+
+[[upstream_test]]
+file = "tests/helpers/test_event.py::test_periodic_task_clock_rollback"
+ours = "tests/rules/moments.rs::what_has_run_does_not_run_again_when_the_clock_is_set_back"
+
+[[upstream_test]]
+file = "tests/components/homeassistant/triggers/test_state.py::{test_if_fires_on_entity_change_with_for,test_if_not_fires_on_entity_change_with_for,test_if_fires_on_change_from_with_for,test_if_fires_on_entity_change_with_for_attribute_change}"
+ours = "tests/rules/lasting.rs::{a_state_that_lasts_starts_a_rule_when_the_time_is_up,a_state_that_does_not_last_starts_nothing,a_state_that_was_left_stays_left}"
+
+[[upstream_test]]
+file = "tests/components/homeassistant/triggers/test_numeric_state.py::{test_if_fires_on_entity_change_with_for,test_if_not_fires_on_entity_change_with_for}"
+ours = "tests/rules/lasting.rs::a_number_that_stays_beyond_the_limit"
+
+[[upstream_test]]
+file = "tests/components/template/test_trigger.py::{test_if_fires_on_change_with_for,test_if_not_fires_on_change_with_for,test_if_not_fires_when_turned_off_with_for}"
+ours = "tests/rules/lasting.rs::{a_template_that_stays_true,a_rule_that_is_turned_off_stops_waiting}"
+
+[[upstream_test]]
+file = "tests/helpers/test_condition.py::{test_time_window,test_state_for}"
+ours = "tests/rules/hours.rs, tests/rules/lasting.rs::a_condition_asks_how_long_a_state_has_lasted"
+
+[[upstream_test]]
 file = "tests/helpers/test_condition.py::test_state_raises"
 ours = "src/automation/conditions.rs::tests::state_condition_matches"
 
@@ -753,6 +831,14 @@ designed_for = "docs/automation/durations: every way to write a duration"
 ours         = "tests/rules/forms.rs::every_way_to_write_a_duration"
 
 [[spec_test]]
+designed_for = "triggers/time, triggers/time_pattern, conditions/time, and `for` of triggers/state, triggers/numeric_state, triggers/template and conditions/state: the documented forms, what a person is told otherwise, and rules from their text to the call"
+ours         = "tests/rules/texts.rs"
+
+[[spec_test]]
+designed_for = "The times of a day and of a week in nine time zones, against somebody who looks at the clock every minute and every second"
+ours         = "src/clock/times.rs::tests"
+
+[[spec_test]]
 designed_for = "docs/configuration/yaml: `on` and `off` without quotes as states"
 ours         = "tests/rules/forms.rs::on_and_off_without_quotes_are_states"
 
@@ -779,3 +865,7 @@ ours         = "tests/rules/problems.rs"
 [[spec_test]]
 designed_for = "Any text has an answer, and nothing a person wrote is left out without a word"
 ours         = "tests/rules/any_text.rs"
+
+[[spec_test]]
+designed_for = "conditions/template and triggers/template: templates give the answers of release 2026.5.2, which was asked with the same states"
+ours         = "tests/rules/templates.rs"

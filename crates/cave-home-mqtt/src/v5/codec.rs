@@ -357,6 +357,29 @@ fn encode_publish(p: &PublishV5, out: &mut BytesMut) -> Result<u8, Error> {
     Ok((u8::from(p.dup) << 3) | ((p.qos as u8) << 1) | u8::from(p.retain))
 }
 
+/// How long the packet of `p` is, in bytes from its first header byte to the
+/// last byte of its body (§2.1.4): what [`encode_v5`] writes for it. The packet
+/// identifier counts whether or not it has been given yet.
+///
+/// A message that cannot be encoded is longer than every packet.
+pub(crate) fn publish_len(p: &PublishV5) -> usize {
+    let mut properties = BytesMut::new();
+    if encode_properties(&p.properties, &mut properties).is_err() {
+        return usize::MAX;
+    }
+    let packet_id = if p.qos == QoS::AtMostOnce { 0 } else { 2 };
+    let remaining = 2 + p.topic.len() + packet_id + properties.len() + p.payload.len();
+    // §1.5.5: seven bits of the Remaining Length in a byte, four bytes at most.
+    let length = match remaining {
+        0..=127 => 1,
+        128..=16_383 => 2,
+        16_384..=2_097_151 => 3,
+        2_097_152..=268_435_455 => 4,
+        _ => return usize::MAX,
+    };
+    1 + length + remaining
+}
+
 fn decode_publish(buf: &mut &[u8], flags: u8, limits: DecodeLimits) -> Result<PublishV5, Error> {
     let dup = flags & 0x08 != 0;
     let qos = QoS::from_u8((flags >> 1) & 0x03).ok_or(Error::BadQoS((flags >> 1) & 0x03))?;

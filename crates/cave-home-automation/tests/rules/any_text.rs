@@ -2,14 +2,16 @@
 //! What holds for any text at all: it ends in rules or in problems, never in
 //! a panic, and nothing a person wrote is left out without a word.
 
+use cave_home_automation::automation::Trigger;
 use cave_home_automation::rules::from_text;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
 use serde_json::{Value, json};
+use tokio::runtime::Builder;
 
 use crate::forms::{further_in, read};
-use crate::support::TestResult;
+use crate::support::{Home, TestResult, rule};
 
 /// A file with nearly everything a rule can have.
 const WHOLE: &str = r#"
@@ -24,21 +26,38 @@ const WHOLE: &str = r#"
       entity_id: [light.a, light.b]
       from: "off"
       to: "on"
+      for: "00:00:30"
     - trigger: numeric_state
       entity_id: sensor.a
       above: 5
       below: 10.5
+      for:
+        seconds: 9
     - trigger: event
       event_type: ring
       event_data: { button: 1 }
     - trigger: template
       value_template: "{{ is_state('light.a', 'on') }}"
+      for: 5
       enabled: true
+    - trigger: time
+      at: ["06:20", "18:45"]
+      weekday: [mon, sun]
+    - trigger: time_pattern
+      hours: "/2"
+      minutes: 5
+      seconds: "*"
   conditions:
     - condition: state
       entity_id: light.a
       match: any
       state: [idle, "on"]
+      for:
+        minutes: 3
+    - condition: time
+      after: "21:50"
+      before: "05:30"
+      weekday: fri
     - condition: not
       conditions:
         - condition: numeric_state
@@ -120,6 +139,17 @@ const PIECES: &[&str] = &[
     "actions:",
     "conditions:",
     "trigger: state",
+    "trigger: time",
+    "trigger: time_pattern",
+    "condition: time",
+    "at: ",
+    "after: ",
+    "weekday: ",
+    "minutes: ",
+    "for: ",
+    "17:30",
+    "mon",
+    "/5",
     "entity_id: ",
     "light.a",
     "to: ",
@@ -321,6 +351,51 @@ proptest! {
             .collect();
         prop_assert_eq!(actions, engine, "{}", text);
     }
+
+    /// The engine can use every time that is taken, and no other.
+    #[test]
+    fn a_time_that_is_taken_is_a_time(at in "[0-9]{0,2}:?[0-9]{0,2}(:[0-9]{1,2}){0,2}") {
+        let text = with_trigger(&format!("trigger: time, at: '{at}'"));
+        let known = Trigger::Time { at: at.clone() };
+        prop_assert_eq!(from_text(&text).is_ok(), can_be_used(known)?, "{}", at);
+    }
+
+    /// The same for a pattern. The engine takes the `*/5` of cron as well.
+    #[test]
+    fn a_pattern_that_is_taken_is_a_pattern(
+        unit in select(&["hours", "minutes", "seconds"][..]),
+        pattern in "\\*|/?[0-9]{0,3}|\\*/[0-9]{1,2}",
+    ) {
+        let text = with_trigger(&format!("trigger: time_pattern, {unit}: '{pattern}'"));
+        let only = |name| (name == unit).then(|| pattern.clone());
+        let known = Trigger::TimePattern {
+            hours: only("hours"),
+            minutes: only("minutes"),
+            seconds: only("seconds"),
+        };
+        let expected = can_be_used(known)? && !pattern.starts_with("*/");
+        prop_assert_eq!(from_text(&text).is_ok(), expected, "{}: {}", unit, pattern);
+    }
+}
+
+/// A rule whose trigger has these fields.
+fn with_trigger(fields: &str) -> String {
+    format!("- triggers: [{{ {fields} }}]\n  actions: [{{ action: light.toggle }}]\n")
+}
+
+/// Whether the engine takes a rule with `trigger`.
+fn can_be_used(trigger: Trigger) -> Result<bool, TestCaseError> {
+    let fail = |error: &dyn std::fmt::Display| TestCaseError::fail(error.to_string());
+    let runtime = Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|error| fail(&error))?;
+    let _entered = runtime.enter();
+    let home = Home::with(&[]).map_err(|error| fail(&error))?;
+    let handle = home
+        .engine
+        .register(rule("rule", vec![trigger], vec![], vec![]));
+    Ok(handle.is_ok())
 }
 
 /// A slip in the name of a field is never taken without a word: every letter

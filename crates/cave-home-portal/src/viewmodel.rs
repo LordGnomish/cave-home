@@ -335,23 +335,31 @@ fn format_temperature(celsius: f64) -> String {
     if !celsius.is_finite() {
         return String::new();
     }
-    // `{:.0}` rounds to the nearest integer without a fragile float→int cast.
-    format!("{celsius:.0}°")
+    format!("{}°", rounded(celsius, 0))
 }
 
-/// Render a float without a trailing `.0` ("62" not "62.0"), keeping one
-/// decimal otherwise: "4.2" in English, "4,2" in German and Turkish.
+/// Render a float with one decimal, or with none where that would be a zero
+/// ("62" not "62.0"): "4.2" in English, "4,2" in German and Turkish.
 fn trim_float(v: f64, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
-    if (v.fract()).abs() < f64::EPSILON {
-        return format!("{v:.0}");
-    }
-    let number = format!("{v:.1}");
+    let number = rounded(v, 1);
     match lang {
         Lang::En => number,
         Lang::De | Lang::Tr => number.replace('.', ","),
+    }
+}
+
+/// `v` with at most `decimals` decimals.
+///
+/// It is rounded first and shortened then: 61.97 is 62 and not 62.0, and what
+/// is just below zero is 0 and not -0.
+fn rounded(v: f64, decimals: usize) -> String {
+    let number = format!("{v:.decimals$}");
+    match number.strip_suffix(".0").unwrap_or(&number) {
+        "-0" => "0".to_owned(),
+        short => short.to_owned(),
     }
 }
 
@@ -554,6 +562,45 @@ mod tests {
         let whole = EntityState::on_off("").with_number("value", 62.0);
         for lang in Lang::ALL {
             assert_eq!(tile(&e, &whole, lang).status, "62");
+        }
+    }
+
+    /// What matters is the number that is shown, not the one that was
+    /// measured.
+    #[test]
+    fn a_number_that_rounds_to_a_whole_one_is_written_as_one() {
+        let e = ent(Domain::Sensor);
+        let cases = [
+            (61.97, "62", "62"),
+            (62.04, "62", "62"),
+            (61.94, "61.9", "61,9"),
+            (99.95, "100", "100"),
+            (0.04, "0", "0"),
+            (-0.06, "-0.1", "-0,1"),
+            (-3.97, "-4", "-4"),
+            (-3.94, "-3.9", "-3,9"),
+            // Neither of these is less than zero once it is rounded.
+            (-0.04, "0", "0"),
+            (-0.0, "0", "0"),
+        ];
+        for (measured, english, others) in cases {
+            let state = EntityState::on_off("")
+                .with_number("value", measured)
+                .with_string("unit", "°C");
+            let shown = Lang::ALL.map(|lang| tile(&e, &state, lang).status);
+            let expected = [english, others, others].map(|number| format!("{number} °C"));
+            assert_eq!(shown, expected, "{measured}");
+        }
+    }
+
+    #[test]
+    fn a_room_that_is_just_below_zero_has_zero_degrees() {
+        let e = ent(Domain::Climate);
+        for (measured, expected) in [(-0.4, "0°"), (-0.0, "0°"), (0.4, "0°"), (-0.6, "-1°")] {
+            let state = EntityState::on_off("heat").with_number("current_temperature", measured);
+            for lang in Lang::ALL {
+                assert_eq!(tile(&e, &state, lang).status, expected, "{measured}");
+            }
         }
     }
 
