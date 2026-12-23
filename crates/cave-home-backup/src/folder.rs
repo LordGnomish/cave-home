@@ -102,13 +102,8 @@ impl Files<'_> {
                 copied.get(*path).copied().flatten() != Some(**stamp)
             };
             let other: Vec<_> = found.iter().filter(is_other).collect();
-            let is_other = |path: &Path| other.iter().any(|(other, _)| *other == path);
-            let seen = Seen {
-                has_gone,
-                many: other.len(),
-                has_last: last.len() == 1 && is_other(&last[0]),
-            };
-            if round > 0 && seen.fits(last.len()) {
+            let paths: Vec<_> = other.iter().map(|(path, _)| path.as_path()).collect();
+            if round > 0 && fits(has_gone, &paths, &last) {
                 return Ok(());
             }
             let has_to_fit = group.has_to_fit(&found);
@@ -256,24 +251,13 @@ impl Files<'_> {
     }
 }
 
-/// What a look at a folder has found that is other than in the copy.
-#[derive(Debug, Clone, Copy)]
-struct Seen {
-    /// Something that is in the copy is not there any more.
-    has_gone: bool,
-    /// How many files are other or new.
-    many: usize,
-    /// Whether the only file that was copied since the look before is one of
-    /// them.
-    has_last: bool,
-}
-
-impl Seen {
-    /// Whether the copy is the folder at one moment, after `copied` files were
-    /// copied since the look before. The beginning of this file says why.
-    const fn fits(self, copied: usize) -> bool {
-        !self.has_gone && (self.many == 0 || (copied == 1 && self.many == 1 && self.has_last))
-    }
+/// Whether a copy is the folder at one moment, after a look at it: whether
+/// something in the copy `has_gone`, what is `other` than in the copy, and what
+/// was copied `last`, since the look before. The beginning of this file says
+/// why.
+fn fits(has_gone: bool, other: &[&Path], last: &[PathBuf]) -> bool {
+    let is_only_the_last = || matches!((other, last), ([other], [last]) if other == last);
+    !has_gone && (other.is_empty() || is_only_the_last())
 }
 
 /// What has become of one file.
@@ -332,31 +316,30 @@ fn is_cache(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Seen;
+    use super::fits;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn a_folder_fits_when_nothing_or_only_the_last_file_is_other() {
-        let seen = |has_gone, many, has_last| Seen {
-            has_gone,
-            many,
-            has_last,
-        };
-        for (seen, copied, fits) in [
-            (seen(false, 0, false), 5, true),
-            (seen(false, 0, false), 0, true),
+        for (has_gone, other, last, expected) in [
+            (false, &[][..], &["a", "b"][..], true),
+            (false, &[], &[], true),
             // A log that is written all the time.
-            (seen(false, 1, true), 1, true),
-            // It was one of two that were copied: the other one may have been
-            // copied before it, or after.
-            (seen(false, 1, false), 2, false),
+            (false, &["log"], &["log"], true),
+            // Nobody knows which of the two was first.
+            (false, &["log"], &["log", "a"], false),
             // Something else has changed since.
-            (seen(false, 1, false), 1, false),
-            (seen(false, 2, true), 1, false),
+            (false, &["a"], &["log"], false),
+            (false, &["a"], &[], false),
+            (false, &["a", "log"], &["log"], false),
             // What has replaced it may have come unseen.
-            (seen(true, 0, false), 1, false),
-            (seen(true, 1, true), 1, false),
+            (true, &[], &["log"], false),
+            (true, &["log"], &["log"], false),
         ] {
-            assert_eq!(seen.fits(copied), fits, "{seen:?} {copied}");
+            let paths: Vec<&Path> = other.iter().map(Path::new).collect();
+            let copied: Vec<PathBuf> = last.iter().map(PathBuf::from).collect();
+            let found = fits(has_gone, &paths, &copied);
+            assert_eq!(found, expected, "{has_gone} {other:?} {last:?}");
         }
     }
 }
