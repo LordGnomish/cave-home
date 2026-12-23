@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
 //
-//! `cave-home-solar-evcc` — the **brain** that charges your car from the sun.
+//! `cave-home-solar-evcc` — charging a car from the sun.
 //!
-//! This crate is a solar-surplus EV charge-control decision engine. It takes a
+//! `home` puts an evcc that runs in the household into the home: its meters,
+//! its battery and its charge points, with their mode, limit and current. This
+//! is what a program starts.
+//!
+//! The rest of the crate is a solar-surplus EV charge-control decision engine
+//! of its own, for a home without evcc. It is not connected to a wallbox yet,
+//! and with `--no-default-features` the crate is only that. It takes a
 //! snapshot of the home's power flows and a charge mode, and decides whether to
 //! charge the car, from where (sun or grid), at what current, on one phase or
 //! three — and tells the household, in plain language, what it's doing and why.
@@ -11,15 +17,13 @@
 //! The charging semantics mirror the well-documented `evcc`-class behaviour
 //! (modes, PV-surplus tracking, phase switching, anti-flap dwell, deadline
 //! planning), but the logic here is a **first-party, clean-room implementation
-//! from those documented semantics** — no upstream code was copied. The crate
+//! from those documented semantics** — no upstream code was copied. The engine
 //! is std-only: no network, no clock, no hardware. Every input — watts, amps,
 //! volts, elapsed seconds, hours remaining — is supplied by the caller.
 //!
-//! # Scope (Phase 1 MVP)
-//!
-//! Implemented, real and tested here:
+//! # The engine
 //! - [`mode`] — the four charge modes ([`ChargeMode`]).
-//! - [`balance`] — the power-balance model: spare-sunshine ([`surplus`])
+//! - [`balance`] — the power-balance model: spare-sunshine ([`PowerSnapshot::surplus_watts`])
 //!   computation with a home-battery policy.
 //! - [`current`] — turning spare watts into a clamped charge current, with the
 //!   `PvOnly` pause and `MinPlusPv` grid-floor rules.
@@ -30,13 +34,8 @@
 //! - [`label`] — the EN / DE / TR grandma-friendly status surface (Charter
 //!   §6.3, ADR-007).
 //!
-//! The **charger / wallbox adapters** (OCPP, go-eCharger, Wallbe, Easee, Tesla,
-//! KEBA, Modbus EVSE), the **vehicle state-of-charge** and **meter** adapters,
-//! the **cave-home-core / cave-home-history integration**, and **tariff /
-//! price-based charging** are network / hardware / clock-bound and are deferred
-//! to Phase 1b — every one is enumerated in `parity.manifest.toml`
-//! `[[unmapped]]`. They feed their readings (as watts, amps, percent) into this
-//! engine and reuse it unchanged.
+//! Adapters for wallboxes and cars, and charging by price, are not here; every
+//! one is enumerated in `parity.manifest.toml` `[[unmapped]]`.
 //!
 //! # Example
 //!
@@ -70,6 +69,8 @@ pub mod antiflap;
 pub mod balance;
 pub mod current;
 pub mod error;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod mode;
 pub mod phase;
@@ -217,7 +218,7 @@ mod tests {
             BatteryPolicy::HoldForHouse,
         )?;
         assert_eq!(d.status, ChargeStatus::ChargingFast);
-        assert_eq!(d.setpoint.amps(), 16.0);
+        assert!((d.setpoint.amps() - 16.0).abs() < f64::EPSILON);
         Ok(())
     }
 

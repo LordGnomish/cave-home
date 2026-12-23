@@ -21,10 +21,10 @@ pub mod frame_id {
     pub const PERMIT_JOINING: u16 = 0x0022;
     /// 0x001e — `formNetwork` request.
     pub const FORM_NETWORK: u16 = 0x001e;
-    /// 0x0025 — `getNetworkParameters` request.
-    pub const GET_NETWORK_PARAMETERS: u16 = 0x0025;
-    /// 0x0019 — `leaveNetwork` request.
-    pub const LEAVE_NETWORK: u16 = 0x0019;
+    /// 0x0028 — `getNetworkParameters` request.
+    pub const GET_NETWORK_PARAMETERS: u16 = 0x0028;
+    /// 0x0020 — `leaveNetwork` request.
+    pub const LEAVE_NETWORK: u16 = 0x0020;
 }
 
 /// Coordinator network parameters returned by `getNetworkParameters`.
@@ -48,7 +48,7 @@ impl EzspNetworkParameters {
     ///
     /// Layout per UG100: status (u8), node-type (u8), parameters
     /// (extended PAN id 8B, PAN id 2B, tx power 1B, channel 1B, join
-    /// method 1B, manager 2B, channels mask 4B, update id 1B).
+    /// method 1B, manager 2B, update id 1B, channels mask 4B).
     ///
     /// # Errors
     /// Returns [`ZigbeeError::Truncated`] if the buffer is shorter
@@ -75,8 +75,8 @@ impl EzspNetworkParameters {
         // tx_power = bytes[12]
         let channel = bytes[13];
         // join_method = bytes[14], manager id = bytes[15..17],
-        // channels mask = bytes[17..21]
-        let network_update_id = bytes[21];
+        // channels mask = bytes[18..22]
+        let network_update_id = bytes[17];
         Ok(Self {
             channel,
             pan_id,
@@ -283,10 +283,10 @@ mod tests {
     fn network_parameters_round_trip() -> TestResult {
         // status 00, node_type 01, extended pan id 0x0123456789abcdef LE,
         // pan id 0x1a2b, tx_power 8, channel 15, join_method 0,
-        // manager id 0x0000, channels mask 0x07fff800, update id 7.
+        // manager id 0x0000, update id 7, channels mask 0x07fff800.
         let buf = [
             0x00, 0x01, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01, 0x2b, 0x1a, 0x08, 0x0f,
-            0x00, 0x00, 0x00, 0x00, 0xf8, 0xff, 0x07, 0x07,
+            0x00, 0x00, 0x00, 0x07, 0x00, 0xf8, 0xff, 0x07,
         ];
         let params = EzspNetworkParameters::decode(&buf)?;
         assert_eq!(params.channel, 15);

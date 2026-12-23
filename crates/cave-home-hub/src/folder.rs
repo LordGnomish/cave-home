@@ -15,9 +15,8 @@
 use crate::HomeError;
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
-use std::fs::{DirBuilder, File};
+use std::fs::File;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -91,7 +90,7 @@ impl DataFolder {
 
 /// The folder at `path`, open.
 fn open(path: &Path) -> io::Result<File> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    cave_home_files::create_folder(path)?;
     File::open(path)
 }
 

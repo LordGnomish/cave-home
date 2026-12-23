@@ -16,13 +16,15 @@ adr         = "ADR-023"
 [features]
 default  = ["recorder"]
 # The store on disk and the questions it answers.
-store    = ["dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
+store    = ["dep:cave-home-files", "dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
 # The task that writes down what happens in the running home. Without it, and
 # without `store`, the crate is calculation only and depends on nothing.
 recorder = ["store", "dep:cave-home-hub", "dep:tokio"]
 
 [dependencies]
-cave-home-hub = { path = "../cave-home-hub", optional = true }
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files", optional = true }
+cave-home-hub   = { path = "../cave-home-hub", optional = true }
 # The checksum of every record and block, with the instructions of the
 # processor where it has them: a year is checked while a person waits.
 crc32fast   = { version = "1", optional = true }

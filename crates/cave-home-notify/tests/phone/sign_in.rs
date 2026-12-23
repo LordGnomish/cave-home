@@ -124,10 +124,13 @@ async fn wrong_passwords_have_a_pace() -> TestResult {
 fn a_file_with_passwords_is_private() -> TestResult {
     let scratch = Scratch::new()?;
     let settings = "address: http://hub.example.org\npeople: [{name: Anna}]\nother_ways:\n  - \
-                    {name: board, type: webhook, address: 'https://example.net/'}\n";
+                    {name: board, type: webhook, address: 'https://example.net/hush'}\n";
     scratch.write(SETTINGS_FILE, settings)?;
-    scratch.write(SECRETS_FILE, "board: x\n")?;
-    assert!(Settings::read(scratch.path())?.is_some());
+    scratch.write(SECRETS_FILE, "board: hush\n")?;
+    let settings = Settings::read(scratch.path())?.ok_or("no settings")?;
+    let shown = format!("{settings:?}");
+    assert!(shown.contains("board"), "{shown}");
+    assert!(!shown.contains("hush"), "{shown}");
     let path = scratch.path().join(SECRETS_FILE);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
     let refused = Settings::read(scratch.path()).err().ok_or("it was read")?;

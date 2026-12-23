@@ -1,0 +1,53 @@
+[package]
+name              = "cave-home-mqtt-discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-mqtt-discovery — devices that introduce themselves on the message broker inside the hub, in the format Home Assistant calls MQTT discovery, become a part of the home (ADR-035)"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+# What an announcement means, which states and attributes an entity has and
+# what a command sends, as Home Assistant has it. Tables of names (short field
+# names, classes, units) and the formulas for colors are taken over as they are.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-002, ADR-007, ADR-035"
+
+# The release whose source (Apache-2.0) the behaviour was read from, and whose
+# answers the tests compare with.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/mqtt"
+
+[dependencies]
+# The running home: its entities, their states and its services.
+cave-home-hub        = { path = "../cave-home-hub" }
+# The broker, for the client inside its process.
+cave-home-mqtt       = { path = "../cave-home-mqtt", features = ["runtime"] }
+# The template engine cave-home-automation uses as well. Here it runs with
+# `fuel`, so that a template of a device ends after a number of steps.
+minijinja  = { version = "2.24", features = ["builtins", "fuel"] }
+# The code a lock wants has to look the way the device says, in a regular
+# expression. This one takes no longer than the code is.
+regex      = "1"
+serde_json = "1"
+thiserror  = "2"
+time       = "0.3"
+tokio      = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing    = "0.1"
+
+[dev-dependencies]
+# The adapter for Tasmota devices, to see one device with both.
+cave-home-devices = { path = "../cave-home-devices" }
+# Rules from the text of an `automations.yaml`.
+cave-home-automation = { path = "../cave-home-automation" }
+serde = { version = "1", features = ["derive"] }
+# `test-util` is the clock that tests can pause.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+
+[lints]
+workspace = true

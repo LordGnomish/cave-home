@@ -77,18 +77,20 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
     }
 }
 
-/// Whether a device in `state` is doing what `kind` asks for. The words are
-/// those of Home Assistant for a lock and a cover.
+/// Whether a lock in `state` is doing what `kind` asks for, in the words of Home
+/// Assistant. Its tile has no button then. A door or a blind on its way has the
+/// one that sends it back.
 fn is_under_way(kind: ActionKind, state: &str) -> bool {
-    let states: &[&str] = match kind {
-        ActionKind::Open => &["opening"],
-        ActionKind::Close => &["closing"],
-        ActionKind::Lock => &["locking"],
+    match kind {
+        ActionKind::Lock => state == "locking",
         // A lock that opens the door as well is unlocked by that.
-        ActionKind::Unlock => &["unlocking", "opening"],
-        ActionKind::TurnOn | ActionKind::TurnOff | ActionKind::Run => &[],
-    };
-    states.contains(&state)
+        ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
+        ActionKind::Open
+        | ActionKind::Close
+        | ActionKind::TurnOn
+        | ActionKind::TurnOff
+        | ActionKind::Run => false,
+    }
 }
 
 /// Whether `error` says that there is no way to the device `id`. A service of

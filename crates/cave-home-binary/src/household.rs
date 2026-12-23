@@ -1,41 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a hub runs for the household, on top of the control plane: the message
-//! broker for its devices, the home core, the devices in the home, the rules
-//! and the page of the home, the Portal.
+//! broker for its devices, the home core, everything that brings something into
+//! the home ([`crate::adapters`]), the rules and the page of the home, the Portal.
 //!
 //! [`crate::server`] starts and stops it in three steps:
 //!
-//! 1. [`PreparedHousehold::prepare`] opens the ports and sees to the files.
-//!    Whatever can go wrong is known then, and nothing runs yet, so that a home
-//!    does not run in part.
+//! 1. [`PreparedHousehold::prepare`] opens the ports and sees to the files, those
+//!    in which the household says what its home is among them
+//!    ([`crate::configuration`]). Whatever can go wrong is known then, and nothing
+//!    runs yet, so that a home does not run in part.
 //! 2. [`PreparedHousehold::start`] starts the parts in the order of
 //!    [`crate::bootstrap::Plan`]: each one finds those it relies on. The rules
-//!    belong to the home core, and are read when its devices can come.
+//!    belong to the home core, and are followed when its devices can come.
 //! 3. [`Household::run_until`] stops them the other way round, whatever the
 //!    reason is. Nobody presses a button any more when the rules end, no rule
 //!    takes it for something that happens at home when the devices go, and the
 //!    home core saves what it knows when nobody has anything to tell it.
 
+use crate::Component;
+use crate::adapters::{self, Adapters, Part, With};
 use crate::automations;
-use crate::log::log_line;
+use crate::configuration::{HomeSettings, Reading, Settings};
+use crate::log::{hide, log_line};
 use crate::messaging::{Messaging, MessagingConfig};
-use crate::network::{Host, Place};
+use crate::network::{Addresses, Host, Known, Place};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
-use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
-use cave_home_hue::home::{HueConfig, HueDevices, Language, PairedBridge, StoredError};
-use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
+use cave_home_portal_server::{
+    DeviceAccess, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+};
 use std::future::Future;
 use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::sleep;
 
 /// The port a device connects to unless a person tells it another one, that of
 /// MQTT.
 const USUAL_PORT: u16 = 1883;
+
+/// How often the home looks whether this computer has another address. That
+/// is a question to the system, and nothing goes into the network.
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Where the page of the home is, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,10 +74,21 @@ pub fn take_folder(cfg: &RuntimeConfig) -> io::Result<Option<DataFolder>> {
 /// A household that can start.
 pub struct PreparedHousehold {
     devices: Option<Devices>,
-    /// The home core, and the folder with the rules.
-    home: Option<(PreparedHome, PathBuf)>,
-    connected_devices: bool,
+    core: Option<Core>,
     page: Option<Page>,
+    whereabouts: Whereabouts,
+}
+
+/// What the home core starts with, and what comes into it.
+struct Core {
+    home: PreparedHome,
+    /// The data folder.
+    folder: PathBuf,
+    settings: Settings,
+    /// The adapters that have something to do in this home.
+    parts: Vec<Box<dyn Part>>,
+    /// The address of this computer for the phones of the family.
+    address: String,
 }
 
 /// What device messaging starts with.
@@ -82,6 +104,8 @@ struct Page {
     listener: TcpListener,
     /// Where the family finds it.
     place: Place,
+    /// More addresses of this computer that it is on.
+    others: Vec<Ipv4Addr>,
     portal: PreparedPortal,
 }
 
@@ -118,19 +142,27 @@ impl PreparedHousehold {
         };
         let devices = devices.map(|(config, listener)| Devices::prepare(config, listener));
         let devices = devices.transpose()?;
-        let home = match (&cfg.home_core, folder) {
-            (Some(core), Some(folder)) => {
-                let home = Home::prepare_in(folder, core.clone()).map_err(io::Error::other)?;
-                Some((home, core.data_dir.clone()))
+        let core = match (&cfg.home_core, folder) {
+            (Some(core), Some(taken)) => {
+                let home = Home::prepare_in(taken, core.clone()).map_err(io::Error::other)?;
+                let page = cfg.page.as_ref();
+                let address = page.map_or("0.0.0.0", |page| &page.bind_addr);
+                Some(Core::prepare(
+                    home,
+                    &core.data_dir,
+                    cfg.connected_devices,
+                    address,
+                ))
             }
             _ => None,
         };
         let page = page.map(|(config, listener)| Page::prepare(config, listener, devices.as_ref()));
+        let page = page.transpose()?;
         Ok(Self {
-            page: page.transpose()?,
+            whereabouts: Whereabouts::of(devices.as_ref(), page.as_ref())?,
+            page,
             devices,
-            home,
-            connected_devices: cfg.connected_devices,
+            core,
         })
     }
 
@@ -139,31 +171,61 @@ impl PreparedHousehold {
     pub async fn start(self, started: impl FnOnce(&Home)) -> Household {
         let Self {
             devices,
-            home,
-            connected_devices,
+            core,
             page,
+            whereabouts,
         } = self;
         let mut household = Household {
             messaging: devices.map(Devices::start),
             home: None,
-            tasmota: Ok(None),
-            hue: None,
+            adapters: Adapters::default(),
             page: None,
+            whereabouts,
         };
-        let Some((home, folder)) = home else {
+        let Some(core) = core else {
             return household;
         };
-        let home = household.home.insert(start_home(home));
+        let home = household.home.insert(start_home(core.home));
         started(home);
-        if connected_devices {
-            if let Some(messaging) = &household.messaging {
-                household.tasmota = start_tasmota(messaging, home).await.map(Some);
-            }
-            household.hue = start_hue(&folder, home);
+        let mut settings = core.settings;
+        hide(settings.hiding.clone());
+        for line in settings.lines() {
+            log_line(&line);
         }
-        automations::follow(home, &folder, log_line);
+        let with = With {
+            home: home.clone(),
+            folder: core.folder.clone(),
+            devices: household.messaging.as_ref().map(Messaging::clients),
+            address: core.address,
+            hiding: settings.hiding.clone(),
+        };
+        household.adapters = Adapters::start(core.parts, with).await;
+        let copy = settings.to_keep();
+        let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
+        if let Some(line) = copy.keep(&core.folder, rules) {
+            log_line(&line);
+        }
         household.page = page.map(|page| page.start(home));
         household
+    }
+}
+
+impl Core {
+    /// Reads what the household has written about `home` in `folder`. Without
+    /// `connected_devices` it is a home of its own, and nothing brings devices
+    /// into it.
+    fn prepare(home: PreparedHome, folder: &Path, connected_devices: bool, address: &str) -> Self {
+        let mut reading = Reading::of(folder);
+        let about = HomeSettings::read(&mut reading);
+        let is_there = |part| connected_devices || part != Component::Integrations;
+        let parts = adapters::read(&mut reading, &about, is_there);
+        Self {
+            home: home.with_clock(about.clock()),
+            folder: folder.to_owned(),
+            settings: reading.finish(),
+            parts,
+            address: address.to_owned(),
+        }
     }
 }
 
@@ -200,12 +262,7 @@ impl Devices {
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        let Place { host, port } = &self.place;
-        log_line(&format!(
-            "your devices can connect to {} — in the settings of a device with Tasmota: Host \
-             {host}, Port {port}, User {USER_NAME}, and the password from that file",
-            self.place
-        ));
+        log_line(&where_devices_connect(&self.place));
         messaging
     }
 }
@@ -218,17 +275,16 @@ impl Page {
         listener: TcpListener,
         devices: Option<&Devices>,
     ) -> io::Result<Self> {
-        let place = Place::of(listener.local_addr()?);
-        let hub = match devices {
-            // The page has no line for the port.
-            Some(devices) if devices.place.port != USUAL_PORT => devices.place.to_string(),
-            Some(devices) => devices.place.host.to_string(),
-            None => place.host.to_string(),
-        };
+        let address = listener.local_addr()?;
+        let place = Place::of(address);
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
+            name: None,
             device_sign_in: DeviceAccess {
-                address: hub,
+                address: devices.map_or_else(
+                    || place.host.to_string(),
+                    |devices| what_a_device_needs(&devices.place),
+                ),
                 name: USER_NAME.to_owned(),
                 password_file: FILE_NAME.to_owned(),
             },
@@ -237,6 +293,7 @@ impl Page {
         Ok(Self {
             listener,
             place,
+            others: Addresses::others_than(address),
             portal: portal.map_err(io::Error::other)?,
         })
     }
@@ -248,16 +305,112 @@ impl Page {
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
         let page = self.portal.start(self.listener, home.clone());
         log_line(&where_it_is);
-        log_line(&where_the_page_is(&self.place));
+        log_line(&where_the_page_is(&self.place, &self.others));
         page
     }
 }
 
-/// Where the page of the home is, and what to do with that.
-fn where_the_page_is(place: &Place) -> String {
+/// Where the ports for the devices and for the page are, as the log has said it
+/// last.
+#[derive(Default)]
+struct Whereabouts {
+    devices: Option<(SocketAddr, Known)>,
+    page: Option<(SocketAddr, Known)>,
+}
+
+impl Whereabouts {
+    fn of(devices: Option<&Devices>, page: Option<&Page>) -> io::Result<Self> {
+        let known = |listener: &TcpListener, place: &Place| {
+            io::Result::Ok((listener.local_addr()?, Known::new(place.clone())))
+        };
+        let devices = devices.map(|devices| known(&devices.listener, &devices.place));
+        let page = page.map(|page| known(&page.listener, &page.place));
+        Ok(Self {
+            devices: devices.transpose()?,
+            page: page.transpose()?,
+        })
+    }
+
+    /// Look again and again, and say it in the log and on the page when this
+    /// computer has another address. This does not end.
+    async fn follow(mut self, on_the_page: Option<HubAddress>) {
+        loop {
+            sleep(LOOK_AGAIN).await;
+            let moved = self.look(Place::of, Addresses::others_than, log_line);
+            if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
+                on_the_page.is_now(address);
+            }
+        }
+    }
+
+    /// Look once. `find` says where others reach what listens at an address, and
+    /// `others` which more addresses it is open on.
+    /// Returns what the page has to say from now on, if that is news.
+    fn look(
+        &mut self,
+        find: impl Fn(SocketAddr) -> Place,
+        others: impl Fn(SocketAddr) -> Vec<Ipv4Addr>,
+        mut say: impl FnMut(&str),
+    ) -> Option<String> {
+        let news = |port: &mut Option<(SocketAddr, Known)>| {
+            let (listens_at, known) = port.as_mut()?;
+            known
+                .is_now(find(*listens_at))
+                .then(|| known.place().clone())
+        };
+        let devices = news(&mut self.devices);
+        let page = news(&mut self.page);
+        if let Some(place) = &devices {
+            say(&where_devices_connect(place));
+        }
+        if let (Some(place), Some((listens_at, _))) = (&page, &self.page) {
+            say(&where_the_page_is(place, &others(*listens_at)));
+        }
+        if self.devices.is_some() {
+            devices.as_ref().map(what_a_device_needs)
+        } else {
+            page.map(|place| place.host.to_string())
+        }
+    }
+}
+
+/// Where the devices of the home connect. The words are those on the page of a
+/// device with Tasmota.
+fn where_devices_connect(place: &Place) -> String {
+    let Place { host, port } = place;
+    format!(
+        "your devices can connect to {place} — in the settings of a device with Tasmota: Host \
+         {host}, Port {port}, User {USER_NAME}, and the password from that file"
+    )
+}
+
+/// What the page says that a device needs to find the home. It has no line for
+/// the port.
+fn what_a_device_needs(place: &Place) -> String {
+    if place.port == USUAL_PORT {
+        place.host.to_string()
+    } else {
+        place.to_string()
+    }
+}
+
+/// Where the page of the home is, and what to do with that. `others` are more
+/// addresses at which it is.
+fn where_the_page_is(place: &Place, others: &[Ipv4Addr]) -> String {
     let next = match &place.host {
         host if host.is_only_here() => "only this computer can open it".to_owned(),
-        Host::Address(_) => "open it on a phone, a tablet or a computer".to_owned(),
+        Host::Address(address) => {
+            let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+            let instead = if others.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; if it does not open there, try {} instead of {address}",
+                    others.join(" or ")
+                )
+            };
+            format!("open it on a phone, a tablet or a computer{instead}")
+        }
         Host::Name(name) => format!(
             "open it on a phone, a tablet or a computer; this one does not know its address in \
              your network, so if they do not find `{name}`, take the address your router shows \
@@ -284,47 +437,13 @@ fn start_home(prepared: PreparedHome) -> Home {
     home
 }
 
-/// Have the Tasmota devices that connect be a part of `home`.
-async fn start_tasmota(messaging: &Messaging, home: &Home) -> io::Result<Tasmota> {
-    let client = messaging.client("tasmota").await?;
-    let tasmota = Tasmota::start(client, home.clone()).await;
-    tasmota.map_err(io::Error::other)
-}
-
-/// Have what belongs to the Hue bridge be a part of `home`, if somebody has
-/// paired one: then there is a file about it in `folder`. The home does not wait
-/// for the bridge, nor for somebody who mends the file.
-fn start_hue(folder: &Path, home: &Home) -> Option<HueDevices> {
-    let config = HueConfig {
-        data_dir: folder.to_owned(),
-        // The home has no setting for its language yet.
-        language: Language::English,
-    };
-    // The line comes first: what the bridge has to say follows it in the log.
-    let hue = PairedBridge::load(folder).and_then(|_| {
-        log_line("your home connects to your Hue bridge");
-        HueDevices::start(&config, home)
-    });
-    match hue {
-        Ok(hue) => Some(hue),
-        Err(StoredError::NotPaired) => None,
-        Err(error) => {
-            log_line(&format!(
-                "your home starts without your Hue bridge: {error}"
-            ));
-            None
-        }
-    }
-}
-
 /// A household that runs.
 pub struct Household {
     messaging: Option<Messaging>,
     home: Option<Home>,
-    /// An error is the end of the start: see [`run_until`](Self::run_until).
-    tasmota: io::Result<Option<Tasmota>>,
-    hue: Option<HueDevices>,
+    adapters: Adapters,
     page: Option<Portal>,
+    whereabouts: Whereabouts,
 }
 
 impl Household {
@@ -332,8 +451,8 @@ impl Household {
     /// more. Then stop everything, and return when nothing of it runs any more.
     ///
     /// # Errors
-    /// A port cannot be used any more, a part could not start, or what the home
-    /// knows could not be saved. It has stopped in order all the same.
+    /// A port cannot be used any more, or what the home knows could not be saved.
+    /// It has stopped in order all the same.
     pub async fn run_until<E>(self, end: E) -> io::Result<()>
     where
         E: Future<Output = ()>,
@@ -341,26 +460,22 @@ impl Household {
         let Self {
             mut messaging,
             home,
-            tasmota,
-            hue,
+            adapters,
             page,
+            whereabouts,
         } = self;
+        let on_the_page = page.as_ref().map(Portal::hub_address);
         let (close, closing) = oneshot::channel::<()>();
         let closing = async {
             let _ = closing.await;
         };
         let mut page = pin!(show(page, closing));
         let mut shown = None;
-        let (tasmota, started) = match tasmota {
-            Ok(tasmota) => (tasmota, Ok(())),
-            Err(error) => (None, Err(error)),
-        };
-        if started.is_ok() {
-            tokio::select! {
-                () = end => {}
-                () = ends_by_itself(&mut messaging) => {}
-                ended = &mut page => shown = Some(ended),
-            }
+        tokio::select! {
+            () = end => {}
+            () = ends_by_itself(&mut messaging) => {}
+            ended = &mut page => shown = Some(ended),
+            () = whereabouts.follow(on_the_page) => {}
         }
 
         let _ = close.send(());
@@ -371,16 +486,11 @@ impl Household {
         if let Some(home) = &home {
             automations::rest(home);
         }
-        if let Some(hue) = hue {
-            hue.stop().await;
-        }
-        if let Some(tasmota) = tasmota {
-            tasmota.stop().await;
-        }
+        adapters.stop().await;
         let saved = stop_home(home).await;
         let messaging = stop_messaging(messaging).await;
         // The first one is the reason for the end, if there was one.
-        started.and(shown).and(messaging).and(saved)
+        shown.and(messaging).and(saved)
     }
 }
 
@@ -427,4 +537,105 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
         Err(error) => log_line(&error.to_string()),
     }
     stopped.map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn at(host: &str, port: u16) -> Place {
+        let host = host
+            .parse()
+            .map_or_else(|_| Host::Name(host.to_owned()), Host::Address);
+        Place { host, port }
+    }
+
+    /// A computer that is called `hub` and has listened on these ports since a
+    /// time when it had no address.
+    fn without_an_address(
+        devices: Option<u16>,
+        page: u16,
+    ) -> Result<Whereabouts, std::net::AddrParseError> {
+        let port = |port| {
+            let listens_at = SocketAddr::new("0.0.0.0".parse()?, port);
+            Ok((listens_at, Known::new(at("hub", port))))
+        };
+        Ok(Whereabouts {
+            devices: devices.map(port).transpose()?,
+            page: Some(port(page)?),
+        })
+    }
+
+    #[test]
+    fn the_log_and_the_page_say_the_address_when_there_is_one() -> TestResult {
+        for (devices, expected) in [
+            (Some(1883), "192.0.2.7"),
+            // The page has no line for the port.
+            (Some(2883), "192.0.2.7:2883"),
+            (None, "192.0.2.7"),
+        ] {
+            let mut whereabouts = without_an_address(devices, 8123)?;
+            let mut said = Vec::new();
+            let tunnel = Ipv4Addr::new(198, 51, 100, 2);
+            let mut look = |host: &str| {
+                let find = |listens_at: SocketAddr| at(host, listens_at.port());
+                whereabouts.look(find, |_| vec![tunnel], |line| said.push(line.to_owned()))
+            };
+            assert_eq!(look("hub"), None);
+            assert_eq!(look("192.0.2.7").as_deref(), Some(expected));
+            // Once is enough.
+            assert_eq!(look("192.0.2.7"), None);
+            assert_eq!(look("hub"), None);
+
+            let page = said.pop().ok_or("nothing about the page")?;
+            assert!(page.contains("http://192.0.2.7:8123 "), "{page}");
+            assert!(page.contains("try 198.51.100.2 instead"), "{page}");
+            if let Some(port) = devices {
+                let line = said.pop().ok_or("nothing about the devices")?;
+                let entries = format!("Host 192.0.2.7, Port {port}, User home");
+                assert!(line.contains(&entries), "{line}");
+            }
+            assert_eq!(said, Vec::<String>::new());
+        }
+        Ok(())
+    }
+
+    /// The line about the page for a computer with these addresses in other
+    /// networks.
+    fn line(host: Host, others: &[Ipv4Addr]) -> String {
+        where_the_page_is(&Place { host, port: 8123 }, others)
+    }
+
+    #[test]
+    fn the_line_about_the_page_says_what_to_do_with_it() {
+        let hub = Host::Address(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)));
+        let (tunnel, cable) = (
+            Ipv4Addr::new(198, 51, 100, 2),
+            Ipv4Addr::new(203, 0, 113, 4),
+        );
+        let open = "the page of your home is at http://192.0.2.7:8123 — open it on a phone, a \
+                    tablet or a computer";
+        assert_eq!(line(hub.clone(), &[]), open);
+        assert_eq!(
+            line(hub.clone(), &[tunnel]),
+            format!("{open}; if it does not open there, try 198.51.100.2 instead of 192.0.2.7")
+        );
+        assert_eq!(
+            line(hub, &[tunnel, cable]),
+            format!(
+                "{open}; if it does not open there, try 198.51.100.2 or 203.0.113.4 instead of \
+                 192.0.2.7"
+            )
+        );
+        let here = line(Host::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)), &[]);
+        assert!(here.ends_with("only this computer can open it"), "{here}");
+        let nameless = line(Host::Name("hub".to_owned()), &[]);
+        assert!(
+            nameless.contains("the address your router shows"),
+            "{nameless}"
+        );
+    }
 }
