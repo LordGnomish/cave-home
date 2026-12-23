@@ -253,7 +253,7 @@ async fn so_many_messages_wait() -> TestResult {
 /// What does not work now is tried again, and said once.
 #[tokio::test]
 async fn a_message_is_tried_again() -> TestResult {
-    let statuses = ["503 Busy", "429 Slowly", "500 Broken", "200 OK"];
+    let statuses = ["429 Slowly", "429 Slowly", "429 Slowly", "200 OK"];
     let mut web = Web::new(&statuses).await?;
     let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
     let hub = hub(Scratch::new()?, "busy", &fields).await?;
@@ -276,6 +276,124 @@ async fn a_message_is_tried_again() -> TestResult {
     Ok(())
 }
 
+/// A message that a server cannot digest does not hold up the others.
+#[tokio::test]
+async fn a_message_that_a_server_chokes_on_goes_behind_the_others() -> TestResult {
+    let mut web = Web::with(|request| {
+        let is_bad = request.body.contains("poison");
+        if is_bad { "500 Broken" } else { "200 OK" }.to_owned()
+    })
+    .await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "choosy", &fields).await?;
+    for text in ["poison", "fire", "water"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    let mut said: Vec<Value> = Vec::new();
+    while !texts(&said).contains(&"water") || texts(&said).last() != Some(&"poison") {
+        said.push(serde_json::from_str(&web.next().await?.body)?);
+        assert!(said.len() < 50, "{said:?}");
+    }
+    let good: Vec<&str> = texts(&said)
+        .into_iter()
+        .filter(|it| *it != "poison")
+        .collect();
+    assert_eq!(good, ["fire", "water"]);
+    // It is tried again, and that is said once.
+    let mut again = 0;
+    while again < 2 {
+        again += usize::from(web.next().await?.body.contains("poison"));
+    }
+    assert_eq!(
+        log().about("`choosy`").len(),
+        1,
+        "{:?}",
+        log().about("`choosy`")
+    );
+    Ok(())
+}
+
+/// A server that says how long it needs is given that time.
+#[tokio::test]
+async fn a_server_says_when_to_come_again() -> TestResult {
+    for status in ["429 Slowly", "503 Later"] {
+        let mut web = Web::new(&[&format!("{status}\r\nRetry-After: 2")]).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let hub = hub(Scratch::new()?, "slowly", &fields).await?;
+        tell(&hub, "ben", json!({ "message": "a" })).await?;
+        web.next().await?;
+        let began = Instant::now();
+        // It means all of them.
+        tell(&hub, "ben", json!({ "message": "b" })).await?;
+        let again = web.next().await?;
+        let waited = began.elapsed();
+        assert!(waited > Duration::from_millis(1900), "{status}: {waited:?}");
+        assert!(again.body.contains("\"a\""), "{}", again.body);
+    }
+    Ok(())
+}
+
+/// The file was written anew while a message came, and has it twice.
+#[tokio::test]
+async fn a_message_that_is_written_twice_goes_out_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let message = |id: &str, text| {
+        let message = json!({
+            "id": id, "time": 1, "event": "message", "topic": "ben", "message": text,
+        });
+        json!({ "added": { "until": u32::MAX, "message": message } })
+    };
+    let first = message("AAAAAAAAAAAA", "one");
+    let lines = format!("{first}\n{first}\n{}\n", message("BBBBBBBBBBBB", "two"));
+    scratch.write("notifications-outbox-twice.jsonl", &lines)?;
+    let mut web = Web::new(&[]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let _hub = hub(scratch, "twice", &fields).await?;
+    for text in ["one", "two"] {
+        assert!(web.next().await?.body.contains(text), "{text}");
+    }
+    Ok(())
+}
+
+/// The board in the hall is there for all of them, and shows it once.
+#[tokio::test]
+async fn a_way_that_people_share_has_a_message_once() -> TestResult {
+    let mut web = Web::new(&[]).await?;
+    let settings = format!(
+        "people:\n  - name: Anna\n    also: hall\n  - name: Ben\n    also: hall\nother_ways:\n  \
+         - name: hall\n    type: webhook\n    address: http://{}/\n",
+        web.address
+    );
+    let hub = Hub::with(&settings, soon()).await?;
+    tell(&hub, "family", json!({ "message": "all" })).await?;
+    for person in ["anna", "ben"] {
+        tell(&hub, person, json!({ "message": person })).await?;
+    }
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said.push(serde_json::from_str(&web.next().await?.body)?);
+    }
+    assert_eq!(texts(&said), ["all", "anna", "ben"]);
+    // The phones have it each.
+    for person in ["anna", "ben"] {
+        let all = hub.poll(person, &format!("/{person}/json?poll=1")).await?;
+        assert_eq!(texts(&all), ["all", person]);
+    }
+    Ok(())
+}
+
+/// Whoever has to do something about it is told what it is.
+#[tokio::test]
+async fn a_certificate_that_is_not_known_is_said() -> TestResult {
+    let scratch = Scratch::new()?;
+    let web = Web::with_tls(&scratch).await?;
+    let fields = format!("    type: webhook\n    address: https://{}/\n", web.address);
+    let hub = hub(scratch, "unknown_tls", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`unknown_tls`", "certificate").await?;
+    Ok(())
+}
+
 /// The mail server says "later" (451), and takes it the second time.
 #[tokio::test]
 async fn an_email_is_tried_again() -> TestResult {
@@ -287,8 +405,15 @@ async fn an_email_is_tried_again() -> TestResult {
         mail.address.port(),
         scratch.path().join("certificate.pem").display(),
     );
-    let hub = hub(scratch, "greylist", &fields).await?;
+    let limits = Limits {
+        first_pause: Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
     tell(&hub, "ben", json!({ "message": "patience" })).await?;
+    // The mail server may take another one, so that goes first.
+    tell(&hub, "ben", json!({ "message": "quick" })).await?;
+    assert!(mail.next().await?.text.contains("quick"));
     assert!(mail.next().await?.text.contains("patience"));
     Ok(())
 }

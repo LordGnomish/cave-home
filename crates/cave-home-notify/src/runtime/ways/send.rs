@@ -12,6 +12,7 @@ use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Certificate, Client, RequestBuilder, Response, StatusCode};
 use serde_json::json;
+use std::error::Error;
 use std::time::Duration;
 
 /// Why a message was not taken.
@@ -19,17 +20,34 @@ use std::time::Duration;
 pub struct Failure {
     /// For a person, as the end of a sentence.
     pub why: String,
-    /// How long to wait at least before the next attempt. `None` if there is
-    /// to be none.
-    pub wait: Option<Duration>,
+    pub then: Then,
+}
+
+/// What becomes of a message that was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    /// Nothing is taken at the moment. All of them wait, for this long at least.
+    AllWait(Duration),
+    /// This one was not taken, and others may be: they go first.
+    OthersFirst,
+    /// It will never be taken.
+    GiveUp,
 }
 
 impl Failure {
-    /// Something that may work in a moment.
+    /// The server is not there, or takes nothing.
     pub fn later(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            wait: Some(Duration::ZERO),
+            then: Then::AllWait(Duration::ZERO),
+        }
+    }
+
+    /// The server is there, and has trouble with this message.
+    fn others_first(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            then: Then::OthersFirst,
         }
     }
 
@@ -37,7 +55,7 @@ impl Failure {
     fn never(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
-            wait: None,
+            then: Then::GiveUp,
         }
     }
 }
@@ -219,6 +237,10 @@ impl Web {
     async fn send(&self, message: &Message) -> Result<(), Failure> {
         match self.request(message).send().await {
             Ok(answer) => verdict(&answer),
+            Err(error) if is_about_certificate(&error) => Err(Failure::later(
+                "its certificate is not one to trust — `certificate` can name a file with the \
+                 right one",
+            )),
             Err(error) if error.is_timeout() => Err(Failure::later("it does not answer")),
             Err(error) if error.is_builder() => {
                 Err(Failure::never("its password or its address cannot be sent"))
@@ -226,6 +248,19 @@ impl Web {
             Err(_) => Err(Failure::later("it cannot be reached")),
         }
     }
+}
+
+/// Whether the certificate of the server was not accepted. The error that says
+/// so is somewhere below the one that is seen.
+fn is_about_certificate(error: &reqwest::Error) -> bool {
+    let mut below = error.source();
+    while let Some(error) = below {
+        if error.to_string().contains("certificate") {
+            return true;
+        }
+        below = error.source();
+    }
+    false
 }
 
 /// What an answer means for the message.
@@ -242,12 +277,16 @@ fn verdict(answer: &Response) -> Result<(), Failure> {
     if may_work || status.is_server_error() {
         let wait = answer.headers().get(RETRY_AFTER);
         let wait = wait.and_then(|wait| wait.to_str().ok()?.parse().ok());
-        return Err(Failure {
-            wait: Some(Duration::from_secs(wait.unwrap_or(0))),
-            ..Failure::later(format!(
-                "it cannot take them at the moment (answer {number})"
-            ))
-        });
+        let why = format!("it cannot take them at the moment (answer {number})");
+        // Whoever says how long, or that there are too many, means all.
+        if wait.is_some() || status == StatusCode::TOO_MANY_REQUESTS {
+            let wait = Duration::from_secs(wait.unwrap_or(0));
+            return Err(Failure {
+                why,
+                then: Then::AllWait(wait),
+            });
+        }
+        return Err(Failure::others_first(why));
     }
     Err(Failure::never(match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -297,7 +336,7 @@ impl Mail {
                 "the mail server does not take it{answer} — check the password and the addresses"
             ))
         } else if error.is_transient() {
-            Failure::later(format!(
+            Failure::others_first(format!(
                 "the mail server cannot take it at the moment{answer}"
             ))
         } else if error.is_timeout() {
