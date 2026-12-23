@@ -14,7 +14,7 @@ Your router knows the address of a strip. Most routers have a setting that keeps
 it the same, and it has to stay the same: your home does not look for a strip
 that has moved.
 
-## What is in your home then
+## What you get
 
 This is what a strip has that you call "Shelf" in its app:
 
@@ -65,5 +65,14 @@ automation:
 them or some, and does not switch the light on. The effects and palettes have the
 names that they have in the app.
 
-What is not possible yet is in
-[a list](../../crates/cave-home-lighting-wled/parity.manifest.toml).
+## What is not possible yet
+
+- Your home does not find strips by itself, and does not follow one to another
+  address.
+- Parts, presets and playlists are made in the app of the strip, and so are the
+  settings of the night light.
+- Several strips that show the same, a strip that turns around, and new software
+  for it.
+
+[The whole list](../../crates/cave-home-lighting-wled/parity.manifest.toml) is
+under `[[unmapped]]`.
