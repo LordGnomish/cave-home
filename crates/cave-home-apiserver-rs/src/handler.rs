@@ -2014,4 +2014,18 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn create_rejects_a_name_that_is_none_422() -> TestResult {
+        for name in ["a\\u001bb", "Web"] {
+            let resp = ApiServer::new().handle(&req(
+                "POST",
+                "/api/v1/namespaces/default/pods",
+                "application/json",
+                &pod_json("default", name),
+            )?);
+            assert_eq!(resp.status, 422, "{name}");
+        }
+        Ok(())
+    }
 }

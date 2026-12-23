@@ -1244,4 +1244,34 @@ mod tests {
         }
         Ok(())
     }
+
+    /// RFC 1123, as Kubernetes has it ("Object Names and IDs").
+    #[test]
+    fn a_new_object_has_a_name_that_can_be_read() -> TestResult {
+        let long = |count: usize| "a".repeat(count);
+        for (path, name, status) in [
+            (PODS, "web-1.example", 201),
+            (PODS, "0", 201),
+            (PODS, &long(253), 201),
+            (PODS, &long(254), 422),
+            (PODS, r"a\u001b[31mb", 422),
+            (PODS, r"a\nb", 422),
+            (PODS, "Web", 422),
+            (PODS, "w\u{fc}b", 422),
+            (PODS, "a/b", 422),
+            (PODS, "-a", 422),
+            (PODS, "a-", 422),
+            (PODS, "a..b", 422),
+            ("/api/v1/namespaces", &long(63), 201),
+            ("/api/v1/namespaces", &long(64), 422),
+            ("/api/v1/namespaces", "a.b", 422),
+            ("/api/v1/namespaces/Other/pods", "web", 422),
+        ] {
+            let body = format!(r#"{{"metadata":{{"name":"{name}"}}}}"#);
+            let request = req_body("POST", path, "application/json", &body)?;
+            let response = handle(&mut Registry::new(), &request);
+            assert_eq!(response.status, status, "{path} {name}");
+        }
+        Ok(())
+    }
 }

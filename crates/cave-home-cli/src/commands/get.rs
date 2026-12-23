@@ -291,4 +291,13 @@ mod tests {
             "NAME\ncave-home\nworker-2\n(2 nodes)\n"
         );
     }
+
+    /// They could move the cursor or change the colours.
+    #[test]
+    fn what_a_terminal_would_carry_out_is_shown() {
+        let names = ["a\u{1b}[31mb\r\u{9b}c\u{202e}d \u{fc}".to_owned()];
+        let shown = "NAME\na\\u{1b}[31mb\\u{d}\\u{9b}c\\u{202e}d \u{fc}\n";
+        assert_eq!(render("pods", &names, false), shown);
+        assert_eq!(harmless("a\nb"), "a\\u{a}b");
+    }
 }

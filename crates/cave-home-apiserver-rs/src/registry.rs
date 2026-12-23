@@ -1605,4 +1605,47 @@ mod tests {
         }
         Ok(())
     }
+
+    /// The home says how an object is, also when nobody else finds room.
+    #[test]
+    fn what_the_home_says_about_an_object_always_finds_room() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 0))?.weight();
+        let mut r = Registry::with_limits(Limits {
+            objects: weight,
+            ..Limits::default()
+        });
+        r.create(&pods(), noted("a", 0))?;
+        let status = obj([("status", obj([("phase", Value::from("Running"))]))]);
+        let refused = r.patch_merge(&pods(), "default", "a", &status);
+        assert_eq!(refused.map_err(|s| s.code), Err(507));
+        let told = r.patch_by_home(&pods(), "default", "a", &status)?;
+        assert_eq!(told.pointer("status.phase"), Some(&Value::from("Running")));
+        assert_eq!(r.weight(), told.weight());
+        // It counts, so there is no more room for others than before.
+        let more = r.create(&pods(), noted("b", 0));
+        assert_eq!(more.map_err(|s| s.code), Err(507));
+        Ok(())
+    }
+
+    /// Each step looks at one object, however many there are.
+    #[test]
+    fn a_watch_of_many_objects_begins_quickly() -> TestResult {
+        let mut r = Registry::new();
+        for number in 0..5000 {
+            r.create(&pods(), pod("default", &format!("pod-{number}")))?;
+        }
+        let looked_at = std::cell::Cell::new(0);
+        let mut position = r.watch_from(&pods(), 0)?;
+        let about = |_: &Value| {
+            looked_at.set(looked_at.get() + 1);
+            true
+        };
+        for number in 0..5000 {
+            let next = r.watch_next(&pods(), &mut position, about)?;
+            let (_, object) = next.ok_or("it is over")?;
+            assert_eq!(meta::read_meta(object).name, format!("pod-{number}"));
+        }
+        assert_eq!(looked_at.get(), 5000);
+        Ok(())
+    }
 }

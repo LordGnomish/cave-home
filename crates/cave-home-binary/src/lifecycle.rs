@@ -286,6 +286,7 @@ fn mark_running(reg: &mut Registry, plan: &PodPlan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cave_home_apiserver_rs::registry::Limits;
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
@@ -393,6 +394,73 @@ mod tests {
         assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
         let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
         assert_eq!(phase_of(&got), "Running");
+        Ok(())
+    }
+
+    /// So many sandboxes the runtime has.
+    async fn sandboxes(runtime: &PodRuntime) -> Result<usize, Box<dyn std::error::Error>> {
+        Ok(runtime.cri.list_pod_sandbox(None).await?.len())
+    }
+
+    #[tokio::test]
+    async fn a_full_home_starts_a_pod_once_and_says_so() -> TestResult {
+        let weight = Registry::new()
+            .create(&pods_gvr(), pod("nginx", ""))?
+            .weight();
+        let mut reg = Registry::with_limits(Limits {
+            objects: weight,
+            ..Limits::default()
+        });
+        seed(&mut reg, pod("nginx", ""))?;
+        assert!(reg.create(&pods_gvr(), pod("more", "")).is_err());
+        assert_eq!(bind_pending_pods(&mut reg, "hub-01"), 1);
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        for started in [1, 0, 0] {
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, started);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+            let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+            assert_eq!(phase_of(&got), "Running");
+        }
+        Ok(())
+    }
+
+    /// Somebody can take its status away. It runs all the same.
+    #[tokio::test]
+    async fn a_pod_that_runs_is_not_started_again() -> TestResult {
+        let mut reg = Registry::new();
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        let gone = obj([("status", Value::Null)]);
+        let mut reg = shared.lock().await;
+        reg.patch_merge(&pods_gvr(), "default", "nginx", &gone)?;
+        drop(reg);
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        assert_eq!(sandboxes(&runtime).await?, 1);
+        let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+        assert_eq!(phase_of(&got), "Running");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pod_that_is_gone_leaves_nothing_behind() -> TestResult {
+        let shared: SharedRegistry = Arc::new(Mutex::new(Registry::new()));
+        let runtime = PodRuntime::new();
+        // The second one has the same name and is another one.
+        for _ in 0..2 {
+            seed(&mut *shared.lock().await, pod("nginx", "hub-01"))?;
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+            shared
+                .lock()
+                .await
+                .delete(&pods_gvr(), "default", "nginx")?;
+        }
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        assert_eq!(sandboxes(&runtime).await?, 0);
         Ok(())
     }
 }
