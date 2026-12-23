@@ -336,7 +336,7 @@ impl Kind for Light {
     fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
         let toggled = matches!(wish, Wish::Toggle).then(|| {
             if self.is_on() {
-                Wish::TurnOff { transition: None }
+                Wish::OFF
             } else {
                 Wish::TurnOn(crate::wish::LightWish::default())
             }

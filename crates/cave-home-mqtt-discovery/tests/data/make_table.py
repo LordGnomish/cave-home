@@ -349,6 +349,8 @@ for name, config, words in [("json", {"schema": "json", "sup_clrm": ["color_temp
 BOTH = {"cmd_t": "a", "name": "Plug", "uniq_id": "k", "avty_mode": "all", "avty": [{"t": "one"}, {"t": "two"}]}
 case("again, there on two topics", "switch", BOTH, say("one", "online"), say("two", "online"), say("homeassistant/switch/thing/config", BOTH | {"ic": "mdi:star"}), say("two", "offline"), say("homeassistant/switch/thing/config", BOTH | {"ic": "mdi:sun"}), say("two", "online"))
 case("again, there on one topic more", "switch", BOTH, say("one", "online"), say("two", "online"), say("homeassistant/switch/thing/config", BOTH | {"avty": [{"t": "one"}, {"t": "two"}, {"t": "three"}]}), say("three", "online"))
+case("json that flashes when it goes off", "light", {"schema": "json", "name": "Lamp", "cmd_t": "set"}, call("light.turn_off", E, flash="short"), call("light.turn_off", E, flash="long", transition=2), call("light.turn_on", E, brightness=0, flash="short"))
+case("json that cannot flash", "light", {"schema": "json", "name": "Lamp", "cmd_t": "set", "flash": False}, call("light.turn_off", E, flash="short"))
 case("light in a schema nobody knows", "light", {"schema": "other", "name": "Lamp", "cmd_t": "set", "cmd_on_tpl": "on", "cmd_off_tpl": "off"})
 for word in ["0", "false", "no", "off", "disable", "1", "true", "yes", "on", "enable", "No", 0, 1, 2, 0.5]:
     case(f"retained, {word}", "switch", {"cmd_t": "a", "name": "Plug", "ret": word}, call("switch.turn_on", "switch.plug"))

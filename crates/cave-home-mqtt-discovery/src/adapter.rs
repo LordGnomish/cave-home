@@ -130,8 +130,8 @@ impl MqttDiscovery {
 
     /// Ask the device of the entity `entity_id` for `wish`.
     ///
-    /// The services of the home are the way for everybody who does not need
-    /// more: `light.turn_on` has no colors there yet, and this has.
+    /// The services of the home are the way for everybody else. They convert a
+    /// color into one the light has, and this does not.
     ///
     /// # Errors
     /// The device was not asked, and nothing has changed.

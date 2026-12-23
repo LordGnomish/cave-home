@@ -14,7 +14,7 @@ async fn after_the_stop_the_devices_are_not_available_and_the_services_are_gone(
     hub.stop_listening().await?;
     assert_eq!(lamp.hear().await?.1, "offline");
     assert_eq!(hub.state("light.reading").as_deref(), Some("unavailable"));
-    assert!(!hub.home.services().has_service("cover", "open_cover"));
+    assert!(!hub.home.services().has_service("lock", "lock"));
     assert!(hub.home.services().has_service("light", "turn_on"));
     // The name at the broker is free again.
     hub.listen().await?;

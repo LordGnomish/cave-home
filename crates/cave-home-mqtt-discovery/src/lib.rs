@@ -31,7 +31,7 @@
 //! // … `server.serve_tcp(listener)` lets the devices in. From then on:
 //! let data = serde_json::json!({ "entity_id": "light.reading_lamp", "brightness": 128 });
 //! home.services().call("light", "turn_on", Some(data), None, false).await?;
-//! // For what the services of the home do not have:
+//! // Without a service:
 //! let red = LightWish { color: Some(Color::Rgb([255, 0, 0])), ..LightWish::default() };
 //! discovery.ask("light.reading_lamp", Wish::TurnOn(red)).await?;
 //! // Who relies on something stops before it.
@@ -85,9 +85,11 @@
 //!   nobody waits for it (`optimistic`), is what it was last told to be, with
 //!   the attribute `assumed_state`. Nothing is assumed of any other: it changes
 //!   when it says so.
-//! - **Commands** come from the home (`light` and `switch`, on and off, with a
-//!   brightness), from the [`SERVICES`] this crate adds to a home that does not
-//!   have them, and from [`MqttDiscovery::ask`]. If nobody listens at the topic
+//! - **Commands** come from the services of the home for lights, switches and
+//!   covers, from the [`SERVICES`] this crate adds to a home that does not have
+//!   them, and from [`MqttDiscovery::ask`]. The home converts a color into one
+//!   the light has; `ask` takes it as it is. The added services take an
+//!   `entity_id` and no room. If nobody listens at the topic
 //!   of a command, the device is not connected. That is an error for whoever
 //!   asked, and nothing has changed.
 //! - **After a restart** of the hub things that were there before are there at

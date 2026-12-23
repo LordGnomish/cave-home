@@ -180,7 +180,7 @@ impl Template {
                 let own = self.turn_on(light)?;
                 worded(Some(&self.on), (), around, own)?
             }
-            Wish::TurnOff { transition } => {
+            Wish::TurnOff { transition, .. } => {
                 let mut own: Values = vec![("state", false.into())];
                 own.extend(transition.map(|seconds| ("transition", seconds.into())));
                 if self.is_assumed {

@@ -398,7 +398,7 @@ impl Devices {
             name,
             device: device.clone(),
         };
-        let control = matches!(&*unique.0, "light" | "switch").then(|| {
+        let control = matches!(&*unique.0, "light" | "switch" | "cover").then(|| {
             Arc::new(Outlet {
                 number,
                 orders: self.orders.clone(),

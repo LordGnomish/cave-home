@@ -559,7 +559,7 @@ fn a_device_is_reached_through_another_one() -> TestResult {
 #[test]
 fn a_call_can_mean_something_else_than_its_name() {
     let read = |service, data: Value| Wish::from_service("light", service, &data);
-    let off = Ok(Wish::TurnOff { transition: None });
+    let off = Ok(Wish::OFF);
     assert_eq!(read("turn_on", json!({ "brightness": 0 })), off);
     assert_eq!(read("turn_on", json!({ "white": 0 })), off);
     let on = read("turn_on", json!({ "white": 1 }));

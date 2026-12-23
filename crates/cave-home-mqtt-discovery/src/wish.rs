@@ -8,16 +8,17 @@ use thiserror::Error;
 
 /// What somebody wants of a thing.
 ///
-/// The home itself can ask a light only for a brightness. Everything else a
-/// device can do is here, for the services this crate adds to the home and for
+/// The home itself has commands for lights, switches and covers. Here is what
+/// any device can do, for the services this crate adds to the home and for
 /// whoever calls [`MqttDiscovery::ask`](crate::MqttDiscovery::ask).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wish {
     /// Switch on a light, a switch, or the heating as it was last.
     TurnOn(LightWish),
-    /// Switch it off. A light can take some seconds for it.
+    /// Switch it off. A light can take some seconds for it, or flash.
     TurnOff {
         transition: Option<f64>,
+        flash: Option<Flash>,
     },
     Open,
     Close,
@@ -136,22 +137,7 @@ pub enum AskError {
 
 /// The services that this crate adds to a home that does not have them, by
 /// domain.
-pub const SERVICES: [(&str, &[&str]); 6] = [
-    (
-        "cover",
-        &[
-            "open_cover",
-            "close_cover",
-            "stop_cover",
-            "toggle",
-            "set_cover_position",
-            "open_cover_tilt",
-            "close_cover_tilt",
-            "stop_cover_tilt",
-            "toggle_cover_tilt",
-            "set_cover_tilt_position",
-        ],
-    ),
+pub const SERVICES: [(&str, &[&str]); 5] = [
     ("lock", &["lock", "unlock", "open"]),
     (
         "climate",
@@ -183,6 +169,12 @@ pub const SERVICES: [(&str, &[&str]); 6] = [
 ];
 
 impl Wish {
+    /// Switch it off, as the device likes.
+    pub const OFF: Self = Self::TurnOff {
+        transition: None,
+        flash: None,
+    };
+
     /// What a call of `domain.service` with `data` wants, in the words of Home
     /// Assistant.
     ///
@@ -201,6 +193,7 @@ impl Wish {
                 if light.brightness == Some(0) || light.white == Some(0) {
                     Self::TurnOff {
                         transition: light.transition,
+                        flash: light.flash,
                     }
                 } else {
                     Self::TurnOn(light)
@@ -208,9 +201,10 @@ impl Wish {
             }
             ("light", "turn_off") => Self::TurnOff {
                 transition: data.number("transition", 0.0, 6553.0)?,
+                flash: data.flash()?,
             },
             ("switch" | "climate", "turn_on") => Self::TurnOn(LightWish::default()),
-            ("switch" | "climate", "turn_off") => Self::TurnOff { transition: None },
+            ("switch" | "climate", "turn_off") => Self::OFF,
             ("switch" | "climate" | "cover", "toggle") => Self::Toggle,
             ("cover", "open_cover") => Self::Open,
             ("cover", "close_cover") => Self::Close,
@@ -284,7 +278,7 @@ fn check_names(domain: &str, service: &str, data: &Value) -> Result<(), String> 
             "transition",
             "flash",
         ],
-        ("light", "turn_off") => &["transition"],
+        ("light", "turn_off") => &["transition", "flash"],
         ("cover", "set_cover_position") => &["position"],
         ("cover", "set_cover_tilt_position") => &["tilt_position"],
         ("lock", _) => &["code"],
@@ -383,6 +377,15 @@ impl<'a> Data<'a> {
         Ok(numbers.map(|numbers| numbers.map(|number| byte(number).unwrap_or(u8::MAX))))
     }
 
+    fn flash(self) -> Result<Option<Flash>, String> {
+        match self.text("flash")?.as_deref() {
+            None => Ok(None),
+            Some("short") => Ok(Some(Flash::Short)),
+            Some("long") => Ok(Some(Flash::Long)),
+            Some(_) => Err("takes `short` or `long` for `flash`".to_owned()),
+        }
+    }
+
     fn light(self) -> Result<LightWish, String> {
         let mut colors = [
             self.numbers("hs_color", [360.0, 100.0])?.map(Color::Hs),
@@ -406,12 +409,7 @@ impl<'a> Data<'a> {
             white: self.byte("white")?,
             effect: self.text("effect")?,
             transition: self.number("transition", 0.0, 6553.0)?,
-            flash: match self.text("flash")?.as_deref() {
-                None => None,
-                Some("short") => Some(Flash::Short),
-                Some("long") => Some(Flash::Long),
-                Some(_) => return Err("takes `short` or `long` for `flash`".to_owned()),
-            },
+            flash: self.flash()?,
         })
     }
 }

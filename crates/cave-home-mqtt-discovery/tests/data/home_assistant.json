@@ -19689,6 +19689,152 @@
  ],
  [
   {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "{\"state\":\"OFF\",\"flash\":2}",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "{\"state\":\"OFF\",\"transition\":2.0,\"flash\":10}",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 40
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "{\"state\":\"OFF\",\"flash\":2}",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 32
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 32
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "{\"state\":\"OFF\"}",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
    "entities": [],
    "told": []
   }

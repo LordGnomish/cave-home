@@ -9004,6 +9004,67 @@
   ]
  },
  {
+  "name": "json that flashes when it goes off",
+  "component": "light",
+  "config": {
+   "schema": "json",
+   "name": "Lamp",
+   "cmd_t": "set"
+  },
+  "steps": [
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp",
+      "flash": "short"
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp",
+      "flash": "long",
+      "transition": 2
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "brightness": 0,
+      "flash": "short"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "json that cannot flash",
+  "component": "light",
+  "config": {
+   "schema": "json",
+   "name": "Lamp",
+   "cmd_t": "set",
+   "flash": false
+  },
+  "steps": [
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp",
+      "flash": "short"
+     }
+    ]
+   }
+  ]
+ },
+ {
   "name": "light in a schema nobody knows",
   "component": "light",
   "config": {

@@ -8,13 +8,16 @@
 use crate::entity::Message;
 use crate::kinds::Thing;
 use crate::routes::Number;
-use crate::wish::{AskError, LightWish, SERVICES, Wish};
+use crate::wish::{AskError, Color, Flash, LightWish, SERVICES, Wish};
 use cave_home_automation::service::service_handler;
 use cave_home_automation::state::valid_entity_id;
 use cave_home_automation::{HassError, SupportsResponse};
+use cave_home_hub::command::{self, Cover};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError, Home};
 use serde_json::Value;
+use std::num::NonZeroU8;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 /// What a thing is told, and how it is then.
@@ -71,7 +74,7 @@ pub async fn ask(orders: &mpsc::Sender<Order>, whom: Whom, wish: Wish) -> Result
     answered.await.unwrap_or_else(|_| Err(ended()))
 }
 
-/// The [`Control`] of a light or a switch.
+/// The [`Control`] of a light, a switch or a cover.
 pub struct Outlet {
     pub number: Number,
     pub orders: mpsc::Sender<Order>,
@@ -79,15 +82,9 @@ pub struct Outlet {
 
 impl Control for Outlet {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        let wish = match command {
-            Command::TurnOn { brightness } => Wish::TurnOn(LightWish {
-                brightness: brightness.map(std::num::NonZeroU8::get),
-                ..LightWish::default()
-            }),
-            Command::TurnOff => Wish::TurnOff { transition: None },
-        };
+        let wish = wanted(command);
         Box::pin(async move {
-            ask(&self.orders, Whom::Thing(self.number), wish)
+            ask(&self.orders, Whom::Thing(self.number), wish?)
                 .await
                 .map_err(|error| match error {
                     AskError::Unreachable(why) => ControlError::Unreachable(why),
@@ -97,8 +94,67 @@ impl Control for Outlet {
     }
 }
 
+/// What the home wants, in the words of this crate.
+fn wanted(command: Command) -> Result<Wish, ControlError> {
+    let seconds = |time: Option<Duration>| time.map(|time| time.as_secs_f64());
+    let flash = |flash: Option<command::Flash>| {
+        flash.map(|flash| match flash {
+            command::Flash::Short => Flash::Short,
+            command::Flash::Long => Flash::Long,
+        })
+    };
+    Ok(match command {
+        Command::TurnOn(on) => {
+            let mut light = LightWish {
+                brightness: on.brightness.map(NonZeroU8::get),
+                effect: on.effect,
+                transition: seconds(on.transition),
+                flash: flash(on.flash),
+                ..LightWish::default()
+            };
+            light.color = match on.color {
+                Some(command::Color::Kelvin(kelvin)) => {
+                    light.kelvin = Some(kelvin);
+                    None
+                }
+                // How bright it is belongs to the white one.
+                Some(command::Color::White) => {
+                    light.white = Some(light.brightness.take().unwrap_or(u8::MAX));
+                    None
+                }
+                Some(command::Color::Hs(h, s)) => Some(Color::Hs([h, s])),
+                Some(command::Color::Xy(x, y)) => Some(Color::Xy([x, y])),
+                Some(command::Color::Rgb(red, green, blue)) => Some(Color::Rgb([red, green, blue])),
+                Some(command::Color::Rgbw(red, green, blue, white)) => {
+                    Some(Color::Rgbw([red, green, blue, white]))
+                }
+                Some(command::Color::Rgbww(red, green, blue, cold, warm)) => {
+                    Some(Color::Rgbww([red, green, blue, cold, warm]))
+                }
+                None => None,
+            };
+            Wish::TurnOn(light)
+        }
+        Command::TurnOff(off) => Wish::TurnOff {
+            transition: seconds(off.transition),
+            flash: flash(off.flash),
+        },
+        Command::Cover(cover) => match cover {
+            Cover::Open => Wish::Open,
+            Cover::Close => Wish::Close,
+            Cover::Stop => Wish::Stop,
+            Cover::Position(position) => Wish::Position(position.get()),
+            Cover::OpenTilt => Wish::OpenTilt,
+            Cover::CloseTilt => Wish::CloseTilt,
+            Cover::StopTilt => Wish::StopTilt,
+            Cover::TiltPosition(position) => Wish::TiltPosition(position.get()),
+        },
+        _ => return Err(ControlError::NotSupported),
+    })
+}
+
 /// The services this adapter has added to a home. The home itself has those of
-/// lights and switches.
+/// lights, switches and covers.
 #[derive(Debug, Default)]
 pub struct Services(Vec<(&'static str, &'static str)>);
 

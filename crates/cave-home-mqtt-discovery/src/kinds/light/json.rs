@@ -175,11 +175,12 @@ impl Json {
                 message.say("state", "ON");
                 self.turn_on(light, &mut message)?;
             }
-            Wish::TurnOff { transition } => {
+            Wish::TurnOff { transition, flash } => {
                 message.say("state", "OFF");
                 if let Some(seconds) = transition.filter(|_| self.can.can(TRANSITION)) {
                     message.say("transition", seconds);
                 }
+                self.tell_flash(*flash, &mut message);
                 if self.is_assumed {
                     self.state.is_on = Some(false);
                 }
@@ -197,13 +198,7 @@ impl Json {
         if let Some(seconds) = wish.transition.filter(|_| self.can.can(TRANSITION)) {
             message.say("transition", seconds);
         }
-        if let Some(flash) = wish.flash.filter(|_| self.can.can(FLASH)) {
-            let seconds = match flash {
-                Flash::Short => self.short_flash,
-                Flash::Long => self.long_flash,
-            };
-            message.say("flash", seconds);
-        }
+        self.tell_flash(wish.flash, message);
         if let Some(brightness) = brightness {
             let value = f64::from(brightness) * f64::from(self.brightness_scale) / 255.0;
             // Never 0, which would be off.
@@ -252,6 +247,16 @@ impl Json {
             self.state.is_on = Some(true);
         }
         Ok(())
+    }
+
+    fn tell_flash(&self, flash: Option<Flash>, message: &mut Message) {
+        if let Some(flash) = flash.filter(|_| self.can.can(FLASH)) {
+            let seconds = match flash {
+                Flash::Short => self.short_flash,
+                Flash::Long => self.long_flash,
+            };
+            message.say("flash", seconds);
+        }
     }
 
     /// Say `color`. Where a light has no brightness of its own the color is
