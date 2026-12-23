@@ -75,6 +75,8 @@ pub mod fault;
 pub mod inverter;
 pub mod label;
 pub mod meter;
+#[cfg(feature = "home")]
+pub mod modbus;
 pub mod point;
 pub mod scale;
 
