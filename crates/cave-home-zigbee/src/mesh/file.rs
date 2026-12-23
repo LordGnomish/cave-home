@@ -216,3 +216,36 @@ fn replace(folder: &Path, path: &Path, text: &[u8]) -> io::Result<()> {
     fs::rename(&new, path)?;
     File::open(folder)?.sync_all()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_has_no_text_but_that_in_its_file() -> Result<(), serde_json::Error> {
+        let network = StoredNetwork {
+            stick: Eui64(1),
+            pan_id: 2,
+            extended_pan_id: Eui64(3),
+            channel: 15,
+            network_key: Key([0xa5; 16]),
+            frame_counter: 0,
+        };
+        let shown = format!("{network:?} {network:#?}").to_lowercase();
+        assert!(!shown.contains("a5") && !shown.contains("165"), "{shown}");
+        let text = serde_json::to_string(&network)?;
+        assert!(text.contains(&"a5".repeat(16)));
+        assert_eq!(serde_json::from_str::<StoredNetwork>(&text)?, network);
+
+        // Nor in the error about a key that is none.
+        let short = text.replace(&"a5".repeat(16), &"a5".repeat(15));
+        let wrong = text.replace(&"a5".repeat(16), &"g5".repeat(16));
+        for text in [short, wrong] {
+            let error = serde_json::from_str::<StoredNetwork>(&text).err();
+            let error = error.map(|error| error.to_string()).unwrap_or_default();
+            assert!(error.contains("a key has"), "{error}");
+            assert!(!error.contains("5a5") && !error.contains("g5"), "{error}");
+        }
+        Ok(())
+    }
+}

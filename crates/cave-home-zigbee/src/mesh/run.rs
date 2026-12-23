@@ -473,8 +473,7 @@ impl Inner {
             }
             shorts.insert(short, address);
             let before = std::mem::replace(&mut device.short, short);
-            let was_gone = std::mem::replace(&mut device.left, false);
-            is_new || was_gone || before != short
+            is_new || before != short
         });
         if is_news {
             self.changed.notify_one();
@@ -483,19 +482,22 @@ impl Inner {
 
     /// The device `address` has said something.
     fn heard(self: &Arc<Self>, address: Eui64) {
-        let back = self.with(|state| {
+        let (back, had_left) = self.with(|state| {
             let Some(known) = state.devices.get_mut(&address) else {
-                return false;
+                return (false, false);
             };
             known.heard = Some(Instant::now());
-            known.device.left = false;
+            let had_left = std::mem::replace(&mut known.device.left, false);
             known.awake.notify_waiters();
             let back = known.is_ready() && !known.available;
             if back {
                 state.set_available(address, true);
             }
-            back
+            (back, had_left)
         });
+        if had_left {
+            self.changed.notify_one();
+        }
         self.interview(address);
         if back {
             let inner = self.clone();

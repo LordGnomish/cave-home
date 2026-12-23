@@ -167,6 +167,27 @@ async fn an_older_lamp_is_a_lamp_as_well() -> TestResult {
     Ok(())
 }
 
+/// Its coldest white is warmer than its warmest, so neither is believed.
+#[tokio::test]
+async fn a_lamp_that_contradicts_itself_shines_all_the_same() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut device = Device::lamp(LAMP);
+    for (attribute, mired) in [(0x400b, 500_u16), (0x400c, 153)] {
+        let kept = device.attributes.get_mut(&(11, 0x300, attribute));
+        kept.ok_or("no limit")?.1 = mired.to_le_bytes().to_vec();
+    }
+    let house = House::new(&scratch, vec![device]).await?;
+    let lamp = "light.colour_lamp";
+    house.until_it_is(lamp, "off").await?;
+    let warm = json!({ "entity_id": lamp, "color_temp_kelvin": 2700 });
+    house.call("zigbee", "set_light", warm).await?;
+    house
+        .until_it_has(lamp, "color_temp_kelvin", &json!(2702))
+        .await?;
+    house.stop().await?;
+    Ok(())
+}
+
 /// Each number belongs to one sensor.
 #[tokio::test]
 async fn sensors_have_numbers_of_their_own() -> TestResult {
@@ -271,6 +292,40 @@ async fn a_plug_is_a_switch() -> TestResult {
     let error = refused.err().ok_or("it obeys without power")?.to_string();
     assert!(error.contains("does not answer"), "{error}");
     house.until_it_is(plug, "unavailable").await?;
+
+    // It was on when the stick was pulled out, and somebody has switched it off
+    // by hand meanwhile. That it was on is not said again: a rule could take
+    // that for news.
+    house.stick.with(|world| world.rejoin(PLUG));
+    house.until_it_is(plug, "off").await?;
+    house
+        .call("switch", "turn_on", json!({ "entity_id": plug }))
+        .await?;
+    house.until_it_is(plug, "on").await?;
+    house.stick.with(|world| world.plugged = false);
+    house.until_it_is(plug, "unavailable").await?;
+    let (sender, mut states) = tokio::sync::mpsc::unbounded_channel();
+    let listener = move |event: &cave_home_hub::Event| {
+        let state = event.data["new_state"]["state"].as_str().map(str::to_owned);
+        // The test may be over.
+        let _ = sender.send(state);
+    };
+    let _listening = house
+        .home
+        .bus()
+        .async_listen_dyn("state_changed", std::sync::Arc::new(listener));
+    house.stick.with(|world| {
+        if let Some((_, state)) = world.device(PLUG).attributes.get_mut(&(1, 6, 0)) {
+            *state = vec![0];
+        }
+        world.plugged = true;
+    });
+    house.until_it_is(plug, "off").await?;
+    let mut said = Vec::new();
+    while let Ok(state) = states.try_recv() {
+        said.extend(state);
+    }
+    assert_eq!(said, ["unknown", "off"]);
     house.stop().await?;
     Ok(())
 }
