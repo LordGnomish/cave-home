@@ -676,9 +676,9 @@ impl Work {
         }
         // The light for the whole strip names those of its parts, and knows them
         // when all of them are there.
-        let parts = self.entities.iter();
-        let parts = parts.filter(|(thing, _)| matches!(thing, Thing::Part(_)));
-        let parts: Vec<String> = parts.filter_map(|(_, part)| part.own.id()).collect();
+        let parts = things.iter().filter(|thing| matches!(thing, Thing::Part(_)));
+        let parts = parts.filter_map(|part| self.entities.get(part)?.own.id());
+        let parts: Vec<String> = parts.collect();
         for thing in things {
             let Some(entity) = self.entities.get_mut(&thing) else {
                 continue;
