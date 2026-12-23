@@ -4,9 +4,8 @@
 use super::{Reader, Site, form};
 use crate::answer::{self, Answer};
 use crate::sessions::Cookie;
-use cave_home_portal::page::{Pages, Problem};
+use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{self, SignOut, field};
-use cave_home_portal::theme::Theme;
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
 
@@ -16,12 +15,8 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let html = Pages {
-            theme: &Theme::default_in(reader.lang),
-            lang: reader.lang,
-            form_token: &signed_in.cookie.form_token(),
-        }
-        .sign_out();
+        let token = signed_in.cookie.form_token();
+        let html = reader.pages(&token).sign_out();
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }
 

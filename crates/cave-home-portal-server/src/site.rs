@@ -73,7 +73,7 @@ impl Site {
         match *request.method() {
             // hyper leaves out the body of an answer to `HEAD`.
             Method::GET | Method::HEAD => match path {
-                serving::HOME => self.home(reader, &host),
+                serving::HOME => self.home(&reader, &host),
                 serving::SIGN_IN => self.entrance(&reader),
                 serving::SIGN_OUT => self.way_out(&reader),
                 serving::EVENTS => match Address::of_events(request.uri().query()) {
@@ -131,20 +131,15 @@ impl Site {
     }
 
     /// The page of the home, for somebody who has found it at `host`.
-    fn home(&self, reader: Reader, host: &str) -> Answer {
-        let Some(signed_in) = self.find(reader.cookies) else {
+    fn home(&self, reader: &Reader, host: &str) -> Answer {
+        let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
         let view = View::of(&self.home);
-        let lang = reader.lang;
-        let html = Pages {
-            theme: &reader.theme,
-            lang,
-            form_token: &signed_in.cookie.form_token(),
-        }
-        .home(&HomeView {
+        let token = signed_in.cookie.form_token();
+        let html = reader.pages(&token).home(&HomeView {
             home: &view.home,
-            dashboard: &auto_dashboard(&view.home, lang),
+            dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
             device_sign_in: DeviceSignIn {
@@ -269,16 +264,22 @@ impl Site {
 }
 
 impl Reader {
+    /// The pages for this reader. Every page is made here, so that none of them
+    /// is without the name of the home. Its forms have `form_token`.
+    const fn pages<'a>(&'a self, form_token: &'a str) -> Pages<'a> {
+        Pages {
+            theme: &self.theme,
+            lang: self.lang,
+            form_token,
+        }
+    }
+
     /// The page for signing in. Its form belongs to the cookie of the browser,
     /// or to a new one if it has none.
     fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
         let page = |cookie: &Cookie| {
-            let pages = Pages {
-                theme: &self.theme,
-                lang: self.lang,
-                form_token: &cookie.form_token(),
-            };
-            answer::page(status, pages.sign_in(entry))
+            let html = self.pages(&cookie.form_token()).sign_in(entry);
+            answer::page(status, html)
         };
         if let Some(cookie) = self.cookies.first() {
             return page(cookie);
@@ -291,13 +292,8 @@ impl Reader {
 
     /// The page about `what`.
     fn problem(&self, what: Problem) -> Answer {
-        let pages = Pages {
-            theme: &self.theme,
-            lang: self.lang,
-            // It has no form.
-            form_token: "",
-        };
-        answer::problem(what, pages.problem(what))
+        // It has no form.
+        answer::problem(what, self.pages("").problem(what))
     }
 }
 
