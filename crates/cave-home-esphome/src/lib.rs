@@ -13,7 +13,7 @@
 //!   to do with the home and opens no connection.
 //! - [`messages`] — what a device and a hub say to each other.
 //! - [`frame`], [`varint`] — how a plain message is put on the wire.
-//! - [`message`], [`entity`], [`hash`], [`label`] — the names of the first 29
+//! - [`message`], [`entity`], [`label`] — the names of the first 29
 //!   messages, and a small model of entities with words for a household.
 //!
 //! What is said, and when, is as in `aioesphomeapi` 44.24.1 (MIT), the client
@@ -48,7 +48,6 @@ pub mod adapter;
 pub mod entity;
 pub mod error;
 pub mod frame;
-pub mod hash;
 pub mod label;
 pub mod message;
 pub mod messages;
@@ -57,6 +56,5 @@ pub mod varint;
 pub use entity::{EntityCategory, EntityInfo, EntityKind};
 pub use error::{EsphomeError, Result};
 pub use frame::{ApiFrame, FrameDecode};
-pub use hash::fnv1_hash;
 pub use label::Lang;
 pub use message::MessageType;

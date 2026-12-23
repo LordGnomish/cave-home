@@ -12,6 +12,11 @@
 # The firmware (`esphome/esphome`, GPL-3.0) was not opened, neither its C++ nor
 # its Python (ADR-032). cave-home is the hub: it speaks to these devices and is
 # none.
+#
+# Until 2026-12-23 the crate had a function that worked out the key of an entity
+# from its object id. Its comment named a file of the firmware as the source, and
+# where it came from could not be established. Neither of the two sources above
+# has it, and nothing needed it, because a device says the key. It was removed.
 
 [crate]
 name             = "cave-home-esphome"
@@ -27,7 +32,6 @@ spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/components/{button,climate,cover,fan,light,lock,number,select,sensor}/*.py, helpers/entity.py, util/{color,percentage,scaling}.py",
     "https://noiseprotocol.org/noise.html — the handshake, which the library snow does",
     "Protobuf base-128 (LEB128) unsigned varint: little-endian groups of 7 bits, high bit = continuation",
-    "ESPHome fnv1_hash: 32-bit FNV-1 (offset 2166136261, prime 16777619, multiply-then-xor)",
     "docs/adr/ADR-032-esphome-native-api.md, docs/adr/ADR-035-one-home-core.md, docs/CHARTER.md §6.3 and §8",
 ]
 ported_at        = "2026-12-23"
@@ -35,13 +39,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 27 entries under [[mapped]], 15 under [[unmapped]].
+# Counted, not estimated: 26 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say. The firmware is a scope cut.
-fill_ratio          = 0.64
-fill_ratio_basis    = "27 [[mapped]] of 42 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.63
+fill_ratio_basis    = "26 [[mapped]] of 41 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
+honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -60,10 +64,6 @@ ours     = "src/frame.rs, src/error.rs::EsphomeError"
 [[mapped]]
 upstream = "api.proto message numbers 1 to 29: number, variant, name"
 ours     = "src/message.rs::MessageType"
-
-[[mapped]]
-upstream = "32-bit FNV-1 of an object id"
-ours     = "src/hash.rs::fnv1_hash. The adapter does not need it: a device sends the key"
 
 [[mapped]]
 upstream = "Entity kinds and categories, with words for a household in English, German and Turkish"

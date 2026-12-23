@@ -26,9 +26,9 @@ release = "44.24.1"
 [package.metadata.clean-room]
 component         = "ESPHome firmware compiler / YAML config / on-device drivers (the device side)"
 reason            = "The esphome/esphome firmware + codegen is GPL-3.0 (NOT read — clean-room recusal); license-incompatible with cave-home Apache-2.0. cave-home is the HUB; it needs to SPEAK the native API, not BE an ESPHome firmware."
-spec-source       = "api.proto and the behaviour of aioesphomeapi (MIT)"
+spec-source       = "aioesphomeapi (MIT) with its copy of api.proto, home-assistant/core (Apache-2.0), and public documentation"
 prohibited-source = ["esphome/esphome firmware C++ (GPL-3.0, clean-room — NOT read)", "ESPHome Python codegen (GPL-3.0, clean-room — NOT read)"]
-attestation       = "No esphome/esphome GPL-3.0 firmware or codegen source was ever read / consulted (clean-room). Protocol facts are from api.proto and the source of the MIT client library aioesphomeapi."
+attestation       = "The messages, the connection and the entities were written from the MIT client library aioesphomeapi, with its copy of api.proto, and from home-assistant/core; no esphome/esphome source was opened for them. An older hash function whose comment named a firmware file, and whose origin could not be established, was removed on 2026-12-23."
 
 [features]
 default = ["home"]
