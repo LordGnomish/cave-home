@@ -142,6 +142,11 @@ impl Home {
     /// Boot a hub on free ports with its data in `data_dir`.
     async fn boot(data_dir: &Path) -> Result<Self, TestError> {
         let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir))?;
+        Self::boot_as(config, data_dir).await
+    }
+
+    /// Boot what `config` says, which has everything a hub has.
+    async fn boot_as(config: RuntimeConfig, data_dir: &Path) -> Result<Self, TestError> {
         // Bound here, so that the test knows the ports.
         let here = own_address();
         let api_listener = TcpListener::bind((here, 0)).await?;
@@ -656,6 +661,39 @@ async fn the_home_goes_by_the_time_zone_and_the_place_in_its_settings() -> TestR
     let place = clock.place().ok_or("it does not know where it is")?;
     assert!((place.latitude() - 35.68).abs() < 1e-9);
     hub.stop().await
+}
+
+/// The sun belongs to the home, and a KNX installation is a connected device,
+/// which this part of a home may not have.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_without_connected_devices_has_the_sun_alone() -> TestResult {
+    // Nobody listens there.
+    let nobody = TcpListener::bind((own_address(), 0)).await?.local_addr()?;
+    let text = format!(
+        "homeassistant: {{latitude: 48.21, longitude: 16.37}}\nknx:\n  tunneling_tcp: {{host: \
+         {}, port: {}}}\n  light: [{{name: Hall, address: 1/0/1}}]\n",
+        nobody.ip(),
+        nobody.port()
+    );
+    for (connected_devices, expected) in [
+        (true, &["light.hall", "sun.sun", "zone.home"][..]),
+        (false, &["sun.sun", "zone.home"]),
+    ] {
+        let data_dir = Scratch::new()?;
+        std::fs::write(data_dir.path().join("configuration.yaml"), &text)?;
+        let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
+        let config = RuntimeConfig {
+            connected_devices,
+            ..config
+        };
+        let hub = Home::boot_as(config, data_dir.path()).await?;
+        let states = hub.core.states().all(None);
+        let mut known: Vec<String> = states.iter().map(|one| one.entity_id.to_string()).collect();
+        known.sort();
+        assert_eq!(known, expected);
+        hub.stop().await?;
+    }
+    Ok(())
 }
 
 /// What a node with these settings starts and stops again: whether it has a

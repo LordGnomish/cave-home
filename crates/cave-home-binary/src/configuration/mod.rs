@@ -808,6 +808,23 @@ pub mod testing {
 mod tests {
     use super::*;
 
+    /// Home Assistant makes a file for the rooms of some sections, and they are
+    /// empty until somebody needs them.
+    #[test]
+    fn what_a_home_does_nothing_with_is_told_unless_it_is_empty_for_everybody() -> io::Result<()> {
+        let text = "script: []\nscene:\ngroup: {}\ncloud:\nlight: [{platform: x}]\nmap: {}\n\
+                    default_config:\n";
+        assert_eq!(
+            testing::told(testing::home_with(text)?),
+            [
+                "line 4: your home does nothing with `cloud` yet",
+                "line 5: your home does nothing with `light` yet",
+                "line 6: your home does nothing with `map` yet",
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn the_command_names_the_folder_unless_it_is_the_usual_one() {
         for (folder, expected) in [

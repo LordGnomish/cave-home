@@ -413,7 +413,65 @@ automation: [{alias: Tea, triggers: [{trigger: sun, event: sunrise}], actions: [
     fs::write(path.join(FILE), good.replace("zone:", "#"))?;
     said(path).await?;
     assert!(!knows_the_school()?);
-    assert!(!fs::read_to_string(path.join(COPY))?.contains("School"));
+    let copy = fs::read_to_string(path.join(COPY))?;
+    assert!(copy.contains("Tea") && !copy.contains("School"), "{copy}");
+    // Without the file it stays as it is: somebody may bring that back.
+    fs::remove_file(path.join(FILE))?;
+    said(path).await?;
+    assert_eq!(fs::read_to_string(path.join(COPY))?, copy);
+    Ok(())
+}
+
+/// An older home has taken something that this one does not. There is one line
+/// about it, and the file to correct is that of the household.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_that_cannot_be_used_is_told_in_one_line() -> TestResult {
+    let rules = |mood: &str| {
+        format!(
+            "automation: [{{alias: Tea, triggers: [{{trigger: time, at: \"16:00\"}}], actions: \
+             [{{delay: 1}}], mood: {mood}}}]\n"
+        )
+    };
+    let folder = home_with(&[(FILE, &rules("dark")), (COPY, &rules("bright"))])?;
+    let path = folder.path();
+    let and_what_to_do = "correct it, check it with `sudo cave-home check-config --data-dir {}`, \
+                          and start your home again";
+    let until = format!(
+        "your home follows no rules until {{}}/configuration.yaml is all right — {and_what_to_do}"
+    );
+    let wrong = "line 1, rule \"Tea\": `mood` is not a field of a rule";
+    let expected = lines(
+        path,
+        &[
+            "your home has the settings in {}/configuration.yaml",
+            &format!("configuration.yaml, {wrong}"),
+            &format!(
+                "your home cannot go back to the rules it had before: \
+                 configuration.last-good.yaml, {wrong}"
+            ),
+            &until,
+        ],
+    );
+    assert_eq!(said(path).await?, expected);
+
+    // What is of no use is not kept.
+    assert!(!fs::read_to_string(path.join(COPY))?.contains("Tea"));
+
+    write(&folder, COPY, &rules("bright"))?;
+    write(&folder, FILE, "wled: \"\n")?;
+    let expected = lines(
+        path,
+        &[
+            "configuration.yaml, line 1: a quotation mark opens here and does not close",
+            &format!(
+                "your home goes on with the settings it had before, kept in \
+                 {{}}/configuration.last-good.yaml — {and_what_to_do}"
+            ),
+            &format!("configuration.last-good.yaml, {wrong}"),
+            &until,
+        ],
+    );
+    assert_eq!(said(path).await?, expected);
     Ok(())
 }
 
@@ -500,6 +558,68 @@ async fn a_secret_from_before_is_in_no_line_either() -> TestResult {
     let told = said(folder.path()).await?;
     assert!(told.contains(&line), "{told:#?}");
     assert!(!told.join("\n").contains("127.13.0.77"), "{told:#?}");
+    Ok(())
+}
+
+/// A device that does not answer is told with its address by whoever has tried to
+/// reach it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_is_in_no_line_of_a_part_of_the_home() -> TestResult {
+    let nobody = TcpListener::bind((own_address(), 0))?.local_addr()?;
+    let folder = home_with(&[
+        (
+            FILE,
+            &format!(
+                "knx: {{tunneling_tcp: {{host: !secret interface, port: {}}}, light: []}}\n",
+                nobody.port()
+            ),
+        ),
+        ("secrets.yaml", &format!("interface: {}\n", nobody.ip())),
+    ])?;
+    let mut home = Program::run(folder.path(), &[]).await?;
+    let line = home.wait_for("there is no connection to").await?;
+    let expected =
+        "cave-home: there is no connection to the KNX interface at the secret interface: ";
+    assert!(line.starts_with(expected), "{line}");
+    assert!(!line.contains(&nobody.ip().to_string()), "{line}");
+    home.stop().await?;
+    Ok(())
+}
+
+/// The reader of rules knows no other file, and gets one text. What it finds has
+/// its place in the file where it stands.
+#[test]
+fn rules_can_come_from_many_files() -> TestResult {
+    let tea =
+        "alias: Tea\ntriggers:\n  - trigger: time\n    at: \"16:00\"\nactions: [{delay: 1}]\n";
+    let folder = home_with(&[
+        (FILE, "automation: !include rules.yaml\n"),
+        (
+            "rules.yaml",
+            "- !include rules/tea.yaml\n- !include rules/bath.yaml\n",
+        ),
+        ("rules/tea.yaml", tea),
+        ("rules/bath.yaml", &tea.replace("Tea", "Bath")),
+    ])?;
+    let path = folder.path();
+    let right = "{}/configuration.yaml is all right, with 2 rules. Your home reads it when it \
+                 starts.";
+    assert_eq!(check(path)?, (lines(path, &[right]), 0));
+    let none = "your home would follow none of these rules";
+    for (change, expected) in [
+        (("16:00", "26:00"), "rules/tea.yaml, line 4, rule \"Tea\": "),
+        // The home that is asked knows no place.
+        (
+            ("time\n    at: \"16:00\"", "sun\n    event: sunset"),
+            "rules/tea.yaml, line 1: ",
+        ),
+    ] {
+        write(&folder, "rules/tea.yaml", &tea.replace(change.0, change.1))?;
+        let (said, code) = check(path)?;
+        assert_eq!((said.len(), code), (2, 1), "{said:#?}");
+        assert!(said[0].starts_with(expected), "{said:#?}");
+        assert!(said[1].starts_with(none), "{said:#?}");
+    }
     Ok(())
 }
 

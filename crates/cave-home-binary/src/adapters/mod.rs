@@ -259,22 +259,7 @@ async fn look_after(
     let mut told = None;
     loop {
         let started = part.start(&with).await;
-        let name = part.name();
-        let line = match &started {
-            Ok(()) => told
-                .take()
-                .flatten()
-                .map(|_: String| format!("{name} works now")),
-            Err(NotNow::Never(why)) => Some(format!("your home starts without {name}: {why}")),
-            Err(NotNow::Later(why)) => {
-                let is_news = told.as_ref() != Some(why);
-                told = Some(why.clone());
-                why.as_ref().filter(|_| is_news).map(|why| {
-                    format!("your home starts without {name}, and tries it again: {why}")
-                })
-            }
-        };
-        if let Some(line) = line {
+        if let Some(line) = about(part.name(), &started, &mut told) {
             log_line(&with.hiding.without_secrets(&line));
         }
         if let Some(tried) = tried.take() {
@@ -292,6 +277,21 @@ async fn look_after(
     }
     let _ = stop.await;
     part.stop().await;
+}
+
+/// The line about the adapter `name` when it has `started`, or has not, if there
+/// is something new to say. `told` is the reason that somebody has read last.
+fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) -> Option<String> {
+    match started {
+        Ok(()) => told.take().map(|_| format!("{name} works now")),
+        Err(NotNow::Never(why)) => Some(format!("your home starts without {name}: {why}")),
+        Err(NotNow::Later(None)) => None,
+        Err(NotNow::Later(Some(why))) => {
+            let before = told.replace(why.clone());
+            (before.as_ref() != Some(why))
+                .then(|| format!("your home starts without {name}, and tries it again: {why}"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -420,6 +420,33 @@ mod tests {
         let lines = diary.take();
         let lines: Vec<(u64, &str)> = lines.iter().map(|(at, what)| (*at, &**what)).collect();
         assert_eq!(lines, expected);
+    }
+
+    /// It is tried every minute, and nobody wants to read that every minute.
+    #[test]
+    fn a_reason_is_told_once_and_that_it_works_to_whoever_has_read_it() {
+        let later = |why: &str| Err(NotNow::Later(Some(why.to_owned())));
+        let without =
+            |why: &str| format!("your home starts without your bridge, and tries it again: {why}");
+        let works = || "your bridge works now".to_owned();
+        let mut told = None;
+        for (started, expected) in [
+            // Nobody has paired one yet.
+            (Err(NotNow::Later(None)), None),
+            (Ok(()), None),
+            (later("it is away"), Some(without("it is away"))),
+            (later("it is away"), None),
+            (later("it is new"), Some(without("it is new"))),
+            (Ok(()), Some(works())),
+            (Ok(()), None),
+            (later("it is new"), Some(without("it is new"))),
+            (
+                Err(NotNow::Never("it is a toaster".to_owned())),
+                Some("your home starts without your bridge: it is a toaster".to_owned()),
+            ),
+        ] {
+            assert_eq!(about("your bridge", &started, &mut told), expected);
+        }
     }
 
     #[tokio::test(start_paused = true)]
