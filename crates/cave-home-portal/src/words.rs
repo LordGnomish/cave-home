@@ -613,6 +613,13 @@ pub const SLATS: Words = Words {
     tr: "Lameller",
 };
 
+/// The field for the code that a lock wants.
+pub const CODE: Words = Words {
+    en: "Code",
+    de: "Code",
+    tr: "Kod",
+};
+
 /// The button behind a slider, a colour or a list. Only a page without the
 /// script has it.
 pub const SET: Words = Words {
@@ -858,6 +865,20 @@ pub const NOT_POSSIBLE_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene.",
 };
 
+/// The lock wants another code.
+pub const WRONG_CODE: Words = Words {
+    en: "The code is not right",
+    de: "Der Code stimmt nicht",
+    tr: "Kod doğru değil",
+};
+
+/// What to do then.
+pub const WRONG_CODE_NEXT: Words = Words {
+    en: "Check it and try again.",
+    de: "Prüfe ihn und versuche es noch einmal.",
+    tr: "Kontrol et ve yeniden dene.",
+};
+
 /// A room that somebody has removed.
 pub const GONE_ROOM: Words = Words {
     en: "This room is no longer in your home",
@@ -992,6 +1013,7 @@ pub const ALL: &[Words] = &[
     OPEN_A_LITTLE,
     STOP,
     SLATS,
+    CODE,
     SET,
     SAME_DEVICE,
     NAME_AND_ROOM,
@@ -1025,6 +1047,8 @@ pub const ALL: &[Words] = &[
     NOT_ALL_NEXT,
     NOT_POSSIBLE,
     NOT_POSSIBLE_NEXT,
+    WRONG_CODE,
+    WRONG_CODE_NEXT,
     GONE_ROOM,
     OTHER_ROOM_NEXT,
     ROOM_EXISTS,

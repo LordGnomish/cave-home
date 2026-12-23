@@ -23,7 +23,7 @@ fn wants_a_code() -> Value {
 }
 
 /// The fields of the form that asks the lock `id` for `word`.
-fn fields<'a>(
+const fn fields<'a>(
     id: &'a str,
     word: &'a str,
     code: &'a str,
@@ -49,7 +49,7 @@ async fn the_code_of_the_page_arrives_at_the_lock() -> TestResult {
     let (door, mut asked) = hub.add_switched("lock", "Door", "locked", Does::AsAsked)?;
     let page = format!("/device/{door}");
     let mut browser = hub.signed_in("en").await?;
-    let token = browser.get("/").await?.token()?;
+    let token = browser.get("/sign-out").await?.token()?;
     for (state, word, lock) in [
         ("locked", "unlock", Lock::Unlock),
         ("unlocked", "lock", Lock::Lock),
@@ -81,7 +81,7 @@ async fn the_code_of_the_page_arrives_at_the_lock() -> TestResult {
 /// says what is wrong with the code. Neither answer has it.
 async fn is_not_right(browser: &mut Browser, id: &str, code: &str) -> Result<(), TestError> {
     let page = format!("/device/{id}");
-    let token = browser.get("/").await?.token()?;
+    let token = browser.get("/sign-out").await?.token()?;
     let fields = fields(id, "unlock", code, &token);
     let answer = browser.post(&page, &fields).await?;
     assert_eq!(answer.status, 422, "{answer:?}");
@@ -140,7 +140,7 @@ async fn a_lock_that_wants_a_code_is_turned_on_its_own_page_alone() -> TestResul
     let room = hub.home.areas().create("Hall")?.id;
     hub.home.entities().set_area(&door, Some(&room))?;
     let mut browser = hub.signed_in("en").await?;
-    let token = browser.get("/").await?.token()?;
+    let token = browser.get("/sign-out").await?.token()?;
     let fields = fields(&door, "unlock", CODE, &token);
     for path in ["/action", &format!("/room/{room}")] {
         let answer = browser.post(path, &fields).await?;

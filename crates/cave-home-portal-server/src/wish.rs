@@ -5,6 +5,8 @@
 //! It is a call of a service of the home, as for a button ([`crate::action`]),
 //! and the device is asked only for what its page offers at this moment
 //! ([`Wish::read`]).
+//!
+//! The code of a lock goes from the form into that call and nowhere else.
 
 use crate::action;
 use crate::refusal::Refusal;
@@ -15,12 +17,18 @@ use cave_home_portal::control::{Part, Wish};
 use cave_home_portal::page::Problem;
 use serde_json::{Value, json};
 
-/// Do what `word` and `value` say with the device `id`. All of them come from a
-/// form.
+/// Do what `word` and `value` say with the device `id`, for a lock with this
+/// `code`. All of them come from a form.
 ///
 /// # Errors
-/// Those of [`action::carry_out`].
-pub async fn carry_out(home: &Home, id: &str, word: &str, value: &str) -> Result<(), Refusal> {
+/// Those of [`action::carry_out`], and [`Problem::WrongCode`].
+pub async fn carry_out(
+    home: &Home,
+    id: &str,
+    word: &str,
+    value: &str,
+    code: &str,
+) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
@@ -36,6 +44,13 @@ pub async fn carry_out(home: &Home, id: &str, word: &str, value: &str) -> Result
     }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
+    if let Wish::WithCode(_) = wish {
+        data["code"] = json!(code);
+        let asked = action::call(home, &state.domain, service, data, &device.id);
+        return asked
+            .await
+            .map_err(|refusal| refusal.of_a_code(&device.id, code));
+    }
     action::call(home, &state.domain, service, data, &device.id).await
 }
 
@@ -63,6 +78,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
             "set_cover_tilt_position",
             json!({ "tilt_position": percent }),
         ),
+        Wish::WithCode(kind) => (action::service(*kind), json!({})),
     }
 }
 
@@ -89,8 +105,11 @@ mod tests {
         }
     }
 
+    /// The code of every lock here.
+    const CODE: &str = "2580";
+
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 12] = [
+    const WISHES: [(&str, &str); 14] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -103,6 +122,8 @@ mod tests {
         ("stop_slats", ""),
         ("close_slats", ""),
         ("slats", "40"),
+        ("lock", ""),
+        ("unlock", ""),
     ];
 
     /// The page and the home read by themselves what a device can do. They have
@@ -157,8 +178,15 @@ mod tests {
             json!({ "current_position": 40, "current_tilt_position": 40 }),
         ];
         let silent = silent.map(|one| ("cover", "open", one));
+        let locks = [r"^\d{4}$", "^[0-9]+$", ".*"]
+            .into_iter()
+            .flat_map(|format| {
+                let state = ["locked", "unlocked", "jammed", "open", "unlocking"];
+                state.map(|state| ("lock", state, json!({ "code_format": format })))
+            });
+        let everything = lights.chain(covers).chain(silent).chain(locks);
         let mut asked = 0;
-        for (domain, state, attributes) in lights.chain(covers).chain(silent) {
+        for (domain, state, attributes) in everything {
             let id = add(domain)?;
             let said: Value = attributes.clone();
             hub.home
@@ -168,7 +196,7 @@ mod tests {
                 let (entity, reported) = view::tile(&state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
-                let done = carry_out(&hub.home, &id, word, value).await;
+                let done = carry_out(&hub.home, &id, word, value, CODE).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
                 match wish {
@@ -179,6 +207,8 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
+                    // It is locked already.
+                    None if done.is_ok() && domain == "lock" => assert_eq!(times, 0, "{what}"),
                     None => {
                         let old_page = Err(Problem::OldPage.into());
                         assert_eq!((done, times), (old_page, 0), "{what}");

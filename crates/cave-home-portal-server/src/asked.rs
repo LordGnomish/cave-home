@@ -44,7 +44,8 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
         return Ok(Done::Named);
     }
     if one_device.is_some() {
-        wish::carry_out(home, device, word, field(field::VALUE)).await?;
+        let (value, code) = (field(field::VALUE), field(field::CODE));
+        wish::carry_out(home, device, word, value, code).await?;
     } else if let Some(what) = Together::from_word(word) {
         together::carry_out(home, room, what).await?;
     } else {

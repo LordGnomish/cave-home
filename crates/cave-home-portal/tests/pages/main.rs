@@ -147,6 +147,10 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
         ),
         (Domain::Sensor, None),
         (Domain::Lock, Some(EntityState::on_off("jammed"))),
+        (
+            Domain::Lock,
+            Some(EntityState::on_off("jammed").with_string("code_format", r"^\d{4}$")),
+        ),
     ]
 }
 

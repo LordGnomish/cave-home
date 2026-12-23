@@ -171,6 +171,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button at its right end | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
+| Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
@@ -204,6 +205,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
 | Device cannot do what it was asked for | Cihaz bunu yapamıyor | The device cannot do that | Das kann das Gerät nicht |
 | … what to do | Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene. | Nothing was changed. Look at the device itself, or try something else. | Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes. |
+| Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
+| … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
 | … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
 | Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |

@@ -51,6 +51,7 @@ pub const fn what(problem: Problem) -> Words {
         Problem::SilentDevice => words::SILENT_DEVICE,
         Problem::NotAll => words::NOT_ALL,
         Problem::NotPossible => words::NOT_POSSIBLE,
+        Problem::WrongCode => words::WRONG_CODE,
         Problem::NoRoom => words::GONE_ROOM,
         Problem::RoomExists => words::ROOM_EXISTS,
         Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,

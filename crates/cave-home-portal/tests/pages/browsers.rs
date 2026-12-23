@@ -33,7 +33,7 @@ const KNOWN: [&str; 3] = [
      min nodeName nodeValue now Number ok once onerror onmessage onopen OPEN \
      open parse parseFromString pathname performance persisted preventDefault \
      prototype querySelector querySelectorAll readyState redirected reload \
-     remove removeAttribute repeat replace replaceWith Request scrollTo \
+     remove removeAttribute repeat replace replaceWith Request reset scrollTo \
      scrollX scrollY Set set setAttribute setInterval setTimeout signal size \
      slice status tabIndex target text textContent title touches URL url \
      URLSearchParams value values visibilityState WeakMap window",

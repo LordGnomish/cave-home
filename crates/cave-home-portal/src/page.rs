@@ -159,6 +159,8 @@ pub enum Problem {
     /// The device has answered that it cannot do that, or the home has no way
     /// to ask it. A new start of the hub would change nothing.
     NotPossible,
+    /// The lock wants another code.
+    WrongCode,
     /// The room of a form or of an address does not exist (any more).
     NoRoom,
     /// Another room has the name a room was to get.
@@ -171,13 +173,14 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
         Self::SilentDevice,
         Self::NotAll,
         Self::NotPossible,
+        Self::WrongCode,
         Self::NoRoom,
         Self::RoomExists,
         Self::RoomWithoutName,
@@ -192,7 +195,7 @@ impl Problem {
             Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
             Self::RoomExists => 409,
-            Self::RoomWithoutName | Self::NotPossible => 422,
+            Self::RoomWithoutName | Self::NotPossible | Self::WrongCode => 422,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
@@ -207,6 +210,7 @@ impl Problem {
             Self::SilentDevice => (words::SILENT_DEVICE, words::SILENT_DEVICE_NEXT),
             Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
             Self::NotPossible => (words::NOT_POSSIBLE, words::NOT_POSSIBLE_NEXT),
+            Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
             Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
             Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
             Self::RoomWithoutName => (words::ROOM_NEEDS_A_NAME, words::OTHER_NAME_NEXT),

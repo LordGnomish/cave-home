@@ -6,9 +6,10 @@ use crate::html::{self, Element};
 use crate::serving::style_sheet;
 use crate::{FORM_TOKEN, TestResult, pages};
 use cave_home_portal::area::{Domain, Entity};
+use cave_home_portal::control::Wish;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::theme::Theme;
-use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::viewmodel::{ActionKind, EntityState};
 use std::collections::{BTreeSet, HashMap};
 
 /// Four digits, the way Home Assistant writes it.
@@ -133,6 +134,23 @@ fn a_browser_does_not_keep_the_code() -> TestResult {
     let form = panel.only("form")?;
     assert!(form.has_class("code") && form.has_class("control"));
     Ok(())
+}
+
+/// What its page offers and nothing else. The code itself is not in it.
+#[test]
+fn a_form_of_a_lock_says_that_it_wants_a_code() {
+    let read = |state: &EntityState, word| Wish::read(Domain::Lock, state, word, "");
+    let with_code = |kind| Some(Wish::WithCode(kind));
+    let locked = lock("locked", DIGITS);
+    assert_eq!(read(&locked, "unlock"), with_code(ActionKind::Unlock));
+    assert_eq!(read(&locked, "lock"), None);
+    assert_eq!(read(&locked, "open"), None);
+    let jammed = lock("jammed", DIGITS);
+    assert_eq!(read(&jammed, "lock"), with_code(ActionKind::Lock));
+    assert_eq!(read(&jammed, "unlock"), with_code(ActionKind::Unlock));
+    assert_eq!(read(&lock("locking", DIGITS), "lock"), None);
+    // This one has the button of its tile.
+    assert_eq!(read(&EntityState::on_off("locked"), "unlock"), None);
 }
 
 /// The number keys of a phone have no letters, so they are only for a code

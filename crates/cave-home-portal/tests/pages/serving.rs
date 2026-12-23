@@ -394,7 +394,7 @@ fn a_large_text_has_one_thing_in_a_row() -> TestResult {
     let (narrow, _) = narrow.split_once("\n}").ok_or("no end")?;
     for rule in [
         "\n  .slide {\n    grid-row: 1;\n    grid-column: 1 / -1;\n  }",
-        "\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
+        "\n  .code,\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
     ] {
         assert!(narrow.contains(rule), "no {rule}");
     }
@@ -409,7 +409,7 @@ fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     for (control, height) in [
         ("\nnav a {", "min-height: "),
         ("\nbutton,\n.main,\nsummary {", "min-height: "),
-        ("\n.card input,\n.names [type=\"text\"] {", "min-height: "),
+        ("\n.card input,\ninput[type=\"text\"] {", "min-height: "),
         ("\ninput[type=\"range\"] {", " height: "),
         ("\nselect,\ninput[type=\"color\"] {", " height: "),
     ] {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a person can set on the page of a device.
 //!
-//! A light and a cover say what they can do, in the attributes Home Assistant
-//! has for that. The page offers this and nothing else, by the rules of its
-//! frontend (release 20260429.4: `src/data/light.ts`, `src/data/cover.ts` and
+//! A light, a cover and a lock say what they can do or want to know, in the
+//! attributes Home Assistant has for that. The page offers this and nothing
+//! else, by the rules of its frontend (release 20260429.4: `src/data/light.ts`,
+//! `src/data/cover.ts`, `src/data/lock.ts` and
 //! `src/dialogs/more-info/controls`). A form is read by the same rules, so
 //! nobody can ask a device for what its page does not offer.
 //!
@@ -12,7 +13,7 @@
 
 use crate::area::Domain;
 use crate::palette::Colour;
-use crate::viewmodel::EntityState;
+use crate::viewmodel::{self, ActionKind, EntityState};
 use crate::words::{self, Words};
 
 /// Something that can be set, and how it is now.
@@ -36,6 +37,13 @@ pub enum Control {
     Move(Part, Moves),
     /// How far something is open, from 0 to 100.
     Position(Part, Option<u8>),
+    /// The code of a lock.
+    Code {
+        /// Whether it has digits alone.
+        is_of_digits: bool,
+        /// What the lock can be asked for with it.
+        actions: Vec<ActionKind>,
+    },
 }
 
 /// What of a cover moves.
@@ -77,6 +85,10 @@ pub enum Wish {
     Close(Part),
     /// A cover, so far open in percent.
     Position(Part, u8),
+    /// A lock that wants a code, locked or unlocked. The code is in a field of
+    /// its own ([`crate::serving::field::CODE`]) and not in here, so that
+    /// nobody prints it with this.
+    WithCode(ActionKind),
 }
 
 /// The words for all this in a form, in [`crate::serving::field::ACTION`]. The
@@ -140,6 +152,7 @@ pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
     match domain {
         Domain::Light => of_a_light(state),
         Domain::Cover => of_a_cover(state),
+        Domain::Lock => of_a_lock(state).into_iter().collect(),
         _ => Vec::new(),
     }
 }
@@ -243,6 +256,29 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     .collect()
 }
 
+/// The field of a lock that wants a code, `None` while there is nothing to ask
+/// it for.
+fn of_a_lock(state: &EntityState) -> Option<Control> {
+    let format = state.text("code_format")?;
+    let actions = viewmodel::next_actions(Domain::Lock, state);
+    (!actions.is_empty()).then(|| Control::Code {
+        is_of_digits: is_of_digits(format),
+        actions,
+    })
+}
+
+/// Whether what fits `format`, a regular expression, has digits alone for sure.
+/// Only then a phone may show its number keys, which have no letters.
+fn is_of_digits(format: &str) -> bool {
+    let without = |rest: String, digit: &str| rest.replace(digit, "");
+    let rest = ["\\d", "[0-9]", "(?:"]
+        .into_iter()
+        .fold(format.to_owned(), without);
+    let is_plain = |one: char| one.is_ascii_digit() || "^(){},+*?|$".contains(one);
+    // Without an end it says only how a code begins.
+    rest.ends_with('$') && rest.chars().all(is_plain)
+}
+
 /// `supported_features`, `None` if the device does not say.
 pub(crate) fn features(state: &EntityState) -> Option<u32> {
     whole(state.number("supported_features")?)
@@ -291,6 +327,11 @@ impl Wish {
             }
             Control::Position(part, _) if word == part.position() => {
                 percent(0).map(|percent| Self::Position(*part, percent))
+            }
+            Control::Code { actions, .. } => {
+                let mut actions = actions.iter().copied();
+                let wanted = actions.find(|action| action.word() == word);
+                wanted.map(Self::WithCode)
             }
             _ => None,
         };

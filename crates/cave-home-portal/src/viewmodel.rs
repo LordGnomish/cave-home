@@ -301,14 +301,17 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
 const PLAYER_GOES_ON: u32 = 128;
 const PLAYER_GOES_OFF: u32 = 256;
 
-/// Whether a device of `domain` can do `kind`, as it says itself. For a light, a
-/// switch, a lock and a scene there is nothing to say: all of them can.
+/// Whether the button for `kind` on the tile of a device of `domain` would do
+/// something, as the device says itself. For a light, a switch and a scene there
+/// is nothing to say. A lock that wants a code gets it on its page: a tile has no
+/// room for a field.
 fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
     let moves = || control::moves_of_a_cover(state);
     match (domain, kind) {
         (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
         (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
+        (Domain::Lock, _) => state.text("code_format").is_none(),
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
         _ => true,

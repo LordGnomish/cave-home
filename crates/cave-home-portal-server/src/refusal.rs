@@ -67,6 +67,27 @@ impl Refusal {
         };
         Self::because(problem, error)
     }
+
+    /// The same for the lock `id`, which was asked with this `code`. What does
+    /// not suit it can only be the code. The reason does not have it: a lock may
+    /// repeat what somebody has typed.
+    pub fn of_a_code(mut self, id: &str, code: &str) -> Self {
+        let Some(reason) = self.reason.take() else {
+            return self;
+        };
+        let said = reason.strip_prefix(&format!("{id}: "));
+        let cannot_at_all = ControlError::NotSupported.to_string();
+        if self.problem == Problem::NotPossible && said.is_some_and(|said| said != cannot_at_all) {
+            self.problem = Problem::WrongCode;
+        }
+        // An empty code would be between all letters.
+        self.reason = Some(if code.is_empty() {
+            reason
+        } else {
+            reason.replace(code, "…")
+        });
+        self
+    }
 }
 
 /// There is no way to a device, for a reason that is still to come.
@@ -166,6 +187,54 @@ mod tests {
             assert_eq!(refusal.problem, problem, "{error}");
             assert_eq!(refusal.reason, Some(error.to_string()));
         }
+    }
+
+    /// Whether it is the right code, only the lock knows. What it says about
+    /// that has perhaps the code in it, and nobody else is to read it.
+    #[test]
+    fn a_lock_that_was_asked_with_a_code() {
+        let of_the_lock = |error: ControlError| HassError::msg(format!("lock.a: {error}"));
+        let not_it = || ControlError::Unsuitable("2580 is not it, 25 80 neither".to_owned());
+        for (error, code, problem, reason) in [
+            (
+                of_the_lock(not_it()),
+                "2580",
+                Problem::WrongCode,
+                "lock.a: … is not it, 25 80 neither",
+            ),
+            // Somebody has typed nothing at all.
+            (
+                of_the_lock(ControlError::Unsuitable("no code".to_owned())),
+                "",
+                Problem::WrongCode,
+                "lock.a: no code",
+            ),
+            (
+                of_the_lock(ControlError::Unreachable("asleep 2580".to_owned())),
+                "2580",
+                Problem::SilentDevice,
+                "lock.a: the device cannot be reached: asleep …",
+            ),
+            // No other code would change that.
+            (
+                of_the_lock(ControlError::NotSupported),
+                "2580",
+                Problem::NotPossible,
+                "lock.a: the device cannot do that",
+            ),
+            (
+                HassError::msg(Refused::Stopped),
+                "2580",
+                Problem::Hub,
+                &*Refused::Stopped.to_string(),
+            ),
+        ] {
+            let refusal = Refusal::of_a_device("lock.a", &error).of_a_code("lock.a", code);
+            assert_eq!(refusal.problem, problem, "{error}");
+            assert_eq!(refusal.reason.as_deref(), Some(reason));
+        }
+        let refusal = Refusal::from(Problem::OldPage).of_a_code("lock.a", "2580");
+        assert_eq!(refusal, Problem::OldPage.into());
     }
 
     #[tokio::test(start_paused = true)]

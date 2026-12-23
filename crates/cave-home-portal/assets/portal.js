@@ -121,8 +121,10 @@
       else old.appendChild(child);
     }
     for (const child of before.slice(after.length)) child.remove();
-    // What somebody has moved does not go by its attribute any more.
-    if (old.closest("input, select") === old) old.value = fresh.value;
+    // What somebody has moved does not go by its attribute any more, and what
+    // they write is theirs until they send it.
+    const isWritten = old.closest("[type=text]") === old;
+    if (old.closest("input, select") === old && !isWritten) old.value = fresh.value;
   };
 
   // Shows what is new about a device in one of its places: a tile, or the part
@@ -138,6 +140,8 @@
     renew(place.firstElementChild, fresh);
     for (const form of forms()) {
       if (form.textContent === before.get(form)) continue;
+      // It is another button, and a code was for the one before.
+      form.reset();
       settle(form);
       touch(form);
     }
@@ -440,6 +444,8 @@
     asked.set(spot, request);
     spot.setAttribute("aria-busy", "true");
     await request;
+    // The code of a lock is not kept, whatever has come of it.
+    form.reset();
     // After the device has answered, this may be a newer one.
     if (asked.get(spot) === request) settle(spot);
   });
@@ -582,13 +588,17 @@
     move(field, true);
   };
 
+  // Whether this is a slider, a colour or a list. The code of a lock waits for
+  // its button.
+  const isSet = (target) => target.closest(".control") && !target.closest("[type=text]");
+
   // A light follows the finger. Everything else waits until it is let go.
   document.addEventListener("input", ({ target }) => {
-    if (landed || !target.closest(".control")) return;
+    if (landed || !isSet(target)) return;
     move(target, Boolean(target.dataset.follows));
   });
   document.addEventListener("change", ({ target }) => {
-    if (!target.closest(".control") || (landed && landed.isScrolling)) return;
+    if (!isSet(target) || (landed && landed.isScrolling)) return;
     // A list has a window of its own, and the finger went up in there.
     finger = false;
     // What a light has not heard yet is where a finger came down that did not

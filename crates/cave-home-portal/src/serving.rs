@@ -7,7 +7,7 @@
 //! | `GET` [`HOME`] | [`Pages::home`], with [`PAGE_HEADERS`] |
 //! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or what is below for a form that leads to nothing |
 //! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
-//! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] or [`field::CODE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
 //! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
 //! | `GET` [`Address::Room`] | [`Pages::room`], with [`PAGE_HEADERS`] |
 //! | `POST` [`Address::Room`] with the fields of [`ACTION`] | `303 See Other` to the same address, or as for [`ACTION`] |
@@ -200,6 +200,9 @@ pub mod field {
     pub const ACTION: &str = "action";
     /// How much, or which one: for what the page of a device offers.
     pub const VALUE: &str = "value";
+    /// The code of a lock. It is for the lock alone: a server hands it on, and
+    /// writes it down nowhere.
+    pub const CODE: &str = "code";
     /// The form token the server gave with the page.
     pub const TOKEN: &str = "token";
     /// The name of the person who signs in, or another one for a device or a

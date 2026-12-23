@@ -82,7 +82,7 @@ pub fn is_silent(device: &Entity, reported: &EntityState) -> bool {
 }
 
 /// The service behind a button, in the domain of its device.
-const fn service(kind: ActionKind) -> &'static str {
+pub const fn service(kind: ActionKind) -> &'static str {
     match kind {
         ActionKind::TurnOn | ActionKind::Run => "turn_on",
         ActionKind::TurnOff => "turn_off",

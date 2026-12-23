@@ -16,7 +16,7 @@ use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
 use crate::serving::{Address, field};
-use crate::viewmodel::{self, EntityState};
+use crate::viewmodel::{self, ActionKind, EntityState};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 
@@ -320,6 +320,14 @@ impl Pages<'_> {
                 self.colours(panel, forms, *now, !has_whites);
             }
             Control::Effect { now, all } => self.effects(panel, forms, now.as_deref(), all),
+            Control::Code {
+                is_of_digits,
+                actions,
+            } => {
+                for action in actions {
+                    self.code(panel, forms, *is_of_digits, *action);
+                }
+            }
         }
     }
 
@@ -522,6 +530,36 @@ impl Pages<'_> {
                 }
             });
             self.set(form, words::EFFECT);
+        });
+    }
+
+    /// The field for the code of a lock, and the button that asks for `action`
+    /// with it.
+    fn code(&self, panel: &mut Markup, forms: &Forms<'_>, is_of_digits: bool, action: ActionKind) {
+        let class = [("class", "control code")];
+        forms.form(panel, &class, action.word(), |form| {
+            let id = format!("{}-{}", field::CODE, action.word());
+            let label = [("class", "label"), ("for", &*id)];
+            form.text_in("label", &label, self.says(words::CODE));
+            let mut input = vec![
+                // Not "password": Firefox would offer to keep it, as the one for
+                // all of the home (tried with 162). The style sheet hides it.
+                ("type", "text"),
+                ("id", &*id),
+                ("name", field::CODE),
+                ("autocomplete", "off"),
+                // Nobody sees what a phone would make of it.
+                ("autocapitalize", "none"),
+                ("autocorrect", "off"),
+                ("spellcheck", "false"),
+                ("required", ""),
+            ];
+            if is_of_digits {
+                input.push(("inputmode", "numeric"));
+            }
+            form.void("input", &input);
+            let button = [("type", "submit")];
+            form.text_in("button", &button, action.caption(self.lang));
         });
     }
 }
