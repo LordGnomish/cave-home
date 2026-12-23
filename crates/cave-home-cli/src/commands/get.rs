@@ -53,6 +53,12 @@ pub fn run(matches: &ArgMatches, verbose: bool) -> i32 {
         }
     };
     match fetch(server, path) {
+        Ok(response) if !is_success(&response) => {
+            let why = extract_message(extract_body(&response));
+            let why = why.as_deref().unwrap_or("it gave no reason");
+            eprintln!("cavehomectl: your home at {server} did not answer that: {why}");
+            1
+        }
         Ok(response) => {
             let body = extract_body(&response);
             let names = extract_names(body);
@@ -90,6 +96,29 @@ fn fetch(server: &str, path: &str) -> Result<String, String> {
     let mut buf = String::new();
     stream.read_to_string(&mut buf).map_err(|e| e.to_string())?;
     Ok(buf)
+}
+
+/// Whether the first line of an HTTP response says that all went well: its
+/// second word is 200 or another code below 300.
+#[must_use]
+fn is_success(response: &str) -> bool {
+    let code = response.split(' ').nth(1);
+    code.is_some_and(|code| code.len() == 3 && code.starts_with('2'))
+}
+
+/// The sentence of a failure (`"message":"…"`), if there is one.
+#[must_use]
+fn extract_message(body: &str) -> Option<String> {
+    let (_, rest) = body.split_once("\"message\":\"")?;
+    let mut message = String::new();
+    let mut letters = rest.chars();
+    loop {
+        match letters.next()? {
+            '"' => return Some(message),
+            '\\' => message.push(letters.next()?),
+            letter => message.push(letter),
+        }
+    }
 }
 
 /// The body of an HTTP response (everything after the blank line).
@@ -154,6 +183,31 @@ mod tests {
     fn body_is_split_from_the_head() {
         let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"items\":[]}";
         assert_eq!(extract_body(resp), "{\"items\":[]}");
+    }
+
+    #[test]
+    fn a_refusal_is_told_from_a_list() {
+        assert!(is_success("HTTP/1.1 200 OK\r\n\r\n{}"));
+        for refusal in [
+            "HTTP/1.1 421 Misdirected Request\r\n\r\n{}",
+            "HTTP/1.1 500 Internal Server Error\r\n\r\n",
+            "",
+            "nothing 2",
+        ] {
+            assert!(!is_success(refusal), "{refusal:?}");
+        }
+    }
+
+    #[test]
+    fn the_sentence_of_a_refusal_is_found() {
+        let body = r#"{"code":421,"kind":"Status","message":"use \"this\" instead","reason":""}"#;
+        assert_eq!(
+            extract_message(body).as_deref(),
+            Some("use \"this\" instead")
+        );
+        for without in ["", "{}", r#"{"message":"no end"#] {
+            assert_eq!(extract_message(without), None, "{without}");
+        }
     }
 
     #[test]
