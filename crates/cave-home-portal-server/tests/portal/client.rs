@@ -75,6 +75,16 @@ impl Client {
         Ok(())
     }
 
+    /// Send `bytes` and close the connection, before anybody else on this
+    /// thread can do anything.
+    pub fn send_and_leave(self, bytes: impl AsRef<[u8]>) -> TestResult {
+        let bytes = bytes.as_ref();
+        let sent = self.stream.try_write(bytes)?;
+        (sent == bytes.len())
+            .then_some(())
+            .ok_or_else(|| "there was no room for all of it".into())
+    }
+
     /// Wait for more bytes. `false`: there are none any more.
     async fn more(&mut self) -> Result<bool, TestError> {
         let mut bytes = vec![0; 16 * 1024];
