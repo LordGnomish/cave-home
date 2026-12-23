@@ -387,6 +387,41 @@ async fn a_password_from_before_goes_also_when_it_is_left_out_now() -> TestResul
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_history_that_was_taken_out_stays_out() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let hall = add(&home, "light", "Hall")?;
+    let bright = Attributes::from([("brightness".to_owned(), Value::from(7))]);
+    home.report(&hall, "on", bright)?;
+    has(&history, &hall, 2).await?;
+    // First the history, and then the lamp itself.
+    recorder.remove(&hall).await?;
+    home.remove_entity(&hall)?;
+    let bath = add(&home, "light", "Bath")?;
+    home.report(&bath, "on", Attributes::new())?;
+    has(&history, &bath, 2).await?;
+    let ids = |history: &History| -> Vec<String> {
+        let entities = history.entities().into_iter();
+        entities.map(|e| e.entity_id.to_string()).collect()
+    };
+    assert_eq!(ids(&history), [&*bath]);
+    recorder.stop().await?;
+    home.stop().await?;
+    drop(history);
+    assert!(!is_written(&scratch, &hall)?);
+
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    assert_eq!(ids(&recorder.history()), [&*bath]);
+    recorder.stop().await?;
+    home.stop().await?;
+    assert!(!is_written(&scratch, &hall)?);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_name_and_a_removal_are_written_down() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
