@@ -2,7 +2,7 @@
 //! Which devices there are, and where they are reached.
 
 use super::control::{Order, not_connected};
-use super::entities::one_line;
+use super::entities::{identifier, is_ours, one_line};
 use super::place::Place;
 use cave_home_hub::{Command, ControlError, Home, Refused};
 use cave_home_mqtt::runtime::Message;
@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// How many devices the adapter takes in.
+/// How many devices the adapter takes in at a time, and how many the home
+/// remembers, with those that are away.
 ///
-/// It is more than a home has: each of these devices needs an address in the
-/// network, and a network as routers set it up has 254 of them. There is a
-/// limit because everybody who is signed in at the broker can publish on any
-/// number of topics.
-pub const MAX_DEVICES: usize = 256;
+/// Each of these devices needs an address in the network of the home, and a
+/// network as routers set it up has this many. There is a limit because
+/// nothing else sets one: any topic can be that of a device, and a device the
+/// home has got to know stays in its file until somebody removes it.
+pub const MAX_DEVICES: usize = 254;
 
 /// How long after its `Online` a device is asked for the first time.
 ///
@@ -186,6 +187,11 @@ impl Devices {
 
         let address = place.device.address();
         if let Some(address) = address.filter(|_| address != place.address) {
+            if !self.is_remembered(address) {
+                self.note_full(&topic);
+                self.forget(&topic)?;
+                return Ok(None);
+            }
             self.moves_in(&topic, address)?;
         }
         let Some(place) = self.places.get_mut(&topic) else {
@@ -221,10 +227,28 @@ impl Devices {
         }
     }
 
-    /// Whether another device can be taken in. If not, the log says so once.
+    /// Whether another device can be taken in. If not, the log says so.
     fn has_room(&mut self, topic: &DeviceTopic) -> bool {
         let has_room = self.places.len() < MAX_DEVICES;
-        if !has_room && !self.is_said_full {
+        if !has_room {
+            self.note_full(topic);
+        }
+        has_room
+    }
+
+    /// Whether the home knows the device with this address, or can still get
+    /// to know it.
+    fn is_remembered(&self, address: MacAddress) -> bool {
+        let known = self.home.devices().list();
+        let mut ours = known.iter().filter(|device| is_ours(device));
+        let own = identifier(address);
+        known.iter().any(|device| device.identifiers.contains(&own))
+            || ours.nth(MAX_DEVICES - 1).is_none()
+    }
+
+    /// There is no room for the device at `topic`. The log says so once.
+    fn note_full(&mut self, topic: &DeviceTopic) {
+        if !self.is_said_full {
             self.is_said_full = true;
             tracing::warn!(
                 target: "cave_home_devices",
@@ -233,7 +257,6 @@ impl Devices {
                 one_line(topic.as_str()).unwrap_or_default()
             );
         }
-        has_room
     }
 
     /// A device has announced itself on `topic`, and cannot be taken in.

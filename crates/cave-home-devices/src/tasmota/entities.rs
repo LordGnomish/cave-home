@@ -10,7 +10,7 @@
 //! is off. `rgb_color`, `xy_color` and the color of a white, which Home
 //! Assistant works out from the others, are not here.
 
-use cave_home_hub::{Attributes, DeviceInfo, NewEntity};
+use cave_home_hub::{Attributes, DeviceEntry, DeviceInfo, NewEntity};
 use cave_home_tasmota::{Device, Light, LightKind, MacAddress, Output};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -52,6 +52,17 @@ fn identity(address: MacAddress) -> String {
     address.to_string().replace(':', "")
 }
 
+/// The identifier of the device with this address in the home.
+pub fn identifier(address: MacAddress) -> (String, String) {
+    (PLATFORM.to_owned(), identity(address))
+}
+
+/// Whether a device the home knows is one of this family.
+pub fn is_ours(device: &DeviceEntry) -> bool {
+    let mut identifiers = device.identifiers.iter();
+    identifiers.any(|(platform, _)| platform == PLATFORM)
+}
+
 /// How one of its outputs is told from everything else of this family, for
 /// ever: `00005E005301-1`.
 fn unique_id(address: MacAddress, output: Output) -> String {
@@ -74,7 +85,7 @@ pub fn entities(device: &Device, address: MacAddress) -> BTreeMap<Output, NewEnt
         // Only the topic tells it from others that have no name.
         .or_else(|| one_line(device.topic().as_str()));
     let info = DeviceInfo {
-        identifiers: vec![(PLATFORM.to_owned(), identity(address))],
+        identifiers: vec![identifier(address)],
         // In small letters, as Home Assistant has them (`format_mac`,
         // `helpers/device_registry.py`): another family may know the device
         // by the same address.
