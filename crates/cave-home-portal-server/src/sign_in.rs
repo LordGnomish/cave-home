@@ -5,7 +5,7 @@
 //! cave-home-sign-in, which makes and reads the file, says how it looks and
 //! who can read it.
 
-use cave_home_sign_in::Purpose;
+use cave_home_sign_in::{Purpose, counts};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -13,8 +13,8 @@ use subtle::ConstantTimeEq;
 ///
 /// There is one name for all of them. The page for signing in has it in its
 /// field already, so that a password manager has something to keep the password
-/// with, and it makes no difference what somebody types there: a name that is
-/// the same in every home keeps nobody out. That will be another matter when
+/// with, and it makes no difference what somebody types there: a name that the
+/// page shows to everybody keeps nobody out. That will be another matter when
 /// each person has a sign-in.
 ///
 /// Their password is typed on the small keyboard of a phone, so it is as short
@@ -25,6 +25,9 @@ use subtle::ConstantTimeEq;
 /// tries for ten years without a pause finds it with a chance of 1 to 3.5
 /// million. The password for devices is twice as long: the broker does not
 /// count tries, and it is typed once for each device.
+///
+/// One that a person has chosen is longer
+/// ([`LENGTHS`](cave_home_sign_in::LENGTHS)), because nobody chooses evenly.
 #[derive(Debug, Clone, Copy)]
 pub struct People;
 
@@ -38,6 +41,11 @@ The sign-in for the people in your home.
 Open the page of your home on a phone, a tablet or a computer, and type this
 password. The name is there already. You can leave out the dashes, and capital
 letters are fine too. Each phone, tablet or computer stays signed in.
+
+You can put a password of your own in the place of this one, ideally one that
+you use nowhere else. It needs 15 to 64 characters, and blanks and dashes do
+not count. Your home takes it at its next start, and everybody has to sign in
+again with it.
 
 Keep this file private. Your home reads it at every start and never changes
 it. If you delete it, the next start makes a new sign-in, and everybody has
@@ -57,15 +65,19 @@ pub fn is_right(sign_in: &SignIn, password: &str) -> bool {
     typed.as_slice().ct_eq(expected.as_slice()).into()
 }
 
-/// What counts of what somebody types. A phone writes the first letter large,
-/// puts a blank behind a word it knows and makes one long dash of two, and the
-/// dashes of a password are only there to be read. None of that is one of the
-/// characters of a password, so it is not easier to guess.
+/// What counts of what somebody types, and of the password in the file. A phone
+/// writes the first letter large, puts a blank behind a word it knows and makes
+/// one long dash of two, and the dashes of a password are only there to be read.
+/// None of that is one of the characters of a password from here, so it is not
+/// easier to guess, and one that a person has chosen is long enough without it.
 fn what_counts(text: &str) -> String {
-    let is_dash = |character| matches!(character, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}');
     text.chars()
-        .filter(|character| !character.is_whitespace() && !is_dash(*character))
-        .map(|character| character.to_ascii_lowercase())
+        .filter(|character| counts(*character))
+        .flat_map(|character| match character {
+            // On a Turkish keyboard the capital of i is İ, and that of ı is I.
+            'İ' | 'ı' => 'i'.to_lowercase(),
+            character => character.to_lowercase(),
+        })
         .collect()
 }
 
@@ -98,7 +110,7 @@ mod tests {
     #[test]
     fn nothing_that_counts_in_the_file_is_lost() {
         for character in ('\0'..=char::MAX).filter(|one| counts(*one)) {
-            assert!(!what_counts(&character.to_string()).is_empty());
+            assert_ne!(what_counts(&character.to_string()), "", "{character:?}");
         }
         assert_eq!(what_counts(" –-\u{a0}"), "");
     }

@@ -164,7 +164,7 @@ spec = "A pod is started once, whatever becomes of its status, and what is left 
 ours = "src/lifecycle.rs::PodRuntime::reconcile"
 
 [[mapped]]
-spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
+spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users. A household can put a name and a password of its own there, those that its devices have already for example"
 ours = "src/sign_in.rs::SignIn"
 
 [[mapped]]
@@ -314,7 +314,7 @@ priority = "later"
 note     = "cave-home-mqtt says when a device could not sign in and when too much waits, and not who comes and goes. The control plane has a line when a part starts and stops, from `info` on."
 
 [[unmapped]]
-area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
+area     = "Device messaging: a sign-in and rights for each device, an encrypted connection for devices, messages and sessions that outlive a restart"
 priority = "later"
 note     = "Every signed-in device may send and receive everything. cave-home-mqtt has topic rules and TLS / WebSocket listeners that the hub does not use yet; it keeps nothing on disk."
 

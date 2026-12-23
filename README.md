@@ -109,9 +109,10 @@ phone or for all of them, is at the end of the page of your home.
 
 The page and the connection of the devices are **not encrypted yet**: keep the
 ports 8123 and 1883 inside the network of your home. Everything your home
-knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
-(`names-and-rooms.json`) and your rules.
-[Save a copy of it](docs/install.md#save-your-home) now and then.
+knows is in `/var/lib/cave-home`: the two sign-ins (each file says how you can
+choose a password yourself), the names of your devices (`names-and-rooms.json`)
+and your rules. [Save a copy of it](docs/install.md#save-your-home) now and
+then.
 
 ### Write the first rule
 

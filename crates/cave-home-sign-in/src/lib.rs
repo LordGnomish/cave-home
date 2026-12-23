@@ -11,12 +11,29 @@
 //!
 //! It is plain text for a person who types it in somewhere else: a line
 //! `name:`, a line `password:`, and remarks that begin with `#`. The name is
-//! always [`Purpose::USER_NAME`]. A password is groups of four characters,
-//! joined by dashes that belong to it. The characters are the [`CHARACTERS`]:
-//! small letters and digits without those that are mistaken for one another on
-//! paper. Each is drawn evenly from 19, so a group is 17 bits. Anything else in
-//! the file, a password that lost its last character for one, counts as
-//! damage.
+//! [`Purpose::USER_NAME`]. The password is groups of four characters, joined by
+//! dashes that belong to it. The characters are the [`CHARACTERS`]: small
+//! letters and digits without those that are mistaken for one another on paper.
+//! Each is drawn evenly from 19, so a group is 17 bits. Anything else in the
+//! file counts as damage.
+//!
+//! # A name and a password of one's own
+//!
+//! What stands in the file is the sign-in, whoever has written it there: a
+//! person can put another name and another password in the place of those from
+//! here, and the next start takes them. The name can be any. A password of one's
+//! own has [`LENGTHS`] characters, whichever they are, and the start says so when
+//! it has not. Blanks and dashes are not counted ([`counts`]), because not
+//! everything that asks for a password looks at them.
+//!
+//! The numbers are those of NIST SP 800-63B-4, "Password Verifiers"
+//! (<https://pages.nist.gov/800-63-4/sp800-63b.html>): 15 characters at least
+//! when a password is all that somebody needs, not less than 64 at most, and no
+//! rules about which ones. A person does not choose them as evenly as they are
+//! drawn here, so a password from here may be shorter.
+//!
+//! One from here that has lost a character is taken for one of somebody's own if
+//! it is still long enough.
 //!
 //! # Who can read it
 //!
@@ -62,6 +79,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -71,6 +89,10 @@ pub const CHARACTERS: &[u8; 19] = b"acdefhjkmnprtwxy347";
 
 /// How many characters there are between two dashes.
 const GROUP: usize = 4;
+
+/// How many characters a password has that a person has chosen. Only those are
+/// counted that [count](counts).
+pub const LENGTHS: RangeInclusive<usize> = 15..=64;
 
 /// The file is a few lines long. Something larger is not it, and is not
 /// read.
@@ -85,7 +107,8 @@ pub trait Purpose {
     /// The name of the file in the data folder.
     const FILE_NAME: &'static str;
 
-    /// The name everybody signs in with.
+    /// The name everybody signs in with, unless a person has written another one
+    /// into the file.
     const USER_NAME: &'static str;
 
     /// How many groups of four characters the password has. One is 17 bits.
@@ -107,9 +130,15 @@ pub trait Purpose {
 /// The name and the password for the purpose `P`.
 pub struct SignIn<P> {
     path: PathBuf,
-    password: String,
+    entry: Entry,
     is_new: bool,
     purpose: PhantomData<fn() -> P>,
+}
+
+/// What stands in the file.
+struct Entry {
+    name: String,
+    password: String,
 }
 
 /// Shows where the sign-in is, not what it is.
@@ -136,9 +165,16 @@ pub enum SignInError {
     },
     /// The file has permissions for other users.
     OpenToOthers { whose: &'static str, path: PathBuf },
-    /// The file does not hold a sign-in, or not a whole one, or one for
-    /// something else.
+    /// The file does not hold a sign-in, or not a whole one.
     Damaged {
+        whose: &'static str,
+        /// [`Purpose::WHO_NEEDS_IT`]
+        who_needs_it: &'static str,
+        path: PathBuf,
+    },
+    /// The password in the file is none from here, and for one of a person's own
+    /// it has not enough characters, or too many ([`LENGTHS`]).
+    WrongLength {
         whose: &'static str,
         /// [`Purpose::WHO_NEEDS_IT`]
         who_needs_it: &'static str,
@@ -187,6 +223,19 @@ impl fmt::Display for SignInError {
                  delete the file: the next start makes a new sign-in, which {who_needs_it}",
                 path.display()
             ),
+            Self::WrongLength {
+                whose,
+                who_needs_it,
+                path,
+            } => write!(
+                f,
+                "the password for {whose} in `{}` is too short or too long: one of your own has \
+                 {} to {} characters, and blanks and dashes do not count — write another one into \
+                 the file, or delete it: the next start makes a new sign-in, which {who_needs_it}",
+                path.display(),
+                LENGTHS.start(),
+                LENGTHS.end()
+            ),
             Self::NoRandomness { whose, reason } => write!(
                 f,
                 "this computer could not make up a password for {whose} ({reason})"
@@ -210,36 +259,39 @@ impl<P: Purpose> SignIn<P> {
             whose: P::WHOSE,
             reason,
         };
-        let sign_in = |path, password, is_new| Self {
+        let sign_in = |path, entry, is_new| Self {
             path,
-            password,
+            entry,
             is_new,
             purpose: PhantomData,
         };
         let path = data_dir.join(P::FILE_NAME);
-        if let Some(password) = read::<P>(&path)? {
-            return Ok(sign_in(path, password, false));
+        if let Some(entry) = read::<P>(&path)? {
+            return Ok(sign_in(path, entry, false));
         }
-        let password = new_password(P::GROUPS).map_err(no_randomness)?;
+        let entry = Entry {
+            name: P::USER_NAME.to_owned(),
+            password: new_password(P::GROUPS).map_err(no_randomness)?,
+        };
         let suffix = random_characters(16).map_err(no_randomness)?;
-        let is_new = create::<P>(data_dir, &path, &password, &suffix).map_err(|reason| {
+        let is_new = create::<P>(data_dir, &path, &entry, &suffix).map_err(|reason| {
             SignInError::Folder {
                 folder: data_dir.to_owned(),
                 reason,
             }
         })?;
         if is_new {
-            return Ok(sign_in(path, password, true));
+            return Ok(sign_in(path, entry, true));
         }
         // Another start was faster. Its sign-in is the one.
-        let Some(password) = read::<P>(&path)? else {
+        let Some(entry) = read::<P>(&path)? else {
             return Err(SignInError::Unreadable {
                 whose: P::WHOSE,
                 path,
                 reason: ErrorKind::NotFound.into(),
             });
         };
-        Ok(sign_in(path, password, false))
+        Ok(sign_in(path, entry, false))
     }
 }
 
@@ -250,10 +302,16 @@ impl<P> SignIn<P> {
         &self.path
     }
 
+    /// The name everybody signs in with.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.entry.name
+    }
+
     /// The password, dashes included. It is not to be printed.
     #[must_use]
     pub fn password(&self) -> &str {
-        &self.password
+        &self.entry.password
     }
 
     /// Whether this start has created the sign-in.
@@ -263,8 +321,8 @@ impl<P> SignIn<P> {
     }
 }
 
-/// The password in the file at `path`, `None` if there is no such file.
-fn read<P: Purpose>(path: &Path) -> Result<Option<String>, SignInError> {
+/// The sign-in in the file at `path`, `None` if there is no such file.
+fn read<P: Purpose>(path: &Path) -> Result<Option<Entry>, SignInError> {
     let unreadable = |reason| SignInError::Unreadable {
         whose: P::WHOSE,
         path: path.to_owned(),
@@ -288,24 +346,36 @@ fn read<P: Purpose>(path: &Path) -> Result<Option<String>, SignInError> {
         Err(error) => return Err(unreadable(error)),
     }
     let file = File::open(path).map_err(unreadable)?;
-    let permissions = file.metadata().map_err(unreadable)?.permissions();
-    if permissions.mode() & 0o077 != 0 {
+    let found = file.metadata().map_err(unreadable)?;
+    if found.permissions().mode() & 0o077 != 0 {
         return Err(SignInError::OpenToOthers {
             whose: P::WHOSE,
             path: path.to_owned(),
         });
     }
+    if found.len() > LARGEST_FILE {
+        return Err(damaged());
+    }
     let mut content = Vec::new();
     file.take(LARGEST_FILE)
         .read_to_end(&mut content)
         .map_err(unreadable)?;
-    password_in::<P>(&content).map(Some).ok_or_else(damaged)
+    let entry = entry_in(&content).ok_or_else(damaged)?;
+    if !is_from_here(&entry.password, P::GROUPS) && !is_long_enough(&entry.password) {
+        return Err(SignInError::WrongLength {
+            whose: P::WHOSE,
+            who_needs_it: P::WHO_NEEDS_IT,
+            path: path.to_owned(),
+        });
+    }
+    Ok(Some(entry))
 }
 
-/// The password in the content of a file, `None` if it is not a whole
-/// sign-in for `P` and nothing else. Blank lines, remarks and blanks around
-/// the values are allowed: the file may have been through an editor.
-fn password_in<P: Purpose>(content: &[u8]) -> Option<String> {
+/// The name and the password in the content of a file, `None` if it has not
+/// one of each and nothing else, or something in them that nobody can type.
+/// Blank lines, remarks and blanks around the values are allowed: the file has
+/// been through an editor.
+fn entry_in(content: &[u8]) -> Option<Entry> {
     let mut name = None;
     let mut password = None;
     for line in std::str::from_utf8(content).ok()?.lines() {
@@ -319,17 +389,35 @@ fn password_in<P: Purpose>(content: &[u8]) -> Option<String> {
             "password" => &mut password,
             _ => return None,
         };
-        if place.replace(value.trim()).is_some() {
+        let value = value.trim();
+        if value.contains(char::is_control) || place.replace(value).is_some() {
             return None;
         }
     }
-    let password = password.filter(|password| is_password(password, P::GROUPS))?;
-    (name == Some(P::USER_NAME)).then(|| password.to_owned())
+    Some(Entry {
+        name: name.filter(|name| !name.is_empty())?.to_owned(),
+        password: password?.to_owned(),
+    })
+}
+
+/// Whether a character of a password counts for its length.
+///
+/// Blanks and dashes do not: they are there for whoever reads it, a phone puts
+/// them where it likes, and the page for signing in does not look at them.
+#[must_use]
+pub fn counts(character: char) -> bool {
+    let is_dash = matches!(character, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}');
+    !is_dash && !character.is_whitespace()
+}
+
+/// Whether a person can have chosen `password`.
+fn is_long_enough(password: &str) -> bool {
+    LENGTHS.contains(&password.chars().filter(|one| counts(*one)).count())
 }
 
 /// Whether `text` has the form of the passwords made here, with this many
 /// groups.
-fn is_password(text: &str, groups: usize) -> bool {
+fn is_from_here(text: &str, groups: usize) -> bool {
     let found: Vec<&str> = text.split('-').collect();
     found.len() == groups
         && found.iter().all(|group| {
@@ -345,13 +433,13 @@ fn is_password(text: &str, groups: usize) -> bool {
 fn create<P: Purpose>(
     data_dir: &Path,
     path: &Path,
-    password: &str,
+    entry: &Entry,
     suffix: &str,
 ) -> io::Result<bool> {
     cave_home_files::create_folder(data_dir)?;
     let name = P::FILE_NAME.trim_end_matches(".txt");
     let unfinished = data_dir.join(format!(".{name}-{suffix}"));
-    let linked = write_private(&unfinished, &content::<P>(password))
+    let linked = write_private(&unfinished, &content::<P>(entry))
         // Unlike a rename this does not replace a file that is there.
         .and_then(|()| fs::hard_link(&unfinished, path));
     let removed = fs::remove_file(&unfinished);
@@ -368,7 +456,7 @@ fn create<P: Purpose>(
 }
 
 /// What the file of `P` says.
-fn content<P: Purpose>(password: &str) -> String {
+fn content<P: Purpose>(Entry { name, password }: &Entry) -> String {
     let mut remarks = String::new();
     for line in P::REMARK.lines() {
         remarks.push('#');
@@ -378,7 +466,7 @@ fn content<P: Purpose>(password: &str) -> String {
         }
         remarks.push('\n');
     }
-    format!("{remarks}\nname: {}\npassword: {password}\n", P::USER_NAME)
+    format!("{remarks}\nname: {name}\npassword: {password}\n")
 }
 
 /// Write `content` to a new file that only its owner may read from the moment

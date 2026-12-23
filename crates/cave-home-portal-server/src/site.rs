@@ -17,7 +17,7 @@ use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::HubAddress;
-use crate::sign_in::{self, People, SignIn};
+use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
 use crate::view::View;
@@ -28,7 +28,6 @@ use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
@@ -138,8 +137,8 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        let name = People::USER_NAME;
-        let entry = reader.message.and_then(Message::entry);
+        let name = self.sign_in.name();
+        let entry = reader.message.and_then(|message| message.entry(name));
         reader.entrance(StatusCode::OK, entry.unwrap_or(Entry::First { name }))
     }
 
@@ -259,7 +258,7 @@ impl Site {
             // A browser that keeps no cookies would not bring the message to
             // the next page either, so this one has it.
             if reader.cookies.is_empty() {
-                let name = People::USER_NAME;
+                let name = self.sign_in.name();
                 return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
             }
             return answer::sign_in_once_more(Message::Failed);

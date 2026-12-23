@@ -125,6 +125,9 @@ Most routers have a setting that always gives a computer the same address.
   port. [Zigbee](devices/zigbee.md) says how the first lamp joins.
 - How your home is started, with another port for example, stands in
   `/etc/default/cave-home`, which explains itself.
+- The passwords stand in the two files you have seen above. You can put one of
+  your own into each of them: 15 characters at least, and the file says what
+  else to think of.
 
 These lines open the rules, and how your home is started. Write what you want to change, press Ctrl and
 O and then Enter to save it, and Ctrl and X to leave.
@@ -138,8 +141,9 @@ sudo nano /etc/default/cave-home
 ```
 
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in all three files. After a change in one of them,
-the third line starts your home again.
+second looks for mistakes in the rules, in `configuration.yaml` and in how your
+home is started. After a change in any of these files, the third line starts
+your home again.
 
 ```sh
 sudo cave-home devices

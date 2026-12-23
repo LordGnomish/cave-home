@@ -280,10 +280,8 @@ impl Devices {
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        log_line(&where_devices_connect(
-            &self.place,
-            "the password from that file",
-        ));
+        let entries = entries(self.sign_in.name(), "from that file");
+        log_line(&where_devices_connect(&self.place, &entries));
         messaging
     }
 }
@@ -306,7 +304,7 @@ impl Page {
                     || place.host.to_string(),
                     |devices| what_a_device_needs(&devices.place),
                 ),
-                name: USER_NAME.to_owned(),
+                name: name_of(devices),
                 password_file: FILE_NAME.to_owned(),
             },
             log: Log::new(log_line),
@@ -335,8 +333,8 @@ impl Page {
 /// last.
 #[derive(Default)]
 struct Whereabouts {
-    /// Also the file with the sign-in of the devices.
-    devices: Option<(SocketAddr, Known, PathBuf)>,
+    /// Also what a person [enters](entries) in a device.
+    devices: Option<(SocketAddr, Known, String)>,
     page: Option<(SocketAddr, Known)>,
 }
 
@@ -350,8 +348,9 @@ impl Whereabouts {
         let devices = devices.map(|devices| {
             let listens_at = devices.listener.local_addr()?;
             let known = known(&devices.place, listens_at);
-            let file = devices.sign_in.path().to_owned();
-            io::Result::Ok((listens_at, known, file))
+            let sign_in = &devices.sign_in;
+            let entries = entries(sign_in.name(), &format!("in {}", sign_in.path().display()));
+            io::Result::Ok((listens_at, known, entries))
         });
         let page = page.map(|page| {
             let listens_at = page.listener.local_addr()?;
@@ -387,16 +386,15 @@ impl Whereabouts {
         mut say: impl FnMut(&str),
     ) -> Option<String> {
         let mut for_devices = None;
-        if let Some((listens_at, known, file)) = &mut self.devices {
+        if let Some((listens_at, known, entries)) = &mut self.devices {
             let (now, is_sure) = find(*listens_at);
             if let Some(before) = known.is_now(now, is_sure) {
                 let place = known.place();
-                let password = format!("the password in {}", file.display());
                 match before.host {
                     Host::Address(before) if !is_here(before) => {
-                        say(&devices_have_to_know(place, before, &password));
+                        say(&devices_have_to_know(place, before, entries));
                     }
-                    _ => say(&where_devices_connect(place, &password)),
+                    _ => say(&where_devices_connect(place, entries)),
                 }
                 for_devices = Some(what_a_device_needs(place));
             }
@@ -432,24 +430,36 @@ fn is_still_here(address: IpAddr) -> bool {
     UdpSocket::bind((address, 0)).is_ok()
 }
 
+/// The name that the devices sign in with.
+fn name_of(devices: Option<&Devices>) -> String {
+    let name = devices.map_or(USER_NAME, |devices| devices.sign_in.name());
+    name.to_owned()
+}
+
+/// What a person enters in a device besides the address: this `name`, and a
+/// password of which only its `place` is said.
+fn entries(name: &str, place: &str) -> String {
+    format!("User {name}, and the password {place}")
+}
+
 /// Where the devices of the home connect. The words are those on the page of a
-/// device with Tasmota. `password` says where the password is.
-fn where_devices_connect(place: &Place, password: &str) -> String {
+/// device with Tasmota.
+fn where_devices_connect(place: &Place, entries: &str) -> String {
     let Place { host, port } = place;
     format!(
         "your devices can connect to {place} — in the settings of a device with Tasmota: Host \
-         {host}, Port {port}, User {USER_NAME}, and {password}"
+         {host}, Port {port}, {entries}"
     )
 }
 
 /// What to do now that the devices of the home connect at `place` and no longer
 /// at the address `before`.
-fn devices_have_to_know(place: &Place, before: IpAddr, password: &str) -> String {
+fn devices_have_to_know(place: &Place, before: IpAddr, entries: &str) -> String {
     let Place { host, port } = place;
     format!(
         "this computer has another address in your network, {host} instead of {before}: your \
          devices do not find your home until you enter it — in the settings of a device with \
-         Tasmota: Host {host}, Port {port}, User {USER_NAME}, and {password}"
+         Tasmota: Host {host}, Port {port}, {entries}"
     )
 }
 
@@ -640,10 +650,10 @@ mod tests {
             Ok((listens_at, Known::new(at("hub", port), false)))
         };
         Ok(Whereabouts {
-            devices: devices
-                .map(port)
-                .transpose()?
-                .map(|(listens_at, known)| (listens_at, known, "/data/devices.txt".into())),
+            devices: devices.map(port).transpose()?.map(|(listens_at, known)| {
+                let entries = entries("workshop", "in /data/devices.txt");
+                (listens_at, known, entries)
+            }),
             page: Some(port(page)?),
         })
     }
@@ -679,7 +689,7 @@ mod tests {
             assert!(page.contains("try 198.51.100.2 instead"), "{page}");
             if let Some(port) = devices {
                 let line = said.pop().ok_or("nothing about the devices")?;
-                let entries = format!("Host 192.0.2.7, Port {port}, User home");
+                let entries = format!("Host 192.0.2.7, Port {port}, User workshop");
                 assert!(line.contains(&entries), "{line}");
                 assert!(
                     line.ends_with("the password in /data/devices.txt"),
@@ -715,7 +725,7 @@ mod tests {
             "{devices}"
         );
         assert!(
-            devices.contains("Host 192.0.2.20, Port 1883, User home"),
+            devices.contains("Host 192.0.2.20, Port 1883, User workshop"),
             "{devices}"
         );
         assert!(

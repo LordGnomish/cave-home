@@ -727,7 +727,8 @@ cave-home run — start your home
 
   Lamps, plugs and switches with Tasmota appear on the page as soon as they
   connect to your home. The name and the password for them are in the file
-  device-sign-in.txt. The first start puts both files in the data folder.
+  device-sign-in.txt. The first start puts both files in the data folder, and
+  each of them says how you can choose another password.
 
   Your home follows the rules you write for it: `cave-home help
   check-automations` says in which file. Where your home is, who lives there

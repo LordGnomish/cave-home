@@ -17,7 +17,7 @@
 //! that, because the [`Server`] does not report it; it does for the home's own
 //! port.
 
-use crate::sign_in::{SignIn, USER_NAME};
+use crate::sign_in::SignIn;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::{LocalClient, Server};
@@ -68,7 +68,7 @@ impl Messaging {
     pub(crate) fn start(listener: TcpListener, sign_in: &SignIn) -> Self {
         let mut auth = Authenticator::default();
         auth.set_anonymous(false);
-        auth.add_user(USER_NAME, sign_in.password().as_bytes());
+        auth.add_user(sign_in.name(), sign_in.password().as_bytes());
         auth.set_default_allow(true);
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
