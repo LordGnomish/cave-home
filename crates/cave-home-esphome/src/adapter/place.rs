@@ -165,6 +165,20 @@ impl Place {
         Ok(())
     }
 
+    /// The device is asleep. Its things stay as they are, but for what says
+    /// whether it is there.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn sleeps(&self) -> Result<(), Refused> {
+        for shown in self.things.values() {
+            if let Some((state, attributes)) = shown.thing.shown_without_the_device() {
+                unless_stopped(shown.own.report(&state, attributes))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Nobody speaks for the device any more.
     pub fn leave(&self) {
         for shown in self.things.values() {
