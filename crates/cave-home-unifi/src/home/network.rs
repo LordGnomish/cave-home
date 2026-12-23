@@ -487,9 +487,9 @@ impl Side for NetworkSide {
             match about {
                 // One that is not in the list has been heard all the same.
                 "sta:sync" => put(&mut all.active, "mac", item, false),
-                "user:sync" => {
+                "user:sync" | "user:add" => {
                     put(&mut all.active, "mac", item, false);
-                    put(&mut all.known, "mac", item, false);
+                    put(&mut all.known, "mac", item, about == "user:add");
                 }
                 "user:delete" => {
                     for list in [&mut all.active, &mut all.known] {
@@ -526,7 +526,7 @@ impl Side for NetworkSide {
                         self.show_client(address)?;
                     }
                 }
-                "user:sync" => {
+                "user:sync" | "user:add" => {
                     if let Some(address) = self.hear_known(item) {
                         self.show_client(address)?;
                     }
