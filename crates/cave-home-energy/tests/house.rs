@@ -122,8 +122,11 @@ async fn a_house_at_noon() -> TestResult {
     assert!(device.is_some());
 
     energy.stop().await;
-    home.until_it_is("sensor.solar_power", "unavailable")
-        .await?;
+    // It has ended when that returns.
+    assert_eq!(
+        home.state("sensor.solar_power").as_deref(),
+        Some("unavailable")
+    );
     home.stop().await
 }
 

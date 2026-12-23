@@ -62,8 +62,11 @@ async fn an_inverter_and_its_meter() -> TestResult {
 
     assert_eq!(device.connections(), (1, 1));
     adapter.stop().await;
-    home.until_it_is("sensor.roof_8_ac_power", "unavailable")
-        .await?;
+    // It has ended when that returns.
+    assert_eq!(
+        home.state("sensor.roof_8_ac_power").as_deref(),
+        Some("unavailable")
+    );
     home.stop().await
 }
 

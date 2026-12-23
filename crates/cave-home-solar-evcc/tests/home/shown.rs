@@ -64,13 +64,19 @@ async fn a_house_and_its_charge_points() -> TestResult {
     let house = named("Home").ok_or("no house")?;
     assert_eq!(house.sw_version.as_deref(), Some("0.310.0"));
     let garage = named("Garage").ok_or("no garage")?;
+    for device in [house, garage] {
+        assert_eq!(device.manufacturer.as_deref(), Some("evcc"));
+    }
     assert_eq!(garage.via_device_id.as_ref(), Some(&house.id));
     let entity = home.home.entities().get("select.garage_mode");
     let unique_id = entity.map(|entity| entity.unique_id);
     assert_eq!(unique_id.as_deref(), Some("evcc_loadpoint_1_mode"));
     adapter.stop().await;
-    home.until_it_is("sensor.garage_status", "unavailable")
-        .await?;
+    // It has ended when that returns.
+    assert_eq!(
+        home.state("sensor.garage_status").as_deref(),
+        Some("unavailable")
+    );
     home.stop().await
 }
 

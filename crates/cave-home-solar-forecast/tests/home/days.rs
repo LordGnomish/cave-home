@@ -94,7 +94,8 @@ async fn a_clear_day_in_june() -> TestResult {
     home.until_it_is(NOW, "0").await?;
     assert!((number(&home, LEFT)? - tomorrow).abs() < 0.002);
     forecast.stop().await;
-    home.until_it_is(TODAY, "unavailable").await?;
+    // It has ended when that returns.
+    assert_eq!(home.state(TODAY).as_deref(), Some("unavailable"));
     home.stop().await
 }
 

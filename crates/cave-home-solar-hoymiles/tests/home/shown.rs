@@ -57,7 +57,8 @@ async fn inverters_with_their_panels() -> TestResult {
         assert_eq!(unique_id.as_deref(), Some("116180000001_panel_2_power"));
         assert_eq!(home.home.devices().list().len(), 2);
         adapter.stop().await;
-        home.until_it_is(POWER, "unavailable").await?;
+        // It has ended when that returns.
+        assert_eq!(home.state(POWER).as_deref(), Some("unavailable"));
         home.stop().await?;
     }
     Ok(())
