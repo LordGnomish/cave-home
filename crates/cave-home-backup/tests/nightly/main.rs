@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The copies that a running home makes by itself, by the clock of that home.
+
+use cave_home_backup::{About, Backup, BackupError, Nightly, NightlySettings, RecoveryKey};
+use cave_home_hub::{Event, Home, HomeConfig, ListenerHandle, State, TestClock};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use time::OffsetDateTime;
+use time::macros::datetime;
+use tokio::time::{sleep, timeout};
+
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+type TestResult<T = ()> = Result<T, TestError>;
+
+/// Upper bound for any single step. No test expects one to be quick.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// How long a test looks on to see that nothing happens. The home looks at its
+/// clock a hundred times in that time.
+const QUIET: Duration = Duration::from_millis(500);
+
+const HOUR: Duration = Duration::from_secs(3_600);
+
+const SENSOR: &str = "sensor.last_backup";
+const PROBLEM: &str = "binary_sensor.backup_problem";
+
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+
+/// A home that runs, its clock, and what it has said about its copies.
+struct Living {
+    folder: PathBuf,
+    home: Home,
+    hands: TestClock,
+    backup: Backup,
+    events: Arc<Mutex<Vec<Event>>>,
+    _listeners: [ListenerHandle; 2],
+}
+
+impl Living {
+    fn at(moment: OffsetDateTime) -> TestResult<Self> {
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("cave-home-nightly-test-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir_all(folder.join("stick"))?;
+        let config = HomeConfig {
+            data_dir: folder.join("home"),
+        };
+        let hands = TestClock::at(moment);
+        let clock = hands.clock().in_zone("Europe/Istanbul")?;
+        let home = Home::prepare(config)?.with_clock(clock).start();
+        let events: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let listen = |name: &str| {
+            let events = events.clone();
+            let listener = move |event: &Event| {
+                let mut events = events.lock().unwrap_or_else(PoisonError::into_inner);
+                events.push(event.clone());
+            };
+            home.bus().async_listen_dyn(name, Arc::new(listener))
+        };
+        let listeners = [listen("backup_made"), listen("backup_failed")];
+        let about = About {
+            program: "1.4.0".to_owned(),
+            home: "Our home".to_owned(),
+        };
+        Ok(Self {
+            backup: Backup::new(folder.join("home"), about),
+            folder,
+            home,
+            hands,
+            events,
+            _listeners: listeners,
+        })
+    }
+
+    fn stick(&self) -> PathBuf {
+        self.folder.join("stick")
+    }
+
+    fn choose(&self) -> TestResult<RecoveryKey> {
+        let chosen = self.backup.choose(&self.stick())?;
+        Ok(chosen.key.ok_or("no key")?)
+    }
+
+    fn start(&self) -> TestResult<Nightly> {
+        let settings = NightlySettings {
+            look_every: Duration::from_millis(5),
+            ..NightlySettings::default()
+        };
+        Ok(Nightly::start(&self.home, self.backup.clone(), settings)?)
+    }
+
+    fn copies(&self) -> TestResult<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(self.stick())? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.starts_with("cave-home-") {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn events(&self) -> Vec<Event> {
+        let events = self.events.lock();
+        events.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    async fn until_events(&self, many: usize) -> TestResult<Vec<Event>> {
+        timeout(WAIT, async {
+            while self.events().len() < many {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .map_err(|_| format!("{many} events: {:?}", self.events()))?;
+        Ok(self.events())
+    }
+
+    async fn until_state(&self, id: &str, wanted: impl Fn(&State) -> bool) -> TestResult<State> {
+        let begun = Instant::now();
+        loop {
+            let state = self.home.states().get(id);
+            if let Some(state) = state.as_ref().filter(|state| wanted(state)) {
+                return Ok(state.clone());
+            }
+            if begun.elapsed() > WAIT {
+                return Err(format!("{id} is {state:?}").into());
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl Drop for Living {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// The quiet hours are those of the clock on the wall, three hours before UTC.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_made_every_night_and_only_one() -> TestResult {
+    let living = Living::at(datetime!(2027-06-01 20:00 UTC))?;
+    living.choose()?;
+    // There is one of today already.
+    living
+        .backup
+        .clone()
+        .by_clock(living.home.clock().clone())
+        .make()?;
+    let nightly = living.start()?;
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?.len(), 1);
+    let next = nightly.state().next.ok_or("no next one")?.to_string();
+    assert!(
+        ("2027-06-02T00:10:00Z".."2027-06-02T01:50:00Z").contains(&next.as_str()),
+        "{next}"
+    );
+
+    for night in 1..=3 {
+        // Up to an hour before the earliest minute: nothing.
+        living
+            .hands
+            .set(datetime!(2027-06-01 23:59 UTC) + (night - 1) * 24 * HOUR);
+        sleep(QUIET).await;
+        assert_eq!(living.events().len(), usize::try_from(night - 1)?);
+        living
+            .hands
+            .set(datetime!(2027-06-02 01:51 UTC) + (night - 1) * 24 * HOUR);
+        let events = living.until_events(usize::try_from(night)?).await?;
+        assert!(
+            events.iter().all(|event| event.event_type == "backup_made"),
+            "{events:?}"
+        );
+        living.hands.pass(3 * HOUR);
+        sleep(QUIET).await;
+        assert_eq!(living.copies()?.len(), usize::try_from(night)? + 1);
+    }
+    nightly.stop().await;
+    Ok(())
+}
+
+/// The family, a page and a rule see the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_home_says_how_its_copies_are_doing() -> TestResult {
+    let living = Living::at(datetime!(2027-06-01 20:00 UTC))?;
+    living.choose()?;
+    let nightly = living.start()?;
+    let made = nightly.copy_now().await?;
+    let sensor = living
+        .until_state(SENSOR, |state| state.state.starts_with("2027"))
+        .await?;
+    assert_eq!(
+        sensor.state,
+        made.made.strftime("%Y-%m-%dT%H:%M:%S+00:00").to_string()
+    );
+    assert_eq!(sensor.attributes["device_class"], "timestamp");
+    assert_eq!(sensor.attributes["bytes"], made.bytes);
+    assert_eq!(sensor.attributes["file"], made.name);
+    assert_eq!(
+        sensor.attributes["folder"],
+        made.folder.to_string_lossy().as_ref()
+    );
+    assert!(
+        sensor.attributes["next"]
+            .as_str()
+            .is_some_and(|next| next.starts_with("2027-06-02"))
+    );
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
+    assert_eq!(problem.attributes["device_class"], "problem");
+    let events = living.until_events(1).await?;
+    assert_eq!(events[0].event_type, "backup_made");
+    assert_eq!(events[0].data["bytes"], made.bytes);
+    assert_eq!(events[0].data["file"], made.name);
+    assert_eq!(nightly.state().status.last_good, Some(made));
+    nightly.stop().await;
+    Ok(())
+}
+
+/// The hub was off at night, or for a week.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_night_that_was_missed_is_made_up_for_soon_after_the_start() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let nightly = living.start()?;
+    // Not at once: everybody else starts as well.
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?, [""; 0]);
+    living.hands.pass(Duration::from_secs(11 * 60));
+    living.until_events(1).await?;
+    assert_eq!(living.copies()?.len(), 1);
+    nightly.stop().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_that_fails_is_said_and_tried_again_every_hour() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let away = living.folder.join("away");
+    fs::rename(living.stick(), &away)?;
+    let nightly = living.start()?;
+    living.hands.pass(Duration::from_secs(11 * 60));
+    let events = living.until_events(1).await?;
+    assert_eq!(events[0].event_type, "backup_failed");
+    let reason = events[0].data["reason"]
+        .as_str()
+        .ok_or("no reason")?
+        .to_owned();
+    assert!(reason.contains("plug the stick in"), "{reason}");
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    assert_eq!(problem.attributes["reason"], reason);
+
+    living.hands.pass(HOUR / 2);
+    sleep(QUIET).await;
+    assert_eq!(living.events().len(), 1);
+    living.hands.pass(HOUR / 2 + Duration::from_secs(1));
+    let events = living.until_events(2).await?;
+    assert_eq!(events[1].event_type, "backup_failed");
+
+    fs::rename(&away, living.stick())?;
+    living.hands.pass(HOUR + Duration::from_secs(1));
+    let events = living.until_events(3).await?;
+    assert_eq!(events[2].event_type, "backup_made");
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
+    assert!(!problem.attributes.contains_key("reason"));
+    nightly.stop().await;
+    Ok(())
+}
+
+/// A home without copies looks like one with copies until the card breaks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_without_a_place_for_copies_says_so() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    let nightly = living.start()?;
+    living.hands.pass(48 * HOUR);
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    let reason = problem.attributes["reason"]
+        .as_str()
+        .ok_or("no reason")?
+        .to_owned();
+    assert!(reason.contains("cave-home backup"), "{reason}");
+    assert_eq!(nightly.state().next, None);
+    let error = nightly.copy_now().await.err();
+    assert!(
+        matches!(error, Some(BackupError::NoPlaceChosen)),
+        "{error:?}"
+    );
+
+    // Somebody says it with the command, which is another program.
+    living.choose()?;
+    living.until_events(1).await?;
+    living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
+    assert_eq!(living.copies()?.len(), 1);
+    // And makes one with the command.
+    living.hands.pass(HOUR);
+    let by_hand = living
+        .backup
+        .clone()
+        .by_clock(living.home.clock().clone())
+        .make()?;
+    let sensor = |state: &State| {
+        state
+            .attributes
+            .get("file")
+            .is_some_and(|file| *file == by_hand.name.as_str())
+    };
+    living.until_state(SENSOR, sensor).await?;
+    nightly.stop().await;
+    Ok(())
+}
+
+/// A stop does not wait for the whole copy, and leaves none that is not whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let large = fs::File::create(living.folder.join("home/large"))?;
+    // It takes nobody's disk: it is all zeros that are not written.
+    large.set_len(20_000_000_000)?;
+    let nightly = living.start()?;
+    living.hands.pass(Duration::from_secs(11 * 60));
+    timeout(WAIT, async {
+        while !living.stick().join("unfinished-copy.part").exists() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert!(nightly.state().is_being_made);
+    let error = nightly.copy_now().await.err();
+    assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+    timeout(WAIT, nightly.stop()).await?;
+    assert_eq!(living.copies()?, [""; 0]);
+    assert!(!living.stick().join("unfinished-copy.part").exists());
+    assert!(living.events().is_empty());
+    assert_eq!(living.backup.status()?.problem, None);
+    Ok(())
+}

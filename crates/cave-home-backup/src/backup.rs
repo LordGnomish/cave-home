@@ -2,7 +2,7 @@
 //! The copies of one home.
 
 use crate::contents::About;
-use crate::copying::{Copying, Order, Part};
+use crate::copying::{Copying, Order, Part, hex};
 use crate::folder::Files;
 use crate::keep::Keep;
 use crate::key::{Lock, RecoveryKey};
@@ -10,6 +10,7 @@ use crate::place::{Place, Unfinished};
 use crate::reading::{Nowhere, read};
 use crate::settings::{LOCK, Made, Problem, SCRATCH, STATUS, Settings, Status};
 use crate::{BackupError, owner};
+use cave_home_hub::Clock;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use rustix::fs::{FlockOperation, flock};
@@ -30,7 +31,7 @@ pub struct Backup {
     about: About,
     parts: Vec<Arc<dyn Part>>,
     without: Vec<PathBuf>,
-    zone: TimeZone,
+    clock: Clock,
     is_over: Arc<AtomicBool>,
 }
 
@@ -60,7 +61,7 @@ impl Backup {
             without: [STATUS, LOCK, SCRATCH, "lost+found"]
                 .map(PathBuf::from)
                 .into(),
-            zone: TimeZone::system(),
+            clock: Clock::system(),
             is_over: Arc::default(),
         }
     }
@@ -81,12 +82,24 @@ impl Backup {
         self
     }
 
-    /// The time zone of the home, in which its days begin. It is that of the
-    /// computer unless something else is said.
+    /// Go by the clock of the home, which says when the copies are made and when
+    /// its days begin. It is that of the computer unless something else is
+    /// said.
     #[must_use]
-    pub fn in_zone(mut self, zone: TimeZone) -> Self {
-        self.zone = zone;
+    pub fn by_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
         self
+    }
+
+    pub(crate) fn now(&self) -> Timestamp {
+        Timestamp::from_second(self.clock.now().unix_timestamp()).unwrap_or_default()
+    }
+
+    /// The time zone of the home.
+    pub(crate) fn zone(&self) -> TimeZone {
+        let name = self.clock.zone();
+        let zone = name.and_then(|name| TimeZone::get(name).ok());
+        zone.unwrap_or_else(TimeZone::system)
     }
 
     /// The data folder.
@@ -118,20 +131,20 @@ impl Backup {
         if folder.starts_with(&home) {
             return Err(BackupError::InsideHome { folder });
         }
-        let (settings, key) = if let Some(before) = before {
-            let settings = Settings {
-                folder: folder.clone(),
-                ..before
-            };
-            (settings, None)
-        } else {
-            let key = RecoveryKey::make();
-            let lock = key.lock().to_string();
-            // Made from random numbers, it is one itself.
-            let mut number = crate::copying::hex(&Sha256::digest(&lock).into());
-            number.truncate(16);
-            (Settings::new(number, folder.clone(), lock), Some(key))
-        };
+        let (settings, key) = before.map_or_else(
+            || {
+                let key = RecoveryKey::make();
+                let lock = key.lock().to_string();
+                // Made from random numbers, it is one itself.
+                let mut number = hex(&Sha256::digest(&lock).into());
+                number.truncate(16);
+                (Settings::new(number, folder.clone(), lock), Some(key))
+            },
+            |before| {
+                let folder = folder.clone();
+                (Settings { folder, ..before }, None)
+            },
+        );
         let place = Place::choose(&folder, &settings.home, &self.data_dir)?;
         let failed = |reason| BackupError::writing(&folder, reason);
         let is_on_the_same_disk = place.is_on_the_disk_of(&home).map_err(failed)?;
@@ -215,7 +228,7 @@ impl Backup {
         let result = self.try_make(&settings);
         // One that cannot be read says nothing that has to be kept.
         let before = self.status().unwrap_or_default();
-        let now = Timestamp::now();
+        let now = self.now();
         let status = match &result {
             Ok(made) => Status {
                 last_good: Some(made.clone()),
@@ -263,7 +276,7 @@ impl Backup {
         };
         let place = Place::open(&settings.folder, &settings.home, &self.data_dir)?;
         let there = place.copies()?;
-        let mut made = Timestamp::from_second(Timestamp::now().as_second()).unwrap_or_default();
+        let mut made = self.now();
         while there.contains_key(&made) {
             made += SignedDuration::from_secs(1);
         }
@@ -361,7 +374,7 @@ impl Backup {
     fn tidy(&self, place: &Place, keep: Keep, now: Timestamp) -> Result<(), BackupError> {
         let copies = place.copies()?;
         let times = copies.keys().copied().collect();
-        for time in keep.too_many(&times, now, &self.zone) {
+        for time in keep.too_many(&times, now, &self.zone()) {
             if let Some(name) = copies.get(&time) {
                 place.remove(name)?;
             }

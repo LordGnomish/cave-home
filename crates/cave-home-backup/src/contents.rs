@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The number of this form of a copy. A program that changes it so that an
 /// older one would restore something else than a whole home counts it up.
@@ -97,7 +97,7 @@ impl Item {
 
 /// A path as a text, or as a list of bytes if it is none.
 mod path {
-    use super::{OsStrExt, OsString, OsStringExt, PathBuf};
+    use super::{OsStrExt, OsString, OsStringExt, Path, PathBuf};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -107,7 +107,7 @@ mod path {
         Bytes(Vec<u8>),
     }
 
-    pub fn serialize<S: Serializer>(path: &PathBuf, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
         let name = path.to_str().map_or_else(
             || Name::Bytes(path.as_os_str().as_bytes().to_owned()),
             |text| Name::Text(text.to_owned()),
@@ -151,7 +151,7 @@ pub fn is_newer(theirs: &str, ours: &str) -> bool {
     };
     match theirs.cmp(&ours) {
         std::cmp::Ordering::Equal => match (theirs_before, ours_before) {
-            (None, None) | (Some(_), None) => false,
+            (_, None) => false,
             (None, Some(_)) => true,
             (Some(theirs), Some(ours)) => theirs != ours,
         },

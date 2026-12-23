@@ -16,7 +16,7 @@ use std::time::Duration;
 struct Database(PathBuf);
 
 impl Part for Database {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "the test database"
     }
 
@@ -103,7 +103,7 @@ fn a_database_is_copied_by_its_part_while_it_is_written() -> TestResult {
 fn a_part_that_fails_is_named() -> TestResult {
     struct Broken;
     impl Part for Broken {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "the greenhouse"
         }
         fn owns(&self) -> Vec<PathBuf> {

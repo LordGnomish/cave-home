@@ -105,7 +105,7 @@ struct StoredStatus {
 }
 
 impl Status {
-    pub fn load(data_dir: &Path) -> Result<Self, BackupError> {
+    pub(crate) fn load(data_dir: &Path) -> Result<Self, BackupError> {
         let stored: Option<StoredStatus> = load(&data_dir.join(STATUS))?;
         Ok(stored.map_or_else(Self::default, |stored| Self {
             last_good: stored.last_good,
@@ -113,7 +113,7 @@ impl Status {
         }))
     }
 
-    pub fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
+    pub(crate) fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
         let stored = StoredStatus {
             version: VERSION,
             last_good: self.last_good.clone(),

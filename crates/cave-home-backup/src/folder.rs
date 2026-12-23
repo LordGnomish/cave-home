@@ -122,7 +122,7 @@ impl Files<'_> {
                 if stamp.is_folder {
                     into.folder(path, stamp.mode())?;
                     copied.insert(path.clone(), Some(*stamp));
-                } else if let Some(stamp) = self.file(path, into)? {
+                } else if let One::Copied(stamp) = self.file(path, into)? {
                     copied.insert(path.clone(), stamp);
                 } else {
                     copied.remove(path);
@@ -138,12 +138,8 @@ impl Files<'_> {
         Ok(())
     }
 
-    /// Copy one file. `None` if it has gone.
-    fn file(
-        &self,
-        path: &Path,
-        into: &mut Copying<'_>,
-    ) -> Result<Option<Option<Stamp>>, BackupError> {
+    /// Copy one file.
+    fn file(&self, path: &Path, into: &mut Copying<'_>) -> Result<One, BackupError> {
         let unreadable = |reason| BackupError::Unreadable {
             path: path.to_owned(),
             reason,
@@ -152,13 +148,13 @@ impl Files<'_> {
             let source = Source::open(&self.root.join(path)).map_err(unreadable)?;
             let Some(mut source) = source else {
                 into.forget(path);
-                return Ok(None);
+                return Ok(One::Gone);
             };
             // Only what is steady gets into the archive, unless it is large.
             if source.is_steady().map_err(unreadable)?
                 && into.add(path, &mut source)?.map_err(unreadable)?
             {
-                return Ok(Some(source.stamp()));
+                return Ok(One::Copied(source.stamp()));
             }
             // Not in step with whoever writes it.
             thread::sleep(Duration::from_micros(u64::from(attempt % 7) * 370));
@@ -250,6 +246,14 @@ impl Files<'_> {
             || path.starts_with("history") && name.starts_with(b"unfinished-");
         is_unfinished || self.without.iter().any(|without| without == path)
     }
+}
+
+/// What has become of one file.
+enum One {
+    /// It is in the copy. What it was then is not known if it may have changed
+    /// right after it was read.
+    Copied(Option<Stamp>),
+    Gone,
 }
 
 /// What is copied in one go.

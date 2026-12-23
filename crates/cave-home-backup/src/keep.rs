@@ -39,6 +39,7 @@ impl Keep {
     ///
     /// A clock may have been wrong: a copy from the future is no reason for
     /// another one to go, nor is it one to keep this one for ever.
+    #[must_use]
     pub fn too_many(
         &self,
         times: &BTreeSet<Timestamp>,

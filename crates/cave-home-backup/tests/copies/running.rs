@@ -143,7 +143,7 @@ fn a_copy_of_the_history_has_no_hole() -> TestResult {
     let (backup, key) = chosen(&scratch)?;
     let is_over = Arc::new(AtomicBool::new(false));
     let hours = Duration::from_secs(10 * 3_600);
-    let begin = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)? - hours;
+    let begin = (SystemTime::now() - hours).duration_since(SystemTime::UNIX_EPOCH)?;
     let begin = i64::try_from(begin.as_millis())?;
     let saved = Arc::new(AtomicU64::new(0));
     let writer = thread::spawn({
@@ -247,16 +247,14 @@ fn one_copy_is_made_at_a_time() -> TestResult {
     let scratch: Scratch = small_home()?;
     write(&scratch.home().join("large"), vec![1; 1_000_000])?;
     let (backup, _) = chosen(&scratch)?;
-    let results: Vec<_> = thread::scope(|scope| {
-        let threads: Vec<_> = (0..4).map(|_| scope.spawn(|| backup.make())).collect();
-        threads
-            .into_iter()
-            .map(thread::ScopedJoinHandle::join)
-            .collect()
-    });
+    let mut threads = Vec::new();
+    for _ in 0..4 {
+        let backup = backup.clone();
+        threads.push(thread::spawn(move || backup.make()));
+    }
     let mut made = 0;
-    for result in results {
-        match result.map_err(|_| "ended")? {
+    for thread in threads {
+        match thread.join().map_err(|_| "ended")? {
             Ok(_) => made += 1,
             Err(cave_home_backup::BackupError::Busy) => {}
             Err(error) => return Err(error.into()),

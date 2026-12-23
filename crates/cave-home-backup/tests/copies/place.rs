@@ -156,9 +156,13 @@ fn the_key_is_in_no_file() -> TestResult {
     for (name, (mode, content)) in crate::support::tree(scratch.path())? {
         let content = content.unwrap_or_default();
         let content = String::from_utf8_lossy(&content).to_uppercase();
-        assert!(!content.contains(&key[20..40]), "{}", name.display());
+        assert!(
+            !content.contains(&key[20..40]),
+            "{}",
+            name.to_string_lossy()
+        );
         if name.to_string_lossy().contains("backup") {
-            assert_eq!(mode, 0o600, "{}", name.display());
+            assert_eq!(mode, 0o600, "{}", name.to_string_lossy());
         }
     }
     Ok(())

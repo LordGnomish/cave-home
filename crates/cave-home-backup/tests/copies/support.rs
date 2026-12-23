@@ -108,7 +108,12 @@ pub fn restore_to(to: &Path, file: &Path, key: &RecoveryKey) -> TestResult<Resto
     Ok(order(to, file, key, false).run()?)
 }
 
-pub fn order<'a>(to: &'a Path, file: &'a Path, key: &'a RecoveryKey, replace: bool) -> Restore<'a> {
+pub const fn order<'a>(
+    to: &'a Path,
+    file: &'a Path,
+    key: &'a RecoveryKey,
+    replace: bool,
+) -> Restore<'a> {
     Restore {
         file,
         key,
@@ -118,9 +123,12 @@ pub fn order<'a>(to: &'a Path, file: &'a Path, key: &'a RecoveryKey, replace: bo
     }
 }
 
-/// What is in a folder: of every file its permissions and content, of every
-/// folder its permissions.
-pub fn tree(folder: &Path) -> TestResult<BTreeMap<OsString, (u32, Option<Vec<u8>>)>> {
+/// What is in a folder, by its path: of every file its permissions and content,
+/// of every folder its permissions.
+pub type Tree = BTreeMap<OsString, (u32, Option<Vec<u8>>)>;
+
+/// All that is in `folder`.
+pub fn tree(folder: &Path) -> TestResult<Tree> {
     let mut found = BTreeMap::new();
     let mut open = vec![folder.to_owned()];
     while let Some(path) = open.pop() {
@@ -144,7 +152,7 @@ pub fn tree(folder: &Path) -> TestResult<BTreeMap<OsString, (u32, Option<Vec<u8>
 pub const ONLY_HERE: [&str; 2] = ["backup-status.json", ".backup.lock"];
 
 /// [`tree`] of a home without [`ONLY_HERE`].
-pub fn home_tree(folder: &Path) -> TestResult<BTreeMap<OsString, (u32, Option<Vec<u8>>)>> {
+pub fn home_tree(folder: &Path) -> TestResult<Tree> {
     let mut found = tree(folder)?;
     for name in ONLY_HERE {
         found.remove(&OsString::from(name));
