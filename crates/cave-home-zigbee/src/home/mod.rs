@@ -8,7 +8,7 @@
 //!
 //! | What a device serves | in the home |
 //! |---|---|
-//! | On/Off, and it is a lamp | `light`, with `brightness`, `color_temp_kelvin` and `xy_color` as far as it has them |
+//! | On/Off, and it is a lamp | `light`, with `brightness`, whites and colours as far as it has them |
 //! | On/Off, and it is none | `switch` |
 //! | IAS Zone | `binary_sensor`: `opening`, `motion`, `smoke`, `moisture`, `carbon_monoxide`, `vibration` |
 //! | Occupancy Sensing | `binary_sensor`: `occupancy` |
@@ -34,12 +34,17 @@
 //! it was pressed last, as Home Assistant has it (`components/event`, release
 //! 2026.5.2).
 //!
-//! # Colours
+//! # Lamps
 //!
-//! The home has no command for the colour of a lamp yet, so there is a service
-//! for that here: `zigbee.set_light` takes an `entity_id` or a list of them, and
-//! `color_temp_kelvin` or `xy_color`, and `brightness` if wanted. It switches
-//! the lamp on, because a lamp that is off takes no colour.
+//! A lamp says what it can do, and `light.turn_on` and `light.turn_off` of the
+//! home ask it for that: `brightness`, colours and whites, `transition`,
+//! `flash`, and the effect `colorloop` if it can run through its colours by
+//! itself.
+//!
+//! One that goes off slowly keeps its lowest level (ZCL revision 8,
+//! 3.10.2.1.1). The hub remembers how bright it was and gives it that when it
+//! is switched on through the home. When it is switched on by hand, or after a
+//! restart of the hub, it comes back as dark as it was last.
 
 mod entities;
 mod lights;
@@ -48,7 +53,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use cave_home_hub::{Context, Control, Event, EventOrigin, Home, Refused};
-use parking_lot::Mutex;
 use serde_json::json;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -77,9 +81,6 @@ pub struct Zigbee {
     running: JoinHandle<()>,
 }
 
-/// The lamps by their entity ids, for the service.
-type Lamps = Arc<Mutex<HashMap<String, lights::Lamp>>>;
-
 /// An entity that has been added.
 struct Added {
     entity_id: String,
@@ -93,6 +94,7 @@ struct Told {
     /// By endpoint, cluster and attribute.
     values: BTreeMap<(u8, u16, u16), AttributeValue>,
     device: Option<Device>,
+    before: lights::Before,
     available: bool,
 }
 
@@ -100,7 +102,6 @@ struct Adapter {
     home: Home,
     mesh: Mesh,
     devices: HashMap<Eui64, Told>,
-    lamps: Lamps,
 }
 
 impl Zigbee {
@@ -109,13 +110,10 @@ impl Zigbee {
     #[must_use = "it ends when nobody holds it"]
     pub fn start(home: Home, mesh: Mesh) -> Self {
         let (stop, stopped) = oneshot::channel();
-        let lamps = Lamps::default();
-        lights::register(&home, &lamps);
         let adapter = Adapter {
             home,
             mesh,
             devices: HashMap::new(),
-            lamps,
         };
         Self {
             stop,
@@ -145,7 +143,6 @@ impl Adapter {
                 else => {}
             }
         }
-        lights::unregister(&self.home);
         let entities = self.devices.values().flat_map(|told| &told.entities);
         for Added { entity_id, .. } in entities {
             if self.home.set_available(entity_id, false).is_err() {
@@ -199,11 +196,8 @@ impl Adapter {
         let things = entities::things(&device, has_battery);
         let mut added = Vec::new();
         for thing in things {
-            let lamp = lights::Lamp::new(self.mesh.clone(), &device, &thing);
-            let control: Option<Arc<dyn Control>> = match (&thing.what, &lamp) {
-                (What::Light(_) | What::Switch, Some(lamp)) => Some(Arc::new(lamp.clone())),
-                _ => None,
-            };
+            let lamp = lights::Lamp::new(self.mesh.clone(), &device, &thing, &told.before);
+            let control = lamp.map(|lamp| Arc::new(lamp) as Arc<dyn Control>);
             let entity = entities::entity(&device, &thing);
             let entity_id = match self.home.add_entity(entity, control) {
                 Ok(entity_id) => entity_id,
@@ -213,9 +207,6 @@ impl Adapter {
                     continue;
                 }
             };
-            if let (What::Light(_), Some(lamp)) = (&thing.what, lamp) {
-                self.lamps.lock().insert(entity_id.clone(), lamp);
-            }
             added.push(Added { entity_id, thing });
         }
         told.entities = added;
@@ -251,7 +242,6 @@ impl Adapter {
     fn removed(&mut self, address: Eui64) -> Result<(), Refused> {
         let told = self.devices.remove(&address);
         for Added { entity_id, .. } in told.into_iter().flat_map(|told| told.entities) {
-            self.lamps.lock().remove(&entity_id);
             ended(self.home.remove_entity(&entity_id))?;
         }
         Ok(())

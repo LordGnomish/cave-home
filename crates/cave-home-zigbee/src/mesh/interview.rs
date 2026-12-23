@@ -2,6 +2,7 @@
 //! What a device is asked when it joins, and what it is told to report.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::time::sleep;
 
@@ -67,6 +68,20 @@ fn wanted(cluster: u16) -> Vec<Wanted> {
         LEVEL => vec![of(FIRST, T::Uint8, 1, HOUR, Some(Uint8(1)))],
         COLOUR => vec![
             of(
+                colour_attribute::CURRENT_HUE,
+                T::Uint8,
+                1,
+                HOUR,
+                Some(Uint8(1)),
+            ),
+            of(
+                colour_attribute::CURRENT_SATURATION,
+                T::Uint8,
+                1,
+                HOUR,
+                Some(Uint8(1)),
+            ),
+            of(
                 colour_attribute::CURRENT_X,
                 T::Uint16,
                 1,
@@ -105,10 +120,15 @@ pub fn state_of(cluster: u16) -> Vec<u16> {
     if cluster == IAS_ZONE {
         return vec![zone_attribute::ZONE_STATUS];
     }
-    wanted(cluster)
+    let mut attributes: Vec<u16> = wanted(cluster)
         .iter()
         .map(|wanted| wanted.attribute)
-        .collect()
+        .collect();
+    if cluster == COLOUR {
+        // Nothing says that a device can report it.
+        attributes.push(colour_attribute::COLOR_LOOP_ACTIVE);
+    }
+    attributes
 }
 
 /// Clusters whose commands a button sends.
@@ -426,11 +446,12 @@ impl Inner {
     }
 
     /// Ask what has become of a command, once the device has had the time to
-    /// carry it out. Most report by themselves, but not all.
-    pub fn look_later(self: &Arc<Self>, address: Eui64, endpoint: u8) {
+    /// carry it out, which is `lasts` and a bit more. Most report by
+    /// themselves, but not all.
+    pub fn look_later(self: &Arc<Self>, address: Eui64, endpoint: u8, lasts: Duration) {
         let inner = self.clone();
         self.spawn(async move {
-            sleep(inner.config.timing.settle).await;
+            sleep(lasts + inner.config.timing.settle).await;
             let served = inner.with_known(address, |known| {
                 let endpoint = known.device.endpoint(endpoint);
                 endpoint.map(|endpoint| endpoint.inputs.clone())

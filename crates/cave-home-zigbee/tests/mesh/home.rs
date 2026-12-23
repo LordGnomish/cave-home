@@ -350,9 +350,24 @@ async fn a_lamp_takes_its_time() -> TestResult {
     house.call("light", "turn_on", on.clone()).await?;
     assert_eq!(told(&house), [(6, 1, vec![])]);
 
-    // Somebody has made it brighter with a button meanwhile. That counts.
+    // While it is on its way, how dark it is by then says nothing, neither to
+    // one who wants it off nor to one who wants it on again.
+    house.call("light", "turn_off", off.clone()).await?;
+    house.stick.with(|world| {
+        let half = world.device(LAMP).set(11, 8, 0, &[60]);
+        let on = world.device(LAMP).set(11, 6, 0, &[1]);
+        world.act(LAMP, |_| half.into_iter().chain(on).collect());
+    });
+    house.call("light", "turn_off", off).await?;
+    told(&house);
+    house.call("light", "turn_on", on.clone()).await?;
+    assert_eq!(told(&house), [(8, 4, vec![127, 4, 0])]);
+
+    // Somebody has made it brighter with a button since. That counts.
+    let off = json!({ "entity_id": lamp, "transition": 0.1 });
     house.call("light", "turn_off", off).await?;
     house.until_it_is(lamp, "off").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     house.act(LAMP, |device| device.set(11, 8, 0, &[200]));
     told(&house);
     house.call("light", "turn_on", on).await?;
@@ -439,18 +454,10 @@ async fn a_lamp_flashes() -> TestResult {
     house.until_it_is(lamp, "off").await?;
     told(&house);
     let flash = |how: &str| json!({ "entity_id": lamp, "flash": how });
-    // Blink and Breathe (3.5.2.3.3).
-    for (how, effect) in [("short", 0), ("long", 1)] {
-        house.call("light", "turn_on", flash(how)).await?;
-        assert_eq!(told(&house), [(6, 1, vec![]), (3, 0x40, vec![effect, 0])]);
-    }
-    // One that knows no effects identifies itself, for so many seconds.
-    house
-        .stick
-        .with(|world| world.device(LAMP).refuses.push((3, 0x40)));
+    // It identifies itself for so many seconds (3.5.2.3.1).
     for (how, seconds) in [("short", 1), ("long", 15)] {
         house.call("light", "turn_on", flash(how)).await?;
-        assert_eq!(told(&house)[2..], [(3, 0, vec![seconds, 0])]);
+        assert_eq!(told(&house), [(6, 1, vec![]), (3, 0, vec![seconds, 0])]);
     }
     // When it goes off it just does that.
     house.call("light", "turn_off", flash("short")).await?;

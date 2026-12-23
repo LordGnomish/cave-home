@@ -6,8 +6,9 @@
 //! release 2026.5.2 (`components/light`, `components/sensor/const.py`,
 //! `components/binary_sensor`).
 
-use cave_home_hub::{Attributes, DeviceInfo, NewEntity};
-use serde_json::{Value, json};
+use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
+use cave_home_hub::{Attributes, DeviceInfo, NewEntity, color};
+use serde_json::json;
 
 use super::PLATFORM;
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, attribute_id as colour_attribute};
@@ -22,6 +23,7 @@ use crate::onoff::{ON_OFF_CLUSTER_ID as ON_OFF, OnOffCommand};
 use crate::zcl::data_type::AttributeValue;
 
 const POWER: u16 = 0x0001;
+pub const IDENTIFY: u16 = 0x0003;
 const SCENES: u16 = 0x0005;
 const ILLUMINANCE: u16 = 0x0400;
 const TEMPERATURE: u16 = 0x0402;
@@ -30,6 +32,11 @@ const HUMIDITY: u16 = 0x0405;
 const BATTERY: u16 = 0x0021;
 /// The attribute with the state of every other cluster here.
 const FIRST: u16 = 0x0000;
+
+/// The effects of a lamp that can run through its colours, by the names Home
+/// Assistant has for them (`EFFECT_OFF`, `EFFECT_COLORLOOP`).
+pub const EFFECT_OFF: &str = "off";
+pub const EFFECT_LOOP: &str = "colorloop";
 
 /// How many characters of a name are kept, as for the other device families.
 const LONGEST: usize = 64;
@@ -70,9 +77,11 @@ pub enum What {
 }
 
 /// What a lamp can do besides being on and off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LightKind {
     pub dims: bool,
+    /// Whether it can make itself noticed.
+    pub flashes: bool,
     pub colour: Option<Colour>,
 }
 
@@ -103,6 +112,7 @@ pub fn things(device: &Device, has_battery: bool) -> Vec<Thing> {
             add(if is_lamp(endpoint) {
                 What::Light(LightKind {
                     dims: endpoint.serves(LEVEL),
+                    flashes: endpoint.serves(IDENTIFY),
                     colour: endpoint.colour,
                 })
             } else {
@@ -371,9 +381,7 @@ fn light(kind: LightKind, on: bool, value: &Values<'_>) -> Attributes {
         if colour.has_temperature() {
             modes.push("color_temp");
         }
-        if colour.has_xy() {
-            modes.push("xy");
-        }
+        modes.extend(kind.colours());
     }
     if modes.is_empty() {
         modes.push(if kind.dims { "brightness" } else { "onoff" });
@@ -381,43 +389,137 @@ fn light(kind: LightKind, on: bool, value: &Values<'_>) -> Attributes {
     let mode = match modes.as_slice() {
         [only] => Some(*only),
         // `ColorMode`: 2 is a temperature, 0 and 1 are colours (5.2.2.2.1.9).
-        _ => number(COLOUR, colour_attribute::COLOR_MODE)
-            .map(|mode| if mode == 2 { "color_temp" } else { "xy" }),
+        _ => number(COLOUR, colour_attribute::COLOR_MODE).and_then(|mode| {
+            if mode == 2 {
+                Some("color_temp")
+            } else {
+                kind.colours()
+            }
+        }),
     };
     let mode = mode.filter(|_| on);
     let mut attributes = Attributes::from([
         ("supported_color_modes".to_owned(), json!(modes)),
+        ("supported_features".to_owned(), json!(kind.features())),
         ("color_mode".to_owned(), json!(mode)),
     ]);
     if kind.dims {
         let level = number(LEVEL, FIRST).and_then(|level| u8::try_from(level).ok());
         attributes.insert("brightness".to_owned(), json!(level.map(brightness)));
     }
-    if let Some(colour) = kind.colour.filter(|colour| colour.has_temperature()) {
-        let mired = number(COLOUR, colour_attribute::COLOR_TEMPERATURE_MIREDS)
-            .filter(|_| mode == Some("color_temp"));
-        for (name, mired) in [
-            ("min_color_temp_kelvin", Some(u64::from(colour.warmest))),
-            ("max_color_temp_kelvin", Some(u64::from(colour.coldest))),
-            ("color_temp_kelvin", mired),
+    let Some(colour) = kind.colour else {
+        return attributes;
+    };
+    let mut kelvin = None;
+    if colour.has_temperature() {
+        let in_kelvin = |mired| u32::try_from(1_000_000_u64.checked_div(mired)?).ok();
+        kelvin = number(COLOUR, colour_attribute::COLOR_TEMPERATURE_MIREDS)
+            .filter(|_| mode == Some("color_temp"))
+            .and_then(in_kelvin);
+        for (name, kelvin) in [
+            ("min_color_temp_kelvin", in_kelvin(colour.warmest.into())),
+            ("max_color_temp_kelvin", in_kelvin(colour.coldest.into())),
+            ("color_temp_kelvin", kelvin),
         ] {
-            let kelvin = mired.and_then(|mired| 1_000_000_u64.checked_div(mired));
             attributes.insert(name.to_owned(), json!(kelvin));
         }
     }
-    if kind.colour.is_some_and(Colour::has_xy) {
-        let part = |attribute| {
-            let value = u16::try_from(number(COLOUR, attribute)?).ok()?;
-            // 65536 is 1 (5.2.2.2.1.4), and nobody sees the fifth digit.
-            Some((f64::from(value) / 65_536.0 * 10_000.0).round() / 10_000.0)
-        };
-        let point = part(colour_attribute::CURRENT_X)
+    if colour.has_loop() {
+        let is_looping = number(COLOUR, colour_attribute::COLOR_LOOP_ACTIVE);
+        let effect = is_looping.map(|is| if is == 1 { EFFECT_LOOP } else { EFFECT_OFF });
+        attributes.insert("effect_list".to_owned(), json!([EFFECT_OFF, EFFECT_LOOP]));
+        attributes.insert("effect".to_owned(), json!(effect));
+    }
+    let part = |attribute| {
+        let value = u16::try_from(number(COLOUR, attribute)?).ok()?;
+        Some(f64::from(value))
+    };
+    let shown = match mode {
+        Some("color_temp") => kelvin.map(|kelvin| Shown::hs(color::kelvin_to_hs(kelvin))),
+        // 254 is the whole circle and all of the saturation (5.2.2.2.1.1).
+        Some("hs") => part(colour_attribute::CURRENT_HUE)
+            .zip(part(colour_attribute::CURRENT_SATURATION))
+            .map(|(hue, saturation)| {
+                Shown::hs((
+                    rounded(hue / 254.0 * 360.0, 1000.0),
+                    rounded(saturation / 254.0 * 100.0, 1000.0),
+                ))
+            }),
+        // 65536 is 1 (5.2.2.2.1.4), and nobody sees the fifth digit.
+        Some("xy") => part(colour_attribute::CURRENT_X)
             .zip(part(colour_attribute::CURRENT_Y))
-            .filter(|_| mode == Some("xy"));
-        let point = point.map_or(Value::Null, |(x, y)| json!([x, y]));
-        attributes.insert("xy_color".to_owned(), point);
+            .map(|(x, y)| {
+                Shown::xy((
+                    rounded(x / 65_536.0, 10_000.0),
+                    rounded(y / 65_536.0, 10_000.0),
+                ))
+            }),
+        _ => None,
+    };
+    for (name, value) in [
+        ("hs_color", json!(shown.as_ref().map(|shown| shown.hs))),
+        ("rgb_color", json!(shown.as_ref().map(|shown| shown.rgb))),
+        ("xy_color", json!(shown.as_ref().map(|shown| shown.xy))),
+    ] {
+        attributes.insert(name.to_owned(), value);
     }
     attributes
+}
+
+/// A colour in all the ways a light tells it.
+struct Shown {
+    hs: (f64, f64),
+    rgb: (u8, u8, u8),
+    xy: (f64, f64),
+}
+
+impl Shown {
+    fn hs(hs: (f64, f64)) -> Self {
+        Self {
+            hs,
+            rgb: color::hs_to_rgb(hs.0, hs.1),
+            xy: color::hs_to_xy(hs.0, hs.1),
+        }
+    }
+
+    fn xy(xy: (f64, f64)) -> Self {
+        Self {
+            hs: color::xy_to_hs(xy.0, xy.1),
+            rgb: color::xy_to_rgb(xy.0, xy.1),
+            xy,
+        }
+    }
+}
+
+fn rounded(value: f64, parts: f64) -> f64 {
+    (value * parts).round() / parts
+}
+
+impl LightKind {
+    /// The mode in which it takes colours. If it has two, the one that names
+    /// every colour.
+    fn colours(self) -> Option<&'static str> {
+        let colour = self.colour?;
+        if colour.has_xy() {
+            Some("xy")
+        } else {
+            colour.has_hs().then_some("hs")
+        }
+    }
+
+    /// What it can do besides, as `supported_features` has it.
+    fn features(self) -> u32 {
+        let has_loop = self.colour.is_some_and(Colour::has_loop);
+        let fades = self.dims || self.colour.is_some();
+        [
+            (has_loop, EFFECT),
+            (self.flashes, FLASH),
+            (fades, TRANSITION),
+        ]
+        .iter()
+        .filter_map(|(can, feature)| can.then_some(feature))
+        .sum()
+    }
 }
 
 /// A level of 1 to 254 as a brightness of 1 to 255.

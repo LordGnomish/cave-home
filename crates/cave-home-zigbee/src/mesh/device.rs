@@ -86,6 +86,18 @@ impl Colour {
         self.capabilities & 0x08 != 0
     }
 
+    /// Whether it takes a colour as a hue and a saturation.
+    #[must_use]
+    pub const fn has_hs(self) -> bool {
+        self.capabilities & 0x01 != 0
+    }
+
+    /// Whether it can run through its colours by itself.
+    #[must_use]
+    pub const fn has_loop(self) -> bool {
+        self.capabilities & 0x04 != 0
+    }
+
     #[must_use]
     pub const fn has_temperature(self) -> bool {
         self.capabilities & 0x10 != 0

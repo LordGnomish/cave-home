@@ -35,11 +35,11 @@ rust_min_version = "1.85"
 
 [ratios]
 # Counted, not estimated: 16 [[spec_section]] entries that run, 5 [[model_only]]
-# and 20 [[unmapped]] in this file.
-fill_ratio          = 0.39
-fill_ratio_basis    = "16 [[spec_section]] of 41 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
+# and 19 [[unmapped]] in this file.
+fill_ratio          = 0.40
+fill_ratio_basis    = "16 [[spec_section]] of 40 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.39 / (0.39 + (1-0.39)*(1-1.00))
+honest_ratio        = 1.00  # 0.40 / (0.40 + (1-0.40)*(1-1.00))
 test_port_ratio     = 0.0   # clean-room: tests are written from the documents, none is ported
 
 # ---- spec_section (runs, and is tested as `tried` says) ----------------------
@@ -117,7 +117,7 @@ tried = "own bytes"
 spec  = "ZCL 8, 3.8, 3.10, 5.2: On/Off, Level Control, Color Control"
 ours  = "src/onoff.rs, src/level_control.rs, src/color_control.rs, src/home/"
 tried = "test stick"
-note  = "switching, brightness, xy and colour temperature; hue and saturation are not used"
+note  = "switching, brightness, colours by xy or by hue and saturation, colour temperature, transitions, the colour loop; flashing by Identify (3.5). Enhanced hue is not used"
 
 [[spec_section]]
 spec  = "ZCL 8, 8.2: IAS Zone with enrolment"
@@ -208,11 +208,6 @@ note     = "A command goes to one lamp at a time."
 area     = "Locks (0x0101), covers (0x0102), thermostats (0x0201), energy (0x0702, 0x0b04)"
 priority = "phase-1b"
 note     = "ROADMAP.md names locks for M2. Such a device joins and shows the rest of what it is."
-
-[[unmapped]]
-area     = "Colours through the services of the home"
-priority = "phase-1b"
-note     = "Command::TurnOn of the home has only a brightness, so `zigbee.set_light` does it until then."
 
 [[unmapped]]
 area     = "Another stick in the place of the first"

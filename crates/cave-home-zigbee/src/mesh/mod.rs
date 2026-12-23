@@ -490,8 +490,15 @@ impl Mesh {
         self.inner
             .command(address, endpoint, cluster, command, payload)
             .await?;
-        self.inner.look_later(address, endpoint);
+        self.inner.look_later(address, endpoint, Duration::ZERO);
         Ok(())
+    }
+
+    /// Ask a device how it is once a command that takes it `lasts` is carried
+    /// out.
+    #[cfg(feature = "home")]
+    pub(crate) fn look_after(&self, address: Eui64, endpoint: u8, lasts: Duration) {
+        self.inner.look_later(address, endpoint, lasts);
     }
 
     /// Ask a device for the values of attributes. They come as

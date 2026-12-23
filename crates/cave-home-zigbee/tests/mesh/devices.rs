@@ -42,8 +42,6 @@ pub struct Device {
     pub reports: bool,
     /// Commands of the foundation that it takes and never answers.
     pub ignores: Vec<u8>,
-    /// Commands of clusters that it does not know, with their cluster.
-    pub refuses: Vec<(u16, u8)>,
     pub endpoints: Vec<Endpoint>,
     pub attributes: BTreeMap<(u8, u16, u16), Attribute>,
     pub bindings: BTreeSet<(u8, u16)>,
@@ -89,7 +87,6 @@ impl Device {
             code_key: None,
             reports: true,
             ignores: Vec::new(),
-            refuses: Vec::new(),
             endpoints,
             attributes,
             bindings: BTreeSet::new(),
@@ -331,14 +328,9 @@ impl Device {
             self.general(cluster, endpoint, *command, payload)
         } else {
             self.commands.push((cluster, *command, payload.to_vec()));
-            if self.refuses.contains(&(cluster, *command)) {
-                // There is no such command (ZCL revision 8, Table 2-12).
-                Some((0x0b, vec![*command, 0x81]))
-            } else {
-                said = self.obey(cluster, endpoint, *command, payload);
-                // "Disable Default Response"
-                (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
-            }
+            said = self.obey(cluster, endpoint, *command, payload);
+            // "Disable Default Response"
+            (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
         };
         if let Some((command, payload)) = answer {
             let mut message = vec![0x18, *sequence, command];
