@@ -184,6 +184,14 @@ impl AccessPoint {
         let _ = self.inner.says.send(text.to_owned());
     }
 
+    /// Say once more how everything is, as an access point does for a while
+    /// after its start.
+    pub fn repeats(&self) {
+        for message in self.inner.everything() {
+            self.send(&message);
+        }
+    }
+
     /// Pull the plug: every connection ends, and there is no new one.
     pub async fn goes_away(&mut self) {
         if let Some(running) = self.running.take() {

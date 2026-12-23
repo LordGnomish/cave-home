@@ -110,12 +110,21 @@ async fn what_is_only_repeated_is_no_press() -> TestResult {
     // The access point starts again, and the switch was not touched.
     house.point.goes_away().await;
     house.until_it_is(FreeAtHomeStatus::Away).await?;
+    house.point.behave(|manners| manners.line = Line::Usual);
     house.point.comes_back().await?;
     house.until_it_is(FreeAtHomeStatus::Connected).await?;
     house.until_state("light.kitchen_ceiling", "on").await?;
+    // It takes its time to say so.
+    house.point.repeats();
     house.until_heard().await?;
     assert_eq!(house.state(id), pressed);
     assert_eq!(house.attribute(id, "event_type"), json!("on"));
     assert_eq!(changes.so_far(), Vec::<String>::new());
+    assert_eq!(house.state("event.bed_wall_switch"), "unknown");
+
+    // It was pressed while the connection was lost, or a moment later: that
+    // is new.
+    house.point.says("Landing switch", 1, "0")?;
+    house.until_has(id, "event_type", &json!("off")).await?;
     house.stop().await
 }
