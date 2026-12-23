@@ -115,7 +115,7 @@ pub struct Settings {
     pub(super) ways: Vec<Way>,
     pub(super) upstream: Option<String>,
     /// For how many seconds the home does not say the same again: the same words
-    /// with the same `data`.
+    /// with the same `data`, unless something else with this tag came after it.
     pub(super) no_repeats_within: u64,
     pub(super) access: Access,
 }
@@ -814,7 +814,8 @@ impl Reader {
 /// the file.
 fn shown(text: &str) -> String {
     const ENDS: [char; 4] = ['/', '\\', '?', '#'];
-    if text.contains('@') {
+    // Without any of these it may be a word that is no address at all.
+    if text.contains('@') || !text.contains(ENDS) && !text.contains('.') {
         return "…".to_owned();
     }
     let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
