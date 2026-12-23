@@ -48,6 +48,9 @@
 //!
 //! A robot is itself and not its address: it keeps its place in the home when it
 //! gets another one, and another robot that gets the old address is another one.
+//! What a robot has said at its address about the broker can be old: if one on
+//! the broker says at which address it is, and a robot is connected there, it is
+//! that one, whatever its name.
 //! If two robots have had the same name on the broker, the home waits after a
 //! start until one of them says at its address that the name is its own.
 //!
