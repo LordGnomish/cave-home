@@ -212,6 +212,28 @@ async fn a_light_is_told_the_color_or_the_white_it_has() -> TestResult {
     Ok(())
 }
 
+/// It says a word that nobody understands, so nobody knows whether it is on. It
+/// is a lamp with colors all the same, and somebody wants it red.
+#[tokio::test]
+async fn a_light_with_a_strange_word_still_has_its_colors() -> TestResult {
+    let scratch = Scratch::new()?;
+    let values = json!({ "Dimmer": 60, "Color": "004C99", "HSBColor": "210,100,60" });
+    let (hub, mut lamp) = home_with(&scratch, &values).await?;
+    lamp.says("stat/lamp/POWER", "HOLD")?;
+    hub.until_it_is(LAMP, "unknown").await?;
+    let looks = json!({
+        "supported_color_modes": ["hs"],
+        "color_mode": null, "brightness": null, "hs_color": null,
+    });
+    assert_eq!(hub.attributes(LAMP), looks);
+    hub.call("light.turn_on", LAMP, json!({ "color_name": "red" }))
+        .await?;
+    let command = lamp.command().await?;
+    assert_eq!(command.topic, "cmnd/lamp/HSBColor");
+    assert_eq!(command.payload, "0,100,60");
+    hub.stop().await
+}
+
 /// A lamp keeps how bright it was while it is off, also if that is not at all.
 #[tokio::test]
 async fn a_color_is_seen_on_a_light_that_was_dimmed_to_nothing() -> TestResult {

@@ -17,6 +17,7 @@
 
 use crate::error::{MatterError, Result};
 use crate::num::{low_u8, low_u16};
+use std::fmt;
 
 /// Reserved chip well-known QR prefix.
 ///
@@ -101,7 +102,7 @@ impl RendezvousInformationFlags {
 /// Fully-parsed setup payload.
 ///
 /// # Upstream: `src/setup_payload/SetupPayload.h::SetupPayload`
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct SetupPayload {
     pub version: u8,
     pub vendor_id: u16,
@@ -110,6 +111,17 @@ pub struct SetupPayload {
     pub rendezvous_information: RendezvousInformationFlags,
     pub discriminator: u16,
     pub passcode: u32,
+}
+
+/// It does not show the passcode.
+impl fmt::Debug for SetupPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SetupPayload")
+            .field("vendor_id", &self.vendor_id)
+            .field("product_id", &self.product_id)
+            .field("discriminator", &self.discriminator)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SetupPayload {
@@ -1023,5 +1035,13 @@ mod tests {
         ] {
             assert_eq!(verhoeff_compute_check(digits), check, "{digits:?}");
         }
+    }
+
+    #[test]
+    fn what_is_printed_has_no_passcode_in_it() -> Result<()> {
+        let payload = parse_manual_pairing_code("34970112332")?;
+        assert_eq!(payload.passcode, 20_202_021);
+        assert!(!format!("{payload:?}").contains("20202021"));
+        Ok(())
     }
 }

@@ -74,6 +74,10 @@ pub enum Obeys {
     Not,
     /// It answers with an error.
     Error,
+    /// It answers with something that nobody can read.
+    Unreadably,
+    /// It answers, and does not say whether it has done it.
+    WithoutResult,
     /// It never answers.
     Never,
     /// It ends the connection instead of an answer, and behaves again.
@@ -490,6 +494,8 @@ impl Inner {
             Obeys::Not => {
                 return Some((200, json!({ UUID: { "result": "error" } }).to_string()));
             }
+            Obeys::Unreadably => return Some((200, "<html>".to_owned())),
+            Obeys::WithoutResult => return Some((200, json!({ UUID: {} }).to_string())),
             Obeys::HangsUpOnce => {
                 self.manners.lock().obeys = Obeys::Aloud;
                 return None;

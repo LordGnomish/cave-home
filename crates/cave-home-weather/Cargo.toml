@@ -1,0 +1,47 @@
+[package]
+name              = "cave-home-weather"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-weather — the weather at the home and what is to come: weather.home and weather.get_forecasts as in Home Assistant, from the open data of MET Norway (ADR-035)"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+# The names, attributes and conditions of the integrations weather and met,
+# written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{weather,met}"
+
+[dependencies]
+# The place and the clock of the home.
+cave-home-automation = { path = "../cave-home-automation" }
+# What is kept belongs to whoever has the folder of the home.
+cave-home-files      = { path = "../cave-home-files" }
+cave-home-hub        = { path = "../cave-home-hub" }
+# The service wants its clients to take answers that are packed. The feature of
+# reqwest for that would change every other client in the program.
+flate2      = "1"
+parking_lot = "0.12"
+reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+time        = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio       = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+# Hears what the libraries underneath say, which some of them say with it.
+log   = { version = "0.4", features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros", "net", "sync", "time"] }
+
+[lints]
+workspace = true

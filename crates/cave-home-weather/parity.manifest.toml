@@ -1,0 +1,104 @@
+# cave-home-weather — parity manifest.
+#
+# The weather at home and what is to come: weather.home and
+# weather.get_forecasts in the home of cave-home-hub (ADR-035), from the open
+# data of MET Norway.
+#
+# Port method: a behavioural reimplementation. The names, attributes, units and
+# conditions are those of the integrations `weather` and `met` of release
+# 2026.5.2 (Apache-2.0). Nothing is transcribed line by line.
+
+[crate]
+name             = "cave-home-weather"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components/{weather,met}"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035"
+spec_sources     = [
+    "https://api.met.no/weatherapi/locationforecast/2.0/documentation — the request, how often a client asks",
+    "https://docs.api.met.no/doc/locationforecast/datamodel.html — the answer",
+    "https://api.met.no/doc/TermsOfService and https://api.met.no/doc/License — the terms, CC BY 4.0",
+    "https://github.com/metno/weathericons — the names of the symbols",
+    "PyMetno 0.14.0 (MIT) — what the integration `met` reads out of an answer",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 5 entries under [[mapped]], 6 under [[unmapped]].
+fill_ratio          = 0.45
+fill_ratio_basis    = "5 [[mapped]] of 11 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/weather/__init__.py::WeatherEntity.state_attributes"
+ours     = "src/weather.rs, src/forecast.rs::about — the attributes, units and rounding of a home with metric units"
+
+[[mapped]]
+upstream = "homeassistant/components/weather/__init__.py::async_get_forecasts_service"
+ours     = "src/service.rs — `daily` and `hourly`; `twice_daily` is refused, as this source does not say it"
+
+[[mapped]]
+upstream = "homeassistant/components/met/weather.py::MetWeather"
+ours     = "src/weather.rs, with the unique id `home`"
+
+[[mapped]]
+upstream = "homeassistant/components/met/const.py::CONDITIONS_MAP"
+ours     = "src/condition.rs, every symbol there is"
+
+[[mapped]]
+upstream = "homeassistant/components/met/coordinator.py::MetWeatherData"
+ours     = "src/forecast.rs, src/ask.rs, src/pace.rs, by the documentation of the service and not by the library PyMetno. The differences are at the top of src/forecast.rs"
+
+# ---- unmapped (not here; each with a priority and a note) --------------------
+
+[[unmapped]]
+area     = "Starting it in `cave-home run`, a section in configuration.yaml, a card in the Portal"
+priority = "phase-1"
+note     = "Other parts of the program. This crate has `Weather::start(config, home)`."
+
+[[unmapped]]
+area     = "components/met/config_flow.py — several places"
+priority = "phase-1b"
+note     = "There is one weather, the one at home. The program can start a second one only once ids for places are decided."
+
+[[unmapped]]
+area     = "components/weather/__init__.py — units that a person has chosen (°F, mph, inHg)"
+priority = "phase-1b"
+note     = "The home has no setting for units yet. Every value has its unit next to it."
+
+[[unmapped]]
+area     = "components/weather/websocket_api.py::ws_subscribe_forecast"
+priority = "phase-1b"
+note     = "For the cards of the Portal. Rules use the service."
+
+[[unmapped]]
+area     = "components/met/coordinator.py — a home that moves"
+priority = "phase-1b"
+note     = "The place is read at the start. Whoever changes it starts the weather again."
+
+[[unmapped]]
+area     = "components/{open_meteo,dwd_weather_warnings,openweathermap,…} — other sources, and warnings"
+priority = "phase-1b"
+note     = "One source without an account is enough for rules. Why it is this one is at the top of src/lib.rs."
+
+# ---- tests -------------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "Every symbol; days and hours out of made-up answers, by the clock of the home, also in the nights in which clocks are turned; pauses; the rounded place"
+ours         = "src/{condition,forecast,pace,ask}.rs"
+
+[[spec_test]]
+designed_for = "A running home with a clock of the test, rules from a text and a server on 127.0.0.1: a day without internet, a restart, answers with trouble, how often is asked"
+ours         = "tests/home/"
+
+[[spec_test]]
+designed_for = "No line of the log, also none of a library, and no `{:?}` says where the home is"
+ours         = "tests/log.rs"

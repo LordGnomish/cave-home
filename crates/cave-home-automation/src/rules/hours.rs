@@ -2,6 +2,7 @@
 //! What a rule says about time: a time of day, days of the week, a pattern
 //! of the clock, and for how long something has to last.
 
+use crate::automation::plan::Length;
 use crate::clock::{Numbers, Weekday, time_of_day};
 use crate::state::valid_entity_id;
 
@@ -85,10 +86,11 @@ impl Reader<'_> {
         Ok(text.to_owned())
     }
 
-    /// The milliseconds something has to last: those of `for`, or none.
-    pub(super) fn lasting(&mut self, given: &Given<'_>) -> Read<u64> {
+    /// How long something has to last: the time of `for`, if it is any time.
+    pub(super) fn lasting(&mut self, given: &Given<'_>) -> Read<Option<Length>> {
         let field = given.get("for");
-        field.map_or(Ok(0), |field| self.duration(field.into()))
+        let length = field.map(|field| self.duration(field.into())).transpose()?;
+        Ok(length.filter(|length| *length != Length::Milliseconds(0)))
     }
 }
 
