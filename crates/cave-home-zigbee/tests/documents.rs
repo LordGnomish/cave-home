@@ -117,7 +117,9 @@ fn two_examples_do_not_fit_their_crc() -> TestResult {
     };
     // Everything but the CRC is as it is printed.
     assert_eq!(answer.to_bytes()[..8], printed[..8]);
+    // The two that are printed without the random sequence.
     assert_eq!(crc_ccitt(&[0x53, 0, 0x80, 0, 2, 2, 0x11, 0x30]), 0x6316);
+    assert_eq!(crc_ccitt(&[0x25, 0, 0, 0, 2]), 0x1aad);
     Ok(())
 }
 

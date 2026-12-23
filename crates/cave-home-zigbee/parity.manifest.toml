@@ -1,16 +1,17 @@
 # cave-home-zigbee — clean-room reimplementation manifest.
 #
-# Per ADR-002 + Charter §6.1: the upstream `Koenkk/zigbee2mqtt` is GPL-3.0,
-# so cave-home-zigbee is implemented strictly from the Zigbee 3.0 specs +
-# `zigbee-herdsman` public API docs. The upstream source has not been read.
+# Per ADR-002 + Charter §6.1: `Koenkk/zigbee2mqtt`, `zigbee-herdsman` and
+# `zigbee-herdsman-converters` are copyleft, and so are `zigpy` and `bellows`.
+# None of them was opened, in no mirror and no port to another language. What is
+# here comes from the public documents below.
 #
-# Honest scoping: the full Zigbee 3.0 stack (NWK + APS + ZDO + ZCL + ZDP +
-# Touchlink + OTA + Smart Energy Profile + Green Power + InstallCode + ECDH
-# pairing) is comparable in size to ~150 kLOC of C; Phase 1 ships the slice
-# needed to run a coordinator on Sonoff ZBDongle-E (EZSP), SMLIGHT SLZB-06
-# (EZSP-over-network), and ConBee II (deCONZ), plus device pairing, ZCL
-# foundation, groups, scenes, and an OTA queue. Everything else is
-# enumerated in [[unmapped]] for Phase 1b or beyond.
+# NOTHING HERE HAS EVER SPOKEN TO A REAL STICK. What runs has been tried with a
+# stick that is written for the tests (tests/mesh/stick.rs), from the same
+# documents and without code of this crate. Where the documents are wrong or
+# were misread, both can be wrong together. `tried` says what each part has met:
+#   examples     the bytes that the documents print
+#   test stick   the stick of the tests, over a socket
+#   own bytes    bytes put together from the document
 
 [crate]
 name             = "cave-home-zigbee"
@@ -18,199 +19,240 @@ upstream_repo    = "Koenkk/zigbee2mqtt"
 upstream_license = "GPL-3.0-only"
 port_method      = "clean-room"
 spec_sources     = [
-    "Zigbee 3.0 Specification (CSA, public PDF)",
-    "Zigbee Cluster Library Revision 8 (CSA, public PDF)",
-    "Zigbee Base Device Behavior 3.0.1 (CSA, public PDF)",
-    "IEEE 802.15.4-2020 (PHY / MAC frame layer)",
-    "Silicon Labs EZSP UG100 (public Silicon Labs documentation)",
-    "deCONZ Serial Protocol (public dresden-elektronik documentation)",
-    "zigbee-herdsman public API surface (npm README + .d.ts type signatures only)",
+    "Zigbee Specification R23, 05-3474-23 (CSA, public PDF)",
+    "Zigbee Cluster Library Specification revision 8, 07-5123-08 (CSA, public PDF)",
+    "Base Device Behavior Specification 3.0.1, 16-02828-012 (CSA, public PDF)",
+    "UART-EZSP Gateway Protocol Reference (UG101), Silicon Labs, docs.silabs.com, version 9.0.0",
+    "EZSP Reference Guide (UG100, UG600), Silicon Labs, docs.silabs.com, versions 8.2.0 and 9.2.0; release notes 8.2.0 to 9.2.0 for the protocol versions",
+    "Zigbee stack API reference 7.4.4 and 8.0.3 and platform status codes, Silicon Labs, docs.silabs.com",
+    "Crate `ezsp` 1.2.3 (Paulmann Licht GmbH, MIT): read for the layouts and the EmberStatus values of protocols before 14; no code taken",
+    "home-assistant/core 2026.5.2 (Apache-2.0): names of attributes and device classes",
+    "deCONZ Serial Protocol (public dresden-elektronik documentation), for src/deconz only",
 ]
-ported_at        = "2026-05-16"
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
+rust_min_version = "1.85"
 
 [ratios]
-# Honest count: src LOC for Phase 1 MVP is ~6.9 kLOC. The Phase 1 MVP
-# *scope* (EZSP coordinator init + deCONZ coordinator init + transport +
-# ZCL foundation + APS + pairing + groups + scenes + OTA queue + the
-# application-cluster layer that makes the coordinator actually usable:
-# OnOff + Level Control + Color Control + IAS Zone + Occupancy Sensing) is
-# roughly 12.5 kLOC equivalent of work, so the Phase 1 MVP fill_ratio is
-# ~0.55. Against the *full* Z2M-equivalent surface (~150 kLOC C
-# equivalent), the fill ratio is much smaller (~0.046) — Phase 1 is
-# deliberately the coordinator + ZCL foundation + headline-cluster slice.
-fill_ratio              = 0.55
-fill_ratio_basis        = "phase-1 MVP scope (coordinator + transport + ZCL foundation + pairing/groups/scenes/OTA queue + OnOff/LevelControl/ColorControl/IasZone/OccupancySensing application clusters)"
-fill_ratio_full_stack   = 0.046
-adr_justified_ratio = 1.00  # measured: every [[unmapped]]/[[scope_cut]] entry carries both priority and note
-honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
-test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
+# Counted, not estimated: 16 [[spec_section]] entries that run, 5 [[model_only]]
+# and 20 [[unmapped]] in this file.
+fill_ratio          = 0.39
+fill_ratio_basis    = "16 [[spec_section]] of 41 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.39 / (0.39 + (1-0.39)*(1-1.00))
+test_port_ratio     = 0.0   # clean-room: tests are written from the documents, none is ported
 
-# ---- spec_section (clean-room reimpl present in this crate) -----------------
+# ---- spec_section (runs, and is tested as `tried` says) ----------------------
 
 [[spec_section]]
-spec = "Zigbee 3.0 §2.4.3.1 APSDE-DATA.request"
-ours = "src/network/aps.rs::ApsDataRequest"
+spec  = "UG101 \"Frames\", \"Frame Formats\", \"Protocol Operations\""
+ours  = "src/ezsp/ash.rs"
+tried = "examples"
+note  = "nine of the eleven examples of the document; the two others have a CRC that does not fit them (tests/documents.rs says which)"
 
 [[spec_section]]
-spec = "Zigbee 3.0 §2.4.4 APSME primitives (BIND / UNBIND / GET / SET)"
-ours = "src/network/aps.rs::ApsmePrimitive"
+spec  = "UG101 \"CONNECTED State\", \"FAILED State\", \"Configuration Parameters\""
+ours  = "src/ezsp/link.rs"
+tried = "test stick"
+note  = "numbers, window, acknowledgements, adaptive timeout, repeats, resets, holding callbacks back; also with one frame in twelve lost, doubled or damaged. T_RSTACK_MAX and T_LOCAL_NOTRDY have no value in the document, ours are 3 s and 0.5 s"
 
 [[spec_section]]
-spec = "Zigbee 3.0 §3.2 NLDE / NLME service primitives"
-ours = "src/network/nwk.rs::NetworkLayer"
+spec  = "Serial port, 115200 baud, and TCP"
+ours  = "src/ezsp/port.rs"
+tried = "pseudo terminal, socket"
+note  = "no USB device has been opened with it"
 
 [[spec_section]]
-spec = "Zigbee 3.0 §3.6.1.4 Routing table entry"
-ours = "src/network/routing.rs::RoutingTableEntry"
+spec  = "EZSP Reference Guide 8.2.0 (UG600), frames of protocol 14 to 20"
+ours  = "src/ezsp/ncp.rs"
+tried = "test stick"
+note  = "the pages of 8.2.0 and 9.2.0 are the same for these frames; no page for exactly 14 is online. Whether an APS frame has a radius on the line is not certain, so both forms are read and the form of the stick is used"
 
 [[spec_section]]
-spec = "Zigbee 3.0 §3.6.3 Routing — discovery / repair"
-ours = "src/network/routing.rs::RoutingTable"
+spec  = "UG100, frames of protocol 8 to 13"
+ours  = "src/ezsp/ncp.rs"
+tried = "test stick"
+note  = "the document could not be read; the layouts are those the MIT-licensed crate `ezsp` 1.2.3 writes down from it"
 
 [[spec_section]]
-spec = "Zigbee 3.0 §2.5.5.5.1 Network steering for a device"
-ours = "src/pairing.rs::NetworkSteering"
+spec  = "Base Device Behavior 3.0.1, 8.3 and Zigbee R23, 3.6.1: forming a centralised network, once"
+ours  = "src/mesh/run.rs::{start_stick,form}, src/mesh/file.rs"
+tried = "test stick"
+note  = "random network key, PAN id and extended PAN id, the quietest of four channels; a file for its owner only; the same network after a restart, and for a stick that has forgotten it"
 
 [[spec_section]]
-spec = "Zigbee Base Device Behavior §10.1 Touchlink commissioning"
-ours = "src/pairing.rs::TouchlinkMode"
+spec  = "Base Device Behavior 3.0.1, 8.1 and 10.3: permit join with a time limit, trust centre policy, a key of its own for each device"
+ours  = "src/mesh/run.rs::{open,close}"
+tried = "test stick"
+note  = "the policies are set in the stick, which does the work; the exchange of the keys itself happens there and is not in the tests"
 
 [[spec_section]]
-spec = "Zigbee Base Device Behavior §13.3 InstallCode-derived link key"
-ours = "src/pairing.rs::InstallCode"
+spec  = "Base Device Behavior 3.0.1, 10.1: install codes"
+ours  = "src/pairing.rs::InstallCode, src/ezsp/ncp.rs::allow_with_key"
+tried = "examples, test stick"
+note  = "for protocol 13 the sources differ on the parameters; the stick is asked whether it has the key, and the other form is tried. Not for 8 to 12: the frame id is in no document that could be read"
 
 [[spec_section]]
-spec = "ZCL §2.4 Foundation: Read Attributes (0x00) / Read Attributes Response (0x01)"
-ours = "src/zcl/foundation.rs::ReadAttributes"
+spec  = "Zigbee R23, 2.4.3 and 2.4.4: node descriptor, active endpoints, simple descriptor, bind, leave, permit joining, announcements, IEEE address"
+ours  = "src/mesh/zdo.rs, src/mesh/interview.rs"
+tried = "test stick"
 
 [[spec_section]]
-spec = "ZCL §2.4 Foundation: Write Attributes (0x02) / Write Attributes Response (0x04)"
-ours = "src/zcl/foundation.rs::WriteAttributes"
+spec  = "Zigbee R23, 2.3.2.3.7: devices that sleep"
+ours  = "src/mesh/talk.rs"
+tried = "test stick"
+note  = "a question waits until the device says something"
 
 [[spec_section]]
-spec = "ZCL §2.4 Foundation: Configure Reporting (0x06) / Read Reporting Configuration (0x08)"
-ours = "src/zcl/foundation.rs::ConfigureReporting"
+spec  = "ZCL 8, 2.5: read, write, configure reporting, report, default response"
+ours  = "src/zcl/, src/mesh/{talk,run}.rs"
+tried = "test stick"
 
 [[spec_section]]
-spec = "ZCL §2.4.11 Report Attributes (0x0a) command"
-ours = "src/attribute_reporting.rs::ReportAttributes"
+spec  = "ZCL 8, 2.6.2: every data type of Table 2-11"
+ours  = "src/zcl/data_type.rs"
+tried = "own bytes"
 
 [[spec_section]]
-spec = "ZCL §2.6 ZCL header frame format"
-ours = "src/zcl/frame.rs::ZclFrame"
+spec  = "ZCL 8, 3.8, 3.10, 5.2: On/Off, Level Control, Color Control"
+ours  = "src/onoff.rs, src/level_control.rs, src/color_control.rs, src/home/"
+tried = "test stick"
+note  = "switching, brightness, xy and colour temperature; hue and saturation are not used"
 
 [[spec_section]]
-spec = "ZCL §3.6 Groups cluster (0x0004): Add / View / Remove / Remove All"
-ours = "src/groups.rs::GroupsCluster"
+spec  = "ZCL 8, 8.2: IAS Zone with enrolment"
+ours  = "src/ias_zone.rs, src/mesh/interview.rs::enrol"
+tried = "test stick"
 
 [[spec_section]]
-spec = "ZCL §3.7 Scenes cluster (0x0005): Add / View / Remove / Recall / Store"
-ours = "src/scenes.rs::ScenesCluster"
+spec  = "ZCL 8, 4.2, 4.4, 4.7, 4.8, 3.3: illuminance, temperature, humidity, occupancy, battery"
+ours  = "src/home/entities.rs, src/occupancy_sensing.rs"
+tried = "test stick"
 
 [[spec_section]]
-spec = "ZCL §11 OTA Upgrade cluster (0x0019)"
-ours = "src/ota.rs::OtaQueue"
+spec  = "ADR-035: the devices as entities of the one home, buttons as events"
+ours  = "src/home/"
+tried = "test stick"
+note  = "attributes and device classes as in Home Assistant 2026.5.2"
 
-[[spec_section]]
-spec = "ZCL §3.8 OnOff cluster (0x0006): Off/On/Toggle/OffWithEffect/OnWithRecallGlobalScene/OnWithTimedOff + StartUpOnOff"
-ours = "src/onoff.rs::OnOffCommand + OnOffState"
+# ---- model_only (types with tests of their own that nothing which runs uses) --
 
-[[spec_section]]
-spec = "ZCL §3.10 Level Control cluster (0x0008): MoveToLevel/Move/Step/Stop (+WithOnOff) + StartUpCurrentLevel"
-ours = "src/level_control.rs::LevelCommand + LevelControlState"
+[[model_only]]
+spec = "Zigbee 3.0 NWK, APS and routing table as data types"
+ours = "src/network/"
+note = "the stick does this work; nothing that runs uses these types"
 
-[[spec_section]]
-spec = "ZCL §3.2 Color Control cluster (0x0300): hue/saturation + CIE xy + colour-temperature command families + ColorMode"
-ours = "src/color_control.rs::ColorCommand + ColorControlState"
+[[model_only]]
+spec = "ZCL 3.6 Groups and 3.7 Scenes: commands and an in-memory table"
+ours = "src/groups.rs, src/scenes.rs"
+note = "nothing that runs uses them"
 
-[[spec_section]]
-spec = "ZCL §8.2 IAS Zone cluster (0x0500): ZoneType/ZoneStatus + Zone Status Change Notification + enrollment commands"
-ours = "src/ias_zone.rs::IasZoneCommand + ZoneStatusChangeNotification + ZoneEnrollRequest"
+[[model_only]]
+spec = "ZCL 11 OTA Upgrade: a queue"
+ours = "src/ota.rs"
+note = "no image has been sent to a device"
 
-[[spec_section]]
-spec = "ZCL §3.5 Occupancy Sensing cluster (0x0406): Occupancy bitmap + OccupancySensorType + sensor config attributes"
-ours = "src/occupancy_sensing.rs::Occupancy + OccupancySensorType + OccupancyState"
+[[model_only]]
+spec = "deCONZ serial protocol: SLIP frames and commands"
+ours = "src/deconz/"
+note = "ConBee sticks cannot be used: there is no connection that speaks it"
 
-[[spec_section]]
-spec = "Silicon Labs EZSP UG100 §3 — EZSP frame format"
-ours = "src/ezsp/frame.rs::EzspFrame"
-
-[[spec_section]]
-spec = "Silicon Labs EZSP UG100 §4 — Configuration / Networking commands"
-ours = "src/ezsp/commands.rs::EzspCommand"
-
-[[spec_section]]
-spec = "Silicon Labs EZSP UG100 §5 — ASH transport (Asynchronous Serial Host)"
-ours = "src/ezsp/ash.rs::AshFramer"
-
-[[spec_section]]
-spec = "deCONZ Serial Protocol §3 — SLIP framing"
-ours = "src/deconz/slip.rs::SlipFramer"
-
-[[spec_section]]
-spec = "deCONZ Serial Protocol §4 — APS-DATA-INDICATION / CONFIRM"
-ours = "src/deconz/commands.rs::DeconzCommand"
-
-[[spec_section]]
-spec = "Zigbee 3.0 Annex C — Coordinator startup / form network"
-ours = "src/coordinator/mod.rs::Coordinator"
-
-[[spec_section]]
-spec = "Transport abstraction — USB UART (CDC-ACM) + TCP socket"
-ours = "src/transport/mod.rs::Transport"
+[[model_only]]
+spec = "Coordinator facade, NetworkSteering, Transport, EzspFrame and EzspCommand"
+ours = "src/coordinator/, src/pairing.rs, src/transport/, src/ezsp/{commands,frame}.rs"
+note = "the first model of this crate. `Coordinator::initialise` says Ready without having spoken to a stick; `mesh::Mesh` is what runs"
 
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
-area     = "Zigbee Green Power profile"
+area     = "Anything at all with a real stick and real devices"
 priority = "phase-1b"
-note     = "Green Power proxy + sink — separate ZCL cluster, requires the GP basic stack on top of the core APS layer."
+note     = "No stick was there. First: the version handshake, forming, joining and install codes on a Sonoff ZBDongle-E (protocols 8, 13 and 14) and an SMLIGHT SLZB over TCP."
 
 [[unmapped]]
-area     = "Smart Energy Profile (SEP 1.x / 2.x)"
-priority = "phase-2"
-note     = "Tariff / Demand Response / Pricing clusters — niche for the headline persona; punt until §3.2 ADR-012 needs it."
+area     = "Starting it in `cave-home run`"
+priority = "phase-1b"
+note     = "Needs a setting for the port, `Mesh::start` with the data folder of the hub, `Zigbee::start` with its `Home`, both stopped before the home; a button in the Portal for `permit_join` that shows `MeshStatus`, and new words in docs/ui-language.md for that."
+
+[[unmapped]]
+area     = "Install codes for sticks with protocol 8 to 12"
+priority = "phase-1b"
+note     = "They have another command for it (see above). Joining without a code works."
+
+[[unmapped]]
+area     = "Deviations of single makers and models"
+priority = "phase-1b"
+note     = "No public document of a maker with one was found, and the lists of other projects are copyleft. Devices with clusters of their own (Tuya 0xEF00, Aqara) show only what they say by the standard."
+
+[[unmapped]]
+area     = "Source routes for large networks (setConcentrator, route records)"
+priority = "phase-1b"
+note     = "The stick finds routes when it needs them. Eighty devices were tried with the test stick only."
+
+[[unmapped]]
+area     = "Fragmented messages"
+priority = "phase-1b"
+note     = "Every message of this hub fits into one frame; a device that sends longer ones is not understood."
+
+[[unmapped]]
+area     = "Remotes that send to a group only"
+priority = "phase-1b"
+note     = "The stick is a member of no group, so it does not hear them. Remotes that take a binding work."
+
+[[unmapped]]
+area     = "Groups and scenes of lamps"
+priority = "phase-1b"
+note     = "A command goes to one lamp at a time."
+
+[[unmapped]]
+area     = "Locks (0x0101), covers (0x0102), thermostats (0x0201), energy (0x0702, 0x0b04)"
+priority = "phase-1b"
+note     = "ROADMAP.md names locks for M2. Such a device joins and shows the rest of what it is."
+
+[[unmapped]]
+area     = "Colours through the services of the home"
+priority = "phase-1b"
+note     = "Command::TurnOn of the home has only a brightness, so `zigbee.set_light` does it until then."
+
+[[unmapped]]
+area     = "Another stick in the place of the first"
+priority = "phase-1b"
+note     = "Refused with a sentence. The keys of the devices are in the stick and would have to be moved."
+
+[[unmapped]]
+area     = "Changing the network key, the channel or the PAN id"
+priority = "phase-1b"
+note     = "They stay as they were formed."
 
 [[unmapped]]
 area     = "OTA image transport (download + verify + signal device)"
 priority = "phase-1b"
-note     = "Phase 1 ships only the OtaQueue + provider-trait interface; actual block transfer + signature verification is Phase 1b."
+note     = "Only the queue is there."
 
 [[unmapped]]
-area     = "Custom device converters (Z2M-style)"
+area     = "Touchlink commissioning"
 priority = "phase-1b"
-note     = "Z2M maps 4000+ devices via JS converters. cave-home will instead model devices as ZCL attribute paths; per-device quirks land per-device in Phase 1b."
+note     = "Only a constant for the mode is there."
 
 [[unmapped]]
-area     = "Centralised vs distributed trust-centre policy"
+area     = "Zigbee Green Power profile"
 priority = "phase-1b"
-note     = "Phase 1 supports centralised trust centre (coordinator-rooted). Distributed networks are Phase 1b."
+note     = "Switches without a battery are not heard."
 
 [[unmapped]]
-area     = "InterPAN / Touchlink commissioning over inter-PAN"
+area     = "ConBee (deCONZ) and Texas Instruments (ZNP) sticks"
 priority = "phase-1b"
-note     = "Phase 1 implements traditional join + InstallCode + a Touchlink mode constant; the inter-PAN frame layer is Phase 1b."
-
-[[unmapped]]
-area     = "Network key rotation (NLME-LEAVE.request to rejoin)"
-priority = "phase-1b"
-note     = "Initial NWK key is set at coordinator init; rotation requires reauthing every device — Phase 1b."
+note     = "Another protocol each."
 
 [[unmapped]]
 area     = "EZSP secure-boot / NCP firmware update"
 priority = "phase-1b"
-note     = "Out of band, requires Silicon Labs xmodem flasher; Phase 1 only initialises an existing NCP."
+note     = "A stick with software that does not fit is named, and its maker has the tool."
 
 [[unmapped]]
-area     = "Texas Instruments Z-Stack / ZNP coordinator family (CC2531, CC26x2)"
-priority = "phase-1b"
-note     = "Phase 1 covers EZSP + deCONZ; ZNP serial protocol is an additional transport family — straightforward to add in Phase 1b."
-
-[[unmapped]]
-area     = "Wireshark-class packet capture / network diagnostics"
-priority = "phase-1b"
-note     = "Diagnostics UI ships in Phase 1b once the coordinator is verifiably stable."
+area     = "Smart Energy Profile (SEP 1.x / 2.x)"
+priority = "phase-2"
+note     = "Tariffs, demand response and prices."
 
 [[unmapped]]
 area     = "32-bit ARM / pre-Linux 7.1 kernels"
@@ -218,61 +260,28 @@ priority = "permanent"
 note     = "Charter §6.2 / ADR-003 — Linux 7.1+ only."
 
 [[unmapped]]
-area     = "Pre-Zigbee-3.0 (HA / ZLL profile-id routing)"
-priority = "permanent"
-note     = "Charter §8 — no backwards compatibility. Zigbee 3.0 unified profile only."
-
-[[unmapped]]
 area     = "Zigbee2MQTT JS converter ecosystem"
 priority = "permanent"
-note     = "Z2M is GPL-3.0; the converters cannot be read or ported. cave-home models devices via ZCL paths plus per-device quirks (clean-room)."
+note     = "Copyleft: it cannot be read or ported."
 
-# ---- spec_test (clean-room: tests designed from spec, NOT ported) -----------
-
-[[spec_test]]
-designed_for = "ZCL §2.6 frame encode/decode round-trip"
-ours         = "src/zcl/frame.rs::tests"
+# ---- spec_test ---------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "ZCL §2.4 Foundation Read/Write Attributes encode/decode"
-ours         = "src/zcl/foundation.rs::tests"
+designed_for = "The examples that the documents print"
+ours         = "tests/documents.rs"
 
 [[spec_test]]
-designed_for = "Silicon Labs EZSP UG100 §3 — EZSP frame encode/decode"
-ours         = "src/ezsp/frame.rs::tests"
+designed_for = "The conversation with a stick, frame by frame and with a clock of its own"
+ours         = "tests/link.rs"
 
 [[spec_test]]
-designed_for = "Silicon Labs EZSP UG100 §5 — ASH framer byte-stuffing + CRC"
-ours         = "src/ezsp/ash.rs::tests"
+designed_for = "A serial port and a socket"
+ours         = "tests/port.rs"
 
 [[spec_test]]
-designed_for = "deCONZ Serial Protocol §3 — SLIP framing round-trip"
-ours         = "src/deconz/slip.rs::tests"
+designed_for = "The network, its troubles, and its devices in the home, on a stick that is written for the tests"
+ours         = "tests/mesh/"
 
 [[spec_test]]
-designed_for = "Zigbee 3.0 §3.6.1.4 routing table insert/lookup"
-ours         = "src/network/routing.rs::tests"
-
-[[spec_test]]
-designed_for = "ZCL §3.6 Groups cluster add/view/remove"
-ours         = "src/groups.rs::tests"
-
-[[spec_test]]
-designed_for = "ZCL §3.7 Scenes cluster add/recall/remove"
-ours         = "src/scenes.rs::tests"
-
-[[spec_test]]
-designed_for = "ZCL §11 OTA queue enqueue/poll/complete"
-ours         = "src/ota.rs::tests"
-
-[[spec_test]]
-designed_for = "Pairing — network steering open/close + InstallCode acceptance"
-ours         = "src/pairing.rs::tests"
-
-[[spec_test]]
-designed_for = "Transport abstraction — read/write loopback"
-ours         = "src/transport/mod.rs::tests"
-
-[[spec_test]]
-designed_for = "Coordinator — init flow against MockTransport"
-ours         = "src/coordinator/mod.rs::tests"
+designed_for = "The clusters by themselves"
+ours         = "tests/*_cluster.rs, src/**::tests"
