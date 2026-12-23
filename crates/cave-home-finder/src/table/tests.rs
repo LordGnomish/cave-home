@@ -225,10 +225,10 @@ fn tasmota_and_free_at_home_and_no_other_page_in_the_network() {
 
 #[test]
 fn a_matter_device_that_waits_and_one_that_has_a_home() {
-    let txt = ["D=3840", "CM=1", "VP=65521+32769", "DN=Reading lamp"];
+    let txt = ["D=2748", "CM=1", "VP=65522+77", "DN=Reading lamp"];
     let waits = by_service(&announced(
         "_matterc._udp",
-        "0123456789ABCDEF",
+        "1A2B3C4D5E6F7081",
         "02005EAA0008.local",
         5540,
         &txt,
@@ -236,16 +236,16 @@ fn a_matter_device_that_waits_and_one_that_has_a_home() {
     let waits = waits.as_ref();
     assert_eq!(
         short(waits),
-        Some((Kind::MatterToAdd, "Reading lamp", "", "0123456789abcdef"))
+        Some((Kind::MatterToAdd, "Reading lamp", "", "1a2b3c4d5e6f7081"))
     );
-    assert_eq!(detail(waits, "discriminator"), Some("3840"));
-    assert_eq!(detail(waits, "maker_and_product"), Some("65521+32769"));
+    assert_eq!(detail(waits, "discriminator"), Some("2748"));
+    assert_eq!(detail(waits, "maker_and_product"), Some("65522+77"));
     assert!(has(waits, "mac:02005eaa0008"), "the name of its computer");
 
-    let closed = ["D=3840", "CM=0"];
+    let closed = ["D=2748", "CM=0"];
     let closed = announced(
         "_matterc._udp",
-        "0123456789ABCDEF",
+        "1A2B3C4D5E6F7081",
         "h.local",
         5540,
         &closed,
@@ -254,7 +254,7 @@ fn a_matter_device_that_waits_and_one_that_has_a_home() {
 
     let at_home = by_service(&announced(
         "_matter._tcp",
-        "2906C908D115D362-8FC7772401CD0696",
+        "0A0B0C0D0E0F1011-00000000000000A1",
         "02005EAA0008.local",
         5540,
         &["SII=500"],
@@ -271,7 +271,7 @@ fn a_matter_device_that_waits_and_one_that_has_a_home() {
 fn a_matter_device_in_a_thread_network_has_a_longer_name_for_its_computer() {
     let seen = by_service(&announced(
         "_matter._tcp",
-        "2906C908D115D362-0000000000000001",
+        "0A0B0C0D0E0F1011-00000000000000A2",
         "02005EFFFEAA0009.local",
         5540,
         &[],
