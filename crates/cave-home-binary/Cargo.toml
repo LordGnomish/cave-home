@@ -114,6 +114,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macro
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# A Hue bridge speaks HTTPS, and so does the one of the tests.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 [lints]
 workspace = true

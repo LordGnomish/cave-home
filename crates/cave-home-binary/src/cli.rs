@@ -1228,6 +1228,8 @@ mod tests {
             "check-automations",
             "check-config",
             "hue pair",
+            "hue find",
+            "hue forget",
             "config show",
             "version",
         ] {
@@ -1492,7 +1494,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 21] = [
+        let commands: [(&[&str], &str); 23] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1500,6 +1502,8 @@ mod tests {
             (&["check-config"], "check-config"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["hue", "find"], "hue"),
+            (&["hue", "forget"], "hue"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -1691,37 +1695,70 @@ mod tests {
     }
 
     #[test]
-    fn a_hue_bridge_is_paired_by_its_address() -> TestResult {
-        let command = |address: &str, data_dir: Option<&str>| {
+    fn a_hue_bridge_is_found_or_named_and_can_be_forgotten() -> TestResult {
+        let flags = |data_dir: Option<&str>| {
             let mut flags = ConfigLayer::empty(Layer::Flags);
             flags.data_dir = data_dir.map(str::to_string);
-            Command::PairHue {
-                address: address.to_string(),
-                flags: Box::new(flags),
-            }
+            Box::new(flags)
+        };
+        let pair = |address: Option<&str>, ask_hue, data_dir| Command::PairHue {
+            address: address.map(str::to_string),
+            ask_hue,
+            flags: flags(data_dir),
+        };
+        let find = |ask_hue, data_dir| Command::FindHue {
+            ask_hue,
+            flags: flags(data_dir),
+        };
+        let forget = |bridge: Option<&str>, data_dir| Command::ForgetHue {
+            bridge: bridge.map(str::to_string),
+            flags: flags(data_dir),
         };
         let parsed = |arguments: &[&str]| parse(&argv(&[&["hue"], arguments].concat()));
-        assert_eq!(
-            parsed(&["pair", "192.0.2.20"])?,
-            command("192.0.2.20", None)
-        );
-        assert_eq!(
-            parsed(&["pair", "--data-dir", "/srv/ch", "bridge"])?,
-            command("bridge", Some("/srv/ch"))
-        );
+        let folder = Some("/srv/ch");
         for (arguments, expected) in [
-            (&[][..], ParseError::MissingArgument("hue action (pair)")),
+            // Hue on the internet is asked only by whoever says so.
+            (&["pair"][..], pair(None, false, None)),
+            (&["pair", "--ask-hue"], pair(None, true, None)),
             (
-                &["pair"],
-                ParseError::MissingArgument("address of your Hue bridge"),
+                &["pair", "192.0.2.20"],
+                pair(Some("192.0.2.20"), false, None),
             ),
             (
-                &["pair", "a", "b"],
-                ParseError::UnexpectedArgument("b".to_string()),
+                &["pair", "--data-dir", "/srv/ch", "bridge"],
+                pair(Some("bridge"), false, folder),
+            ),
+            (&["find"], find(false, None)),
+            (
+                &["find", "--ask-hue", "--data-dir", "/srv/ch"],
+                find(true, folder),
+            ),
+            (&["forget"], forget(None, None)),
+            (
+                &["forget", "005301", "--data-dir", "/srv/ch"],
+                forget(Some("005301"), folder),
+            ),
+        ] {
+            assert_eq!(parsed(arguments)?, expected, "{arguments:?}");
+        }
+        let unexpected = |argument: &str| ParseError::UnexpectedArgument(argument.to_string());
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("hue action (pair, find or forget)"),
+            ),
+            (&["pair", "a", "b"], unexpected("b")),
+            (&["pair", "a", "--ask-hue"], unexpected("--ask-hue")),
+            (&["pair", "--ask-hue", "a"], unexpected("--ask-hue")),
+            (&["find", "a"], unexpected("a")),
+            (&["forget", "a", "b"], unexpected("b")),
+            (
+                &["forget", "--ask-hue"],
+                ParseError::UnknownFlag("--ask-hue".to_string()),
             ),
             (
-                &["forget"],
-                ParseError::UnknownCommand("hue forget".to_string()),
+                &["press"],
+                ParseError::UnknownCommand("hue press".to_string()),
             ),
         ] {
             assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");

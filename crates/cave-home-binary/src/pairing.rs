@@ -105,6 +105,81 @@ mod tests {
         assert_eq!(pressed_after(600).await, (false, 90, vec![press]));
     }
 
+    fn seen(number: u8, state: State) -> Seen {
+        let bridge = FoundBridge {
+            host: format!("192.0.2.{number}"),
+            bridge_id: format!("00005e0053{number:02x}"),
+            is_too_old: state == State::TooOld,
+        };
+        Seen { bridge, state }
+    }
+
+    /// Which of `seen` is taken if somebody says `answers`, and what they read.
+    fn chosen(seen: &[Seen], answers: &[&str]) -> (Result<Option<String>, String>, Vec<String>) {
+        let mut said = Vec::new();
+        let mut answers = answers.iter();
+        let mut ask = |question: &str| {
+            said.push(question.to_owned());
+            answers.next().map(|answer| format!("{answer}\n"))
+        };
+        let chosen = choose(seen, &mut ask);
+        let host = chosen.map(|chosen| chosen.map(|bridge| bridge.host.clone()));
+        (host, said)
+    }
+
+    #[test]
+    fn the_only_bridge_is_taken_and_one_of_several_is_chosen() {
+        let new = |number| seen(number, State::New);
+        let host = |number| Ok(Some(format!("192.0.2.{number}")));
+        assert_eq!(chosen(&[new(21)], &[]), (host(21), Vec::new()));
+        // The others are no question.
+        let one = [
+            seen(20, State::Ours),
+            seen(21, State::PairAgain),
+            seen(22, State::TooOld),
+        ];
+        assert_eq!(chosen(&one, &[]), (host(21), Vec::new()));
+
+        let several = [new(21), seen(22, State::Ours), new(23)];
+        assert_eq!(chosen(&several, &["3"]).0, host(23));
+        assert_eq!(chosen(&several, &[" 1 "]).0, host(21));
+        for no_answer in ["2", "0", "4", "", "x", "-1"] {
+            let (taken, said) = chosen(&several, &[no_answer, "1"]);
+            assert_eq!((taken, said.len()), (host(21), 2), "{no_answer}");
+        }
+        // Nobody is there, or nobody finds the right answer.
+        for answers in [&[][..], &["x", "x", "x", "1"]] {
+            let (taken, _) = chosen(&several, answers);
+            let error = taken.err().unwrap_or_default();
+            assert!(error.contains("`cave-home hue pair 192.0.2.21`"), "{error}");
+        }
+    }
+
+    #[test]
+    fn whoever_has_nothing_to_choose_reads_why() {
+        let ours = [seen(20, State::Ours), seen(21, State::TooOld)];
+        assert_eq!(chosen(&ours, &[]), (Ok(None), Vec::new()));
+        let (none, _) = chosen(&[seen(21, State::TooOld)], &[]);
+        let error = none.err().unwrap_or_default();
+        assert!(error.contains("too old"), "{error}");
+    }
+
+    #[test]
+    fn a_bridge_is_told_by_its_number_its_address_and_what_is_printed_on_it() {
+        let list = listed(&[
+            seen(21, State::New),
+            seen(122, State::Ours),
+            seen(23, State::PairAgain),
+            seen(24, State::TooOld),
+        ]);
+        let expected = "\
+  1  192.0.2.21   005315
+  2  192.0.2.122  00537a  belongs to your home
+  3  192.0.2.23   005317  does not know your home any more
+  4  192.0.2.24   005318  is too old or needs an update";
+        assert_eq!(list, expected);
+    }
+
     #[test]
     fn whoever_cannot_leave_anything_there_is_told_what_to_do() {
         let folder = Path::new("/var/lib/cave-home");
