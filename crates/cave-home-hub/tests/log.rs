@@ -115,6 +115,51 @@ fn what_could_not_be_saved_is_saved_as_soon_as_it_is_possible() -> TestResult {
     Ok(())
 }
 
+/// What the devices can do is something a home does well without. A word about
+/// it is enough, and nothing else waits for it.
+#[test]
+fn that_nobody_knows_what_the_devices_can_do_is_said_once() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("abilities");
+    // Something that is no file is in its place.
+    let path = scratch.join("what-devices-can-do.json");
+    fs::create_dir_all(&path)?;
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.clone(),
+    })?;
+    let said = lines.recv_timeout(WAIT)?;
+    let start = format!(
+        "what your devices can do cannot be read in `{}` (",
+        path.display()
+    );
+    assert!(said.starts_with(&start), "{said}");
+    assert!(said.contains("nothing is lost"), "{said}");
+    let lamp = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "1".to_owned(),
+        domain: "light".to_owned(),
+        name: "Lamp".to_owned(),
+        device: None,
+    };
+    let lamp = home.add(lamp, None)?;
+    let says = |effect: &str| {
+        let effects = [("effect_list".to_owned(), json!([effect]))];
+        lamp.report("on", effects.into())
+    };
+    says("Candle")?;
+    let said = lines.recv_timeout(WAIT)?;
+    let start = "what your devices can do is not saved (";
+    assert!(said.starts_with(start), "{said}");
+    says("Sea")?;
+    // The names are in their file, and so the stop is one without an error.
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(home.stop())?;
+    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [] as [String; 0]);
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
 /// A device that does whatever it is asked for.
 struct Obedient;
 
