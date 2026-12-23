@@ -70,6 +70,7 @@ pub mod array;
 pub mod forecast;
 pub mod irradiance;
 pub mod label;
+pub mod night;
 pub mod sun_position;
 
 pub use array::{ArrayError, PvArray};
