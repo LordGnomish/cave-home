@@ -248,6 +248,24 @@ mod tests {
         Ok(())
     }
 
+    /// The clock of a hub without a battery is behind for a while after each
+    /// start, and never ahead.
+    #[test]
+    fn a_date_in_the_file_never_goes_back() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, ..) = open(&folder)?;
+        let date = 20_000 * DAY;
+        file.save(sessions(2, date));
+        // Somebody signs in while it is 1970.
+        file.save(sessions(3, 60));
+        let kept: Vec<u64> = open(&folder)?.1.into_values().collect();
+        assert_eq!(kept, [date, date, 60]);
+        // Then the right date is there.
+        file.save(sessions(3, date + DAY));
+        assert_eq!(open(&folder)?.1, sessions(3, date + DAY));
+        Ok(())
+    }
+
     #[test]
     fn a_file_with_more_sessions_than_there_can_be_is_none_of_ours() -> TestResult {
         let folder = Folder::new()?;
