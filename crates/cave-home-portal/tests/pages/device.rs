@@ -588,6 +588,30 @@ fn a_slider_says_that_nobody_knows_where_it_is() -> TestResult {
     Ok(())
 }
 
+/// Next to the slider of a light that is on nothing says "Off". How bright it
+/// is it has perhaps not said, and then nobody knows from where to go on.
+#[test]
+fn a_slider_says_off_for_a_light_that_is_off_alone() -> TestResult {
+    for (state, says) in [("off", Some("Off")), ("on", None), ("unknown", None)] {
+        let panel = panel(Domain::Light, &light(state, &["brightness"]), Lang::En)?;
+        let slider = field_of(&panel, "brightness")?;
+        assert_eq!(slider.get("aria-valuetext"), says, "{state}");
+        assert_eq!(slider.get("data-unknown").is_none(), says.is_some());
+        let level = panel.all_with_class("level");
+        let level = level.first().ok_or("no place for it")?.words();
+        assert_eq!(level, says.unwrap_or_default(), "{state}");
+        for (step, can) in panel
+            .all_with_class("step")
+            .iter()
+            .zip([false, says.is_some()])
+        {
+            let button = step.only("button")?;
+            assert_eq!(button.get("disabled").is_none(), can, "{state}");
+        }
+    }
+    Ok(())
+}
+
 /// Brightness comes from 0 to 255. What is on is never at 0 percent.
 #[test]
 fn the_brightness_is_the_one_of_home_assistant() -> TestResult {
