@@ -260,7 +260,8 @@ pub enum LineEvent {
     },
     /// The connection is gone, or could not be made. It is tried again.
     Down(Trouble),
-    /// Somebody on the bus has said this.
+    /// Somebody on the bus has said this. If it is from the address of the hub,
+    /// it is a telegram that came through after [`NotSent::NotConfirmed`].
     Telegram(GroupTelegram),
     /// The telegram with this ticket ([`Line::send`]) was on the bus.
     Sent(u64),
@@ -412,6 +413,7 @@ impl Line {
                 News::NotSent(ticket, why) => {
                     self.events.push_back(LineEvent::NotSent(ticket, why));
                 }
+                News::Late(telegram) => self.events.push_back(LineEvent::Telegram(telegram)),
                 News::RouterLost(count) => {
                     self.events.push_back(LineEvent::RouterLost(count));
                 }

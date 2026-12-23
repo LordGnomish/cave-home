@@ -31,10 +31,17 @@ pub struct Blind {
     position: Point<u8>,
     angle: Point<u8>,
     travel: Travel,
-    /// Where the hub wants it to go with the next up or down it sends.
+    /// Where the hub wants it to go with the up or down it has sent last, if
+    /// that is no end.
     wanted: Option<u8>,
+    /// How many times up and down the hub has said that are not on the bus yet.
+    asked: usize,
     /// When the hub stops it, because it cannot find its place itself.
     stop_at: Option<Instant>,
+    /// The hub has said that it is to stop, and that is not on the bus yet.
+    is_stopping: bool,
+    /// Whether it is asked where it is when it should be there.
+    is_to_tell: bool,
     /// When the home hears of it next.
     tell_at: Option<Instant>,
 }
@@ -55,7 +62,10 @@ impl Blind {
             position,
             angle,
             wanted: None,
+            asked: 0,
             stop_at: None,
+            is_stopping: false,
+            is_to_tell: false,
             tell_at: None,
         }
     }
@@ -100,21 +110,28 @@ impl Blind {
 
     fn step(&self, direction: Direction) -> Answer {
         let to = self.config.short.first().ok_or(Refusal::NotSupported)?;
-        Ok(vec![Say::write(to, say_bit(self.bit(direction)))])
+        Ok(vec![Say::each(to, say_bit(self.bit(direction)))])
     }
 
     /// Go to one of the ends.
     fn end(&mut self, end: u8) -> Answer {
         if let Some(to) = self.config.long.first() {
-            self.wanted = None;
             let direction = if end == CLOSED {
                 Direction::Down
             } else {
                 Direction::Up
             };
-            return Ok(vec![Say::write(to, say_bit(self.bit(direction)))]);
+            return Ok(self.long(to, direction, None));
         }
         self.say_position(end)
+    }
+
+    /// Say up or down, on the way to `wanted` or to the end.
+    fn long(&mut self, to: GroupAddress, direction: Direction, wanted: Option<u8>) -> Vec<Say> {
+        self.wanted = wanted;
+        self.asked += 1;
+        self.is_stopping = false;
+        vec![Say::write(to, say_bit(self.bit(direction)))]
     }
 
     fn say_position(&self, position: u8) -> Answer {
@@ -142,16 +159,19 @@ impl Blind {
         let to = self.config.long.first().ok_or(Refusal::NotSupported)?;
         let direction = match position.cmp(&from) {
             std::cmp::Ordering::Less => Direction::Up,
+            // It is just there, on its way past or about to go.
+            std::cmp::Ordering::Equal if self.asked > 0 || self.travel.moving(now).is_some() => {
+                return self.stop();
+            }
             std::cmp::Ordering::Equal => return Ok(Vec::new()),
             std::cmp::Ordering::Greater => Direction::Down,
         };
-        self.wanted = Some(position);
-        Ok(vec![Say::write(to, say_bit(self.bit(direction)))])
+        Ok(self.long(to, direction, Some(position)))
     }
 
     fn stop(&self) -> Answer {
         if let Some(to) = self.config.stop.first() {
-            return Ok(vec![Say::write(to, say_bit(true))]);
+            return Ok(vec![Say::each(to, say_bit(true))]);
         }
         // A step in the way it goes stops it. If nobody knows the way, any step
         // does.
@@ -174,8 +194,13 @@ impl Blind {
 
     /// Up or down was said.
     fn moves(&mut self, direction: Direction, is_own: bool, now: Instant) {
+        self.is_stopping = false;
         // Somebody else may come between the wish and the telegram.
-        let wanted = if is_own { self.wanted.take() } else { None };
+        let mut wanted = None;
+        if is_own {
+            wanted = self.wanted;
+            self.asked = self.asked.saturating_sub(1);
+        }
         let was_to_stop = self.stop_at.take().is_some();
         let end = match direction {
             Direction::Up => OPEN,
@@ -187,14 +212,32 @@ impl Blind {
         if is_on_its_way && wanted.is_none() && !was_to_stop {
             return;
         }
-        self.goes(wanted.unwrap_or(end), now);
-        let arrival = self.travel.arrives_at(now);
-        self.stop_at = arrival.filter(|_| wanted.is_some());
+        let is_ahead = |wanted: u8| match (direction, self.travel.position(now)) {
+            (_, None) => true,
+            (Direction::Up, Some(from)) => wanted < from,
+            (Direction::Down, Some(from)) => wanted > from,
+        };
+        if let Some(wanted) = wanted.filter(|wanted| is_ahead(*wanted)) {
+            self.goes(wanted, now);
+            self.stop_at = self.travel.arrives_at(now);
+        } else {
+            self.goes(end, now);
+            // It was there while the command was on its way. If there is a
+            // newer one, that is the one for it.
+            self.stop_at = wanted.map(|_| now);
+        }
     }
 
     fn goes(&mut self, target: u8, now: Instant) {
         self.travel.go_to(target, now);
         self.tell_at = Some(now + STEP);
+        self.is_to_tell = self.position.is_there();
+    }
+
+    /// When the hub stops it. A stop behind an up or down that is still on its
+    /// way would stop that.
+    fn stops_at(&self) -> Option<Instant> {
+        self.stop_at.filter(|_| self.asked == 0)
     }
 }
 
@@ -241,18 +284,29 @@ impl Thing for Blind {
         }
         if self.config.stop.has(address) || self.config.short.has(address) {
             self.stop_at = None;
+            self.is_stopping = false;
+            self.is_to_tell = false;
             self.travel.stop(now);
             heard.is_news = true;
+            // Where that is it knows best.
+            heard.check.extend(self.position.state());
         }
         let target = self.target.hear(telegram);
         if let (true, Some(position)) = (target.news(), self.target.value) {
             self.stop_at = None;
+            self.is_stopping = false;
             self.goes(Self::turned(position, self.config.invert_position), now);
         }
         let position = self.position.hear(telegram);
         if let (true, Some(position)) = (position.news(), self.position.value) {
             let position = Self::turned(position, self.config.invert_position);
             self.travel.is_at(position, now);
+            let arrival = self.travel.arrives_at(now);
+            self.is_to_tell &= arrival.is_some();
+            // It is quicker or slower than the file says.
+            if self.stop_at.is_some() {
+                self.stop_at = arrival.or(Some(now));
+            }
         }
         heard
             .and(target)
@@ -308,7 +362,7 @@ impl Thing for Blind {
         let tell = self
             .tell_at
             .map(|at| self.travel.arrives_at(now).map_or(now, |end| at.min(end)));
-        [self.stop_at, tell].into_iter().flatten().min()
+        [self.stops_at(), tell].into_iter().flatten().min()
     }
 
     fn due(&mut self, now: Instant) -> Vec<Say> {
@@ -316,11 +370,48 @@ impl Thing for Blind {
             .tell_at
             .filter(|_| self.travel.moving(now).is_some())
             .map(|at| if at <= now { now + STEP } else { at });
-        if self.stop_at.is_some_and(|at| at <= now) {
+        if self.stops_at().is_some_and(|at| at <= now) {
             self.stop_at = None;
+            self.is_stopping = true;
             return self.stop().unwrap_or_default();
         }
+        // It should be there. Something may have been in its way.
+        if self.is_to_tell && self.travel.moving(now).is_none() {
+            self.is_to_tell = false;
+            return self
+                .position
+                .state()
+                .map(Say::question)
+                .into_iter()
+                .collect();
+        }
         Vec::new()
+    }
+
+    fn is_not_sent(&mut self, group: GroupAddress) {
+        if self.config.long.first() == Some(group) {
+            self.asked = self.asked.saturating_sub(1);
+        }
+    }
+
+    fn once_more(&self) -> Vec<Say> {
+        if self.is_stopping {
+            self.stop().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn gives_up(&mut self, now: Instant) -> bool {
+        if !std::mem::take(&mut self.is_stopping) {
+            return false;
+        }
+        let end = match self.travel.last {
+            Some(Direction::Up) => OPEN,
+            _ => CLOSED,
+        };
+        self.goes(end, now);
+        true
     }
 
     fn forget(&mut self) {
@@ -329,7 +420,10 @@ impl Thing for Blind {
         self.position.value = None;
         self.angle.value = None;
         self.wanted = None;
+        self.asked = 0;
         self.stop_at = None;
+        self.is_stopping = false;
+        self.is_to_tell = false;
         self.tell_at = None;
     }
 }

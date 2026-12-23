@@ -36,6 +36,9 @@ pub enum News {
     /// This telegram was on the bus.
     Sent(u64),
     NotSent(u64, NotSent),
+    /// This telegram of the hub was on the bus, although nobody has said so in
+    /// time.
+    Late(GroupTelegram),
     /// A router was too slow and has lost so many telegrams.
     RouterLost(u16),
     /// Somebody speaks and wants a key for it.
@@ -59,6 +62,8 @@ pub struct Tunnel {
     next_in: u8,
     waiting: VecDeque<(u64, GroupTelegram)>,
     under_way: Option<UnderWay>,
+    /// The last one that nobody has confirmed in time.
+    unconfirmed: Option<GroupTelegram>,
     /// When the frame that is missing has to be there.
     missing: Option<Instant>,
     pub out: VecDeque<Out>,
@@ -117,6 +122,7 @@ impl Tunnel {
             next_in: 0,
             waiting: VecDeque::new(),
             under_way: None,
+            unconfirmed: None,
             missing: None,
             out: VecDeque::new(),
             news: VecDeque::new(),
@@ -302,17 +308,23 @@ impl Tunnel {
                 return;
             }
         };
-        let Some(under_way) = self.under_way.as_mut() else {
+        let is_for = |telegram: &GroupTelegram| {
+            // The interface may have put its own address in it.
+            confirmation.telegram.destination.raw() == telegram.destination.raw()
+                && confirmation.telegram.service == telegram.service
+                && confirmation.telegram.payload == telegram.payload
+        };
+        let under_way = self.under_way.as_mut();
+        let Some(under_way) = under_way.filter(|sent| is_for(&sent.telegram)) else {
+            // Whoever wanted it has been told that nobody knows. Now somebody
+            // does.
+            if let Some(late) = self.unconfirmed.take_if(|late| is_for(late)) {
+                if !confirmation.failed {
+                    self.news.push_back(News::Late(late));
+                }
+            }
             return;
         };
-        // The interface may have put its own address in it.
-        let telegram = &under_way.telegram;
-        if confirmation.telegram.destination.raw() != telegram.destination.raw()
-            || confirmation.telegram.service != telegram.service
-            || confirmation.telegram.payload != telegram.payload
-        {
-            return;
-        }
         let result = if confirmation.failed {
             Err(NotSent::NobodyTookIt)
         } else {
@@ -341,7 +353,13 @@ impl Tunnel {
 
     /// The telegram that is under way has come to its end.
     fn done(&mut self, result: Result<(), NotSent>, now: Instant) {
-        if let Some(UnderWay { ticket, .. }) = self.under_way.take() {
+        if let Some(UnderWay {
+            ticket, telegram, ..
+        }) = self.under_way.take()
+        {
+            if result == Err(NotSent::NotConfirmed) {
+                self.unconfirmed = Some(telegram);
+            }
             self.news.push_back(match result {
                 Ok(()) => News::Sent(ticket),
                 Err(why) => News::NotSent(ticket, why),

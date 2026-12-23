@@ -88,6 +88,20 @@ pub trait Thing: Send {
         Vec::new()
     }
 
+    /// Something it wanted to say to `group` does not get to the bus.
+    fn is_not_sent(&mut self, _group: GroupAddress) {}
+
+    /// What it has said by itself did not get to the bus: what of it is to be
+    /// said once more.
+    fn once_more(&self) -> Vec<Say> {
+        Vec::new()
+    }
+
+    /// And that did not help. Returns whether anybody has to know.
+    fn gives_up(&mut self, _now: Instant) -> bool {
+        false
+    }
+
     /// The bus is gone: whatever was known may be another way now.
     fn forget(&mut self);
 }

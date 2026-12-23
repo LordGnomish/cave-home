@@ -59,6 +59,7 @@ impl Thing for Switch {
                     to,
                     service: GroupService::Response,
                     value: say_bit(value),
+                    counts: false,
                 });
             }
         }
@@ -294,7 +295,7 @@ impl Thing for Scene {
         let number = dpt17::encode(self.number).map_err(|_| Refusal::NotSupported)?;
         let to = self.to.first().ok_or(Refusal::NotSupported)?;
         match wish {
-            Wish::Activate => Ok(vec![Say::write(to, say_byte(number))]),
+            Wish::Activate => Ok(vec![Say::each(to, say_byte(number))]),
             _ => Err(Refusal::NotSupported),
         }
     }

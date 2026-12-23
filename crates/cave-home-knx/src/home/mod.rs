@@ -212,7 +212,7 @@ async fn run(
     mut stopped: oneshot::Receiver<()>,
 ) {
     loop {
-        for (ticket, telegram) in house.out.drain(..) {
+        if let Some((ticket, telegram)) = house.next_out() {
             line.send(ticket, telegram);
         }
         let next_at = house.next_at(Instant::now());
