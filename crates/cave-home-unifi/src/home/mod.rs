@@ -484,3 +484,33 @@ fn refusal(error: &UnifiError) -> ControlError {
     };
     ControlError::Unreachable(why)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_console_that_has_answered_can_be_reached() {
+        let cannot = "cannot be reached";
+        let why = "the camera records as all others do";
+        let refused = refusal(&UnifiError::InvalidArgument(why.to_owned()));
+        assert_eq!(refused.to_string(), why);
+        for error in [
+            UnifiError::Login(String::new()),
+            UnifiError::Unauthorized(String::new()),
+            UnifiError::Forbidden(String::new()),
+            UnifiError::from_status(400, ""),
+        ] {
+            let refused = refusal(&error).to_string();
+            assert!(!refused.contains(cannot), "{error}: {refused}");
+        }
+        for error in [
+            UnifiError::Transport(String::new()),
+            UnifiError::from_status(502, ""),
+            UnifiError::from_status(429, ""),
+        ] {
+            let refused = refusal(&error).to_string();
+            assert!(refused.contains(cannot), "{error}: {refused}");
+        }
+    }
+}
