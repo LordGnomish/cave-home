@@ -592,51 +592,23 @@ async fn stop_home(home: Option<Home>) -> std::io::Result<()> {
 
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
 ///
+/// It is waited for from the beginning, before anything of the home starts, so
+/// that one that comes during the start stops the home in order as well.
+///
 /// # Errors
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
-    let (sig_tx, sig_rx) = watch::channel(false);
-    let signal_task = tokio::spawn(async move {
-        wait_for_shutdown_signal().await;
-        let _ = sig_tx.send(true);
-    });
+    use tokio::signal::unix::{SignalKind, signal};
+    // Ctrl-C, and what an init system or `kill` sends, as in K3s.
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
     let shutdown = async move {
-        let mut rx = sig_rx;
-        // Wait until the signal handler flips the flag.
-        while !*rx.borrow() {
-            if rx.changed().await.is_err() {
-                break;
-            }
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
         }
     };
-    let result = run_until(cfg, shutdown).await;
-    signal_task.abort();
-    result
-}
-
-/// Resolve when the OS asks us to stop — Ctrl-C (SIGINT) or, on unix, SIGTERM
-/// (what an init system / `kill` sends), matching K3s' shutdown handling.
-async fn wait_for_shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            // If SIGTERM can't be registered, fall back to Ctrl-C only.
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
+    run_until(cfg, shutdown).await
 }
 
 /// The apiserver accept loop. Serves each connection then closes it
