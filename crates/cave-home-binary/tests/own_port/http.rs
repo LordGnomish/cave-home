@@ -427,6 +427,27 @@ async fn a_method_does_what_it_is_for_or_nothing() -> TestResult {
     home.stop().await
 }
 
+/// The third part of a path is no word more or less for the second one.
+#[tokio::test]
+async fn what_belongs_to_a_pod_is_not_the_pod() -> TestResult {
+    let home = Home::start().await?;
+    assert_eq!(home.ask(home.create("web")).await?.status, 201);
+    for (method, part, status) in [
+        ("DELETE", "log", 405),
+        ("DELETE", "status", 404),
+        ("DELETE", "anything", 404),
+        ("GET", "log", 200),
+        ("GET", "anything", 404),
+        ("GET", "anything?watch=true", 404),
+    ] {
+        let request = home.head(&format!("{method} {PODS}/web/{part}"), "");
+        let answer = home.ask(request).await?;
+        assert_eq!(answer.status, status, "{method} {part}: {answer:?}");
+        assert!(home.has_pod("web").await?, "{method} {part}");
+    }
+    home.stop().await
+}
+
 /// A letter is the same letter when it is written with a percent sign
 /// (RFC 3986, section 6.2.2.2). What is no name here, because it would be read
 /// in two ways, is refused.
