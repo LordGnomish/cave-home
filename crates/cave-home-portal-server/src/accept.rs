@@ -13,6 +13,7 @@
 //! | anything else: no file descriptor, no buffer or no memory at the moment, a firewall rule, whatever is not known | accepts again after a pause, and says so in the log |
 
 use crate::settings::Log;
+use crate::words::NO_ROOM;
 use std::future::Future;
 use std::io;
 use std::time::Duration;
@@ -48,10 +49,6 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(1);
 /// in the log again. At its limit the hub has room for a connection in one
 /// moment and none in the next.
 const QUIET: Duration = Duration::from_secs(60);
-
-/// What the log says then.
-const NO_ROOM: &str = "nobody else can open the page of your home at the moment; your home keeps \
-                       trying, and if this does not pass, restart your hub";
 
 /// What the Portal does after an error of `accept`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,16 +212,5 @@ mod tests {
         let error = ended.err().ok_or("it went on")?;
         assert_eq!(error.raw_os_error(), Some(NOT_LISTENING));
         Ok(())
-    }
-
-    /// Charter §6.3, docs/ui-language.md: what a person notices and what they
-    /// can do about it.
-    #[test]
-    fn the_log_uses_the_words_of_the_home() {
-        assert!(NO_ROOM.contains("your home"));
-        assert!(NO_ROOM.contains("restart your hub"));
-        for word in ["accept", "client", "connection", "server", "socket"] {
-            assert!(!NO_ROOM.contains(word), "{word}");
-        }
     }
 }

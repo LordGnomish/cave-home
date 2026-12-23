@@ -21,6 +21,7 @@ use crate::limits::{
     Pace, REMEMBERED_ADDRESSES, TRIES_OF_ALL, TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
 };
 use crate::settings::Log;
+use crate::words;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -157,14 +158,8 @@ impl Tries {
         *said = Some(now);
         drop(said);
         past.said = Some(now);
-        let times = match std::mem::take(&mut past.unsaid) {
-            1 => String::new(),
-            times => format!(" ({times} times)"),
-        };
-        self.log.line(&format!(
-            "somebody at {address} could not sign in to your home: the name or the password was \
-             wrong{times}"
-        ));
+        let times = std::mem::take(&mut past.unsaid);
+        self.log.line(&words::could_not_sign_in(address, times));
     }
 }
 

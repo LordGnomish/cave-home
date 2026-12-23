@@ -28,6 +28,7 @@ use crate::hex;
 use crate::limits::SESSIONS;
 use crate::sessions::Id;
 use crate::settings::Log;
+use crate::words;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -82,11 +83,7 @@ impl KeptFile {
             Ok(content) => {
                 let kept = understood(&content);
                 if kept.is_none() {
-                    log.line(&format!(
-                        "the list of who is signed in to your home, `{}`, is damaged: everybody \
-                         has to sign in once more",
-                        path.display()
-                    ));
+                    log.line(&words::list_is_damaged(&path));
                 }
                 kept
             }
@@ -117,11 +114,8 @@ impl KeptFile {
             }
             Err(error) => {
                 if !self.has_failed {
-                    self.log.line(&format!(
-                        "the list of who is signed in to your home, `{}`, cannot be saved \
-                         ({error}): after the next start everybody may have to sign in once more",
-                        self.folder.join(FILE_NAME).display()
-                    ));
+                    let path = self.folder.join(FILE_NAME);
+                    self.log.line(&words::list_cannot_be_saved(&path, error));
                 }
                 self.has_failed = true;
             }

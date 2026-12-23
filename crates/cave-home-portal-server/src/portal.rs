@@ -13,6 +13,7 @@ use crate::sign_in::SignIn;
 use crate::site::Site;
 use crate::streams::Streams;
 use crate::tries::Tries;
+use crate::words;
 use cave_home_hub::{Event, Home, ListenerHandle};
 use parking_lot::Mutex;
 use std::fmt;
@@ -156,12 +157,7 @@ impl Portal {
         ended
             .map_err(io::Error::other)
             .and_then(std::convert::identity)
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("the page of your home can no longer be opened: {error}"),
-                )
-            })
+            .map_err(|error| io::Error::new(error.kind(), words::page_is_gone(&error)))
     }
 
     /// Stop now, as [`run_until`](Self::run_until) does at its end.

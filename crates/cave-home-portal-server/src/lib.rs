@@ -58,6 +58,7 @@ mod streams;
 mod testing;
 mod tries;
 mod view;
+mod words;
 
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};
