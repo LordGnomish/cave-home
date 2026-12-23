@@ -216,6 +216,35 @@ mod tests {
         Ok(())
     }
 
+    /// hyper is between the two, and looks at the connection anew with
+    /// everything that arrives.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_done_ends_in_time_whatever_arrives() -> TestResult {
+        const NOW_AND_THEN: Duration = Duration::from_millis(300);
+        let hub = Hub::new()?;
+        let head = head_of_a_form("/attic", &Cookie::new()?, 1_000_000);
+        for has_sent in [0, 30_000] {
+            let mut connection = hub.connect(ROOM);
+            let browser = &mut connection.browser;
+            browser.write_all(head.as_bytes()).await?;
+            browser.write_all(&vec![b'x'; has_sent]).await?;
+            until(browser, "</html>").await?;
+            let begun = Instant::now();
+            while !connection.serving.is_finished() && begun.elapsed() < 10 * TIME_TO_HEAR {
+                // It cannot be sent any more once the connection is closed.
+                let _ = connection.browser.write_u8(b'x').await;
+                sleep(NOW_AND_THEN).await;
+            }
+            let took = begun.elapsed();
+            assert!(took >= TIME_TO_HEAR, "{took:?} after {has_sent} bytes");
+            assert!(
+                took <= TIME_TO_HEAR + NOW_AND_THEN,
+                "{took:?} after {has_sent} bytes"
+            );
+        }
+        Ok(())
+    }
+
     /// Nobody is waited for at the stop who has had an answer.
     #[tokio::test(start_paused = true)]
     async fn a_stop_does_not_wait_for_the_rest_of_what_is_refused() -> TestResult {
