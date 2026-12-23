@@ -813,11 +813,13 @@ impl Reader {
 /// The address `text` up to the name of its server. That is enough to find it in
 /// the file.
 fn shown(text: &str) -> String {
+    const ENDS: [char; 4] = ['/', '\\', '?', '#'];
     if text.contains('@') {
         return "…".to_owned();
     }
-    let start = text.find("://").map_or(0, |at| at + 3);
-    let end = text[start..].find(['/', '?', '#']);
+    let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
+    let start = scheme.map_or(0, |at| at + 3);
+    let end = text[start..].find(ENDS);
     end.map_or_else(
         || text.to_owned(),
         |end| format!("{}/…", &text[..start + end]),
@@ -1006,6 +1008,28 @@ no_repeats_within: 1m
         let ways = [
             ("webhook", "hooks.example.com/a/b", "`hooks.example.com/…`"),
             ("webhook", "hooks.example.com?a=b", "`hooks.example.com/…`"),
+            (
+                "webhook",
+                "hooks.example.com/a/b?to=http://x/a",
+                "`hooks.example.com/…`",
+            ),
+            (
+                "webhook",
+                "hooks.example.com?to=http://a/b",
+                "`hooks.example.com/…`",
+            ),
+            (
+                "webhook",
+                "hooks.example.com#://a/b",
+                "`hooks.example.com/…`",
+            ),
+            ("webhook", r"hooks.example.com\a\b", "`hooks.example.com/…`"),
+            (
+                "webhook",
+                r"hooks.example.com\://a/b",
+                "`hooks.example.com/…`",
+            ),
+            ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
             ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
             ("webhook", "example.com", "`example.com`"),
             ("webhook", "/a/b", "`/…`"),
@@ -1020,7 +1044,9 @@ no_repeats_within: 1m
             let problems = Settings::from_text(&file).err().unwrap_or_default();
             let said = text(&problems);
             assert!(said.contains(expected), "{address}: {said}");
-            assert!(!said.contains("a/b") && !said.contains("a=b"), "{said}");
+            for behind in ["a/b", "a=b", r"a\b", "to="] {
+                assert!(!said.contains(behind), "{said}");
+            }
         }
     }
 
