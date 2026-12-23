@@ -212,6 +212,37 @@ async fn entities_can_be_left_out() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_kind_that_is_never_recorded_stays_out_whatever_is_included() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let settings = RecorderSettings {
+        include: Choice {
+            entity_ids: ["person.ada".to_owned()].into(),
+            kinds: ["person".to_owned(), "light".to_owned()].into(),
+            globs: vec!["*ada*".to_owned()],
+        },
+        never: ["person".to_owned()].into(),
+        ..settings()
+    };
+    // One that is there at the start, and one that comes later.
+    let ada = add(&home, "person", "Ada")?;
+    home.report(&ada, "home", Attributes::new())?;
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    home.report(&ada, "not_home", Attributes::new())?;
+    let ben = add(&home, "person", "Ben")?;
+    home.report(&ben, "home", Attributes::new())?;
+    let lamp = add(&home, "light", "Ada")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&recorder.history(), &lamp, 2).await?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, [&*lamp]);
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_name_and_a_removal_are_written_down() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
