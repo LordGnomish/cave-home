@@ -10,7 +10,7 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -219,20 +219,23 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match role {
+    let begins = match role {
         // Also what `run` prints: nothing about roles for the household.
-        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
-        ServeRole::Agent | ServeRole::Etcd => println!(
+        ServeRole::Server => "Starting your home (Ctrl-C to stop)…".to_owned(),
+        ServeRole::Agent | ServeRole::Etcd => format!(
             "Starting your home as an {} node (Ctrl-C to stop)…",
             role.as_str()
         ),
-    }
+    };
+    // Where there is no room for it, as in a file on a full disk, this line is
+    // lost like those of the log, and the home starts.
+    let _ = writeln!(io::stdout(), "{begins}");
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cave-home: {e}");
+            let _ = writeln!(io::stderr(), "cave-home: {e}");
             ExitCode::FAILURE
         }
     }
