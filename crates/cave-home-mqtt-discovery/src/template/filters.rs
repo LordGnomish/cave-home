@@ -4,7 +4,7 @@
 //! `serialization.py`, release 2026.5.2). What is the same in the engine is
 //! the engine's.
 
-use super::{TO_JSON_SPACED, option};
+use super::{MAX_PRODUCT, TO_JSON_SPACED, option};
 use crate::text;
 use minijinja::value::{Kwargs, Rest, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, Value, filters, tests};
@@ -352,7 +352,7 @@ fn all(values: &[Value]) -> Value {
     }
 }
 
-/// `a * b` for two numbers. Python would repeat a text or a list.
+/// `a * b`: of two numbers, or a text as often as the number says.
 fn times(a: &Value, b: &Value) -> Result<Value, Error> {
     if a.is_undefined() || b.is_undefined() {
         return Err(missing());
@@ -360,17 +360,28 @@ fn times(a: &Value, b: &Value) -> Result<Value, Error> {
     let whole = |value: &Value| {
         let is_whole = value.is_integer() || value.kind() == ValueKind::Bool;
         is_whole
-            .then(|| i64::try_from(value.clone()).ok())
+            .then(|| i128::try_from(value.clone()).ok())
             .flatten()
     };
-    if let Some(product) = whole(a).zip(whole(b)).and_then(|(a, b)| a.checked_mul(b)) {
+    let numbers = whole(a).zip(whole(b));
+    if let Some(product) = numbers.and_then(|(a, b)| a.checked_mul(b)) {
         return Ok(product.into());
     }
     let part = |value: &Value| (value.kind() != ValueKind::String).then(|| number(value));
-    match (part(a).flatten(), part(b).flatten()) {
-        (Some(a), Some(b)) => Ok((a * b).into()),
-        _ => Err(failed("this is no product of numbers")),
+    if let (Some(a), Some(b)) = (part(a).flatten(), part(b).flatten()) {
+        return Ok((a * b).into());
     }
+    let (text, count) = match (a.as_str(), b.as_str()) {
+        (Some(text), None) => (text, whole(b)),
+        (None, Some(text)) => (text, whole(a)),
+        _ => return Err(failed("these cannot be multiplied")),
+    };
+    let count = count.ok_or_else(|| failed("a text is there a whole number of times"))?;
+    let count = usize::try_from(count.max(0)).unwrap_or(usize::MAX);
+    if text.len().saturating_mul(count) > MAX_PRODUCT {
+        return Err(failed("this is too long"));
+    }
+    Ok(text.repeat(count).into())
 }
 
 /// The order of two numbers or two texts.

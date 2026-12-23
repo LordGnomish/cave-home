@@ -200,31 +200,25 @@ fn a_template_has_an_end_and_a_size() {
         "{% set value = [value, value] %}".repeat(40)
     );
     assert_eq!(read(&nested, "x"), "Large");
-    // How often a text is repeated is for the template to say, not for the
-    // message. There a product is one of numbers.
+    // A product is one of numbers, or of a short text and a number.
     let product = "{{ value_json.t * value_json.n }}";
     assert_eq!(read(product, r#"{"t": 1.5, "n": 3}"#), "4.5");
-    assert_eq!(read(product, r#"{"t": "ab", "n": 3}"#), "Failed");
+    assert_eq!(read(product, r#"{"t": "ab", "n": 3}"#), "ababab");
+    assert_eq!(read(product, r#"{"t": 3, "n": "ab"}"#), "ababab");
+    assert_eq!(read(product, r#"{"t": "ab", "n": -3}"#), "");
+    assert_eq!(read(product, r#"{"t": "ab", "n": 512}"#).len(), MAX_PRODUCT);
+    assert_eq!(read(product, r#"{"t": "ab", "n": 513}"#), "Failed");
+    assert_eq!(read(product, r#"{"t": "ab", "n": 1.0}"#), "Failed");
+    assert_eq!(read(product, r#"{"t": "ab", "n": "2"}"#), "Failed");
     assert_eq!(read(product, r#"{"t": 3, "n": [1]}"#), "Failed");
+    let again = "{{ (value * 1000 * 1000 * 1000) | length }}";
+    assert_eq!(read(again, "a"), "Failed");
+    let large = "{{ value_json.n * 1000000000 * 1000000000000 }}";
+    assert_eq!(read(large, r#"{"n": 5}"#), "5000000000000000000000");
     assert_eq!(read("{{ value is string * value }}", "1"), "Unknown");
     assert_eq!(read("{{ value * value is string }}", "1"), "Unknown");
-    assert_eq!(read("{{ value * 3 }}", "ab"), "ababab");
-    assert_eq!(read("{{ value * 90000000 }}", "ab"), "Failed");
-    assert_eq!(
-        read(
-            "{{ value_json.n * 1000 }}",
-            &format!(r#"{{"n": 2, "x": [{}1]}}"#, "1,".repeat(100))
-        ),
-        "2000"
-    );
-    let twice = "{% set a = value * 3000 %}{% set b = a ~ a %}{{ b | length }}";
-    assert_eq!(read(twice, "ab"), "12000");
-    assert_eq!(read(twice, &"ab".repeat(500)), "Failed");
-    // The longest text in the message counts, wherever it is.
-    let many = "{{ (value_json.a[0].b * 3000) | length }}";
-    assert_eq!(read(many, r#"{"a": [{"b": "xy"}]}"#), "6000");
-    let long = format!(r#"{{"a": [{{"b": "{}"}}]}}"#, "x".repeat(5000));
-    assert_eq!(read(many, &long), "Failed");
+    let chain = format!("{{{{ 1{} }}}}", " * 1".repeat(90));
+    assert_eq!(read(&chain, ""), "1");
     // Steps.
     let list = format!("[{}1]", "1,".repeat(3000));
     let loops = "{% for a in value_json %}{% for b in value_json %}{{ b }}{% endfor %}{% endfor %}";

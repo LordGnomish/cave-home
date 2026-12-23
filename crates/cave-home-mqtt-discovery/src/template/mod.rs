@@ -24,7 +24,7 @@ mod filters;
 mod tokens;
 
 pub use check::Fault;
-use check::{Checked, Size, check};
+use check::{Checked, check};
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, UndefinedBehavior, Value};
 use serde_json::Value as Json;
@@ -46,6 +46,9 @@ const MAX_MADE: u64 = 4 * 1024 * 1024;
 
 /// The most bytes a result can have.
 const MAX_RESULT: usize = 256 * 1024;
+
+/// The most bytes a text times a number can have.
+const MAX_PRODUCT: usize = 1024;
 
 /// Filters a template can use.
 const FILTERS: [&str; 40] = [
@@ -145,8 +148,6 @@ pub struct Said<'m> {
 struct Parsed {
     json: Json,
     value: Value,
-    /// The bytes of the longest text or list in it.
-    longest: u64,
 }
 
 impl<'m> Said<'m> {
@@ -169,25 +170,10 @@ impl<'m> Said<'m> {
             let json: Json = serde_json::from_str(self.text).ok()?;
             Some(Parsed {
                 value: Value::from_serialize(&json),
-                longest: longest(&json),
                 json,
             })
         };
         self.json.get_or_init(parse).as_ref()
-    }
-}
-
-/// The bytes of the longest text or list in `json`, roughly.
-fn longest(json: &Json) -> u64 {
-    match json {
-        Json::Null | Json::Bool(_) => 5,
-        Json::Number(_) => 25,
-        Json::String(text) => u64::try_from(text.len()).unwrap_or(u64::MAX),
-        Json::Array(list) => {
-            let own = u64::try_from(list.len()).unwrap_or(u64::MAX);
-            own.max(list.iter().map(longest).max().unwrap_or_default())
-        }
-        Json::Object(map) => map.values().map(longest).max().unwrap_or_default(),
     }
 }
 
@@ -211,7 +197,7 @@ pub struct Template {
     /// calculate.
     source: Arc<str>,
     /// `None` if there is nothing to calculate.
-    size: Option<(Size, bool)>,
+    copies: Option<u64>,
 }
 
 impl Template {
@@ -227,21 +213,17 @@ impl Template {
         if !["{{", "{%", "{#"].iter().any(|sign| text.contains(sign)) {
             return Ok(Self {
                 source: text.into(),
-                size: None,
+                copies: None,
             });
         }
-        let Checked {
-            source,
-            size,
-            reads_all,
-        } = check(text, own)?;
+        let Checked { source, copies } = check(text, own)?;
         // Read once now, so that one with a mistake is found now.
         ENGINE
             .template_from_str(&source)
             .map_err(|_| Fault::Broken)?;
         Ok(Self {
             source: source.into(),
-            size: Some((size, reads_all)),
+            copies: Some(copies),
         })
     }
 
@@ -250,25 +232,16 @@ impl Template {
     /// # Errors
     /// It has no result for it.
     pub fn read(&self, said: &Said<'_>, mut variables: Variables) -> Result<String, NoResult> {
-        let Some((size, reads_all)) = self.size else {
+        let Some(copies) = self.copies else {
             return Ok(self.source.to_string());
         };
         let length = u64::try_from(said.text.len()).unwrap_or(u64::MAX);
-        let parsed = said.parsed();
-        let longest = if reads_all {
-            length
-        } else {
-            parsed.map_or(0, |parsed| parsed.longest)
-        };
-        let made = size
-            .copies
-            .saturating_mul(length)
-            .saturating_add(size.repeated.saturating_mul(longest));
+        let made = copies.saturating_mul(length);
         if made > MAX_MADE {
             return Err(NoResult::Failed);
         }
         variables.insert("value", Value::from(said.text));
-        if let Some(parsed) = parsed {
+        if let Some(parsed) = said.parsed() {
             variables.insert("value_json", parsed.value.clone());
         }
         self.run(variables)
@@ -279,7 +252,7 @@ impl Template {
     /// # Errors
     /// It has no result for it.
     pub fn write(&self, value: Value, mut variables: Variables) -> Result<String, NoResult> {
-        if self.size.is_none() {
+        if self.copies.is_none() {
             return Ok(self.source.to_string());
         }
         variables.entry("value").or_insert(value);

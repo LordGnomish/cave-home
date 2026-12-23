@@ -23,11 +23,6 @@ const TAGS: [&str; 7] = ["if", "elif", "else", "endif", "for", "endfor", "set"];
 /// kind of the device.
 const NAMES: [&str; 5] = ["value", "value_json", "entity_id", "name", "loop"];
 
-/// Filters and functions whose result is a number.
-const NUMBERS: [&str; 8] = [
-    "float", "int", "round", "abs", "length", "count", "add", "multiply",
-];
-
 /// Where the two sides of a comparison end.
 const WORDS: [&str; 12] = [
     "and", "or", "not", "if", "elif", "else", "in", "is", "set", "for", "true", "false",
@@ -44,48 +39,13 @@ pub enum Fault {
     Large,
 }
 
-/// How much a template makes out of what it is given, in copies of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Size {
-    /// Copies of the whole message.
-    pub copies: u64,
-    /// Copies of the longest text in the message: `text * 1000` is a thousand
-    /// of it.
-    pub repeated: u64,
-}
-
-impl Size {
-    const ONE: Self = Self {
-        copies: 1,
-        repeated: 0,
-    };
-
-    const fn and(self, other: Self) -> Self {
-        Self {
-            copies: self.copies.saturating_add(other.copies),
-            repeated: self.repeated.saturating_add(other.repeated),
-        }
-    }
-
-    const fn times(self, factor: u64) -> Self {
-        Self {
-            copies: self.copies,
-            repeated: self
-                .repeated
-                .saturating_add(self.copies)
-                .saturating_mul(factor),
-        }
-    }
-}
-
 /// A template that can be used.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Checked {
     /// What the engine is given: each `a < b` has become a call.
     pub source: String,
-    pub size: Size,
-    /// Whether it looks at the message as a whole, as a text.
-    pub reads_all: bool,
+    /// How many copies of what it is given it can make.
+    pub copies: u64,
 }
 
 /// Look at `template`, which can use the names `own` besides those every
@@ -107,7 +67,7 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
         opposites(&block.tokens, &mut edits);
         sizes.take(block);
     }
-    if sizes.total.copies > MAX_COPIES {
+    if sizes.total > MAX_COPIES {
         return Err(Fault::Large);
     }
     for (name, place) in &sizes.free {
@@ -118,9 +78,8 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
         }
     }
     Ok(Checked {
-        reads_all: sizes.free.iter().any(|(name, _)| *name == "value"),
         source: edited(template, edits),
-        size: sizes.total,
+        copies: sizes.total,
     })
 }
 
@@ -237,12 +196,11 @@ fn is_product(tokens: &[Token<'_>], index: usize) -> bool {
         && !tokens.get(index + 1).is_some_and(|next| next.is('*'))
 }
 
-/// Turn every `a * b` in `tokens` that could repeat a text into
-/// `_times(a, b)`, which takes only numbers. How long a text times a number
-/// becomes, only the message could say.
+/// Turn every `a * b` in `tokens` into `_times(a, b)`. A text times a number is
+/// the text so many times, and there it has an end.
 fn products(tokens: &[Token<'_>], edits: &mut Vec<Edit>) -> Result<(), Fault> {
     for (index, token) in tokens.iter().enumerate() {
-        if !is_product(tokens, index) || repeats(tokens, index).is_some() {
+        if !is_product(tokens, index) {
             continue;
         }
         let is_value = |token: &Token<'_>| {
@@ -384,8 +342,8 @@ fn edited(template: &str, mut edits: Vec<Edit>) -> String {
 /// How large the names of a template are.
 #[derive(Default)]
 struct Sizes<'t> {
-    names: HashMap<&'t str, Size>,
-    total: Size,
+    names: HashMap<&'t str, u64>,
+    total: u64,
     /// The names it uses without having set them, and whether each is called.
     free: Vec<(&'t str, bool)>,
 }
@@ -405,7 +363,7 @@ impl<'t> Sizes<'t> {
         };
         let from = sets.map_or_else(|| usize::from(tag.is_some()), |place| place + 1);
         let size = self.size(&tokens[from..]);
-        self.total = self.total.and(size);
+        self.total = self.total.saturating_add(size);
         if let Some(place) = sets {
             for name in tokens[1..place].iter().filter(|t| t.kind == Kind::Name) {
                 self.names.insert(name.text, size);
@@ -413,10 +371,9 @@ impl<'t> Sizes<'t> {
         }
     }
 
-    /// How large what `tokens` say can become.
-    fn size(&mut self, tokens: &[Token<'t>]) -> Size {
-        let mut size = Size::default();
-        let mut factor = 1_u64;
+    /// How many copies what `tokens` say can have.
+    fn size(&mut self, tokens: &[Token<'t>]) -> u64 {
+        let mut size = 0_u64;
         for (index, token) in tokens.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|place| tokens.get(place));
             let next = tokens.get(index + 1);
@@ -442,77 +399,12 @@ impl<'t> Sizes<'t> {
                             self.free.push((token.text, is_called));
                         }
                     }
-                    size = size.and(known.unwrap_or(Size::ONE));
+                    size = size.saturating_add(known.unwrap_or(1));
                 }
-                // The others are of numbers (`products`).
-                Kind::Sign('*') if is_product(tokens, index) => {
-                    factor = factor.saturating_mul(repeats(tokens, index).unwrap_or(1));
-                }
-                Kind::Text | Kind::Number => size = size.and(Size::ONE),
+                Kind::Text | Kind::Number => size = size.saturating_add(1),
                 Kind::Sign(_) => {}
             }
         }
-        if factor > 1 { size.times(factor) } else { size }
+        size
     }
-}
-
-/// How often the product at `index` can repeat a text: `text * 3` is one text
-/// three times. `None` if nobody can say, because neither side is surely a
-/// number.
-fn repeats(tokens: &[Token<'_>], index: usize) -> Option<u64> {
-    let depth = tokens[index].depth;
-    let is_side = |token: &&Token<'_>| {
-        token.depth > depth
-            || token.depth == depth
-                && match token.kind {
-                    Kind::Name => !WORDS.contains(&token.text),
-                    Kind::Sign(sign) => matches!(sign, '.' | '|' | '(' | ')' | '[' | ']'),
-                    Kind::Text | Kind::Number => true,
-                }
-    };
-    let mut left: Vec<&Token<'_>> = tokens[..index].iter().rev().take_while(is_side).collect();
-    left.reverse();
-    let right: Vec<&Token<'_>> = tokens[index + 1..].iter().take_while(is_side).collect();
-    let literal = |side: &[&Token<'_>]| match side {
-        [token] if token.kind == Kind::Number => {
-            // One with a point repeats nothing.
-            Some(token.text.parse::<u64>().unwrap_or(1).max(1))
-        }
-        _ => None,
-    };
-    match (is_number(&left), is_number(&right)) {
-        (true, true) => Some(1),
-        _ => literal(&left).or_else(|| literal(&right)),
-    }
-}
-
-/// Whether what `side` says is a number, or an error.
-fn is_number(side: &[&Token<'_>]) -> bool {
-    let Some(first) = side.first() else {
-        // A sign stands there: `-3 * 4`.
-        return true;
-    };
-    if let [only] = side {
-        return only.kind == Kind::Number;
-    }
-    let ends_in = |text: &str| NUMBERS.contains(&text);
-    let filter = side
-        .windows(2)
-        .rev()
-        .find(|pair| pair[0].depth == first.depth && pair[0].is('|'));
-    if let Some(pair) = filter {
-        return ends_in(pair[1].text);
-    }
-    let is_call = first.kind == Kind::Name && side[1].is('(');
-    if is_call {
-        return ends_in(first.text);
-    }
-    // `(x - 32)`: only numbers have a difference or a quotient.
-    first.is('(')
-        && side
-            .last()
-            .is_some_and(|last| last.is(')') && last.depth == first.depth)
-        && side[1..]
-            .iter()
-            .any(|token| token.depth == first.depth + 1 && (token.is('-') || token.is('/')))
 }
