@@ -7,7 +7,7 @@ use crate::cemi::{Cemi, Message};
 use crate::knxip::{Endpoint, Frame, Status, Transport};
 use crate::line::tunnel::{News, Tunnel};
 use crate::line::{NotSent, Times, Trouble};
-use crate::{GroupTelegram, IndividualAddress};
+use crate::{GroupService, GroupTelegram, IndividualAddress, Payload};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use tokio::time::Instant;
 
@@ -248,8 +248,15 @@ fn a_late_confirmation_is_not_mistaken_for_another() -> TestResult {
     talk.wants(2, telegram(2)?);
     talk.acks(1);
     talk.confirms(telegram(1)?, 0, false)?;
+    // The same group, and another value, or another service.
+    let mut off = telegram(2)?;
+    off.payload = Payload::Small(0);
+    talk.confirms(off, 1, false)?;
+    let mut answer = telegram(2)?;
+    answer.service = GroupService::Response;
+    talk.confirms(answer, 2, false)?;
     assert_eq!(talk.news(), []);
-    talk.confirms(telegram(2)?, 1, false)?;
+    talk.confirms(telegram(2)?, 3, false)?;
     assert_eq!(talk.news(), [News::Sent(2)]);
     Ok(())
 }
