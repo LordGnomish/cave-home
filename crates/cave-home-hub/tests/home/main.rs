@@ -5,4 +5,5 @@
 mod entities;
 mod restart;
 mod rooms;
+mod services;
 mod support;

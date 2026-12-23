@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home still knows after a restart, and the file it is in.
 
-use crate::support::{Scratch, TestError, TestResult, attributes, device, entity};
+use crate::support::{Scratch, TestError, TestResult, WAIT, attributes, device, entity};
 use cave_home_hub::{Attributes, DeviceInfo, FILE_NAME, Home, HomeConfig, HomeError, NewEntity};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-/// Upper bound for what happens by itself. No test expects it to be quick.
-const WAIT: Duration = Duration::from_secs(60);
 
 /// A file of version 1 with everything that can be in it: a home that was
 /// written by an earlier start.

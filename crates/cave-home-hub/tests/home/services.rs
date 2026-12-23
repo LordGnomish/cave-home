@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The services of the home, which are those of Home Assistant. What it does
+//! is quoted from its source (Apache-2.0), release 2026.5.2: `helpers/service.py`,
+//! `helpers/config_validation.py`, `components/light/__init__.py`,
+//! `components/switch/__init__.py`, `components/homeassistant/__init__.py`.
+
+use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes, within};
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Control, ControlError, Event, HassError, Home, ListenerHandle,
+};
+use serde_json::{Value, json};
+use std::num::NonZeroU8;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use tokio::sync::Barrier;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+/// Switch on, as the device likes.
+const ON: Command = Command::TurnOn { brightness: None };
+
+/// Switch on with `brightness`, which is not 0.
+const fn on(brightness: u8) -> Command {
+    Command::TurnOn {
+        brightness: NonZeroU8::new(brightness),
+    }
+}
+
+/// Call `service`, `light.turn_on` say, with `data`.
+async fn call(home: &Home, service: &str, data: Value) -> Result<(), HassError> {
+    let (domain, service) = service.split_once('.').unwrap_or_default();
+    let services = home.services();
+    services
+        .call(domain, service, Some(data), None, false)
+        .await
+        .map(drop)
+}
+
+/// Everything `asked` has been asked for since the last look.
+fn since(asked: &mut UnboundedReceiver<Command>) -> Vec<Command> {
+    std::iter::from_fn(|| asked.try_recv().ok()).collect()
+}
+
+/// Add an entity of `domain` that is there and called `name`. Returns its id
+/// and what it is asked for.
+fn add(
+    home: &Home,
+    domain: &str,
+    name: &str,
+) -> Result<(String, UnboundedReceiver<Command>), TestError> {
+    let (control, asked) = notes();
+    let id = home.add_entity(entity(domain, name, name), control)?;
+    home.report(&id, "off", Attributes::new())?;
+    Ok((id, asked))
+}
+
+/// The service calls the home hears of from now on, as `domain.service` and
+/// the ids they are for.
+fn calls(home: &Home) -> (ListenerHandle, Receiver<(String, Value)>) {
+    let (sender, heard) = channel();
+    let listening = home.bus().async_listen_dyn(
+        "call_service",
+        Arc::new(move |event: &Event| {
+            let name = |key: &str| event.data[key].as_str().unwrap_or_default().to_owned();
+            let service = format!("{}.{}", name("domain"), name("service"));
+            let _ = sender.send((service, event.data["service_data"]["entity_id"].clone()));
+        }),
+    );
+    (listening, heard)
+}
+
+#[tokio::test]
+async fn a_service_asks_the_device_and_the_state_follows_its_report() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (lamp, mut asked) = add(&home, "light", "lamp")?;
+    let data = || json!({ "entity_id": lamp.as_str() });
+
+    call(&home, "light.turn_on", data()).await?;
+    assert_eq!(since(&mut asked), [ON]);
+    // The lamp has been asked, and has not said that it is on.
+    assert!(home.states().is_state(&lamp, "off"));
+    home.report(&lamp, "on", Attributes::new())?;
+    assert!(home.states().is_state(&lamp, "on"));
+
+    call(&home, "light.turn_off", data()).await?;
+    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    assert!(home.states().is_state(&lamp, "on"));
+    Ok(())
+}
+
+/// `LightEntity.async_toggle` and `ToggleEntity.async_toggle`: off if it is
+/// on, on if it is not, or if nobody knows.
+#[tokio::test]
+async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for domain in ["light", "switch"] {
+        let toggle = format!("{domain}.toggle");
+        let (control, mut asked) = notes();
+        let id = home.add_entity(entity(domain, "1", "thing"), control)?;
+        let data = || json!({ "entity_id": id.as_str() });
+        call(&home, &toggle, data()).await?;
+        assert_eq!(since(&mut asked), [ON], "{domain}: nobody knows");
+        home.report(&id, "on", Attributes::new())?;
+        call(&home, &toggle, data()).await?;
+        // The report of that is still on its way.
+        call(&home, &toggle, data()).await?;
+        assert_eq!(since(&mut asked), [Command::TurnOff, Command::TurnOff]);
+        home.report(&id, "off", Attributes::new())?;
+        call(&home, &toggle, data()).await?;
+        assert_eq!(since(&mut asked), [ON]);
+    }
+    // A light may be given its brightness on the way: only when it goes on.
+    let data = || json!({ "entity_id": "light.thing", "brightness": 40 });
+    let (control, mut asked) = notes();
+    home.add_entity(entity("light", "1", "thing"), control)?;
+    call(&home, "light.toggle", data()).await?;
+    assert_eq!(since(&mut asked), [on(40)]);
+    home.report("light.thing", "on", attributes([("brightness", json!(40))]))?;
+    call(&home, "light.toggle", data()).await?;
+    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    Ok(())
+}
+
+/// `VALID_BRIGHTNESS`: a whole number, 0 to 255, what is beyond is cut off.
+/// `VALID_BRIGHTNESS_PCT` and `preprocess_turn_on_alternatives`: 0 to 100,
+/// `round(255 * brightness_pct / 100)`, which in Python goes to the even
+/// neighbour of two. "If brightness is set to 0, this service will turn the
+/// light off" (`async_handle_light_on_service`).
+#[tokio::test]
+async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (lamp, mut asked) = add(&home, "light", "lamp")?;
+    let cases = [
+        ("brightness", json!(1), on(1)),
+        ("brightness", json!(128), on(128)),
+        ("brightness", json!(255), on(255)),
+        ("brightness", json!(256), on(255)),
+        ("brightness", json!(1e300), on(255)),
+        ("brightness", json!(12.9), on(12)),
+        ("brightness", json!(0.9), Command::TurnOff),
+        ("brightness", json!(0), Command::TurnOff),
+        ("brightness", json!(-5), Command::TurnOff),
+        ("brightness_pct", json!(100), on(255)),
+        ("brightness_pct", json!(90), on(230)),  // 229.5
+        ("brightness_pct", json!(70), on(178)),  // 178.5
+        ("brightness_pct", json!(50), on(128)),  // 127.5
+        ("brightness_pct", json!(30), on(76)),   // 76.5
+        ("brightness_pct", json!(33.3), on(85)), // 84.915
+        ("brightness_pct", json!(1), on(3)),     // 2.55
+        ("brightness_pct", json!(0.1), Command::TurnOff),
+        ("brightness_pct", json!(0), Command::TurnOff),
+    ];
+    for (name, value, expected) in cases {
+        let data = json!({ "entity_id": lamp.as_str(), name: value });
+        for service in ["light.turn_on", "light.toggle"] {
+            call(&home, service, data.clone()).await?;
+            assert_eq!(since(&mut asked), [expected], "{service} {data}");
+        }
+    }
+    Ok(())
+}
+
+/// The schemas take nothing they do not know (`make_entity_service_schema`,
+/// `vol.PREVENT_EXTRA`), and a call that they refuse is no call.
+#[tokio::test]
+async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (_lamp, mut lamp) = add(&home, "light", "lamp")?;
+    let (_plug, mut plug) = add(&home, "switch", "plug")?;
+    let (_listening, heard) = calls(&home);
+    let with = |key: &str, value: Value| json!({ "entity_id": "light.lamp", key: value });
+    let cases = [
+        ("light.turn_on", Value::Null),
+        ("light.turn_on", json!({})),
+        ("light.turn_on", json!("light.lamp")),
+        ("light.turn_on", json!(["light.lamp"])),
+        ("light.turn_on", json!({ "entity_id": null })),
+        ("light.turn_on", json!({ "entity_id": 5 })),
+        (
+            "light.turn_on",
+            json!({ "entity_id": { "id": "light.lamp" } }),
+        ),
+        ("light.turn_on", json!({ "entity_id": "" })),
+        ("light.turn_on", json!({ "entity_id": "lamp" })),
+        (
+            "light.turn_on",
+            json!({ "entity_id": "light.lamp,, light.other" }),
+        ),
+        (
+            "light.turn_on",
+            json!({ "entity_id": ["light.lamp", "the lamp"] }),
+        ),
+        ("light.turn_on", json!({ "entity_id": ["light.lamp", 5] })),
+        // Only alone.
+        ("light.turn_on", json!({ "entity_id": ["all"] })),
+        ("light.turn_on", with("brightness", json!("5"))),
+        ("light.turn_on", with("brightness", json!(true))),
+        ("light.turn_on", with("brightness", Value::Null)),
+        ("light.turn_on", with("brightness_pct", json!(100.5))),
+        ("light.turn_on", with("brightness_pct", json!(-1))),
+        (
+            "light.turn_on",
+            json!({ "entity_id": "light.lamp", "brightness": 5, "brightness_pct": 5 }),
+        ),
+        ("light.turn_on", with("colour", json!("red"))),
+        // Home Assistant has these. This home does not yet, and says so.
+        ("light.turn_on", with("transition", json!(2))),
+        ("light.turn_on", with("rgb_color", json!([1, 2, 3]))),
+        ("light.turn_on", json!({ "area_id": "kitchen" })),
+        ("light.turn_on", with("device_id", json!("1"))),
+        ("light.turn_off", with("brightness", json!(5))),
+        (
+            "switch.turn_on",
+            json!({ "entity_id": "switch.plug", "brightness": 5 }),
+        ),
+        ("switch.toggle", json!({})),
+        ("homeassistant.turn_on", json!({ "entity_id": "the lamp" })),
+        ("homeassistant.turn_on", json!({ "entity_id": "all" })),
+        ("homeassistant.turn_off", json!([])),
+    ];
+    for (service, data) in cases {
+        let refused = call(&home, service, data.clone()).await;
+        let Err(HassError::ServiceValidationError(message)) = refused else {
+            return Err(format!("{service} {data}: {refused:?}").into());
+        };
+        assert!(message.starts_with(service), "{message}");
+        assert_eq!(since(&mut lamp), [], "{service} {data}");
+        assert_eq!(since(&mut plug), [], "{service} {data}");
+        assert_eq!(heard.try_iter().count(), 0, "{service} {data}");
+    }
+    // It says what it does not take.
+    let refused = call(&home, "light.turn_on", with("transition", json!(2))).await;
+    let message = refused.err().ok_or("it was called")?.to_string();
+    assert!(message.contains("`transition`"), "{message}");
+    Ok(())
+}
+
+/// `comp_entity_ids`: one id, several with commas between them, a list, `all`
+/// or `none`, in small letters or not. A set, so nobody is asked twice.
+#[tokio::test]
+async fn a_call_is_for_one_entity_or_several_or_all_of_the_domain() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (_, mut a) = add(&home, "light", "a")?;
+    let (_, mut b) = add(&home, "light", "b")?;
+    let (_, mut plug) = add(&home, "switch", "plug")?;
+    let cases = [
+        (json!("light.a"), 1, 0),
+        (json!(["light.b"]), 0, 1),
+        (json!("light.a, LIGHT.B "), 1, 1),
+        (json!(["light.a", "Light.b", "light.a"]), 1, 1),
+        (json!("all"), 1, 1),
+        (json!("ALL"), 1, 1),
+        (json!("none"), 0, 0),
+        (json!([]), 0, 0),
+    ];
+    for (ids, for_a, for_b) in cases {
+        call(&home, "light.turn_on", json!({ "entity_id": ids })).await?;
+        assert_eq!(since(&mut a), vec![ON; for_a], "{ids}");
+        assert_eq!(since(&mut b), vec![ON; for_b], "{ids}");
+        assert_eq!(since(&mut plug), [], "{ids}");
+    }
+    Ok(())
+}
+
+/// `_resolve_entity_service_call_entities` takes the entities of the domain
+/// that are available, logs which others were named, and the call goes on.
+#[tokio::test]
+async fn what_is_not_there_is_left_out_and_the_others_are_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    home.add_entity(entity("light", "before", "before"), notes().0)?;
+    home.stop().await?;
+
+    let home = scratch.home()?;
+    let (_, mut lamp) = add(&home, "light", "lamp")?;
+    let (gone, mut away) = add(&home, "light", "gone")?;
+    let (_, mut plug) = add(&home, "switch", "plug")?;
+    home.set_available(&gone, false)?;
+    let named = [
+        "light.ghost",
+        "switch.plug",
+        "light.gone",
+        "light.before",
+        "light.lamp",
+    ];
+    for ids in [json!(named), json!(named[..4]), json!("all")] {
+        for service in ["light.turn_on", "light.toggle", "light.turn_off"] {
+            call(&home, service, json!({ "entity_id": ids })).await?;
+        }
+        let expected = if ids == json!(named[..4]) {
+            vec![]
+        } else {
+            vec![ON, ON, Command::TurnOff]
+        };
+        assert_eq!(since(&mut lamp), expected, "{ids}");
+    }
+    assert_eq!(since(&mut away), []);
+    assert_eq!(since(&mut plug), []);
+
+    // It is back, though nobody knows its state yet.
+    home.set_available(&gone, true)?;
+    call(&home, "light.turn_on", json!({ "entity_id": gone })).await?;
+    assert_eq!(since(&mut away), [ON]);
+    Ok(())
+}
+
+/// A device that cannot be asked.
+struct Broken;
+
+impl Control for Broken {
+    fn command(&self, _command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async { Err(ControlError::Unreachable("its cable is out".to_owned())) })
+    }
+}
+
+/// `_async_handle_entity_calls` asks all of them and raises an error of one
+/// afterwards.
+#[tokio::test]
+async fn a_device_that_cannot_be_asked_fails_the_call_and_not_the_others() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (_, mut lamp) = add(&home, "light", "lamp")?;
+    home.add_entity(entity("light", "broken", "broken"), Some(Arc::new(Broken)))?;
+    let data = json!({ "entity_id": ["light.broken", "light.lamp"] });
+    let error = call(&home, "light.turn_on", data)
+        .await
+        .err()
+        .ok_or("it was asked")?;
+    let message = error.to_string();
+    assert!(message.contains("light.broken"), "{message}");
+    assert!(message.contains("its cable is out"), "{message}");
+    assert!(!message.contains("light.lamp"), "{message}");
+    assert_eq!(since(&mut lamp), [ON]);
+    Ok(())
+}
+
+/// Like an entity without the features a service needs (`ServiceNotSupported`
+/// in `_resolve_entity_service_call_entities`): an error if it was named, and
+/// then nobody is asked; left out of `all`.
+#[tokio::test]
+async fn an_entity_without_a_way_to_its_device_cannot_be_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (_, mut lamp) = add(&home, "light", "lamp")?;
+    home.add_entity(entity("light", "led", "led"), None)?;
+    let data = json!({ "entity_id": ["light.lamp", "light.led"] });
+    let error = call(&home, "light.turn_on", data)
+        .await
+        .err()
+        .ok_or("it was asked")?;
+    assert!(error.to_string().contains("light.led"), "{error}");
+    assert_eq!(since(&mut lamp), []);
+    call(&home, "light.turn_on", json!({ "entity_id": "all" })).await?;
+    assert_eq!(since(&mut lamp), [ON]);
+    Ok(())
+}
+
+/// Every device that could not be asked is in the error, in the same order at
+/// each call.
+#[tokio::test]
+async fn the_error_names_all_devices_that_could_not_be_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for name in ["d", "b", "a", "c"] {
+        home.add_entity(entity("light", name, name), Some(Arc::new(Broken)))?;
+    }
+    let data = json!({ "entity_id": "all" });
+    let error = call(&home, "light.turn_off", data)
+        .await
+        .err()
+        .ok_or("they were asked")?;
+    let expected = ["a", "b", "c", "d"]
+        .map(|name| format!("light.{name}: the device cannot be reached: its cable is out"))
+        .join("; ");
+    assert_eq!(error.to_string(), expected);
+    Ok(())
+}
+
+/// A device that has been asked when another one has been too.
+struct Together(Arc<Barrier>);
+
+impl Control for Together {
+    fn command(&self, _command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async {
+            self.0.wait().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn devices_are_asked_at_the_same_time() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let both = Arc::new(Barrier::new(2));
+    home.add_entity(
+        entity("light", "1", "one"),
+        Some(Arc::new(Together(both.clone()))),
+    )?;
+    home.add_entity(
+        entity("switch", "2", "two"),
+        Some(Arc::new(Together(both.clone()))),
+    )?;
+    home.add_entity(
+        entity("light", "3", "three"),
+        Some(Arc::new(Together(both))),
+    )?;
+    within(call(&home, "light.turn_on", json!({ "entity_id": "all" }))).await??;
+    let data = json!({ "entity_id": ["light.one", "switch.two"] });
+    within(call(&home, "homeassistant.turn_on", data)).await??;
+    Ok(())
+}
+
+/// `async_handle_turn_service`: one call for each domain that has the service,
+/// with the entities of that domain; the rest is logged.
+#[tokio::test]
+async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (_, mut lamp) = add(&home, "light", "lamp")?;
+    let (_, mut plug) = add(&home, "switch", "plug")?;
+    home.add_entity(entity("sensor", "1", "meter"), None)?;
+    let (_listening, heard) = calls(&home);
+    let ids = [
+        "switch.plug",
+        "sensor.meter",
+        "light.lamp",
+        "light.ghost",
+        "homeassistant.home",
+    ];
+    for (service, expected) in [
+        ("turn_on", ON),
+        ("toggle", ON),
+        ("turn_off", Command::TurnOff),
+    ] {
+        let general = format!("homeassistant.{service}");
+        call(&home, &general, json!({ "entity_id": ids })).await?;
+        assert_eq!(since(&mut lamp), [expected]);
+        assert_eq!(since(&mut plug), [expected]);
+        let calls: Vec<(String, Value)> = heard.try_iter().collect();
+        let passed_on = [
+            (
+                format!("light.{service}"),
+                json!(["light.ghost", "light.lamp"]),
+            ),
+            (format!("switch.{service}"), json!(["switch.plug"])),
+        ];
+        assert_eq!(calls[0].0, general);
+        assert_eq!(calls[1..], passed_on);
+    }
+
+    // What else is in the call goes with it, and has to fit.
+    let data = json!({ "entity_id": "light.lamp", "brightness": 7 });
+    call(&home, "homeassistant.turn_on", data).await?;
+    assert_eq!(since(&mut lamp), [on(7)]);
+    let data = json!({ "entity_id": "light.lamp, switch.plug", "brightness": 7 });
+    assert!(call(&home, "homeassistant.turn_on", data).await.is_err());
+    assert_eq!(since(&mut lamp), [on(7)]);
+    assert_eq!(since(&mut plug), []);
+
+    // For nobody: "cannot be called without a target", which is logged.
+    for data in [Value::Null, json!({}), json!({ "entity_id": [] })] {
+        call(&home, "homeassistant.turn_on", data).await?;
+    }
+    assert_eq!(since(&mut lamp), []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn these_are_the_services_of_a_home() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let services = home.services().services();
+    let mut names: Vec<String> = services
+        .iter()
+        .flat_map(|(domain, services)| services.keys().map(move |name| format!("{domain}.{name}")))
+        .collect();
+    names.sort();
+    let expected = [
+        "homeassistant.toggle",
+        "homeassistant.turn_off",
+        "homeassistant.turn_on",
+        "light.toggle",
+        "light.turn_off",
+        "light.turn_on",
+        "switch.toggle",
+        "switch.turn_off",
+        "switch.turn_on",
+    ];
+    assert_eq!(names, expected);
+    Ok(())
+}
