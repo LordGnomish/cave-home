@@ -372,6 +372,20 @@ impl Home {
         Ok(connections)
     }
 
+    /// Wait until the program has closed the connections that are gone, and
+    /// has room for a few new ones.
+    fn wait_for_room(&mut self) -> TestResult {
+        let begun = Instant::now();
+        while self.open_files()? > FILES - 8 {
+            self.expect_running()?;
+            if begun.elapsed() > WAIT {
+                return Err("the program has no room for new connections".into());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
     /// A lamp that signs in under `client_id`.
     fn lamp(&self, client_id: &str) -> Result<Lamp, TestError> {
         // CONNECT, MQTT 3.1.1 (§3.1): protocol name, protocol level 4, flags
@@ -484,6 +498,12 @@ fn the_program_goes_on_when_its_own_port_has_no_room_and_says_so_once() -> TestR
     home.expect_healthy()?;
     home.lamp("second")?.expect_served()?;
     first.expect_served()?;
+    // The program may have looked for one more connection right after that of
+    // `expect_healthy`, before it had closed those that are gone, and found
+    // no room again. It says that it can take connections when it has taken
+    // one since: here is one, now that there is room.
+    home.wait_for_room()?;
+    home.expect_healthy()?;
     home.wait_for(CAN_AGAIN)?;
     home.expect_running()?;
 
