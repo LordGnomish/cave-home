@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the server sends while a page is open.
 
-use crate::{FORM_TOKEN, TestResult, html, pages};
+use crate::{DEVICE_SIGN_IN, FORM_TOKEN, TestResult, furnished, html, pages};
 use cave_home_portal::area::{Domain, Entity};
+use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
+use cave_home_portal::page::HomeView;
+use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
+use cave_home_portal::view_mode::ViewMode;
 use cave_home_portal::viewmodel::EntityState;
 
 /// One event as the browser takes it from the stream: its kind and its data
@@ -94,6 +98,45 @@ fn a_change_is_the_tile_of_the_device() -> TestResult {
             .iter()
             .any(|one| one.get("value") == Some(FORM_TOKEN))
     );
+    Ok(())
+}
+
+/// An event has the tile that a page would have, but for one thing: where its
+/// form comes back to. The script enters that, and then leaves a tile alone
+/// that is the same as before. A new one would take the press of a finger that
+/// is on its button.
+#[test]
+fn the_tile_of_an_event_is_the_one_of_the_page() -> TestResult {
+    let (home, states) = furnished();
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let pages = pages(&theme, lang);
+        let page = pages.home(&HomeView {
+            home: &home,
+            dashboard: &auto_dashboard(&home, lang),
+            states: &states,
+            mode: ViewMode::default(),
+            device_sign_in: DEVICE_SIGN_IN,
+        });
+        let places = html::document(&page)?;
+        let places = places.all("li");
+        assert!(places.len() > home.entities().len(), "some are there twice");
+        for place in places {
+            let id = place.get("id").ok_or("a place without an id")?;
+            let entity = home
+                .entities()
+                .iter()
+                .find(|one| place.get("data-entity") == Some(&one.id))
+                .ok_or("a place without a device")?;
+            let action = |address: &str| format!("action=\"{address}\"");
+            let tile = pages.tile(entity, states.get(&entity.id)).replace(
+                &action(serving::ACTION),
+                &action(&format!("{}#{id}", serving::ACTION)),
+            );
+            let expected = format!("data-entity=\"{}\">{tile}</li>", entity.id);
+            assert!(page.contains(&expected), "{lang:?}: {id}");
+        }
+    }
     Ok(())
 }
 
