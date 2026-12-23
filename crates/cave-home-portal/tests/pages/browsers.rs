@@ -6,9 +6,12 @@
 //! (iOS 12.2) and later. What only newer ones have is easily used by mistake,
 //! because the browser on the desk has it. So everything the script uses is
 //! in a list here.
+//!
+//! A style sheet is easier: a browser leaves out what it does not know. It
+//! only needs something it does know in the same place.
 
 use crate::TestResult;
-use crate::serving::script;
+use crate::serving::{script, style_sheet};
 use std::collections::BTreeSet;
 
 /// What the script asks of a browser: signs, words, and names of others.
@@ -261,5 +264,74 @@ fn every_request_brings_the_sign_in_along_and_has_an_end() -> TestResult {
         );
         assert!(options.contains("signal: "), "{options}");
     }
+    Ok(())
+}
+
+/// A rule of a style sheet: for what, and its properties with their values.
+type Rule<'a> = (&'a str, Vec<(&'a str, &'a str)>);
+
+fn rules(sheet: &str) -> Vec<Rule<'_>> {
+    sheet
+        .split('}')
+        .filter_map(|rule| {
+            let (before, declarations) = rule.rsplit_once('{')?;
+            let selector = before.rsplit(['{', ';']).next()?.trim();
+            let declarations = declarations.split(';').filter_map(|one| {
+                let (property, value) = one.split_once(':')?;
+                Some((property.trim(), value.trim()))
+            });
+            Some((selector, declarations.collect()))
+        })
+        .collect()
+}
+
+/// `min()` is in Chrome 79 and Firefox 75, `dvh` and `anywhere` in Safari
+/// 15.4, and `sticky` has another name in Safari before 13.
+#[test]
+fn a_newer_value_has_an_older_one_in_front_of_it() -> TestResult {
+    let sheet = style_sheet()?;
+    let newer = ["min(", "dvh", "anywhere", "sticky"];
+    let is_new = |value: &str| {
+        let is_of_webkit = value.starts_with("-webkit-");
+        !is_of_webkit && newer.iter().any(|newer| value.contains(newer))
+    };
+    let mut found: BTreeSet<&str> = BTreeSet::new();
+    for (selector, declarations) in rules(&sheet) {
+        for (at, (property, value)) in declarations.iter().enumerate() {
+            if !is_new(value) {
+                continue;
+            }
+            found.extend(newer.into_iter().filter(|newer| value.contains(newer)));
+            let before = at.checked_sub(1).map(|at| declarations[at]);
+            let has_an_older_one =
+                before.is_some_and(|(name, value)| name == *property && !is_new(value));
+            assert!(has_an_older_one, "{selector}: {property}: {value}");
+        }
+    }
+    assert_eq!(found.len(), newer.len(), "{found:?}");
+    Ok(())
+}
+
+/// Safari before 14.1 and Chrome before 84 know `gap` in a grid and not in a
+/// row. The things in a row have margins there.
+#[test]
+fn a_row_does_without_gap() -> TestResult {
+    let sheet = style_sheet()?;
+    let (usual, older) = sheet
+        .split_once("@supports not (inset: 0) {")
+        .ok_or("nothing for older browsers")?;
+    let mut rows = BTreeSet::from([".scenes ul"]);
+    for (selector, declarations) in rules(usual) {
+        let has = |name: &str| declarations.iter().any(|(property, _)| *property == name);
+        if has("gap") && !declarations.contains(&("display", "grid")) {
+            rows.insert(selector);
+        }
+    }
+    assert!(rows.len() > 4, "{rows:?}");
+    let older = rules(older);
+    let (without, declarations) = older.first().ok_or("an empty block")?;
+    assert_eq!(*declarations, [("gap", "0")]);
+    let without: BTreeSet<&str> = without.split(',').map(str::trim).collect();
+    assert_eq!(without, rows);
     Ok(())
 }

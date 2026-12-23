@@ -53,7 +53,7 @@ fn file(end: &str) -> Result<File, Box<dyn std::error::Error>> {
     Ok(serving::file(address).ok_or("there is no such file")?)
 }
 
-fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
+pub fn style_sheet() -> Result<String, Box<dyn std::error::Error>> {
     let text = file("/portal-")?.body.into_owned();
     // Without its remarks.
     let mut rest = text.as_str();
