@@ -666,3 +666,177 @@ async fn a_password_stays_with_its_device() -> TestResult {
     assert_eq!(two.listeners(), 0);
     hub.stop().await
 }
+
+/// Wait until a line of the log has `text` in it.
+async fn says(log: &Log, text: &str) -> Result<String, TestError> {
+    within(text, async {
+        loop {
+            let found = log.lines().into_iter().find(|line| line.contains(text));
+            if let Some(line) = found {
+                return line;
+            }
+            a_moment().await;
+        }
+    })
+    .await
+}
+
+/// Each of the two has a key of its own. They are found again all the same, and
+/// nobody has to touch the settings.
+#[tokio::test]
+async fn two_devices_with_their_keys_swap_their_addresses() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let one = device("valve", VALVE).with_key([1; 32]).plug_in().await?;
+    let two = device("fan", FAN).with_key([2; 32]).plug_in().await?;
+    let entries = vec![with_key(&one, [1; 32]), with_key(&two, [2; 32])];
+    let hub = Hub::start_again(&scratch, entries.clone())?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let [(one, first), (two, second)] = reached(&hub, one, two).await?;
+    let on = || serde_json::json!({});
+    let mut one = one.plug_in_at(second).await?;
+    let mut two = two.plug_in_at(first).await?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    hub.call("switch.turn_on", "switch.valve", on()).await?;
+    assert!(one.is_told::<SwitchCommandRequest>().await?.state);
+    hub.call("switch.turn_on", "switch.fan", on()).await?;
+    assert!(two.is_told::<SwitchCommandRequest>().await?.state);
+    assert!(!log.lines().iter().any(|line| line.contains("key")));
+    hub.stop().await?;
+
+    // Also after a start, with the settings as they were.
+    let hub = Hub::start_again(&scratch, entries)?;
+    one.is_heard().await?;
+    two.is_heard().await?;
+    hub.until_it_is("switch.valve", "on").await?;
+    hub.until_it_is("switch.fan", "on").await?;
+    assert_eq!(hub.ids(), ["switch.fan", "switch.valve"]);
+    hub.stop().await
+}
+
+/// It says the address of the valve and does not have its key, but that of the
+/// entry it is at.
+#[tokio::test]
+async fn a_device_without_the_right_key_stays_out() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let one = device("valve", VALVE).with_key([1; 32]).plug_in().await?;
+    let two = device("fan", FAN).with_key([2; 32]).plug_in().await?;
+    let entries = vec![with_key(&one, [1; 32]), with_key(&two, [2; 32])];
+    let hub = Hub::start(&scratch, entries)?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let [_, (_, second)] = reached(&hub, one, two).await?;
+    let other = device("valve", VALVE).with_key([2; 32]);
+    let other = other.plug_in_at(second).await?;
+    says(&log, "has another key").await?;
+    assert_eq!(other.listeners(), 0);
+    assert_eq!(hub.state("switch.valve").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// A board breaks, and the next one breaks as well. The home knows the device by
+/// the first one all the time, and says so.
+#[tokio::test]
+async fn a_board_is_replaced_twice() -> TestResult {
+    let scratch = Scratch::new()?;
+    let [a, b, c] = [
+        "00:00:5E:00:53:71",
+        "00:00:5E:00:53:72",
+        "00:00:5E:00:53:73",
+    ];
+    let node = device("pump", a).plug_in().await?;
+    let mut config = at(&node);
+    let mut hub = Hub::start_again(&scratch, vec![config.clone()])?;
+    hub.until_it_is("switch.pump", "unknown").await?;
+    let known = hub.home.entities().get("switch.pump");
+    let (_, address) = node.unplug().await?;
+    hub.stop_adapter().await?;
+    for (before, now) in [(a, b), (b, c)] {
+        // The home was off when it was replaced.
+        let node = device("pump", now).plug_in_at(address).await?;
+        let (log, _listening) = Log::new();
+        let devices = vec![config.clone()];
+        let adapter = Esphome::start_in(scratch.path(), devices, hub.home.clone())?;
+        let line = says(&log, "if you have replaced").await?;
+        let advice = format!("write `mac: {now}` and `replaces: {a}` for it");
+        assert!(line.contains(&advice), "{before}: {line}");
+        assert_eq!(hub.state("switch.pump").as_deref(), Some("unavailable"));
+        adapter.stop().await;
+
+        config.mac = Some(now.parse()?);
+        config.replaces = Some(a.parse()?);
+        let devices = vec![config.clone()];
+        let adapter = Esphome::start_in(scratch.path(), devices, hub.home.clone())?;
+        hub.until_it_is("switch.pump", "unknown").await?;
+        assert_eq!(hub.home.entities().get("switch.pump"), known);
+        assert_eq!(hub.ids(), ["switch.pump"]);
+        adapter.stop().await;
+        node.unplug().await?;
+    }
+    hub.stop().await
+}
+
+/// It is a new device, and is to have names of its own.
+#[tokio::test]
+async fn a_new_device_at_an_old_address() -> TestResult {
+    let scratch = Scratch::new()?;
+    let node = device("fan", FAN).plug_in().await?;
+    let mut config = at(&node);
+    let hub = Hub::start_again(&scratch, vec![config.clone()])?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let (_, address) = node.unplug().await?;
+    hub.stop().await?;
+    let _node = device("valve", VALVE).plug_in_at(address).await?;
+    config.mac = Some(VALVE.parse()?);
+    let hub = Hub::start_again(&scratch, vec![config])?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    assert_eq!(hub.state("switch.fan").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// The valve had a key before the start, and its entry is gone. Somebody has to
+/// say that it is right without one.
+#[tokio::test]
+async fn a_key_is_remembered_after_a_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let node = device("valve", VALVE).with_key([1; 32]).plug_in().await?;
+    let entry = with_key(&node, [1; 32]);
+    let hub = Hub::start_again(&scratch, vec![entry.clone()])?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.stop().await?;
+    let (_, address) = node.unplug().await?;
+
+    let (log, _listening) = Log::new();
+    let without = device("valve", VALVE).plug_in().await?;
+    let mut config = at(&without);
+    let hub = Hub::start_again(&scratch, vec![config.clone()])?;
+    let line = says(&log, "had a key when").await?;
+    assert!(line.contains(&format!("write `mac: {VALVE}`")), "{line}");
+    assert_eq!(without.listeners(), 0);
+    hub.stop().await?;
+    config.mac = Some(VALVE.parse()?);
+    let hub = Hub::start_again(&scratch, vec![config])?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.stop().await?;
+    without.unplug().await?;
+
+    // In its own entry somebody has taken the key away on purpose, or has given
+    // it another one.
+    for key in [None, Some([9; 32])] {
+        let mut setup = device("valve", VALVE);
+        setup.key = key;
+        let node = setup.plug_in_at(address).await?;
+        let config = DeviceConfig {
+            key: key.map(Into::into),
+            ..entry.clone()
+        };
+        let hub = Hub::start_again(&scratch, vec![config])?;
+        hub.until_it_is("switch.valve", "unknown").await?;
+        hub.stop().await?;
+        node.unplug().await?;
+    }
+    Ok(())
+}

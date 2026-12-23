@@ -3,7 +3,9 @@
 //! the connection is over.
 
 use super::channel::{Channel, Greeting};
+use super::claims::{Claims, Known};
 use super::entities::Identity;
+use super::key::Key;
 use super::line::Line;
 use super::mac::MacAddress;
 use super::place::Place;
@@ -14,8 +16,6 @@ use crate::messages::{
     DisconnectRequest, FromDevice, Numbered, PingRequest, SubscribeStatesRequest,
 };
 use cave_home_hub::{Home, Refused};
-use parking_lot::Mutex;
-use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::ToSocketAddrs;
@@ -94,42 +94,6 @@ async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> 
     told.await.map_err(io::Error::other)
 }
 
-/// Which task a device belongs to.
-#[derive(Default)]
-pub struct Claims {
-    /// The devices that the settings name, by their addresses, and the place of
-    /// the entry in the list. They belong to that one alone.
-    named: HashMap<MacAddress, usize>,
-    /// Those that have been reached since the start.
-    reached: Mutex<HashMap<MacAddress, Claim>>,
-}
-
-impl Claims {
-    pub fn of(devices: &[DeviceConfig]) -> Self {
-        let mut named = HashMap::new();
-        for (number, device) in devices.iter().enumerate() {
-            for mac in device.mac.into_iter().chain(device.stands_in_for()) {
-                named.entry(mac).or_insert(number);
-            }
-        }
-        Self {
-            named,
-            ..Self::default()
-        }
-    }
-}
-
-/// A device belongs to the task that has reached it for as long as it is
-/// connected. After that it can be found at the address of another one: the
-/// router has swapped the two.
-#[derive(Clone, Copy)]
-pub struct Claim {
-    number: usize,
-    is_there: bool,
-    /// Whether it has been spoken to with its key.
-    has_key: bool,
-}
-
 /// The adapter or the home has been stopped.
 struct Stopped;
 
@@ -147,12 +111,15 @@ pub struct Device<D> {
     claims: Arc<Claims>,
     line: Arc<Line>,
     place: Place,
-    /// Who is there, as the config says or as the device said first.
+    /// Who is there, as the config says or as the device said, perhaps before
+    /// the last start.
     mac: Option<MacAddress>,
     /// Whether it sleeps most of the time.
     sleeps: bool,
     /// How many attempts in a row have failed.
     failed: usize,
+    /// How many have found the device connected with another entry.
+    doubled: usize,
     /// What the log has said about it since it last worked well.
     said: Vec<Trouble>,
 }
@@ -167,7 +134,7 @@ impl<D: Dial> Device<D> {
     ) -> Self {
         let line = Arc::new(Line::default());
         Self {
-            mac: config.mac,
+            mac: config.mac.or_else(|| claims.last(number)),
             config,
             dial,
             number,
@@ -176,6 +143,7 @@ impl<D: Dial> Device<D> {
             line,
             sleeps: false,
             failed: 0,
+            doubled: 0,
             said: Vec::new(),
         }
     }
@@ -192,7 +160,7 @@ impl<D: Dial> Device<D> {
                 Ok((channel, introduction)) => {
                     let began = Instant::now();
                     let stayed = self.stay(channel, introduction, &mut stop).await;
-                    self.let_go();
+                    self.claims.let_go(self.number);
                     match stayed {
                         Ok(end) => (end, began.elapsed()),
                         Err(Stopped) => break,
@@ -222,13 +190,14 @@ impl<D: Dial> Device<D> {
 
     /// Connect, and hear who is there and what it can do.
     async fn open(&mut self) -> Result<(Channel<D::Stream>, Introduction), End> {
-        let patience = if self.sleeps { SLEEPER } else { CONNECT };
-        let stream = timeout(patience, self.dial.dial())
-            .await
-            .map_err(|_| Trouble::Unreachable)?
-            .map_err(|_| Trouble::Unreachable)?;
-        let check = |greeting: &Greeting| self.is_expected(greeting);
-        let (channel, introduction) = begin(stream, &self.config, check).await?;
+        let mut key = self.config.key.clone();
+        let mut opened = self.connect(key.as_ref()).await;
+        if let Err(End::Trouble(Trouble::HasAnotherKey(mac))) = opened {
+            // The key is in the first message, so it takes another connection.
+            key = self.claims.key_of(mac);
+            opened = self.connect(key.as_ref()).await;
+        }
+        let (channel, introduction) = opened?;
 
         let info = &introduction.info;
         let mac = info.mac_address.parse().map_err(|_| Trouble::Nameless)?;
@@ -236,14 +205,29 @@ impl<D: Dial> Device<D> {
             name: Some(info.name.clone()),
             mac: Some(info.mac_address.clone()),
         };
-        self.is_expected(&greeting)?;
-        self.claim(mac)?;
+        self.is_expected(&greeting, key.as_ref())?;
+        let names = [mac, self.identity(mac).known_as];
+        self.claims.claim(self.number, names, key.as_ref())?;
         if self.mac.replace(mac).is_some_and(|before| before != mac) {
             // What the home wants of the one before is not for this one.
             self.line = Arc::default();
             self.place.is_for_another(self.line.clone());
         }
+        let claims = self.claims.clone();
+        // It writes a file, and the end of the program waits for that.
+        let _ = tokio::task::spawn_blocking(move || claims.save()).await;
         Ok((channel, introduction))
+    }
+
+    /// The same with this `key`, and without looking at everything.
+    async fn connect(&self, key: Option<&Key>) -> Result<(Channel<D::Stream>, Introduction), End> {
+        let patience = if self.sleeps { SLEEPER } else { CONNECT };
+        let stream = timeout(patience, self.dial.dial())
+            .await
+            .map_err(|_| Trouble::Unreachable)?
+            .map_err(|_| Trouble::Unreachable)?;
+        let check = |greeting: &Greeting| self.is_expected(greeting, key);
+        begin(stream, key, self.config.password.as_ref(), check).await
     }
 
     /// The device `mac`, as the home knows it.
@@ -254,40 +238,12 @@ impl<D: Dial> Device<D> {
         }
     }
 
-    /// The device `mac` is this one's as long as it is connected, and so is the
-    /// one it stands in for.
-    fn claim(&self, mac: MacAddress) -> Result<(), Trouble> {
-        let names = [mac, self.identity(mac).known_as];
-        let own = Claim {
-            number: self.number,
-            is_there: true,
-            has_key: self.config.key.is_some(),
-        };
-        let mut claims = self.claims.reached.lock();
-        let is_with_another = |name| {
-            let claim: Option<&Claim> = claims.get(name);
-            claim.is_some_and(|claim| claim.is_there && claim.number != self.number)
-        };
-        if names.iter().any(is_with_another) {
-            return Err(Trouble::Twice);
-        }
-        claims.extend(names.map(|name| (name, own)));
-        drop(claims);
-        Ok(())
-    }
-
-    /// The device is not connected any more.
-    fn let_go(&self) {
-        for claim in self.claims.reached.lock().values_mut() {
-            claim.is_there &= claim.number != self.number;
-        }
-    }
-
     /// Whether this is the device that belongs here, as far as it has said.
-    fn is_expected(&self, greeting: &Greeting) -> Result<(), Trouble> {
+    /// `key` is the one it is spoken to with.
+    fn is_expected(&self, greeting: &Greeting, key: Option<&Key>) -> Result<(), Trouble> {
         let mac: Option<MacAddress> = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
         if let Some(mac) = mac {
-            self.is_right(mac)?;
+            self.is_right(mac, key)?;
         }
         let named = greeting.name.as_ref().zip(self.config.name.as_ref());
         if named.is_some_and(|(name, expected)| name != expected) {
@@ -297,26 +253,35 @@ impl<D: Dial> Device<D> {
     }
 
     /// Whether the device `mac` belongs here.
-    fn is_right(&self, mac: MacAddress) -> Result<(), Trouble> {
-        if self.config.mac.is_some_and(|right| right != mac) {
-            return Err(Trouble::OtherDevice);
+    fn is_right(&self, mac: MacAddress, key: Option<&Key>) -> Result<(), Trouble> {
+        if let Some(right) = self.config.mac.filter(|right| *right != mac) {
+            // The home has known the device by the first of them all the time.
+            let known_as = self.config.replaces.unwrap_or(right);
+            return Err(Trouble::OtherDevice { known_as, now: mac });
         }
-        let entry = self.claims.named.get(&mac);
-        if entry.is_some_and(|entry| *entry != self.number) {
+        if self.claims.is_for_another(self.number, mac) {
             return Err(Trouble::Elsewhere);
         }
-        let known = self.claims.reached.lock().get(&mac).copied();
-        if self.config.key.is_none() && known.is_some_and(|claim| claim.has_key) {
-            return Err(Trouble::KeyIsGone);
+        let known = self.claims.known(mac);
+        let had_key = known.is_some_and(Known::has_key);
+        // Somebody may have taken the key out of the device and the settings.
+        let is_the_same = self.mac == Some(mac);
+        if key.is_none() && had_key && !is_the_same {
+            return Err(Trouble::KeyIsGone(mac));
         }
         match self.mac.filter(|before| *before != mac) {
             // One that was at another address of this home is no stranger. A
             // password is for one device alone, though.
             Some(before) if known.is_none() || self.config.password.is_some() => {
-                Err(Trouble::Replaced { before, now: mac })
+                return Err(Trouble::Replaced { before, now: mac });
             }
-            _ => Ok(()),
+            _ => {}
         }
+        let right = self.claims.key_of(mac);
+        if key.is_some() && right.is_some() && right.as_ref() != key {
+            return Err(Trouble::HasAnotherKey(mac));
+        }
+        Ok(())
     }
 
     /// Everything the device and the home want of each other, until the
@@ -426,6 +391,7 @@ impl<D: Dial> Device<D> {
     fn pause(&mut self, end: End, lasted: Duration) -> Duration {
         if lasted >= LONGEST_PAUSE {
             self.failed = 0;
+            self.doubled = 0;
             self.said.clear();
         }
         match end {
@@ -452,6 +418,14 @@ impl<D: Dial> Device<D> {
             return;
         };
         let is_asleep = self.sleeps && !trouble.waits_for_somebody();
+        // Two devices that swap their addresses do not leave at the same moment.
+        // One is given up two minutes after the other at most.
+        if trouble == Trouble::Twice {
+            self.doubled += 1;
+            if self.doubled < 3 {
+                return;
+            }
+        }
         if is_asleep || self.said.contains(&trouble) {
             return;
         }

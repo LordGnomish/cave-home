@@ -134,8 +134,9 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
         assert_eq!(
             said(other).await?,
             "the device at `127.0.0.1` has another MAC address than the one you gave for it, so \
-             your home leaves it alone; check its address; if you have replaced the device, write its \
-             new MAC address behind `mac` and the old one behind `replaces`"
+             your home leaves it alone; check its address; if you have replaced the device, write \
+             `mac: 00:00:5E:00:53:27` and `replaces: 00:00:5E:00:53:99` for it and start your home \
+             again"
         );
         let scratch = Scratch::new()?;
         let right = DeviceConfig {
@@ -150,6 +151,8 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
     Ok(())
 }
 
+/// The home shows it once. That it is there twice is said a while later, because
+/// two devices may just be swapping their addresses.
 #[tokio::test]
 async fn a_device_that_is_there_twice() -> TestResult {
     let (log, _listening) = Log::new();
@@ -160,16 +163,12 @@ async fn a_device_that_is_there_twice() -> TestResult {
         ..at(&node)
     };
     let hub = Hub::start(&scratch, vec![at(&node), other])?;
-    let line = log.line(1).await?;
-    assert!(
-        line.ends_with(
-            "is a device that your home reaches at another address already; one of the two is \
-             enough"
-        ),
-        "{line}"
-    );
     hub.until_it_is("switch.garage", "unknown").await?;
+    node.is_heard().await?;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(hub.ids(), ["switch.garage"]);
+    assert_eq!(node.listeners(), 1);
+    assert_eq!(log.lines(), [""; 0]);
     hub.stop().await
 }
 

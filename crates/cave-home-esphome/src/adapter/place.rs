@@ -7,7 +7,7 @@ use super::session::Introduction;
 use super::{PLATFORM, TARGET};
 use crate::messages::State;
 use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -36,7 +36,7 @@ pub struct Place {
     held: HashMap<ThingKey, Instant>,
     /// What belongs to devices that were here before. It is away when nobody is
     /// there to look for them any more.
-    others: Vec<OwnEntity>,
+    others: BTreeMap<(String, String), OwnEntity>,
     /// Whether the log says that two things cannot be told apart, or that some
     /// are not shown.
     is_said_alike: bool,
@@ -50,7 +50,7 @@ impl Place {
             line,
             things: HashMap::new(),
             held: HashMap::new(),
-            others: Vec::new(),
+            others: BTreeMap::new(),
             is_said_alike: false,
             is_said_unknown: false,
         }
@@ -61,7 +61,10 @@ impl Place {
         self.line = line;
         self.held.clear();
         let things = self.things.drain();
-        self.others.extend(things.map(|(_, shown)| shown.own));
+        self.others.extend(things.map(|(_, Shown { own, .. })| {
+            let name = (own.domain().to_owned(), own.unique_id().to_owned());
+            (name, own)
+        }));
     }
 
     /// The device at `host`, which is `who`, has introduced itself. The home has
@@ -252,7 +255,7 @@ impl Place {
     /// Nobody speaks for the device any more.
     pub fn leave(&self) {
         let things = self.things.values().map(|shown| &shown.own);
-        for own in things.chain(&self.others) {
+        for own in things.chain(self.others.values()) {
             // The home may have stopped before.
             let _ = own.set_available(false);
         }

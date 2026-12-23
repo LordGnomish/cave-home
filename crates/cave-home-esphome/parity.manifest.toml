@@ -99,7 +99,7 @@ ours     = "src/adapter/entities/naming.rs::device. The device itself has an ide
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/manager.py::ESPHomeManager._on_connect — another device at the same address is left alone"
-ours     = "src/adapter/device.rs::Device::is_expected. The address is remembered until the hub starts again, or for ever if it is in the settings; it is tried again every minute. Two devices of the home can swap their addresses"
+ours     = "src/adapter/device.rs::Device::is_expected. The address is remembered in a file, with a print of the key and not the key; it is tried again every minute. Two devices of the home can swap their addresses, each with its own key"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/entity.py::async_static_info_updated — a device that is set up anew: what is new is added, what is gone is removed"
@@ -161,9 +161,9 @@ priority = "phase-1b"
 note     = "A later item. Until then a device that sleeps is tried every five seconds."
 
 [[unmapped]]
-area     = "Whether a device sleeps, and which device is at an address, after a restart of the hub"
+area     = "Whether a device sleeps, after a restart of the hub"
 priority = "phase-1b"
-note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once."
+note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once. Which device was at an address and whether it had a key is kept (src/adapter/claims.rs)."
 
 [[unmapped]]
 area     = "What a media player is to play: files and stations of the home, and a change into a format that the player takes (media_player.py::_get_proxy_url)"

@@ -36,10 +36,12 @@ default = ["home"]
 # Without it the crate is the codec and the messages alone.
 home = [
     "dep:base64",
+    "dep:cave-home-files",
     "dep:cave-home-hub",
     "dep:chrono",
     "dep:parking_lot",
     "dep:serde_json",
+    "dep:sha2",
     "dep:snow",
     "dep:thiserror",
     "dep:tokio",
@@ -51,6 +53,8 @@ home = [
 prost = "0.14"
 
 # The running home.
+# Files for their owner only.
+cave-home-files = { path = "../cave-home-files", optional = true }
 cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The key of a device is written in base64.
 base64      = { version = "0.22", optional = true }
@@ -58,6 +62,9 @@ base64      = { version = "0.22", optional = true }
 chrono      = { version = "0.4", default-features = false, features = ["alloc", "clock"], optional = true }
 parking_lot = { version = "0.12", optional = true }
 serde_json  = { version = "1", optional = true }
+# Tells the key of a device from another one without keeping it; the backup uses
+# it as well.
+sha2        = { version = "0.10", optional = true }
 # The Noise protocol of the encrypted connection, with nothing but the three
 # algorithms this one uses: maintained, Apache-2.0 or MIT, Rust 1.85.
 snow        = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"], optional = true }

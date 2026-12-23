@@ -5,9 +5,8 @@
 //! The order and the times are those of `aioesphomeapi` 44.24.1 (MIT,
 //! `connection.py` and `client.py`).
 
-use super::DeviceConfig;
 use super::channel::{Channel, Greeting};
-use super::key::Password;
+use super::key::{Key, Password};
 use super::mac::MacAddress;
 use super::trouble::Trouble;
 use crate::messages::{
@@ -75,15 +74,16 @@ impl From<Trouble> for End {
 /// that is not for everybody.
 pub async fn begin<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
-    config: &DeviceConfig,
+    key: Option<&Key>,
+    password: Option<&Password>,
     check: impl Fn(&Greeting) -> Result<(), Trouble> + Send + Sync,
 ) -> Result<(Channel<S>, Introduction), End> {
-    let open = Channel::open(stream, config.key.as_ref(), &check);
+    let open = Channel::open(stream, key, &check);
     let mut channel = timeout_at(Instant::now() + KEYS, open)
         .await
         .map_err(|_| Trouble::Silent)??;
 
-    let password = config.password.as_ref().map(Password::text);
+    let password = password.map(Password::text);
     // The password is for this device alone, so it waits until the device has
     // said who it is. That needs no password (`needs_authentication`).
     let is_first_checked = password.is_some();

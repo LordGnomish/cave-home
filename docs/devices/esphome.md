@@ -83,7 +83,7 @@ sudo journalctl -u cave-home -n 30 -o cat --no-pager
 | `port` | 6053, unless the settings of the device say something else. |
 | `password` | Its password. Only devices with software from before 2026 can have one. |
 | `name` | The name the device has given itself. With it your home leaves every other device at this address alone. |
-| `mac` | Its MAC address, `00:00:5E:00:53:21` say, for the same reason. Without it the device that answers first is the right one, until your home starts again. |
+| `mac` | Its MAC address, `00:00:5E:00:53:21` say, for the same reason. Without it the device that answers first is the right one, and your home remembers it. |
 | `replaces` | The MAC address of a broken device that this one stands in for, together with `mac`. See [below](#if-you-replace-a-board). |
 
 The key stands in the settings of the device itself, in the file that the
@@ -93,7 +93,8 @@ you added the device, it is the same one.
 
 Neither the key nor the password is in a line of the log, also when one of them is
 wrong. Your home speaks to a device without a key as well, and then everybody in
-your network could listen, so give every device a key.
+your network could listen, so give every device a key. For a door, a gate or a lock,
+write its `mac` as well.
 
 One mistake in this section keeps all of it as it was before: either every device
 is as it stands there, or none. If there was nothing before, your home starts
@@ -112,15 +113,16 @@ the names. What is `disabled_by_default` in the settings of the device is not th
 - What changes many times in a second is shown once a second. Something that
   happens, such as somebody who rings, counts each time.
 - If your router gives two devices the address of one another, both are the same
-  as before. A device with `mac` or `password` waits for you instead: correct the
-  addresses, and start your home again.
+  as before, if both have a key or neither has one. A device with `mac`, `name` or
+  `password` waits for you instead: correct the addresses, and start your home
+  again.
 
 ## If you replace a board
 
 Your home sees by the MAC address that another device is at the address, and
-leaves it alone. The log says which MAC address the new one has, and which one the
-old one had. Write the first behind `mac` and the second behind `replaces`, and
-start your home again:
+leaves it alone, also if you have switched your home off in the meantime. The log
+says what to write: the MAC address of the new one behind `mac`, and that of the old
+one behind `replaces`. Then start your home again:
 
 ```yaml
 esphome:
@@ -130,8 +132,11 @@ esphome:
 ```
 
 The new one has the names, the rooms and the rules of the old one then, for as long
-as both lines stand there. Without them the new one gets names of its own at the next
-start, and those of the old one stay without a device.
+as both lines stand there. If the new one breaks one day as well, only the line with
+`mac` changes, and `replaces` stays as it is.
+
+If it is another device that is to have names of its own, write only the line with
+`mac`. The names of the old one stay without a device then.
 
 ## What is not possible yet
 

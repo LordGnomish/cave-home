@@ -74,6 +74,11 @@ impl Bench {
     }
 
     fn with(name: &str, config: DeviceConfig) -> Result<Self, TestError> {
+        Self::among(name, config, Arc::default())
+    }
+
+    /// The same, with `claims` that others have as well.
+    fn among(name: &str, config: DeviceConfig, claims: Arc<Claims>) -> Result<Self, TestError> {
         everybody_listens();
         let folder = format!("cave-home-esphome-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
@@ -83,7 +88,6 @@ impl Bench {
             data_dir: folder.clone(),
         })?;
         let (sender, attempts) = mpsc::unbounded_channel();
-        let claims = Arc::new(Claims::default());
         let device = Device::new(0, config, Pipes(sender), home.clone(), claims);
         let line = device.line.clone();
         let key = ThingKey::of(&State::Switch(SwitchStateResponse {
@@ -813,4 +817,41 @@ fn a_question_to_the_network_holds_up_nobody() -> TestResult {
     assert!(begun.elapsed() < Duration::from_secs(20));
     drop(answer);
     Ok(())
+}
+
+/// The device is connected with another entry. If that lasts, a person has to
+/// know; if the two have swapped their addresses, it is over in two minutes.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_is_with_another_entry() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let claims = Arc::new(Claims::default());
+    let mac = "00:00:5E:00:53:30".parse()?;
+    let claimed = claims.claim(1, [mac, mac], None);
+    claimed.map_err(|trouble| format!("{trouble:?}"))?;
+    let config = DeviceConfig::new("plug.example.com");
+    let mut bench = Bench::among("twice", config, claims.clone())?;
+    let mut lines = Vec::new();
+    for _ in 0..4 {
+        let mut channel = bench.connection().await?;
+        while let Ok(number) = next(&mut channel).await {
+            match number {
+                HelloRequest::NUMBER => say(&mut channel, &hello()).await?,
+                DeviceInfoRequest::NUMBER => say(&mut channel, &info(false)).await?,
+                ListEntitiesRequest::NUMBER => {
+                    say(&mut channel, &ListEntitiesDoneResponse {}).await?;
+                }
+                _ => {}
+            }
+        }
+        sleep(Duration::from_secs(1)).await;
+        lines.push(log.news().len());
+    }
+    assert_eq!(lines, [0, 0, 1, 0]);
+    claims.let_go(1);
+    let _plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(bench.state().as_deref(), Some("on"));
+    bench.end().await
 }

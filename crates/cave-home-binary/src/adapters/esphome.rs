@@ -58,7 +58,7 @@ impl Adapter for Esphome {
             1 => "your home connects to your ESPHome device".to_owned(),
             count => format!("your home connects to your {count} ESPHome devices"),
         });
-        let started = Self::Running::start(settings.clone(), with.home.clone());
+        let started = Self::Running::start_in(&with.folder, settings.clone(), with.home.clone());
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
     }
 
@@ -158,7 +158,11 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
 /// Whether `host` is an address or a name in the network, and nothing besides.
 fn is_an_address(host: &str) -> bool {
     let is_no_name = |c: char| c.is_whitespace() || c.is_control() || ":/@[]".contains(c);
-    !host.is_empty() && (host.parse::<Ipv6Addr>().is_ok() || !host.contains(is_no_name))
+    // `fe80::1%eth0` says through which network the address is reached.
+    let (address, network) = host.split_once('%').unwrap_or((host, "eth0"));
+    let is_ipv6 = address.parse::<Ipv6Addr>().is_ok();
+    let is_one = is_ipv6 && !network.is_empty() && !network.contains(is_no_name);
+    is_one || (!host.is_empty() && !host.contains(is_no_name))
 }
 
 /// What `read` makes of the text in `field`. If it makes nothing of it, `wrong`
@@ -303,6 +307,7 @@ mod tests {
             "garage",
             "2001:db8::30",
             "2001:DB8::30",
+            "fe80::1%eth0",
         ] {
             assert!(is_an_address(host), "{host}");
         }
@@ -316,6 +321,8 @@ mod tests {
             "192.0.2.30/24",
             "my garage",
             "me@garage",
+            "fe80::1%",
+            "fe80::1%eth0:6053",
         ] {
             assert!(!is_an_address(host), "{host}");
         }
