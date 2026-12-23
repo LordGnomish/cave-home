@@ -52,10 +52,10 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **516** unit/integration tests pass, 113
+- ✅ `cargo test -p cave-home-mqtt` — **530** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+334** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+338** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -75,10 +75,10 @@ and everything that takes time unit-testable without sockets.
   the memory it holds; 40 the sessions and the retained messages: 32 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody; 27 what is there after a restart of the server, 15 of them
+  for everybody; 28 what is there after a restart of the server, 16 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 850 total; the
+  panics on a packet). 868 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of Keep Alive about 9, those of the client inside the process about 3,
@@ -450,7 +450,10 @@ that is too many is heard out up to its CONNECT and told:
   the server has noticed.
 - *Who cannot sign in is told that,* 0x86 as always, and not whether there is room
   or whether a client identifier is connected.
-- *32 of these are heard out at a time.* Any others are closed at once without a
+- *32 of these are heard out at a time.* A device that has its place back is not one
+  of them any more, so a whole home can come back at once. With the connections
+  that are being closed there are never more than twice the limit and 32. Any
+  others are closed at once without a
   packet.
 - *The log has one line* for each of the two limits when it is reached, and the
   next one when half of the places have been free.
@@ -885,7 +888,7 @@ let server = Server::new(broker).with_storage(folder)?;   // after the limits, b
 it out (`broker/kept.rs`, `Broker::{restore,take_changes,take_pressing}`): keys
 without their history, so a topic with sixty messages since the last time is one
 change. `storage/journal.rs` writes that down and `storage/record.rs` says in what
-form. A `Disk` is where: ten calls, three of them optional, `Folder` has real files, and the tests have
+form. A `Disk` is where: twelve calls, five of them optional, `Folder` has real files, and the tests have
 one that fails, is slow or stops in the middle. `runtime/saving.rs` does it at the
 right moment, in a thread of its own.
 
@@ -909,9 +912,16 @@ When more than half of the file and 4 MiB is not needed any more, all of it is
 written into a new file (`messages.new`), which takes the place of the old one
 once it is on disk. A value that is said again is not written again.
 
+`Folder` asks how much room there is (statvfs). A new file is begun earlier when
+there would soon be none for it. If there is none, the old file goes on: what has
+changed is written behind it, and what is gone by then is removed, as long as
+there is room for that. A disk that is really full is an error like any other.
+
 | at the start | |
 |---|---|
-| the end is damaged | it is cut off, with a line in the log |
+| the end is damaged, as a power cut leaves it | it is cut off, with a line in the log |
+| it is damaged somewhere else (a whole change stands behind that) | what stands in front of it is there; the file stays as `messages.unreadable`, with a line in the log |
+| the disk does not give it | it is asked once more, and then as in the next line |
 | nothing can be read | the file is put aside as `messages.unreadable`, with a line in the log, and the home starts with nothing |
 | the file is from a newer version | it is left alone, and the start ends with a sentence that names it (`StorageError::Newer`) |
 
@@ -932,7 +942,8 @@ every half hour unless told otherwise.)
 The broker can therefore be a little behind its clients after a power cut, and
 goes on like this:
 
-- *Packet identifiers begin half a round, 32 768, further on.* A client may still
+- *Packet identifiers begin 40 503 further on* (of 65 536, by the golden ratio, so
+  that ten starts in a row are all far from each other). A client may still
   have one that was given to it after the last write, and would take a new message
   under it for the old one.
 - *A message at QoS 2 under an identifier that was not released* is taken for the
@@ -941,6 +952,10 @@ goes on like this:
 - *A message at QoS 2 can come twice, or be lost,* if its exchange fell into the
   time that is lost. That is the one promise of the standard (§4.3.3) a power cut
   breaks.
+- The first two hold after every start, also after a stop: another server may have
+  gone on in between that could not write anything, and the file does not know.
+  (Two starts between which nothing could be written begin at the same
+  identifiers.)
 - *The Wills of the clients that were connected are published at the start* (5.0
   and 3.1.1 §3.1.2.5). A device that comes back says so itself, and one that does
   not is not taken for present. One that said goodbye in the minutes that are lost
@@ -956,7 +971,9 @@ afterwards, what is limited may end too early. When the calendar is set while th
 server runs, by more than ten seconds, everything is written anew.
 
 **The disk is slow, full or broken.** Devices do not notice it. The broker is asked
-for a thousand changes at a time, and nothing is written under its lock. A disk
+for a thousand changes at a time, and nothing is written under its lock. After
+sixteen portions each next one may be twice as large, so that there is an end to
+it also when changes come faster than they are written. A disk
 that fails has one line in the log, and one more when it works again. It is tried
 again after a minute, then after two, up to an hour, each time with everything
 there is; the old file stays good meanwhile. `Server::stop` gives the disk 20

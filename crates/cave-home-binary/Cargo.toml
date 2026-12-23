@@ -56,10 +56,11 @@ cave-home-hub                 = { path = "../cave-home-hub" }
 # Whose the files in the data folder are.
 cave-home-files               = { path = "../cave-home-files" }
 
-# The devices of the household in the running home: those with Tasmota, and what
-# belongs to a Hue bridge.
+# The devices of the household in the running home: those with Tasmota, what
+# belongs to a Hue bridge, and those with ESPHome.
 cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
+cave-home-esphome             = { path = "../cave-home-esphome" }
 
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
@@ -79,6 +80,9 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+
+# The robot vacuums of the household.
+cave-home-vacuum              = { path = "../cave-home-vacuum" }
 
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.

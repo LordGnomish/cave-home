@@ -79,7 +79,7 @@ note = "There an unknown switch or thermostat is off. Here it is unknown."
 
 [[deviation]]
 area = "Stopping a blind"
-note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has been told to move can be stopped before it has said that it moves, and only once: a second stop is a step of the slats."
+note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has been told to move can be stopped before it has said that it moves, and several stops within three seconds are one: a second stop is a step of the slats."
 
 [[deviation]]
 area = "Slats"

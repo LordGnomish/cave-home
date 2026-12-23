@@ -23,6 +23,8 @@
 //! # }
 //! ```
 
+mod attributes;
+mod choice;
 mod dating;
 mod inbox;
 mod writer;
@@ -30,11 +32,13 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
-use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings};
+pub use choice::Choice;
+
+use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
+use choice::wants;
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
-use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,7 +58,12 @@ const LONGEST: usize = 255;
 pub struct RecorderSettings {
     /// What is kept, and for how long.
     pub history: Settings,
-    pub leave_out: LeaveOut,
+    /// The entities of which there is a history, and those of which there is
+    /// none. With neither it is all of them. The two decide together as in Home
+    /// Assistant: an id that is named here decides before a pattern, and a
+    /// pattern before a kind.
+    pub include: Choice,
+    pub exclude: Choice,
     /// How often what has happened is brought to the disk: a power cut costs
     /// so much at most. It is not written when nothing has happened.
     ///
@@ -71,26 +80,11 @@ impl Default for RecorderSettings {
     fn default() -> Self {
         Self {
             history: Settings::default(),
-            leave_out: LeaveOut::default(),
+            include: Choice::default(),
+            exclude: Choice::default(),
             save_every: Duration::from_secs(1),
             queue: 20_000,
         }
-    }
-}
-
-/// The entities of which there is to be no history.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LeaveOut {
-    /// By their ids: `sensor.clock`.
-    pub entity_ids: BTreeSet<String>,
-    /// By what they are, the part of the id before the point: `camera`.
-    pub kinds: BTreeSet<String>,
-}
-
-impl LeaveOut {
-    fn has(&self, entity_id: &str) -> bool {
-        let kind = entity_id.split('.').next().unwrap_or(entity_id);
-        self.entity_ids.contains(entity_id) || self.kinds.contains(kind)
     }
 }
 
@@ -119,11 +113,19 @@ pub struct Recorder {
     /// Ends the listening when it goes.
     listener: ListenerHandle,
     /// Ends the thread when it goes.
-    orders: mpsc::Sender<Stop>,
+    orders: mpsc::Sender<Order>,
 }
 
-/// Where to say how the last writing went.
-type Stop = oneshot::Sender<io::Result<()>>;
+/// Where to say how it went.
+type Answer = oneshot::Sender<io::Result<()>>;
+
+/// What the thread is to do besides writing.
+#[derive(Debug)]
+enum Order {
+    Stop(Answer),
+    /// Have the history of the first under the second id, or take it out.
+    Move(String, Option<String>, Answer),
+}
 
 /// What the thread has counted.
 #[derive(Debug, Default)]
@@ -151,23 +153,25 @@ impl Recorder {
         let mut writer = Writer::new(history.clone(), inbox.clone(), numbers.clone());
         writer.begin();
 
-        let leave_out = settings.leave_out;
-        let listening = (inbox.clone(), leave_out.clone());
+        let (include, exclude) = (settings.include, settings.exclude);
+        let is_wanted = Arc::new(move |id: &str| wants(&include, &exclude, id));
+        let listening = (inbox.clone(), is_wanted.clone());
         let listener = home.bus().async_listen_dyn(
             "state_changed",
             Arc::new(move |event| {
-                let (inbox, leave_out) = &listening;
-                if let Some(report) = read(event, leave_out) {
+                let (inbox, is_wanted) = &listening;
+                if let Some(report) = read(event, &**is_wanted) {
                     inbox.put(report);
                 }
             }),
         );
         for state in home.states().all(None) {
             let is_restored = state.attributes.contains_key(ATTR_RESTORED);
-            if !is_restored && !leave_out.has(&state.entity_id) {
+            if !is_restored && is_wanted(&state.entity_id) {
                 inbox.put(Report {
                     steady: steady(),
                     description: described(|name| state.attributes.get(name)),
+                    parts: parts(&state.entity_id, |name| state.attributes.get(name)),
                     state: Some(state.state.into()),
                     entity_id: state.entity_id.into(),
                 });
@@ -206,6 +210,44 @@ impl Recorder {
         }
     }
 
+    /// Have the history of the entity `id` go on under the id `to`, with that
+    /// of its attributes: somebody has given it another one. If there is a
+    /// history under `to` already, the two become one.
+    ///
+    /// What happened before the call is moved, what happens afterwards is
+    /// not. It can take some seconds.
+    ///
+    /// # Errors
+    /// [`HistoryError::NotMoved`]: the disk did not take all of it, and it is
+    /// tried again.
+    pub async fn rename(&self, id: &str, to: &str) -> Result<(), HistoryError> {
+        self.move_history(id, Some(to.to_owned())).await
+    }
+
+    /// Take out the history of the entity `id`, with that of its attributes.
+    /// What happens afterwards begins a new one.
+    ///
+    /// # Errors
+    /// As for [`rename`](Self::rename).
+    pub async fn remove(&self, id: &str) -> Result<(), HistoryError> {
+        self.move_history(id, None).await
+    }
+
+    async fn move_history(&self, id: &str, to: Option<String>) -> Result<(), HistoryError> {
+        let moved = self.order(|answer| Order::Move(id.to_owned(), to, answer));
+        moved.await.map_err(|reason| HistoryError::NotMoved {
+            folder: self.folder.clone(),
+            reason,
+        })
+    }
+
+    async fn order(&self, order: impl FnOnce(Answer) -> Order + Send) -> io::Result<()> {
+        let (answer, answered) = oneshot::channel();
+        let ended = || io::Error::other("the history had ended before");
+        self.orders.send(order(answer)).map_err(|_| ended())?;
+        answered.await.unwrap_or_else(|_| Err(ended()))
+    }
+
     /// Write down what has happened up to now, and stop.
     ///
     /// # Errors
@@ -213,8 +255,8 @@ impl Recorder {
     /// not on the disk.
     pub async fn stop(self) -> Result<(), HistoryError> {
         drop(self.listener);
-        let (sender, saved) = oneshot::channel();
-        let ordered = self.orders.send(sender);
+        let (answer, saved) = oneshot::channel();
+        let ordered = self.orders.send(Order::Stop(answer));
         let saved = match (ordered, saved.await) {
             (Ok(()), Ok(saved)) => saved,
             _ => Err(io::Error::other("the history had ended before")),
@@ -231,9 +273,9 @@ impl Recorder {
 const ATTR_RESTORED: &str = "restored";
 
 /// What a `state_changed` says, `None` if it is of no interest.
-fn read(event: &Event, leave_out: &LeaveOut) -> Option<Report> {
+fn read(event: &Event, is_wanted: impl Fn(&str) -> bool) -> Option<Report> {
     let entity_id = event.data.get("entity_id")?.as_str()?;
-    if leave_out.has(entity_id) {
+    if !is_wanted(entity_id) {
         return None;
     }
     let new = event.data.get("new_state").filter(|new| !new.is_null());
@@ -247,7 +289,18 @@ fn read(event: &Event, leave_out: &LeaveOut) -> Option<Report> {
         steady: steady(),
         state,
         description: described(attribute),
+        parts: parts(entity_id, attribute),
     })
+}
+
+/// The attributes of the entity `id` that are kept, as far as it has them.
+fn parts<'a>(
+    id: &str,
+    attribute: impl Fn(&'static str) -> Option<&'a Json>,
+) -> Vec<(&'static str, Value)> {
+    let kept = attributes::kept(id);
+    kept.filter_map(|(name, _)| Some((name, attributes::value(attribute(name)?)?)))
+        .collect()
 }
 
 /// What the attributes say about an entity.
