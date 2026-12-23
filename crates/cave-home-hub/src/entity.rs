@@ -35,6 +35,7 @@ pub struct NewEntity {
 }
 
 /// The way to an entity, and what is remembered of it.
+#[derive(Clone)]
 pub struct Adapter {
     /// `None` if it takes no commands.
     pub control: Option<Arc<dyn Control>>,

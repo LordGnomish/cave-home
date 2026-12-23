@@ -93,4 +93,7 @@ pub enum Refused {
     Trigger(&'static str),
     #[error("the automation cannot be used: {0}")]
     Automation(String),
+    /// Nobody else can offer a service under this name.
+    #[error("`{0}` is a service of the home itself")]
+    OwnService(String),
 }

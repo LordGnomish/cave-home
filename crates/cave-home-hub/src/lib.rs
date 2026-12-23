@@ -17,6 +17,8 @@
 //!   a person wants of a device is a call of [`Home::services`].
 //! - What the home does by itself: [`Home::automations`], by the clock of the
 //!   home ([`Home::clock`]).
+//! - Whoever has more to offer than the home knows: [`Home::add_service`]
+//!   ([`service`]).
 //!
 //! Names, rooms and entity ids survive a restart, in one file in the data
 //! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
@@ -70,6 +72,19 @@
 //! # }
 //! ```
 //!
+//! # Services of its own
+//!
+//! A helper or an adapter can offer what the home does not know, `timer.start`
+//! or `wled.preset`:
+//!
+//! - A service for entities, rooms and devices with [`Home::add_service`]. The
+//!   home finds out whom a call is for. It is offered once for all devices, and
+//!   what does it must not own the handle that keeps it:
+//!   [`EntityService`](service::EntityService) says why, and
+//!   [`service`] has examples.
+//! - A service for no entity, `knx.send` say, with `home.services().register`,
+//!   which gives it the call as it stands.
+//!
 //! Where a person or an automation meets the home, it behaves as Home
 //! Assistant does, release 2026.5.2.
 
@@ -85,6 +100,7 @@ mod folder;
 mod home;
 mod known;
 mod saving;
+pub mod service;
 mod services;
 mod storage;
 mod views;
@@ -106,6 +122,7 @@ pub use cave_home_automation::automation::{Automation, AutomationConfig};
 pub use cave_home_automation::clock::{Clock, TestClock, UnknownZone};
 pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
+    SupportsResponse,
 };
 pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, RegistryEntry};
 pub use futures::future::BoxFuture;
