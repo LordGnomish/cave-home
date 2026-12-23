@@ -691,8 +691,12 @@ fn the_plan_shows_the_parts_in_their_order_and_starts_nothing() -> TestResult {
 fn the_plan_marks_what_does_not_start_yet() -> TestResult {
     let scratch = Scratch::new()?;
     let text = plan(scratch.path())?;
-    // A running home has these two and none of the others.
-    let starts = ["Home foundation", "Device messaging"];
+    // A running home has these and none of the others.
+    let starts = [
+        "Home foundation",
+        "Device messaging",
+        "Automations and rules",
+    ];
     for part in PARTS {
         let line = text
             .lines()
@@ -720,6 +724,251 @@ fn the_plan_of_settings_that_are_not_valid_is_a_message() -> TestResult {
     assert_eq!(output.status.code(), Some(1));
     assert!(message.contains("port"), "{message}");
     assert!(output.stdout.is_empty(), "{output:?}");
+    Ok(())
+}
+
+// ---- the rules in a file -----------------------------------------------------------------
+
+/// The file with the rules of a home, in its data folder.
+const RULES: &str = "automations.yaml";
+
+/// A rule of a home of ours: the switch on the wall toggles the lamp at the
+/// stairs.
+fn rule(alias: &str) -> String {
+    [
+        &format!("- alias: \"{alias}\""),
+        "  triggers:",
+        "    - trigger: state",
+        "      entity_id: switch.stairs",
+        "      to: \"on\"",
+        "  actions:",
+        "    - action: light.toggle",
+        "      target:",
+        "        entity_id: light.stairs",
+        "",
+    ]
+    .join("\n")
+}
+
+/// A data folder of a home that knows the lamp and the switch of [`rule`]
+/// from before.
+fn home_with_stairs() -> Result<Scratch, TestError> {
+    let data_dir = Scratch::new()?;
+    let known = data_dir.path().join(cave_home_hub::FILE_NAME);
+    let content = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [
+        { "entity_id": "light.stairs", "platform": "test", "unique_id": "1", "name": "Stairs" },
+        { "entity_id": "switch.stairs", "platform": "test", "unique_id": "2", "name": "Wall" }
+    ] }"#;
+    fs::write(&known, content)?;
+    fs::set_permissions(&known, fs::Permissions::from_mode(0o600))?;
+    Ok(data_dir)
+}
+
+/// What `cave-home run` says about rules, from its start to its stop, with
+/// its data in `data_dir`.
+fn about_rules(data_dir: &Path) -> Result<Vec<String>, TestError> {
+    let here = Ipv4Addr::LOCALHOST;
+    let printed = Home::start_at("run", data_dir, here, here)?.stop()?;
+    let lines: Vec<String> = printed
+        .into_iter()
+        .filter(|line| line.contains("rule") || line.contains("automations"))
+        .collect();
+    for line in &lines {
+        assert!(line.starts_with("cave-home: "), "{line}");
+        for word in TECHNICAL.iter().chain(&UNDER_THE_HOOD) {
+            assert!(!line.to_ascii_lowercase().contains(word), "{line}");
+        }
+    }
+    Ok(lines)
+}
+
+#[test]
+fn a_home_without_a_file_for_rules_starts_and_says_where_it_would_be() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].contains("follows no rules"), "{said:#?}");
+    assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
+    // The file is for a person to make.
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn a_home_says_how_many_rules_it_follows_after_every_start() -> TestResult {
+    let turned_off = rule("In summer") + "  initial_state: false\n";
+    let nothing = "# There is nothing here yet.\n";
+    let texts = [
+        (rule("Stairs"), "follows 1 rule from"),
+        (rule("Stairs") + &rule("Attic"), "follows 2 rules from"),
+        (rule("Stairs") + &turned_off, "follows 1 rule from"),
+        (turned_off, "follows no rules"),
+        (nothing.to_owned(), "follows no rules"),
+        (String::new(), "follows no rules"),
+    ];
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    for (text, expected) in texts {
+        fs::write(&path, &text)?;
+        for _start in 0..2 {
+            let said = about_rules(data_dir.path())?;
+            assert_eq!(said.len(), 1, "{text}: {said:#?}");
+            assert!(said[0].contains(expected), "{text}: {said:#?}");
+            assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
+            // A rule that is turned off is there, and does nothing.
+            let is_off = text.contains("initial_state");
+            assert_eq!(said[0].contains("turned off"), is_off, "{text}: {said:#?}");
+            assert_eq!(fs::read_to_string(&path)?, text);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_field_that_changes_nothing_is_one_line() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let text = rule("Stairs") + "  max: 4\n" + &rule("Attic") + "  max: 3\n";
+    fs::write(data_dir.path().join(RULES), text)?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    // Both of its lines, in the words of the reader.
+    let note = format!("cave-home: {RULES}: `max` of a rule has no effect here (lines 10, 20)");
+    assert_eq!(said[0], note);
+    assert!(said[1].contains("follows 2 rules from"), "{said:#?}");
+    Ok(())
+}
+
+/// The home runs and follows none of the rules in the file at `path`, and the
+/// last of the lines in `said` says so, and what to do.
+fn expect_no_rules_until_corrected(said: &[String], path: &Path) -> TestResult {
+    let last = said.last().ok_or("nothing about rules")?;
+    assert!(last.contains("follows no rules until"), "{said:#?}");
+    assert!(last.contains(&*path.to_string_lossy()), "{said:#?}");
+    assert!(last.contains("start your home again"), "{said:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_file_with_slips_stops_no_home_and_every_slip_is_a_line() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let slips = rule("Stairs")
+        .replace("triggers", "trigers")
+        .replace("target", "targets");
+    fs::write(&path, rule("Attic") + &slips)?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(
+        said[..2],
+        [
+            "cave-home: automations.yaml, line 11, rule \"Stairs\": `trigers` is not a field of a \
+             rule; did you mean `triggers`?",
+            "cave-home: automations.yaml, line 17, rule \"Stairs\": `targets` is not a field of an \
+             `action` step; did you mean `target`?",
+        ]
+    );
+    // Nor does it follow the rule without a slip.
+    assert_eq!(said.len(), 3, "{said:#?}");
+    expect_no_rules_until_corrected(&said, &path)
+}
+
+/// Puts something in the place of the file with the rules.
+type Put = fn(&Path) -> std::io::Result<()>;
+
+#[test]
+fn a_file_that_cannot_be_read_stops_no_home_and_is_one_line() -> TestResult {
+    let cases: [(&str, Put, &str); 6] = [
+        ("a folder", |path| fs::create_dir(path), "is not a file"),
+        // Whoever opened it would wait for somebody who writes.
+        (
+            "a pipe",
+            |path| Command::new("mkfifo").arg(path).status().map(|_| ()),
+            "is not a file",
+        ),
+        (
+            "a link to itself",
+            |path| std::os::unix::fs::symlink(path, path),
+            "cannot be read",
+        ),
+        // What editors write in Turkey without UTF-8, and `Unicode` text of
+        // Windows.
+        (
+            "ISO 8859-9",
+            |path| fs::write(path, b"# Kap\xfd\n- alias: Ak\xfeam\n"),
+            "line 1: ",
+        ),
+        (
+            "a letter further down",
+            |path| fs::write(path, b"# Stairs\n\n- alias: Ak\xfeam\n"),
+            "line 3: ",
+        ),
+        (
+            "UTF-16",
+            |path| fs::write(path, b"\xff\xfe-\0 \0a\0:\0 \0b\0\n\0"),
+            "line 1: ",
+        ),
+    ];
+    for (what, put, expected) in cases {
+        let data_dir = home_with_stairs()?;
+        let path = data_dir.path().join(RULES);
+        put(&path)?;
+        let said = about_rules(data_dir.path())?;
+        assert_eq!(said.len(), 2, "{what}: {said:#?}");
+        assert!(said[0].contains(RULES), "{what}: {said:#?}");
+        assert!(said[0].contains(expected), "{what}: {said:#?}");
+        if expected.starts_with("line") {
+            assert!(said[0].contains("UTF-8"), "{what}: {said:#?}");
+        }
+        expect_no_rules_until_corrected(&said, &path)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
+    const LARGEST: usize = 1024 * 1024;
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let mut text = String::new();
+    let mut count = 0;
+    loop {
+        let next = rule(&format!("Stairs {}", count + 1));
+        if text.len() + next.len() >= LARGEST {
+            break;
+        }
+        text += &next;
+        count += 1;
+    }
+    // A remark takes the rest.
+    text.push('#');
+    text.extend(std::iter::repeat_n('.', LARGEST - text.len()));
+    assert_eq!(text.len(), LARGEST);
+    fs::write(&path, &text)?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 1, "{said:#?}");
+    let expected = format!("follows {count} rules from");
+    assert!(said[0].contains(&expected), "{said:#?}");
+
+    // One byte more, a letter of two bytes that stands on the limit, and so
+    // much that no computer would hold it.
+    let two_bytes = text[..LARGEST - 1].to_owned() + "é";
+    for (content, size) in [
+        (text + ".", LARGEST + 1),
+        (two_bytes, LARGEST + 1),
+        (String::new(), 1 << 40),
+    ] {
+        let data_dir = home_with_stairs()?;
+        let path = data_dir.path().join(RULES);
+        fs::write(&path, content)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)?
+            .set_len(u64::try_from(size)?)?;
+        let said = about_rules(data_dir.path())?;
+        assert_eq!(said.len(), 2, "{size}: {said:#?}");
+        assert!(said[0].contains("up to 1048576 bytes"), "{said:#?}");
+        expect_no_rules_until_corrected(&said, &path)?;
+    }
     Ok(())
 }
 

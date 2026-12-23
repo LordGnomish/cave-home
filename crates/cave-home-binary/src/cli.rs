@@ -1186,21 +1186,27 @@ mod tests {
         Ok(())
     }
 
-    /// The program has no automations, no cameras, no voice control and no
-    /// dashboard yet (`crate::server::starts`).
+    /// The program has no cameras, no voice control and no dashboard yet
+    /// (`crate::server::starts`), and nothing connects a device with the rules.
     #[test]
     fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {
         let page = help_text(Some("run"));
         let (intro, _) = page.split_once("Options:").ok_or("no options")?;
         let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
         for sentence in intro.split(". ") {
-            let missing = ["automation", "camera", "voice", "dashboard", "light"]
+            let missing = ["camera", "voice", "dashboard", "light"]
                 .iter()
                 .any(|part| sentence.to_ascii_lowercase().contains(part));
             assert!(!missing || sentence.contains("not ready yet"), "{sentence}");
         }
-        // What there is: devices reach one another with the sign-in.
+        // What there is: devices reach one another with the sign-in, and the
+        // home follows rules.
         assert!(intro.contains(crate::sign_in::FILE_NAME), "{intro}");
+        assert!(intro.contains("follows the rules"), "{intro}");
+        assert!(
+            intro.contains("No device takes part in them yet"),
+            "{intro}"
+        );
         Ok(())
     }
 
