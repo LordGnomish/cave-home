@@ -8,7 +8,7 @@
 //! - "Base Device Behavior Specification" 3.0.1 (16-02828-012), CSA: 10.1.
 //! - "Zigbee Cluster Library Specification" revision 8 (07-5123-08), CSA: 2.5.7.
 
-use cave_home_zigbee::ezsp::ash::{AshFramer, Frame, randomise};
+use cave_home_zigbee::ezsp::ash::{AshFramer, Frame, crc_ccitt, randomise};
 use cave_home_zigbee::ezsp::commands::{EzspNetworkParameters, frame_id};
 use cave_home_zigbee::pairing::InstallCode;
 use cave_home_zigbee::zcl::data_type::{AttributeValue, ZclDataType};
@@ -16,7 +16,8 @@ use cave_home_zigbee::zcl::foundation::{ConfigureReporting, ReportingDirection};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Every example of "Frame Formats", with what it says.
+/// The examples of "Frame Formats", with what they say. Two are
+/// not among them: see [`two_examples_do_not_fit_their_crc`].
 fn frames() -> Vec<(Frame, Vec<u8>)> {
     vec![
         // A host sends a cancel byte in front of it ("Reserved Bytes").
@@ -29,13 +30,6 @@ fn frames() -> Vec<(Frame, Vec<u8>)> {
             vec![0xc1, 0x02, 0x02, 0x9b, 0x7b, 0x7e],
         ),
         (
-            Frame::Error {
-                version: 1,
-                code: 0x52,
-            },
-            vec![0xc2, 0x01, 0x52, 0xfa, 0xbd, 0x7e],
-        ),
-        (
             Frame::Data {
                 number: 2,
                 ack: 5,
@@ -43,17 +37,6 @@ fn frames() -> Vec<(Frame, Vec<u8>)> {
                 data: vec![0x00, 0x00, 0x00, 0x02],
             },
             vec![0x25, 0x42, 0x21, 0xa8, 0x56, 0xa6, 0x09, 0x7e],
-        ),
-        (
-            Frame::Data {
-                number: 5,
-                ack: 3,
-                again: false,
-                data: vec![0x00, 0x80, 0x00, 0x02, 0x02, 0x11, 0x30],
-            },
-            vec![
-                0x53, 0x42, 0xa1, 0xa8, 0x56, 0x28, 0x04, 0x82, 0x96, 0x23, 0x7e,
-            ],
         ),
         (
             Frame::Ack {
@@ -101,6 +84,40 @@ fn frames_are_read_as_in_the_document() -> TestResult {
         assert_eq!(read.len(), 1, "{frame:?}");
         assert_eq!(Frame::from_ash(&read[0])?, frame);
     }
+    Ok(())
+}
+
+/// Two examples of the document have a CRC that is not the one it describes:
+/// `C2 01 52 FA BD 7E` (CD 8D would be right, and the text says that the
+/// version is 2), and the answer to `version` with the random sequence, which
+/// ends in `96 23` (03 2A would be right). The nine others all fit, the same
+/// answer without the random sequence among them. So these are misprints.
+#[test]
+fn two_examples_do_not_fit_their_crc() -> TestResult {
+    let printed = [0xc2, 0x01, 0x52, 0xfa, 0xbd, 0x7e];
+    assert!(AshFramer::new().feed(&printed).is_err());
+    let error = Frame::Error {
+        version: 2,
+        code: 0x51,
+    };
+    let read = AshFramer::new().feed(&error.to_bytes())?;
+    assert_eq!(read[0].control, 0xc2);
+    assert_eq!(read[0].payload, [2, 0x51]);
+    assert_eq!(Frame::from_ash(&read[0])?, error);
+
+    let printed = [
+        0x53, 0x42, 0xa1, 0xa8, 0x56, 0x28, 0x04, 0x82, 0x96, 0x23, 0x7e,
+    ];
+    assert!(AshFramer::new().feed(&printed).is_err());
+    let answer = Frame::Data {
+        number: 5,
+        ack: 3,
+        again: false,
+        data: vec![0x00, 0x80, 0x00, 0x02, 0x02, 0x11, 0x30],
+    };
+    // Everything but the CRC is as it is printed.
+    assert_eq!(answer.to_bytes()[..8], printed[..8]);
+    assert_eq!(crc_ccitt(&[0x53, 0, 0x80, 0, 2, 2, 0x11, 0x30]), 0x6316);
     Ok(())
 }
 
@@ -235,7 +252,7 @@ fn a_reporting_record_has_the_change_that_counts() -> TestResult {
     Ok(())
 }
 
-/// Table 2-10: a report with a type this crate has no use for does not hide
+/// Table 2-11: a report with a type this crate has no use for does not hide
 /// the attributes behind it.
 #[test]
 fn every_type_of_the_table_has_a_length() -> TestResult {

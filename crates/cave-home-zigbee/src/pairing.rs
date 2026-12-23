@@ -16,6 +16,9 @@
 
 use std::time::Duration;
 
+use aes::Aes128;
+use aes::cipher::{BlockEncrypt, KeyInit};
+
 use crate::error::{Result, ZigbeeError};
 
 /// Touchlink commissioning mode — Zigbee Base Device Behavior §10.1.
@@ -98,11 +101,57 @@ impl InstallCode {
         u16::from_le_bytes([self.bytes[n - 2], self.bytes[n - 1]])
     }
 
-    /// Verify the CRC-16 (CRC-CCITT) over `data()`.
+    /// Whether the check value fits the code, so that nobody has mistyped it.
     #[must_use]
     pub fn crc_valid(&self) -> bool {
-        crate::ezsp::ash::crc_ccitt(self.data()) == self.crc()
+        check_value(self.data()) == self.crc()
     }
+
+    /// The link key of the device: the hash of the whole code, check value
+    /// included (BDB 3.0.1, 10.1.2).
+    #[must_use]
+    pub fn link_key(&self) -> [u8; 16] {
+        hash(&self.bytes)
+    }
+}
+
+/// The CRC of an install code: polynomial 0x1021 with both directions
+/// reflected, from 0xffff, and inverted at the end (BDB 3.0.1, 10.1.1.1).
+fn check_value(bytes: &[u8]) -> u16 {
+    let mut crc = 0xffff_u16;
+    for byte in bytes {
+        crc ^= u16::from(*byte);
+        for _ in 0..8 {
+            // 0x8408 is 0x1021 from the other end.
+            crc = if crc & 1 == 0 {
+                crc >> 1
+            } else {
+                (crc >> 1) ^ 0x8408
+            };
+        }
+    }
+    !crc
+}
+
+/// Matyas-Meyer-Oseas with AES-128 (Zigbee R23, 05-3474-23, Annex B.6), for
+/// texts of less than 8192 bytes.
+fn hash(text: &[u8]) -> [u8; 16] {
+    let bits = u16::try_from(text.len() * 8).unwrap_or(u16::MAX);
+    let mut padded = text.to_vec();
+    padded.push(0x80);
+    while padded.len() % 16 != 14 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bits.to_be_bytes());
+    let mut digest = [0_u8; 16];
+    for block in padded.chunks_exact(16) {
+        let mut mixed = aes::Block::clone_from_slice(block);
+        Aes128::new(&digest.into()).encrypt_block(&mut mixed);
+        for ((digest, mixed), plain) in digest.iter_mut().zip(mixed).zip(block) {
+            *digest = mixed ^ plain;
+        }
+    }
+    digest
 }
 
 /// Result of network-steering — Zigbee 3.0 §2.5.5.5.
@@ -251,7 +300,7 @@ mod tests {
         for (i, x) in (0u8..).zip(data.iter_mut()) {
             *x = i;
         }
-        let crc = crate::ezsp::ash::crc_ccitt(&data);
+        let crc = check_value(&data);
         let mut bytes = data.clone();
         bytes.extend_from_slice(&crc.to_le_bytes());
         let code = InstallCode::from_bytes(bytes)?;
@@ -297,7 +346,7 @@ mod tests {
         for (i, x) in (0u8..).zip(data.iter_mut()) {
             *x = i.wrapping_mul(3);
         }
-        let crc = crate::ezsp::ash::crc_ccitt(&data);
+        let crc = check_value(&data);
         let mut bytes = data;
         bytes.extend_from_slice(&crc.to_le_bytes());
         let code = InstallCode::from_bytes(bytes)?;
