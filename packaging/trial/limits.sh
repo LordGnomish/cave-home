@@ -55,7 +55,8 @@ reached() {
 chmod 755 /trial
 chmod 644 /trial/reach.pl
 # Things that only the limits keep the program from.
-mkdir -p -m 1777 /srv/open
+mkdir -p /srv/open
+chmod 1777 /srv/open
 mkdir -p /usr/lib/modules/trial
 chmod 755 /home/anna
 echo here > /tmp/of-somebody-else
@@ -68,6 +69,7 @@ systemd-analyze verify "$unit" 2>&1 | grep cave-home && fail "systemd does not l
 got=$(reached "$unit")
 [ "$got" = "the probe is done" ] || fail "with all limits it got as far as: $got"
 
+# shellcheck disable=SC2013  # a line is a word here
 for line in $(sed -n '/^\[Service\]/,/^\[Install\]/s/^\([A-Za-z]*\)=.*/\1/p' "$unit" | sort -u); do
     [[ $others != *" $line "* ]] || continue
     [ -n "${limits[$line]:-}" ] || fail "no test for the line $line"

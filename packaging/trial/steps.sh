@@ -50,6 +50,7 @@ follow() {
     [ -s /tmp/commands ] || fail "no commands below '$1'"
     echo "$1" >> /trial/followed
     chmod 644 /tmp/commands
+    # shellcheck disable=SC2024  # what they say is for this script, not for anna
     # `yes` ends with an error when nobody listens any more.
     { yes 2>/dev/null || true; } | sudo --login --user anna bash -e /tmp/commands > /tmp/said 2>&1 \
         || { cat /tmp/said >&2; fail "the commands below '$1'"; }
@@ -85,7 +86,8 @@ before_the_restart() {
     soon systemctl is-system-running --wait
     local downloads=/home/anna/Downloads
     sudo --user anna mkdir "$downloads"
-    install -o anna -m 644 older.deb "$downloads/cave-home_$(dpkg-deb --field older.deb Version)_$(dpkg --print-architecture).deb"
+    # The newest file is not always the first or the last by its name.
+    install -o anna -m 644 older.deb "$downloads/cave-home_0.10_$(dpkg --print-architecture).deb"
 
     follow "Install it"
     follow "See that it runs"
@@ -152,9 +154,15 @@ RULE
     soon grep_log "follows 1 rule from"
 
     step "An update, with the file of the first version still in the folder"
-    install -o anna -m 644 newer.deb "$downloads/cave-home_$(dpkg-deb --field newer.deb Version)_$(dpkg --print-architecture).deb"
+    install -o anna -m 644 newer.deb "$downloads/cave-home_0.9_$(dpkg --print-architecture).deb"
+    # The older version came with another unit.
+    sed -i 's/^\[Service\]$/&\nEnvironment=OLDER_UNIT=yes/' /usr/lib/systemd/system/cave-home.service
+    systemctl daemon-reload
+    systemctl restart cave-home
+    older_unit || fail "the trial did not change the unit"
     stops=$(count "home stopped cleanly")
     follow "Update it"
+    if older_unit; then fail "the home runs with the unit of the older version"; fi
     same "$(package_version)" "$(dpkg-deb --field newer.deb Version)" "the version after the update"
     the_home_works
     same "$(count "home stopped cleanly")" $((stops + 1)) "the stops in order during the update"
@@ -163,12 +171,14 @@ RULE
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 }
 
-grep_log() { log | grep --quiet --fixed-strings -- "$1"; }
+older_unit() { grep --quiet --null-data OLDER_UNIT=yes "/proc/$(main_process)/environ"; }
+
+grep_log() { [ "$(count "$1")" -gt 0 ]; }
 
 nothing_is_lost() {
     same "$(password)" "$(cat /trial/password)" "the password"
     grep --quiet light.porch "$data/automations.yaml" || fail "the rule is gone"
-    grep --quiet -- '--log-level info' "$settings" || fail "the setting is gone"
+    grep --quiet '^CAVE_HOME_OPTIONS="--log-level info"' "$settings" || fail "the setting is gone"
 }
 
 # --- After the restart of the computer ---------------------------------------

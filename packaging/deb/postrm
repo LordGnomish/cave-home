@@ -9,6 +9,7 @@ if [ "$1" = purge ]; then
     deb-systemd-helper purge cave-home.service >/dev/null
 fi
 
-if [ -d /run/systemd/system ]; then
+# During an update the postinst of the new version does this.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl daemon-reload || true
 fi

@@ -12,16 +12,13 @@ systemd-sysusers cave-home.conf
 
 # The settings belong to the household. They are no "conffile": an update
 # would stop with a question whenever both sides have changed it.
-if [ "$1" = configure ] && [ -z "$2" ] && [ ! -e /etc/default/cave-home ]; then
+if [ "$1" = configure ] && [ ! -e /etc/default/cave-home ]; then
     install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home
 fi
 
-# Start with the computer, unless somebody has switched that off.
-if deb-systemd-helper --quiet was-enabled cave-home.service; then
-    deb-systemd-helper enable cave-home.service >/dev/null
-else
-    deb-systemd-helper update-state cave-home.service >/dev/null || true
-fi
+# Start with the computer. An update changes nothing here: this does not bring
+# back what somebody has switched off.
+deb-systemd-helper enable cave-home.service >/dev/null
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
