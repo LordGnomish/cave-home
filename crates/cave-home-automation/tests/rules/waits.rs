@@ -184,6 +184,33 @@ async fn only_the_first_wait_begins_ahead() -> TestResult {
     Ok(())
 }
 
+/// What is decided ahead is for the first time around. The second time the
+/// rule decides again, and what comes behind the repetition for itself.
+#[tokio::test(start_paused = true)]
+async fn a_repetition_decides_again_each_time() -> TestResult {
+    let when_on = |entity_id: &str, then, otherwise| Action::If {
+        condition: is(entity_id, "on"),
+        then,
+        otherwise,
+    };
+    let mut home = home_with(vec![
+        Action::Repeat {
+            count: 2,
+            sequence: vec![when_on(BUTTON, vec![], vec![call("light", "dim")])],
+        },
+        when_on(
+            "light.stairs",
+            vec![call("light", "dim")],
+            vec![let_go(), call("light", "toggle")],
+        ),
+    ])?;
+    home.set(BUTTON, "on")?;
+    assert_eq!(home.called().await, NOTHING, "it waits");
+    home.set(BUTTON, "off")?;
+    assert_eq!(home.called().await, ["light.toggle"]);
+    Ok(())
+}
+
 /// Half a second is half a second from the press on, also if the computer has
 /// been busy in the meantime.
 #[tokio::test(start_paused = true)]

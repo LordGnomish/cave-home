@@ -5,6 +5,7 @@
 //! and before its first step (`started_action` in
 //! `components/automation/__init__.py` of release 2026.5.2).
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::automation::conditions::ConditionStateValue;
@@ -219,5 +220,27 @@ async fn a_rule_does_not_wait_for_its_own_start() -> TestResult {
     let mut called = home.called().await;
     called.sort();
     assert_eq!(called, ["chime.ring", "light.on"]);
+    Ok(())
+}
+
+/// Somebody who is told of a start panics. The rule does not take its first
+/// step then, and neither it nor any other is stuck afterwards.
+#[tokio::test]
+async fn a_listener_that_panics_stops_no_later_start() -> TestResult {
+    let mut home = Home::with(&["chime.ring", "light.on"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    let garden = vec![becomes_on("switch.garden")];
+    home.add(rule("garden", garden, vec![], vec![call("light", "on")]))?;
+    let listening = home.listen("automation_triggered", |event| {
+        assert!(event.data.is_null(), "on purpose");
+    });
+    let pressed = catch_unwind(AssertUnwindSafe(|| press(&home).is_ok()));
+    assert!(pressed.is_err());
+    drop(listening);
+    assert_eq!(home.called().await, NOTHING);
+    home.set("switch.garden", "on")?;
+    assert_eq!(home.called().await, ["light.on"]);
+    press(&home)?;
+    assert_eq!(home.called().await, ["chime.ring"]);
     Ok(())
 }

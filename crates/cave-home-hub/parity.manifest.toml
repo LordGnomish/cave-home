@@ -37,10 +37,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 18 entries under [[mapped]], 17 under [[unmapped]].
+# Counted, not estimated: 19 entries under [[mapped]], 18 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
 fill_ratio          = 0.51
-fill_ratio_basis    = "18 [[mapped]] of 35 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "19 [[mapped]] of 37 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.51 / (0.51 + (1-0.51)*(1-1.00))
@@ -104,8 +104,12 @@ upstream = "homeassistant/helpers/entity.py::ToggleEntity.async_toggle — by th
 ours     = "src/services.rs::commands; an adapter has no toggle to implement"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py — the home holds its automations: added, replaced, paused, removed"
+upstream = "homeassistant/components/automation/__init__.py — the home holds its automations: added, replaced, paused, removed; what one is doing ends with the last three"
 ours     = "src/automations.rs::Automations; what they do is the engine of cave-home-automation"
+
+[[mapped]]
+upstream = "homeassistant/components/automation/__init__.py::EVENT_AUTOMATION_TRIGGERED — the id of the entity that stands for an automation, from its name"
+ours     = "src/home.rs::entity_of; the entity itself is not there yet"
 
 [[mapped]]
 upstream = "homeassistant/core_config.py::Config.async_set_time_zone — the home goes by the clocks of the place where it stands"
@@ -117,7 +121,7 @@ ours     = "src/automations.rs::Automations::add, src/bus.rs::HomeBus::in_turn; 
 
 [[mapped]]
 upstream = "homeassistant/helpers/script.py::_async_stop_scripts_at_shutdown — what an automation is doing ends when the home stops"
-ours     = "src/home.rs::Home::stop, src/bus.rs — a runtime of the home's own, because the engine keeps no hold of its tasks"
+ours     = "src/home.rs::Home::stop, src/bus.rs — a runtime of the home's own, on which everything runs that a listener starts"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 
@@ -145,6 +149,11 @@ note     = "Entities of any domain can be added and report; only light and switc
 area     = "Automations that begin when the home starts or stops (trigger homeassistant)"
 priority = "phase-1b"
 note     = "Refused when they are added: the engine leaves it to others to fire homeassistant_start and homeassistant_stop, and nothing does. As the trigger a script waits for (wait_for_trigger) it is not refused, and never comes."
+
+[[unmapped]]
+area     = "Automations as entities (automation.…): a state that says whether one is turned on, and the actions automation.turn_on, turn_off, toggle, trigger and reload"
+priority = "phase-1b"
+note     = "The program turns one on and off through Home::automations. A rule cannot, and the home does not offer what the engine has for starting one by hand (run_manual). The event automation_triggered names an entity that has no state."
 
 [[unmapped]]
 area     = "Automations that a person gives the home, and that are there after a restart"
@@ -231,6 +240,10 @@ ours         = "tests/home/automations.rs"
 [[spec_test]]
 designed_for = "Automations by the clock, from the text of a file to what a device is asked for: a time that comes once a day, one that a night leaves out, a pattern, a state that lasts, a condition over midnight; a wait that ends with its rule and with the home; by which clock a home goes"
 ours         = "tests/home/hours.rs"
+
+[[spec_test]]
+designed_for = "What a person takes back: a rule that is turned off, replaced or removed in the middle of its steps, and one that turns itself off"
+ours         = "tests/home/ends.rs"
 
 [[spec_test]]
 designed_for = "The stop: it ends what waits for a device and what waits for an hour, nothing holds the bus or the services afterwards, nothing changes any more, several stops at once, a home that is dropped, an adapter that keeps the thread"
