@@ -4,6 +4,7 @@
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::writer::Writer;
+use super::{Choice, wants};
 use crate::store::History;
 use std::sync::Arc;
 
@@ -113,6 +114,7 @@ fn report(id: &str, state: &str) -> Report {
         steady: 0,
         state: Some(state.into()),
         description: Arc::default(),
+        parts: Vec::new(),
     }
 }
 
@@ -143,4 +145,81 @@ fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
     assert!(inbox.take().is_empty());
     inbox.put(report("a", "5"));
     assert_eq!((inbox.take().len(), inbox.lost()), (1, 1));
+}
+
+fn choice(entity_ids: &[&str], kinds: &[&str], globs: &[&str]) -> Choice {
+    let set = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect();
+    Choice {
+        entity_ids: set(entity_ids),
+        kinds: set(kinds),
+        globs: globs.iter().map(|text| (*text).to_owned()).collect(),
+    }
+}
+
+/// The cases of `helpers/entityfilter.py` of Home Assistant, release 2026.5.2.
+#[test]
+fn who_is_recorded_is_decided_as_home_assistant_does() {
+    let none = Choice::default();
+    let all = ["light.a", "light.b", "sensor.a_1", "sensor.a_2", "lock.c"];
+    let chosen = |include: &Choice, exclude: &Choice| -> Vec<&str> {
+        let ids = all.into_iter();
+        ids.filter(|id| wants(include, exclude, id)).collect()
+    };
+    assert_eq!(chosen(&none, &none), all);
+    // Only includes.
+    let some = choice(&["lock.c"], &["light"], &["sensor.*_1"]);
+    assert_eq!(
+        chosen(&some, &none),
+        ["light.a", "light.b", "sensor.a_1", "lock.c"]
+    );
+    // Only excludes.
+    assert_eq!(chosen(&none, &some), ["sensor.a_2"]);
+    // An id decides before a pattern, a pattern before a kind.
+    let include = choice(&["light.b"], &["sensor"], &["l*.?"]);
+    let exclude = choice(&["light.a", "light.b"], &["lock"], &["*_2"]);
+    assert_eq!(
+        chosen(&include, &exclude),
+        ["light.b", "sensor.a_1", "lock.c"]
+    );
+    // Single ids besides what is excluded.
+    let include = choice(&["light.a"], &[], &[]);
+    let exclude = choice(&["lock.c"], &["light"], &[]);
+    assert_eq!(
+        chosen(&include, &exclude),
+        ["light.a", "sensor.a_1", "sensor.a_2"]
+    );
+    // And ids alone.
+    let exclude = choice(&["light.a", "lock.c"], &[], &[]);
+    assert_eq!(chosen(&include, &exclude), ["light.a"]);
+}
+
+#[test]
+fn a_pattern_fits_as_in_python() {
+    let fits = [
+        ("*", "light.a"),
+        ("light.?", "light.a"),
+        ("*.[ab]", "light.a"),
+        ("*.[!b-z]", "light.a"),
+        ("li*t.*a", "light.salon_a"),
+        ("light.a*", "light.a"),
+        ("[[]x", "[x"),
+        ("[]x]", "x"),
+        ("[x", "[x"),
+    ];
+    let fits_not = [
+        ("", "light.a"),
+        ("light", "light.a"),
+        ("light.?", "light."),
+        ("*.[!a]", "light.a"),
+        ("*b", "light.a"),
+        ("light.a.", "light.a"),
+    ];
+    for (glob, text) in fits {
+        assert!(super::choice::fits(glob, text), "{glob} {text}");
+    }
+    for (glob, text) in fits_not {
+        assert!(!super::choice::fits(glob, text), "{glob} {text}");
+    }
+    // One that could be tried in very many ways ends all the same.
+    assert!(!super::choice::fits(&"*a".repeat(40), &"a".repeat(39)));
 }
