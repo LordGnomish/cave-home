@@ -100,9 +100,11 @@ pub struct TurnOff {
     pub flash: Option<Flash>,
 }
 
-/// The colour of a light, always in one of the ways the light has reported in
-/// `supported_color_modes`. The home converts what somebody asks for in another
-/// way; [`crate::color`] has the arithmetic for the states a light reports.
+/// The colour of a light.
+///
+/// It is always in one of the ways the light has reported in
+/// `supported_color_modes`: the home converts what somebody asks for in another
+/// one. [`crate::color`] has the arithmetic for the states a light reports.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Color {
     /// `color_temp`: a white, in kelvin. What is warmer or colder than the

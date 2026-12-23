@@ -149,16 +149,16 @@ fn with_a_cold_and_a_warm_white_lamp() {
         ((0, 0, 0, 0, 0), (0, 0, 0), (0, 0, 0)),
     ];
     for (given, usual, other) in cases {
-        let (r, g, b, c, w) = given;
-        assert_eq!(rgbww_to_rgb(r, g, b, c, w, USUAL), usual, "{given:?}");
-        assert_eq!(rgbww_to_rgb(r, g, b, c, w, OTHER), other, "{given:?}");
+        let (r, g, b, cold, warm) = given;
+        assert_eq!(rgbww_to_rgb(r, g, b, cold, warm, USUAL), usual, "{given:?}");
+        assert_eq!(rgbww_to_rgb(r, g, b, cold, warm, OTHER), other, "{given:?}");
     }
 }
 
 #[test]
 fn a_white_as_a_colour_and_in_mired() {
     let cases = [
-        (1, (15.981, 100.0), 1000000),
+        (1, (15.981, 100.0), 1_000_000),
         (1000, (15.981, 100.0), 1000),
         (1900, (31.004, 100.0), 526),
         (2700, (28.395, 65.723), 370),

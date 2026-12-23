@@ -74,6 +74,7 @@
 
 mod automations;
 mod bus;
+pub mod color;
 pub mod command;
 mod control;
 mod entity;
