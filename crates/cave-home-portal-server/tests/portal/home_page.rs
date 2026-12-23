@@ -110,7 +110,7 @@ fn reports() -> Vec<Row> {
             "sensor",
             "61.96",
             json!({ "unit_of_measurement": "%" }),
-            Some("62.0 %"),
+            Some("62 %"),
             None,
         ),
         (

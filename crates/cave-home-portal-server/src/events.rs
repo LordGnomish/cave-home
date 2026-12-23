@@ -23,6 +23,8 @@ const LOOK_AGAIN: Duration = LONGEST_SILENCE;
 
 /// The events for one open page.
 pub struct Events {
+    /// Whether nothing has been sent yet.
+    is_new: bool,
     stream: Stream,
     home: Home,
     lang: Lang,
@@ -39,6 +41,7 @@ impl Events {
     /// `form_token`.
     pub fn new(stream: Stream, home: Home, lang: Lang, form_token: String) -> Self {
         Self {
+            is_new: true,
             places: view::places(&home),
             stream,
             home,
@@ -52,6 +55,9 @@ impl Events {
     /// The next event, `None` if the stream is at its end.
     pub fn poll_next(&mut self, context: &mut Context<'_>) -> Poll<Option<String>> {
         let event = loop {
+            if std::mem::take(&mut self.is_new) {
+                break STILL_THERE.to_owned();
+            }
             match self.stream.poll_next(context) {
                 Poll::Ready(Some(Next::Device(id))) => {
                     // One that is gone by now is the next news.
@@ -109,7 +115,7 @@ mod tests {
     use std::time::Duration;
     use tokio::time::{Instant, advance};
 
-    fn events(hub: &Hub) -> io::Result<Events> {
+    fn new_events(hub: &Hub) -> io::Result<Events> {
         let cookie = hub.signed_in()?;
         let site = &hub.show.site;
         let signed_in = site.sessions.find(vec![cookie]);
@@ -126,15 +132,41 @@ mod tests {
         (event.unwrap_or_default(), begun.elapsed())
     }
 
+    /// The events after the first one.
+    async fn events(hub: &Hub) -> io::Result<Events> {
+        let mut events = new_events(hub)?;
+        next(&mut events).await;
+        Ok(events)
+    }
+
     fn still_there(after: Duration) -> (String, Duration) {
         (STILL_THERE.to_owned(), after)
+    }
+
+    /// Not every browser takes a stream for open before something of it has
+    /// arrived.
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_begins_with_a_sign_of_life() -> TestResult {
+        let hub = Hub::new()?;
+        let lamp = hub.add_lamp("Lamp")?;
+        let mut quiet = new_events(&hub)?;
+        assert_eq!(next(&mut quiet).await, still_there(Duration::ZERO));
+        assert_eq!(next(&mut quiet).await, still_there(LONGEST_SILENCE));
+        // Also when there is something to tell already.
+        let mut busy = new_events(&hub)?;
+        hub.home.report(&lamp, "on", Attributes::new())?;
+        assert_eq!(next(&mut busy).await, still_there(Duration::ZERO));
+        let (event, took) = next(&mut busy).await;
+        assert!(event.starts_with("data: "), "{event}");
+        assert_eq!(took, Duration::ZERO);
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_page_hears_that_the_home_is_there_when_nothing_happens() -> TestResult {
         let hub = Hub::new()?;
         let lamp = hub.add_lamp("Lamp")?;
-        let mut events = events(&hub)?;
+        let mut events = events(&hub).await?;
         for _ in 0..5 {
             assert_eq!(next(&mut events).await, still_there(LONGEST_SILENCE));
         }
@@ -153,7 +185,7 @@ mod tests {
     async fn a_page_loads_itself_again_when_a_room_is_another_one() -> TestResult {
         let hub = Hub::new()?;
         let lamp = hub.add_lamp("Lamp")?;
-        let mut events = events(&hub)?;
+        let mut events = events(&hub).await?;
         let home_changed = || (HOME_CHANGED.to_owned(), LOOK_AGAIN);
         let room = hub.home.areas().create("Kitchen")?;
         assert_eq!(next(&mut events).await, home_changed());
@@ -174,7 +206,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_new_device_is_told_once() -> TestResult {
         let hub = Hub::new()?;
-        let mut events = events(&hub)?;
+        let mut events = events(&hub).await?;
         hub.add_lamp("Lamp")?;
         let home_changed = (HOME_CHANGED.to_owned(), Duration::ZERO);
         assert_eq!(next(&mut events).await, home_changed);

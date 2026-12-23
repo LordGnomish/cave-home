@@ -56,6 +56,14 @@ cave-home-hub                 = { path = "../cave-home-hub" }
 # The sign-in for the household's devices: made at the first start, in a file.
 cave-home-sign-in             = { path = "../cave-home-sign-in" }
 
+# The reader for the rules in the file of the household (`rules`), and what
+# they are made of. The data of their actions are JSON values.
+cave-home-automation          = { path = "../cave-home-automation" }
+serde_json                    = "1"
+
+# What the parts of the home say about themselves, for the log.
+tracing                       = "0.1"
+
 # The household-facing Portal view-model, mounted alongside the control plane.
 cave-home-portal              = { path = "../cave-home-portal" }
 
@@ -71,8 +79,6 @@ rustls-pemfile = { version = "2", optional = true }
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
-# The data of a service call and the automations of the tests are JSON values.
-serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util"] }
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.

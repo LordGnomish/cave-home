@@ -81,13 +81,22 @@ fn after(error: &io::Error) -> Next {
 /// The connections that arrive at a listening socket, one after the other.
 pub struct Arrivals {
     log: Log,
-    /// When an attempt that was waited out failed last.
+    /// When there was no room for somebody last.
     failed: Option<Instant>,
 }
 
 impl Arrivals {
     pub const fn new(log: Log) -> Self {
         Self { log, failed: None }
+    }
+
+    /// Nobody else gets in at the moment: tell the log, unless that was so a
+    /// short while ago.
+    pub fn there_is_no_room(&mut self) {
+        let before = self.failed.replace(Instant::now());
+        if before.is_none_or(|failed| failed.elapsed() > QUIET) {
+            self.log.line(NO_ROOM);
+        }
     }
 
     /// The next connection. `accept` is that of the listener; it is called
@@ -110,10 +119,7 @@ impl Arrivals {
             match after(&error) {
                 Next::AtOnce => {}
                 Next::AfterAPause => {
-                    let before = self.failed.replace(Instant::now());
-                    if before.is_none_or(|failed| failed.elapsed() > QUIET) {
-                        self.log.line(NO_ROOM);
-                    }
+                    self.there_is_no_room();
                     sleep(pause).await;
                     pause = LONGEST_PAUSE.min(pause * 2);
                 }

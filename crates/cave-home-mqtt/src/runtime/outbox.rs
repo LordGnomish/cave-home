@@ -24,22 +24,12 @@
 //! connection.
 
 use super::ConnMsg;
+use crate::memory::{self, allocation, binary, properties, text};
 use crate::v5::packet::{PacketV5, SubscriptionV5};
-use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
-use bytes::Bytes;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{Notify, mpsc};
-
-/// What every allocation is counted with on top of its size: 32 bytes.
-///
-/// An allocator keeps a header for each block and rounds its size up. With
-/// the allocator of the GNU C library on a 64-bit target that is at most 23
-/// bytes, and no block is smaller than 32. The share of a queued value in
-/// the bookkeeping of the channel (about a byte) is covered by the same 32
-/// bytes, which are counted for the allocation of the packet itself too.
-pub(super) const PER_ALLOCATION: usize = 32;
 
 /// One value in the channel, and what it has been counted as.
 struct Queued {
@@ -133,13 +123,28 @@ impl Outbox {
     /// [`Full`] when the packet does not fit. The queue has been closed as
     /// by [`Self::close`].
     pub(super) fn send(&self, packet: PacketV5) -> Result<(), Full> {
+        self.queue_within(self.shared.limit, packet)
+    }
+
+    /// Queue `packet` for the connection's writer whatever the limit: it is
+    /// what a client that has come back to its session is sent again (5.0
+    /// §4.4). How much that is the session limits already
+    /// ([`SessionLimits`](crate::limits::SessionLimits)), and a device that
+    /// could not be sent it could not connect any more.
+    pub(super) fn send_again(&self, packet: PacketV5) -> Result<(), Full> {
+        self.queue_within(usize::MAX, packet)
+    }
+
+    /// Queue `packet` if it fits into a queue of `limit` bytes next to what
+    /// waits.
+    fn queue_within(&self, limit: usize, packet: PacketV5) -> Result<(), Full> {
         let bytes = memory_of(&packet);
         let message = ConnMsg::Packet(Box::new(packet));
         let mut account = self.shared.account();
         if account.closed {
             return Ok(());
         }
-        if account.bytes > 0 && bytes > self.shared.limit.saturating_sub(account.bytes) {
+        if account.bytes > 0 && bytes > limit.saturating_sub(account.bytes) {
             self.close_account(&mut account);
             return Err(Full);
         }
@@ -227,13 +232,9 @@ impl Inbox {
 /// Counted are its place in the channel, the packet itself, which is
 /// allocated on its own, and every buffer it owns: topic names, payloads,
 /// the list of properties and what the properties hold, reason codes,
-/// topic filters. Every allocation is counted with [`PER_ALLOCATION`] on
-/// top, a payload and other binary data with twice that (the buffer, and
-/// the reference count it gets when it is shared).
-///
-/// Strings and lists are counted with their capacity. A payload that
-/// several subscribers receive is one buffer in memory and is counted in
-/// full for each of them. So the count is what the packet takes or more.
+/// topic filters ([`memory`]). Every allocation is counted with
+/// [`PER_ALLOCATION`](memory::PER_ALLOCATION) on top, which covers the share of
+/// a queued value in the bookkeeping of the channel as well (about a byte).
 ///
 /// A packet without a buffer of its own, such as a PINGRESP or an
 /// acknowledgement without properties, counts as 256 bytes on a 64-bit
@@ -251,9 +252,7 @@ pub(super) fn memory_of(packet: &PacketV5) -> usize {
                 + connect.password.as_ref().map_or(0, binary)
         }
         PacketV5::ConnAck(ack) => properties(&ack.properties),
-        PacketV5::Publish(publish) => {
-            text(&publish.topic) + properties(&publish.properties) + binary(&publish.payload)
-        }
+        PacketV5::Publish(publish) => memory::publish(publish),
         PacketV5::PubAck(ack) => properties(&ack.properties),
         PacketV5::PubRec(ack) => properties(&ack.properties),
         PacketV5::PubRel(ack) => properties(&ack.properties),
@@ -287,71 +286,12 @@ pub(super) fn memory_of(packet: &PacketV5) -> usize {
     size_of::<Queued>() + allocation(size_of::<PacketV5>()) + buffers
 }
 
-/// An allocation of `size` bytes with what the allocator adds to it.
-/// Nothing is allocated for no bytes.
-const fn allocation(size: usize) -> usize {
-    if size == 0 { 0 } else { size + PER_ALLOCATION }
-}
-
-/// The buffer of a string, counted with its capacity.
-pub(super) fn text(string: &String) -> usize {
-    allocation(string.capacity())
-}
-
-/// The buffer of a payload or of other binary data, and the reference
-/// count it gets when it is shared: two allocations.
-pub(super) const fn binary(bytes: &Bytes) -> usize {
-    if bytes.is_empty() {
-        0
-    } else {
-        allocation(bytes.len()) + PER_ALLOCATION
-    }
-}
-
-/// A list of properties, counted with its capacity, and what the properties
-/// hold.
-fn properties(list: &Vec<Property>) -> usize {
-    allocation(list.capacity() * size_of::<Property>()) + list.iter().map(property).sum::<usize>()
-}
-
-/// The buffers of one property (5.0 §2.2.2.2): the properties that are a
-/// UTF-8 string, a string pair or binary data have some, the numbers none.
-fn property(property: &Property) -> usize {
-    match property {
-        Property::ContentType(string)
-        | Property::ResponseTopic(string)
-        | Property::AssignedClientIdentifier(string)
-        | Property::AuthenticationMethod(string)
-        | Property::ResponseInformation(string)
-        | Property::ServerReference(string)
-        | Property::ReasonString(string) => text(string),
-        Property::UserProperty(name, value) => text(name) + text(value),
-        Property::CorrelationData(bytes) | Property::AuthenticationData(bytes) => binary(bytes),
-        Property::PayloadFormatIndicator(_)
-        | Property::MessageExpiryInterval(_)
-        | Property::SubscriptionIdentifier(_)
-        | Property::SessionExpiryInterval(_)
-        | Property::ServerKeepAlive(_)
-        | Property::RequestProblemInformation(_)
-        | Property::WillDelayInterval(_)
-        | Property::RequestResponseInformation(_)
-        | Property::ReceiveMaximum(_)
-        | Property::TopicAliasMaximum(_)
-        | Property::TopicAlias(_)
-        | Property::MaximumQoS(_)
-        | Property::RetainAvailable(_)
-        | Property::MaximumPacketSize(_)
-        | Property::WildcardSubscriptionAvailable(_)
-        | Property::SubscriptionIdentifierAvailable(_)
-        | Property::SharedSubscriptionAvailable(_) => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! What a packet is counted as, and what a queue takes.
 
-    use super::{Full, Inbox, PER_ALLOCATION, Queued, memory_of, outbox};
+    use super::{Full, Inbox, Queued, memory_of, outbox};
+    use crate::memory::PER_ALLOCATION;
     use crate::packet::QoS;
     use crate::runtime::ConnMsg;
     use crate::v5::codec::encode_v5;

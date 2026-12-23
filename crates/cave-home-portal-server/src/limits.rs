@@ -12,7 +12,8 @@ use std::time::Duration;
 
 /// Connections at once. A browser has six to one address at most, so there is
 /// room for twenty that use all of them. One more waits in the queue of the
-/// listening socket (listen(2)) until another one is closed.
+/// listening socket (listen(2)). Meanwhile every connection is closed with its
+/// next answer, so that the one that waits has a place soon.
 pub const CONNECTIONS: usize = 128;
 
 /// Connections of one address at once. One more is closed.
@@ -170,8 +171,9 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"));
         let path = path.join("../cave-home-portal/assets/portal.js");
         let script = std::fs::read_to_string(path)?;
-        let (_, after) = script.split_once("AbortSignal.timeout(").ok_or("no time")?;
-        let (waits, _) = after.split_once(')').ok_or("no time")?;
+        let after = script.split_once("const inTime = ");
+        let waits = after.and_then(|(_, after)| after.split_once(';'));
+        let (waits, _) = waits.ok_or("the script has another name for it")?;
         let waits = Duration::from_millis(waits.parse()?);
         assert!(TIME_FOR_A_DEVICE < waits, "{waits:?}");
         Ok(())

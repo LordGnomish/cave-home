@@ -1,11 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Who is connected, by address.
+//! Who is connected: how many there are, and how many of each address.
 
-use crate::limits::CONNECTIONS_OF_ONE_ADDRESS;
+use crate::limits::{CONNECTIONS, CONNECTIONS_OF_ONE_ADDRESS};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// The places for connections.
+pub struct Room {
+    places: Arc<Semaphore>,
+    is_full: AtomicBool,
+}
+
+impl Room {
+    pub fn new() -> Self {
+        Self {
+            places: Arc::new(Semaphore::new(CONNECTIONS)),
+            is_full: AtomicBool::new(false),
+        }
+    }
+
+    /// A place, which is free again when this is dropped. If there is none,
+    /// `has_to_wait` is called and the next one that is free is waited for.
+    pub async fn place(&self, has_to_wait: impl FnOnce()) -> Option<OwnedSemaphorePermit> {
+        if let Ok(place) = self.places.clone().try_acquire_owned() {
+            return Some(place);
+        }
+        has_to_wait();
+        self.is_full.store(true, Ordering::Relaxed);
+        let place = self.places.clone().acquire_owned().await;
+        self.is_full.store(false, Ordering::Relaxed);
+        // There is always one some time, because nobody closes the semaphore.
+        place.ok()
+    }
+
+    /// Whether whoever comes now has to wait for a place.
+    pub fn is_full(&self) -> bool {
+        self.is_full.load(Ordering::Relaxed)
+    }
+}
 
 /// How many connections each address has.
 #[derive(Clone, Default)]

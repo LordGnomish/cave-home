@@ -5,11 +5,12 @@
 //!
 //! What is covered so far: a fresh box boots with an empty data folder, a
 //! simulated lamp signs in and talks to another device through the hub, and
-//! an automation toggles a lamp when the state of something else changes.
-//! That lamp is not the one that signs in yet: the test adds it to the home
-//! itself ([`Lamp`]), as the adapter of a device family will. The next steps
-//! have their place in [`Home`] (what a running hub offers) and [`Device`]
-//! (what something in the household does).
+//! an automation, also one from the file of the household, toggles a lamp
+//! when the state of something else changes. That lamp is not the one that
+//! signs in yet: the test adds it to the home itself ([`Lamp`]), as the
+//! adapter of a device family will. The next steps have their place in
+//! [`Home`] (what a running hub offers) and [`Device`] (what something in
+//! the household does).
 //!
 //! The hub is the real runtime with real sockets on free ports of
 //! 127.0.0.1. The devices are simulated here: their packets are written out
@@ -486,43 +487,119 @@ async fn has_run(core: &cave_home_hub::Home, id: &str, times: u64) -> TestResult
     Ok(())
 }
 
+/// A lamp that is off and a button, and what the lamp is asked for.
+struct LampAndButton {
+    lamp: String,
+    button: String,
+    asked: mpsc::UnboundedReceiver<Command>,
+}
+
+impl LampAndButton {
+    fn add_to(core: &cave_home_hub::Home) -> Result<Self, TestError> {
+        let (sender, asked) = mpsc::unbounded_channel();
+        let lamp = entity("light", "Lamp");
+        let lamp = core.add_entity(lamp, Some(Arc::new(Lamp(sender))))?;
+        let button = core.add_entity(entity("binary_sensor", "Button"), None)?;
+        core.report(&lamp, "off", Attributes::new())?;
+        Ok(Self {
+            lamp,
+            button,
+            asked,
+        })
+    }
+
+    /// Press the button three times: each time the automation `id` has to
+    /// toggle the lamp.
+    async fn expect_toggled(&mut self, core: &cave_home_hub::Home, id: &str) -> TestResult {
+        let on = Command::TurnOn { brightness: None };
+        let asked_for = [(on, "on"), (Command::TurnOff, "off"), (on, "on")];
+        for (times, (expected, state)) in (1..).zip(asked_for) {
+            core.report(&self.button, "on", Attributes::new())?;
+            let command = within("the automation", self.asked.recv()).await?;
+            assert_eq!(command, Some(expected));
+            // The lamp does it and says so.
+            core.report(&self.lamp, state, Attributes::new())?;
+            core.report(&self.button, "off", Attributes::new())?;
+            let run = has_run(core, id, times);
+            within("the end of its run", run).await??;
+        }
+        Ok(())
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_automation_toggles_a_lamp_from_a_state_change_event() -> TestResult {
     let data_dir = Scratch::new()?;
     let home = Home::boot(data_dir.path()).await?;
-    let (sender, mut asked) = mpsc::unbounded_channel();
-    let lamp = entity("light", "Lamp");
-    let lamp = home.core.add_entity(lamp, Some(Arc::new(Lamp(sender))))?;
-    let button = home
-        .core
-        .add_entity(entity("binary_sensor", "Button"), None)?;
-    home.core.report(&lamp, "off", Attributes::new())?;
+    let mut things = LampAndButton::add_to(&home.core)?;
     home.core.automations().add(serde_json::from_value(json!({
         "id": "button",
-        "triggers": [{ "platform": "state", "entity_id": button, "to": "on" }],
+        "triggers": [{ "platform": "state", "entity_id": things.button, "to": "on" }],
         "actions": [{
             "action": "service",
             "domain": "light",
             "service": "toggle",
-            "data": { "entity_id": lamp },
+            "data": { "entity_id": things.lamp },
         }],
     }))?)?;
-
-    let on = Command::TurnOn { brightness: None };
-    let asked_for = [(on, "on"), (Command::TurnOff, "off"), (on, "on")];
-    for (times, (expected, state)) in (1..).zip(asked_for) {
-        home.core.report(&button, "on", Attributes::new())?;
-        let command = within("the automation", asked.recv()).await?;
-        assert_eq!(command, Some(expected));
-        // The lamp does it and says so.
-        home.core.report(&lamp, state, Attributes::new())?;
-        home.core.report(&button, "off", Attributes::new())?;
-        let run = has_run(&home.core, "button", times);
-        within("the end of its run", run).await??;
-    }
+    things.expect_toggled(&home.core, "button").await?;
     // Everything else is as it was.
     let (_lamp, _display) = a_lamp_is_switched(&home).await?;
     home.stop().await
+}
+
+/// What a person writes in the file with the rules of the home.
+const RULE: &str = r#"
+- id: button
+  alias: "The button switches the lamp"
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.button
+      to: "on"
+  actions:
+    - action: light.toggle
+      target:
+        entity_id: light.lamp
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_from_the_file_toggles_a_lamp_after_every_start() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // The third text has a mistake in it, and the home goes on with the rule
+    // it had before.
+    let mistake = RULE.replace("light.toggle", "light.stairs.toggle");
+    for text in [RULE, RULE, &mistake] {
+        std::fs::write(data_dir.path().join("automations.yaml"), text)?;
+        let home = Home::boot(data_dir.path()).await?;
+        let rule = home.core.automations().get("button");
+        assert!(rule.is_some(), "the home does not follow the rule");
+        // At the first start the lamp and the button are new to the home, and
+        // come when it follows the rule already.
+        let mut things = LampAndButton::add_to(&home.core)?;
+        things.expect_toggled(&home.core, "button").await?;
+        home.stop().await?;
+    }
+    Ok(())
+}
+
+/// What connects the devices to the home core has its turn before the rules:
+/// these then find the devices there are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn whoever_is_given_the_home_core_has_it_before_the_rules() -> TestResult {
+    let data_dir = Scratch::new()?;
+    std::fs::write(data_dir.path().join("automations.yaml"), RULE)?;
+    let hub = settings(NodeRole::Hub, data_dir.path());
+    let mut config = runtime_config(ServeRole::Server, &hub)?;
+    if let Some(messaging) = &mut config.device_messaging {
+        messaging.bind_port = 0;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut followed = None;
+    let started = |core: &cave_home_hub::Home| followed = Some(core.automations().list().len());
+    let running = run_until_on_listeners_with_home(config, listener, None, started, async {});
+    within("a start and a stop", running).await??;
+    assert_eq!(followed, Some(0));
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

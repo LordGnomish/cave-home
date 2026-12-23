@@ -25,6 +25,7 @@ runtime = [
     "dep:rustls-pemfile",
     "dep:tokio-tungstenite",
     "dep:futures-util",
+    "dep:tracing",
 ]
 
 [dependencies]
@@ -47,6 +48,7 @@ tokio-tungstenite = { version = "0.24", default-features = false, features = [
 futures-util = { version = "0.3", default-features = false, features = [
     "std", "sink",
 ], optional = true }
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
 
 [dev-dependencies]
 # `test-util` is the clock that tests can pause.
