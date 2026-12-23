@@ -189,6 +189,33 @@ pub fn string(regs: &[u16], offset: usize, len_regs: usize) -> Result<String, De
     String::from_utf8(bytes).map_err(|_| DecodeError::InvalidString { offset })
 }
 
+/// Read a text as well as it can be: up to the first NUL, without what no
+/// letter is. Devices write names in their own way, and a name is no reason to
+/// do without the rest.
+///
+/// # Errors
+/// [`DecodeError::OutOfBounds`] if the field runs off the end of `regs`.
+pub fn text(regs: &[u16], offset: usize, len_regs: usize) -> Result<String, DecodeError> {
+    let field = offset
+        .checked_add(len_regs)
+        .and_then(|end| regs.get(offset..end));
+    let field = field.ok_or_else(|| DecodeError::OutOfBounds {
+        offset: offset.saturating_add(len_regs),
+        len: regs.len(),
+    })?;
+    let bytes: Vec<u8> = field
+        .iter()
+        .flat_map(|word| word.to_be_bytes())
+        .take_while(|byte| *byte != 0)
+        .collect();
+    let text = String::from_utf8_lossy(&bytes);
+    let text: String = text
+        .chars()
+        .filter(|letter| !letter.is_control() && *letter != char::REPLACEMENT_CHARACTER)
+        .collect();
+    Ok(text.trim().to_owned())
+}
+
 /// Fetch one register word, bounds-checked.
 fn word_at(regs: &[u16], offset: usize) -> Result<u16, DecodeError> {
     regs.get(offset).copied().ok_or(DecodeError::OutOfBounds {

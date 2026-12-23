@@ -69,6 +69,7 @@
 #![allow(clippy::cast_sign_loss)]
 #![allow(clippy::cast_possible_truncation)]
 
+pub mod battery;
 pub mod common;
 pub mod discovery;
 pub mod fault;
@@ -79,17 +80,19 @@ pub mod meter;
 pub mod modbus;
 pub mod point;
 pub mod scale;
+pub mod strings;
 
 pub use common::{CommonModel, InverterFamily};
 pub use discovery::{DiscoveredModel, SUNSPEC_END_MODEL_ID, SUNSPEC_MARKER, discover};
 pub use fault::DecodeError;
-pub use inverter::{InverterPhase, InverterReading, OperatingState};
+pub use inverter::{InverterPhase, InverterReading, OperatingState, inverter_events};
 pub use label::{Lang, SolarStatus, describe};
 pub use meter::{MeterReading, decode_meter};
 pub use scale::ScaleFactor;
 
-/// Decode any supported inverter model — integer (101/102/103) or float
-/// (111/112/113) — from its payload, dispatching on the model id.
+/// Decode any supported inverter model — integer (101/102/103), float
+/// (111/112/113) or the newer one (701) — from its payload, dispatching on the
+/// model id.
 ///
 /// # Errors
 /// [`DecodeError::UnsupportedModel`] if `model_id` is not a known inverter
@@ -98,6 +101,7 @@ pub fn decode_inverter(model_id: u16, payload: &[u16]) -> Result<InverterReading
     match model_id {
         101..=103 => InverterReading::decode_integer(model_id, payload),
         111..=113 => InverterReading::decode_float(model_id, payload),
+        701 => InverterReading::decode_der(payload),
         _ => Err(DecodeError::UnsupportedModel { model_id }),
     }
 }
