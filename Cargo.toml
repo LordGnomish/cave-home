@@ -8,6 +8,7 @@ members = [
     "crates/cave-home-matter",
     "crates/cave-home-automation",
     "crates/cave-home-hub",
+    "crates/cave-home-presence",
     "crates/cave-home-sign-in",
     "crates/cave-home-devices",
     "crates/cave-home-integrations",
@@ -76,6 +77,7 @@ members = [
     "crates/cave-home-cli",
     "crates/cave-home-binary",
     "crates/cave-home-tracker",
+    "crates/cave-home-finder",
 ]
 
 # cave-home — Cargo workspace root.
