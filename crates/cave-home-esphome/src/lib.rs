@@ -62,6 +62,7 @@ pub mod frame;
 pub mod hash;
 pub mod label;
 pub mod message;
+pub mod messages;
 pub mod varint;
 
 pub use entity::{EntityCategory, EntityInfo, EntityKind};

@@ -4,12 +4,13 @@
 //! values next to it, which are this project's own.
 
 use cave_home_esphome::messages::*;
-use std::fmt::Write;
+use prost::Message;
+use std::fmt::{Debug, Write};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// `message` is written as `expected`, and read from it.
-fn same<M: Numbered + PartialEq>(message: &M, expected: &str) -> TestResult {
+fn same<M: Numbered + PartialEq + Debug>(message: &M, expected: &str) -> TestResult {
     let bytes = message.encode_to_vec();
     let mut written = String::new();
     for byte in &bytes {
@@ -45,12 +46,7 @@ fn the_beginning_of_a_connection() -> TestResult {
         },
         "0a0b6f70656e20706c65617365",
     )?;
-    same(
-        &AuthenticationRequest {
-            ..AuthenticationRequest::default()
-        },
-        "",
-    )?;
+    same(&AuthenticationRequest::default(), "")?;
     same(
         &AuthenticationResponse {
             invalid_password: true,
@@ -143,7 +139,7 @@ fn things_that_are_measured() -> TestResult {
 }
 
 #[test]
-fn things_that_move() -> TestResult {
+fn covers() -> TestResult {
     same(
         &ListEntitiesCoverResponse {
             object_id: "door".into(),
@@ -184,6 +180,11 @@ fn things_that_move() -> TestResult {
         },
         "0dd4c3b2a120012d0000803f30013d0000003f40014807",
     )?;
+    Ok(())
+}
+
+#[test]
+fn locks() -> TestResult {
     same(
         &ListEntitiesLockResponse {
             object_id: "gate".into(),
@@ -218,6 +219,11 @@ fn things_that_move() -> TestResult {
         },
         "0d0e000000100118012204323538302807",
     )?;
+    Ok(())
+}
+
+#[test]
+fn fans() -> TestResult {
     same(
         &ListEntitiesFanResponse {
             object_id: "fan".into(),
@@ -268,7 +274,7 @@ fn things_that_move() -> TestResult {
 }
 
 #[test]
-fn lights_and_switches() -> TestResult {
+fn lights() -> TestResult {
     same(
         &ListEntitiesLightResponse {
             object_id: "lamp".into(),
@@ -337,6 +343,11 @@ fn lights_and_switches() -> TestResult {
         },
         "0d060000001001180120012d0000003f30013d0000803f450000003f4d0000003e50015d0000403f60016d00007a43700178dc0b8001018801d00f9001019a01075261696e626f77a00101ad010000803eb00101b80123c00101cd010000c03ed00101dd010000203fe00107",
     )?;
+    Ok(())
+}
+
+#[test]
+fn switches_and_buttons() -> TestResult {
     same(
         &ListEntitiesSwitchResponse {
             object_id: "pump".into(),
