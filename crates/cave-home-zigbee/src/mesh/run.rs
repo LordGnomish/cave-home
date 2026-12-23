@@ -172,7 +172,7 @@ impl Inner {
                 .values()
                 .map(|known| known.device.clone())
                 .collect(),
-            incomplete: state.incomplete,
+            gone: state.gone.clone(),
         });
         kept.devices.sort_by_key(|device| device.address);
         self.on_disk_in(turn, move |folder| folder.save_devices(&kept))
@@ -308,17 +308,17 @@ impl Inner {
             };
             (network, security::FORM)
         };
+        if is_new {
+            // First of all: whoever finds the new network in the folder cannot
+            // tell whose the devices there are.
+            self.with(State::begin_anew);
+            self.save_devices().await?;
+        }
         // Before the stick has it: a network nobody knows the key of can only
         // be thrown away.
         let keep = network.clone();
         self.on_disk(move |folder| folder.save_network(&keep))
             .await?;
-        if is_new {
-            // At once: the next start finds the new network in the folder, and
-            // cannot tell whose the devices are.
-            self.with(State::begin_anew);
-            self.save_devices().await?;
-        }
         ncp.set_initial_security(options, &GLOBAL_LINK_KEY_ZB3, &network.network_key.0, 0)
             .await?;
         ncp.form_network(NetworkParameters {
@@ -382,12 +382,13 @@ impl Inner {
                 }
             }
             (
-                addresses(state, |known| known.device.stage != Stage::Configured),
+                addresses(state, |known| known.device.stage == Stage::New),
                 addresses(state, ready),
             )
         });
         for address in unfinished {
-            self.interview(address);
+            let inner = self.clone();
+            self.spawn(async move { inner.knock(address).await });
         }
         for address in known {
             let inner = self.clone();
@@ -426,6 +427,7 @@ impl Inner {
                 .map_or(Duration::MAX, |heard| now.saturating_duration_since(heard))
         };
         let silent = self.with(|state| {
+            state.forget_silent(now);
             let is_gone = |known: &Known| {
                 known.device.is_sleepy()
                     && known.available
@@ -461,9 +463,9 @@ impl Inner {
                     let endpoint = device.serving(BASIC).or_else(|| device.endpoints.first());
                     endpoint.map(|endpoint| endpoint.id)
                 });
-                // One that has not told what it is has none.
-                inner.interview(address);
-                if let Some(endpoint) = endpoint.flatten() {
+                if inner.with_known(address, |known| known.is_ready()) == Some(false) {
+                    inner.knock(address).await;
+                } else if let Some(endpoint) = endpoint.flatten() {
                     // An answer of whatever kind is heard, and none is noted
                     // where the question is asked.
                     let _ = inner
@@ -510,6 +512,10 @@ impl Inner {
             self.with(|state| state.removed.remove(&address));
         }
         self.at(address, short);
+        if update == DeviceUpdate::SecuredRejoin {
+            // It has the key of the network, so this is a word of its own.
+            self.heard(address);
+        }
         if update == DeviceUpdate::Join {
             // It has been set back, and knows nothing of what it was told.
             self.with_known(address, |known| {
@@ -549,6 +555,7 @@ impl Inner {
             if shorts.get(&device.short) == Some(&address) {
                 shorts.remove(&device.short);
             }
+            state.gone.remove(&address);
             let earlier = shorts.insert(short, address);
             let before = std::mem::replace(&mut device.short, short);
             // An address belongs to one device. Who had it before is
@@ -558,6 +565,9 @@ impl Inner {
                     known.device.short = NOWHERE;
                 }
                 state.set_available(earlier, false);
+            }
+            if is_new {
+                state.forget_silent(now);
             }
             Some(is_new || before != short)
         });
@@ -872,6 +882,9 @@ impl Inner {
                 let short = known.device.short;
                 state.shorts.remove(&short);
                 state.removed.insert(address, Instant::now());
+                if known.is_ready() {
+                    state.gone.insert(address, None);
+                }
                 state.tell(&MeshEvent::Removed(address));
             }
         });

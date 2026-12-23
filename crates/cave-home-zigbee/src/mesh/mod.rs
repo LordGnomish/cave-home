@@ -17,12 +17,12 @@ mod run;
 mod talk;
 mod zdo;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use thiserror::Error;
@@ -245,7 +245,8 @@ pub enum MeshEvent {
     /// A device is not in the network any more, because somebody has
     /// [removed](Mesh::remove) it.
     Removed(Eui64),
-    /// A new network has been formed. What was in an earlier one is gone.
+    /// A new network is being formed. No device is in it; those of the one
+    /// before can be added again.
     NewNetwork,
     /// A device has told a value of one of its attributes.
     Value {
@@ -312,9 +313,9 @@ struct State {
     /// The address of the stick, once it has told it.
     hub: Option<Eui64>,
     devices: HashMap<Eui64, Known>,
-    /// Whether there may be more devices in the network than these: the list
-    /// was lost once.
-    incomplete: bool,
+    /// The devices that are known not to be in the network any more. See
+    /// [`file::Devices::gone`].
+    gone: BTreeMap<Eui64, Option<u64>>,
     /// Which device has which short address at the moment.
     shorts: HashMap<u16, Eui64>,
     /// When devices were removed. For a while they are not listened to.
@@ -330,8 +331,11 @@ struct State {
 struct Known {
     device: Device,
     available: bool,
-    /// When it was heard last, since the start.
+    /// When it was heard last, since the start. `None` as well while a message
+    /// to it is under way or was lost: then it is to be looked for.
     heard: Option<Instant>,
+    /// Since when it is known, in this run of the hub.
+    since: Instant,
     /// Told when it says something: a sleeping device can be reached then.
     awake: Arc<Notify>,
     /// Whether somebody is asking it what it is.
@@ -379,6 +383,7 @@ impl Known {
             device,
             available: false,
             heard: None,
+            since: Instant::now(),
             awake: Arc::default(),
             interviewed: false,
             joins: 0,
@@ -395,17 +400,47 @@ impl Known {
     }
 }
 
+/// The beginning of 2026, in seconds since 1970. A clock that says less has not
+/// been set.
+const SET: u64 = 1_767_225_600;
+
+/// The time, in seconds since 1970.
+fn seconds() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
 impl State {
     /// A new network begins, and none of the devices is in it.
     fn begin_anew(&mut self) {
-        self.incomplete = false;
         self.shorts.clear();
+        let now = seconds();
         for (address, known) in std::mem::take(&mut self.devices) {
             if known.is_ready() {
-                self.tell(&MeshEvent::Removed(address));
+                self.gone.insert(address, Some(now));
             }
         }
         self.tell(&MeshEvent::NewNetwork);
+    }
+
+    /// Forget those that have joined and never said what they are: after a day,
+    /// and the oldest if there are too many. Nobody has seen them, and one that
+    /// says something later is a new one.
+    fn forget_silent(&mut self, now: Instant) {
+        const DAY: Duration = Duration::from_secs(24 * 3600);
+        const MOST: usize = 100;
+        let new = self.devices.iter().filter(|(_, known)| !known.is_ready());
+        let mut new: Vec<_> = new
+            .map(|(address, known)| (known.since, *address))
+            .collect();
+        new.sort_unstable();
+        let too_many = new.len().saturating_sub(MOST);
+        for (place, (since, address)) in new.into_iter().enumerate() {
+            if place < too_many || now.saturating_duration_since(since) >= DAY {
+                self.devices.remove(&address);
+                self.shorts.retain(|_, known| *known != address);
+            }
+        }
     }
 
     fn tell(&mut self, event: &MeshEvent) {
@@ -441,7 +476,13 @@ impl Mesh {
         folder.network()?;
         let mut state = State::default();
         let kept = folder.devices()?;
-        state.incomplete = kept.incomplete;
+        state.gone = kept.gone;
+        for since in state.gone.values_mut().flatten() {
+            // By a clock that had not been set yet. It counts from now on.
+            if *since < SET {
+                *since = seconds();
+            }
+        }
         for device in kept.devices {
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
@@ -580,11 +621,17 @@ impl Mesh {
         Ok(())
     }
 
-    /// Whether the device `address` is not in the network for sure.
+    /// Whether nobody expects the device `address` back: somebody has removed
+    /// it, or it was lost with its network a month ago. That it is not in the
+    /// list does not say so, because the list can be an older copy.
     #[cfg(feature = "home")]
     pub(crate) fn is_gone(&self, address: Eui64) -> bool {
-        self.inner
-            .with(|state| !state.incomplete && !state.devices.contains_key(&address))
+        const MONTH: u64 = 30 * 24 * 3600;
+        self.inner.with(|state| match state.gone.get(&address) {
+            None => false,
+            Some(None) => true,
+            Some(Some(since)) => seconds().saturating_sub(*since) >= MONTH,
+        })
     }
 
     /// Ask a device how it is once a command that takes it `lasts` is carried
