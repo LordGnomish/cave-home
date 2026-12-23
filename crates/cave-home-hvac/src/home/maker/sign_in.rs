@@ -204,9 +204,10 @@ impl SignIn {
     }
 }
 
-/// Forget the sign-in in `data_dir`, the data folder of the home: somebody does
-/// not agree any more that data goes to the maker. An adapter that runs asks
-/// nothing from then on. The client on the maker's page for developers stays,
+/// Forget the sign-in in `data_dir`, the data folder of the home.
+///
+/// This is for somebody who does not agree any more that data goes to the maker.
+/// An adapter that runs asks nothing from then on. The client on the maker's page for developers stays,
 /// until somebody removes it there.
 ///
 /// # Errors
