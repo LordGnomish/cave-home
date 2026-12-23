@@ -314,6 +314,29 @@ async fn a_room_can_get_the_name_of_another_one() -> TestResult {
     house.stop().await
 }
 
+/// The installer has set the output up anew: commands go where it listens now.
+#[tokio::test]
+async fn commands_follow_a_device_that_was_set_up_anew() -> TestResult {
+    let house = House::start().await?;
+    house.point.changes(|house| {
+        let channel = &mut house["devices"][serial(25)]["channels"]["ch0000"];
+        let input = channel["inputs"]["idp0000"].take();
+        channel["inputs"] = json!({ "idp0007": input });
+        json!({ "devices": { serial(25): {} } })
+    });
+    house
+        .until("somebody looks", || house.point.looks() == 2)
+        .await?;
+    house.until_heard().await?;
+    // The answer may still be on its way.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    house
+        .call("switch.turn_on", "switch.bath_fan", Value::Null)
+        .await?;
+    house.until_state("switch.bath_fan", "on").await?;
+    house.stop().await
+}
+
 /// A device without power or with an empty battery.
 #[tokio::test]
 async fn a_device_that_does_not_answer_is_not_available() -> TestResult {
