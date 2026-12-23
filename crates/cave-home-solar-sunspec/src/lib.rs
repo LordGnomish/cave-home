@@ -166,9 +166,9 @@ mod tests {
     fn float_model_dispatches_to_float_decoder() -> TestResult {
         let mut p = vec![0u16; 60];
         let bits = 2500.0f32.to_bits();
-        p[12] = (bits >> 16) as u16;
-        p[13] = (bits & 0xFFFF) as u16;
-        p[38] = 4; // MPPT
+        p[20] = (bits >> 16) as u16;
+        p[21] = (bits & 0xFFFF) as u16;
+        p[46] = 4; // MPPT
         let r = decode_inverter(111, &p)?;
         assert!((r.ac_power_w.ok_or("point is implemented")? - 2500.0).abs() < 1e-3);
         Ok(())

@@ -404,13 +404,13 @@ mod tests {
             p[off + 1] = (b & 0xFFFF) as u16;
         };
         put(&mut p, 0, 13.6); // A
-        put(&mut p, 8, 240.2); // PhVphA
-        put(&mut p, 12, 3200.0); // W
-        put(&mut p, 14, 60.01); // Hz
-        put(&mut p, 22, 250_000.0); // WH
-        put(&mut p, 29, 3300.0); // DCW
-        put(&mut p, 31, 41.5); // TmpCab
-        p[38] = 4; // St == MPPT
+        put(&mut p, 14, 240.2); // PhVphA
+        put(&mut p, 20, 3200.0); // W
+        put(&mut p, 22, 60.01); // Hz
+        put(&mut p, 30, 250_000.0); // WH
+        put(&mut p, 36, 3300.0); // DCW
+        put(&mut p, 38, 41.5); // TmpCab
+        p[46] = 4; // St == MPPT
         p
     }
 
@@ -431,8 +431,8 @@ mod tests {
     fn float_model_unimplemented_point_is_none() -> TestResult {
         let mut p = build_float_111();
         let nan = f32::NAN.to_bits();
-        p[31] = (nan >> 16) as u16;
-        p[32] = (nan & 0xFFFF) as u16;
+        p[38] = (nan >> 16) as u16;
+        p[39] = (nan & 0xFFFF) as u16;
         let r = InverterReading::decode_float(111, &p)?;
         assert!(r.temperature_c.is_none());
         Ok(())

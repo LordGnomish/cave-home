@@ -115,16 +115,16 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn build_meter_203() -> Vec<u16> {
-        let mut p = vec![0u16; 166];
-        p[18] = 1500u16; // W raw
-        p[22] = 0; // W_SF
-        p[152] = 0x0000;
-        p[153] = 0x2710; // TotWhExp = 10_000
-        p[154] = 0x0001;
-        p[155] = 0x86A0; // TotWhImp = 100_000
-        p[158] = 0; // TotWh_SF
-        p[164] = 0;
-        p[165] = 0;
+        let mut p = vec![0u16; 105];
+        p[16] = 1500u16; // W raw
+        p[20] = 0; // W_SF
+        p[36] = 0x0000;
+        p[37] = 0x2710; // TotWhExp = 10_000
+        p[44] = 0x0001;
+        p[45] = 0x86A0; // TotWhImp = 100_000
+        p[52] = 0; // TotWh_SF
+        p[103] = 0;
+        p[104] = 0;
         p
     }
 
@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn unimplemented_power_is_none() -> TestResult {
         let mut p = build_meter_203();
-        p[18] = point::INT16_NA;
+        p[16] = point::INT16_NA;
         let r = MeterReading::decode_integer(203, &p)?;
         assert!(r.total_real_power_w.is_none());
         Ok(())
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn event_bit_present() -> TestResult {
         let mut p = build_meter_203();
-        p[165] = 0x0004;
+        p[104] = 0x0004;
         let r = MeterReading::decode_integer(203, &p)?;
         assert!(r.has_event);
         Ok(())
