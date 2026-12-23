@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home asks of a strip.
 
-use crate::strip::{Says, Strip, kitchen, television};
-use crate::support::{Changes, Hub, TestResult, call, impatient, within};
+use crate::strip::{Model, Says, Strip, kitchen, television};
+use crate::support::{Changes, Hub, TestResult, call, impatient, quick, within};
+use cave_home_lighting_wled::home::Pace;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -319,7 +320,172 @@ async fn a_wish_nobody_waits_for_is_not_done() -> TestResult {
     hub.stop().await
 }
 
-/// A command waits for the strip and not for the file with the presets.
+/// The file with the presets is large, and the strip can be long about it.
+/// Nobody stands in the dark for that.
+#[tokio::test]
+async fn a_command_does_not_wait_for_what_the_home_wants_to_know() -> TestResult {
+    type Change = fn(&mut Model);
+    let lists: [(&str, Change); 3] = [
+        ("/json/eff", |model| model.info["fxcount"] = json!(9)),
+        ("/json/pal", |model| model.info["palcount"] = json!(9)),
+        ("/presets.json", |model| {
+            model.info["fs"]["pmt"] = json!(9);
+            model.presets = json!({ "1": { "n": "Film" } });
+        }),
+    ];
+    let strip = Strip::plug_in(television()).await?;
+    let pace = Pace {
+        // Nobody gives up a question while the test lasts.
+        answer: Duration::from_secs(3600),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    for (path, change) in lists {
+        let what = format!("GET {path}");
+        let asked = strip.times(&what);
+        strip.says(path, Says::Nothing);
+        strip.app(change);
+        strip.is_asked(&what, asked + 1).await?;
+        hub.call("light.turn_off", LIGHT, json!({})).await?;
+        assert_eq!(hub.state(LIGHT).as_deref(), Some("off"));
+        // It is asked again as soon as nobody wants anything.
+        strip.is_asked(&what, asked + 2).await?;
+        strip.is_well();
+        hub.call("light.turn_on", LIGHT, json!({})).await?;
+        strip.is_asked(&what, asked + 3).await?;
+    }
+    hub.until_it_has("select.television_preset", "options", json!(["Film"]))
+        .await?;
+    hub.stop().await
+}
+
+/// A strip without a line is asked all the time how it is. The answer to the
+/// command says that as well.
+#[tokio::test]
+async fn a_command_does_not_wait_for_a_look_either() -> TestResult {
+    let mut model = television();
+    model.info["ws"] = json!(-1);
+    let strip = Strip::plug_in(model).await?;
+    let pace = Pace {
+        answer: Duration::from_secs(3600),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.says_once("/json/si", Says::Nothing);
+    while strip.with(|model| !model.says_once.is_empty()) {
+        let asked = strip.times("GET /json/si");
+        strip.is_asked("GET /json/si", asked + 1).await?;
+    }
+    hub.call("light.turn_off", LIGHT, json!({})).await?;
+    // And the looks go on.
+    strip.with(|model| model.state["on"] = json!(true));
+    hub.until_it_is(LIGHT, "on").await?;
+    hub.stop().await
+}
+
+/// The strip closes a connection, or has no time for a moment. Nobody presses
+/// the button twice for that.
+#[tokio::test]
+async fn a_command_that_is_lost_on_the_way_is_sent_again() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is(LIGHT, "on").await?;
+    for (count, says) in [
+        Says::Raw(Vec::new()),
+        Says::Text(503, r#"{"error":3}"#.to_owned()),
+        Says::Text(503, "busy".to_owned()),
+        Says::Text(200, r#"{"error":3}"#.to_owned()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        strip.says_once("/json/state", says.clone());
+        strip.says_once("/json/state", says);
+        hub.call("light.toggle", LIGHT, json!({})).await?;
+        let state = if count % 2 == 0 { "off" } else { "on" };
+        assert_eq!(hub.state(LIGHT).as_deref(), Some(state));
+        assert_eq!(strip.commands().len(), 3 * (count + 1));
+    }
+    hub.stop().await
+}
+
+/// What is saved can be a command that does something else the second time: on
+/// if it was off, or a little brighter. If the strip may have heard it, it is
+/// not sent again.
+#[tokio::test]
+async fn a_saved_look_is_not_chosen_twice() -> TestResult {
+    let strip = Strip::plug_in(kitchen()).await?;
+    let hub = Hub::with(&[&strip])?;
+    let presets = "select.kitchen_preset";
+    let dinner = json!({ "option": "Dinner" });
+    hub.until_it_is(presets, "unknown").await?;
+    strip.says_once("/json/state", Says::Raw(Vec::new()));
+    let why = hub
+        .refused("wled.select_option", presets, dinner.clone())
+        .await?;
+    assert!(why.contains("it does not answer"), "{why}");
+    assert_eq!(strip.commands().len(), 1);
+    // One that has no time has not done anything.
+    strip.says_once("/json/state", Says::Text(503, r#"{"error":3}"#.to_owned()));
+    hub.until_it_is(presets, "unknown").await?;
+    hub.call("wled.select_option", presets, dinner).await?;
+    assert_eq!(strip.commands().len(), 3);
+    assert_eq!(hub.state(presets).as_deref(), Some("Dinner"));
+    hub.stop().await
+}
+
+/// The second look need not have everything in it that the first one has, and
+/// "a little brighter" twice is brighter than once.
+#[tokio::test]
+async fn every_saved_look_somebody_chooses_is_chosen() -> TestResult {
+    let strip = Strip::plug_in(kitchen()).await?;
+    let hub = Hub::with(&[&strip])?;
+    let presets = "select.kitchen_preset";
+    hub.until_it_is(presets, "unknown").await?;
+    strip.answers_commands(false);
+    let mut people = JoinSet::new();
+    let service = || "wled.select_option".to_owned();
+    for option in ["Dinner", "Cooking", "Dinner", "Dinner"] {
+        let data = json!({ "entity_id": presets, "option": option });
+        people.spawn(call(hub.home.clone(), service(), data));
+        strip.is_asked(COMMAND, 1).await?;
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+    }
+    strip.answers_commands(true);
+    while let Some(done) = within("all of them", people.join_next()).await? {
+        done??;
+    }
+    let chosen: Vec<Value> = strip
+        .commands()
+        .iter()
+        .map(|command| command["ps"].clone())
+        .collect();
+    assert_eq!(chosen, [2, 1, 2, 2]);
+    hub.stop().await
+}
+
+/// The strip says more than the home can read in the same time. What somebody
+/// wants is not behind all of that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_strip_that_does_not_stop_talking_can_be_told_something() -> TestResult {
+    const TIMES: usize = 20_000;
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.line(1).await?;
+    let mut changes = Changes::of(&hub.home);
+    strip.app(|model| model.babbles = TIMES);
+    hub.until_it_has(LIGHT, "brightness", json!(2)).await?;
+    hub.call("light.turn_off", LIGHT, json!({})).await?;
+    let read = changes.so_far(LIGHT).len();
+    assert!(read < TIMES / 2, "{read}");
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_strip_that_loses_power_during_a_command_says_so() -> TestResult {
     let mut strip = Strip::plug_in(television()).await?;

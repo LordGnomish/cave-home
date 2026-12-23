@@ -126,6 +126,28 @@ async fn an_address_with_something_else_is_named() -> TestResult {
     hub.stop().await
 }
 
+/// It is there, and it is a light strip. Nobody has to look for another address.
+#[tokio::test]
+async fn a_strip_that_never_has_time_is_named_as_one() -> TestResult {
+    let (log, _listening) = Log::new();
+    let strip = Strip::plug_in(television()).await?;
+    strip.says("/json/si", Says::Text(503, r#"{"error":3}"#.to_owned()));
+    let hub = Hub::with(&[&strip])?;
+    let line = log.line(1).await?;
+    assert_eq!(
+        line,
+        format!(
+            "the light strip at {} is too busy to answer — if that does not end by itself, take \
+             its power for a moment",
+            strip.address
+        )
+    );
+    strip.is_well();
+    let line = log.line(2).await?;
+    assert!(line.ends_with("is there now"), "{line}");
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_strip_with_two_addresses_is_named_once() -> TestResult {
     let (log, _listening) = Log::new();

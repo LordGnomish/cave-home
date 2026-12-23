@@ -29,6 +29,8 @@ pub enum Says {
     Raw(Vec<u8>),
     /// Nothing, and it keeps the connection.
     Nothing,
+    /// What it always says, after this time.
+    Late(Duration),
 }
 
 /// What the strip is and does.
@@ -39,10 +41,18 @@ pub struct Model {
     pub palettes: Value,
     pub presets: Value,
     pub says: HashMap<&'static str, Says>,
+    /// The same for one question each, in this order.
+    pub says_once: Vec<(&'static str, Says)>,
+    /// How often it says next on a line that its brightness is another one, all
+    /// of it at once.
+    pub babbles: usize,
     /// Whether it says after a command how it is, and not only that it is done.
     pub is_verbose: bool,
     /// Whether it tells the lines of what a command has changed.
     pub tells: bool,
+    /// The brightness on its way to the new one, which it tells the lines before
+    /// it answers a command. Then it tells them nothing more.
+    pub tells_first: Option<u8>,
 }
 
 struct Shared {
@@ -86,8 +96,11 @@ pub fn television() -> Model {
         palettes: json!(["Default", "Sea", "Woods"]),
         presets: json!({ "0": {} }),
         says: HashMap::new(),
+        says_once: Vec::new(),
+        babbles: 0,
         is_verbose: true,
         tells: true,
+        tells_first: None,
     }
 }
 
@@ -146,6 +159,13 @@ impl Model {
 
     fn report(&self) -> String {
         json!({ "state": self.state, "info": self.info }).to_string()
+    }
+
+    /// What it says now on `path`, if that is not the usual.
+    fn says_now(&mut self, path: &str) -> Option<Says> {
+        let once = self.says_once.iter().position(|(on, _)| *on == path);
+        let once = once.map(|place| self.says_once.remove(place).1);
+        once.or_else(|| self.says.get(path).cloned())
     }
 }
 
@@ -240,6 +260,12 @@ impl Strip {
         self.with(|model| model.says.insert(path, says));
     }
 
+    /// The next question on `path` is answered with this, the one after it as
+    /// usual.
+    pub fn says_once(&self, path: &'static str, says: Says) {
+        self.with(|model| model.says_once.push((path, says)));
+    }
+
     /// Answer as usual again.
     pub fn is_well(&self) {
         self.with(|model| model.says.clear());
@@ -326,11 +352,12 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
     if !is_line && header(&head, "connection") != Some("close") {
         return write(&mut stream, 400, "close it").await;
     }
-    let says = shared.model.lock().says.get(path).cloned();
+    let says = shared.model.lock().says_now(path);
     match says {
         Some(Says::Text(status, text)) => return write(&mut stream, status, &text).await,
         Some(Says::Raw(bytes)) => return stream.write_all(&bytes).await.ok(),
         Some(Says::Nothing) => std::future::pending().await,
+        Some(Says::Late(time)) => tokio::time::sleep(time).await,
         None => {}
     }
     let answer = match &*what {
@@ -383,6 +410,22 @@ async fn command(shared: &Shared, body: &Value) -> Option<String> {
     let mut answers = shared.answers.subscribe();
     answers.wait_for(|answers| *answers).await.ok()?;
     shared.at_once.lock().0 -= 1;
+    let on_its_way = {
+        let mut model = shared.model.lock();
+        let first = model.tells_first;
+        first.map(|brightness| {
+            model.tells = false;
+            model.change(&json!({ "bri": brightness }));
+            model.report()
+        })
+    };
+    if let Some(report) = on_its_way {
+        let _ = shared.news.send(report);
+        // The lines have said it when this goes on.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
     let (report, answer, tells) = {
         let mut model = shared.model.lock();
         model.change(body);
@@ -412,6 +455,15 @@ async fn line(shared: &Shared, mut stream: TcpStream, head: &str) -> Option<()> 
     let first = shared.model.lock().report();
     line.send(Message::Text(first)).await.ok()?;
     loop {
+        let babbles = std::mem::take(&mut shared.model.lock().babbles);
+        let says = [1, 2].map(|brightness| {
+            let state = json!({ "state": { "on": true, "bri": brightness } });
+            Message::Text(state.to_string())
+        });
+        for one in says.iter().cycle().take(babbles) {
+            line.feed(one.clone()).await.ok()?;
+        }
+        line.flush().await.ok()?;
         let says = tokio::select! {
             () = shared.hang_up.notified() => {
                 return line.close(None).await.ok();

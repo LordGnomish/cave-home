@@ -4,6 +4,7 @@
 
 use crate::strip::{Says, Strip, kitchen, many, television};
 use crate::support::{Changes, Hub, TestResult, impatient};
+use cave_home_hub::{Attributes, NewEntity};
 use serde_json::json;
 use std::time::Duration;
 
@@ -68,6 +69,76 @@ async fn a_strip_that_says_nothing_is_not_available() -> TestResult {
     hub.until_it_is(LIGHT, "unavailable").await?;
     strip.is_well();
     hub.until_it_is(LIGHT, "on").await?;
+    hub.stop().await
+}
+
+/// The strip is there, and has no time for a moment or closes a connection. It
+/// is asked again at once.
+#[tokio::test]
+async fn a_strip_that_is_busy_for_a_moment_stays_in_the_home() -> TestResult {
+    let mut model = television();
+    model.info["ws"] = json!(-1);
+    let strip = Strip::plug_in(model).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is(LIGHT, "on").await?;
+    let mut changes = Changes::of(&hub.home);
+    for says in [
+        Says::Text(503, r#"{"error":3}"#.to_owned()),
+        Says::Raw(Vec::new()),
+    ] {
+        let asked = strip.times("GET /json/si");
+        strip.says_once("/json/si", says.clone());
+        strip.says_once("/json/si", says);
+        // The next one may be on its way already.
+        strip.is_asked("GET /json/si", asked + 5).await?;
+    }
+    strip.with(|model| model.state["bri"] = json!(7));
+    hub.until_it_has(LIGHT, "brightness", json!(7)).await?;
+    assert_eq!(changes.so_far(LIGHT).len(), 1);
+    hub.stop().await
+}
+
+/// Somebody has taken a part out of the home that they do not need there.
+#[tokio::test]
+async fn an_entity_that_is_removed_leaves_the_others_as_they_are() -> TestResult {
+    let mut strip = Strip::plug_in(kitchen()).await?;
+    let hub = Hub::with(&[&strip])?;
+    let (sink, shelf) = ("light.kitchen_sink", "light.kitchen");
+    hub.until_it_is(sink, "on").await?;
+    hub.home.remove_entity(sink)?;
+    strip.app(|model| {
+        model.state["bri"] = json!(20);
+        model.state["seg"][1]["bri"] = json!(30);
+    });
+    hub.until_it_has("light.kitchen_main", "brightness", json!(20))
+        .await?;
+    hub.call("light.turn_off", shelf, json!({})).await?;
+    assert_eq!(hub.state(shelf).as_deref(), Some("off"));
+    // What has its name now is something else.
+    let other = hub.home.add(
+        NewEntity {
+            platform: "test".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "light".to_owned(),
+            name: "Kitchen Sink".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some(sink));
+    other.report("on", Attributes::new())?;
+    let mut changes = Changes::of(&hub.home);
+    strip.app(|model| model.state["seg"][1]["bri"] = json!(40));
+    strip.unplug().await;
+    hub.until_it_is(shelf, "unavailable").await?;
+    strip.plug_in_again().await?;
+    hub.until_it_is(shelf, "off").await?;
+    assert_eq!(changes.so_far(sink).len(), 0);
+    // Nobody has asked for it again.
+    let known = hub.home.entities().list();
+    let ours = known.iter().filter(|one| one.platform == "wled");
+    assert!(ours.clone().count() > 0);
+    assert!(!ours.clone().any(|one| one.unique_id == "00005e005302_1"));
     hub.stop().await
 }
 

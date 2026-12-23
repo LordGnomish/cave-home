@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The home follows what somebody does in the app.
 
-use crate::strip::{Says, Strip, television};
+use crate::strip::{Says, Strip, kitchen, television};
 use crate::support::{Changes, Hub, TestResult, impatient, quick};
 use cave_home_lighting_wled::home::Pace;
 use serde_json::json;
@@ -156,6 +156,47 @@ async fn what_is_no_state_changes_nothing() -> TestResult {
     assert_eq!(changes.so_far(LIGHT).len(), 1);
     assert_ne!(hub.attributes(LIGHT), before);
     assert_eq!(strip.lines(), 1);
+    hub.stop().await
+}
+
+/// What a strip does not speak of is as it was.
+#[tokio::test]
+async fn a_state_without_the_parts_leaves_them_as_they_are() -> TestResult {
+    let strip = Strip::plug_in(kitchen()).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.kitchen_main", "on").await?;
+    strip.line(1).await?;
+    let mut changes = Changes::of(&hub.home);
+    strip.tell(r#"{"state":{"on":true,"bri":9}}"#);
+    hub.until_it_has("light.kitchen_main", "brightness", json!(9))
+        .await?;
+    assert_eq!(hub.state("light.kitchen").as_deref(), Some("on"));
+    assert_eq!(changes.so_far("light.kitchen_sink").len(), 0);
+    hub.stop().await
+}
+
+/// What the strip has said before its answer is older than the answer.
+#[tokio::test]
+async fn an_answer_counts_more_than_what_was_said_before_it() -> TestResult {
+    let mut model = television();
+    model.tells_first = Some(77);
+    let strip = Strip::plug_in(model).await?;
+    let pace = Pace {
+        poll: NEVER,
+        heartbeat: NEVER,
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.line(1).await?;
+    for brightness in 100..130 {
+        let data = json!({ "brightness": brightness });
+        hub.call("light.turn_on", LIGHT, data).await?;
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(hub.attribute(LIGHT, "brightness"), json!(brightness));
+    }
     hub.stop().await
 }
 

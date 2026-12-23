@@ -241,6 +241,27 @@ fn names_are_one_short_line() -> TestResult {
     Ok(())
 }
 
+/// They would turn around whatever stands behind the name. What a picture is
+/// made of stays, and what other alphabets need.
+#[test]
+fn a_name_does_not_say_in_which_direction_to_read() -> TestResult {
+    let mut both = both();
+    let marks = [
+        '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
+    ];
+    for mark in marks {
+        both["info"]["name"] = json!(format!("{mark}Tele{mark}vision{mark}"));
+        both["state"]["seg"][0]["n"] = json!(mark.to_string());
+        let report = report(&both)?;
+        assert_eq!(report.info.ok_or("no info")?.name, "Television");
+        assert_eq!(report.strip.ok_or("no state")?.parts[&0].name, None);
+    }
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    both["info"]["name"] = json!(family);
+    assert_eq!(report(&both)?.info.ok_or("no info")?.name, family);
+    Ok(())
+}
+
 /// What a device can do changes with its software. These say when to ask.
 #[test]
 fn a_change_of_the_software_can_be_seen() -> TestResult {

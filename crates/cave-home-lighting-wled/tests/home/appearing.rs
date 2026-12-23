@@ -2,10 +2,12 @@
 //! What a strip is in the home.
 
 use crate::strip::{Says, Strip, kitchen, part, television};
-use crate::support::{Hub, TestResult, quick};
+use crate::support::{Hub, TestResult, impatient, quick};
 use cave_home_hub::State;
 use cave_home_lighting_wled::Lang;
+use cave_home_lighting_wled::home::Pace;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_strip_with_one_part_is_one_light() -> TestResult {
@@ -310,6 +312,21 @@ async fn a_part_that_comes_is_added_and_one_that_goes_keeps_its_name() -> TestRe
     hub.stop().await
 }
 
+/// A strip without any part has nothing that shines, and that is no light for
+/// the whole of it either.
+#[tokio::test]
+async fn a_strip_without_parts_is_no_light() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.television", "on").await?;
+    strip.app(|model| model.state["seg"] = json!([]));
+    hub.until_it_is("light.television", "unavailable").await?;
+    assert_eq!(hub.shown().len(), 1);
+    strip.app(|model| model.state["seg"] = json!([part(0, 0, 60)]));
+    hub.until_it_is("light.television", "on").await?;
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_strip_that_is_renamed_keeps_its_ids() -> TestResult {
     let strip = Strip::plug_in(kitchen()).await?;
@@ -401,6 +418,43 @@ async fn a_strip_that_does_not_tell_everything_is_in_the_home() -> TestResult {
     hub.until_it_has(id, "palette", json!("Default")).await?;
     hub.until_it_has("select.television_preset", "options", json!(["Film"]))
         .await?;
+    hub.stop().await
+}
+
+/// Two lists that never come are asked for once each before the light is there.
+#[tokio::test]
+async fn a_strip_is_there_as_soon_as_it_was_asked_for_everything_once() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    for path in ["/json/eff", "/json/pal"] {
+        strip.says(path, Says::Nothing);
+    }
+    strip.with(|model| model.presets = json!({ "1": { "n": "Film" } }));
+    let hub = Hub::at_pace(&[&strip], impatient())?;
+    hub.until_it_is("light.television", "on").await?;
+    assert_eq!(strip.times("GET /json/eff"), 1);
+    assert_eq!(strip.times("GET /json/pal"), 1);
+    assert_eq!(
+        hub.state("select.television_preset").as_deref(),
+        Some("unknown")
+    );
+    hub.stop().await
+}
+
+/// The file with the presets is large for a small computer.
+#[tokio::test]
+async fn the_file_with_the_presets_has_more_time() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    strip.with(|model| model.presets = json!({ "1": { "n": "Film" } }));
+    strip.says("/presets.json", Says::Late(Duration::from_secs(3)));
+    let pace = Pace {
+        answer: Duration::from_secs(2),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    let options = json!(["Film"]);
+    hub.until_it_has("select.television_preset", "options", options)
+        .await?;
+    assert_eq!(strip.times("GET /presets.json"), 1);
     hub.stop().await
 }
 
