@@ -1115,13 +1115,16 @@ async fn the_pauses_begin_anew() -> TestResult {
     let mesh = Mesh::start(settings)?;
     running(&mesh).await?;
     add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
-    stick.with(|world| world.device(PLUG).listens = false);
+    stick.with(|world| {
+        world.device(PLUG).listens = false;
+        world.lost = 0;
+    });
     let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
     assert!(told.is_err());
-    // At about 0.1, 0.3, 0.7, 1.5 and 3.1 seconds, and then not before 6.3.
-    let asked = stick.with(|world| world.lost);
+    // The command was tried twice, and since the first time it is looked for: at
+    // about 0.1, 0.3, 0.7, 1.5 and 3.1 seconds, and then not before 6.3.
     is_so("it is asked five times", || {
-        stick.with(|world| world.lost) >= asked + 5
+        stick.with(|world| world.lost) >= 2 + 5
     })
     .await?;
     stick.with(|world| {
