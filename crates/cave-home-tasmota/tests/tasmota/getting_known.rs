@@ -387,13 +387,15 @@ fn a_device_is_ready_when_it_is_known_who_it_is_and_what_it_has() -> TestResult 
 fn a_device_is_not_ready_before_it_was_asked_for_its_names() -> TestResult {
     // So that it is not shown without a name first and renamed a moment
     // later.
-    let mut hub = Hub::with_online("lamp")?;
-    hub.hears(REPORT.0, REPORT.1)?;
-    hub.hears(ADDRESS.0, ADDRESS.1)?;
-    assert!(!hub.device.is_ready());
-    hub.hears(DEVICE_NAME.0, DEVICE_NAME.1)?;
-    assert!(!hub.device.is_ready());
-    assert_eq!(hub.hears(STATUS.0, STATUS.1)?.last(), Some(&Change::Ready));
+    for (one, other) in [(DEVICE_NAME, STATUS), (STATUS, DEVICE_NAME)] {
+        let mut hub = Hub::with_online("lamp")?;
+        hub.hears(REPORT.0, REPORT.1)?;
+        hub.hears(ADDRESS.0, ADDRESS.1)?;
+        assert!(!hub.device.is_ready());
+        hub.hears(one.0, one.1)?;
+        assert!(!hub.device.is_ready());
+        assert_eq!(hub.hears(other.0, other.1)?.last(), Some(&Change::Ready));
+    }
 
     // With two outputs there is another name to ask for.
     let mut hub = Hub::with_online("lamp")?;

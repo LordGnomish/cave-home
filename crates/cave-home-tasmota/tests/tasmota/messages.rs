@@ -232,9 +232,29 @@ fn an_output_whose_state_cannot_be_read_is_there_all_the_same() -> TestResult {
 
     hub.hears(
         "tele/tasmota-E8A6E4/STATE",
-        r#"{"POWER1":null,"POWER2":["ON"],"POWER3":"ON"}"#,
+        r#"{"POWER1":null,"POWER2":["ON"],"POWER3":"ON","POWER4":""}"#,
     )?;
-    assert_eq!(hub.outputs(), [(1, None), (2, None), (3, ON)]);
+    assert_eq!(hub.outputs(), [(1, None), (2, None), (3, ON), (4, None)]);
+    Ok(())
+}
+
+#[test]
+fn a_state_that_is_known_stays_when_a_message_has_none() -> TestResult {
+    let mut hub = Hub::with_online("lamp")?;
+    hub.hears("stat/lamp/POWER", "ON")?;
+    // The first is what a broker passes on when a retained message is
+    // removed (MQTT 5.0 §3.3.1.3).
+    for (topic, payload) in [
+        ("stat/lamp/POWER", ""),
+        ("stat/lamp/POWER", "  "),
+        ("stat/lamp/POWER", "null"),
+        ("stat/lamp/RESULT", r#"{"POWER":""}"#),
+        ("stat/lamp/RESULT", r#"{"POWER":null}"#),
+        ("stat/lamp/RESULT", r#"{"POWER1":{"ON":1}}"#),
+    ] {
+        assert_eq!(hub.hears(topic, payload)?, [], "{topic} {payload}");
+    }
+    assert_eq!(hub.outputs(), [(1, ON)]);
     Ok(())
 }
 
@@ -466,9 +486,9 @@ fn values_outside_the_documented_ranges_are_not_taken() -> TestResult {
         r#"{"White":101}"#,
         r#"{"HSBColor":"361,20,40"}"#,
         r#"{"HSBColor":"10,101,40"}"#,
-        r#"{"HSBColor":"10,20"}"#,
-        r#"{"HSBColor":"10,20,40,50"}"#,
-        r#"{"HSBColor":[10,20,40]}"#,
+        r#"{"HSBColor":"11,21"}"#,
+        r#"{"HSBColor":"11,21,41,51"}"#,
+        r#"{"HSBColor":[11,21,41]}"#,
         r#"{"HSBColor":"ten,20,40"}"#,
         r#"{"Color":"256,0,0"}"#,
         r#"{"Color":"FF000000000000"}"#,
@@ -623,6 +643,14 @@ fn several_names_in_one_answer_are_those_of_the_outputs() -> TestResult {
     assert_eq!(hub.device.output_name(output(2)?), None);
     assert_eq!(hub.device.output_name(output(3)?), None);
     assert_eq!(hub.device.output_name(output(4)?), Some("Sofa"));
+
+    // More names than any device has outputs.
+    let names = vec![r#""Lamp""#; 1000].join(",");
+    hub.hears(
+        "stat/switch/STATUS",
+        format!(r#"{{"Status":{{"FriendlyName":[{names}]}}}}"#),
+    )?;
+    assert_eq!(hub.device.output_name(output(32)?), Some("Lamp"));
     Ok(())
 }
 

@@ -138,6 +138,10 @@ fn payload() -> impl Strategy<Value = Vec<u8>> {
             .prop_map(|word| word.as_bytes().to_vec()),
         4 => proptest::sample::select(MESSAGES.to_vec())
             .prop_map(|message| message.as_bytes().to_vec()),
+        // More of something than there can be.
+        1 => (0_usize..1000).prop_map(|names| {
+            json!({"Status": {"FriendlyName": vec!["Lamp"; names]}}).to_string().into_bytes()
+        }),
         1 => vec(any::<u8>(), 0..64),
         3 => json().prop_map(String::into_bytes),
         // JSON that breaks off.

@@ -307,6 +307,7 @@ fn a_device_introduces_itself_with_its_last_will_or_its_regular_report() -> Test
     // Messages that a household can make up in its own rules.
     assert!(!introduces("stat/custom-topic/BUTTON", "2")?); // Buttons-and-Switches
     assert!(!introduces("stat/GarageDoor/STATE", "open")?); // Rules
+    assert!(!introduces("stat/GarageDoor/STATE", r#"{"POWER":"ON"}"#)?);
     assert!(!introduces(
         "stat/topic/BLACKOUT",
         r#"{"From":"1","To":"2"}"#

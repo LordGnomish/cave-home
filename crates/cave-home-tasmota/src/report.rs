@@ -30,7 +30,7 @@ pub struct Report {
     pub model: Option<String>,
     pub firmware: Option<String>,
     /// The word each output has for its state, `None` if there is an output
-    /// and no word.
+    /// and no word that can be read.
     pub outputs: BTreeMap<Output, Option<String>>,
     /// The household's own words for off and on, `StateText1` and
     /// `StateText2`.
@@ -69,18 +69,15 @@ impl Report {
         if message.about == "SENSOR" {
             return report;
         }
-        match serde_json::from_str(text) {
-            Ok(Value::Object(values)) => report.read_values(message.about, &values),
+        match serde_json::from_str(text).unwrap_or_else(|_| Value::from(text)) {
+            Value::Object(values) => report.read_values(message.about, &values),
             value => {
-                let word =
-                    value.map_or_else(|_| Some(text.trim().to_owned()), |value| word(&value));
-                if let (Some(output), Some(word)) = (Output::in_name(message.about, "POWER"), word)
-                {
+                let output = Output::in_name(message.about, "POWER");
+                if let (Some(output), Some(word)) = (output, word(&value)) {
                     report.outputs.insert(output, Some(word));
                 }
             }
         }
-        report.outputs.retain(|_, word| word.as_deref() != Some(""));
         if report.is_complete {
             report.answers.push(Question::State);
         }
@@ -118,7 +115,7 @@ impl Report {
                     self.on_word = filled(word);
                     self.answers.push(Question::OnWord);
                 }
-                ("NAME", name) if values.contains_key("GPIO") => {
+                ("NAME", name) => {
                     self.template = filled(name);
                     self.answers.push(Question::Template);
                 }
@@ -170,7 +167,7 @@ impl Report {
             Some(name) => std::slice::from_ref(name),
             None => &[],
         };
-        for (number, name) in (1..).zip(names) {
+        for (number, name) in (1..=u8::MAX).zip(names) {
             if let (Some(output), Some(name)) = (Output::new(number), setting(name)) {
                 self.output_names.insert(output, name);
             }
@@ -187,7 +184,7 @@ fn filled(value: &Value) -> Option<String> {
 /// numbers that mean the same.
 fn word(value: &Value) -> Option<String> {
     match value {
-        Value::String(_) => setting(value),
+        Value::String(_) => filled(value),
         Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
         _ => None,
     }
