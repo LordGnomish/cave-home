@@ -18,7 +18,7 @@ fn bytes(text: &str) -> Result<Vec<u8>, std::num::ParseIntError> {
         .collect()
 }
 
-fn hub() -> Endpoint {
+const fn hub() -> Endpoint {
     Endpoint::udp(Ipv4Addr::new(192, 0, 2, 10), 50_000)
 }
 

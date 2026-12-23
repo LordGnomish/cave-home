@@ -20,11 +20,28 @@ spec-source       = "KNX Association public service-code table + KNX/IP framing"
 prohibited-source = ["KNXd (selfbus/knxd)", "Wireshark KNX dissector"]
 attestation       = "No KNXd or Wireshark KNX dissector source consulted at any point."
 
-# Phase-1 MVP is pure logic: std-only, no external crates, no network/hardware.
-# The KNXnet/IP, TPUART and gateway-daemon transports are Phase-1b (see manifest).
+[features]
+default = ["runtime"]
+# `runtime` is what talks to a house: the connection to a KNX interface, the
+# reader of `knx.yaml`, and the adapter that brings the lamps into the home.
+# Without it (`--no-default-features`) the crate is the codec alone, which needs
+# nothing but the standard library.
+runtime = [
+    "dep:socket2",
+    "dep:tokio",
+    "dep:tracing",
+]
+
 [dependencies]
+# Routing shares its port with other programs on the hub (SO_REUSEADDR), which
+# neither the standard library nor tokio can set before a socket is bound.
+# tokio is built on it.
+socket2 = { version = "0.6", optional = true }
+tokio   = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 
 [lints]
 workspace = true

@@ -87,6 +87,8 @@ pub mod dpt;
 pub mod error;
 pub mod knxip;
 pub mod label;
+#[cfg(feature = "runtime")]
+pub mod line;
 pub mod telegram;
 pub mod value;
 
@@ -95,3 +97,7 @@ pub use apci::GroupService;
 pub use error::{KnxError, Result};
 pub use label::{Action, Lang};
 pub use telegram::{GroupTelegram, Payload};
+
+/// The target of everything this crate writes into the log.
+#[cfg(feature = "runtime")]
+const LOG: &str = "cave_home_knx";
