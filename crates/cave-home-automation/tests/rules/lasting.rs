@@ -434,7 +434,7 @@ async fn a_step_waits_for_a_state_that_lasts() -> TestResult {
     home.set("binary_sensor.doormat", "off")?;
     home.set("binary_sensor.doormat", "on")?;
     assert_eq!(home.called().await, ["test.go"]);
-    assert_eq!(home.moments(30).await.len(), 2);
+    assert_eq!(home.moments(30).await.len(), 1);
     assert_eq!(home.moments(10 * MINUTE).await, NOTHING);
     Ok(())
 }

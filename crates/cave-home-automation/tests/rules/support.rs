@@ -196,6 +196,9 @@ impl Home {
         while let Some(Some(call)) = self.calls.recv().await {
             calls.push(call);
         }
+        let mut moments = self.moments.lock().unwrap_or_else(PoisonError::into_inner);
+        moments.clear();
+        drop(moments);
         calls
     }
 

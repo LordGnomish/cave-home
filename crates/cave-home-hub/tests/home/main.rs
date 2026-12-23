@@ -3,6 +3,7 @@
 //! Portal and the program see it.
 
 mod automations;
+mod ends;
 mod entities;
 mod hours;
 mod restart;
