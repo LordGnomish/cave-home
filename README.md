@@ -221,6 +221,8 @@ corrected, that part of the file is as it was before.
   [how to write them, and rules by them](docs/calendars.md).
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
+- **Everything else** that can be in your home has
+  [a page](docs/devices/README.md) which says what to write.
 
 ### Try it from a checkout
 

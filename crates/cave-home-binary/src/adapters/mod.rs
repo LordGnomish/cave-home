@@ -4,7 +4,8 @@
 //! which order.
 //!
 //! **An adapter is entered here**, with an [`Adapter`] in a file of its own and a
-//! line in [`ALL`]. Everything else is the same for all of them:
+//! line in [`ALL`]. What a person writes for it stands in a page of its own below
+//! `docs/devices/`. Everything else is the same for all of them:
 //!
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
@@ -39,7 +40,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 7] = [
+const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
@@ -178,7 +179,7 @@ pub fn read(
     is_there: impl Fn(Component) -> bool,
 ) -> Vec<Box<dyn Part>> {
     let mut parts = Vec::new();
-    for entry in &ALL {
+    for entry in ALL {
         let part = (entry.read)(reading, home);
         parts.extend(part.filter(|_| is_there(entry.component)));
     }
