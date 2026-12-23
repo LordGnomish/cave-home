@@ -5,6 +5,7 @@ use crate::device::lamp;
 use crate::log::Log;
 use crate::support::{Hub, Scratch, TestResult};
 use cave_home_devices::tasmota::MAX_DEVICES;
+use serde_json::json;
 use std::collections::BTreeSet;
 
 #[tokio::test]
@@ -65,4 +66,58 @@ async fn a_device_that_is_not_there_takes_no_place() -> TestResult {
     let _lamp = lamp().plug_in(&hub).await?;
     hub.until_it_is("switch.reading_lamp", "off").await?;
     hub.stop().await
+}
+
+/// The home remembers every device it has had, also when another one is at its
+/// topic now. So they count, until somebody removes them.
+#[tokio::test]
+async fn the_home_remembers_no_more_devices_than_that() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    // One device after the other at the same topic, each with everything it
+    // would be asked for.
+    let introduce = async |number: usize| {
+        let network = json!({ "StatusNET": { "Mac": address(number) } });
+        let name = json!({ "DeviceName": format!("Plug {number}") });
+        hub.says("tele/plug/LWT", "Online").await?;
+        hub.says("stat/plug/STATUS5", &network.to_string()).await?;
+        hub.says("stat/plug/RESULT", &name.to_string()).await?;
+        hub.says("stat/plug/STATUS", r#"{"Status":{"Module":1}}"#)
+            .await?;
+        hub.says("tele/plug/STATE", r#"{"Uptime":"0T00:00:09","POWER":"ON"}"#)
+            .await
+    };
+    for number in 1..=MAX_DEVICES {
+        introduce(number).await?;
+    }
+    hub.until_it_is(&format!("switch.plug_{MAX_DEVICES}"), "on")
+        .await?;
+    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    assert_eq!(log.lines(), [""; 0]);
+
+    // One more, twice, and one that is known.
+    let more = MAX_DEVICES + 1;
+    introduce(more).await?;
+    introduce(more).await?;
+    introduce(1).await?;
+    hub.until_it_is("switch.plug_1", "on").await?;
+    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    assert_eq!(hub.state(&format!("switch.plug_{more}")), None);
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("`plug`"), "{lines:?}");
+
+    // Somebody removes one that is long gone.
+    hub.home.remove_entity("switch.plug_2")?;
+    introduce(more).await?;
+    hub.until_it_is(&format!("switch.plug_{more}"), "on")
+        .await?;
+    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    hub.stop().await
+}
+
+/// One of the 256 addresses for documentation (RFC 9542 §2.1.4).
+fn address(number: usize) -> String {
+    format!("00:00:5E:00:53:{number:02X}")
 }
