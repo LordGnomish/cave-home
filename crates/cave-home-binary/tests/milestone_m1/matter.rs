@@ -24,7 +24,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 const LAMP: &str = "light.example_lamp";
-const DOOR: &str = "binary_sensor.example_lamp_door";
+const DOOR: &str = "binary_sensor.example_lamp";
 
 /// The code of a device that is not in this network.
 const ELSEWHERE: &str = "02491107530";
@@ -34,12 +34,16 @@ const ELSEWHERE: &str = "02491107530";
 const OF_THE_LOCK: &str = "03331712331";
 const NUMBER_OF_THE_LOCK: u16 = 0x200;
 
+/// The same for one that the home can show nothing of.
+const OF_THE_ODD_ONE: &str = "04970112335";
+const NUMBER_OF_THE_ODD_ONE: u16 = 0x300;
+
 const SETTINGS: &str = "\
 automation:
   - alias: Light when somebody comes
     triggers:
       - trigger: state
-        entity_id: binary_sensor.example_lamp_door
+        entity_id: binary_sensor.example_lamp
         to: \"on\"
     actions:
       - action: light.turn_on
@@ -219,6 +223,28 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     Ok(())
 }
 
+/// The home has a key for its Matter devices and nothing about them in its
+/// settings, and nobody gives it an order. It calls them all the same, also
+/// when they have nothing to show.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_home_that_has_a_key_calls_its_devices() -> TestResult {
+    let folder = Scratch::new()?;
+    let folder = folder.path();
+    let network = Network::by_hand();
+    let _air = OnAir::new(&network)?;
+    let mut memory = Memory::new(0xFFF1, 0x8000)?.talkative();
+    memory.discriminator = NUMBER_OF_THE_ODD_ONE;
+    let device = Device::start(memory, &network).await?;
+    let home = Program::run(folder, &[]).await?;
+    does(folder, &["matter", "add", OF_THE_ODD_ONE])?;
+    home.stop().await?;
+    is_so("nobody listens to it", || Ok(!device.is_watched())).await?;
+    let home = Program::run(folder, &[]).await?;
+    is_so("the home listens to it", || Ok(device.is_watched())).await?;
+    home.stop().await?;
+    Ok(())
+}
+
 /// The code for a door is in the rules of the family and at the lock, and
 /// nowhere else, whatever the home writes down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -233,7 +259,7 @@ recorder:
 automation:
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.example_lamp_door
+        entity_id: binary_sensor.example_lamp
         to: \"on\"
     actions:
       - action: lock.unlock
