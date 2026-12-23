@@ -1108,6 +1108,49 @@ fn a_new_thing_is_called_after_the_room_of_its_device() -> TestResult {
     Ok(())
 }
 
+/// A heating that is announced again shows the same one temperature or two, as
+/// long as it has both.
+#[test]
+fn a_heating_that_changes_shows_what_it_did() -> TestResult {
+    let folder = Folder::new("heating")?;
+    let mut room = Room::new(folder.home()?)?;
+    let says = |modes: &[&str], step: f64| {
+        json!({
+            "name": "a", "mode_command_topic": "m", "temperature_command_topic": "t",
+            "temperature_low_command_topic": "l", "temperature_high_command_topic": "h",
+            "modes": modes, "temp_step": step,
+        })
+    };
+    let place = "homeassistant/climate/a/config";
+    let shown = |room: &Room| {
+        let heating = room.home.states().get("climate.a")?;
+        let of = |name: &str| heating.attributes.get(name).and_then(Value::as_f64);
+        Some(["temperature", "target_temp_low", "target_temp_high"].map(of))
+    };
+    room.say(place, &says(&["heat", "heat_cool"], 1.0).to_string(), false)?;
+    let both = json!({ "entity_id": "climate.a", "target_temp_low": 18, "target_temp_high": 23 });
+    room.call("climate.set_temperature", &both)?;
+    let range = Some([None, Some(18.0), Some(23.0)]);
+    assert_eq!(shown(&room), range);
+    room.say(place, &says(&["heat", "heat_cool"], 0.5).to_string(), false)?;
+    assert_eq!(shown(&room), range);
+    room.say(place, &says(&["heat"], 0.5).to_string(), false)?;
+    assert_eq!(shown(&room), Some([Some(21.0), Some(18.0), Some(23.0)]));
+    // Nobody has to look at the limits before.
+    let number = *room.devices.held.keys().next().ok_or("no heating")?;
+    for (target, is_taken) in [(6.9, false), (7.0, true), (35.0, true), (35.1, false)] {
+        let wish = Wish::Temperature {
+            target: Some(target),
+            low: None,
+            high: None,
+            mode: None,
+        };
+        let asked = room.devices.ask(number, &wish, room.now);
+        assert_eq!(asked.is_ok(), is_taken, "{target}");
+    }
+    Ok(())
+}
+
 /// The home knows no device that has no things.
 #[test]
 fn a_device_finds_the_one_it_is_in_when_that_has_come() -> TestResult {

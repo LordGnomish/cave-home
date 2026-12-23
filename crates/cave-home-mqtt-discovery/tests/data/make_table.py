@@ -596,6 +596,7 @@ for at, how in enumerate([
     {"tilt_strt_ang": 30, "tilt_end_ang": 80},
     {"tilt_strt_ang": -30, "tilt_end_ang": 50, "clsd_tilt_pos": [0, 100]},
     {"tilt_strt_ang": -30, "tilt_end_ang": 50, "open_tilt_pos": 10},
+    {"tilt_strt_ang": -50, "tilt_end_ang": 30, "clsd_tilt_pos": [0, 100]},
 ]):
     case(f"tilt that is open somewhere, {at}", "cover", TILT | how, *MOVES)
 for at, how in enumerate([
@@ -621,6 +622,7 @@ case("climate with one temperature or two, the one is said", "climate", BOTH | {
 case("climate with one temperature or two, the two are said", "climate", BOTH | {"temp_lo_stat_t": "l", "temp_hi_stat_t": "h"}, say("l", "18"), say("h", "24"), *SET)
 case("climate with one temperature or two, half of the two is said", "climate", BOTH | {"temp_lo_stat_t": "l"}, say("l", "18"), *SET)
 case("climate with one temperature or two and one way", "climate", BOTH | {"modes": ["off", "heat_cool"]}, *SET[:3])
+case("climate with one temperature or two, that only cools", "climate", BOTH | {"modes": ["off", "cool", "heat_cool"]}, *SET[:4])
 case("climate with one temperature or two and no heat_cool", "climate", BOTH | {"modes": ["off", "heat"]}, call("climate.set_temperature", EH, temperature=19), call("climate.set_temperature", EH, target_temp_low=18, target_temp_high=24))
 case("climate with one temperature or two, once more", "climate", BOTH | STATES | {"mode_stat_t": "m"}, say("t", "20"), say("l", "18"), say("homeassistant/climate/thing/config", BOTH | STATES | {"mode_stat_t": "m", "temp_step": 0.5}), say("t", "20"))
 for at, modes in enumerate([["heat", "cool"], ["dry", "off"], ["cool"], [], "heat", ["Heat"], ["heat", None]]):
