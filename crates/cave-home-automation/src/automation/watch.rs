@@ -29,7 +29,7 @@ use super::checks::{
     value_of,
 };
 use super::plan::{
-    Aim, At, Change, EntityWatch, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
+    Aim, At, Change, EntityWatch, Kind, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
 };
 use super::triggers::{Trigger, fits};
 use crate::clock::{Alarm, Clock, Weekday};
@@ -134,8 +134,11 @@ impl Attached {
     /// Ends the waits for what has to last, if there are any. The trigger goes
     /// on watching.
     pub fn stop_waiting(&self) {
-        for watching in &self.watches {
-            watching.watch.memory.lock().end_waits();
+        for Watching { watch, .. } in &self.watches {
+            watch.memory.lock().end_waits();
+            for member in watch.members.lock().values() {
+                member.memory.lock().end_waits();
+            }
         }
     }
 
@@ -207,7 +210,9 @@ enum Eye {
     Entities {
         name: String,
         aim: Aim,
-        entity_ids: Vec<String>,
+        /// Those it looks at. `None` for those that are in the rooms and
+        /// devices of `aim` when one of them changes.
+        entity_ids: Option<Vec<String>>,
         change: Change,
         which: Which,
     },
@@ -304,33 +309,25 @@ fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Lengt
             which,
             lasting,
         }) => {
-            let ids: Vec<String> = named(aim, around);
-            let eye = |entity_ids: Vec<String>| Eye::Entities {
+            let eye = |entity_ids: Option<Vec<String>>| Eye::Entities {
                 name: name.clone(),
                 aim: aim.clone(),
                 entity_ids,
                 change: change.clone(),
                 which: *which,
             };
-            let each = match which {
-                Which::Any => ids.into_iter().map(|id| eye(vec![id])).collect(),
-                _ => vec![eye(ids)],
+            let is_fixed = aim.area_ids.is_empty() && aim.device_ids.is_empty();
+            let ids = is_fixed.then(|| aim.entity_ids.clone());
+            let each: Vec<Eye> = match (which, ids) {
+                (Which::Any, Some(ids)) => {
+                    let ids = ids.into_iter();
+                    ids.map(|id| eye(Some(vec![id]))).collect()
+                }
+                (_, ids) => vec![eye(ids)],
             };
             each.into_iter().map(|eye| (eye, lasting.clone())).collect()
         }
     })
-}
-
-/// The entities `aim` names, and those that are in its rooms and devices at
-/// this moment.
-fn named(aim: &Aim, around: &Around) -> Vec<String> {
-    let mut ids = aim.entity_ids.clone();
-    for (state, _) in targeted(aim, &around.sm) {
-        if !ids.contains(&state.entity_id) {
-            ids.push(state.entity_id);
-        }
-    }
-    ids
 }
 
 fn hour(at: &At, weekday: &[Weekday], around: &Around) -> HassResult<Eye> {
@@ -395,6 +392,7 @@ impl Watching {
             around: around.clone(),
             memory: Mutex::default(),
             rings: Mutex::default(),
+            members: Mutex::default(),
         });
         watch.look();
         if let Some(times) = times {
@@ -422,10 +420,9 @@ impl Drop for Watching {
     fn drop(&mut self) {
         // The bus may be in the middle of an event, and tell the watch of it
         // all the same.
-        let mut memory = self.watch.memory.lock();
-        memory.is_over = true;
-        memory.end_waits();
-        drop(memory);
+        self.watch.end();
+        let members = std::mem::take(&mut *self.watch.members.lock());
+        members.values().for_each(|member| member.end());
         let ring = self.watch.rings.lock().take();
         drop(ring);
     }
@@ -452,6 +449,9 @@ struct Watch {
     /// The alarm of a template that asks for the time, or for the time an
     /// entity says.
     rings: Mutex<Option<Alarm>>,
+    /// For what is in a room: a watch for each of its entities that has
+    /// changed so far, because each has to last by itself.
+    members: Mutex<BTreeMap<String, Arc<Self>>>,
 }
 
 #[derive(Default)]
@@ -554,6 +554,92 @@ fn state_in(state: &Json) -> Option<State> {
 }
 
 impl Watch {
+    fn end(&self) {
+        let mut memory = self.memory.lock();
+        memory.is_over = true;
+        memory.end_waits();
+        drop(memory);
+    }
+
+    /// `event` is about something in the home, perhaps in the rooms of `aim`.
+    fn see_in_rooms(self: &Arc<Self>, aim: &Aim, event: &Event) {
+        let Some(id) = event.data.get("entity_id").and_then(Json::as_str) else {
+            return;
+        };
+        let is_of_kind = |kind: &Kind| id.split_once('.').is_some_and(|(is, _)| is == kind.domain);
+        if !aim.kinds.iter().any(is_of_kind) {
+            return;
+        }
+        let Eye::Entities {
+            name,
+            change,
+            which,
+            ..
+        } = &self.eye
+        else {
+            return;
+        };
+        let there = targeted(aim, &self.around.sm).into_iter();
+        let there: Vec<String> = there.map(|(state, _)| state.entity_id).collect();
+        let is_there = there.iter().any(|there| there == id);
+        if *which != Which::Any {
+            if is_there {
+                self.see_one_of(event, aim, &there);
+            }
+            return;
+        }
+        if !is_there {
+            let gone = self.members.lock().remove(id);
+            if let Some(member) = gone {
+                member.end();
+            }
+            return;
+        }
+        let new = || {
+            Arc::new(Self {
+                eye: Eye::Entities {
+                    name: name.clone(),
+                    aim: aim.clone(),
+                    entity_ids: Some(vec![id.to_owned()]),
+                    change: change.clone(),
+                    which: *which,
+                },
+                lasting: self.lasting.clone(),
+                label: self.label.clone(),
+                around: self.around.clone(),
+                memory: Mutex::default(),
+                rings: Mutex::default(),
+                members: Mutex::default(),
+            })
+        };
+        let mut members = self.members.lock();
+        let member = members.entry(id.to_owned()).or_insert_with(new).clone();
+        drop(members);
+        // Nobody may hold the trigger any more since this began.
+        if self.memory.lock().is_over {
+            member.end();
+        }
+        member.see(event);
+    }
+
+    /// One of `entity_ids`, which are those of `aim`, has changed.
+    fn see_one_of(self: &Arc<Self>, event: &Event, aim: &Aim, entity_ids: &[String]) {
+        let Eye::Entities { change, which, .. } = &self.eye else {
+            return;
+        };
+        let sides = Sides::of(event);
+        self.judged(Some((event, &sides)), |_| {
+            let of = Entities {
+                aim,
+                entity_ids,
+                change,
+                which: *which,
+                sm: &self.around.sm,
+            };
+            of.judge(&sides)
+        });
+    }
+
     /// Looks whether it holds at this moment. An entity without a state says
     /// nothing, and that is no error: its device may come later.
     fn look(self: &Arc<Self>) {
@@ -746,23 +832,14 @@ impl Watch {
             }
             Eye::Entities {
                 aim,
-                entity_ids,
-                change,
-                which,
+                entity_ids: Some(entity_ids),
                 ..
-            } if entity_ids.iter().any(is_of) => {
-                let sides = Sides::of(event);
-                self.judged(Some((event, &sides)), |_| {
-                    let of = Entities {
-                        aim,
-                        entity_ids,
-                        change,
-                        which: *which,
-                        sm: &self.around.sm,
-                    };
-                    of.judge(&sides)
-                });
-            }
+            } if entity_ids.iter().any(is_of) => self.see_one_of(event, aim, entity_ids),
+            Eye::Entities {
+                aim,
+                entity_ids: None,
+                ..
+            } => self.see_in_rooms(aim, event),
             _ => {}
         }
     }

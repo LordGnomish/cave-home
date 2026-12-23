@@ -237,7 +237,7 @@ async fn a_template_knows_the_rooms_and_the_devices() -> TestResult {
       target: { area_id: kitchen }
   conditions:
     - "{{ area_name(trigger.entity_id) == 'Kitchen' }}"
-    - "{{ area_entities('Kitchen') == ['light.sink', 'light.stove'] }}"
+    - "{{ area_entities('Kitchen') == ['light.stove', 'light.sink'] }}"
     - "{{ device_attr(trigger.entity_id, 'manufacturer') == 'Example' }}"
     - "{{ areas() == ['kitchen'] and area_devices('kitchen') | count == 1 }}"
   actions:

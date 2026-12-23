@@ -76,6 +76,7 @@ mod error;
 mod folder;
 mod home;
 mod known;
+mod rules;
 mod saving;
 mod services;
 mod storage;

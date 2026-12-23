@@ -17,6 +17,7 @@ mod limits;
 mod log;
 mod moments;
 mod once;
+mod places;
 mod problems;
 mod runs;
 mod starts;

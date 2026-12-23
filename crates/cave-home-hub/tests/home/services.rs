@@ -495,6 +495,10 @@ async fn these_are_the_services_of_a_home() -> TestResult {
         .collect();
     names.sort();
     let expected = [
+        "automation.toggle",
+        "automation.trigger",
+        "automation.turn_off",
+        "automation.turn_on",
         "homeassistant.toggle",
         "homeassistant.turn_off",
         "homeassistant.turn_on",
