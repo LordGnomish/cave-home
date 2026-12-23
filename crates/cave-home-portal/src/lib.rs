@@ -21,7 +21,9 @@
 //! - [`view_mode`] — the Resident vs Developer toggle (default Resident; hidden
 //!   on mobile), Charter §6.3.
 //! - [`theme`] — theme/branding + responsive breakpoint → column hints.
+//! - [`palette`] — the colours of the pages, readable with any accent colour.
 //! - [`label`] — the EN/DE/TR UI vocabulary, verified jargon-free.
+//! - [`words`] — the sentences of the pages in the same three languages.
 //!
 //! # What is deferred (see `parity.manifest.toml` `[[unmapped]]`)
 //! The HTTP/WebSocket server, the REST API, the web frontend assets (HTML / JS /
@@ -65,10 +67,12 @@ pub mod hue;
 pub mod jarvis;
 pub mod label;
 pub mod metrics;
+pub mod palette;
 pub mod theme;
 pub mod unifi;
 pub mod view_mode;
 pub mod viewmodel;
+pub mod words;
 
 pub use area::{Area, Domain, Entity, Home};
 pub use autogen::auto_dashboard;
