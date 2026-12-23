@@ -2442,5 +2442,575 @@
   "plain": {
    "text": "False"
   }
+ },
+ {
+  "template": "{{ 21.2 | round(0, 'half') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "21"
+  }
+ },
+ {
+  "template": "{{ 2.74 | round(1, 'half') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "2.5"
+  }
+ },
+ {
+  "template": "{{ '17' | int(base=8) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "15"
+  }
+ },
+ {
+  "template": "{{ '101' | int(base=2) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "5"
+  }
+ },
+ {
+  "template": "{{ 2 | bool }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 0 | bool }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "False"
+  }
+ },
+ {
+  "template": "{{ 1.0 | bool }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 'Enable' | bool }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 'yes' | bool(false) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.w.upper() }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "WARM"
+  }
+ },
+ {
+  "template": "{{ value_json.w.strip('w') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "arm"
+  }
+ },
+ {
+  "template": "{{ value_json.txt.split() }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "['Hi', 'There']"
+  }
+ },
+ {
+  "template": "{{ value_json.w.split('') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "error": "ValueError"
+  }
+ },
+ {
+  "template": "{{ value_json.o.values() | list }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "[{'b': [1, 2, 3]}]"
+  }
+ },
+ {
+  "template": "{{ value_json.w | replace('a', 'o', 1) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "worm"
+  }
+ },
+ {
+  "template": "{{ value_json.w | replace('', '-') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-w-a-r-m-"
+  }
+ },
+ {
+  "template": "{{ 1 < 2 < 3 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 1 == 1 < 2 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{% set a = 1 < 2 %}{{ a }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{% set a = 1 == 1 < 2 %}{{ a }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ [1 < 2, 3 > 4] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "[True, False]"
+  }
+ },
+ {
+  "template": "{{ iif(1 < 2, 'a', 'b') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "a"
+  }
+ },
+ {
+  "template": "{{ iif(value_json.n >= 5, 'a', 'b') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "a"
+  }
+ },
+ {
+  "template": "{{ (1 if 2 > 1 else 3) > 0 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.n > 3 and value_json.t < 30 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ not 1 > 2 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.missing | default(default_value=1 < 2) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.w | bool(default=1 < 2) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 1 + 2 >= 3 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.n > -1 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ -1 < value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ (value_json.n) > (1) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ value_json.n <= 5 or value_json.n >= 9 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 5 - value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "0"
+  }
+ },
+ {
+  "template": "{{ -value_json.rgb[0] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-10"
+  }
+ },
+ {
+  "template": "{{ 3 * -value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-15"
+  }
+ },
+ {
+  "template": "{{ (-value_json.o.a.b[1]) | abs }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "2"
+  }
+ },
+ {
+  "template": "{{ value_json.n -value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-16.46"
+  }
+ },
+ {
+  "template": "{{ (1) - value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-4"
+  }
+ },
+ {
+  "template": "{{ [1, 2][0] - value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-4"
+  }
+ },
+ {
+  "template": "{{ 1 -value_json.n | abs }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-4"
+  }
+ },
+ {
+  "template": "{{ 2 * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "10"
+  }
+ },
+ {
+  "template": "{{ 'ab' * 3 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "ababab"
+  }
+ },
+ {
+  "template": "{{ 3 * 'ab' }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "ababab"
+  }
+ },
+ {
+  "template": "{{ (value_json.n | int) * (value_json.t | float) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ value_json.n | int * value_json.t | float }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ value_json.n | float(0) * value_json.t | float(0) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ (value_json.n + 1) * (value_json.t - 1) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "122.76"
+  }
+ },
+ {
+  "template": "{{ value_json.n / 2 * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "53.650000000000006"
+  }
+ },
+ {
+  "template": "{{ value_json.t * value_json.n | int }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ (value_json.n | int) * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ float(value_json.n) * float(value_json.t) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{% set a = value_json.n | int %}{% set b = value_json.t | float %}{{ a * b }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ value_json.missing * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}"
+  },
+  "optional": {
+   "nothing": true
+  }
+ },
+ {
+  "template": "{{ value_json.nil * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "error": "TypeError"
+  }
+ },
+ {
+  "template": "{{ value_json.yes * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "5"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.t * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "536.5"
+  }
+ },
+ {
+  "template": "{{ value_json.t / value_json.n * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "92.10632"
+  }
+ },
+ {
+  "template": "{{ value_json.t - value_json.n * value_json.t + 1 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-84.84"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.t > 100 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ 100 < value_json.n * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "True"
+  }
+ },
+ {
+  "template": "{{ (value_json.n * value_json.t) | round(1) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.3"
+  }
+ },
+ {
+  "template": "{{ -value_json.n * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ value_json.n * -value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "-107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ -value_json.o.a.b[1] * -value_json.rgb[0] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "20"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.n ** 2 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "125"
+  }
+ },
+ {
+  "template": "{{ value_json.n ** 2 * value_json.n }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "125"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.o.a.b[1] / 10 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "1.0"
+  }
+ },
+ {
+  "template": "{{ (value_json.n * value_json.t if value_json.yes else 0) | int }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107"
+  }
+ },
+ {
+  "template": "{% if value_json.n * value_json.t > 5 %}a{% endif %}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "a"
+  }
+ },
+ {
+  "template": "{% set p = value_json.n * value_json.t %}{{ p | round(0) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107"
+  }
+ },
+ {
+  "template": "{{ [value_json.n * value_json.t, 1] | max }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "107.30000000000001"
+  }
+ },
+ {
+  "template": "{{ iif(value_json.n * value_json.n > 3, 'a', 'b') }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "a"
+  }
+ },
+ {
+  "template": "{{ {'a': value_json.n * value_json.n}['a'] }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "25"
+  }
+ },
+ {
+  "template": "{{ value_json.big * value_json.big }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "2890000000000000000"
+  }
+ },
+ {
+  "template": "{{ value_json.n * value_json.n % 3 }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "1"
+  }
+ },
+ {
+  "template": "{{ value_json.n % 3 * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "42.92"
+  }
+ },
+ {
+  "template": "{{ value_json.n // 2 * value_json.t }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "42.92"
+  }
+ },
+ {
+  "template": "{{ value_json.missing | default(default_value='q', boolean=true) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": "q"
+  }
+ },
+ {
+  "template": "{{ value_json.e | default(boolean=true) }}",
+  "payload": "{\"state\":\"ON\",\"t\":21.46,\"n\":5,\"neg\":-3,\"s\":\"12.5\",\"w\":\"warm\",\"z\":0,\"yes\":true,\"no\":false,\"nil\":null,\"o\":{\"a\":{\"b\":[1,2,3]}},\"l\":[\"x\",\"y\"],\"rgb\":[10,20,30],\"big\":1700000000,\"txt\":\" Hi There \",\"e\":\"\"}",
+  "plain": {
+   "text": ""
+  }
  }
 ]

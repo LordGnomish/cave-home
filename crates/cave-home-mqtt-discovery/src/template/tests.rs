@@ -28,7 +28,11 @@ struct Answer {
 
 /// Templates that Home Assistant can use and this hub cannot. The device is
 /// then left out as a whole.
-const NOT_HERE: [&str; 9] = [
+const NOT_HERE: [&str; 12] = [
+    // Two calls would not say that.
+    "{{ 1 < 2 < 3 }}",
+    "{{ 1 == 1 < 2 }}",
+    "{% set a = 1 == 1 < 2 %}{{ a }}",
     "{{ value_json.nonsense() }}",
     "{{ '%0.2f' % value_json.t }}",
     "{{ value_json.w | regex_replace('a', 'b') }}",
@@ -153,6 +157,7 @@ fn a_template_that_asks_for_more_than_there_is_is_not_used() {
         "{% for x in [1] recursive %}{{ loop([1]) }}{% endfor %}",
         "{{ namespace(a=1) }}",
         "{{ _less(1, 2) }}",
+        "{{ _times(1, 2) }}",
         "{{ 1 | _less(2) }}",
         "{{ range(5) }}",
     ];
@@ -196,12 +201,13 @@ fn a_template_has_an_end_and_a_size() {
     );
     assert_eq!(read(&nested, "x"), "Large");
     // How often a text is repeated is for the template to say, not for the
-    // message.
-    assert_eq!(read("{{ value_json.t * value_json.n }}", "{}"), "Unknown");
-    assert_eq!(
-        read("{{ value_json.t * value_json.n | int }}", "{}"),
-        "Unknown"
-    );
+    // message. There a product is one of numbers.
+    let product = "{{ value_json.t * value_json.n }}";
+    assert_eq!(read(product, r#"{"t": 1.5, "n": 3}"#), "4.5");
+    assert_eq!(read(product, r#"{"t": "ab", "n": 3}"#), "Failed");
+    assert_eq!(read(product, r#"{"t": 3, "n": [1]}"#), "Failed");
+    assert_eq!(read("{{ value is string * value }}", "1"), "Unknown");
+    assert_eq!(read("{{ value * value is string }}", "1"), "Unknown");
     assert_eq!(read("{{ value * 3 }}", "ab"), "ababab");
     assert_eq!(read("{{ value * 90000000 }}", "ab"), "Failed");
     assert_eq!(

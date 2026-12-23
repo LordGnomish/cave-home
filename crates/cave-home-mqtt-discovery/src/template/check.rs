@@ -100,9 +100,12 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
     let mut sizes = Sizes::default();
     for block in &blocks {
         check_names(block)?;
+        // The order counts where several begin at one place: the first one is
+        // around the others.
         comparisons(&block.tokens, &mut edits)?;
+        products(&block.tokens, &mut edits)?;
         opposites(&block.tokens, &mut edits);
-        sizes.take(block)?;
+        sizes.take(block);
     }
     if sizes.total.copies > MAX_COPIES {
         return Err(Fault::Large);
@@ -225,19 +228,103 @@ fn comparisons(tokens: &[Token<'_>], edits: &mut Vec<Edit>) -> Result<(), Fault>
     Ok(())
 }
 
+/// Whether the sign at `index` multiplies: `a ** b` and `f(*list)` do not.
+fn is_product(tokens: &[Token<'_>], index: usize) -> bool {
+    let is_other = |token: &Token<'_>| ['*', '(', ','].iter().any(|sign| token.is(*sign));
+    let before = index.checked_sub(1).map(|place| &tokens[place]);
+    tokens[index].is('*')
+        && !before.is_some_and(is_other)
+        && !tokens.get(index + 1).is_some_and(|next| next.is('*'))
+}
+
+/// Turn every `a * b` in `tokens` that could repeat a text into
+/// `_times(a, b)`, which takes only numbers. How long a text times a number
+/// becomes, only the message could say.
+fn products(tokens: &[Token<'_>], edits: &mut Vec<Edit>) -> Result<(), Fault> {
+    for (index, token) in tokens.iter().enumerate() {
+        if !is_product(tokens, index) || repeats(tokens, index).is_some() {
+            continue;
+        }
+        let is_value = |token: &Token<'_>| {
+            token.depth > tokens[index].depth
+                || token.depth == tokens[index].depth
+                    && match token.kind {
+                        Kind::Name => !WORDS.contains(&token.text),
+                        Kind::Sign(sign) => sign == '.' || sign == '|' || is_bracket(sign),
+                        Kind::Text | Kind::Number => true,
+                    }
+        };
+        // To the left everything that is multiplied or divided before.
+        let is_factor = |token: &&Token<'_>| {
+            is_value(token)
+                || token.depth == tokens[index].depth
+                    && ['*', '/', '%'].iter().any(|sign| token.is(*sign))
+        };
+        let left = tokens[..index].iter().rev().take_while(is_factor).count();
+        let start = index - left;
+        let start = start - usize::from(start > 0 && is_opposite(tokens, start - 1));
+        // To the right one value, with its sign and its power.
+        let mut end = index + 1;
+        while let Some(next) = tokens.get(end) {
+            let is_power = next.is('*') && tokens.get(end + 1).is_some_and(|sign| sign.is('*'));
+            if is_power {
+                end += 2;
+            } else if is_value(next) || is_opposite(tokens, end) {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        let is_test = |place: Option<usize>| {
+            place
+                .and_then(|place| tokens.get(place))
+                .is_some_and(|token| token.is_name("is"))
+        };
+        // `a is b * c` and `a * b is c`: not what a call would say.
+        if is_test(Some(end)) || is_test(start.checked_sub(1)) {
+            return Err(Fault::Unknown);
+        }
+        if left == 0 || end == index + 1 {
+            return Err(Fault::Broken);
+        }
+        let (start, end) = (&tokens[start], &tokens[end - 1]);
+        edits.push((start.place.start..start.place.start, "_times("));
+        edits.push((token.place.clone(), ","));
+        edits.push((end.place.end..end.place.end, ")"));
+    }
+    Ok(())
+}
+
+const fn is_bracket(sign: char) -> bool {
+    matches!(sign, '(' | ')' | '[' | ']' | '{' | '}')
+}
+
+/// Whether a value can end with `token`.
+fn ends(token: &Token<'_>) -> bool {
+    match token.kind {
+        Kind::Name => !WORDS.contains(&token.text),
+        Kind::Sign(_) => token.closes(),
+        Kind::Text | Kind::Number => true,
+    }
+}
+
+/// Whether what stands at `index` is the minus of one value, and not that
+/// between two.
+fn is_opposite(tokens: &[Token<'_>], index: usize) -> bool {
+    tokens.get(index).is_some_and(|token| token.is('-'))
+        && !index
+            .checked_sub(1)
+            .is_some_and(|before| ends(&tokens[before]))
+}
+
 /// Turn every `-a.b` in `tokens` into `-(a.b)`. The engine reads it as the
 /// opposite of `a`, of which it then wants the `b`.
 fn opposites(tokens: &[Token<'_>], edits: &mut Vec<Edit>) {
     for (index, token) in tokens.iter().enumerate().filter(|(_, token)| token.is('-')) {
-        let is_value = |token: &Token<'_>| match token.kind {
-            Kind::Name => !WORDS.contains(&token.text),
-            Kind::Sign(_) => token.closes(),
-            Kind::Text | Kind::Number => true,
-        };
-        let is_difference = index > 0 && is_value(&tokens[index - 1]);
+        let is_difference = !is_opposite(tokens, index);
         let Some(name) = tokens
             .get(index + 1)
-            .filter(|next| !is_difference && next.kind == Kind::Name && is_value(next))
+            .filter(|next| !is_difference && next.kind == Kind::Name && ends(next))
         else {
             continue;
         };
@@ -304,7 +391,7 @@ struct Sizes<'t> {
 }
 
 impl<'t> Sizes<'t> {
-    fn take(&mut self, block: &Block<'t>) -> Result<(), Fault> {
+    fn take(&mut self, block: &Block<'t>) {
         let tokens = &block.tokens;
         let tag = tokens.first().filter(|_| block.is_tag);
         let sets = match tag.map(|token| token.text) {
@@ -317,18 +404,17 @@ impl<'t> Sizes<'t> {
             _ => None,
         };
         let from = sets.map_or_else(|| usize::from(tag.is_some()), |place| place + 1);
-        let size = self.size(&tokens[from..])?;
+        let size = self.size(&tokens[from..]);
         self.total = self.total.and(size);
         if let Some(place) = sets {
             for name in tokens[1..place].iter().filter(|t| t.kind == Kind::Name) {
                 self.names.insert(name.text, size);
             }
         }
-        Ok(())
     }
 
     /// How large what `tokens` say can become.
-    fn size(&mut self, tokens: &[Token<'t>]) -> Result<Size, Fault> {
+    fn size(&mut self, tokens: &[Token<'t>]) -> Size {
         let mut size = Size::default();
         let mut factor = 1_u64;
         for (index, token) in tokens.iter().enumerate() {
@@ -358,29 +444,22 @@ impl<'t> Sizes<'t> {
                     }
                     size = size.and(known.unwrap_or(Size::ONE));
                 }
-                Kind::Sign('*') => {
-                    let is_power = next.is_some_and(|sign| sign.is('*'))
-                        || before.is_some_and(|sign| sign.is('*'));
-                    // `f(*list)` is not a product.
-                    let is_list = before.is_some_and(|sign| sign.is('(') || sign.is(','));
-                    if !is_power && !is_list {
-                        factor = factor.saturating_mul(repeats(tokens, index)?);
-                    }
+                // The others are of numbers (`products`).
+                Kind::Sign('*') if is_product(tokens, index) => {
+                    factor = factor.saturating_mul(repeats(tokens, index).unwrap_or(1));
                 }
                 Kind::Text | Kind::Number => size = size.and(Size::ONE),
                 Kind::Sign(_) => {}
             }
         }
-        Ok(if factor > 1 { size.times(factor) } else { size })
+        if factor > 1 { size.times(factor) } else { size }
     }
 }
 
 /// How often the product at `index` can repeat a text: `text * 3` is one text
-/// three times.
-///
-/// # Errors
-/// Nobody can say: neither side is surely a number.
-fn repeats(tokens: &[Token<'_>], index: usize) -> Result<u64, Fault> {
+/// three times. `None` if nobody can say, because neither side is surely a
+/// number.
+fn repeats(tokens: &[Token<'_>], index: usize) -> Option<u64> {
     let depth = tokens[index].depth;
     let is_side = |token: &&Token<'_>| {
         token.depth > depth
@@ -402,10 +481,8 @@ fn repeats(tokens: &[Token<'_>], index: usize) -> Result<u64, Fault> {
         _ => None,
     };
     match (is_number(&left), is_number(&right)) {
-        (true, true) => Ok(1),
-        _ => literal(&left)
-            .or_else(|| literal(&right))
-            .ok_or(Fault::Unknown),
+        (true, true) => Some(1),
+        _ => literal(&left).or_else(|| literal(&right)),
     }
 }
 

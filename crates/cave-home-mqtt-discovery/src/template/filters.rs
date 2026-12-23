@@ -30,7 +30,9 @@ fn add_filters(engine: &mut Environment<'static>) {
         },
     );
     engine.add_filter("average", average);
-    engine.add_filter("bool", truth);
+    engine.add_filter("bool", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        truth(value, &more, &named)
+    });
     engine.add_filter("capitalize", |value: &Value| {
         let text = text::value(value).to_lowercase();
         let mut letters = text.chars();
@@ -39,8 +41,11 @@ fn add_filters(engine: &mut Environment<'static>) {
             .map(|first| first.to_uppercase().chain(letters).collect::<String>())
             .unwrap_or_default()
     });
-    engine.add_filter("default", filters::default);
-    engine.add_filter("d", filters::default);
+    for name in ["default", "d"] {
+        engine.add_filter(name, |value: &Value, more: Rest<Value>, named: Kwargs| {
+            default(value, &more, &named)
+        });
+    }
     engine.add_filter("dictsort", filters::dictsort);
     engine.add_filter("first", filters::first);
     engine.add_filter(
@@ -77,9 +82,17 @@ fn add_filters(engine: &mut Environment<'static>) {
         },
     );
     engine.add_filter("reject", filters::reject);
-    engine.add_filter("replace", |value: &Value, from: &Value, to: &Value| {
-        replace(&text::value(value), &text::value(from), &text::value(to))
-    });
+    engine.add_filter(
+        "replace",
+        |value: &Value, from: &Value, to: &Value, count: Option<usize>| {
+            replace(
+                &text::value(value),
+                &text::value(from),
+                &text::value(to),
+                count.unwrap_or(usize::MAX),
+            )
+        },
+    );
     engine.add_filter("reverse", filters::reverse);
     engine.add_filter(
         "round",
@@ -100,7 +113,9 @@ fn add_filters(engine: &mut Environment<'static>) {
 }
 
 fn add_functions(engine: &mut Environment<'static>) {
-    engine.add_function("bool", truth);
+    engine.add_function("bool", |value: &Value, more: Rest<Value>, named: Kwargs| {
+        truth(value, &more, &named)
+    });
     engine.add_function(
         "float",
         |value: &Value, more: Rest<Value>, named: Kwargs| float(value, &more, &named),
@@ -118,7 +133,8 @@ fn add_functions(engine: &mut Environment<'static>) {
     engine.add_function("min", |state: &State, values: Rest<Value>| {
         filters::min(state, all(&values))
     });
-    // What `<` and its relatives have become (`super::check`).
+    // What `*`, `<` and its relatives have become (`super::check`).
+    engine.add_function("_times", times);
     engine.add_function("_less", |a: &Value, b: &Value| {
         Ok::<_, Error>(compare(a, b)?.is_lt())
     });
@@ -224,7 +240,9 @@ fn int(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Erro
     or_default(value, whole.map(Value::from), default)
 }
 
-fn truth(value: &Value, default: Option<Value>) -> Result<Value, Error> {
+fn truth(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Error> {
+    let default = option(arguments, 0, named, "default")?;
+    named.assert_all_used()?;
     let is = match value.kind() {
         ValueKind::Bool => Some(value.is_true()),
         ValueKind::Number => number(value).map(|number| number != 0.0),
@@ -236,6 +254,19 @@ fn truth(value: &Value, default: Option<Value>) -> Result<Value, Error> {
         _ => None,
     };
     or_default(value, is.map(Value::from), default)
+}
+
+/// `value | default(default_value, boolean)`.
+fn default(value: &Value, arguments: &[Value], named: &Kwargs) -> Result<Value, Error> {
+    let other = option(arguments, 0, named, "default_value")?;
+    let also_nothing = option(arguments, 1, named, "boolean")?.is_some_and(|is| is.is_true());
+    named.assert_all_used()?;
+    let is_there = !value.is_undefined() && (!also_nothing || value.is_true());
+    Ok(if is_there {
+        value.clone()
+    } else {
+        other.unwrap_or_else(|| Value::from(""))
+    })
 }
 
 /// `value | round(precision, method, default)`.
@@ -321,6 +352,27 @@ fn all(values: &[Value]) -> Value {
     }
 }
 
+/// `a * b` for two numbers. Python would repeat a text or a list.
+fn times(a: &Value, b: &Value) -> Result<Value, Error> {
+    if a.is_undefined() || b.is_undefined() {
+        return Err(missing());
+    }
+    let whole = |value: &Value| {
+        let is_whole = value.is_integer() || value.kind() == ValueKind::Bool;
+        is_whole
+            .then(|| i64::try_from(value.clone()).ok())
+            .flatten()
+    };
+    if let Some(product) = whole(a).zip(whole(b)).and_then(|(a, b)| a.checked_mul(b)) {
+        return Ok(product.into());
+    }
+    let part = |value: &Value| (value.kind() != ValueKind::String).then(|| number(value));
+    match (part(a).flatten(), part(b).flatten()) {
+        (Some(a), Some(b)) => Ok((a * b).into()),
+        _ => Err(failed("this is no product of numbers")),
+    }
+}
+
 /// The order of two numbers or two texts.
 fn compare(a: &Value, b: &Value) -> Result<Ordering, Error> {
     if a.is_undefined() || b.is_undefined() {
@@ -354,15 +406,17 @@ fn join(value: &Value, between: Option<&Value>) -> Result<String, Error> {
     Ok(joined)
 }
 
-fn replace(text: &str, from: &str, to: &str) -> Result<String, Error> {
+/// `text` with `to` for the first `count` times `from` is in it.
+fn replace(text: &str, from: &str, to: &str, count: usize) -> Result<String, Error> {
     let more = text
         .matches(from)
+        .take(count)
         .count()
         .saturating_mul(to.len().saturating_sub(from.len()));
     if text.len().saturating_add(more) > MAX_MADE {
         return Err(failed("this is too long"));
     }
-    Ok(text.replace(from, to))
+    Ok(text.replacen(from, to, count))
 }
 
 /// `'%02x' | format(value)`.
@@ -431,6 +485,7 @@ fn method(state: &State, value: &Value, name: &str, given: &[Value]) -> Result<V
                 text,
                 &argument(0).unwrap_or_default(),
                 &argument(1).unwrap_or_default(),
+                usize::MAX,
             )
             .map(Value::from),
             _ => Err(missing()),
