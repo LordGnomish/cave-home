@@ -7,6 +7,10 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 
+pub(crate) mod operators;
+pub(crate) mod pieces;
+mod python;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -89,7 +93,7 @@ impl Template {
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.__init__`
     pub fn new(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
         let mut env = Environment::new();
-        Self::register_extensions(&mut env, state_machine.clone());
+        Self::register_extensions(&mut env, &state_machine);
         Self {
             src: src.into(),
             env: Arc::new(RwLock::new(env)),
@@ -101,7 +105,7 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
     ///   (`TemplateEnvironment.__init__` — `globals` / `filters` registration)
-    fn register_extensions(env: &mut Environment<'static>, sm: Arc<StateMachine>) {
+    fn register_extensions(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
         // states(entity_id) — fetch the bare state value, or all states if no arg.
         let sm_states = sm.clone();
         env.add_function(
@@ -122,26 +126,6 @@ impl Template {
                     Some(s) => JinjaValue::from(s.state),
                     None => JinjaValue::from("unknown"),
                 })
-            },
-        );
-
-        // is_state(entity_id, state) -> bool
-        let sm_is_state = sm.clone();
-        env.add_function(
-            "is_state",
-            move |entity_id: &str, state: &str| -> Result<bool, JinjaError> {
-                Ok(sm_is_state.is_state(entity_id, state))
-            },
-        );
-
-        // state_attr(entity_id, attribute) -> attribute value or None
-        let sm_attr = sm;
-        env.add_function(
-            "state_attr",
-            move |entity_id: &str, attr: &str| -> Result<JinjaValue, JinjaError> {
-                Ok(lookup(&sm_attr, entity_id)
-                    .and_then(|s| s.attributes.get(attr).map(JinjaValue::from_serialize))
-                    .unwrap_or_else(|| JinjaValue::from(())))
             },
         );
 
@@ -194,20 +178,7 @@ impl Template {
             },
         );
 
-        // float filter with HA semantics: numbers (integer or float) and
-        // numeric strings convert, anything else yields the default argument
-        // (`0.0` without one). `int` and `bool` are not overridden here.
-        env.add_filter(
-            "float",
-            |v: JinjaValue, default: Option<f64>| -> JinjaValue {
-                if let Some(s) = v.as_str() {
-                    if let Ok(parsed) = s.parse::<f64>() {
-                        return JinjaValue::from(parsed);
-                    }
-                }
-                JinjaValue::from(number_to_f64(&v).unwrap_or_else(|| default.unwrap_or(0.0)))
-            },
-        );
+        python::register(env, sm);
     }
 
     /// Render the template and return the result string.
@@ -216,9 +187,12 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.async_render`
     pub fn render(&self, variables: &Value) -> HassResult<String> {
+        let written = operators::write(&self.src).ok_or_else(|| {
+            HassError::TemplateError("too many brackets stand inside one another".into())
+        })?;
         self.env
             .read()
-            .template_from_str(&self.src)
+            .template_from_str(&written.template)
             .and_then(|tmpl| tmpl.render(JinjaValue::from_serialize(variables)))
             .map_err(|e| HassError::TemplateError(e.to_string()))
     }
@@ -236,10 +210,19 @@ impl Template {
 /// Whether what a template rendered is a yes ([`Template::render_bool`]).
 pub(crate) fn is_yes(rendered: &str) -> bool {
     let lower = rendered.trim().to_ascii_lowercase();
-    let is_number_but_zero = lower
-        .parse::<f64>()
-        .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
-    is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable")
+    is_number_but_zero(&lower) || matches!(lower.as_str(), "true" | "yes" | "on" | "enable")
+}
+
+/// Whether `text` is a number other than 0 that is written the plain way:
+/// digits, with a sign and a point. `04` and `1e3` are texts for a trigger.
+///
+/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::_IS_NUMERIC`
+fn is_number_but_zero(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let has_zero_in_front =
+        digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
+    let is_plain = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !has_zero_in_front;
+    is_plain && text.parse::<f64>().is_ok_and(|n| n.abs() > 0.0)
 }
 
 /// What templates can use, for a look at one before it ever runs. The answers
@@ -251,7 +234,7 @@ impl Names {
     pub(crate) fn new() -> Self {
         let bus = Arc::new(crate::event_bus::InMemoryEventBus::new());
         let mut env = Environment::new();
-        Template::register_extensions(&mut env, Arc::new(StateMachine::new(bus)));
+        Template::register_extensions(&mut env, &Arc::new(StateMachine::new(bus)));
         Self(env)
     }
 
@@ -529,17 +512,16 @@ mod tests {
         ])
     }
 
-    /// Input that is not a number yields the default argument, or `0.0`
-    /// when none is given. (Upstream documents an error for the
-    /// no-default case; this crate has always returned `0.0`.)
+    /// Input that is not a number yields the default argument as it is, and
+    /// is an error when none is given.
     #[test]
     fn template_float_filter_falls_back_for_non_numeric_input() -> TestResult {
         assert_renders(&[
-            ("{{ 'abc' | float }}", "0.0"),
             ("{{ 'abc' | float(9.5) }}", "9.5"),
-            ("{{ 'abc' | float(2) }}", "2.0"),
+            ("{{ 'abc' | float(2) }}", "2"),
+            ("{{ 'abc' | float('none') }}", "none"),
+            ("{{ 'abc' | float(none) }}", "None"),
             ("{{ '' | float(1.5) }}", "1.5"),
-            ("{{ none | float }}", "0.0"),
             ("{{ none | float(2.5) }}", "2.5"),
             ("{{ [1.5] | float(4.0) }}", "4.0"),
             ("{{ states('sensor.ghost') | float(7.0) }}", "7.0"),
@@ -552,6 +534,24 @@ mod tests {
                 "18.5",
             ),
         ])
+    }
+
+    #[test]
+    fn template_number_filters_without_a_default_want_a_number() -> TestResult {
+        let sm = machine_with("sensor.cellar", "71", Vec::new())?;
+        for src in [
+            "{{ 'abc' | float }}",
+            "{{ none | float }}",
+            "{{ 'abc' | int }}",
+            "{{ none | int }}",
+            "{{ 'abc' | round }}",
+            "{{ none | round }}",
+            "{{ nobody | float(1) }}",
+        ] {
+            let rendered = Template::new(src, sm.clone()).render(&Value::Null);
+            assert!(rendered.is_err(), "{src}: {rendered:?}");
+        }
+        Ok(())
     }
 
     /// `nan` and `inf` are valid float spellings (in Rust as in Python's
@@ -612,15 +612,15 @@ mod tests {
         ])
     }
 
-    /// `int`, `round`, `abs` and the comparison operators are the engine's
-    /// own and already take floats; pinned so that stays visible here.
+    /// `int`, `round`, `abs` and the comparison operators take floats, and
+    /// `round` without places gives a whole number.
     #[test]
     fn template_builtin_numeric_filters_accept_floats() -> TestResult {
         assert_renders(&[
             ("{{ 3.7 | int }}", "3"),
             ("{{ (-3.7) | int }}", "-3"),
             ("{{ '3.7' | int }}", "3"),
-            ("{{ 3.7 | round }}", "4.0"),
+            ("{{ 3.7 | round }}", "4"),
             ("{{ 3.14159 | round(2) }}", "3.14"),
             ("{{ (-3.7) | abs }}", "3.7"),
             ("{{ 3.7 > 3 }}", "True"),
@@ -630,7 +630,7 @@ mod tests {
             ),
             (
                 "{{ state_attr('climate.greenhouse', 'soil') | round }}",
-                "22.0",
+                "22",
             ),
             ("{{ state_attr('climate.greenhouse', 'soil') | int }}", "21"),
         ])
