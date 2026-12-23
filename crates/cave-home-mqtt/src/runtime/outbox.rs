@@ -294,13 +294,13 @@ const fn allocation(size: usize) -> usize {
 }
 
 /// The buffer of a string, counted with its capacity.
-fn text(string: &String) -> usize {
+pub(super) fn text(string: &String) -> usize {
     allocation(string.capacity())
 }
 
 /// The buffer of a payload or of other binary data, and the reference
 /// count it gets when it is shared: two allocations.
-const fn binary(bytes: &Bytes) -> usize {
+pub(super) const fn binary(bytes: &Bytes) -> usize {
     if bytes.is_empty() {
         0
     } else {

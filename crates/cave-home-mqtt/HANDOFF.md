@@ -40,6 +40,7 @@ Mosquitto's EPL test suite).
 | metrics | `metrics.rs` | counters/gauges + Prometheus exposition |
 | bridge | `bridge.rs` | Mosquitto `topic` directive parse + prefix mapping |
 | runtime | `runtime/*` (feature) | TCP + TLS (rustls/ring) + WebSocket (§6); MQTT 5.0 and 3.1.1 clients side by side |
+| client inside the process | `runtime/local.rs`, `runtime/mailbox.rs` (feature); `Broker::{connect_local,publish_local}` | how the hub hears its devices and speaks to them — see **Clients inside the process** |
 
 The broker decision core is **I/O-free**: `Broker::{connect,handle,
 network_disconnect}` take packets and return `Action::{Send,Drop}` for
@@ -48,8 +49,8 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+214** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **343** unit/integration tests pass.
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+260** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -63,9 +64,12 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   listener, 2 over a stream in memory, 8 the period and the registry
   without sockets or a clock, 1 a wait that begins after the end of the
   period; 9 the stop of a server: 6 over sockets on every listener, 3 the
-  registry; 11 what a listener does after an error of `accept`). 544 total; the
-  tests of the wait for CONNECT take about 17 seconds, those of
-  `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9, those
+  registry; 11 what a listener does after an error of `accept`; 46 the
+  client inside the process: 29 next to devices of both versions over TCP,
+  13 its mailbox, 3 the lock of the registry and the length of a packet, 1
+  the memory it holds). 603 total; the tests of the wait for CONNECT take
+  about 17 seconds, those of `tests/runtime_backlog.rs` about 20, those of
+  Keep Alive about 9, those of the client inside the process about 3, those
   of the stop about 1. CI's workspace build enables `runtime` since
   `cave-home-binary` runs the broker (feature unification), so its `check`,
   `clippy` and `test` jobs build and run the listeners twice: in the
@@ -166,10 +170,12 @@ a session with the other protocol version.
 **CONNACK return codes** (§3.2.2.3) from the broker's Reason Codes:
 0x00 → 0x00; 0x84 → 0x01; 0x85 → 0x02; 0x88, 0x89 → 0x03; 0x86 → 0x04;
 0x87, 0x8A, 0x8C → 0x05; any other Reason Code → closed without a
-CONNACK `[MQTT-3.2.2-6]`. 0x01 and 0x02 are decided before the broker is
-asked (protocol level; zero-length client identifier with Clean Session
-0, `[MQTT-3.1.3-8]`). The broker itself only ever answers 0x00 or 0x86
-today, so 0x03 and 0x05 exist in the table but cannot be observed.
+CONNACK `[MQTT-3.2.2-6]`. 0x01, and 0x02 for a zero-length client
+identifier with Clean Session 0 (`[MQTT-3.1.3-8]`), are decided before the
+broker is asked. The broker itself answers 0x00, 0x86, or 0x85 for an
+identifier that belongs to the clients inside the process
+(`[MQTT-3.1.3-9]`), so 0x03 and 0x05 exist in the table but cannot be
+observed today.
 
 **SUBACK return codes** (§3.9.3): 0x00, 0x01, 0x02 as granted; every
 other Reason Code (not authorized, …) → 0x80.
@@ -507,6 +513,9 @@ connections open.
 | of a 3.1.1 client | what is queued (3.1.1 §3.14: only a client sends DISCONNECT) |
 | without an accepted CONNECT: silent, in the TLS handshake, in the WebSocket upgrade, half a CONNECT | nothing (5.0 `[MQTT-3.14.0-1]`: no DISCONNECT before a CONNACK that accepts); it is closed at once, whatever is left of the wait for CONNECT |
 
+A client inside the process keeps what waits for it and then ends; the stop
+does not wait for it (see **Clients inside the process**).
+
 All connections are closed at the same time, and each has the close timeout
 as always, so clients that do not read hold the stop up for one close
 timeout together.
@@ -572,6 +581,103 @@ client's socket before it connects. The answers then wait at the
 listeners after a few kilobytes of them, and 1 MiB of PINGREQ is enough
 to reach the limit.
 
+## Clients inside the process
+
+The hub runs the broker in its own process. `Server::local_client(name)`
+gives it a client there: it hears what devices publish, what topics said
+last before it subscribed, and the Wills of devices that are gone, and it
+sends them messages. It needs no listener, no connection to its own port,
+no sign-in and no open access for anybody else.
+
+```rust
+let mut hub = server.local_client("hub").await?;
+hub.subscribe("tele/+/LWT").await?;
+hub.subscribe("stat/#").await?;
+let commands = hub.publisher();                 // cheap to clone, for other tasks
+commands.publish("cmnd/lamp/POWER", "TOGGLE", QoS::AtLeastOnce).await?;
+while let Some(message) = hub.next().await {    // topic, payload, qos, retained, missed
+    // …
+}                                               // None after Server::stop or close()
+```
+
+**How it is built.** To the broker core it is a session like every other
+one, started by `Broker::connect_local` instead of a CONNECT. The session
+knows that its client is local, and that decides two things: the topic rules
+are not asked (`Broker::may`), and messages to it get no packet identifier
+(`Session::packet_id_for`), so nothing is kept for an acknowledgement. The
+automation hook sees it, and its veto holds; it counts in the metrics. In
+the registry it stands where a connection would (`Destination`): a mailbox
+in the place of a writer. A request of it is dealt with under the lock of the
+registry in the call that makes it. There is no task, and what is waited
+for is that lock alone.
+
+What the standards say of a client holds for it: retained messages with
+each subscription, also a repeated one (5.0 `[MQTT-3.8.4-4]`, 3.1.1
+`[MQTT-3.8.4-3]`); a live message once however many filters match (5.0
+`[MQTT-3.3.4-2]`, 3.1.1 `[MQTT-3.3.5-1]`); its own messages only if it
+subscribed to them; the Will of a device whose connection is lost, whose
+Keep Alive runs out or whose session is taken over, and none after a normal
+DISCONNECT (§3.1.2.5 in both); messages in the order of each publisher (5.0
+`[MQTT-4.6.0-5]`, 3.1.1 `[MQTT-4.6.0-6]`).
+
+What was decided where they leave room:
+
+- *Its client identifier is `$local/<name>`,* and a CONNECT from the network
+  that names an identifier that begins like this is refused: Reason Code
+  0x85, Client Identifier not valid (5.0 `[MQTT-3.1.3-8]`), return code 0x02
+  for a 3.1.1 client (3.1.1 `[MQTT-3.1.3-9]`), then the connection is closed.
+  The sign-in is checked first. It is refused whether or not there is such a
+  client, so that it does not matter who comes first. The name alone would
+  not do as the identifier: a server has to take 1 to 23 letters and digits
+  from everybody (`[MQTT-3.1.3-5]` in both), and a device that is called
+  `hub` would be locked out. Two local clients cannot have one name
+  (`LocalClientError::NameInUse`).
+- *A client that is too slow misses messages; it is not closed.* What waits
+  is limited like what waits for a connection
+  (`Server::with_max_queued_bytes`, 16 MiB), and neither the broker nor
+  another client waits for it. A connection that does not keep up is closed,
+  its client notices and comes back; the home would be deaf from then on.
+  When a message does not fit, those go first for which a newer one on the
+  same topic waits, the oldest first: of a state the last message counts.
+  When none of these is left, the oldest goes. `Message::missed` says how
+  many are missing in front of a message, so nothing is dropped in silence.
+  Who follows states catches up by subscribing again, with narrower filters
+  if the retained messages do not fit together.
+- *A message counts as its place, 384 bytes on a 64-bit target, its topic
+  twice, and its payload,* each buffer with what the allocator adds
+  (`mailbox::memory_of`). That is more than it takes: 200 000 messages of a
+  few bytes, for a client that takes none, let the process grow by about 9
+  MiB (`tests/runtime_memory_local_client.rs`).
+- *`publish` returns when the broker has the message.* It says whether some
+  client is subscribed (`Accepted`, the 0x00 and 0x10 of a PUBACK), at every
+  QoS, and not that anybody has received it. A topic that is not valid, a
+  message above the maximum packet size, a veto of the hook, and a client
+  that is closed are errors. The size is that of the packet a 5.0 device
+  would have sent: what is too large from a device is too large from the
+  home. Above 268 435 460 bytes there is no packet for a message at all, and
+  the attempt to write it would end the connection of every subscriber.
+- *`publish_retained` is a method of its own,* not a flag: a command that is
+  retained by mistake is carried out each time the lamp connects.
+- *`subscribe` has no QoS.* A QoS is about a message on its way over a
+  network, and there is none between the broker and this client. The
+  subscription is made at QoS 2, "at the QoS with which they were published"
+  (§3.8.4 in both), so `Message::qos` is the publisher's.
+- *Dropped, it is gone at once.* A `drop` cannot wait for the lock of the
+  registry. If somebody else has it, the client is written on a list, and
+  whoever takes the lock next ends the session before doing anything else
+  (`Hub::enter`, `Hub::leave`).
+- *After `close()` and `Server::stop()` it hands out what waits, then `None`.*
+  At a stop it is not sent the Wills of the devices, as no client is: they
+  are well, it is the home that goes.
+
+Not done: the properties of an MQTT 5.0 message are not handed on
+(`Message` has no place for them), No Local cannot be asked for (5.0
+§3.8.3.1), and as for every client a filter `$share/…` is an ordinary one.
+
+The pins are `tests/broker_local.rs` (the core, without the feature),
+`tests/runtime_local.rs` (next to devices of both versions over TCP) and the
+tests in `runtime/mailbox.rs` and `runtime/local.rs`.
+
 ## TDD log (10 test→feat pairs)
 
 ```
@@ -632,9 +738,10 @@ sign-in of the home's own instead of the one above.
    open, and so is the server-side AUTH exchange (§4.12).
 4. **cavehomectl / portal / automation wiring** — the hub program
    (`cave-home server`, crate `cave-home-binary`) runs the broker on plain
-   TCP and stops it. Nothing inside the hub listens to it yet:
-   `Broker::prometheus()` and the `BrokerHook` seam are the integration
-   points.
+   TCP and stops it. Nothing inside the hub listens to it yet.
+   `Server::local_client` is there for that (see **Clients inside the
+   process**); `Broker::prometheus()` and the `BrokerHook` seam are the
+   other integration points.
 
 ## Branch / merge status
 

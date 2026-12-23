@@ -23,6 +23,8 @@
 #     Retain Handling (§3.8.3), session takeover (§3.1.4.3).
 #   * Async runtime (feature `runtime`): real TCP, TLS (rustls/ring) and
 #     MQTT-over-WebSocket (§6) listeners driving the core.
+#   * A client inside the process of the server (feature `runtime`), for the
+#     program the broker runs in.
 #   * Prometheus metrics, plugin hooks (automation integration), and a
 #     Mosquitto-compatible bridge topic-mapping core.
 #
@@ -60,7 +62,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 544     # 330 unit/integration + 214 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
+test_count              = 603     # 343 unit/integration + 260 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -215,6 +217,18 @@ ours = "src/runtime/mod.rs::{Server::stop, Hub::{stop,stopping,ended}, State::st
 spec = "Errors of accept(2) (no section: the standards leave the transport to the server): a listener ends with those of the listening socket itself, accepts again at once after those of one connection, and waits 10 ms to a second before it goes on after any other, such as no free file descriptor, buffer or memory"
 ours = "src/runtime/accept.rs::{after, next_connection} + src/runtime/mod.rs::Server::accept_each (feature `runtime`)"
 
+[[spec_section]]
+spec = "Clients inside the process of the server, in the broker core (no section: both standards describe clients on a Network Connection): a session without CONNECT, sign-in and topic rules, messages without a packet identifier (MQTT 5.0 §2.2.1), what a PUBACK would tell (§3.4.2.1) as a return value; their client identifiers begin with `$local/`, and a CONNECT that names one is refused with Reason Code 0x85 (5.0 §3.1.3.1 [MQTT-3.1.3-8]) or return code 0x02 (3.1.1 §3.1.3.1 [MQTT-3.1.3-9]), as [MQTT-3.1.3-5] of both leaves to the server; Topic Names and Topic Filters of at most 65 535 bytes, §4.7.3 [MQTT-4.7.3-3]"
+ours = "src/broker/mod.rs::{LOCAL_CLIENT_PREFIX, Broker::connect_local, Broker::publish_local}, src/broker/session.rs::Session::packet_id_for, src/broker/topic.rs::{valid_topic_name,valid_topic_filter}"
+
+[[spec_section]]
+spec = "The client inside the process: subscriptions with their retained messages (MQTT 5.0 §3.8.4 [MQTT-3.8.4-4], §3.3.1.3; 3.1.1 [MQTT-3.8.4-3], §3.3.1.3), one copy of a message that matches several (5.0 [MQTT-3.3.4-2], 3.1.1 [MQTT-3.3.5-1]), UNSUBSCRIBE §3.10.4, the Wills of other clients §3.1.2.5, order [MQTT-4.6.0-5] / [MQTT-4.6.0-6]; its messages within the maximum packet size (5.0 §3.2.2.3.6); its end when it is dropped, closed, or the server stops"
+ours = "src/runtime/local.rs::{LocalClient, Publisher, Accepted, LocalClientError} + src/runtime/mod.rs::{Server::local_client, Destination, Hub::enter} (feature `runtime`)"
+
+[[spec_section]]
+spec = "What waits for a client inside the process (no section: neither standard says what a server does when it cannot keep all messages for a client): up to the limit of a connection, counted as memory; beyond it the messages go first that a newer one on the same topic replaces, then the oldest, and the next message says how many are missing"
+ours = "src/runtime/mailbox.rs::{Message, Slot, Mailbox, memory_of} (feature `runtime`)"
+
 [[unmapped]]
 area     = "Bridge runtime pump (reconnect/backoff, remote client loop)"
 priority = "next"
@@ -238,7 +252,12 @@ note     = "Mosquitto features beyond the core broker; out of scope for the unif
 [[unmapped]]
 area     = "cavehomectl / portal / automation wiring"
 priority = "later"
-note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the broker on plain TCP. Broker exposes Broker::prometheus() and a BrokerHook seam for integration; nothing in the hub uses them yet, and cavehomectl + portal are a cross-crate follow-up."
+note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the broker on plain TCP. Server::local_client is the client the hub hears its devices with, and Broker exposes Broker::prometheus() and a BrokerHook seam; nothing in the hub uses them yet, and cavehomectl + portal are a cross-crate follow-up."
+
+[[unmapped]]
+area     = "MQTT 5.0 message properties, No Local (§3.8.3.1) and shared subscriptions (§4.8.2) for a client inside the process"
+priority = "later"
+note     = "A Message has topic, payload, QoS and whether it was retained; the properties of a 5.0 message are left out, as for a 3.1.1 subscriber. The core knows No Local, and subscribe() of the client does not offer it. Shared subscriptions are parsed and not served for any client."
 
 [[spec_test]]
 designed_for = "MQTT 3.1.1 §2.2.3 var-int boundary values (0, 127, 128, 16383, 16384, 2_097_151, 2_097_152, 268_435_455)"
@@ -365,6 +384,18 @@ ours         = "tests/runtime_stop.rs::*, src/runtime/mod.rs::tests (the stop of
 [[spec_test]]
 designed_for = "What a listener does after an error of accept(2): each of the 11 errors of one connection, the 4 of a shortage and the 5 of the listening socket by its number and the words of the system, every other number, the errors the system returns for a file, a datagram socket and a connection in the place of a listener, and Tokio's own error; with a paused clock the length of the pauses to the millisecond, short again after a connection, none after an error of one connection, and a stop in the middle of one. The listeners of a running program with little room: crates/cave-home-binary/tests/program.rs"
 ours         = "src/runtime/accept.rs::tests::*"
+
+[[spec_test]]
+designed_for = "Clients inside the process in the broker core, without sockets: no sign-in and no topic rules for them, both for the network as before; a name for one client only, free again without a trace; CONNECT with their identifier refused with 0x85 after the sign-in has been checked, with and without such a client, Clean Start 0 and 1, and a client called like one of them accepted; no packet identifier at any QoS and more messages than there are identifiers; what a PUBACK would tell; retained messages stored and removed; the hook; topics of 65 535 and 65 536 bytes"
+ours         = "tests/broker_local.rs::*"
+
+[[spec_test]]
+designed_for = "A client inside the process next to MQTT 5.0 and 3.1.1 devices over TCP, their packets in bytes: what they publish at every QoS, a 5.0 message with properties, retained messages from before and again with a second SUBSCRIBE, overlapping subscriptions, UNSUBSCRIBE, its own messages; the Will after a lost connection, a Keep Alive that ran out, a takeover and DISCONNECT 0x04, and none after a normal DISCONNECT; the bytes devices receive from it at every QoS, retained or not; publishers in eight tasks; no sign-in for it and the usual refusal for the network; CONNACK 0x85 / 0x02 for its identifier; a client that takes nothing while devices get every message, the last word of every topic and the count of what is missing, more retained messages than fit; topics, filters, the maximum packet size to the byte, the hook's veto; stop, drop, close, no task left; clients that come and go on four threads. Without sockets: a client dropped while another one has the lock of the registry, or has just been given it; the length of a message against the encoder"
+ours         = "tests/runtime_local.rs::*, src/runtime/local.rs::tests::*"
+
+[[spec_test]]
+designed_for = "The mailbox of a client inside the process: order, limit to the byte, which message is dropped, where the count of missing messages stands, a message larger than the limit, 20 000 mixed steps in which every message is handed out or counted and the last one of every topic arrives, both ends, a wait that is given up, room for other tasks; and the peak resident memory for 200 000 small messages that nobody takes"
+ours         = "src/runtime/mailbox.rs::tests::*, tests/runtime_memory_local_client.rs"
 
 [[spec_test]]
 designed_for = "The memory count of a queued packet (every packet type, every property with a buffer, capacity not length, never less than the length on the wire); what the queue of a connection takes: up to the limit, one packet into an empty queue whatever its size, counted until written, closed at the packet that does not fit; the registry: Will after the packet that did not fit, answers that do not fit, a resumed session whose backlog does not fit"
