@@ -8,11 +8,11 @@
 
 use super::history::{DAMAGED, History, Unfinished, day_of, set_aside};
 use super::hot::Hot;
-use super::log::{UNFINISHED, log_name};
+use super::log::{Op, UNFINISHED, log_name};
 use super::segment::{About, DAY, Entity, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::segment::{SegmentWriter, Unreadable};
 use super::value::{Description, Entry, Value};
-use super::value::{LAST_RESET, part};
+use super::value::{LAST_RESET, Move, part};
 use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
 use super::zone::Zone;
 use crate::retention::Disposition;
@@ -55,9 +55,12 @@ impl History {
     /// next call tries again.
     pub fn tidy(&self, now: i64, may_expire: bool) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
+        // Nothing else before that: the files of now have to be told from
+        // those of before.
+        self.finish_moves(&mut unfinished)?;
         let steps = [
             self.remove_left(&mut unfinished),
-            self.empty_memory(&mut unfinished, now),
+            self.empty_memory(&mut unfinished, Some(now)),
             self.repair(&mut unfinished),
             self.put_together(&mut unfinished),
             self.close_days(&mut unfinished, now),
@@ -130,9 +133,10 @@ impl History {
     // ---- from memory to segments ------------------------------------------
 
     /// Write what is in memory to segments, one for each day, if there is
-    /// enough of it or a day is over.
-    fn empty_memory(&self, unfinished: &mut Unfinished, now: i64) -> Result<()> {
-        if self.view.read().frozen.is_none() && !self.is_memory_due(now) {
+    /// enough of it or a day is over by `now`; without that in any case.
+    fn empty_memory(&self, unfinished: &mut Unfinished, now: Option<i64>) -> Result<()> {
+        let is_due = now.is_none_or(|now| self.is_memory_due(now));
+        if self.view.read().frozen.is_none() && !is_due {
             return Ok(());
         }
         self.freeze(unfinished)?;
@@ -165,11 +169,15 @@ impl History {
         drop(view);
         let logs = std::mem::take(&mut unfinished.logs);
         self.log.lock().leave_out(&logs);
-        let logs = logs.into_iter().map(|number| {
+        for number in logs {
+            // One after the other: no segment says that they are not needed
+            // if there was nothing to write, and what a later one takes back
+            // must not be there without it.
             let is_damaged = unfinished.damaged_logs.contains(&number);
-            (number, log_name(number), is_damaged)
-        });
-        self.remove_files(logs.collect(), &mut unfinished.left)
+            let log = vec![(number, log_name(number), is_damaged)];
+            self.remove_files(log, &mut unfinished.left)?;
+        }
+        Ok(())
     }
 
     fn is_memory_due(&self, now: i64) -> bool {
@@ -202,6 +210,117 @@ impl History {
         drop(view);
         drop(log);
         Ok(())
+    }
+
+    // ---- another id, or none -----------------------------------------------
+
+    /// Take out the history of the entity `id` and of its attributes. It is in
+    /// no file afterwards; files that are damaged and were set aside go with
+    /// it, because nobody knows what is in them. What is recorded later begins
+    /// a new history.
+    ///
+    /// It writes every file anew that has something of the entity, which can
+    /// take some seconds.
+    ///
+    /// # Errors
+    /// The disk did not take something. It goes on with the next
+    /// [`tidy`](Self::tidy).
+    pub fn remove(&self, id: &str) -> Result<()> {
+        self.move_entity(id, None)
+    }
+
+    /// Have the history of the entity `id` and of its attributes under the id
+    /// `to`. If there is a history already, the two become one.
+    ///
+    /// # Errors
+    /// As for [`remove`](Self::remove).
+    pub fn rename(&self, id: &str, to: &str) -> Result<()> {
+        if id == to || to.is_empty() {
+            return Ok(());
+        }
+        self.move_entity(id, Some(to.into()))
+    }
+
+    fn move_entity(&self, id: &str, to: Option<Arc<str>>) -> Result<()> {
+        let mut unfinished = self.unfinished.lock();
+        self.finish_moves(&mut unfinished)?;
+        let it = Move {
+            from: id.into(),
+            to,
+            before: self.next_number(),
+        };
+        let mut log = self.log.lock();
+        let mut view = self.view.write();
+        if !view.entities.keys().any(|id| it.concerns(id)) {
+            return Ok(());
+        }
+        view.move_entity(&it);
+        drop(view);
+        log.tell(Op::Move(it.clone()));
+        let saved = log.write_out(self.settings.keep_free);
+        drop(log);
+        unfinished.moves.push(it);
+        saved?;
+        self.finish_moves(&mut unfinished)
+    }
+
+    /// Bring what was moved to all files, and then forget that it was: the
+    /// logs have the earlier id in them.
+    pub(super) fn finish_moves(&self, unfinished: &mut Unfinished) -> Result<()> {
+        if unfinished.moves.is_empty() {
+            return Ok(());
+        }
+        // No file may change before the log says why.
+        self.log.lock().write_out(self.settings.keep_free)?;
+        let moves = unfinished.moves.clone();
+        let segments = self.view.read().segments.clone();
+        for old in segments {
+            let due = moves.iter().filter(|it| it.before > old.about.number);
+            let due: Vec<&Move> = due
+                .filter(|it| old.entities().iter().any(|listed| it.concerns(&listed.id)))
+                .collect();
+            if due.is_empty() {
+                continue;
+            }
+            self.room_for(old.size, 4)?;
+            let mut about = About {
+                number: self.next_number(),
+                ..old.about.clone()
+            };
+            about.replaces.push(old.about.number);
+            about.replaces.extend(unfinished.left.keys());
+            // The same attribute of two entities may meet.
+            let mut entities: BTreeMap<Arc<str>, Vec<&Listed>> = BTreeMap::new();
+            for listed in old.entities() {
+                let now = due.iter().try_fold(listed.id.clone(), |id, it| it.now(&id));
+                if let Some(id) = now {
+                    entities.entry(id).or_default().push(listed);
+                }
+            }
+            let entities = entities.into_iter().map(|(id, parts)| {
+                let parts = parts.into_iter().map(|listed| whole(&old, listed));
+                together(id, parts)
+            });
+            let new = self.write(about, entities)?;
+            self.replace(unfinished, vec![new], &[old.clone()])?;
+        }
+        if moves.iter().any(|it| it.to.is_none()) {
+            self.remove_set_aside()?;
+        }
+        while self.view.read().frozen.is_some() {
+            self.empty_memory(unfinished, None)?;
+        }
+        self.empty_memory(unfinished, None)?;
+        unfinished.moves.clear();
+        Ok(())
+    }
+
+    fn remove_set_aside(&self) -> Result<()> {
+        let files = self.disk.list()?;
+        for (name, _) in files.iter().filter(|(name, _)| name.starts_with(DAMAGED)) {
+            self.disk.remove(name)?;
+        }
+        self.disk.sync_folder()
     }
 
     // ---- from many files to few -------------------------------------------
@@ -671,6 +790,41 @@ fn gather(id: &Arc<str>, sources: &[Arc<Segment>], group: Option<i64>) -> Entity
     let known = entity.descriptions.last().map(|(_, known)| &**known);
     entity.windows = add_up(entity.windows, Meter::of(known));
     entity
+}
+
+/// The entity `id` with everything that `parts` have.
+fn together(id: Arc<str>, parts: impl Iterator<Item = Entity>) -> Entity {
+    let mut all = Entity {
+        id,
+        descriptions: Vec::new(),
+        opening: None,
+        closing: None,
+        states: Vec::new(),
+        windows: Vec::new(),
+    };
+    for part in parts {
+        all.descriptions.extend(part.descriptions);
+        all.opening = later(all.opening, part.opening);
+        all.closing = later(all.closing, part.closing);
+        all.states.extend(part.states);
+        all.windows.extend(part.windows);
+    }
+    all.states = in_order(all.states.into_iter().map(|state| (0, state)).collect());
+    all.descriptions.sort_by_key(|(at, _)| *at);
+    all.descriptions.dedup_by(|b, a| a.1 == b.1);
+    let known = all.descriptions.last().map(|(_, known)| &**known);
+    all.windows = add_up(all.windows, Meter::of(known));
+    all
+}
+
+/// Of two states of the same entity the one that counts: the later one that
+/// is known.
+fn later(a: Option<Standing>, b: Option<Standing>) -> Option<Standing> {
+    let rank = |it: &Standing| (it.value != Value::Nothing, it.since);
+    match (a, b) {
+        (Some(a), Some(b)) => Some(if rank(&b) > rank(&a) { b } else { a }),
+        (a, b) => a.or(b),
+    }
 }
 
 /// `states`, each with the number of its file, in the order of their times.

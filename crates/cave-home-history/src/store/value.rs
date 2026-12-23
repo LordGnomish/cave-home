@@ -229,3 +229,33 @@ pub fn split(id: &str) -> (&str, Option<&str>) {
     id.split_once(OF)
         .map_or((id, None), |(entity, name)| (entity, Some(name)))
 }
+
+/// An entity that has another id from now on, or none: then it is taken out.
+/// Its attributes go with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    pub from: Arc<str>,
+    pub to: Option<Arc<str>>,
+    /// The files with a lower number are from before that.
+    pub before: u64,
+}
+
+impl Move {
+    /// Whether it is about `id`.
+    pub fn concerns(&self, id: &str) -> bool {
+        split(id).0 == &*self.from
+    }
+
+    /// What `id` is called now, `None` if it is gone.
+    pub fn now(&self, id: &Arc<str>) -> Option<Arc<str>> {
+        if !self.concerns(id) {
+            return Some(id.clone());
+        }
+        let to = self.to.as_ref()?;
+        Some(
+            split(id)
+                .1
+                .map_or_else(|| to.clone(), |name| part(to, name).into()),
+        )
+    }
+}
