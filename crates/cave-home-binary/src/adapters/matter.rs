@@ -257,10 +257,13 @@ impl Devices {
         })
     }
 
+    /// Remove what is left of a device from an earlier key, if `name` is that.
+    async fn forget_left_over(&self, name: &str) -> Option<Vec<String>> {
+        self.running().await?.forget_left_over(name)
+    }
+
     async fn remove(&self, name: &str) -> Result<String, String> {
-        let matter = self.running().await;
-        let gone = matter.and_then(|matter| matter.forget_left_over(name));
-        if let Some(gone) = gone {
+        if let Some(gone) = self.forget_left_over(name).await {
             return Ok(format!(
                 "Not in your home any more: {}. Reset the device, as its manual says, before you \
                  add it again.",
