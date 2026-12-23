@@ -47,6 +47,16 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
     )
 }
 
+/// The file at `path` still has somebody in it who wants to sign out.
+pub fn list_cannot_be_changed(path: &Path, reason: impl Display) -> String {
+    format!(
+        "the list of who is signed in to your home, `{}`, can neither be saved nor removed \
+         ({reason}): nobody can sign out, because the next start would sign them in again — make \
+         the file writable for cave-home, or delete it",
+        path.display()
+    )
+}
+
 /// A form came from a page that is at `origin`, and was sent to the home as
 /// `host`.
 pub fn has_two_names(origin: &str, host: &str) -> String {
@@ -74,8 +84,8 @@ pub fn page_is_gone(reason: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_ROOM, button_did_not_work, could_not_sign_in, has_two_names, list_cannot_be_saved,
-        list_is_damaged, nobody_came_for, page_is_gone,
+        NO_ROOM, button_did_not_work, could_not_sign_in, has_two_names, list_cannot_be_changed,
+        list_cannot_be_saved, list_is_damaged, nobody_came_for, page_is_gone,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -124,6 +134,7 @@ mod tests {
         let while_running = [
             list_is_damaged(&path()),
             list_cannot_be_saved(&path(), VALUE),
+            list_cannot_be_changed(&path(), VALUE),
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
             button_did_not_work(VALUE),

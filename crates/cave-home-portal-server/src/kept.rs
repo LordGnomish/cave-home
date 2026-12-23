@@ -21,7 +21,8 @@
 //! newer version, the hub starts without it and says so in the log, and
 //! everybody signs in once more. It is written in full under another name and
 //! then takes the place of the one before, so it is not damaged by a power
-//! failure.
+//! failure. One that has somebody in it who has signed out, and cannot be
+//! written, is removed.
 
 use crate::error::PortalError;
 use crate::hex;
@@ -66,8 +67,17 @@ pub struct KeptFile {
     log: Log,
     /// What is in the file, as far as this program knows.
     says: Option<Kept>,
-    /// Whether the log has been told that it could not be written.
-    has_failed: bool,
+    /// What the log has been told since the file was written last.
+    told: Option<Trouble>,
+}
+
+/// Why the file is not up to date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trouble {
+    /// It cannot be written. Everybody in it is signed in all the same.
+    Behind,
+    /// Somebody in it has signed out, and it cannot be removed either.
+    Wrong,
 }
 
 impl KeptFile {
@@ -94,7 +104,7 @@ impl KeptFile {
             folder,
             log,
             says,
-            has_failed: false,
+            told: None,
         };
         Ok((file, kept))
     }
@@ -103,28 +113,47 @@ impl KeptFile {
     /// that is there with a later date keeps that one: it is the clock of the
     /// hub that is behind for a while after a start. When the file cannot be
     /// written the log is told once, and the next change tries again.
-    pub fn save(&mut self, mut kept: Kept) {
+    ///
+    /// Returns whether nobody is in the file who is not in `kept`. One that
+    /// cannot be written and has somebody else in it is removed: everybody signs
+    /// in once more after the next start then.
+    pub fn save(&mut self, mut kept: Kept) -> bool {
         for (id, date) in &mut kept {
             if let Some(before) = self.says.as_ref().and_then(|says| says.get(id)) {
                 *date = (*before).max(*date);
             }
         }
         if self.says.as_ref().is_some_and(|says| is_near(says, &kept)) {
-            return;
+            return true;
         }
-        match self.write(&kept) {
-            Ok(()) => {
-                self.says = Some(kept);
-                self.has_failed = false;
-            }
-            Err(error) => {
-                if !self.has_failed {
-                    let path = self.folder.join(FILE_NAME);
-                    self.log.line(&words::list_cannot_be_saved(&path, error));
-                }
-                self.has_failed = true;
-            }
+        let Err(error) = self.write(&kept) else {
+            self.says = Some(kept);
+            self.told = None;
+            return true;
+        };
+        let mut before = self.says.iter().flat_map(Kept::keys);
+        let trouble = if before.all(|id| kept.contains_key(id)) {
+            Trouble::Behind
+        } else if self.remove().is_ok() {
+            self.says = Some(Kept::new());
+            Trouble::Behind
+        } else {
+            Trouble::Wrong
+        };
+        if self.told != Some(trouble) {
+            let path = self.folder.join(FILE_NAME);
+            self.log.line(&match trouble {
+                Trouble::Behind => words::list_cannot_be_saved(&path, error),
+                Trouble::Wrong => words::list_cannot_be_changed(&path, error),
+            });
         }
+        self.told = Some(trouble);
+        trouble == Trouble::Behind
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        fs::remove_file(self.folder.join(FILE_NAME))?;
+        File::open(&self.folder)?.sync_all()
     }
 
     fn write(&self, kept: &Kept) -> io::Result<()> {
@@ -275,6 +304,57 @@ mod tests {
         let (_, kept, said) = open(&folder)?;
         assert_eq!(kept, Kept::new());
         assert_eq!(said.take().len(), 1);
+        Ok(())
+    }
+
+    /// The list of before would sign somebody in again who has signed out.
+    #[test]
+    fn a_file_with_somebody_who_has_signed_out_does_not_stay() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, _, said) = open(&folder)?;
+        assert!(file.save(sessions(3, 1000)));
+        let in_the_way = folder.path().join(format!(".{FILE_NAME}.unfinished"));
+        fs::create_dir(&in_the_way)?;
+        // Somebody new is missing in it, and that hurts nobody.
+        assert!(file.save(sessions(4, 1000)));
+        assert_eq!(open(&folder)?.1, sessions(3, 1000));
+        assert!(file.save(sessions(2, 1000)));
+        assert_eq!(open(&folder)?.1, Kept::new());
+        // The next change tries again, and until then nobody is in it who has
+        // signed out.
+        assert!(file.save(sessions(1, 1000)));
+        let lines = said.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot be saved"), "{lines:?}");
+        fs::remove_dir(&in_the_way)?;
+        assert!(file.save(sessions(1, 1000)));
+        assert_eq!(open(&folder)?.1, sessions(1, 1000));
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_can_neither_be_written_nor_removed_is_wrong() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, _, said) = open(&folder)?;
+        assert!(file.save(sessions(2, 1000)));
+        let path = folder.path().join(FILE_NAME);
+        fs::remove_file(&path)?;
+        fs::create_dir(&path)?;
+        assert!(file.save(sessions(3, 1000)));
+        // Both are news: that it is behind, and that it is wrong.
+        for count in [1, 0] {
+            assert!(!file.save(sessions(count, 1000)));
+        }
+        let lines = said.take();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("cannot be saved"), "{lines:?}");
+        assert!(
+            lines[1].contains("can neither be saved nor removed"),
+            "{lines:?}"
+        );
+        fs::remove_dir(&path)?;
+        assert!(file.save(Kept::new()));
+        assert_eq!(open(&folder)?.1, Kept::new());
         Ok(())
     }
 

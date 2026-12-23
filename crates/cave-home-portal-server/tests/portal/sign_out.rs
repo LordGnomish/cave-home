@@ -216,7 +216,7 @@ async fn signing_out_counts_when_it_is_written_down() -> TestResult {
     let lines = hub.lines.all().split_off(before);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].contains("signed in again after the next start"),
+        lines[0].contains("the next start would sign them in again"),
         "{lines:?}"
     );
     // As soon as the disk is all right it works.

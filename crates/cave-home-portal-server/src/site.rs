@@ -14,6 +14,7 @@ use crate::language;
 use crate::message::Message;
 use crate::origin::Origins;
 use crate::refusal::Refusals;
+use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
@@ -43,8 +44,9 @@ pub struct Site {
     pub device_sign_in: DeviceAccess,
     pub home: Home,
     pub changes: Arc<Changes>,
-    pub sessions: Sessions,
+    pub sessions: Arc<Sessions>,
     pub streams: Arc<Streams>,
+    pub register: Arc<Register>,
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,

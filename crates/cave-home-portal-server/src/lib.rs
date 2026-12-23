@@ -115,6 +115,7 @@ mod origin;
 mod patience;
 mod portal;
 mod refusal;
+mod register;
 mod sessions;
 mod settings;
 mod sign_in;
