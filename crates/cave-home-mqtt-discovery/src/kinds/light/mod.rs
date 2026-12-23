@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A light (`components/mqtt/light/`, `components/light/__init__.py`).
 //!
-//! A light says how it is in one of two ways: each part of it on a topic of
-//! its own ([`basic`]), or all of it as one JSON object ([`json`]).
+//! A light says how it is in one of three ways: each part of it on a topic of
+//! its own ([`basic`]), all of it as one JSON object ([`json`]), or all of it
+//! in a message that templates take apart ([`template`]).
 
 mod basic;
 mod json;
+mod template;
 
 use super::{Around, Kind, Look, Told};
 use crate::colors::{self, HueSaturation, Rgb, Xy};
@@ -263,11 +265,12 @@ fn byte(value: f64) -> Option<u8> {
     })
 }
 
-/// A light in one of the two ways to say how it is.
+/// A light in one of the three ways to say how it is.
 #[derive(Clone)]
 pub enum Light {
     Basic(Box<basic::Basic>),
     Json(Box<json::Json>),
+    Template(Box<template::Template>),
 }
 
 impl Kind for Light {
@@ -296,6 +299,9 @@ impl Kind for Light {
             Some(schema) if schema == "json" => {
                 json::Json::read(fields).map(|light| Self::Json(Box::new(light)))
             }
+            Some(schema) if schema == "template" => {
+                template::Template::read(fields).map(|light| Self::Template(Box::new(light)))
+            }
             Some(_) => Err(Problem::Value("schema")),
         }
     }
@@ -304,6 +310,7 @@ impl Kind for Light {
         match self {
             Self::Basic(light) => light.topics(),
             Self::Json(light) => light.topics(),
+            Self::Template(light) => light.topics(),
         }
     }
 
@@ -311,6 +318,10 @@ impl Kind for Light {
         match self {
             Self::Basic(light) => light.hear(part, said, around),
             Self::Json(light) => light.hear(said),
+            Self::Template(light) => {
+                light.hear(said, around);
+                Some(())
+            }
         }
     }
 
@@ -318,6 +329,7 @@ impl Kind for Light {
         match self {
             Self::Basic(light) => light.look(),
             Self::Json(light) => light.look(),
+            Self::Template(light) => light.look(),
         }
     }
 
@@ -333,6 +345,7 @@ impl Kind for Light {
         match self {
             Self::Basic(light) => light.ask(wish, around),
             Self::Json(light) => light.ask(wish),
+            Self::Template(light) => light.ask(wish, around),
         }
     }
 
@@ -340,6 +353,7 @@ impl Kind for Light {
         match (self, before) {
             (Self::Basic(now), Self::Basic(before)) => now.take_over(before),
             (Self::Json(now), Self::Json(before)) => now.take_over(before),
+            (Self::Template(now), Self::Template(before)) => now.take_over(before),
             // It says how it is in another way now.
             _ => {}
         }
@@ -351,6 +365,7 @@ impl Light {
         let state = match self {
             Self::Basic(light) => light.state(),
             Self::Json(light) => light.state(),
+            Self::Template(light) => light.state(),
         };
         matches!(state.is_on, Some(true))
     }

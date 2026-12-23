@@ -63,7 +63,13 @@ pub fn rgb_to_hs(rgb: [f64; 3]) -> HueSaturation {
 }
 
 /// `color_hs_to_RGB`
-pub fn hs_to_rgb([hue, saturation]: HueSaturation) -> Rgb {
+pub fn hs_to_rgb(color: HueSaturation) -> Rgb {
+    hsv_to_rgb(color, u8::MAX)
+}
+
+/// `color_hsv_to_RGB`, for a brightness from 0 to 255.
+pub fn hsv_to_rgb([hue, saturation]: HueSaturation, brightness: u8) -> Rgb {
+    let level = f64::from(brightness) / 255.0;
     let (hue, saturation) = (hue / 360.0 * 6.0, saturation / 100.0);
     let sector = hue.trunc();
     let place = hue - sector;
@@ -82,7 +88,7 @@ pub fn hs_to_rgb([hue, saturation]: HueSaturation) -> Rgb {
             _ => [1.0, least, falling],
         }
     };
-    channels.map(|channel| byte((channel * 255.0).round_ties_even()))
+    channels.map(|channel| byte((level * channel * 255.0).round_ties_even()))
 }
 
 /// `color_RGB_to_xy`
