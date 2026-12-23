@@ -10,6 +10,7 @@ members = [
     "crates/cave-home-configuration",
     "crates/cave-home-hub",
     "crates/cave-home-helpers",
+    "crates/cave-home-groups",
     "crates/cave-home-files",
     "crates/cave-home-presence",
     "crates/cave-home-sign-in",
