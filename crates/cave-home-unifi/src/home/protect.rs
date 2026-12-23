@@ -717,6 +717,7 @@ impl Curtain {
     fn changes(&self, is_on: bool) -> Option<Value> {
         let camera = self.wire.cameras.lock().get(&self.camera).cloned()?;
         let zones = camera["privacyZones"].as_array()?;
+        let is_shared = camera["useGlobal"] == json!(true);
         let is_whole = |zone: &&Value| zone["name"] == PRIVACY_ZONE;
         let mut others: Vec<Value> = zones
             .iter()
@@ -729,8 +730,10 @@ impl Curtain {
             let before = before.unwrap_or_else(|| Before {
                 microphone: 100,
                 recording: "always".to_owned(),
+                is_shared,
             });
             return Some(json!({
+                "useGlobal": before.is_shared,
                 "privacyZones": others,
                 "micVolume": before.microphone,
                 "recordingSettings": {"mode": before.recording},
@@ -743,6 +746,7 @@ impl Curtain {
                     .as_str()
                     .unwrap_or("always")
                     .to_owned(),
+                is_shared,
             };
             self.memory.remember_before_privacy(&self.address, before);
         }

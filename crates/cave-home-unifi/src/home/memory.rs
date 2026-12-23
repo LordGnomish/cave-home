@@ -34,7 +34,11 @@ pub fn remembered_certificate(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {
     pub microphone: u64,
+    /// When it recorded, by its own settings.
     pub recording: String,
+    /// Whether it went by the settings for all cameras and not by its own.
+    #[serde(default)]
+    pub is_shared: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
