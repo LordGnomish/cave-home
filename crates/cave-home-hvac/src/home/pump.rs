@@ -665,7 +665,7 @@ pub fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
 mod tests {
     use super::super::entities::{About, Thing};
     use super::super::extra::{ExtraHeat, FILE_NAME, Records};
-    use super::super::orders::{NotDone, Order, Wish};
+    use super::super::orders::{MoreHeat, NotDone, Order, Wish};
     use super::super::point::{Limits, Reading, Readings, Takes, Value, What};
     use super::super::{LOG, Pace};
     use super::{Place, Pump};
@@ -786,6 +786,67 @@ mod tests {
 
     /// Whoever has switched it off does not wait for hours because somebody else
     /// has switched it on again.
+    /// Have `pump` switched and everything written, by a maker that takes it and
+    /// still says `says`.
+    fn switched(
+        pump: &mut Pump,
+        now: &mut Instant,
+        wish: Wish,
+        says: f64,
+    ) -> Result<Vec<f64>, Box<dyn Error>> {
+        let (mut order, _answered) = order(Thing::ExtraHeat, Command::ON);
+        order.wish = wish;
+        pump.take(order, *now);
+        let mut written = Vec::new();
+        loop {
+            *now += std::time::Duration::from_secs(10);
+            let Some(write) = pump.next_write(*now) else {
+                pump.learn(with(says))?;
+                return Ok(written);
+            };
+            written.extend(write.value.number());
+            pump.written(&Ok(()));
+        }
+    }
+
+    /// The maker says for a while how it was before.
+    #[tokio::test]
+    async fn extra_heat_that_grows_goes_back_all_the_way() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("grows")?;
+        let mut now = Instant::now();
+        pump.learn(with(50.0))?;
+        let to = |hot_water: f64| {
+            Wish::MoreHeat(MoreHeat {
+                hot_water: Some(hot_water),
+                ..MoreHeat::default()
+            })
+        };
+        let off = Wish::Command(Command::OFF);
+        assert_eq!(switched(&mut pump, &mut now, to(55.0), 50.0)?, [55.0]);
+        // It is in the answers when more is wanted already, and stays there.
+        assert_eq!(switched(&mut pump, &mut now, to(58.0), 55.0)?, [58.0]);
+        pump.learn(with(55.0))?;
+        assert_eq!(switched(&mut pump, &mut now, off, 58.0)?, [50.0]);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Clouds come and go faster than the maker says what has become of it.
+    #[tokio::test]
+    async fn the_usual_warmth_does_not_climb() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("clouds")?;
+        let mut now = Instant::now();
+        pump.learn(with(50.0))?;
+        for says in [50.0, 55.0, 55.0] {
+            let on = Wish::Command(Command::ON);
+            assert_eq!(switched(&mut pump, &mut now, on, says)?, [55.0]);
+            let off = Wish::Command(Command::OFF);
+            assert_eq!(switched(&mut pump, &mut now, off, 55.0)?, [50.0]);
+        }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_new_wish_ends_the_waiting_for_the_way_back() -> Result<(), Box<dyn Error>> {
         let (mut pump, folder) = pump("no-waiting")?;

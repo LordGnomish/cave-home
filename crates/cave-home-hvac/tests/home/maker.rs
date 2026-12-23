@@ -792,3 +792,25 @@ async fn a_change_that_is_late_is_looked_for_again() -> TestResult {
     hub.until_it_is(HOT_WATER, "55").await?;
     hub.stop().await
 }
+
+/// The maker may say how it was for a minute after a command.
+#[tokio::test]
+async fn off_and_on_again_does_not_wait_for_the_maker() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    portal.with(|model| model.is_prompt = false);
+    hub.call("climate.turn_off", HEATING, json!({})).await?;
+    hub.call(
+        "climate.set_hvac_mode",
+        HEATING,
+        json!({ "hvac_mode": "auto" }),
+    )
+    .await?;
+    let told: Vec<Value> = portal
+        .commands()
+        .into_iter()
+        .map(|(_, body)| body["mode"].clone())
+        .collect();
+    assert_eq!(told, [json!("standby"), json!("dhwAndHeating")]);
+    hub.stop().await
+}
