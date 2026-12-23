@@ -24,6 +24,8 @@ pub enum Mood {
     Silent,
     /// It closes the connection instead of an answer.
     HangsUp,
+    /// The same for the next question only.
+    HangsUpOnce,
     /// It says that it cannot, for this reason.
     Refuses(u8),
     /// The same for what begins at this address only.
@@ -212,6 +214,10 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
             }
             Mood::Silent => continue,
             Mood::HangsUp => return None,
+            Mood::HangsUpOnce => {
+                shared.model.lock().mood = Mood::Well;
+                return None;
+            }
             Mood::Refuses(why) => vec![question[0] | 0x80, why],
             Mood::Says(bytes) => {
                 stream.write_all(&head[..2]).await.ok()?;

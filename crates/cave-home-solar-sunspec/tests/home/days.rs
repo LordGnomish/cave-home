@@ -47,6 +47,11 @@ async fn an_inverter_sleeps_and_gets_up_and_disappears_at_noon() -> TestResult {
         ("sensor.meter_power", "unavailable"),
     ])
     .await?;
+    // It stays like this, however often it is asked.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(home.state(POWER).as_deref(), Some("0"));
+    let of_meter = home.state("sensor.meter_power");
+    assert_eq!(of_meter.as_deref(), Some("unavailable"));
 
     home.clock.pass(hours(9));
     device.put(1, BASE, &roof(120, 42_010, RUNNING, [100, 1100, 9000]));

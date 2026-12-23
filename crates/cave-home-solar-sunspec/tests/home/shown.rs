@@ -52,6 +52,7 @@ async fn an_inverter_and_its_meter() -> TestResult {
         .find(|device| device.name.as_deref() == Some("Roof 8"))
         .ok_or("no device")?;
     assert_eq!(roof.manufacturer.as_deref(), Some("Sunmaker"));
+    assert_eq!(roof.model.as_deref(), Some("Roof 8"));
     assert_eq!(roof.serial_number.as_deref(), Some("R-1000"));
     assert_eq!(roof.sw_version.as_deref(), Some("1.2.3"));
     assert_eq!(devices.len(), 2);

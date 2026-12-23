@@ -37,11 +37,6 @@ pub struct MeterReading {
 }
 
 impl MeterReading {
-    /// Registers of the models 201 to 204, through `Evt`.
-    const INT_MIN_LEN: usize = 105;
-    /// Registers of the models 211 to 214, through `Evt`.
-    const FLOAT_MIN_LEN: usize = 124;
-
     /// Decode a meter model with whole numbers (201 to 204).
     ///
     /// # Errors
@@ -52,7 +47,6 @@ impl MeterReading {
         if !(201..=204).contains(&model_id) {
             return Err(DecodeError::UnsupportedModel { model_id });
         }
-        at_least(payload, Self::INT_MIN_LEN)?;
         let scale = |offset| -> Result<ScaleFactor, DecodeError> {
             let exponent = point::sunssf(payload, offset)?;
             Ok(exponent.map_or_else(ScaleFactor::unity, ScaleFactor::new))
@@ -77,7 +71,6 @@ impl MeterReading {
         if !(211..=214).contains(&model_id) {
             return Err(DecodeError::UnsupportedModel { model_id });
         }
-        at_least(payload, Self::FLOAT_MIN_LEN)?;
         let value = |offset| -> Result<Option<f64>, DecodeError> {
             Ok(point::float32(payload, offset)?.map(f64::from))
         };
@@ -88,16 +81,6 @@ impl MeterReading {
             has_event: point::bitfield32(payload, 122)? != 0,
         })
     }
-}
-
-const fn at_least(payload: &[u16], registers: usize) -> Result<(), DecodeError> {
-    if payload.len() < registers {
-        return Err(DecodeError::OutOfBounds {
-            offset: registers,
-            len: payload.len(),
-        });
-    }
-    Ok(())
 }
 
 /// Decode any supported meter model from its payload, dispatching on the model

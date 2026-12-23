@@ -152,11 +152,14 @@ async fn a_device_may_miss_one_question() -> TestResult {
     let log = Log::listen();
     let device = Device::plug_in().await?;
     device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    // Neither before anything is known of it nor afterwards.
+    device.is(Mood::HangsUpOnce);
     let home = home()?;
     let adapter = look_after(&home, vec![place(&device, &[1])?])?;
     home.until_it_is(POWER, "5000").await?;
     for power in 1..10 {
         device.hang_up();
+        device.is(Mood::HangsUpOnce);
         device.put(1, BASE, &roof(power, 10_000, RUNNING, [0, 1000, 1000]));
         home.until_it_is(POWER, &power.to_string()).await?;
     }
@@ -250,6 +253,9 @@ async fn a_device_that_is_named_twice_is_shown_once() -> TestResult {
         ("sensor.nameless_ac_power_2", "30"),
     ])
     .await?;
+    let entity = home.home.entities().get("sensor.twin_ac_power_2");
+    let unique_id = entity.map(|entity| entity.unique_id);
+    assert_eq!(unique_id.as_deref(), Some("Sunmaker_T-1#2_power"));
     line_in(&log, "is named twice").await?;
     device.is_asked(60).await?;
     assert_eq!(log.lines().len(), 1);
