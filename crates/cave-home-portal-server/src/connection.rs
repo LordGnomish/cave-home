@@ -25,11 +25,12 @@ where
         let site = site.clone();
         async move { Ok::<_, Infallible>(site.answer(address, request).await) }
     });
+    let patient = Patient::new(stream, closing.clone());
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(TIME_FOR_A_HEAD)
         .max_header_size(LARGEST_HEAD)
-        .serve_connection(TokioIo::new(Patient::new(stream)), answers);
+        .serve_connection(TokioIo::new(patient), answers);
     let mut connection = pin!(connection);
     tokio::select! {
         biased;

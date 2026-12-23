@@ -186,6 +186,10 @@ impl Ending {
         (sender, Self(receiver))
     }
 
+    pub fn has_begun(&self) -> bool {
+        *self.0.borrow() || self.0.has_changed().is_err()
+    }
+
     /// Wait until it begins.
     pub async fn begins(&mut self) {
         let _ = self.0.wait_for(|ends| *ends).await;
@@ -287,5 +291,28 @@ impl Keeper {
         let file = self.file.clone();
         // It waits for the disk.
         let _ = spawn_blocking(move || file.lock().save(kept)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Ending;
+    use crate::testing::TestResult;
+
+    #[tokio::test]
+    async fn it_begins_to_end_when_somebody_says_so_or_nobody_can_any_more() -> TestResult {
+        let (says_so, mut ending) = Ending::new();
+        assert!(!ending.has_begun());
+        says_so.send(true)?;
+        assert!(ending.has_begun());
+        ending.begins().await;
+        drop(says_so);
+        assert!(ending.has_begun());
+
+        let (is_gone, mut ending) = Ending::new();
+        drop(is_gone);
+        assert!(ending.has_begun());
+        ending.begins().await;
+        Ok(())
     }
 }

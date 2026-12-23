@@ -7,6 +7,7 @@
 //! with a connection and the browser is not.
 
 use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
+use crate::portal::Ending;
 use std::io::{self, IoSlice};
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
@@ -23,8 +24,10 @@ const PIECES_AT_ONCE: usize = 16;
 /// and every event.
 pub struct Patient<T> {
     stream: T,
+    /// The Portal waits for nobody who has had an answer when it stops.
+    stopping: Ending,
     /// By when what is being written has to be gone, `None` if there is
-    /// nothing.
+    /// nothing. At the end, by when the browser has to be done.
     due: Option<Instant>,
     /// Whether everything has been written that ever will be.
     is_shut: bool,
@@ -32,9 +35,10 @@ pub struct Patient<T> {
 }
 
 impl<T> Patient<T> {
-    pub const fn new(stream: T) -> Self {
+    pub const fn new(stream: T, stopping: Ending) -> Self {
         Self {
             stream,
+            stopping,
             due: None,
             is_shut: false,
             clock: None,
@@ -106,17 +110,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
         Poll::Ready(Ok(()))
     }
 
-    /// End the connection in stages (RFC 9112, section 9.6). Closing it while
-    /// something is there that nobody has read resets it, and the browser may
-    /// never see the answer. So this side says that it is done, and if the
-    /// other side is still sending, that is read and thrown away until it has
-    /// heard, or for [`TIME_TO_HEAR`].
+    /// End the connection in stages (RFC 9112, section 9.6). Once it is closed
+    /// a browser that is still sending cannot do so any more, and may not see
+    /// the answer. So this side says that it is done, and whatever comes is
+    /// read and thrown away until the browser is done as well, for
+    /// [`TIME_TO_HEAR`] at most.
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         if !self.is_shut {
             ready!(Pin::new(&mut self.stream).poll_shutdown(context))?;
             self.is_shut = true;
             self.due = None;
         }
+        let due = *self
+            .due
+            .get_or_insert_with(|| Instant::now() + TIME_TO_HEAR);
         // Somebody who always has more to send never lets it come to a wait, so
         // the clock is looked at after every piece, and other connections have
         // their turn after some.
@@ -125,23 +132,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
             let mut buffer = ReadBuf::new(&mut scratch);
             match Pin::new(&mut self.stream).poll_read(context, &mut buffer) {
                 Poll::Ready(Ok(())) if !buffer.filled().is_empty() => {
-                    let due = *self
-                        .due
-                        .get_or_insert_with(|| Instant::now() + TIME_TO_HEAR);
                     if Instant::now() >= due {
                         return Poll::Ready(Ok(()));
                     }
                 }
                 // The other side is done as well, or gone.
                 Poll::Ready(_) => return Poll::Ready(Ok(())),
-                Poll::Pending => {
-                    // Without anything that was sent there is nothing to wait
-                    // for.
-                    let Some(due) = self.due else {
-                        return Poll::Ready(Ok(()));
-                    };
-                    return self.wait(due, context).map(Ok);
-                }
+                Poll::Pending if self.stopping.has_begun() => return Poll::Ready(Ok(())),
+                Poll::Pending => return self.wait(due, context).map(Ok),
             }
         }
         context.waker().wake_by_ref();
@@ -156,6 +154,7 @@ mod tests {
 
     use super::Patient;
     use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
+    use crate::portal::Ending;
     use crate::testing::TestResult;
     use std::io::{self, ErrorKind};
     use std::pin::Pin;
@@ -164,6 +163,7 @@ mod tests {
     use tokio::io::{
         AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf, duplex,
     };
+    use tokio::sync::watch;
     use tokio::task::yield_now;
     use tokio::time::{Instant, sleep, sleep_until, timeout};
 
@@ -171,14 +171,18 @@ mod tests {
     const ROOM: usize = 100;
     const MOMENT: Duration = Duration::from_millis(1);
 
-    fn connection() -> (Patient<DuplexStream>, DuplexStream) {
+    /// The Portal stops when this is sent `true`, or dropped.
+    type Stop = watch::Sender<bool>;
+
+    fn connection() -> (Patient<DuplexStream>, DuplexStream, Stop) {
         let (hub, browser) = duplex(ROOM);
-        (Patient::new(hub), browser)
+        let (stop, stopping) = Ending::new();
+        (Patient::new(hub, stopping), browser, stop)
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_nobody_takes_ends_the_connection() -> TestResult {
-        let (mut hub, _browser) = connection();
+        let (mut hub, _browser, _stop) = connection();
         let begun = Instant::now();
         let written = hub.write_all(&[1; ROOM + 1]).await;
         let error = written.err().ok_or("somebody has read it")?;
@@ -189,7 +193,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_answer_that_is_taken_in_the_last_moment_is_in_time() -> TestResult {
-        let (mut hub, mut browser) = connection();
+        let (mut hub, mut browser, _stop) = connection();
         let writes = async {
             hub.write_all(&[1; ROOM + 1]).await?;
             hub.flush().await
@@ -208,7 +212,7 @@ mod tests {
     /// ever.
     #[tokio::test(start_paused = true)]
     async fn the_time_is_for_the_whole_answer() -> TestResult {
-        let (mut hub, mut browser) = connection();
+        let (mut hub, mut browser, _stop) = connection();
         let begun = Instant::now();
         let writes = async {
             let written = hub.write_all(&[1; 10 * ROOM]).await;
@@ -232,7 +236,7 @@ mod tests {
     /// The events of a page that is open all day have their time one by one.
     #[tokio::test(start_paused = true)]
     async fn every_answer_has_a_time_of_its_own() -> TestResult {
-        let (mut hub, mut browser) = connection();
+        let (mut hub, mut browser, _stop) = connection();
         for _ in 0..10 {
             let writes = async {
                 hub.write_all(&[1; ROOM + 1]).await?;
@@ -249,16 +253,47 @@ mod tests {
         Ok(())
     }
 
+    /// The browser is told at once that this was all, and has a while to be
+    /// done as well.
     #[tokio::test(start_paused = true)]
-    async fn a_connection_that_is_done_is_closed_at_once() -> TestResult {
-        let (mut hub, mut browser) = connection();
+    async fn a_connection_is_closed_when_both_sides_are_done() -> TestResult {
+        let second = Duration::from_secs(1);
+        for (is_done_after, waits) in [
+            (Duration::ZERO, Duration::ZERO),
+            (second, second),
+            (TIME_TO_HEAR + second, TIME_TO_HEAR),
+        ] {
+            let (mut hub, mut browser, _stop) = connection();
+            hub.write_all(b"the end").await?;
+            let begun = Instant::now();
+            let ends = async {
+                let done = hub.shutdown().await;
+                (done, begun.elapsed())
+            };
+            let reads = async {
+                let mut heard = String::new();
+                let read = browser.read_to_string(&mut heard).await;
+                let took = begun.elapsed();
+                sleep(is_done_after).await;
+                drop(browser);
+                read.map(|_| (heard, took))
+            };
+            let ((done, took), heard) = tokio::join!(ends, reads);
+            done?;
+            assert_eq!(heard?, ("the end".to_owned(), Duration::ZERO));
+            assert_eq!(took, waits);
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_done_is_closed_at_once_when_the_portal_stops() -> TestResult {
+        let (mut hub, mut browser, stop) = connection();
+        browser.write_all(b"a story").await?;
+        stop.send(true)?;
         let begun = Instant::now();
-        hub.write_all(b"the end").await?;
         hub.shutdown().await?;
         assert_eq!(begun.elapsed(), Duration::ZERO);
-        let mut heard = String::new();
-        browser.read_to_string(&mut heard).await?;
-        assert_eq!(heard, "the end");
         Ok(())
     }
 
@@ -270,7 +305,7 @@ mod tests {
             (Duration::from_secs(1), Duration::from_secs(1)),
             (Duration::from_secs(60), TIME_TO_HEAR),
         ] {
-            let (mut hub, mut browser) = connection();
+            let (mut hub, mut browser, _stop) = connection();
             browser.write_all(b"a long story").await?;
             hub.write_all(b"too long").await?;
             let begun = Instant::now();
@@ -338,7 +373,8 @@ mod tests {
     #[tokio::test]
     async fn a_browser_that_never_stops_sending_is_not_listened_to_for_ever() -> TestResult {
         let begun = Instant::now();
-        let mut hub = Patient::new(Endless);
+        let (_stop, stopping) = Ending::new();
+        let mut hub = Patient::new(Endless, stopping);
         let another = async {
             yield_now().await;
             begun.elapsed()
@@ -352,7 +388,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_browser_that_has_gone_quiet_is_not_listened_to_for_ever() -> TestResult {
-        let (mut hub, mut browser) = connection();
+        let (mut hub, mut browser, _stop) = connection();
         browser.write_all(b"a long story").await?;
         let begun = Instant::now();
         timeout(4 * TIME_TO_HEAR, hub.shutdown()).await??;

@@ -46,8 +46,8 @@ pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 /// phone at the edge of its network, it is there in time.
 pub const TIME_FOR_AN_ANSWER: Duration = Duration::from_secs(30);
 
-/// How long the hub waits for a browser that is still sending when the hub has
-/// answered and is done with the connection.
+/// How long the hub waits for a browser to be done when the hub has answered
+/// and closes the connection.
 pub const TIME_TO_HEAR: Duration = Duration::from_secs(2);
 
 /// How long requests that are being answered have when the Portal stops. It is
