@@ -13,6 +13,7 @@ use super::way::Target;
 use super::words::Part;
 use cave_home_free_home::{Channel, Device, Function, Lang, Pairing, SysAp};
 use cave_home_hub::feature::cover as feature;
+use cave_home_hub::feature::valve;
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +31,9 @@ const STEP: f64 = 0.5;
 /// A thermostat has a temperature, a way to save energy, and can be switched
 /// (`ClimateEntityFeature`).
 const THERMOSTAT: u32 = 1 | 16 | 128 | 256;
+
+/// It is opened and closed by its position (`ValveEntityFeature`).
+const VALVE: u32 = valve::OPEN | valve::CLOSE | valve::SET_POSITION;
 
 /// The channel is called so when nobody has given it a name.
 const NO_NAMES: [&str; 2] = ["Ⓐ", "ⓑ"];
@@ -236,6 +240,9 @@ pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> 
             return maker.wall_switch(&["move_up", "move_down", "step_up", "step_down"]);
         }
         Function::DoorRinging => return maker.pressed(maker.name.clone(), "doorbell", &["ring"]),
+        Function::HeatingActuator
+        | Function::CoolingActuator
+        | Function::HeatingCoolingActuator => return maker.valves(),
         // A scene cannot be started from here, and says nothing.
         Function::Scene => return Vec::new(),
         Function::MovementDetector => vec![
@@ -260,6 +267,13 @@ pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> 
             maker.measured(Pairing::WindForce, Part::WindForce, WIND_FORCE),
             maker.alarm(Pairing::WindAlarm, Part::StrongWind, "moving"),
         ],
+        Function::AirQualitySensor => vec![
+            maker.measured(Pairing::CarbonDioxide, Part::CarbonDioxide, CARBON_DIOXIDE),
+            maker.alarm(Pairing::CarbonDioxideAlarm, Part::MuchCarbonDioxide, "gas"),
+            maker.voc_index(),
+            maker.alarm(Pairing::VocAlarm, Part::ManyVoc, "gas"),
+            maker.measured(Pairing::Humidity, Part::Humidity, HUMIDITY),
+        ],
         Function::SmokeDetector => vec![maker.alarm(Pairing::FireAlarm, Part::Smoke, "smoke")],
         Function::CarbonMonoxideSensor => vec![maker.alarm(
             Pairing::CarbonMonoxideAlarm,
@@ -272,6 +286,9 @@ pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> 
 
 /// The class and the unit of what a sensor measures.
 type Measure = (&'static str, &'static str);
+
+const CARBON_DIOXIDE: Measure = ("carbon_dioxide", "ppm");
+const HUMIDITY: Measure = ("humidity", "%");
 
 const ILLUMINANCE: Measure = ("illuminance", "lx");
 const TEMPERATURE: Measure = ("temperature", "°C");
@@ -353,6 +370,49 @@ impl Maker<'_> {
             "device_class": class, "unit_of_measurement": unit, "state_class": "measurement",
         });
         self.part("sensor", pairing, part, look(state, shown))
+    }
+
+    /// A number without a unit, for which Home Assistant has no class.
+    fn voc_index(&self) -> Option<Thing> {
+        let pairing = Pairing::VocIndex;
+        let state = number(self.channel, pairing).map(|number| number.to_string());
+        let look = look(state, json!({ "state_class": "measurement" }));
+        self.part("sensor", pairing, Part::Voc, look)
+    }
+
+    /// One valve, or one for heating and one for cooling.
+    fn valves(&self) -> Vec<Thing> {
+        let heating = (Pairing::HeatingValue, Pairing::InfoHeatingValue);
+        let cooling = (Pairing::CoolingValue, Pairing::InfoCoolingValue);
+        let points = match self.channel.function() {
+            Function::HeatingActuator => heating,
+            Function::CoolingActuator => cooling,
+            _ => {
+                let valves = [(Part::Heating, heating), (Part::Cooling, cooling)];
+                let valves = valves.map(|(part, points)| {
+                    let unique_id = format!("{}_{:04x}", self.id, points.1.id());
+                    self.valve(unique_id, part.name(&self.name, self.language), points)
+                });
+                return valves.into();
+            }
+        };
+        vec![self.valve(self.id.clone(), self.name.clone(), points)]
+    }
+
+    /// A valve that is set at the first datapoint and says at the second one how
+    /// far it is open.
+    fn valve(&self, unique_id: String, name: String, (set, info): (Pairing, Pairing)) -> Thing {
+        let position = percent(self.channel, info).map(whole);
+        let state = position.map(|position| if position == 0 { "closed" } else { "open" });
+        let shown = json!({
+            "device_class": "water", "current_position": position,
+            "supported_features": VALVE,
+        });
+        let look = look(state.map(str::to_owned), shown);
+        Thing {
+            target: Some(Target::new(&self.device.serial, self.channel).valve(set)),
+            ..self.thing("valve", unique_id, name, look)
+        }
     }
 
     fn window_position(&self) -> Option<Thing> {

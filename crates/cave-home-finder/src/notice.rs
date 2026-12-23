@@ -11,6 +11,10 @@ use std::net::{IpAddr, SocketAddr};
 pub const WHAT_IT_CAN: &str =
     "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/README.md";
 
+/// The same for a free@home system, which needs a name and a password.
+const FREE_AT_HOME: &str =
+    "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/free-at-home.md";
+
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
 
@@ -26,6 +30,8 @@ pub enum Step {
     /// Something to enter in the settings of the device, which are at this
     /// address.
     AtDevice(String),
+    /// More than fits into a line: what to do stands on this page.
+    Page(String),
     /// The home has no part for this kind yet.
     NotYet,
     /// Nothing: it is there already, or nobody wants it, or the home has no use
@@ -120,6 +126,7 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
+        (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
         _ => Step::NotYet,
     }
 }
@@ -172,6 +179,11 @@ const AT_THE_DEVICE: [&str; 3] = [
     "öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen",
     "evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir",
 ];
+const BY_A_PAGE: [&str; 3] = [
+    "to take it in, do what stands in {}",
+    "was zu tun ist, um es aufzunehmen, steht in {}",
+    "evine eklemek için yapman gerekenler {} sayfasında yazıyor",
+];
 const NOT_YET: [&str; 3] = [
     "your hub cannot take it in yet — {} says what it can",
     "dein Hub kann es noch nicht aufnehmen — was er kann, steht in {}",
@@ -201,6 +213,7 @@ fn sentence(found: &Found, step: &Step, language: Language) -> String {
         (_, Step::Line(line)) if line.contains(KEY) => (WITH_A_KEY, line.as_str()),
         (_, Step::Line(line)) => (BY_A_LINE, line.as_str()),
         (_, Step::AtDevice(address)) => (AT_THE_DEVICE, address.as_str()),
+        (_, Step::Page(page)) => (BY_A_PAGE, page.as_str()),
         (_, Step::NotYet) => (NOT_YET, WHAT_IT_CAN),
         (_, Step::Nothing) => (ONLY_SEEN, ""),
     };
@@ -281,6 +294,16 @@ mod tests {
         assert!(todo.contains("in place of KEY"), "{todo}");
         device.unique_id = "a: #1".to_owned();
         assert!(matches!(step(&device), Step::Line(line) if line.starts_with("esphome a___1: {")));
+    }
+
+    #[test]
+    fn the_pages_are_there() {
+        assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
+        for page in [WHAT_IT_CAN, FREE_AT_HOME] {
+            let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
+            let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            assert!(repository.join(path).is_file(), "{page}");
+        }
     }
 
     #[test]
@@ -375,6 +398,7 @@ mod tests {
             BY_A_LINE,
             WITH_A_KEY,
             AT_THE_DEVICE,
+            BY_A_PAGE,
             NOT_YET,
             ONLY_SEEN,
             AT_HOME,
