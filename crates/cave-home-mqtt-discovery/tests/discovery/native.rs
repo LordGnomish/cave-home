@@ -56,6 +56,46 @@ async fn a_device_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
     hub.stop().await
 }
 
+/// A robot vacuum has no hardware address here. It is known by its own id and by
+/// its name on the broker, and it introduces itself with that name.
+#[tokio::test]
+async fn a_robot_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("robot").await?;
+    let says = |name: &str| {
+        json!({
+            "name": name, "command_topic": "c", "state_topic": "s", "unique_id": name,
+            "device": { "name": "Robot", "identifiers": [name] },
+        })
+    };
+    for name in ["Robbie", "PlainBlueFox", "Rob"] {
+        let topic = format!("homeassistant/vacuum/{name}/config");
+        device.say(&topic, says(name)).await?;
+    }
+    let (robbie, fox) = ("vacuum.robot_robbie", "vacuum.robot_plainbluefox");
+    hub.until("all three are there", |hub| hub.ids().len() == 3)
+        .await?;
+    let own = NewEntity {
+        platform: "valetudo".to_owned(),
+        unique_id: "PlainBlueFox/vacuum".to_owned(),
+        domain: "vacuum".to_owned(),
+        name: "Upstairs".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![
+                ("valetudo".to_owned(), "PlainBlueFox".to_owned()),
+                ("mqtt".to_owned(), "Robbie".to_owned()),
+            ],
+            ..DeviceInfo::default()
+        }),
+    };
+    hub.home.add_entity(own, None)?;
+    hub.until_it_is_gone(robbie).await?;
+    hub.until_it_is_gone(fox).await?;
+    assert_eq!(hub.ids(), ["vacuum.robot_rob", "vacuum.upstairs"]);
+    hub.stop().await
+}
+
 /// Which of the two is first is a matter of moments.
 #[tokio::test]
 async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends() -> TestResult {
