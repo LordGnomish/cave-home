@@ -168,7 +168,7 @@ spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, r
 ours = "src/configuration/{mod,home}.rs"
 
 [[mapped]]
-spec = "A mistake in `configuration.yaml` never stops the home and takes nothing away that worked: the section is as it was when it was last all right, from <data folder>/configuration.last-good.yaml, which has the names of the secrets and not the secrets; without that the home starts without it, and in `homeassistant` the fields that are right count. A file in which nobody can tell where a section begins is what it was before as a whole. Everything a person has to change is a line with the file, the line in it and what to write instead, never with a secret; so is a file that other users of the computer can change, and `secrets.yaml` if they can read it"
+spec = "A mistake in `configuration.yaml` never stops the home and takes nothing away that worked: the section is as it was when it was last all right, from <data folder>/configuration.last-good.yaml, which has the names of the secrets and not the secrets, and says in which file the rules are if they have one of their own; without that the home starts without it, and in `homeassistant` the fields that are right count. A file in which nobody can tell where a section begins is what it was before as a whole. Everything a person has to change is a line with the file, the line in it and what to write instead, never with a secret; so is a file that other users of the computer can change, and `secrets.yaml` if they can read it"
 ours = "src/configuration/mod.rs::{Reading,Settings,Copy}, src/kept.rs"
 
 [[mapped]]

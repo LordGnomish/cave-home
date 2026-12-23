@@ -48,7 +48,7 @@ spec = "!secret: secrets.yaml in the folder of the file that asks, or else the n
 ours = "src/files.rs::Files::secret, src/include.rs::variable"
 
 [[mapped]]
-spec = "Blocks that are repeated (&name, *name) and taken over (<<, one or a list): what stands there itself counts more, and an earlier block more than a later one"
+spec = "Blocks that are repeated (&name, *name) and taken over (<<, one or a list): what stands there itself counts more, and an earlier block more than a later one. Nothing is taken over from a secret, as there"
 ours = "src/yaml.rs::Builder::{mark,repeat,take_over}"
 
 [[mapped]]
@@ -60,7 +60,7 @@ spec = "Beyond Home Assistant: a secret, or a variable of the environment, is in
 ours = "src/node.rs::Origin, src/hiding.rs, src/lib.rs::Configuration::without_secrets"
 
 [[mapped]]
-spec = "A section as fields that are read one by one, and as a text of its own for a reader that answers with lines; each line leads back to where it comes from, and the secrets are in it or their names"
+spec = "A section as fields that are read one by one, and as a text of its own for a reader that answers with lines; each line leads back to where it comes from, and the secrets are in it or their names. What stands in a file can be written as `!include`"
 ours = "src/findings.rs::Block, src/written.rs"
 
 [[mapped]]
