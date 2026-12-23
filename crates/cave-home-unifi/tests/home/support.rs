@@ -132,7 +132,8 @@ impl Changes {
     }
 
     /// The states `entity_id` has had until now, each one that is another one
-    /// than the one before.
+    /// than the one before. That of an `event` is its time in milliseconds, and
+    /// two can happen in one: it has all of them.
     pub fn so_far(&mut self, entity_id: &str) -> Vec<String> {
         while let Ok(change) = self.heard.try_recv() {
             self.others.push(change);
@@ -141,7 +142,9 @@ impl Changes {
         let (asked, others): (Vec<_>, _) = all.partition(|(id, _)| id == entity_id);
         self.others = others;
         let mut states: Vec<String> = asked.into_iter().map(|(_, state)| state).collect();
-        states.dedup();
+        if !entity_id.starts_with("event.") {
+            states.dedup();
+        }
         states
     }
 }
