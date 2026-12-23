@@ -1535,7 +1535,12 @@ mod tests {
         // Open a watch on pods starting from the current (empty) history.
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // After the watch is open, create a pod through the same registry.
@@ -1605,7 +1610,12 @@ mod tests {
 
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // Create, then mutate the pod twice — exactly the create→bind→run shape.
@@ -1686,7 +1696,7 @@ mod tests {
         path: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let mut stream = TcpStream::connect(addr).await?;
-        let req = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n");
         stream.write_all(req.as_bytes()).await?;
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await?;
