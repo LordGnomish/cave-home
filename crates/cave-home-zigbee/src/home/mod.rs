@@ -47,7 +47,7 @@ mod lights;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use cave_home_hub::{Attributes, Context, Control, Event, EventOrigin, Home, Refused};
+use cave_home_hub::{Context, Control, Event, EventOrigin, Home, Refused};
 use parking_lot::Mutex;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -311,14 +311,7 @@ impl Adapter {
         let Some(pressed) = entities::pressed(cluster, command, payload) else {
             return Ok(());
         };
-        let mut attributes = Attributes::from([
-            ("event_types".to_owned(), json!(EVENT_TYPES)),
-            ("device_class".to_owned(), json!("button")),
-            ("event_type".to_owned(), json!(pressed.event_type)),
-        ]);
-        if let Some(scene) = pressed.scene {
-            attributes.insert("scene".to_owned(), json!(scene));
-        }
+        let attributes = entities::button(Some(&pressed));
         ended(self.home.report(&button.entity_id, &now(), attributes))?;
         let mut data = json!({
             "entity_id": button.entity_id,
@@ -337,10 +330,15 @@ impl Adapter {
 
 /// Report how an entity is, as far as the device has told.
 fn show(home: &Home, told: &Told, added: &Added) -> Result<(), Refused> {
+    let entity_id = &added.entity_id;
+    if added.thing.what == What::Button && !home.states().is_state(entity_id, "unknown") {
+        // When it was pressed last stays.
+        return Ok(());
+    }
     let value =
         |cluster: u16, attribute: u16| told.values.get(&(added.thing.endpoint, cluster, attribute));
     match entities::state(&added.thing.what, &value) {
-        Some((state, attributes)) => ended(home.report(&added.entity_id, &state, attributes)),
+        Some((state, attributes)) => ended(home.report(entity_id, &state, attributes)),
         None => Ok(()),
     }
 }

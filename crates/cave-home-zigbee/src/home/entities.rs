@@ -287,7 +287,11 @@ pub fn state(what: &What, value: &Values<'_>) -> Option<(String, Attributes)> {
         attributes.insert("device_class".to_owned(), json!(class));
     }
     let state = match what {
-        What::Button => return None,
+        What::Button => {
+            // Nobody has pressed it since the home has started.
+            attributes.extend(button(None));
+            "unknown".to_owned()
+        }
         What::Switch => on_off(value(ON_OFF, FIRST)?.as_u64()? != 0),
         What::Light(kind) => {
             let on = value(ON_OFF, FIRST)?.as_u64()? != 0;
@@ -438,6 +442,22 @@ fn scaled(value: u8, from: u16, to: u16) -> u8 {
 pub struct Pressed {
     pub event_type: &'static str,
     pub scene: Option<u8>,
+}
+
+/// The attributes of a button, with what was done to it last.
+pub fn button(pressed: Option<&Pressed>) -> Attributes {
+    let mut attributes = Attributes::from([
+        ("event_types".to_owned(), json!(EVENT_TYPES)),
+        ("device_class".to_owned(), json!("button")),
+        (
+            "event_type".to_owned(),
+            json!(pressed.map(|pressed| pressed.event_type)),
+        ),
+    ]);
+    if let Some(scene) = pressed.and_then(|pressed| pressed.scene) {
+        attributes.insert("scene".to_owned(), json!(scene));
+    }
+    attributes
 }
 
 /// What a command of a button means. `None` for one that means nothing here.

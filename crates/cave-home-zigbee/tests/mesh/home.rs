@@ -397,6 +397,12 @@ async fn a_button_switches_a_lamp_by_a_rule() -> TestResult {
     house.until_it_is(lamp, "off").await?;
     let before = house.until_it_is("event.button", "unknown").await?;
     assert_eq!(before.name(), "Button");
+    house
+        .until_it_has("event.button", "event_type", &Value::Null)
+        .await?;
+    house
+        .until_it_has("event.button", "device_class", &json!("button"))
+        .await?;
 
     house.act(BUTTON, |device| device.press(6, 2, &[]));
     house.until_it_is(lamp, "on").await?;
