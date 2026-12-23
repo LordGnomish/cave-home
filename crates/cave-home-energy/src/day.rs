@@ -112,6 +112,13 @@ pub struct Counter {
     /// When it was heard last, in seconds after 1970.
     #[serde(default)]
     heard: i64,
+    /// When it said something new last: many are looked at every few seconds,
+    /// and tell once an hour or once a day.
+    #[serde(default)]
+    changed: i64,
+    /// What it said before it fell, until it is there again, or else 0.
+    #[serde(default)]
+    peak: f64,
 }
 
 impl Counter {
@@ -123,6 +130,8 @@ impl Counter {
             last: value,
             before: 0.0,
             heard: now.unix_timestamp(),
+            changed: now.unix_timestamp(),
+            peak: 0.0,
         }
     }
 
@@ -132,20 +141,34 @@ impl Counter {
             return;
         }
         let now = now.unix_timestamp();
-        let away = Duration::seconds(now.saturating_sub(self.heard).max(0));
-        let possible = EACH_HOUR.mul_add(away.as_seconds_f64() / 3600.0, AT_ONCE);
-        self.heard = now;
+        let possible = |since: i64| {
+            let time = Duration::seconds(now.saturating_sub(since).max(0));
+            EACH_HOUR.mul_add(time.as_seconds_f64() / 3600.0, AT_ONCE)
+        };
         if value < BEGUN_AGAIN * self.last {
             self.before += self.last - self.base;
-            self.base = if value > possible { value } else { 0.0 };
+            self.base = if value > possible(self.heard) {
+                value
+            } else {
+                0.0
+            };
+            self.peak = self.peak.max(self.last);
             self.last = value;
-        } else {
+            self.changed = now;
+        } else if value > self.last {
             let step = value - self.last;
-            if step > possible {
+            // It was not there for a while, and goes on where it was.
+            let is_back = self.peak > 0.0 && value >= BEGUN_AGAIN * self.peak;
+            if step > possible(self.changed) || (is_back && step > AT_ONCE) {
                 self.base += step;
             }
-            self.last = self.last.max(value);
+            if is_back {
+                self.peak = 0.0;
+            }
+            self.last = value;
+            self.changed = now;
         }
+        self.heard = now;
     }
 
     /// Another day begins, and the counter `says` this if it is known. If that

@@ -258,7 +258,9 @@ fn a_counter_that_tells_once_a_day_has_counted_all_day() {
     for hour in 1..24 {
         counter.hear(1000.0, midnight + time::Duration::hours(hour));
     }
-    counter.hear(1025.0, midnight + time::Duration::hours(24));
+    let next = midnight + time::Duration::hours(24);
+    counter.hear(1000.0, next - time::Duration::seconds(10));
+    counter.hear(1025.0, next);
     assert!((counter.sum() - 25.0).abs() < 1e-9, "{}", counter.sum());
 }
 
