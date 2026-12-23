@@ -11,6 +11,7 @@
 mod ending;
 mod identifiers;
 mod in_flight;
+mod message_expiry;
 mod packet_size;
 mod repeated;
 mod resume;
