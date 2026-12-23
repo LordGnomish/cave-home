@@ -16,6 +16,9 @@ NOTICES = ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE")
 # Without a file of its own, a crate has to allow one of these: their texts
 # are here already, or they ask for none.
 WITHOUT_FILE = ("Apache-2.0", "0BSD", "CC0-1.0", "Unlicense")
+# The texts of crates that come without a file, as NAME-VERSION.txt. Another
+# version may have another text, so it needs a file of its own.
+TEXTS = Path(__file__).resolve().parent / "licences"
 
 
 def output(*command):
@@ -60,6 +63,9 @@ def main():
             for file in folder.iterdir()
             if file.is_file() and file.name.upper().startswith(NOTICES)
         )
+        text = TEXTS / f"{crate['name']}-{crate['version']}.txt"
+        if not files and text.is_file():
+            files = [text]
         licence = crate["license"] or f"see {crate['license_file']}"
         if not files and not any(name in licence for name in WITHOUT_FILE):
             sys.exit(f"notices.py: {crate['name']} ({licence}) has no file with its licence")

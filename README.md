@@ -253,7 +253,7 @@ which address of the computer:
   home. Think of that before you open it to other computers.
 
 There are no cameras and no voice control yet, and some commands are not
-ready, `status` and `backup` among them: `cargo run --bin cave-home -- help`
+ready, `status` and `node list` among them: `cargo run --bin cave-home -- help`
 marks them.
 
 ---
