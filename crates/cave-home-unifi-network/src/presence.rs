@@ -60,6 +60,42 @@ pub fn presence_of(client: &NetworkClient, now: u64, timeout: u64) -> Presence {
 mod tests {
     use super::*;
 
+    const fn at(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_phone_that_sleeps_stays_and_one_that_is_silent_for_long_leaves() {
+        let mut stay = Stay::default();
+        assert_eq!(stay.presence(), Presence::Away);
+        stay.heard_of(at(0), at(0), AWAY_AFTER);
+        assert_eq!(stay.presence(), Presence::Home);
+        // It wakes up now and then.
+        stay.heard_of(at(290), at(5), AWAY_AFTER);
+        assert!(!stay.check(at(301)));
+        // The network still talks about it, long after it was heard last.
+        stay.heard_of(at(589), at(301), AWAY_AFTER);
+        assert_eq!(stay.leaves_at(), Some(at(590)));
+        assert!(!stay.check(at(589)));
+        assert_eq!(stay.presence(), Presence::Home);
+        assert!(stay.check(at(590)));
+        assert_eq!(stay.presence(), Presence::Away);
+        assert!(!stay.check(at(591)), "it leaves once");
+    }
+
+    #[test]
+    fn a_phone_that_disconnects_has_the_whole_delay_to_come_back() {
+        let mut stay = Stay::default();
+        stay.may_be_leaving(at(0), AWAY_AFTER);
+        assert_eq!(stay.presence(), Presence::Away, "it was not there");
+        stay.connected(at(10), AWAY_AFTER);
+        stay.may_be_leaving(at(200), AWAY_AFTER);
+        assert!(!stay.check(at(499)));
+        stay.connected(at(499), AWAY_AFTER);
+        assert!(!stay.check(at(500)));
+        assert_eq!(stay.leaves_at(), Some(at(799)));
+    }
+
     fn client_seen_at(tick: u64) -> NetworkClient {
         NetworkClient::new("aa:bb", "Phone")
             .wireless("Home", "ap-1")
