@@ -339,7 +339,7 @@ fn numeric_state_trigger_matches(
         return is_within(entity_id, &s.state, above, below);
     }
     let state = payload_state(event, "new_state").ok_or_else(|| {
-        HassError::ConditionError(format!("entity {entity_id} new state is not numeric"))
+        HassError::ConditionError(format!("the new state of {entity_id} is not numeric"))
     })?;
     is_within(entity_id, state, above, below)
 }
@@ -359,8 +359,9 @@ pub(crate) fn is_within(
     if matches!(state, STATE_UNAVAILABLE | STATE_UNKNOWN) {
         return Ok(false);
     }
+    // The state itself is left out: this ends in the log.
     let value = state.parse::<f64>().map_err(|_| {
-        HassError::ConditionError(format!("entity {entity_id} state '{state}' is not numeric"))
+        HassError::ConditionError(format!("the state of {entity_id} is not numeric"))
     })?;
     Ok(above.is_none_or(|a| is_above(value, a))
         && below.is_none_or(|b| is_below(value, b))

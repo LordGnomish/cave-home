@@ -12,6 +12,7 @@ its name leads there.
 | Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
+| [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
 | Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
