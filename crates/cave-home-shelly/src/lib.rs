@@ -8,7 +8,7 @@
 //!
 //! ```no_run
 //! use cave_home_hub::Home;
-//! use cave_home_shelly::{Password, Setting, Shelly, ShellyConfig, ShellyDevice};
+//! use cave_home_shelly::{Password, Shelly, ShellyConfig, ShellyDevice};
 //!
 //! # async fn example(home: &Home) -> Result<(), Box<dyn std::error::Error>> {
 //! let lamp: ShellyDevice = "192.0.2.20".parse::<cave_home_shelly::Address>()?.into();
@@ -17,7 +17,6 @@
 //!
 //! let shelly = Shelly::start(ShellyConfig::at_home(vec![lamp, heating]), home)?;
 //! // From here on the devices come and go by themselves.
-//! shelly.set("climate.living_room", Setting::Temperature(21.5)).await?;
 //! for device in shelly.devices() {
 //!     if let Some(trouble) = device.trouble {
 //!         println!("{}: {}", device.address, trouble.message(Default::default()));
@@ -74,9 +73,9 @@
 //! # What is missing
 //!
 //! Devices are not found by themselves, `cave-home run` does not start this
-//! yet, and the home has no services for `climate`, `number`, `select` and
-//! `text`: [`Shelly::set`] is the way until it has. The whole list is in
-//! `parity.manifest.toml`, the sources are in `SOURCES.md`.
+//! yet, and the home has no service for a `text`: [`Shelly::set_text`] is the
+//! way until it has. The whole list is in `parity.manifest.toml`, the sources
+//! are in `SOURCES.md`.
 
 mod adapter;
 mod address;
@@ -100,7 +99,6 @@ pub use adapter::{DeviceStatus, NoRuntime, Shelly};
 pub use address::{Address, NoAddress};
 pub use config::{Changes, Pace, Password, ShellyConfig, ShellyDevice};
 pub use gen2::things::LEAK as LEAK_SENSOR;
-pub use orders::Setting;
 pub use trouble::Trouble;
 pub use words::Language;
 

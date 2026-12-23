@@ -8,7 +8,7 @@
 
 use crate::thing::Target;
 use crate::value::Fields;
-use cave_home_hub::command::{self, Cover};
+use cave_home_hub::command::{self, Climate, Cover, HvacMode, Temperature};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -65,10 +65,8 @@ pub enum Wish {
     Set(Setting),
 }
 
-/// What the home has no service for yet: a thermostat, a number, a choice and a
-/// text of a device ([`Shelly::set`](crate::Shelly::set)).
+/// What a thermostat, a number, a choice and a text can be set to.
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
 pub enum Setting {
     /// How warm it is to be, in degrees Celsius.
     Temperature(f64),
@@ -248,16 +246,22 @@ impl Way {
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        Box::pin(async move { self.ask(Wish::of(command)?).await })
+        Box::pin(async move {
+            for wish in Wish::of(command)? {
+                self.ask(wish).await?;
+            }
+            Ok(())
+        })
     }
 }
 
 impl Wish {
-    /// `command` in the words of this adapter. The home asks a light only for
-    /// what it has said it can do.
-    fn of(command: Command) -> Result<Self, ControlError> {
+    /// `command` in the words of this adapter, one after the other. The home
+    /// asks an entity only for what it has said it can do.
+    fn of(command: Command) -> Result<Vec<Self>, ControlError> {
         let seconds = |time: Option<Duration>| time.map(|time| time.as_secs_f64());
-        Ok(match command {
+        let mode = |mode: HvacMode| Self::Set(Setting::HvacMode(mode.word().to_owned()));
+        Ok(vec![match command {
             Command::TurnOn(on) => Self::On(Glow {
                 brightness: on.brightness.map(NonZeroU8::get),
                 color: match on.color {
@@ -283,8 +287,24 @@ impl Wish {
                 Cover::StopTilt => Self::StopTilt,
                 Cover::TiltPosition(position) => Self::Tilt(position.get()),
             },
+            Command::Climate(climate) => match climate {
+                Climate::On(Some(wanted)) | Climate::Mode(wanted) => mode(wanted),
+                Climate::Off => mode(HvacMode::Off),
+                Climate::Temperature {
+                    to: Temperature::To(degrees),
+                    mode: wanted,
+                } => {
+                    let wanted = wanted.map(mode).into_iter();
+                    let warm = Self::Set(Setting::Temperature(degrees));
+                    return Ok(wanted.chain([warm]).collect());
+                }
+                Climate::Preset(preset) => Self::Set(Setting::PresetMode(preset)),
+                _ => return Err(ControlError::NotSupported),
+            },
+            Command::Number(number) => Self::Set(Setting::Number(number)),
+            Command::Select(option) => Self::Set(Setting::Option(option)),
             _ => return Err(ControlError::NotSupported),
-        })
+        }])
     }
 }
 

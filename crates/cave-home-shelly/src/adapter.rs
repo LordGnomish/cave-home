@@ -4,10 +4,10 @@
 use crate::doors::{self, Ear};
 use crate::keeper::Keeper;
 use crate::memory::Memory;
-use crate::orders::Wish;
+use crate::orders::{Setting, Wish};
 use crate::places::Places;
 use crate::shown::Ways;
-use crate::{Address, LOG, Language, Pace, Setting, ShellyConfig, ShellyDevice, Trouble};
+use crate::{Address, LOG, Language, Pace, ShellyConfig, ShellyDevice, Trouble};
 use cave_home_hub::{ControlError, Home};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
@@ -155,18 +155,17 @@ impl Shelly {
         })
     }
 
-    /// Set the thermostat, the number, the choice or the text `entity_id`.
+    /// Set the text `entity_id` that a household has made in the app.
     ///
-    /// The home has no services for these yet, so this is the way to them until
+    /// The home has no service for a text yet, so this is the way to it until
     /// it has. It is answered when the device has taken it.
     ///
     /// # Errors
-    /// The device has not taken it, or this is nothing of a Shelly device, or
-    /// nothing that can do that.
-    pub async fn set(&self, entity_id: &str, setting: Setting) -> Result<(), ControlError> {
+    /// The device has not taken it, or this is no text of a Shelly device.
+    pub async fn set_text(&self, entity_id: &str, text: &str) -> Result<(), ControlError> {
         let way = self.shared.ways.lock().get(entity_id).cloned();
         let way = way.ok_or(ControlError::NotSupported)?;
-        way.ask(Wish::Set(setting)).await
+        way.ask(Wish::Set(Setting::Text(text.to_owned()))).await
     }
 
     /// How things are with the devices the hub was told about, in the order in

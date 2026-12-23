@@ -6,7 +6,7 @@ use crate::value::{Fields, at, byte, plain, text, thousandth, whole};
 use crate::words::Words;
 use crate::{gen1, gen2};
 use cave_home_hub::color;
-use cave_home_hub::feature::{cover, light};
+use cave_home_hub::feature::{climate, cover, light};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
 
@@ -359,11 +359,10 @@ pub struct Warmth {
     pub presets: Option<(Vec<String>, Option<String>)>,
 }
 
-/// `ClimateEntityFeature` of `components/climate/const.py`.
-pub const CLIMATE_TARGET: u32 = 1;
-pub const CLIMATE_PRESET: u32 = 16;
-pub const CLIMATE_OFF: u32 = 128;
-pub const CLIMATE_ON: u32 = 256;
+pub use climate::{
+    PRESET_MODE as CLIMATE_PRESET, TARGET_TEMPERATURE as CLIMATE_TARGET, TURN_OFF as CLIMATE_OFF,
+    TURN_ON as CLIMATE_ON,
+};
 
 impl Warmth {
     pub fn attributes(&self) -> Attributes {
