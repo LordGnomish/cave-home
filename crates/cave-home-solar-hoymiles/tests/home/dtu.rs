@@ -33,6 +33,8 @@ struct Model {
     manner: Manner,
     /// What it says to everything instead.
     says: Option<Reply>,
+    /// So often it has an error instead of the list.
+    errors: usize,
     /// What it says to an order that it does not take.
     refuses: Option<Value>,
 }
@@ -119,6 +121,7 @@ impl Dtu {
             inverters,
             manner,
             says: None,
+            errors: 0,
             refuses: None,
         }));
         let answers = model.clone();
@@ -134,6 +137,11 @@ impl Dtu {
         self.model.lock().says = says;
     }
 
+    /// Have an error the next time somebody asks for the list.
+    pub fn has_an_error(&self) {
+        self.model.lock().errors = 1;
+    }
+
     pub fn refuses(&self, answer: Option<Value>) {
         self.model.lock().refuses = answer;
     }
@@ -147,6 +155,10 @@ impl Model {
     fn answer(&mut self, asked: &Asked) -> Reply {
         if let Some(says) = &self.says {
             return says.clone();
+        }
+        if self.errors > 0 {
+            self.errors -= 1;
+            return Reply::With(500, String::new());
         }
         let is_open = asked.header("authorization") == Some(LOGIN);
         if !is_open && (self.manner == Manner::Locked || asked.what.starts_with("POST")) {

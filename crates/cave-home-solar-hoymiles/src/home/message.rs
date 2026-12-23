@@ -140,17 +140,12 @@ fn yields(says: Option<&Value>) -> Yields {
     }
 }
 
-/// The value `name` in `of`: power in W, energy in kWh, and anything else as
-/// it is.
+/// The value `name` in `of`, energy in kWh and anything else as it is.
 fn measure(of: &Value, name: &str) -> Option<f64> {
     let measure = of.get(name)?;
     let value = measure.get("v")?.as_f64()?;
-    let factor = match measure.get("u").and_then(Value::as_str) {
-        Some("Wh") => 0.001,
-        Some("kW" | "MWh") => 1000.0,
-        _ => 1.0,
-    };
-    Some(value * factor)
+    let is_small = measure.get("u").and_then(Value::as_str) == Some("Wh");
+    Some(if is_small { value / 1000.0 } else { value })
 }
 
 /// The form that has the inverter `serial` make at most `percent` of what it

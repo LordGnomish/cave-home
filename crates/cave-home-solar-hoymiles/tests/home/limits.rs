@@ -21,7 +21,9 @@ async fn the_limit_is_set_until_the_night() -> TestResult {
         password: Some(PASSWORD.to_owned()),
         ..config(&dtu)?
     };
-    assert!(!format!("{config:?}").contains(PASSWORD));
+    let shown = format!("{config:?}");
+    assert!(shown.contains("has_password: true"), "{shown}");
+    assert!(!shown.contains(PASSWORD));
     let adapter = OpenDtu::start(config, &home.home)?;
     home.until_it_is(LIMIT, "100").await?;
     assert_eq!(home.attribute(LIMIT, "max"), json!(100));

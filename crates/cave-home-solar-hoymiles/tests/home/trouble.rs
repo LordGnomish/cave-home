@@ -48,6 +48,26 @@ async fn what_makes_no_sense_is_not_taken() -> TestResult {
     home.stop().await
 }
 
+/// One answer that is none is not worth a word.
+#[tokio::test]
+async fn an_opendtu_may_miss_one_question() -> TestResult {
+    let log = Log::listen();
+    let garage = |power| inverter("1", "Garage", power, (2500.0, 1000.0));
+    let dtu = Dtu::start(Manner::New, vec![garage(600.0)]).await?;
+    dtu.has_an_error();
+    let home = home()?;
+    let adapter = ask(&home, &dtu)?;
+    home.until_it_is(POWER, "600").await?;
+    for power in [500.0, 400.0, 300.0, 200.0] {
+        dtu.has_an_error();
+        dtu.has(vec![garage(power)]);
+        home.until_it_is(POWER, &power.to_string()).await?;
+    }
+    assert_eq!(log.lines(), [""; 0]);
+    adapter.stop().await;
+    home.stop().await
+}
+
 /// Numbers that are none, names that are too long, and serial numbers that are
 /// parts of an address.
 #[tokio::test]

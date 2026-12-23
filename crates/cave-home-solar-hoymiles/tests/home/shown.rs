@@ -55,7 +55,15 @@ async fn inverters_with_their_panels() -> TestResult {
         let entity = home.home.entities().get("sensor.garage_balcony_power");
         let unique_id = entity.map(|entity| entity.unique_id);
         assert_eq!(unique_id.as_deref(), Some("116180000001_panel_2_power"));
-        assert_eq!(home.home.devices().list().len(), 2);
+        let devices = home.home.devices().list();
+        assert_eq!(devices.len(), 2);
+        let mut serials: Vec<_> = devices
+            .iter()
+            .map(|device| device.serial_number.as_deref())
+            .collect();
+        serials.sort_unstable();
+        assert_eq!(serials, [Some("116180000001"), Some("116180000002")]);
+        assert_eq!(devices[0].manufacturer.as_deref(), Some("Hoymiles"));
         adapter.stop().await;
         // It has ended when that returns.
         assert_eq!(home.state(POWER).as_deref(), Some("unavailable"));
@@ -108,6 +116,38 @@ async fn a_day_and_a_night() -> TestResult {
     home.until_it_is(POWER, "610").await?;
     adapter.stop().await;
     home.stop().await
+}
+
+/// Nobody has said where the house is. An inverter that makes nothing any more
+/// has said good night, and any other one is missed.
+#[tokio::test]
+async fn what_counts_as_good_night() -> TestResult {
+    for (power, is_producing, after) in [
+        (0.0, true, "0"),
+        (3.0, false, "0"),
+        (3.0, true, "unavailable"),
+    ] {
+        let mut garage = inverter("1", "Garage", power, (2500.0, 1000.0));
+        garage["producing"] = json!(is_producing);
+        let dtu = Dtu::start(Manner::New, vec![garage.clone()]).await?;
+        let home = home()?;
+        let config = OpenDtuConfig {
+            site: None,
+            ..config(&dtu)?
+        };
+        let adapter = OpenDtu::start(config, &home.home)?;
+        home.until_it_is("sensor.garage_ac_voltage", "231.5")
+            .await?;
+        dtu.has(vec![silent(garage)]);
+        home.until("the voltage is gone", |home| {
+            home.state("sensor.garage_ac_voltage").as_deref() != Some("231.5")
+        })
+        .await?;
+        home.until_it_is(POWER, after).await?;
+        adapter.stop().await;
+        home.stop().await?;
+    }
+    Ok(())
 }
 
 /// The hub starts at night. `OpenDTU` remembers what was made.
