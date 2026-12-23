@@ -35,17 +35,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# First-party crate: fill_ratio is measured against the FULL intended scope of
-# the single-binary runtime (decision core + execution machinery), not an
-# upstream baseline. The decision core (config/cli/bootstrap/shutdown/health/
-# version) is implemented and tested in full; the execution machinery is
-# network/OS-bound and ADR-justified Phase 1b — it is removed from the honest
-# denominator, not counted as done.
-fill_ratio              = 0.35
-fill_ratio_basis        = "layered config model + validation, argv→Command parser + grandma-friendly help, bring-up plan + single-binary invariant, reverse-order shutdown plan, health aggregation, honest build/version info — all implemented & tested; runtime/launch/signals/real-start/install-upgrade-rollback deferred"
+# First-party crate: there is no upstream to count against. Counted, not
+# estimated: 45 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio              = 0.76
+fill_ratio_basis        = "45 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.35 / (0.35 + (1-0.35)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.76 / (0.76 + (1-0.76)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
