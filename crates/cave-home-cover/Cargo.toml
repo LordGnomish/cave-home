@@ -6,13 +6,55 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-cover — covers/blinds/garage/awning; upstreams: OpenGarage (Apache, line-by-line) + ESPHome cover bindings (MIT, line-by-line) + Somfy RTS (clean-room from public RF spec, no source read); port method: hybrid (ADR-015)"
+description = "cave-home-cover — awnings, blinds, gates and garage doors in the home: a Somfy box (TaHoma, Connexoon, TaHoma Switch) and OpenGarage, over the network of the house (ADR-015, ADR-035)"
 
 [package.metadata.cave-home]
-upstream    = "OpenGarage HA integration (Apache-2.0) + ESPHome cover bindings (MIT) + Somfy RTS public RF spec (clean-room)"
-port-method = "hybrid"
-spec-source = "Somfy RTS: public RF spec + Wireshark dissections + public reverse-engineering write-ups (no specific repo read)"
+upstream    = "home-assistant/core (overkiz, opengarage) + iMicknl/python-overkiz-api + the public documentation of the TaHoma developer mode and of the OpenGarage API"
+# What a device says is from its documentation and from pyoverkiz (MIT), how it
+# looks in a home from Home Assistant (Apache-2.0). The firmware of OpenGarage
+# is GPL and was not opened.
+port-method = "behavioural-reimplementation"
 adr         = "ADR-015"
+
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{overkiz,opengarage}"
+
+[package.metadata.upstream.pyoverkiz]
+repo    = "iMicknl/python-overkiz-api"
+release = "1.20.3"
+subpath = "pyoverkiz"
+
+[dependencies]
+# The running home, and what it knows of a device.
+cave-home-hub  = { path = "../cave-home-hub" }
+cave-home-core = { path = "../cave-home-core" }
+# A certificate that is remembered at the first connection, and pauses that
+# grow: the box of Somfy needs both as the access point of free@home does.
+cave-home-freeathome = { path = "../cave-home-freeathome" }
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+tokio       = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing     = "0.1"
+# HTTP and HTTPS in the house, and the settings it takes for a certificate of
+# our own choice: the versions cave-home-freeathome has.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rustls  = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# When a button was pressed, as Home Assistant writes it.
+time = { version = "0.3", features = ["formatting", "macros"] }
+
+[dev-dependencies]
+# Rules from the text of an `automations.yaml`.
+cave-home-automation = { path = "../cave-home-automation" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+# The box of the tests: a certificate made in the test, and HTTPS.
+rcgen        = { version = "0.13", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# What the libraries write into the log.
+log = { version = "0.4", features = ["std"] }
 
 [lints]
 workspace = true
