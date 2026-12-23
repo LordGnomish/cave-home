@@ -30,16 +30,17 @@
 //! [`log`]): `cave-home run` boots the K3s-class control plane, the apiserver
 //! HTTP surface, and the reconcile loop in-process and shuts them down
 //! gracefully in reverse bring-up order; `server` is the same start, `agent`
-//! and `etcd` are the other K3s-style roles. On a hub [`messaging`] runs the
-//! message broker for the household's devices in the same process; they sign in
-//! with the one [`sign_in`] of the home. After it comes the home core, `Home`
-//! of cave-home-hub: devices, rooms, states, services and automations. It
-//! follows the rules in a file of the household ([`automations`]); no device is
-//! connected to it yet. The other parts of the plan (connected devices,
-//! cameras, voice, the Portal) are not started at all ([`server::starts`]).
-//! That, install / upgrade / rollback mechanics and the config file/env loaders
-//! are enumerated in `parity.manifest.toml` `[[unmapped]]`. The planning
-//! modules above perform no I/O so the decisions stay fully unit-testable.
+//! and `etcd` are the other K3s-style roles. On a hub `household` starts what
+//! the household has, in the same process: the message broker for its devices
+//! ([`messaging`]), which sign in with the one [`sign_in`] of the home; the home
+//! core, `Home` of cave-home-hub; the devices with Tasmota and of a Hue bridge;
+//! the rules in a file of the household ([`automations`]); and the page of the
+//! home, the Portal. The start says where all that is (`network`), and
+//! [`names`] what the devices are called in a rule. The other parts of the plan
+//! (cameras, voice) are not started at all ([`server::starts`]). That, install /
+//! upgrade / rollback mechanics and the config file/env loaders are enumerated
+//! in `parity.manifest.toml` `[[unmapped]]`. The planning modules above perform
+//! no I/O so the decisions stay fully unit-testable.
 //!
 //! # Single-binary invariant
 //!
