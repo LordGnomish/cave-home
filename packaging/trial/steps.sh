@@ -318,6 +318,24 @@ RULE
     same "$(main_process)" "$before" "the program"
     the_family_is_at_home
 
+    step "Another address, with the old one still there and without it"
+    local old new=203.0.113.77 gone
+    old=$(page | sed 's|http://||; s|:8123||')
+    gone=$(count "instead of")
+    ip address add "$new/32" dev eth0
+    # shellcheck disable=SC2086  # these are several words
+    ip route replace $way src "$new"
+    soon grep_log "your devices can connect to $new:1883"
+    soon grep_log "the page of your home is at http://$new:8123"
+    same "$(count "instead of")" "$gone" "the lines about an address that is gone"
+    the_home_works
+    ip address del "$new/32" dev eth0
+    # shellcheck disable=SC2086
+    ip route replace $way
+    soon grep_log "$old instead of $new"
+    soon grep_log "it is no longer at http://$new:8123"
+    the_family_is_at_home
+
     step "Installed twice in a row"
     dpkg --install older.deb >/dev/null 2>&1 || fail "the second installation"
     the_home_works

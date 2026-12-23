@@ -564,7 +564,7 @@ mod tests {
         let mut known = Known::new(first.clone(), false);
         assert_eq!(known.is_now(second.clone(), false), Some(first.clone()));
         assert_eq!(known.is_now(first.clone(), false), Some(second.clone()));
-        assert_eq!(known.is_now(second.clone(), true), Some(first.clone()));
+        assert_eq!(known.is_now(second, true), Some(first.clone()));
         assert_eq!(known.is_now(third.clone(), false), None);
         // The same address, and a real card has it now.
         let mut known = Known::new(first.clone(), false);
