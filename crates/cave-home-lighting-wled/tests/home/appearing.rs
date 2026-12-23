@@ -3,6 +3,7 @@
 
 use crate::strip::{Says, Strip, kitchen, part, television};
 use crate::support::{Hub, TestResult, quick};
+use cave_home_hub::State;
 use cave_home_lighting_wled::Lang;
 use serde_json::{Value, json};
 
@@ -108,7 +109,7 @@ async fn the_names_behind_that_of_the_strip_are_in_the_language_of_the_home() ->
         hub.look_after(&[&strip], quick(), language)?;
         hub.until("all five", |hub| hub.shown().len() == 5).await?;
         let states = hub.home.states().all(None);
-        let mut names: Vec<String> = states.iter().map(|state| state.name()).collect();
+        let mut names: Vec<String> = states.iter().map(State::name).collect();
         names.sort();
         let mut expected = vec![
             "Kitchen".to_owned(),

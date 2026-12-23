@@ -181,5 +181,13 @@ async fn a_strip_with_two_addresses_is_in_the_home_once() -> TestResult {
     second.with(|model| model.state["on"] = json!(false));
     first.unplug().await;
     hub.until_it_is(LIGHT, "off").await?;
+    // And back again. Commands go where the strip is now.
+    first.plug_in_again().await?;
+    second.unplug().await;
+    hub.until_it_is(LIGHT, "unavailable").await?;
+    hub.until_it_is(LIGHT, "on").await?;
+    hub.call("light.turn_off", LIGHT, json!({})).await?;
+    assert_eq!(first.commands().len(), 1);
+    assert_eq!(hub.state(LIGHT).as_deref(), Some("off"));
     hub.stop().await
 }

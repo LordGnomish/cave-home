@@ -174,3 +174,22 @@ async fn a_message_that_is_too_large_ends_the_line_and_nothing_else() -> TestRes
     assert_eq!(changes.so_far(LIGHT).len(), 0);
     hub.stop().await
 }
+
+/// A strip that tells by itself is not asked as well.
+#[tokio::test]
+async fn a_strip_with_a_line_is_left_in_peace() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let pace = Pace {
+        poll: Duration::from_millis(1),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    strip.line(1).await?;
+    strip.app(|model| model.state["on"] = json!(false));
+    hub.until_it_is(LIGHT, "off").await?;
+    // The question that was on its way is the last one.
+    let asked = strip.times("GET /json/si") + 1;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(strip.times("GET /json/si") <= asked);
+    hub.stop().await
+}
