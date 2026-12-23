@@ -15,7 +15,7 @@ use super::link::Pace;
 use super::map::{LONGEST_MAP, Map};
 use super::news::{News, Way, WayId};
 use super::wire::{is_bin_full, whole, words};
-use super::{MOST_ROBOTS, facts::Room};
+use super::{MOST_ROBOTS, facts::Room, until};
 use cave_home_mqtt::runtime::{LocalClient, Message, Publisher};
 use flate2::read::ZlibDecoder;
 use serde_json::{Map as Fields, Value};
@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 /// The longest message that is read, unless it is a map.
 const LONGEST: usize = 64 * 1024;
@@ -313,6 +313,8 @@ pub struct Broker {
     /// Those that have said something the home does not know yet.
     changed: BTreeSet<String>,
     filters: BTreeSet<String>,
+    /// What nobody has to listen to any more.
+    done_with: Vec<String>,
     is_said_full: bool,
 }
 
@@ -323,6 +325,7 @@ impl Broker {
             filters: first.collect(),
             prefix: prefix.to_owned(),
             robots: BTreeMap::new(),
+            done_with: Vec::new(),
             changed: BTreeSet::new(),
             is_said_full: false,
         }
@@ -386,14 +389,32 @@ impl Broker {
         new
     }
 
+    /// Nobody has to hear of `others` any more.
+    fn leave_alone(&mut self, others: &BTreeMap<String, Heard>) {
+        let topics = others.keys().map(|name| format!("{}/{name}/", self.prefix));
+        let topics: Vec<String> = topics.collect();
+        self.filters.retain(|filter| {
+            let is_theirs = topics.iter().any(|topic| filter.starts_with(topic));
+            if is_theirs {
+                self.done_with.push(filter.clone());
+            }
+            !is_theirs
+        });
+    }
+
     /// Whether another robot can be taken in. If not, the log says so once.
     fn has_room(&mut self) -> bool {
         if self.robots.len() >= MOST_ROBOTS {
             // What has turned out to be none does not take the place of one.
-            self.robots.retain(|_, robot| {
-                let kind = robot.value("$implementation");
-                kind.is_none_or(|kind| kind == "Valetudo")
-            });
+            let (robots, others) =
+                std::mem::take(&mut self.robots)
+                    .into_iter()
+                    .partition(|(_, robot)| {
+                        let kind = robot.value("$implementation");
+                        kind.is_none_or(|kind| kind == "Valetudo")
+                    });
+            self.robots = robots;
+            self.leave_alone(&others);
         }
         let has_room = self.robots.len() < MOST_ROBOTS;
         if !has_room && !std::mem::replace(&mut self.is_said_full, true) {
@@ -456,6 +477,11 @@ impl Broker {
             } else {
                 new
             };
+            for filter in std::mem::take(&mut self.done_with) {
+                if let Err(error) = client.unsubscribe(&filter).await {
+                    tracing::debug!(target: "cave_home_vacuum", "{filter}: {error}");
+                }
+            }
             for filter in filters {
                 if let Err(error) = client.subscribe(&filter).await {
                     tracing::debug!(target: "cave_home_vacuum", "{filter}: {error}");
@@ -473,14 +499,6 @@ impl Broker {
         for news in self.news(&publisher) {
             let _ = home.send(news).await;
         }
-    }
-}
-
-/// Wait until `moment`, for ever if there is none.
-async fn until(moment: Option<Instant>) {
-    match moment {
-        Some(moment) => sleep_until(moment).await,
-        None => std::future::pending().await,
     }
 }
 
