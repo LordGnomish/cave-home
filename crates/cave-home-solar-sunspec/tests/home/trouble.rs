@@ -156,12 +156,15 @@ async fn a_device_may_miss_one_question() -> TestResult {
     device.is(Mood::HangsUpOnce);
     let home = home()?;
     let adapter = look_after(&home, vec![place(&device, &[1])?])?;
-    home.until_it_is(POWER, "5000").await?;
+    home.until_it_is("sensor.meter_power", "0").await?;
     for power in 1..10 {
         device.hang_up();
         device.is(Mood::HangsUpOnce);
-        device.put(1, BASE, &roof(power, 10_000, RUNNING, [0, 1000, 1000]));
-        home.until_it_is(POWER, &power.to_string()).await?;
+        device.put(1, BASE, &roof(power, 10_000, RUNNING, [power, 1000, 1000]));
+        // The inverter is asked first, and then its meter.
+        let power = power.to_string();
+        home.until_it_is(POWER, &power).await?;
+        home.until_it_is("sensor.meter_power", &power).await?;
     }
     assert_eq!(log.lines(), [""; 0]);
     adapter.stop().await;
