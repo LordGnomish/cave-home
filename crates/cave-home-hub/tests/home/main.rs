@@ -9,6 +9,7 @@ mod entities;
 mod hours;
 mod restart;
 mod rooms;
+mod rules;
 mod services;
 mod stop;
 mod support;
