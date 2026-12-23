@@ -74,8 +74,12 @@ spec = "`run --plan` prints the bring-up plan, marks the parts a home does not s
 ours = "src/main.rs::show_plan, src/server.rs::starts, src/cli.rs::Command::Plan"
 
 [[mapped]]
-spec = "A command that is not ready yet (status, node list, node join, backup, restore) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
+spec = "A command that is not ready yet (status, node list, node join) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
 ours = "src/main.rs::not_ready, src/cli.rs::help_text"
+
+[[mapped]]
+spec = "`backup` makes a locked copy of the home in the folder that was named once, shows a new key once, and looks at a copy; `restore` puts the home back from one, all of it or nothing (cave-home-backup). `run` does not make copies by itself yet"
+ours = "src/copies.rs, src/main.rs::about_copies"
 
 [[mapped]]
 spec = "Arg-parse error cases → typed errors, no panic"
@@ -300,9 +304,9 @@ priority = "phase-1b"
 note     = "ADR-005: the binary is the unit of install/upgrade/rollback. The atomic-swap + health-gated rollback mechanics are filesystem/OS-bound and land with the deployment-bootstrap work; the health verdict they gate on is implemented here."
 
 [[unmapped]]
-area     = "Live `status` / `node list` / `node join` / `backup` / `restore` execution"
+area     = "Live `status` / `node list` / `node join` execution"
 priority = "phase-1b"
-note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate, snapshots to take). Until then each of them says that it is not ready yet and ends with exit code 1."
+note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate). Until then each of them says that it is not ready yet and ends with exit code 1."
 
 [[unmapped]]
 area     = "Pre-7.1-kernel / 32-bit / legacy compatibility shims"
