@@ -8,10 +8,13 @@
 
 use crate::thing::Target;
 use crate::value::Fields;
+use cave_home_hub::command::{self, Cover};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+use std::num::NonZeroU8;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{Notify, oneshot};
 
@@ -59,14 +62,22 @@ pub enum Wish {
     CloseTilt,
     StopTilt,
     Tilt(u8),
-    /// In degrees Celsius.
+    Set(Setting),
+}
+
+/// What the home has no service for yet: a thermostat, a number, a choice and a
+/// text of a device ([`Shelly::set`](crate::Shelly::set)).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Setting {
+    /// How warm it is to be, in degrees Celsius.
     Temperature(f64),
-    /// `heat`, `cool` or `off`.
-    Mode(String),
-    /// One of the programmes of a thermostat.
-    Preset(String),
+    /// One of the `hvac_modes` of a thermostat: `heat`, `cool` or `off`.
+    HvacMode(String),
+    /// One of its `preset_modes`.
+    PresetMode(String),
     Number(f64),
-    /// One of the names to choose from.
+    /// One of the `options` of a choice.
     Option(String),
     Text(String),
 }
@@ -118,7 +129,7 @@ pub struct Waiting {
 }
 
 impl Waiting {
-    pub fn is_done(self, answer: Answer) {
+    pub fn hears(self, answer: Answer) {
         for one in self.answers {
             // Nobody may be waiting any more.
             let _ = one.send(answer);
@@ -129,7 +140,6 @@ impl Waiting {
 /// The orders for one device.
 #[derive(Default)]
 pub struct Orders {
-    /// `Err` while the device takes none, for this reason.
     waiting: Mutex<Queue>,
     /// Told when there is one.
     news: Notify,
@@ -213,7 +223,7 @@ impl Orders {
             std::mem::take(&mut queue.waiting)
         };
         for waiting in waiting {
-            waiting.is_done(Err(why));
+            waiting.hears(Err(why));
         }
     }
 }
@@ -225,7 +235,7 @@ pub struct Way {
 }
 
 impl Way {
-    async fn ask(&self, wish: Wish) -> Answer {
+    pub async fn ask(&self, wish: Wish) -> Result<(), ControlError> {
         let orders = match &self.target {
             Target::Gen1(target) => target.orders(&wish)?,
             Target::Gen2(target) => target.orders(&wish)?,
@@ -239,13 +249,42 @@ impl Way {
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        let wish = match command {
-            Command::TurnOn { brightness } => Wish::On(Glow {
-                brightness: brightness.map(std::num::NonZeroU8::get),
-                ..Glow::default()
+        Box::pin(async move { self.ask(Wish::of(command)?).await })
+    }
+}
+
+impl Wish {
+    /// `command` in the words of this adapter. The home asks a light only for
+    /// what it has said it can do.
+    fn of(command: Command) -> Result<Self, ControlError> {
+        let seconds = |time: Option<Duration>| time.map(|time| time.as_secs_f64());
+        Ok(match command {
+            Command::TurnOn(on) => Self::On(Glow {
+                brightness: on.brightness.map(NonZeroU8::get),
+                color: match on.color {
+                    None => None,
+                    Some(command::Color::Kelvin(kelvin)) => Some(Color::Kelvin(kelvin)),
+                    Some(command::Color::Rgb(r, g, b)) => Some(Color::Rgb([r, g, b])),
+                    Some(command::Color::Rgbw(r, g, b, w)) => Some(Color::Rgbw([r, g, b, w])),
+                    Some(_) => return Err(ControlError::NotSupported),
+                },
+                effect: on.effect,
+                transition: seconds(on.transition),
             }),
-            Command::TurnOff => Wish::Off { transition: None },
-        };
-        Box::pin(async move { Ok(self.ask(wish).await?) })
+            Command::TurnOff(off) => Self::Off {
+                transition: seconds(off.transition),
+            },
+            Command::Cover(cover) => match cover {
+                Cover::Open => Self::Open,
+                Cover::Close => Self::Close,
+                Cover::Stop => Self::Stop,
+                Cover::Position(position) => Self::Position(position.get()),
+                Cover::OpenTilt => Self::OpenTilt,
+                Cover::CloseTilt => Self::CloseTilt,
+                Cover::StopTilt => Self::StopTilt,
+                Cover::TiltPosition(position) => Self::Tilt(position.get()),
+            },
+            _ => return Err(ControlError::NotSupported),
+        })
     }
 }

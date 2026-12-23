@@ -5,13 +5,13 @@
 //! entities, with which unique ids, names, classes and units.
 
 use super::known::{Block, Known};
-use super::target::{COLDEST, Kind, Lamp, Target};
+use super::target::{COLDEST, Kind, Lamp, Target, WARMEST};
 use crate::models;
 use crate::thing::{
     self, Blind, Measure, PLATFORM, Reading, Shine, Thing, Warmth, attributes, measure, version,
     with_colons,
 };
-use crate::value::{at, plain, text};
+use crate::value::{at, byte, plain, text, whole};
 use crate::words::{self, Language, Words};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
@@ -430,7 +430,7 @@ impl<'a> View<'a> {
             0
         };
         let effect = part("effect").and_then(|place| {
-            let place = usize::try_from(crate::colors::whole(place)).ok()?;
+            let place = usize::try_from(whole(place)).ok()?;
             effects.get(place).copied()
         });
         let shine = Shine {
@@ -444,10 +444,12 @@ impl<'a> View<'a> {
                     0
                 },
             brightness: level.map(thing::from_percent),
-            kelvin: part("colorTemp").map(|kelvin| kelvin.clamp(f64::from(warmest), 6500.0)),
+            kelvin: part("colorTemp")
+                .and_then(|kelvin| u32::try_from(whole(kelvin)).ok())
+                .map(|kelvin| kelvin.clamp(warmest, 6500)),
             whites: lamp.whites,
-            rgb: rgb.map(|((red, green), blue)| [red, green, blue]),
-            white: part("white"),
+            rgb: rgb.map(|((red, green), blue)| (byte(red), byte(green), byte(blue))),
+            white: part("white").map(byte),
             effects: lamp.effects,
             effect,
         };
@@ -466,7 +468,7 @@ impl<'a> View<'a> {
             return;
         };
         let has_position = self.settings(block)["positioning"] == json!(true);
-        let position = known.number(block, "rollerPos").map(crate::colors::whole);
+        let position = known.number(block, "rollerPos").map(whole);
         let state = match (moves, position) {
             ("open", _) => "opening",
             ("close", _) => "closing",
@@ -662,7 +664,7 @@ impl<'a> View<'a> {
         };
         let degrees = |name: &str| known.number(block, name).filter(|degrees| *degrees < 999.0);
         let target = degrees("targetTemp");
-        let mode = known.number(device, "mode").map(crate::colors::whole);
+        let mode = known.number(device, "mode").map(whole);
         let is_off = mode.is_none() || target.is_none_or(|target| target <= COLDEST);
         let settings = &known.settings["thermostats"][block.channel.unwrap_or(0)];
         let own = at(settings, &["schedule_profile_names"]).and_then(Value::as_array);
@@ -675,7 +677,7 @@ impl<'a> View<'a> {
         let preset = preset.and_then(|place| presets.get(place)).cloned();
         let warmth = Warmth {
             modes: vec!["off", "heat"],
-            range: (COLDEST, 31.0),
+            range: (COLDEST, WARMEST),
             step: 0.5,
             features: thing::CLIMATE_TARGET
                 | thing::CLIMATE_PRESET

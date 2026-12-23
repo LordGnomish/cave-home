@@ -57,6 +57,20 @@ pub fn plain(value: &Value) -> Option<String> {
     }
 }
 
+/// The whole number next to `value`, from the middle to the even one, as
+/// Python rounds. 0 for what is none.
+pub fn whole(value: f64) -> i64 {
+    // Written and read, because a cast would say nothing about what is beyond.
+    format!("{:.0}", value.round_ties_even())
+        .parse()
+        .unwrap_or(0)
+}
+
+/// The same for a part of a colour, from 0 to 255.
+pub fn byte(value: f64) -> u8 {
+    u8::try_from(whole(value).clamp(0, 255)).unwrap_or_default()
+}
+
 /// `value` divided by a thousand, with three places more than it had
 /// (`SensorEntity.state`, `components/sensor/__init__.py`, release 2026.5.2).
 pub fn thousandth(value: f64) -> String {

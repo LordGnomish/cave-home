@@ -306,7 +306,12 @@ impl Inner {
     fn changes(&self, key: &str, news: Value) {
         {
             let mut model = self.model.lock();
-            lay_over(&mut model.status[key], &news);
+            let made = model.components.iter_mut().find(|made| made["key"] == key);
+            let status = match made {
+                Some(made) => &mut made["status"],
+                None => &mut model.status[key],
+            };
+            lay_over(status, &news);
         }
         let params = json!({"ts": 1_700_000_100.5, key: news});
         self.tell("NotifyStatus", params);
@@ -317,7 +322,11 @@ impl Inner {
         let id = params["id"].as_u64().unwrap_or_default();
         let (part, verb) = method.split_once('.').unwrap_or_default();
         let key = format!("{}:{id}", part.to_lowercase());
-        let is_there = |key: &str| self.model.lock().status[key].is_object();
+        let is_there = |key: &str| {
+            let model = self.model.lock();
+            let mut made = model.components.iter();
+            model.status[key].is_object() || made.any(|made| made["key"] == key)
+        };
         match (part, verb) {
             ("Shelly", "GetDeviceInfo") => Ok(self.model.lock().info.clone()),
             ("Shelly", "GetConfig") => Ok(self.model.lock().config.clone()),

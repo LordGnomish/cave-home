@@ -12,6 +12,7 @@ use crate::shown::Press;
 use crate::thing;
 use crate::value::plain;
 use crate::{Address, Trouble};
+use cave_home_hub::Refused;
 use serde_json::Value;
 use std::convert::Infallible;
 use tokio::time::Instant;
@@ -108,7 +109,7 @@ impl Keeper {
         }
         known.learn(status);
         self.known = Some(Known::First(known));
-        self.show_first()?;
+        self.show()?;
         // What has no value at the moment may have one again. But a relay that
         // is a lamp now, or half of a blind, is not a switch any more.
         self.shown.forget(&mac, |domain, unique_id| {
@@ -146,14 +147,6 @@ impl Keeper {
         Ok(())
     }
 
-    fn show_first(&mut self) -> Result<(), End> {
-        if let (Some(Known::First(known)), Some(address)) = (&self.known, &self.address) {
-            let things = things::things(known, &address.to_string(), self.shown.language);
-            self.shown.show(things)?;
-        }
-        Ok(())
-    }
-
     /// Whether the device tells of changes by itself.
     fn tells(&self, plan: &Plan) -> bool {
         let Some(Known::First(known)) = &self.known else {
@@ -176,6 +169,12 @@ impl Keeper {
 
     /// Ask the device how it is.
     async fn look_first(&mut self, address: &Address, plan: &mut Plan) -> Result<(), End> {
+        if plan.in_doubt {
+            // It was away for a moment. Another device may be there now, which
+            // is not to be told a password.
+            let hello = ask(address, "/shelly", None, self.pace().answer).await?;
+            self.is_still(&hello["mac"])?;
+        }
         if !self.tells(plan) {
             self.ask_by_message(address).await;
         }
@@ -189,6 +188,7 @@ impl Keeper {
         match said {
             Ok((status, is_newest)) => {
                 plan.in_doubt = false;
+                self.is_still(&status["mac"])?;
                 self.takes(plan, |known| {
                     if is_newest {
                         known.learn(status);
@@ -206,6 +206,15 @@ impl Keeper {
                 Ok(())
             }
             Err(why) => Err(why.into()),
+        }
+    }
+
+    /// Whether `mac`, if it is one, is that of the device.
+    fn is_still(&self, mac: &Value) -> Result<(), End> {
+        let known = self.known.as_ref().map(Known::mac);
+        match mac.as_str().and_then(thing::mac) {
+            Some(mac) if known != Some(&mac) => Err(End::Again),
+            _ => Ok(()),
         }
     }
 
@@ -234,22 +243,49 @@ impl Keeper {
 
     /// The device has told how it is.
     fn hears_first(&mut self, said: &coap::Said, plan: &mut Plan) -> Result<(), End> {
-        let now = Instant::now();
-        self.heard = now;
         if said.is_by_itself {
-            plan.told = Some(now);
+            plan.told = Some(Instant::now());
         }
-        self.takes(plan, |known| {
-            known.is_now(&said.text);
-        })
+        self.has_told(said)?;
+        self.plan_reading(plan);
+        Ok(())
     }
 
-    /// Change what is known, and have the home show it.
+    /// The device has told how it is, also when nobody is talking to it.
+    pub(super) fn has_told(&mut self, said: &coap::Said) -> Result<(), Refused> {
+        self.change(|known| {
+            known.is_now(&said.text);
+        })?;
+        self.has_spoken();
+        Ok(())
+    }
+
+    /// Change what is known, and plan what follows from it.
     fn takes(
         &mut self,
         plan: &mut Plan,
         change: impl FnOnce(&mut known::Known),
     ) -> Result<(), End> {
+        self.change(change)?;
+        self.plan_reading(plan);
+        Ok(())
+    }
+
+    /// Read the settings soon if they have changed.
+    fn plan_reading(&self, plan: &mut Plan) {
+        let revision = self.revision();
+        if revision == plan.revision {
+            return;
+        }
+        // The first number it says is only that.
+        if plan.revision.is_some() {
+            plan.read_at = Some(Instant::now() + self.pace().settle);
+        }
+        plan.revision = revision;
+    }
+
+    /// Change what is known, and have the home show it.
+    fn change(&mut self, change: impl FnOnce(&mut known::Known)) -> Result<(), Refused> {
         let Some(Known::First(known)) = &mut self.known else {
             return Ok(());
         };
@@ -266,16 +302,8 @@ impl Keeper {
                 generation: 1,
             })
             .collect();
-        let revision = known.revision();
-        if revision != plan.revision {
-            plan.revision = revision;
-            plan.read_at = Some(Instant::now() + self.pace().settle);
-        }
-        self.show_first()?;
-        for press in &presses {
-            self.shown.press(press)?;
-        }
-        Ok(())
+        self.show()?;
+        presses.iter().try_for_each(|press| self.shown.press(press))
     }
 
     /// Have the device do what somebody waits for. What it answers is how it is
@@ -296,7 +324,7 @@ impl Keeper {
         let answer = match self.get_and_hear(address, &path, plan).await {
             Ok(answer) => answer,
             Err(end) => {
-                waiting.is_done(Err(NotDone::NoAnswer));
+                waiting.hears(Err(NotDone::NoAnswer));
                 return Err(end);
             }
         };
@@ -304,11 +332,11 @@ impl Keeper {
             Ok(said) => {
                 let part = waiting.order.part.clone();
                 let shown = self.takes(plan, |known| known.is_answered(&part, &said));
-                waiting.is_done(Ok(()));
+                waiting.hears(Ok(()));
                 shown
             }
             Err(NoAnswer::Silence) => {
-                waiting.is_done(Err(NotDone::NoAnswer));
+                waiting.hears(Err(NotDone::NoAnswer));
                 // Whether it is still there has to be asked.
                 if self.sleeps().is_none() {
                     plan.in_doubt = true;
@@ -317,11 +345,11 @@ impl Keeper {
                 Ok(())
             }
             Err(NoAnswer::Password) => {
-                waiting.is_done(Err(NotDone::Password));
+                waiting.hears(Err(NotDone::Password));
                 Err(End::Trouble(Trouble::WrongPassword))
             }
             Err(NoAnswer::Strange | NoAnswer::Refused) => {
-                waiting.is_done(Err(NotDone::NotTaken));
+                waiting.hears(Err(NotDone::NotTaken));
                 Ok(())
             }
         }

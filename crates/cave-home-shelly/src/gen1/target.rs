@@ -3,8 +3,9 @@
 //! parameters (`components/shelly/{light,switch,cover,climate}.py`, release
 //! 2026.5.2).
 
-use crate::orders::{Color, Glow, NotDone, Order, Wish};
+use crate::orders::{Color, Glow, NotDone, Order, Setting, Wish};
 use crate::thing::{fields, percent};
+use crate::value::whole;
 use serde_json::{Value, json};
 
 /// The part of a device a wish goes to.
@@ -56,8 +57,11 @@ pub struct Lamp {
 /// (`BLOCK_MAX_TRANSITION_TIME_MS`).
 const LONGEST: f64 = 5.0;
 
-/// As warm as a thermostat is when it is off (`SHTRV_01_TEMPERATURE_SETTINGS`).
+/// As warm as a thermostat is when it is off, and as warm as it gets
+/// (`SHTRV_01_TEMPERATURE_SETTINGS`).
 pub const COLDEST: f64 = 4.0;
+pub const WARMEST: f64 = 31.0;
+const RANGE: std::ops::RangeInclusive<f64> = COLDEST..=WARMEST;
 
 impl Target {
     /// What the device is asked for so that it is as `wish` says.
@@ -96,10 +100,12 @@ impl Target {
                     )
                 };
                 match wish {
-                    Wish::Temperature(degrees) => warm(*degrees),
-                    Wish::Mode(mode) if mode == "off" => warm(COLDEST),
-                    Wish::Mode(mode) if mode == "heat" => warm(*last),
-                    Wish::Preset(name) => {
+                    Wish::Set(Setting::Temperature(degrees)) if RANGE.contains(degrees) => {
+                        warm(*degrees)
+                    }
+                    Wish::Set(Setting::HvacMode(mode)) if mode == "off" => warm(COLDEST),
+                    Wish::Set(Setting::HvacMode(mode)) if mode == "heat" => warm(*last),
+                    Wish::Set(Setting::PresetMode(name)) => {
                         let place = presets.iter().position(|preset| preset == name);
                         match place.ok_or(NotDone::CannotDoThat)? {
                             0 => (json!({"schedule": 0}), vec!["preset"]),
@@ -113,10 +119,9 @@ impl Target {
                 }
             }
             Kind::Valve => match wish {
-                Wish::Number(position) if (0.0..=100.0).contains(position) => (
-                    json!({"pos": crate::colors::whole(*position)}),
-                    vec!["valve"],
-                ),
+                Wish::Set(Setting::Number(position)) if (0.0..=100.0).contains(position) => {
+                    (json!({"pos": whole(*position)}), vec!["valve"])
+                }
                 _ => return Err(NotDone::CannotDoThat),
             },
         };
@@ -190,7 +195,7 @@ impl Lamp {
     fn with_transition(&self, params: &mut Value, seconds: Option<f64>) {
         if let Some(seconds) = seconds.filter(|_| self.has_transition) {
             let milliseconds = seconds.clamp(0.0, LONGEST) * 1000.0;
-            params["transition"] = json!(crate::colors::whole(milliseconds));
+            params["transition"] = json!(whole(milliseconds));
         }
     }
 }

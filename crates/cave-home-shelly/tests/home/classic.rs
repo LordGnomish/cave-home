@@ -53,6 +53,7 @@ impl Model {
                 "name": null, "coiot": {"enabled": true, "update_period": 15, "peer": ""},
             }),
             status: json!({
+                "mac": mac,
                 "update": {
                     "status": "idle", "has_update": false,
                     "old_version": "20230913-112003/v1.14.0-gcb84623",

@@ -2,9 +2,11 @@
 //! One function of a device in the words of the home, whatever generation the
 //! device is of.
 
-use crate::value::{Fields, at, number, plain, text, thousandth};
-use crate::words::{Language, Words};
-use crate::{colors, gen1, gen2};
+use crate::value::{Fields, at, byte, plain, text, thousandth, whole};
+use crate::words::Words;
+use crate::{gen1, gen2};
+use cave_home_hub::color;
+use cave_home_hub::feature::{cover, light};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
 
@@ -159,11 +161,6 @@ pub mod measure {
     pub const VOLTAGE: Measure = Measure::now(words::VOLTAGE, "voltage", "V");
 }
 
-/// `device` with `part` behind it.
-pub fn named(device: &str, part: Words, language: Language) -> String {
-    format!("{device} {}", language.of(part))
-}
-
 /// The names and values of `value`, which is an object.
 pub fn attributes(value: Value) -> Attributes {
     match value {
@@ -171,11 +168,6 @@ pub fn attributes(value: Value) -> Attributes {
         _ => Attributes::new(),
     }
 }
-
-/// `TRANSITION` and `EFFECT` of a light (`LightEntityFeature`,
-/// `components/light/const.py`).
-pub const TRANSITION: u32 = 32;
-pub const EFFECT: u32 = 4;
 
 /// How a light shines, in the form of Home Assistant.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -188,11 +180,11 @@ pub struct Shine {
     pub features: u32,
     /// From 0 to 255.
     pub brightness: Option<i64>,
-    pub kelvin: Option<f64>,
+    pub kelvin: Option<u32>,
     /// The warmest and the coldest white it has.
     pub whites: Option<(u32, u32)>,
-    pub rgb: Option<[f64; 3]>,
-    pub white: Option<f64>,
+    pub rgb: Option<(u8, u8, u8)>,
+    pub white: Option<u8>,
     pub effects: Option<&'static [&'static str]>,
     pub effect: Option<&'static str>,
 }
@@ -219,36 +211,44 @@ impl Shine {
             has("min_color_temp_kelvin", json!(warmest));
             has("max_color_temp_kelvin", json!(coldest));
             let kelvin = self.kelvin.filter(|_| mode == Some("color_temp"));
-            has("color_temp_kelvin", json!(kelvin.map(colors::whole)));
+            has("color_temp_kelvin", json!(kelvin));
         }
         if self.modes == ["onoff"] || self.modes == ["brightness"] {
             return shown;
         }
-        let rgbw = self.rgb.zip(self.white).map(|([r, g, b], w)| [r, g, b, w]);
+        let rgbw = self.rgb.zip(self.white).map(|((r, g, b), w)| (r, g, b, w));
+        // Its forms, each worked out as there (`_light_internal_convert_color`).
+        let of_rgb = |(r, g, b)| {
+            (
+                color::rgb_to_hs(r, g, b),
+                (r, g, b),
+                color::rgb_to_xy(r, g, b),
+            )
+        };
         let forms = match mode {
-            Some("rgb") => self.rgb.map(colors::of_rgb),
-            Some("rgbw") => rgbw.map(colors::of_rgbw),
-            Some("color_temp") => self.kelvin.map(colors::of_kelvin),
+            Some("rgb") => self.rgb.map(of_rgb),
+            Some("rgbw") => rgbw.map(|(r, g, b, w)| of_rgb(color::rgbw_to_rgb(r, g, b, w))),
+            Some("color_temp") => self.kelvin.map(|kelvin| {
+                let (h, s) = color::kelvin_to_hs(kelvin);
+                ((h, s), color::hs_to_rgb(h, s), color::hs_to_xy(h, s))
+            }),
             _ => None,
         };
-        let forms = forms.unwrap_or([Value::Null, Value::Null, Value::Null]);
-        for (name, value) in ["hs_color", "rgb_color", "xy_color"].into_iter().zip(forms) {
-            has(name, value);
-        }
+        has("hs_color", json!(forms.map(|(hs, ..)| hs)));
+        has("rgb_color", json!(forms.map(|(_, rgb, _)| rgb)));
+        has("xy_color", json!(forms.map(|(.., xy)| xy)));
         if self.modes.contains(&"rgbw") {
-            let rgbw = rgbw.filter(|_| mode == Some("rgbw"));
-            let rgbw = rgbw.map(|parts| parts.map(colors::whole));
-            has("rgbw_color", json!(rgbw));
+            has("rgbw_color", json!(rgbw.filter(|_| mode == Some("rgbw"))));
         }
         shown
     }
 }
 
-/// The three numbers in the list at `path`.
-pub fn three(value: &Value, path: &[&str]) -> Option<[f64; 3]> {
+/// Red, green and blue in the list at `path`.
+pub fn three(value: &Value, path: &[&str]) -> Option<(u8, u8, u8)> {
     let list = at(value, path)?.as_array()?;
     match list.as_slice() {
-        [r, g, b] => Some([r.as_f64()?, g.as_f64()?, b.as_f64()?]),
+        [r, g, b] => Some((byte(r.as_f64()?), byte(g.as_f64()?), byte(b.as_f64()?))),
         _ => None,
     }
 }
@@ -256,7 +256,7 @@ pub fn three(value: &Value, path: &[&str]) -> Option<[f64; 3]> {
 /// The brightness from 0 to 255 for a device that counts in percent
 /// (`percentage_to_brightness`, `components/shelly/utils.py`).
 pub fn from_percent(percent: f64) -> i64 {
-    colors::whole(255.0 * percent / 100.0)
+    whole(255.0 * percent / 100.0)
 }
 
 /// And back (`brightness_to_percentage`). The darkest there is, is 1 and not
@@ -267,11 +267,13 @@ pub fn percent(brightness: u8) -> u8 {
         .clamp(1, 100)
 }
 
-/// What a blind can do (`CoverEntityFeature`, `components/cover/const.py`):
-/// open, close and stop; go to a position; and the same for its slats.
-pub const COVER_BASE: u32 = 1 | 2 | 8;
-pub const COVER_POSITION: u32 = 4;
-pub const COVER_TILT: u32 = 16 | 32 | 64 | 128;
+/// What every blind can do, and what those can do that know where they are, or
+/// that have slats.
+pub const COVER_BASE: u32 = cover::OPEN | cover::CLOSE | cover::STOP;
+pub const COVER_POSITION: u32 = cover::SET_POSITION;
+pub const COVER_TILT: u32 =
+    cover::OPEN_TILT | cover::CLOSE_TILT | cover::STOP_TILT | cover::SET_TILT_POSITION;
+pub use light::{EFFECT, TRANSITION};
 
 /// How a blind is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,11 +399,6 @@ pub fn with_colons(mac: &str) -> String {
 pub fn mac(text: &str) -> Option<String> {
     let is_one = text.len() == 12 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
     is_one.then(|| text.to_ascii_uppercase())
-}
-
-/// A whole number that a device says, `None` if it says -1 for not knowing it.
-pub fn known_number(value: &Value, path: &[&str], unknown: f64) -> Option<f64> {
-    number(value, path).filter(|value| (value - unknown).abs() > f64::EPSILON)
 }
 
 /// Fields out of what `json!` makes.

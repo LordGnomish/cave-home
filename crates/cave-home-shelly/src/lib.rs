@@ -3,12 +3,12 @@
 
 mod adapter;
 mod address;
-mod colors;
 mod config;
 mod doors;
 mod gen1;
 mod gen2;
 mod keeper;
+mod memory;
 mod models;
 mod net;
 mod orders;
@@ -23,6 +23,7 @@ pub use adapter::{DeviceStatus, NoRuntime, Shelly};
 pub use address::{Address, NoAddress};
 pub use config::{Changes, Pace, Password, ShellyConfig, ShellyDevice};
 pub use gen2::things::LEAK as LEAK_SENSOR;
+pub use orders::Setting;
 pub use trouble::Trouble;
 pub use words::Language;
 

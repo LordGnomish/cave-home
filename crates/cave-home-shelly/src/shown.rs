@@ -5,8 +5,9 @@ use crate::orders::{Orders, Way};
 use crate::thing::{PLATFORM, Reading, Target, Thing};
 use crate::words::Language;
 use cave_home_hub::{Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, Refused};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -24,7 +25,11 @@ pub struct Shown {
     pub language: Language,
     orders: Arc<Orders>,
     entities: BTreeMap<Key, Entity>,
+    ways: Ways,
 }
+
+/// The way to each entity that takes commands, by its id.
+pub type Ways = Arc<Mutex<HashMap<String, Arc<Way>>>>;
 
 struct Entity {
     id: String,
@@ -50,12 +55,13 @@ pub struct Press {
 }
 
 impl Shown {
-    pub fn new(home: Home, language: Language, orders: Arc<Orders>) -> Self {
+    pub fn new(home: Home, language: Language, orders: Arc<Orders>, ways: Ways) -> Self {
         Self {
             home,
             language,
             orders,
             entities: BTreeMap::new(),
+            ways,
         }
     }
 
@@ -94,11 +100,15 @@ impl Shown {
         let mut entity = match before {
             Some(before) if before.added == new && before.target == thing.target => before,
             before => {
-                let control = thing.target.clone().map(|target| {
+                let way = thing.target.clone().map(|target| {
                     let orders = self.orders.clone();
-                    Arc::new(Way { target, orders }) as Arc<dyn Control>
+                    Arc::new(Way { target, orders })
                 });
+                let control = way.clone().map(|way| way as Arc<dyn Control>);
                 let id = self.home.add_entity(new.clone(), control)?;
+                if let Some(way) = way {
+                    self.ways.lock().insert(id.clone(), way);
+                }
                 let (reported, pressed) = before
                     .map(|before| (before.reported, before.pressed))
                     .unwrap_or_default();
@@ -153,6 +163,7 @@ impl Shown {
             }
         }
         for id in &gone {
+            self.ways.lock().remove(id);
             match self.home.remove_entity(id) {
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 _ => self.entities.retain(|_, entity| entity.id != *id),

@@ -10,13 +10,13 @@
 //! well it receives the network, how long it has been on) is left out.
 
 use super::known::Known;
-use super::target::{Kind, Target};
+use super::target::{Kind, Target, VALVE, WALL};
 use crate::models;
 use crate::thing::{
     self, Blind, Measure, PLATFORM, Reading, Shine, Thing, Warmth, attributes, measure, own_name,
     with_colons,
 };
-use crate::value::{at, is_yes, number, text};
+use crate::value::{at, byte, is_yes, number, text, whole};
 use crate::words::{self, Language, Words};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
@@ -792,7 +792,7 @@ impl View<'_> {
             let is_on = is_yes(status, &["enable"]);
             let warmth = Warmth {
                 modes: vec!["off", mode],
-                range: (5.0, 35.0),
+                range: (*WALL.start(), *WALL.end()),
                 step: 0.5,
                 features: thing::CLIMATE_TARGET | thing::CLIMATE_OFF | thing::CLIMATE_ON,
                 now: number(status, &["current_C"]),
@@ -846,7 +846,7 @@ impl View<'_> {
             let is_open = number(status, &["pos"]).is_some_and(|position| position > 0.0);
             let warmth = Warmth {
                 modes: vec!["heat"],
-                range: (4.0, 30.0),
+                range: (*VALVE.start(), *VALVE.end()),
                 step: 0.1,
                 features: thing::CLIMATE_TARGET | thing::CLIMATE_ON,
                 now: number(status, &["current_C"]),
@@ -915,9 +915,9 @@ fn shine(kind: &str, status: &Value, settings: &Value) -> Shine {
         mode,
         features: thing::TRANSITION,
         brightness: number(status, &["brightness"]).map(thing::from_percent),
-        kelvin: number(status, &["ct"]),
+        kelvin: number(status, &["ct"]).and_then(|kelvin| u32::try_from(whole(kelvin)).ok()),
         rgb: thing::three(status, &["rgb"]),
-        white: number(status, &["white"]),
+        white: number(status, &["white"]).map(byte),
         effects: None,
         effect: None,
     }

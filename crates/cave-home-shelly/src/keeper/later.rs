@@ -7,7 +7,7 @@ use crate::Trouble;
 use crate::gen2::auth::Digest;
 use crate::gen2::known::{self, Info, mac_in};
 use crate::gen2::line::{Failure, Line, Said};
-use crate::gen2::things::{self, PRESSES};
+use crate::gen2::things::PRESSES;
 use crate::orders::{NotDone, Waiting};
 use crate::places::News;
 use crate::shown::Press;
@@ -329,7 +329,7 @@ impl Keeper {
             return Ok(());
         };
         let revision = known.revisions().1;
-        if revision != talk.revision {
+        if revision != talk.revision && revision.is_some() {
             talk.revision = revision;
             self.read_soon(talk);
         }
@@ -347,15 +347,18 @@ impl Keeper {
         if !known.moving().is_empty() && talk.move_at.is_none() {
             talk.move_at = Some(Instant::now() + self.pace().moving);
         }
-        let address = self.address.as_ref().map(ToString::to_string);
-        let things = things::things(known, address.as_deref(), self.shown.language);
-        Ok(self.shown.show(things)?)
+        Ok(self.show()?)
     }
 
     /// The device has told something by itself.
     fn hear(&mut self, talk: &mut Talk, method: &str, mut params: Fields) -> Result<(), End> {
-        self.heard = Instant::now();
         params.remove("ts");
+        self.apply(talk, method, params)?;
+        self.has_spoken();
+        Ok(())
+    }
+
+    fn apply(&mut self, talk: &mut Talk, method: &str, params: Fields) -> Result<(), End> {
         match method {
             "NotifyStatus" | "NotifyFullStatus" => {
                 if let Some(coming) = &mut talk.coming {
@@ -407,16 +410,16 @@ impl Keeper {
     async fn carry_out(&mut self, talk: &mut Talk, waiting: Waiting) -> Result<(), End> {
         let (method, params) = (waiting.order.to.clone(), waiting.order.params.clone());
         match self.call(talk, &method, Some(params)).await {
-            Ok(Ok(_)) => waiting.is_done(Ok(())),
+            Ok(Ok(_)) => waiting.hears(Ok(())),
             Ok(Err(failure)) => {
                 tracing::debug!(
                     target: crate::LOG,
                     "{method} was not taken: {} ({})", failure.message, failure.code
                 );
-                waiting.is_done(Err(NotDone::NotTaken));
+                waiting.hears(Err(NotDone::NotTaken));
             }
             Err(end) => {
-                waiting.is_done(Err(match end {
+                waiting.hears(Err(match end {
                     End::Trouble(Trouble::WrongPassword | Trouble::NoPassword) => NotDone::Password,
                     _ => NotDone::NoAnswer,
                 }));
@@ -453,7 +456,6 @@ impl Keeper {
         // Once more with the password.
         for _ in 0..2 {
             let auth = talk.digest.as_mut().and_then(Digest::next);
-            let had_password = auth.is_some();
             let asking = talk.line.ask(method, params.clone(), auth, within);
             let id = asking.await.ok_or_else(gone)?;
             let answer = loop {
@@ -478,8 +480,6 @@ impl Keeper {
             if !digest.learn(&failure.message) {
                 break;
             }
-            // An old number of the device is as good as none.
-            let _ = had_password;
         }
         Err(End::Trouble(Trouble::WrongPassword))
     }

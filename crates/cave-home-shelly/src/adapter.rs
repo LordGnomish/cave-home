@@ -3,9 +3,12 @@
 
 use crate::doors::{self, Ear};
 use crate::keeper::Keeper;
+use crate::memory::Memory;
+use crate::orders::Wish;
 use crate::places::Places;
-use crate::{Address, LOG, Language, Pace, ShellyConfig, ShellyDevice, Trouble};
-use cave_home_hub::Home;
+use crate::shown::Ways;
+use crate::{Address, LOG, Language, Pace, Setting, ShellyConfig, ShellyDevice, Trouble};
+use cave_home_hub::{ControlError, Home};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
@@ -40,6 +43,8 @@ pub struct Shared {
     pub ear: Option<Ear>,
     /// At which door of the hub battery sensors call.
     pub visitors: Option<u16>,
+    pub memory: Option<Memory>,
+    pub ways: Ways,
     pub statuses: Mutex<BTreeMap<usize, DeviceStatus>>,
 }
 
@@ -100,6 +105,8 @@ impl Shelly {
             places: Places::default(),
             ear,
             visitors: visitors.map(|address| address.port()),
+            memory: config.memory.map(Memory::open),
+            ways: Ways::default(),
             statuses: Mutex::default(),
         });
         let mut running = Vec::new();
@@ -114,11 +121,31 @@ impl Shelly {
         if let Some(listener) = listener {
             running.push(runtime.spawn(doors::receive(listener, shared.clone(), stopped.clone())));
         }
+        let kept = shared.memory.as_ref().map(Memory::all).unwrap_or_default();
+        let (mut told, found): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(|kept| kept.address.is_some());
         let mut seen = HashSet::new();
         let devices = config.devices.into_iter();
         for device in devices.filter(|device: &ShellyDevice| seen.insert(device.address.clone())) {
-            let keeper = Keeper::of(shared.clone(), device);
+            let address = Some(device.address.to_string());
+            let mut keeper = Keeper::of(shared.clone(), device);
+            if let Some(place) = told.iter().position(|kept| kept.address == address) {
+                keeper = keeper.with(told.swap_remove(place));
+            }
             running.push(runtime.spawn(keeper.run(stopped.clone())));
+        }
+        // Without a door they cannot come back.
+        for kept in found.into_iter().filter(|_| visitors.is_some()) {
+            let keeper = Keeper::of_known(shared.clone(), kept);
+            running.push(runtime.spawn(keeper.run(stopped.clone())));
+        }
+        if shared.memory.is_some() {
+            let shared = shared.clone();
+            running.push(runtime.spawn(async move {
+                if let Some(memory) = &shared.memory {
+                    memory.write(stopped).await;
+                }
+            }));
         }
         Ok(Self {
             stop,
@@ -126,6 +153,20 @@ impl Shelly {
             shared,
             visitors,
         })
+    }
+
+    /// Set the thermostat, the number, the choice or the text `entity_id`.
+    ///
+    /// The home has no services for these yet, so this is the way to them until
+    /// it has. It is answered when the device has taken it.
+    ///
+    /// # Errors
+    /// The device has not taken it, or this is nothing of a Shelly device, or
+    /// nothing that can do that.
+    pub async fn set(&self, entity_id: &str, setting: Setting) -> Result<(), ControlError> {
+        let way = self.shared.ways.lock().get(entity_id).cloned();
+        let way = way.ok_or(ControlError::NotSupported)?;
+        way.ask(Wish::Set(setting)).await
     }
 
     /// How things are with the devices the hub was told about, in the order in
@@ -159,6 +200,9 @@ impl Shelly {
             if let Err(error) = one.await {
                 tracing::error!(target: LOG, "a part of the Shelly devices has ended: {error}");
             }
+        }
+        if let Some(memory) = &self.shared.memory {
+            memory.save().await;
         }
     }
 }

@@ -78,6 +78,21 @@ impl Known {
         }
     }
 
+    /// The same with nothing in it that the home does not show.
+    pub fn for_file(&self) -> Self {
+        let shown = |all: &Value| {
+            let all = all.as_object().into_iter().flatten();
+            let shown = all.filter(|(key, _)| *key == "sys" || key.contains(':'));
+            let shown = shown.map(|(key, value)| (key.clone(), value.clone()));
+            Value::Object(shown.collect())
+        };
+        Self {
+            config: shown(&self.config),
+            status: shown(&self.status),
+            ..self.clone()
+        }
+    }
+
     /// The name of the device, or what it calls itself.
     pub fn name(&self) -> &str {
         text(&self.config, &["sys", "device", "name"]).unwrap_or(&self.info.id)

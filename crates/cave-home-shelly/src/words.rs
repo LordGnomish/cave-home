@@ -31,7 +31,6 @@ pub const APPARENT_POWER: Words = ["Apparent power", "Scheinleistung", "Görün�
 pub const BATTERY: Words = ["Battery", "Batterie", "Pil"];
 pub const BRIGHTNESS: Words = ["Brightness level", "Lichtverhältnisse", "Işık durumu"];
 pub const BUTTON: Words = ["Button", "Taste", "Düğme"];
-pub const CABLE_UNPLUGGED: Words = ["Cable unplugged", "Kabel ausgesteckt", "Kablo çıkık"];
 pub const CALIBRATION: Words = ["Calibration", "Kalibrierung", "Kalibrasyon"];
 pub const CHANNEL: Words = ["Channel", "Kanal", "Kanal"];
 pub const COVER: Words = ["Blind", "Rollladen", "Panjur"];
@@ -86,7 +85,6 @@ pub const PULSE_COUNTER_VALUE: Words = [
     "Impulszählerwert",
     "Darbe sayacı değeri",
 ];
-pub const RESTART: Words = ["Restart", "Neustart", "Yeniden başlat"];
 pub const SMOKE: Words = ["Smoke", "Rauch", "Duman"];
 pub const SWITCH: Words = ["Switch", "Schalter", "Anahtar"];
 pub const TEMPERATURE: Words = ["Temperature", "Temperatur", "Sıcaklık"];

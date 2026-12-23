@@ -7,7 +7,7 @@
 
 use super::target::COLDEST;
 use crate::thing::mac;
-use crate::value::{at, is_yes, text};
+use crate::value::{Fields, at, is_yes, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -62,11 +62,6 @@ impl Info {
             .and_then(|day| day.parse::<u32>().ok());
         day.is_none_or(|day| day >= FIRST_DAY)
     }
-
-    /// The end of its MAC address, by which its messages are told apart.
-    pub fn short_mac(&self) -> &str {
-        self.mac.get(6..).unwrap_or_default()
-    }
 }
 
 /// A part of a device.
@@ -91,10 +86,6 @@ impl Block {
     /// Whether it can have a value of this name.
     pub fn has(&self, name: &str) -> bool {
         self.values.contains_key(name)
-    }
-
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.values.keys().map(String::as_str)
     }
 }
 
@@ -166,6 +157,33 @@ impl Known {
         let own = text(&self.settings, &["name"]);
         let own = own.or_else(|| text(&self.settings, &["device", "hostname"]));
         own.map_or_else(|| format!("shelly-{}", self.info.mac), str::to_owned)
+    }
+
+    /// The same with nothing in it that the home does not show.
+    pub fn for_file(&self) -> Self {
+        const SHOWN: [&str; 11] = [
+            "name",
+            "device",
+            "mode",
+            "sleep_mode",
+            "coiot",
+            "relays",
+            "lights",
+            "inputs",
+            "rollers",
+            "thermostats",
+            "external_power",
+        ];
+        let settings = self.settings.as_object().into_iter().flatten();
+        let settings: Fields = settings
+            .filter(|(name, _)| SHOWN.contains(&name.as_str()))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        Self {
+            settings: Value::Object(settings),
+            status: Value::Null,
+            ..self.clone()
+        }
     }
 
     /// What it calls itself in the network.

@@ -287,7 +287,10 @@ async fn a_password_goes_only_to_the_device_it_is_for() -> TestResult {
     hub.until_it_is("switch.washer", "off").await?;
     // Another device has its address now.
     washer.unplug().await;
-    washer.with(|model| model.shelly["mac"] = json!("00005E0053EE"));
+    washer.with(|model| {
+        model.shelly["mac"] = json!("00005E0053EE");
+        model.status["mac"] = json!("00005E0053EE");
+    });
     washer.plug_in_again().await?;
     let asked = washer.asked_for("/s").len();
     washer

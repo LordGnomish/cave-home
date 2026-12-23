@@ -3,9 +3,10 @@
 //! of its methods (`components/shelly/{light,switch,cover,climate,number,select,text}.py`, release
 //! 2026.5.2).
 
-use crate::orders::{Color, Glow, NotDone, Order, Wish};
+use crate::orders::{Color, Glow, NotDone, Order, Setting, Wish};
 use crate::thing::{fields, percent};
 use serde_json::{Value, json};
+use std::ops::RangeInclusive;
 
 /// The part of a device a wish goes to.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +53,11 @@ pub enum Kind {
 /// (`RPC_MIN_TRANSITION_TIME_SEC`).
 const SHORTEST: f64 = 0.5;
 
+/// How warm it can be told to be by a thermostat on the wall, and by a valve
+/// (`RPC_THERMOSTAT_SETTINGS`, `BLU_TRV_TEMPERATURE_SETTINGS`).
+pub const WALL: RangeInclusive<f64> = 5.0..=35.0;
+pub const VALVE: RangeInclusive<f64> = 4.0..=30.0;
+
 impl Target {
     /// What the device is asked for so that it is as `wish` says.
     pub fn orders(&self, wish: &Wish) -> Result<Vec<Order>, NotDone> {
@@ -65,9 +71,15 @@ impl Target {
             } => self.cover(*has_position, *has_slats, wish)?,
             Kind::Thermostat { mode } => {
                 let (config, sets) = match wish {
-                    Wish::Temperature(degrees) => (json!({"target_C": degrees}), "warmth"),
-                    Wish::Mode(wanted) if wanted == mode => (json!({"enable": true}), "on"),
-                    Wish::Mode(wanted) if wanted == "off" => (json!({"enable": false}), "on"),
+                    Wish::Set(Setting::Temperature(degrees)) if WALL.contains(degrees) => {
+                        (json!({"target_C": degrees}), "warmth")
+                    }
+                    Wish::Set(Setting::HvacMode(wanted)) if wanted == mode => {
+                        (json!({"enable": true}), "on")
+                    }
+                    Wish::Set(Setting::HvacMode(wanted)) if wanted == "off" => {
+                        (json!({"enable": false}), "on")
+                    }
                     _ => return Err(NotDone::CannotDoThat),
                 };
                 let mut config = config;
@@ -75,24 +87,24 @@ impl Target {
                 self.set("Thermostat.SetConfig", json!({"config": config}), &[sets])
             }
             Kind::Valve => match wish {
-                Wish::Temperature(degrees) => {
+                Wish::Set(Setting::Temperature(degrees)) if VALVE.contains(degrees) => {
                     let params = json!({
                         "method": "Trv.SetTarget", "params": {"id": 0, "target_C": degrees},
                     });
                     self.set("BluTRV.Call", params, &["warmth"])
                 }
                 // It is never off.
-                Wish::Mode(mode) if mode == "heat" => return Ok(Vec::new()),
+                Wish::Set(Setting::HvacMode(mode)) if mode == "heat" => return Ok(Vec::new()),
                 _ => return Err(NotDone::CannotDoThat),
             },
             Kind::Number { least, most } => match wish {
-                Wish::Number(number) if (*least..=*most).contains(number) => {
+                Wish::Set(Setting::Number(number)) if (*least..=*most).contains(number) => {
                     self.set("Number.Set", json!({"value": number}), &["value"])
                 }
                 _ => return Err(NotDone::CannotDoThat),
             },
             Kind::Choice(options) => match wish {
-                Wish::Option(name) => {
+                Wish::Set(Setting::Option(name)) => {
                     let option = options.iter().find(|(title, _)| title == name);
                     let (_, option) = option.ok_or(NotDone::CannotDoThat)?;
                     self.set("Enum.Set", json!({"value": option}), &["value"])
@@ -100,7 +112,9 @@ impl Target {
                 _ => return Err(NotDone::CannotDoThat),
             },
             Kind::Text => match wish {
-                Wish::Text(text) => self.set("Text.Set", json!({"value": text}), &["value"]),
+                Wish::Set(Setting::Text(text)) => {
+                    self.set("Text.Set", json!({"value": text}), &["value"])
+                }
                 _ => return Err(NotDone::CannotDoThat),
             },
         };
