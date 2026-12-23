@@ -7,6 +7,10 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 
+mod operators;
+pub(crate) mod pieces;
+mod python;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -125,26 +129,6 @@ impl Template {
             },
         );
 
-        // is_state(entity_id, state) -> bool
-        let sm_is_state = sm.clone();
-        env.add_function(
-            "is_state",
-            move |entity_id: &str, state: &str| -> Result<bool, JinjaError> {
-                Ok(sm_is_state.is_state(entity_id, state))
-            },
-        );
-
-        // state_attr(entity_id, attribute) -> attribute value or None
-        let sm_attr = sm;
-        env.add_function(
-            "state_attr",
-            move |entity_id: &str, attr: &str| -> Result<JinjaValue, JinjaError> {
-                Ok(lookup(&sm_attr, entity_id)
-                    .and_then(|s| s.attributes.get(attr).map(JinjaValue::from_serialize))
-                    .unwrap_or_else(|| JinjaValue::from(())))
-            },
-        );
-
         // now() -> ISO-8601 UTC timestamp string
         env.add_function("now", || -> Result<JinjaValue, JinjaError> {
             Ok(JinjaValue::from(iso_now()))
@@ -194,20 +178,7 @@ impl Template {
             },
         );
 
-        // float filter with HA semantics: numbers (integer or float) and
-        // numeric strings convert, anything else yields the default argument
-        // (`0.0` without one). `int` and `bool` are not overridden here.
-        env.add_filter(
-            "float",
-            |v: JinjaValue, default: Option<f64>| -> JinjaValue {
-                if let Some(s) = v.as_str() {
-                    if let Ok(parsed) = s.parse::<f64>() {
-                        return JinjaValue::from(parsed);
-                    }
-                }
-                JinjaValue::from(number_to_f64(&v).unwrap_or_else(|| default.unwrap_or(0.0)))
-            },
-        );
+        python::register(env, &sm);
     }
 
     /// Render the template and return the result string.
@@ -216,9 +187,12 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.async_render`
     pub fn render(&self, variables: &Value) -> HassResult<String> {
+        let written = operators::write(&self.src).ok_or_else(|| {
+            HassError::TemplateError("too many brackets stand inside one another".into())
+        })?;
         self.env
             .read()
-            .template_from_str(&self.src)
+            .template_from_str(&written.template)
             .and_then(|tmpl| tmpl.render(JinjaValue::from_serialize(variables)))
             .map_err(|e| HassError::TemplateError(e.to_string()))
     }
@@ -231,11 +205,23 @@ impl Template {
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
         let rendered = self.render(variables)?;
         let lower = rendered.trim().to_ascii_lowercase();
-        let is_number_but_zero = lower
-            .parse::<f64>()
-            .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
-        Ok(is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"))
+        Ok(
+            is_number_but_zero(&lower)
+                || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"),
+        )
     }
+}
+
+/// Whether `text` is a number other than 0 that is written the plain way:
+/// digits, with a sign and a point. `04` and `1e3` are texts for a trigger.
+///
+/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::_IS_NUMERIC`
+fn is_number_but_zero(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let is_digit = |b: u8| b.is_ascii_digit();
+    let is_plain = digits.bytes().all(|b| is_digit(b) || b == b'.')
+        && !(digits.starts_with('0') && digits.bytes().nth(1).is_some_and(is_digit));
+    is_plain && text.parse::<f64>().is_ok_and(|n| n.abs() > 0.0)
 }
 
 /// What templates can use, for a look at one before it ever runs. The answers
