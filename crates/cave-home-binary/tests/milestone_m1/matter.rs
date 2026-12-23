@@ -19,11 +19,15 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::thread;
 use std::time::Duration;
 use tokio::time::sleep;
 
 const LAMP: &str = "light.example_lamp";
 const DOOR: &str = "binary_sensor.example_lamp_door";
+
+/// The code of a device that is not in this network.
+const ELSEWHERE: &str = "02491107530";
 
 const SETTINGS: &str = "\
 automation:
@@ -145,6 +149,17 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     door_is_open(&lamp, true).await;
     is_so("the rule switches it on again", || Ok(is_on(&lamp))).await?;
 
+    // One that the home can show nothing of has a number and no name.
+    let odd = Device::start(Memory::new(0xFFF1, 0x8000)?, &network).await?;
+    let added = does(folder, &["matter", "add", DIGITS])?;
+    assert!(added.contains("belongs to your home now"), "{added}");
+    let known = does(folder, &["matter", "devices"])?;
+    let line = known.lines().find(|line| line.contains("nothing to show"));
+    let number = line.and_then(|line| line.split_whitespace().next());
+    let number = number.ok_or("no number")?;
+    does(folder, &["matter", "remove", number, "--yes"])?;
+    assert!(!odd.is_member());
+
     // Somebody is asked first, and thinks again.
     let remove = ["matter", "remove", LAMP];
     for answer in ["n\n", "", "what?\n"] {
@@ -201,6 +216,13 @@ async fn a_section_starts_it_without_a_device() -> TestResult {
     fs::write(folder.join("configuration.yaml"), "matter:\n")?;
     let home = Program::run(folder, &[]).await?;
     assert!(folder.join(FILE_NAME).exists());
-    home.stop().await?;
+    // The home stops while somebody waits for a device that is not there.
+    let place = folder.to_owned();
+    let waiting = thread::spawn(move || refuses(&place, &["matter", "add", ELSEWHERE], ""));
+    sleep(Duration::from_millis(500)).await;
+    let printed = home.stop().await?.join("\n");
+    assert!(!printed.contains("did not end in time"), "{printed}");
+    let why = waiting.join().map_err(|_| "it has failed")??;
+    assert!(why.contains("has stopped in the meantime"), "{why}");
     Ok(())
 }
