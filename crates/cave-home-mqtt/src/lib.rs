@@ -16,13 +16,14 @@
 //!   the mapping between 3.1.1 packets and the broker's 5.0 packets.
 //! * [`broker`] — the I/O-free decision core: topic-filter wildcard
 //!   matching (§4.7) + shared subscriptions (§4.8.2), retained store
-//!   (§3.3.1.3), per-client sessions with `QoS` 1/2 flow (§4.3),
+//!   (§3.3.1.3), per-client sessions with `QoS` 1/2 flow (§4.3), flow control
+//!   (§4.9) and an end (§3.1.2.11.2),
 //!   username/password + topic ACL, Last Will & Testament, and the
 //!   [`Broker`](broker::Broker) router that turns packets into
 //!   [`Action`](broker::Action)s. Pluggable automation
 //!   [`hooks`](broker::hooks).
 //! * [`limits`] — how many properties and topic filters the decoders take
-//!   in one packet.
+//!   in one packet, and how much the broker keeps in its sessions.
 //! * [`metrics`] — broker counters + Prometheus exposition.
 //! * [`bridge`] — Mosquitto-compatible bridge topic mapping.
 //! * [`runtime`] (feature `runtime`) — async TCP / TLS / WebSocket
