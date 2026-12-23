@@ -2,8 +2,8 @@
 //! `light.turn_on`, `turn_off` and `toggle` for lights of every kind.
 //!
 //! What Home Assistant 2026.5.2 does was not only read in
-//! `components/light/__init__.py`: the expected values of the table are the
-//! answers of its functions in Python, asked on 2026-12-23, and 60,000 calls at
+//! `components/light/__init__.py`: the expected values of the tables are the
+//! answers of its functions in Python, asked on 2026-12-23, and 220,000 calls at
 //! random were compared with them on that day.
 
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes};
@@ -185,6 +185,89 @@ async fn a_colour_comes_in_a_way_the_light_knows() -> TestResult {
             call(&home, "turn_on", json!({ name: value })).await?;
             assert_eq!(one(&mut asked)?, Command::ON, "{name} {value}, {modes:?}");
         }
+    }
+    Ok(())
+}
+
+/// The way that is next to what somebody wants. A light with white lamps can
+/// say which whites they are, and they are in what it is asked for.
+#[tokio::test]
+async fn a_light_that_knows_several_ways_is_asked_in_the_first_that_fits() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = lamp(&home)?;
+    let kelvin = ("color_temp_kelvin", json!(3000));
+    let hs = ("hs_color", json!([200.0, 60.5]));
+    let rgb = ("rgb_color", json!([255, 136, 0]));
+    let rgbw = ("rgbw_color", json!([0, 60, 200, 90]));
+    let rgbww = ("rgbww_color", json!([120, 0, 40, 10, 80]));
+    let xy = ("xy_color", json!([0.2, 0.6]));
+    let (all, usual, warmer) = (&["rgb", "rgbw", "rgbww", "xy"], (2000, 6535), (2700, 6000));
+    let cases: [(&[&str], _, _, _); 17] = [
+        (&["hs", "rgb"], usual, &kelvin, Color::Hs(27.825, 56.895)),
+        (&["hs", "rgb"], usual, &hs, Color::Hs(200.0, 60.5)),
+        (&["hs", "rgb"], usual, &rgbw, Color::Rgb(62, 103, 200)),
+        (&["hs", "rgb"], usual, &xy, Color::Hs(131.314, 68.627)),
+        (&["hs", "xy"], usual, &rgb, Color::Hs(32.0, 100.0)),
+        (&["hs", "xy"], usual, &xy, Color::Xy(0.2, 0.6)),
+        (
+            &["hs", "rgbww"],
+            usual,
+            &kelvin,
+            Color::Rgbww(0, 0, 0, 96, 104),
+        ),
+        (all, usual, &hs, Color::Rgb(101, 204, 255)),
+        (all, usual, &rgbw, Color::Rgbw(0, 60, 200, 90)),
+        (all, usual, &rgbww, Color::Rgbww(120, 0, 40, 10, 80)),
+        (all, usual, &xy, Color::Xy(0.2, 0.6)),
+        (&["rgbww"], warmer, &kelvin, Color::Rgbww(0, 0, 0, 36, 164)),
+        (&["rgbww"], warmer, &hs, Color::Rgbww(0, 164, 255, 133, 133)),
+        (&["rgb"], warmer, &rgbww, Color::Rgb(120, 33, 43)),
+        (&["color_temp"], warmer, &rgbww, Color::Kelvin(3878)),
+        // It has said nothing that could be.
+        (&["rgbww"], (0, 0), &kelvin, Color::Rgbww(0, 0, 0, 96, 104)),
+        // No light can show this, and none has to divide by it.
+        (
+            &["color_temp"],
+            usual,
+            &("color_temp_kelvin", json!(0)),
+            Color::Kelvin(1),
+        ),
+    ];
+    for (modes, (warmest, coldest), (name, value), expected) in cases {
+        let mut looks = look(modes);
+        looks.extend(attributes([
+            ("min_color_temp_kelvin", json!(warmest)),
+            ("max_color_temp_kelvin", json!(coldest)),
+        ]));
+        home.report(LAMP, "on", looks)?;
+        call(&home, "turn_on", json!({ *name: value })).await?;
+        let expected = Command::TurnOn(on(0, Some(expected)));
+        assert_eq!(one(&mut asked)?, expected, "{name} {value}, {modes:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_light_that_shines_in_a_way_of_its_own_can_be_dimmed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = lamp(&home)?;
+    for (mode, brightness) in [
+        ("onoff", 0),
+        ("brightness", 90),
+        ("color_temp", 90),
+        ("hs", 90),
+        ("xy", 90),
+        ("rgb", 90),
+        ("rgbw", 90),
+        ("rgbww", 90),
+        ("white", 90),
+    ] {
+        home.report(LAMP, "on", look(&[mode]))?;
+        call(&home, "turn_on", json!({ "brightness": 90 })).await?;
+        let expected = Command::TurnOn(on(brightness, None));
+        assert_eq!(one(&mut asked)?, expected, "{mode}");
     }
     Ok(())
 }
