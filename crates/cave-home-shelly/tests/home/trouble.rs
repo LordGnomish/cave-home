@@ -111,11 +111,11 @@ async fn a_device_that_takes_too_long_is_an_error_for_whoever_asks() -> TestResu
         let data = json!({"entity_id": "switch.boiler"});
         call(hub.home.clone(), service.to_owned(), data)
     };
-    let (one, other) = tokio::join!(ask("switch.turn_on"), async {
+    let answers = tokio::join!(ask("switch.turn_on"), async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         ask("switch.turn_off").await
     });
-    for answer in [one, other] {
+    for answer in <[_; 2]>::from(answers) {
         let why = answer.err().ok_or("it has worked")?.to_string();
         assert!(
             why.contains("it does not answer — check that it has power"),

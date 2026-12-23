@@ -212,7 +212,7 @@ impl View<'_> {
         &self.known.info.mac
     }
 
-    fn word(&self, words: Words) -> &'static str {
+    const fn word(&self, words: Words) -> &'static str {
         self.language.of(words)
     }
 
@@ -390,7 +390,7 @@ impl View<'_> {
                 };
                 let name = place.name.clone();
                 if let Some(relay) = self.add(domain, &place, name, key, (reading, shown)) {
-                    relay.target = target(key, *id, Kind::Relay);
+                    relay.target = Some(target(key, *id, Kind::Relay));
                 }
             }
             self.powers(&place, key, "");
@@ -414,7 +414,7 @@ impl View<'_> {
                 let name = place.name.clone();
                 if let Some(light) = self.add(thing::LIGHT, &place, name, key, shown) {
                     let has_modes = at(status, &["mode"]).is_some();
-                    light.target = target(key, id, Kind::Light { method, has_modes });
+                    light.target = Some(target(key, id, Kind::Light { method, has_modes }));
                 }
                 self.powers(&place, key, &format!("_{kind}"));
             }
@@ -457,7 +457,7 @@ impl View<'_> {
                     has_position,
                     has_slats,
                 };
-                cover.target = target(key, *id, kind);
+                cover.target = Some(target(key, *id, kind));
             }
             self.powers(&place, key, "");
             self.troubles(&place, key);
@@ -773,7 +773,7 @@ impl View<'_> {
                 };
                 let unique_id = format!("{key}-{kind}_generic");
                 if let Some(added) = self.add(domain, &place, name, &unique_id, shown) {
-                    added.target = made.and_then(|kind| target(key, id, kind));
+                    added.target = made.map(|kind| target(key, id, kind));
                 }
             }
         }
@@ -810,7 +810,7 @@ impl View<'_> {
             let shown = (Reading::Is(state.to_owned()), warmth.attributes());
             let name = format!("{} {}", place.name, self.word(words::THERMOSTAT));
             if let Some(climate) = self.add(thing::CLIMATE, &place, name, key, shown) {
-                climate.target = target(key, id, Kind::Thermostat { mode });
+                climate.target = Some(target(key, id, Kind::Thermostat { mode }));
             }
         }
     }
@@ -859,7 +859,7 @@ impl View<'_> {
             if let Some(climate) = self.add(thing::CLIMATE, &place, name, key, shown) {
                 // It is the valve and not the gateway that it is known by.
                 climate.unique_id = format!("{address}-{key}");
-                climate.target = target(key, id, Kind::Valve);
+                climate.target = Some(target(key, id, Kind::Valve));
             }
             self.measured(
                 &place,
@@ -883,12 +883,12 @@ impl View<'_> {
     }
 }
 
-fn target(key: &str, id: u64, kind: Kind) -> Option<thing::Target> {
-    Some(thing::Target::Gen2(Target {
+fn target(key: &str, id: u64, kind: Kind) -> thing::Target {
+    thing::Target::Gen2(Target {
         key: key.to_owned(),
         id,
         kind,
-    }))
+    })
 }
 
 /// How the light `status` of the kind `kind` shines.
@@ -948,7 +948,10 @@ fn made(
         ("number", "field" | "slider") => {
             has("min", settings["min"].clone());
             has("max", settings["max"].clone());
-            has("step", at(ui, &["step"]).cloned().unwrap_or(json!(1)));
+            has(
+                "step",
+                at(ui, &["step"]).cloned().unwrap_or_else(|| json!(1)),
+            );
             has(
                 "mode",
                 json!(if view == "slider" { "slider" } else { "box" }),

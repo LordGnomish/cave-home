@@ -51,11 +51,7 @@ async fn a_relay_is_in_the_home_with_what_it_measures() -> TestResult {
     let boiler = Modern::plug_in(boiler()).await?;
     let hub = Hub::with(vec![boiler.told()?])?;
     hub.until_it_is("switch.boiler", "off").await?;
-    let shown: Vec<_> = hub
-        .shown()
-        .into_iter()
-        .map(|(id, state)| (id, state))
-        .collect();
+    let shown = hub.shown();
     let expected = [
         ("binary_sensor.boiler_input_0", "off"),
         ("binary_sensor.boiler_overcurrent", "off"),

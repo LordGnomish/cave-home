@@ -170,7 +170,7 @@ pub fn attributes(value: Value) -> Attributes {
 }
 
 /// How a light shines, in the form of Home Assistant.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shine {
     pub is_on: bool,
     /// The colour modes it can be in, in the order of the alphabet.

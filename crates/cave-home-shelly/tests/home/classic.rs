@@ -128,10 +128,9 @@ impl Model {
 
     /// Change the value `name` of `block`.
     pub fn set(&mut self, block: &str, name: &str, value: Value) {
-        for one in &mut self.values {
-            if one.0 == block && one.1 == name {
-                one.3 = value.clone();
-            }
+        let mut values = self.values.iter_mut();
+        if let Some(one) = values.find(|one| one.0 == block && one.1 == name) {
+            one.3 = value;
         }
     }
 
@@ -293,9 +292,9 @@ impl Classic {
 
     /// The paths it was asked for that begin with `start`.
     pub fn asked_for(&self, start: &str) -> Vec<String> {
-        let asked = self.inner.asked.lock();
-        let asked = asked.iter().filter(|path| path.starts_with(start));
-        asked.cloned().collect()
+        let mut asked = self.inner.asked.lock().clone();
+        asked.retain(|path| path.starts_with(start));
+        asked
     }
 
     pub async fn is_asked(&self, start: &str, times: usize) -> TestResult {

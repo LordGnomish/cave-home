@@ -57,7 +57,7 @@ pub fn mac_in(id: &str) -> Option<String> {
 }
 
 /// What a device is, how it is set up, and how it is.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Known {
     pub info: Info,
     /// By component, `switch:0` say.
@@ -69,7 +69,7 @@ pub struct Known {
 }
 
 impl Known {
-    pub fn new(info: Info, config: Fields, status: Fields) -> Self {
+    pub const fn new(info: Info, config: Fields, status: Fields) -> Self {
         Self {
             info,
             config: Value::Object(config),

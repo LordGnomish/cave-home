@@ -236,6 +236,28 @@ async fn a_bulb_changes_between_white_and_colours() -> TestResult {
         bulb.asked_for("/light"),
         ["/light/0?brightness=100&gain=100&turn=on"]
     );
+    let calls = [
+        json!({"color_temp_kelvin": 3500, "transition": 60}),
+        json!({"effect": "Flash"}),
+        json!({"rgb_color": [1, 2, 3]}),
+    ];
+    for data in calls {
+        hub.call("light.turn_on", "light.bulb", data).await?;
+    }
+    assert_eq!(
+        bulb.asked_for("/light")[1..],
+        [
+            "/light/0?mode=white&temp=3500&transition=5000&turn=on",
+            "/light/0?effect=3&mode=color&turn=on",
+            // It has colours already.
+            "/light/0?blue=3&green=2&red=1&turn=on",
+        ]
+    );
+    hub.until_it_has("light.bulb", "rgb_color", json!([1, 2, 3]))
+        .await?;
+    let unknown = json!({"effect": "Candle"});
+    let why = hub.refused("light.turn_on", "light.bulb", unknown).await?;
+    assert!(why.contains("the device cannot do that"), "{why}");
     hub.stop().await
 }
 
@@ -324,6 +346,11 @@ async fn a_device_that_does_not_do_it_says_so() -> TestResult {
     let washer = Classic::plug_in(washer()).await?;
     let hub = Hub::with(vec![washer.told()?])?;
     hub.until_it_is("switch.washer", "off").await?;
+    washer.with(|model| model.fault = Some(Fault::Raw("<html>".to_owned())));
+    let why = hub
+        .refused("switch.turn_on", "switch.washer", json!({}))
+        .await?;
+    assert!(why.contains("it did not take the command"), "{why}");
     washer.with(|model| model.fault = Some(Fault::Refuses));
     let why = hub
         .refused("switch.turn_on", "switch.washer", json!({}))

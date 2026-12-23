@@ -102,7 +102,7 @@ pub struct Glow {
 }
 
 /// Something a device is to do, in its own words.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Order {
     /// The method, or the path without its parameters.
     pub to: String,
@@ -196,9 +196,8 @@ impl Orders {
     /// that goes on after somebody has given up would do so for no reason that
     /// can be seen.
     pub fn next(&self) -> Option<Waiting> {
-        let mut queue = self.waiting.lock();
         loop {
-            let next = queue.waiting.pop_front()?;
+            let next = self.waiting.lock().waiting.pop_front()?;
             if !next.answers.iter().all(oneshot::Sender::is_closed) {
                 return Some(next);
             }

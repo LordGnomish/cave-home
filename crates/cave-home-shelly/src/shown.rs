@@ -55,7 +55,7 @@ pub struct Press {
 }
 
 impl Shown {
-    pub fn new(home: Home, language: Language, orders: Arc<Orders>, ways: Ways) -> Self {
+    pub const fn new(home: Home, language: Language, orders: Arc<Orders>, ways: Ways) -> Self {
         Self {
             home,
             language,

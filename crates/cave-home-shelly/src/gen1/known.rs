@@ -362,10 +362,10 @@ fn in_status(status: &Value, block: &Block, name: &str) -> Option<Value> {
         _ => None,
     };
     match block.kind.as_str() {
-        "relay" => match in_answer(name) {
-            Some(field) => of("relays", field),
-            None => measured(name).or_else(|| input(name)),
-        },
+        "relay" => in_answer(name).map_or_else(
+            || measured(name).or_else(|| input(name)),
+            |field| of("relays", field),
+        ),
         "light" => in_answer(name).map_or_else(|| measured(name), |field| of("lights", field)),
         "roller" => in_answer(name).map_or_else(|| measured(name), |field| of("rollers", field)),
         "emeter" => {

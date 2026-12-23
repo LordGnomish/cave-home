@@ -128,7 +128,7 @@ async fn a_blind_that_is_stopped_does_not_go_on_later() -> TestResult {
         call(hub.home.clone(), service.to_owned(), data)
     };
     let later = |millis| tokio::time::sleep(Duration::from_millis(millis));
-    let (open, position, slats, stop) = tokio::join!(
+    let answers = tokio::join!(
         ask("cover.open_cover", json!({})),
         async {
             later(50).await;
@@ -143,7 +143,7 @@ async fn a_blind_that_is_stopped_does_not_go_on_later() -> TestResult {
             ask("cover.stop_cover", json!({})).await
         },
     );
-    for answer in [open, position, slats, stop] {
+    for answer in <[_; 4]>::from(answers) {
         answer?;
     }
     // Both wishes were still waiting when somebody pressed stop.

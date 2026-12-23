@@ -119,6 +119,33 @@ async fn a_thermostat_on_the_wall_is_one() -> TestResult {
     display.changes("thermostat:0", json!({"enable": false, "output": false}));
     hub.until_it_is("climate.living_room_thermostat", "off")
         .await?;
+
+    let id = "climate.living_room_thermostat";
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    adapter
+        .set(id, Setting::HvacMode("heat".to_owned()))
+        .await?;
+    hub.until_it_is(id, "heat").await?;
+    adapter.set(id, Setting::Temperature(23.0)).await?;
+    hub.until_it_has(id, "temperature", json!(23.0)).await?;
+    assert_eq!(
+        display.asked_for("Thermostat.SetConfig"),
+        [
+            json!({"config": {"id": 0, "enable": true}}),
+            json!({"config": {"id": 0, "target_C": 23.0}}),
+        ]
+    );
+    for (id, setting) in [
+        (id, Setting::Temperature(60.0)),
+        (id, Setting::Temperature(f64::NAN)),
+        (id, Setting::HvacMode("cool".to_owned())),
+        (id, Setting::PresetMode("eco".to_owned())),
+        ("sensor.living_room_power", Setting::Number(1.0)),
+        ("climate.somewhere_else", Setting::Temperature(20.0)),
+    ] {
+        let answer = adapter.set(id, setting).await;
+        assert_eq!(answer, Err(ControlError::NotSupported), "{id}");
+    }
     hub.stop().await
 }
 
@@ -165,5 +192,20 @@ async fn a_valve_behind_a_gateway_is_a_device_of_its_own() -> TestResult {
     gateway.changes("blutrv:200", json!({"current_C": 19.1, "pos": 0}));
     hub.until_it_has("climate.bath_radiator", "hvac_action", json!("idle"))
         .await?;
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    let id = "climate.bath_radiator";
+    adapter.set(id, Setting::Temperature(22.5)).await?;
+    hub.until_it_has(id, "temperature", json!(22.5)).await?;
+    assert_eq!(
+        gateway.asked_for("BluTRV.Call"),
+        [json!({
+            "id": 200, "method": "Trv.SetTarget", "params": {"id": 0, "target_C": 22.5},
+        })]
+    );
+    // It is always on, so there is nothing to do.
+    adapter
+        .set(id, Setting::HvacMode("heat".to_owned()))
+        .await?;
+    assert_eq!(gateway.asked_for("BluTRV.Call").len(), 1);
     hub.stop().await
 }

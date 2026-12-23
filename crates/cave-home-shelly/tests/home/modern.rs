@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -200,7 +201,8 @@ impl Modern {
 
     /// Something has happened that is no state.
     pub fn happens(&self, event: Value) {
-        let params = json!({"ts": 1_700_000_100.5, "events": [event]});
+        let mut params = json!({"ts": 1_700_000_100.5});
+        params["events"] = Value::Array(vec![event]);
         self.inner.tell("NotifyEvent", params);
     }
 
@@ -234,9 +236,9 @@ impl Modern {
 
     /// What it was asked for by this method.
     pub fn asked_for(&self, method: &str) -> Vec<Value> {
-        let calls = self.inner.calls.lock();
-        let calls = calls.iter().filter(|(name, _)| name == method);
-        calls.map(|(_, params)| params.clone()).collect()
+        let calls = self.inner.calls.lock().clone();
+        let calls = calls.into_iter().filter(|(name, _)| name == method);
+        calls.map(|(_, params)| params).collect()
     }
 
     /// Wait until it was asked for `method` so many times.
@@ -266,7 +268,7 @@ impl Modern {
     ) -> TestResult {
         let mut line = self.calls(hub).await?;
         let full = {
-            let model = self.inner.model.lock();
+            let model = self.with(|model| model.clone());
             let mut params = model.status.clone();
             params["ts"] = json!(1_700_000_100.5);
             json!({"src": model.id(), "dst": "ws", "method": "NotifyFullStatus", "params": params})
@@ -298,22 +300,22 @@ impl Drop for Modern {
 impl Inner {
     fn tell(&self, method: &str, params: Value) {
         let id = self.model.lock().id();
-        let frame = json!({"src": id, "dst": "cave-home", "method": method, "params": params});
+        let mut frame = json!({"src": id, "dst": "cave-home", "method": method});
+        frame["params"] = params;
         // Nobody may be connected.
         let _ = self.tells.send(frame);
     }
 
     fn changes(&self, key: &str, news: Value) {
         {
-            let mut model = self.model.lock();
-            let made = model.components.iter_mut().find(|made| made["key"] == key);
-            let status = match made {
-                Some(made) => &mut made["status"],
-                None => &mut model.status[key],
-            };
+            let model = &mut *self.model.lock();
+            let mut made = model.components.iter_mut();
+            let made = made.find(|made| made["key"] == key);
+            let status = made.map_or(&mut model.status[key], |made| &mut made["status"]);
             lay_over(status, &news);
         }
-        let params = json!({"ts": 1_700_000_100.5, key: news});
+        let mut params = json!({"ts": 1_700_000_100.5});
+        params[key] = news;
         self.tell("NotifyStatus", params);
     }
 
@@ -332,7 +334,7 @@ impl Inner {
             ("Shelly", "GetConfig") => Ok(self.model.lock().config.clone()),
             ("Shelly", "GetStatus") => Ok(self.model.lock().status.clone()),
             ("Shelly", "GetComponents") => {
-                let model = self.model.lock();
+                let model = self.model.lock().clone();
                 let offset = params["offset"].as_u64().unwrap_or_default();
                 let offset = usize::try_from(offset).unwrap_or(usize::MAX);
                 let page: Vec<&Value> = model
@@ -442,7 +444,7 @@ impl Inner {
     /// What it says to a call without the right password, `None` if it is the
     /// right one or if it has none.
     fn wants_password(&self, auth: &Value) -> Option<String> {
-        let mut model = self.model.lock();
+        let model = self.model.lock().clone();
         let password = model.password.clone()?;
         let (realm, nonce) = (model.id(), model.nonce);
         let text = |name: &str| auth[name].as_str().unwrap_or_default().to_owned();
@@ -456,7 +458,7 @@ impl Inner {
         ));
         // It takes each number once.
         if auth["nonce"] == json!(nonce) && text("response") == right && count > model.count {
-            model.count = count;
+            self.model.lock().count = count;
             return None;
         }
         Some(
@@ -471,7 +473,7 @@ impl Inner {
 
 impl Model {
     /// Forget the number it has given, as it does after an hour.
-    pub fn forgets(&mut self) {
+    pub const fn forgets(&mut self) {
         self.nonce += 1;
         self.count = 0;
     }
@@ -479,7 +481,11 @@ impl Model {
 
 fn hash(text: &str) -> String {
     let bytes = Sha256::digest(text.as_bytes());
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut written = String::new();
+    for byte in bytes {
+        let _ = write!(written, "{byte:02x}");
+    }
+    written
 }
 
 fn lay_over(known: &mut Value, news: &Value) {

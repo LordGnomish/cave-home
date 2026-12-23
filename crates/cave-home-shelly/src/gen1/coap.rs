@@ -14,7 +14,7 @@ const TOLD: u8 = 30;
 const ANSWERED: u8 = 69;
 
 /// What a device of the first generation has said.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     /// The last six digits and letters of its MAC address, in capital letters:
     /// some devices say no more.

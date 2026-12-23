@@ -114,11 +114,16 @@ impl Places {
 
     /// Pass on a message of a device of the first generation.
     pub fn told(&self, said: coap::Said, from: IpAddr) {
-        let owners = self.owners.lock();
-        let owner = owners.iter().find(|(mac, _)| mac.ends_with(&said.mac));
-        if let Some((_, owner)) = owner {
+        let is_from = |mac: &str| mac.ends_with(&said.mac);
+        let news = self
+            .owners
+            .lock()
+            .iter()
+            .find(|(mac, _)| is_from(mac))
+            .map(|(_, owner)| owner.news.clone());
+        if let Some(news) = news {
             // The device repeats it.
-            let _ = owner.news.try_send(News::Told(said));
+            let _ = news.try_send(News::Told(said));
         } else {
             // Nobody may be listening.
             let _ = self.knocks.send(Knock {

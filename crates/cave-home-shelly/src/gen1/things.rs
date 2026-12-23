@@ -172,11 +172,11 @@ pub fn presses(before: Option<&Known>, now: &Known) -> Vec<(String, usize, &'sta
             continue;
         };
         let known = before.and_then(|before| before.number(block, "inputEventCnt"));
-        let is_new = match known {
-            Some(known) => (known - count).abs() > f64::EPSILON,
+        let is_new = known.map_or_else(
             // A button with a battery is only heard when somebody presses it.
-            None => BUTTONS.contains(&now.info.model.as_str()) && woke_by_button(now),
-        };
+            || BUTTONS.contains(&now.info.model.as_str()) && woke_by_button(now),
+            |known| (known - count).abs() > f64::EPSILON,
+        );
         let kind = now.value(block, "inputEvent").and_then(Value::as_str);
         let kind = PRESSES.iter().find(|(name, _)| Some(*name) == kind);
         if let Some((_, kind)) = kind.filter(|_| is_new) {
@@ -209,7 +209,7 @@ struct Place {
 }
 
 impl<'a> View<'a> {
-    fn word(&self, words: Words) -> &'static str {
+    const fn word(&self, words: Words) -> &'static str {
         self.language.of(words)
     }
 
@@ -376,13 +376,13 @@ impl<'a> View<'a> {
         if known.value(block, "output").is_none() {
             return;
         }
-        let model = known.info.model.as_str();
+        let kind = known.info.model.as_str();
         let has_colors = ["red", "green", "blue"].iter().all(|name| block.has(name));
-        let has_white = has_colors && [BULB, RGBW2].contains(&model);
+        let has_white = has_colors && [BULB, RGBW2].contains(&kind);
         let has_whites = block.has("colorTemp");
         let warmest = if has_colors { 3000 } else { 2700 };
         let has_level = block.has("brightness") || block.has("gain");
-        let effects: &'static [&'static str] = if model == BULB {
+        let effects: &'static [&'static str] = if kind == BULB {
             &BULB_EFFECTS
         } else {
             &EFFECTS
@@ -390,14 +390,16 @@ impl<'a> View<'a> {
         let says = known.value(block, "mode").and_then(Value::as_str);
         let is_color = says.map_or(has_colors, |mode| mode == "color");
         let lamp = Lamp {
-            has_gain: block.has("gain"),
-            has_brightness: block.has("brightness"),
-            has_transition: WITH_TRANSITION.contains(&model),
+            levels: ["brightness", "gain"]
+                .into_iter()
+                .filter(|name| block.has(name))
+                .collect(),
+            has_transition: WITH_TRANSITION.contains(&kind),
             has_colors,
             has_white,
             whites: has_whites.then_some((warmest, 6500)),
             effects: block.has("effect").then_some(effects),
-            mode: [BULB, BULB_RGBW].contains(&model).then_some(if is_color {
+            mode: [BULB, BULB_RGBW].contains(&kind).then_some(if is_color {
                 "color"
             } else {
                 "white"
@@ -455,7 +457,7 @@ impl<'a> View<'a> {
         };
         // This one has another path for each of its two forms.
         let path = match text(&known.settings, &["mode"]) {
-            Some(mode) if model == RGBW2 => mode,
+            Some(mode) if kind == RGBW2 => mode,
             _ => "light",
         };
         let shown = (Reading::on_off(Some(is_on)), shine.attributes());

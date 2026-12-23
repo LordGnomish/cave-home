@@ -39,8 +39,8 @@ pub enum Kind {
 /// What a light can do.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lamp {
-    pub has_gain: bool,
-    pub has_brightness: bool,
+    /// What says how bright it is: `gain` for colours, `brightness` for white.
+    pub levels: Vec<&'static str>,
     pub has_transition: bool,
     /// Whether it has colours, and a white next to them.
     pub has_colors: bool,
@@ -152,10 +152,8 @@ impl Lamp {
         let mut sets = vec!["on"];
         self.with_transition(&mut params, glow.transition);
         if let Some(brightness) = glow.brightness {
-            for (name, has_it) in [("gain", self.has_gain), ("brightness", self.has_brightness)] {
-                if has_it {
-                    params[name] = json!(percent(brightness));
-                }
+            for name in &self.levels {
+                params[*name] = json!(percent(brightness));
             }
             sets.push("brightness");
         }

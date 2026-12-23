@@ -28,7 +28,7 @@ const HUB: &str = "cave-home";
 const PROTOCOL: &str = "json-rpc";
 
 /// What a device has said.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
     /// The answer to the call with this number.
     Answer(u64, Result<Value, Failure>),
