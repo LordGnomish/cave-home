@@ -95,6 +95,9 @@ async fn a_door_is_opened_for_a_moment() -> TestResult {
         until_it_is(home, OPENING, "off").await?;
     }
     assert_eq!(state(home, "lock.cellar_door").as_deref(), Some("locked"));
+    let refused = call(home, "lock.lock", LOCK, json!({})).await;
+    let refused = refused.err().ok_or("it was locked")?.to_string();
+    assert!(refused.contains("locks by itself"), "{refused}");
 
     // The home shows what the console says, not what somebody wants.
     *mind.obeys.lock() = false;
@@ -127,7 +130,9 @@ async fn a_door_that_cannot_be_opened_from_afar_is_not() -> TestResult {
     let home = &house.home;
     until_it_is(home, LOCK, "locked").await?;
     assert_eq!(shown(home, LOCK)["supported_features"], 0);
-    call(home, "lock.unlock", LOCK, json!({})).await?;
+    let refused = call(home, "lock.unlock", LOCK, json!({})).await;
+    let refused = refused.err().ok_or("it was opened")?.to_string();
+    assert!(refused.contains("cannot do that"), "{refused}");
     let mind = &house.console.mind;
     assert_eq!(mind.asked("/api/v1/developer/doors/door-1/unlock"), []);
     house.stop().await

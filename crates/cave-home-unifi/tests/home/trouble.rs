@@ -63,9 +63,8 @@ async fn a_console_that_restarts_is_listened_to_again() -> TestResult {
     for id in [PHONE, CAMERA, LOCK, BELL] {
         until_it_is(&home, id, "unavailable").await?;
     }
-    let refused = call(&home, "lock.unlock", LOCK, json!({})).await;
-    let refused = refused.err().ok_or("it was opened")?.to_string();
-    assert!(refused.contains("does not answer"), "{refused}");
+    // The home leaves out what is not available, and does not make up for it.
+    call(&home, "lock.unlock", LOCK, json!({})).await?;
 
     mind.sign_out();
     {
@@ -90,6 +89,7 @@ async fn a_console_that_restarts_is_listened_to_again() -> TestResult {
         shown(&home, BELL)["event_id"] == "ring-2"
     })
     .await?;
+    assert_eq!(mind.asked("/api/v1/developer/doors/door-1/unlock"), []);
     // Once at the start and once now, for both applications.
     assert_eq!(mind.asked("/api/auth/login").len(), 2);
     let house = House { console, ..house };

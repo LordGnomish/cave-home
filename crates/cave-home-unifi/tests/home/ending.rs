@@ -20,9 +20,8 @@ async fn after_the_stop_nothing_is_asked_and_nothing_can_be_done() -> TestResult
         assert_eq!(state(&home, id).as_deref(), Some("unavailable"), "{id}");
     }
     let asked = mind.asked("/").len();
-    assert!(!home.services().has_service("lock", "unlock"));
-    assert!(!home.services().has_service("select", "select_option"));
     // The home leaves out what is not available.
+    call(&home, "lock.unlock", LOCK, json!({})).await?;
     call(&home, "switch.turn_off", "switch.kestrel_guests", json!({})).await?;
     assert_eq!(mind.asked("/").len(), asked);
     home.stop().await?;
