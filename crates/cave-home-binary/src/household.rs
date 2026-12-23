@@ -19,6 +19,7 @@
 use crate::automations;
 use crate::log::log_line;
 use crate::messaging::{Messaging, MessagingConfig};
+use crate::network::{Host, Place};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_devices::tasmota::Tasmota;
@@ -26,11 +27,14 @@ use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+
+/// The port a device connects to unless a person tells it another one, that of
+/// MQTT.
+const USUAL_PORT: u16 = 1883;
 
 /// Where the page of the home is, and where its files are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,14 +72,16 @@ pub struct PreparedHousehold {
 /// What device messaging starts with.
 struct Devices {
     listener: TcpListener,
-    address: SocketAddr,
+    /// Where they find this computer.
+    place: Place,
     sign_in: SignIn,
 }
 
 /// What the page of the home starts with.
 struct Page {
     listener: TcpListener,
-    address: SocketAddr,
+    /// Where the family finds it.
+    place: Place,
     portal: PreparedPortal,
 }
 
@@ -174,14 +180,15 @@ async fn open(
 impl Devices {
     fn prepare(config: &MessagingConfig, listener: TcpListener) -> io::Result<Self> {
         Ok(Self {
-            address: listener.local_addr()?,
+            place: Place::of(listener.local_addr()?),
             listener,
             sign_in: SignIn::load_or_create(&config.data_dir).map_err(io::Error::other)?,
         })
     }
 
-    /// Start device messaging and say where the devices connect and where their
-    /// sign-in is. What the sign-in is, is not said.
+    /// Start device messaging, and say where the sign-in of the devices is and
+    /// what a person enters in one. The words are those on the page of a device
+    /// with Tasmota. What the password is, is not said.
     fn start(self) -> Messaging {
         let messaging = Messaging::start(self.listener, &self.sign_in);
         log_line(&sign_in_is_in(
@@ -189,7 +196,12 @@ impl Devices {
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        log_line(&format!("your devices can connect to {}", self.address));
+        let Place { host, port } = &self.place;
+        log_line(&format!(
+            "your devices can connect to {} — in the settings of a device with Tasmota: Host \
+             {host}, Port {port}, User {USER_NAME}, and the password from that file",
+            self.place
+        ));
         messaging
     }
 }
@@ -202,12 +214,17 @@ impl Page {
         listener: TcpListener,
         devices: Option<&Devices>,
     ) -> io::Result<Self> {
-        let address = listener.local_addr()?;
-        let hub = devices.map_or(address, |devices| devices.address);
+        let place = Place::of(listener.local_addr()?);
+        let hub = match devices {
+            // The page has no line for the port.
+            Some(devices) if devices.place.port != USUAL_PORT => devices.place.to_string(),
+            Some(devices) => devices.place.host.to_string(),
+            None => place.host.to_string(),
+        };
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
             device_sign_in: DeviceAccess {
-                address: hub.ip().to_string(),
+                address: hub,
                 name: USER_NAME.to_owned(),
                 password_file: FILE_NAME.to_owned(),
             },
@@ -215,7 +232,7 @@ impl Page {
         });
         Ok(Self {
             listener,
-            address,
+            place,
             portal: portal.map_err(io::Error::other)?,
         })
     }
@@ -227,12 +244,23 @@ impl Page {
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
         let page = self.portal.start(self.listener, home.clone());
         log_line(&where_it_is);
-        log_line(&format!(
-            "the page of your home is at http://{}",
-            self.address
-        ));
+        log_line(&where_the_page_is(&self.place));
         page
     }
+}
+
+/// Where the page of the home is, and what to do with that.
+fn where_the_page_is(place: &Place) -> String {
+    let next = match &place.host {
+        host if host.is_only_here() => "only this computer can open it".to_owned(),
+        Host::Address(_) => "open it on a phone, a tablet or a computer".to_owned(),
+        Host::Name(name) => format!(
+            "open it on a phone, a tablet or a computer; this one does not know its address in \
+             your network, so if they do not find `{name}`, take the address your router shows \
+             for it, here and for your devices"
+        ),
+    };
+    format!("the page of your home is at http://{place} — {next}")
 }
 
 /// Where the sign-in for `whom` is.

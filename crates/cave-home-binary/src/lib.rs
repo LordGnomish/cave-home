@@ -60,6 +60,7 @@ pub mod http;
 pub mod lifecycle;
 pub mod log;
 pub mod messaging;
+mod network;
 pub mod node;
 pub mod server;
 pub mod shutdown;

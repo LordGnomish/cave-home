@@ -58,7 +58,7 @@ use crate::cli::ServeRole;
 use crate::config::Config;
 pub use crate::household::PageConfig;
 use crate::household::{PreparedHousehold, take_folder};
-use crate::log::log_line;
+use crate::log::{detail, log_line};
 use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
 use crate::{apirest, http};
@@ -400,7 +400,7 @@ where
             format!("bring-up plan failed: {e:?}"),
         )
     })?;
-    log_line(&format!(
+    detail(&format!(
         "bring-up order: {}",
         order.iter().map(|c| c.id()).collect::<Vec<_>>().join(" → ")
     ));
@@ -414,7 +414,8 @@ where
     } else {
         "http"
     };
-    announce(&listener, scheme, asks_for_certificates(&cfg), log_line)?;
+    let asks = asks_for_certificates(&cfg);
+    announce(&listener, scheme, asks, detail, log_line)?;
 
     // The top-level shutdown flag the caller's future drives: it stops the accept
     // loop (drains the listener) first. Each component additionally gets its own
@@ -462,7 +463,7 @@ where
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
     served?;
-    log_line("apiserver drained; stopping components in reverse dependency order");
+    detail("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
     // one at a time, awaiting it before signalling the next. A dependency is thus
@@ -471,27 +472,28 @@ where
     for (component, stop_tx, handle) in supervisors.into_iter().rev() {
         let _ = stop_tx.send(true);
         let _ = handle.await;
-        log_line(&format!("stopped {}", component.id()));
+        detail(&format!("stopped {}", component.id()));
     }
     household_ended??;
     log_line("home stopped cleanly");
     Ok(())
 }
 
-/// Say in the log where the home's own port is, and what that means when other
-/// computers can reach it. When whoever connects has to show a certificate,
-/// there is nothing to say about others.
+/// Say where the home's own port is, which is a `detail`, and in the `log` what
+/// that means when other computers can reach it. When whoever connects has to
+/// show a certificate, there is nothing to say about others.
 ///
 /// The address is the one the socket has. The one in the settings may be a
 /// name, and a caller may bring a listener that has nothing to do with it.
-fn announce<L: FnMut(&str)>(
+fn announce(
     listener: &TcpListener,
     scheme: &str,
     asks_for_certificates: bool,
-    mut log: L,
+    detail: impl Fn(&str),
+    log: impl Fn(&str),
 ) -> std::io::Result<()> {
     let address = listener.local_addr()?;
-    log(&format!("apiserver listening on {address} ({scheme})"));
+    detail(&format!("apiserver listening on {address} ({scheme})"));
     if !asks_for_certificates {
         if let Some(line) = open_to_others(address) {
             log(&line);
@@ -864,7 +866,7 @@ async fn reconcile_loop(
         let mut reconciler = Reconcile::for_component(component, node);
         let mut ticker = tokio::time::interval(interval);
         let mut now: u64 = 0;
-        log_line(&format!("started {}", component.id()));
+        detail(&format!("started {}", component.id()));
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
@@ -959,13 +961,13 @@ impl Reconcile {
                     crate::lifecycle::bind_pending_pods(&mut reg, node_name)
                 };
                 if bound > 0 {
-                    log_line(&format!("scheduler: bound {bound} pod(s) to this node"));
+                    detail(&format!("scheduler: bound {bound} pod(s) to this node"));
                 }
             }
             Self::Kubelet { node_name, runtime } => {
                 let ran = runtime.reconcile(registry, node_name).await;
                 if ran > 0 {
-                    log_line(&format!("kubelet: started {ran} pod(s) via the CRI"));
+                    detail(&format!("kubelet: started {ran} pod(s) via the CRI"));
                 }
             }
             Self::Traefik => {
@@ -1182,9 +1184,10 @@ mod tests {
 
     /// The lines of the log that say where the home's own port is.
     fn announced(listener: &TcpListener, asks: bool) -> std::io::Result<Vec<String>> {
-        let mut lines = Vec::new();
-        announce(listener, "http", asks, |line| lines.push(line.to_string()))?;
-        Ok(lines)
+        let lines = std::cell::RefCell::default();
+        let write = |line: &str| Vec::push(&mut lines.borrow_mut(), line.to_string());
+        announce(listener, "http", asks, write, write)?;
+        Ok(lines.into_inner())
     }
 
     /// A socket without an address in the place of a listener: it says that
