@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the program that starts the home says to the Portal.
 
+use parking_lot::Mutex;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +32,29 @@ pub struct DeviceAccess {
     /// The name of the file on the hub that has the password. The password
     /// itself is on no page.
     pub password_file: String,
+}
+
+/// The address of the hub in the network of the home.
+///
+/// It can change while the Portal runs: the router was later than the hub after
+/// a power cut, or has given it another one. Every clone is about the same
+/// Portal.
+#[derive(Debug, Clone)]
+pub struct HubAddress(Arc<Mutex<String>>);
+
+impl HubAddress {
+    pub(crate) fn new(address: String) -> Self {
+        Self(Arc::new(Mutex::new(address)))
+    }
+
+    /// It is `address` from now on. The next page that is loaded says so.
+    pub fn is_now(&self, address: String) {
+        *self.0.lock() = address;
+    }
+
+    pub(crate) fn get(&self) -> String {
+        self.0.lock().clone()
+    }
 }
 
 /// Takes what the Portal has to say to the person at the hub, a line at a

@@ -9,7 +9,7 @@ use crate::kept::{Kept, KeptFile};
 use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
 use crate::origin::Origins;
 use crate::sessions::Sessions;
-use crate::settings::{DeviceAccess, Log, PortalConfig};
+use crate::settings::{DeviceAccess, HubAddress, Log, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
 use crate::socket;
@@ -52,6 +52,7 @@ pub struct PreparedPortal {
 /// [`stop`](Self::stop). One that is only dropped ends as well, a moment
 /// later.
 pub struct Portal {
+    hub_address: HubAddress,
     stop: watch::Sender<bool>,
     serving: JoinHandle<io::Result<()>>,
 }
@@ -98,8 +99,14 @@ impl PreparedPortal {
     #[must_use = "a Portal that nobody holds ends"]
     pub fn start(self, listener: TcpListener, home: Home) -> Portal {
         let (stop, stopping) = Ending::new();
-        let serving = tokio::spawn(self.show(home).serve(listener, stopping));
-        Portal { stop, serving }
+        let show = self.show(home);
+        let hub_address = show.site.hub_address.clone();
+        let serving = tokio::spawn(show.serve(listener, stopping));
+        Portal {
+            hub_address,
+            stop,
+            serving,
+        }
     }
 
     /// [`start`](Self::start) without the socket.
@@ -121,7 +128,9 @@ impl PreparedPortal {
                 tries: Tries::new(log.clone()),
                 origins: Origins::new(log.clone()),
                 sign_in,
-                device_sign_in,
+                hub_address: HubAddress::new(device_sign_in.address),
+                device_name: device_sign_in.name,
+                password_file: device_sign_in.password_file,
                 home,
                 streams,
             }),
@@ -133,6 +142,13 @@ impl PreparedPortal {
 }
 
 impl Portal {
+    /// What its page says about where the hub is. At first that is
+    /// [`DeviceAccess::address`].
+    #[must_use]
+    pub fn hub_address(&self) -> HubAddress {
+        self.hub_address.clone()
+    }
+
     /// Run until `end` resolves or the listening socket cannot be used any
     /// more, and stop: no browser gets in, open pages lose their stream,
     /// requests that are being answered have a few seconds, and then every
@@ -146,7 +162,9 @@ impl Portal {
     where
         E: Future<Output = ()>,
     {
-        let Self { stop, mut serving } = self;
+        let Self {
+            stop, mut serving, ..
+        } = self;
         let ended_early = tokio::select! {
             () = end => None,
             ended = &mut serving => Some(ended),

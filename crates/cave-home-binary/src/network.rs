@@ -102,6 +102,34 @@ impl fmt::Display for Place {
     }
 }
 
+/// Where a port was found last.
+///
+/// The computer can be there before its network: after a power cut the router
+/// often takes longer. And the router can give it another address.
+#[derive(Debug)]
+pub struct Known(Place);
+
+impl Known {
+    pub const fn new(place: Place) -> Self {
+        Self(place)
+    }
+
+    pub const fn place(&self) -> &Place {
+        &self.0
+    }
+
+    /// Take in that it is at `now`, and return whether that is news for
+    /// somebody. A computer that has lost its address is no news: it is likely
+    /// to get the same one again.
+    pub fn is_now(&mut self, now: Place) -> bool {
+        let is_news = matches!(now.host, Host::Address(_)) && now != self.0;
+        if is_news {
+            self.0 = now;
+        }
+        is_news
+    }
+}
+
 /// The address of this computer that has a way to `far`, `None` if there is no
 /// way. Nothing is sent.
 fn own_address(far: IpAddr) -> Option<IpAddr> {

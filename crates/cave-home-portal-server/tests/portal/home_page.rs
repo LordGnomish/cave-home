@@ -376,7 +376,7 @@ async fn a_home_that_has_moved_says_where_the_first_device_finds_it() -> TestRes
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut browser = hub.signed_in("en").await?;
-    hub.portal.has_moved("192.0.2.20");
+    hub.portal.hub_address().is_now("192.0.2.20".to_owned());
     let page = browser.get("/").await?.body;
     assert!(page.contains("<bdi>192.0.2.20</bdi>"), "{page}");
     assert!(!page.contains("192.0.2.7"), "{page}");

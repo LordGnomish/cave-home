@@ -40,7 +40,7 @@ On the Raspberry Pi, open the browser and go to the
 Open the newest one that has a file ending in `_arm64.deb`, and click on that
 file. It ends up in the folder Downloads.
 
-If there is no such file yet, there has been no release with a package so far.
+If there is no such file yet, take [the newest state](#the-newest-state).
 
 ## Install it
 
@@ -186,6 +186,22 @@ passwords. Nothing brings them back except a copy you have saved.
 ```sh
 sudo apt purge cave-home
 ```
+
+## The newest state
+
+Every change of cave-home becomes a package that anybody with an account at
+GitHub can try, also before there is a release. It has been tried by a program
+and not by a person.
+
+1. Sign in at GitHub in the browser of the Raspberry Pi and open
+   [the list of the packages](https://github.com/LordGnomish/cave-home/actions/workflows/release.yml?query=branch%3Amain+is%3Asuccess).
+2. Click on the first line of the list. At the bottom of the page that opens,
+   click on `package-arm64`, or on `package-amd64` for a small PC.
+3. Open the file from the folder Downloads and unpack it into the same folder.
+   What comes out ends in `.deb`.
+
+Then go on with [Install it](#install-it), or with [Update it](#update-it) if
+your home runs already. A release that comes later is an update as well.
 
 ## On a small PC
 
