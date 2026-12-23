@@ -5,13 +5,13 @@
 //! A [`SetDatapoint`] is the typed, validated "turn this on / set this to N"
 //! instruction. It names the device serial, the channel, the pairing *role*
 //! being driven, and the typed [`Value`]. Construction validates three things
-//! up front so the (deferred, Phase-1b) transport layer can write it blindly:
+//! up front so the transport layer can write it as it is:
 //!
 //! 1. the role is writable (an input, not a reported-state output);
 //! 2. the value's shape matches the role's [`crate::pairing::ValueShape`];
 //! 3. the value itself is in range (delegated to [`Value`]).
 //!
-//! The transport layer is out of scope here (no network in Phase 1); a command
+//! The transport layer is in `cave-home-freeathome`; a command
 //! carries everything that layer needs and [`SetDatapoint::wire_value`] gives
 //! the exact string to send.
 
@@ -129,7 +129,7 @@ impl SetDatapoint {
         &self.value
     }
 
-    /// The exact string the (deferred) transport must write for this command.
+    /// The exact string the transport must write for this command.
     #[must_use]
     pub fn wire_value(&self) -> String {
         self.value.encode()
