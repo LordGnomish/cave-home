@@ -16,7 +16,6 @@ use std::time::Duration;
 use cave_home_binary::node::LocalNode;
 use cave_home_binary::server::{RuntimeConfig, run_until_on_listener};
 use cave_home_binary::tls::TlsConfig;
-use cave_home_orchestration::role::NodeIntent;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -64,14 +63,10 @@ async fn apiserver_serves_over_real_tls() {
     let addr = listener.local_addr().expect("addr");
 
     let cfg = RuntimeConfig {
-        intent: NodeIntent::PrimaryHub,
-        node: LocalNode::new("hub-01", "127.0.0.1"),
-        bind_addr: "127.0.0.1".to_string(),
         bind_port: addr.port(),
         reconcile_interval: Duration::from_millis(50),
-        device_messaging: None,
-        home_core: None,
         tls: Some(TlsConfig::new(cert_path, key_path)),
+        ..RuntimeConfig::server(LocalNode::new("hub-01", "127.0.0.1"))
     };
 
     let (stop_tx, stop_rx) = watch::channel(false);

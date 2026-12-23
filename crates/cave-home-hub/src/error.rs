@@ -70,6 +70,10 @@ pub enum Refused {
     /// from before the last start that has not been added again.
     #[error("`{0}` has not been added since the home started")]
     NotAdded(String),
+    /// Somebody has removed the entity since its adapter has added it. What has
+    /// its id now, if anything has, is something else.
+    #[error("the entity `{0}` has been removed from the home")]
+    Removed(String),
     #[error("there is no entity `{0}`")]
     NoEntity(String),
     #[error("there is no device `{0}`")]

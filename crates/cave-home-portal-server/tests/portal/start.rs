@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Before anything runs: the files in the data folder.
 
-use crate::support::{Scratch, TestResult, settings};
+use crate::support::{Scratch, TestResult, besides, settings};
 use cave_home_portal_server::{PortalError, PreparedPortal};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -75,9 +75,9 @@ fn a_sign_in_that_cannot_be_used_is_known_before_anything_runs() -> TestResult {
     let open = refusal(folder.path())?;
     assert!(open.contains("other users of this computer"), "{open}");
     for message in [damaged, open] {
-        let lower = message.to_ascii_lowercase();
+        let says = besides(&path, &message);
         for word in ["http", "server", "portal is", "session", "cookie", "token"] {
-            assert!(!lower.contains(word), "`{word}` in: {message}");
+            assert!(!says.contains(word), "`{word}` in: {message}");
         }
     }
     Ok(())
