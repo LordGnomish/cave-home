@@ -8,7 +8,6 @@ use cave_home_hub::{
     AreaEntry, Attributes, Context, Control, DeviceInfo, Event, EventOrigin, Home, NewEntity,
     Refused,
 };
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -25,14 +24,10 @@ const HUE_EVENT: &str = "hue_event";
 /// resource.
 type Key = (String, String);
 
-/// The way to each lamp, by its entity id.
-pub type Ways = Arc<Mutex<HashMap<String, Way>>>;
-
 /// The entities of a bridge in the home.
 pub struct Shown {
     home: Home,
     link: Arc<Link>,
-    ways: Ways,
     /// How long something may be missing before it is taken for gone.
     patience: Duration,
     entities: BTreeMap<Key, Entity>,
@@ -66,11 +61,10 @@ pub struct Outcome {
 }
 
 impl Shown {
-    pub fn new(home: Home, link: Arc<Link>, ways: Ways, patience: Duration) -> Self {
+    pub fn new(home: Home, link: Arc<Link>, patience: Duration) -> Self {
         Self {
             home,
             link,
-            ways,
             patience,
             entities: BTreeMap::new(),
             places: HashMap::new(),
@@ -235,9 +229,9 @@ impl Shown {
 
     /// Add `thing` to the home, or tell the home what is new about it.
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
-        let way = thing.target.clone().map(|target| Way {
-            link: self.link.clone(),
-            target,
+        let control = thing.target.clone().map(|target| {
+            let link = self.link.clone();
+            Arc::new(Way { link, target }) as Arc<dyn Control>
         });
         let new = NewEntity {
             platform: PLATFORM.to_owned(),
@@ -246,11 +240,7 @@ impl Shown {
             name: thing.name.clone(),
             device: Some(thing.device.clone()),
         };
-        let control = way.clone().map(|way| Arc::new(way) as Arc<dyn Control>);
         let id = self.home.add_entity(new, control)?;
-        if let Some(way) = way {
-            self.ways.lock().insert(id.clone(), way);
-        }
         let before = self.entities.remove(key);
         let (reported, pressed) = before
             .map(|entity| (entity.reported, entity.pressed))
@@ -315,8 +305,7 @@ impl Shown {
             let is_deleted =
                 deleted.contains(&key.1) || owner.is_some_and(|owner| deleted.contains(owner));
             if is_deleted || since.elapsed() >= self.patience {
-                self.home.remove_entity(&entry.entity_id)?;
-                self.ways.lock().remove(&entry.entity_id);
+                unless_stopped(self.home.remove_entity(&entry.entity_id))?;
                 self.entities.remove(&key);
                 self.missing.remove(&key);
             } else {
@@ -359,7 +348,7 @@ impl Entity {
             return Ok(false);
         }
         if let Some((state, attributes)) = &new {
-            home.report(&self.id, state, attributes.clone())?;
+            unless_stopped(home.report(&self.id, state, attributes.clone()))?;
         }
         self.reported = new;
         Ok(true)
@@ -367,8 +356,21 @@ impl Entity {
 
     /// Returns whether that is something new.
     fn unavailable(&mut self, home: &Home) -> Result<bool, Refused> {
-        home.set_available(&self.id, false)?;
+        unless_stopped(home.set_available(&self.id, false))?;
         Ok(self.reported.take().is_some())
+    }
+}
+
+/// An error only if the home has stopped. Anything else is about one entity,
+/// which somebody has removed: it stays away, and the others stay as they are.
+fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
+    match told {
+        Err(Refused::Stopped) => Err(Refused::Stopped),
+        Err(refused) => {
+            tracing::debug!(target: "cave_home_hue", "{refused}");
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 

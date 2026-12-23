@@ -9,8 +9,9 @@
 //!
 //! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`], and
 //!   [`DataFolder`] if it has files of its own in the folder of the home.
-//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands,
-//!   [`Home::report`], [`Home::set_available`], [`Home::remove_entity`].
+//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands
+//!   ([`command`]), [`Home::report`] for the state and for what the device can
+//!   do ([`feature`]), [`Home::set_available`], [`Home::remove_entity`].
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
 //!   [`Home::devices`], [`Home::areas`] and the events of [`Home::bus`]. What
 //!   a person wants of a device is a call of [`Home::services`].
@@ -37,9 +38,11 @@
 //!     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
 //!         Box::pin(async move {
 //!             match command {
-//!                 // A lamp that cannot be dimmed takes no notice of the brightness.
-//!                 Command::TurnOn { brightness } => println!("on, {brightness:?} of 255"),
-//!                 Command::TurnOff => println!("off"),
+//!                 // It has said that it can be dimmed, and no more than that.
+//!                 Command::TurnOn(on) => println!("on, {:?} of 255", on.brightness),
+//!                 Command::TurnOff(_) => println!("off"),
+//!                 // Only for other kinds of devices.
+//!                 _ => return Err(ControlError::NotSupported),
 //!             }
 //!             Ok(())
 //!         })
@@ -57,7 +60,9 @@
 //! };
 //! let id = home.add_entity(lamp, Some(Arc::new(Lamp)))?;
 //! // Whenever the lamp says something about itself:
-//! home.report(&id, "on", Attributes::from([("brightness".to_owned(), 128.into())]))?;
+//! let looks = [("supported_color_modes", vec!["brightness"].into()), ("brightness", 128.into())];
+//! let looks = looks.map(|(name, value)| (name.to_owned(), value));
+//! home.report(&id, "on", Attributes::from(looks))?;
 //! // When it does not answer any more:
 //! home.set_available(&id, false)?;
 //! home.stop().await?;
@@ -70,9 +75,12 @@
 
 mod automations;
 mod bus;
+pub mod color;
+pub mod command;
 mod control;
 mod entity;
 mod error;
+pub mod feature;
 mod folder;
 mod home;
 mod known;
@@ -84,7 +92,8 @@ mod views;
 use std::collections::BTreeMap;
 
 pub use automations::Automations;
-pub use control::{Command, Control, ControlError};
+pub use command::Command;
+pub use control::{Control, ControlError};
 pub use entity::NewEntity;
 pub use error::{HomeError, Refused};
 pub use folder::DataFolder;

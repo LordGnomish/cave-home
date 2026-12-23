@@ -4,8 +4,7 @@
 //! A [`Sample`] is one numeric measurement at one point in time, tagged with a
 //! [`SeriesKey`] that names what it belongs to (e.g. "living-room temperature").
 //! Timestamps are caller-supplied epoch values: this engine has **no clock** —
-//! the storage layer that feeds it (deferred to Phase 1b, see ADR-023) provides
-//! both the samples and the "now" used by retention.
+//! whoever asks provides both the samples and the "now" used by retention.
 //!
 //! A [`Series`] is an owned, time-ordered run of samples for one key. It is the
 //! in-memory slice every other module ([`crate::aggregate`], [`crate::stats`],
@@ -199,6 +198,7 @@ impl Series {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -222,7 +222,10 @@ mod tests {
         // (temperature below zero, net power export, …).
         assert!(Sample::new(10, -5.0).is_ok());
         assert!(Sample::new(10, 0.0).is_ok());
-        assert_eq!(s(10, 21.5)?.value(), 21.5);
+        assert_eq!(
+            s(10, 21.5)?.value().partial_cmp(&21.5),
+            Some(Ordering::Equal)
+        );
         assert_eq!(s(10, 21.5)?.timestamp(), 10);
         Ok(())
     }

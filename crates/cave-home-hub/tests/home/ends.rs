@@ -11,8 +11,8 @@ use std::time::Duration;
 use time::macros::datetime;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-const ON: Command = Command::TurnOn { brightness: None };
-const OFF: Command = Command::TurnOff;
+const ON: Command = Command::ON;
+const OFF: Command = Command::OFF;
 
 const MINUTE: Duration = Duration::from_secs(60);
 

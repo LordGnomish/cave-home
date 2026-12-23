@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The parts of the recorder that need no home.
+
+use super::dating::Dating;
+use super::inbox::{Inbox, Report};
+use super::writer::Writer;
+use crate::store::History;
+use std::sync::Arc;
+
+const SECOND: i64 = 1_000;
+const MINUTE: i64 = 60 * SECOND;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+/// Some day in the year 2027.
+const NOW: i64 = 1_800_000_000_000;
+
+#[test]
+fn a_clock_that_is_right_is_believed() {
+    let mut dating = Dating::new(NOW - DAY / 2, NOW, 5_000);
+    assert_eq!(dating.date(5_000), NOW);
+    assert_eq!(dating.look(NOW + 60_000, 65_000), None);
+    assert_eq!(dating.date(70_000), NOW + 65_000);
+    // It is corrected a little now and then.
+    assert_eq!(dating.look(NOW + 100_500, 105_000), None);
+    assert_eq!(dating.date(105_000), NOW + 100_500);
+    assert!(dating.may_expire(105_000));
+}
+
+#[test]
+fn a_clock_that_starts_in_1970_goes_on_from_the_last_thing_that_happened() {
+    let mut dating = Dating::new(NOW, 20 * SECOND, 20 * SECOND);
+    let first = dating.date(20 * SECOND);
+    assert!(first > NOW && first <= NOW + 2 * SECOND);
+    assert_eq!(dating.look(50 * SECOND, 50 * SECOND), None);
+    assert_eq!(dating.date(50 * SECOND), first + 30 * SECOND);
+    assert!(!dating.may_expire(50 * SECOND));
+    // The internet is there, and the hub was off for two hours.
+    let right = NOW + 2 * HOUR;
+    let by = dating.look(right, 60 * SECOND);
+    assert_eq!(by, Some(right - (first + 40 * SECOND)));
+    assert_eq!(dating.date(61 * SECOND), right + SECOND);
+    assert_eq!(dating.look(right + SECOND, 61 * SECOND), None);
+    assert!(dating.may_expire(61 * SECOND));
+}
+
+#[test]
+fn a_new_home_with_a_wrong_clock_does_not_start_in_1970() {
+    let dating = Dating::new(0, 20 * SECOND, 20 * SECOND);
+    assert!(dating.date(20 * SECOND) > 1_760_000_000_000);
+}
+
+#[test]
+fn a_clock_that_stays_behind_is_believed_after_a_while() {
+    // What is there may be from a time when the clock was years ahead.
+    let ahead = NOW + 700 * DAY;
+    let mut dating = Dating::new(ahead, NOW, 0);
+    assert!(dating.date(0) > ahead);
+    assert_eq!(dating.look(NOW + HOUR / 2, HOUR / 2), None);
+    let by = dating.look(NOW + 2 * HOUR, 2 * HOUR);
+    assert!(by.is_some_and(|by| by < -699 * DAY));
+    assert_eq!(dating.date(2 * HOUR), NOW + 2 * HOUR);
+    // One that has never been set is not.
+    let mut dating = Dating::new(NOW, 0, 0);
+    assert_eq!(dating.look(5 * HOUR, 5 * HOUR), None);
+    assert!(dating.date(5 * HOUR) > NOW);
+}
+
+#[test]
+fn a_clock_that_was_ahead_moves_back() {
+    let mut dating = Dating::new(NOW, NOW + 300 * DAY, 0);
+    assert_eq!(dating.date(0), NOW + 300 * DAY);
+    // Nothing goes as long as it may be wrong.
+    assert!(!dating.may_expire(HOUR));
+    assert!(dating.may_expire(25 * HOUR));
+    assert_eq!(dating.look(NOW + HOUR, HOUR), Some(-300 * DAY));
+    assert!(dating.may_expire(HOUR));
+    // For one that is years ahead a day is not enough.
+    let dating = Dating::new(NOW, NOW + 3_000 * DAY, 0);
+    assert!(!dating.may_expire(30 * DAY));
+}
+
+#[test]
+fn what_happened_later_is_later_whatever_the_clock_does() -> Result<(), Box<dyn std::error::Error>>
+{
+    let folder =
+        std::env::temp_dir().join(format!("cave-home-history-order-{}", std::process::id()));
+    let settings = crate::store::Settings {
+        keep_free: 0,
+        ..crate::store::Settings::default()
+    };
+    let history = Arc::new(History::open(&folder, &settings)?);
+    let inbox = Arc::new(Inbox::new(10));
+    let mut writer = Writer::new(history.clone(), inbox.clone(), Arc::default());
+    let now = super::steady();
+    for (steady, state) in [(now, "on"), (now, "off"), (now - 50, "open")] {
+        inbox.put(Report {
+            steady,
+            ..report("light.hall", state)
+        });
+    }
+    let saved = writer.write();
+    let states = history.states(&["light.hall"], 0, i64::MAX).remove(0);
+    std::fs::remove_dir_all(&folder)?;
+    saved?;
+    let states: Vec<_> = states.changes.iter().map(|s| s.value.to_string()).collect();
+    assert_eq!(states, ["on", "off", "open"]);
+    Ok(())
+}
+
+fn report(id: &str, state: &str) -> Report {
+    Report {
+        entity_id: id.into(),
+        steady: 0,
+        state: Some(state.into()),
+        description: Arc::default(),
+    }
+}
+
+#[test]
+fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
+    let inbox = Inbox::new(3);
+    let states = [
+        ("a", "1"),
+        ("b", "1"),
+        ("a", "2"),
+        ("a", "3"),
+        ("b", "2"),
+        ("a", "4"),
+    ];
+    for (id, state) in states {
+        inbox.put(report(id, state));
+    }
+    let taken = inbox.take();
+    let taken: Vec<_> = taken
+        .iter()
+        .map(|r| (&*r.entity_id, r.state.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(
+        taken,
+        [("a", "1"), ("b", "1"), ("a", "2"), ("b", "2"), ("a", "4")]
+    );
+    assert_eq!(inbox.lost(), 1);
+    assert!(inbox.take().is_empty());
+    inbox.put(report("a", "5"));
+    assert_eq!((inbox.take().len(), inbox.lost()), (1, 1));
+}
