@@ -110,9 +110,13 @@ fn dispatch(command: &Command) -> ExitCode {
             flags,
         } => match resolve(Some(flags)) {
             Ok(cfg) => {
+                let folder = Path::new(&cfg.data_dir);
+                // Nobody types something for a home that is not there.
+                if let Err(why) = orders::is_there(folder) {
+                    return say(Err(why));
+                }
                 let typed = ask(&format!("Type {what}: ")).trim().to_owned();
                 let words = [&words[..], &[typed]].concat();
-                let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, &words, |line| println!("{line}")))
             }
             Err(code) => code,

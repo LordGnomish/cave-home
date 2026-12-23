@@ -902,8 +902,9 @@ cave-home matter — add Matter devices to your home, or remove them
                            the box or in the app of the device, or the text of
                            the square code, which begins with MT:. Once begun,
                            it goes on if you press Ctrl-C
-  matter add <code>        the same without a question. Others who use this
-                           computer can see the code while it runs
+  matter add <code>        the same without a question. The code is then in the
+                           list of programs, in what your shell remembers, and
+                           with `sudo` in the log of this computer
   matter devices           show your Matter devices, and which of them cannot
                            be reached
   matter remove <device>   remove a device and everything that belongs to it.

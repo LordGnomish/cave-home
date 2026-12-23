@@ -126,3 +126,32 @@ async fn two_devices_can_be_added_at_the_same_time() -> TestResult {
     assert_eq!(house.entities(), [LAMP, "light.example_lamp_2"]);
     Ok(())
 }
+
+/// The key is lost, and the home still knows what it had: nobody can reach
+/// that any more, and it can be removed, so that a new device has its name.
+#[tokio::test]
+async fn what_is_left_of_an_earlier_key_can_be_removed() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    assert_eq!(house.matter.left_over(), Vec::<String>::new());
+    let (folder, network) = house.stop().await?;
+    std::fs::remove_file(folder.path().join(FILE_NAME))?;
+    let house = House::again(folder, network).await?;
+    // Also after one more start.
+    let house = house.restart().await?;
+    let id = "light.example_lamp";
+    assert_eq!(house.matter.left_over(), [id]);
+    assert_eq!(house.state(id).as_deref(), Some("unavailable"));
+    assert_eq!(house.matter.devices().await, []);
+    assert_eq!(house.matter.forget_left_over("light.other"), None);
+    let gone = house.matter.forget_left_over(id);
+    assert_eq!(gone, Some(vec![id.to_owned()]));
+    assert_eq!(house.matter.left_over(), Vec::<String>::new());
+    assert!(house.home.entities().list().is_empty());
+    // It has been reset, and is called as before.
+    drop(lamp.stop().await?);
+    let _lamp = Device::start(Memory::lamp()?, &house.network).await?;
+    assert_eq!(house.matter.add(DIGITS).await?.entities, [id]);
+    // What the home has now is not left over.
+    assert_eq!(house.matter.forget_left_over(id), None);
+    house.is(id, "off").await
+}
