@@ -1,0 +1,187 @@
+# cave-home-devices — parity manifest.
+#
+# The adapters between the message broker inside the hub and the running home,
+# one module for each family of devices. Tasmota is the first one.
+#
+# Port method: a behavioural reimplementation. How a device becomes entities,
+# which attributes a light has and what a command does was read in the source of
+# Home Assistant, release 2026.5.2 (Apache-2.0): `components/tasmota` and
+# `components/light`. Nothing is transcribed line by line.
+#
+# The messages of the devices are not part of that and not of this crate. Home
+# Assistant has them in a library of their own, `hatasmota`, which was not
+# opened, and neither was the firmware (GPL-3.0) nor any other implementation.
+# Here they are in cave-home-tasmota, from the public documentation only
+# (ADR-036). The messages in the tests are our own.
+
+[crate]
+name             = "cave-home-devices"
+upstream_repo    = "home-assistant/core"
+upstream_release = "2026.5.2"
+upstream_subpath = "homeassistant/components/{tasmota,light}"
+port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-035, ADR-036"
+spec_sources     = [
+    "home-assistant/core 2026.5.2, homeassistant/components/tasmota/{__init__,discovery,entity,light,switch,const}.py — how a device becomes entities, when it is available, what a light can do",
+    "home-assistant/core 2026.5.2, homeassistant/components/light/{__init__,const}.py — the attributes of a light, also of one that is off",
+    "home-assistant/core 2026.5.2, homeassistant/util/color.py — color_temperature_mired_to_kelvin",
+    "home-assistant/core 2026.5.2, homeassistant/helpers/device_registry.py — format_mac",
+    "crates/cave-home-tasmota — what the devices say and understand (SOURCES.md lists the pages of the documentation)",
+    "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
+    "docs/CHARTER.md §6.3 (words for the household)",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 9 entries under [[mapped]], 12 under [[unmapped]].
+# The scope is what these two lists say.
+fill_ratio          = 0.43
+fill_ratio_basis    = "9 [[mapped]] of 21 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.43 / (0.43 + (1-0.43)*(1-1.00))
+
+# ---- mapped (implemented and tested in this crate) ---------------------------
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/__init__.py::_update_device — a device with its MAC address, name, manufacturer, model and version"
+ours     = "src/tasmota/entities.rs::entities. The device has an identifier as well; its address in the network is not known here"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/discovery.py::_discover_entity — an entity for each output: a new one, one that has changed, one that is gone from the device and is removed"
+ours     = "src/tasmota/place.rs::Place::{introduce,remove_others}. What a device has comes from its answers and not from a message about its settings; the unique ids are this project's own"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/entity.py::TasmotaAvailability — available as the last will says, and asked for its state when it is back"
+ours     = "src/tasmota/devices.rs::Devices::hear, src/tasmota/place.rs::Place::{leaves,show}. Other than there, the last state does not come back with the device"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/entity.py::TasmotaOnOffEntity.state_updated — the state is what the device says"
+ours     = "src/tasmota/place.rs::Place::report. An output that has said nothing yet is unknown, not off"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/light.py::TasmotaLight.{_setup_from_entity,state_updated,min_color_temp_kelvin,max_color_temp_kelvin} — the modes of the five kinds of light, and which one a light shows"
+ours     = "src/tasmota/entities.rs::{attributes,color_modes,color_mode}"
+
+[[mapped]]
+upstream = "homeassistant/components/light/__init__.py::LightEntity.{capability_attributes,state_attributes} — brightness, color_mode, supported_color_modes, hs_color, color_temp_kelvin and its limits; null while the light is off"
+ours     = "src/tasmota/entities.rs::attributes"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/light.py::{scale_brightness,TasmotaLight.async_turn_on,TasmotaLight.async_turn_off} — brightness from 1 to 255 in percent and back"
+ours     = "src/tasmota/entities.rs::{percent,of_255}, src/tasmota/place.rs::Place::messages"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/switch.py::TasmotaSwitch — on and off"
+ours     = "src/tasmota/place.rs::Place::messages, src/tasmota/control.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/tasmota/discovery.py::warn_if_topic_duplicated — two devices with one topic are named"
+ours     = "src/tasmota/place.rs::Place::note_shared, in the log only. Home Assistant shows neither of them; here the one that has answered first is shown"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "Other families of devices: generic MQTT, ESPHome, Zigbee"
+priority = "phase-1b"
+note     = "Each becomes a module of this crate next to `tasmota`."
+
+[[unmapped]]
+area     = "Sensors and energy values (sensor.py)"
+priority = "phase-1b"
+note     = "cave-home-tasmota does not read them yet (ADR-036). A plug that measures is a switch."
+
+[[unmapped]]
+area     = "Switches and buttons that send messages instead of switching something (binary_sensor.py, device_trigger.py, device_automation.py)"
+priority = "phase-1b"
+note     = "cave-home-tasmota does not read them yet. One that switches an output of its own device is seen by that output."
+
+[[unmapped]]
+area     = "Colors, white, color temperature, transitions and effects as commands (light.py, async_turn_on)"
+priority = "phase-1b"
+note     = "cave-home-tasmota has the commands; Command::TurnOn of the home has only the brightness. They are shown, not set."
+
+[[unmapped]]
+area     = "The attributes rgb_color, xy_color, effect, effect_list and supported_features, and the hs_color of a white"
+priority = "phase-1b"
+note     = "The first two and the last one are worked out from the others in Home Assistant, the rest belongs to effects."
+
+[[unmapped]]
+area     = "Devices with another layout of topics than %prefix%/%topic%/"
+priority = "phase-1b"
+note     = "cave-home-tasmota can read them. What is missing is a setting of the hub that names the layout, or trying both orders at once."
+
+[[unmapped]]
+area     = "Telling a person in the Portal, not only in the log, that two devices have one topic or that a device cannot be shown (issue registry)"
+priority = "phase-1b"
+note     = "The home has no place for such a notice yet."
+
+[[unmapped]]
+area     = "A person who removes a device from the home (async_remove_config_entry_device)"
+priority = "phase-1b"
+note     = "One that is still connected comes back when it has something new to say."
+
+[[unmapped]]
+area     = "Blinds and shutters (cover.py), fans (fan.py), cameras (camera.py)"
+priority = "phase-2"
+note     = "The outputs of a blind and of a fan are switches here (ADR-036)."
+
+[[unmapped]]
+area     = "A light split in two, and channels that are lights of their own"
+priority = "phase-2"
+note     = "ADR-036: what they report is not documented. The last output is the light."
+
+[[unmapped]]
+area     = "A link to the page of the device (configuration_url)"
+priority = "phase-2"
+note     = "The device says where it is in the answer to `Status 5`; cave-home-tasmota does not keep it."
+
+[[unmapped]]
+area     = "Discovery over tasmota/discovery (discovery.py)"
+priority = "deferred"
+note     = "ADR-036: the documentation does not say what is in its messages. A device is found by its last will or its regular report."
+
+# ---- spec_test ----------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "A device that pairs for the first time and one that was there before; one and two outputs, a relay next to a light; names, and what has none; a device that does not listen yet, that has nothing kept, that only measures; long names"
+ours         = "tests/tasmota/pairing.rs"
+
+[[spec_test]]
+designed_for = "States: a press at the wall, a command that is not obeyed, words of a household's own, states that were kept, messages that are not from a device"
+ours         = "tests/tasmota/states.rs"
+
+[[spec_test]]
+designed_for = "The five kinds of light, on and off; color and white of one light; every percent there and back, and all 255 values; what is not known yet"
+ours         = "tests/tasmota/lights.rs"
+
+[[spec_test]]
+designed_for = "Devices that go and come back with and without a goodbye; the restart of the hub; messages that got lost; an entity that somebody has removed"
+ours         = "tests/tasmota/away.rs"
+
+[[spec_test]]
+designed_for = "Another topic, another device at the same topic, a device that was set up anew, another name"
+ours         = "tests/tasmota/places.rs"
+
+[[spec_test]]
+designed_for = "Commands: topic, payload, QoS and order; the right output; no brightness for what cannot be dimmed; a device nobody reaches; an order nobody waits for; a device that has just come back"
+ours         = "tests/tasmota/commands.rs"
+
+[[spec_test]]
+designed_for = "Milestone M1: a switch at the wall toggles a lamp through an automation, and toggles nothing when it only comes back"
+ours         = "tests/tasmota/rules.rs"
+
+[[spec_test]]
+designed_for = "The number of devices, and the sentences in the log: which, how often, and with nothing a device has said"
+ours         = "tests/tasmota/limits.rs, tests/tasmota/log.rs"
+
+[[spec_test]]
+designed_for = "The end in every order: adapter, broker, home, dropped, in the middle of everything"
+ours         = "tests/tasmota/ending.rs"
+
+[[spec_test]]
+designed_for = "With a clock that the test moves: when a device is asked again, and that nothing runs while there is nothing to ask"
+ours         = "tests/tasmota/quiet.rs"

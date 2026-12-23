@@ -17,6 +17,13 @@ pub enum HomeError {
         folder.display()
     )]
     Folder { folder: PathBuf, reason: io::Error },
+    /// Somebody has the data folder already ([`DataFolder`](crate::DataFolder)).
+    #[error(
+        "another cave-home is running with the data folder `{}` — stop that one first, or choose \
+         another folder for this one",
+        folder.display()
+    )]
+    InUse { folder: PathBuf },
     /// The file is there and cannot be read.
     #[error(
         "the names and rooms of your home in `{}` cannot be read ({reason}) — make the file \
@@ -24,10 +31,12 @@ pub enum HomeError {
         path.display()
     )]
     Unreadable { path: PathBuf, reason: io::Error },
-    /// The file does not hold what a home knows, or not all of it.
+    /// The file does not hold what a home knows, or not all of it. Without it
+    /// the entity ids are given anew, and those are what automations go by.
     #[error(
         "the names and rooms of your home in `{}` are damaged — put a saved copy back, or delete \
-         the file: your home then starts without the names and rooms you gave it",
+         the file: your home then starts without the names and rooms you gave it, and your \
+         automations may switch other devices until you have checked them",
         path.display()
     )]
     Damaged { path: PathBuf },
@@ -73,14 +82,13 @@ pub enum Refused {
     EntityWithoutIdentity,
     #[error("a device needs an identifier or a connection")]
     DeviceWithoutIdentity,
-    /// The registry of cave-home-core tells rooms apart by the letters and the
-    /// digits in their names, so there has to be one.
+    /// The id of a room is made of the letters and the digits in its name, so
+    /// there has to be one.
     #[error("a room needs a name with a letter or a digit in it")]
     RoomWithoutName,
     #[error("there is a room with the name `{0}` already")]
     RoomExists(String),
-    /// Nothing tells the home the time yet, nor its automations that it starts
-    /// or stops.
+    /// Nothing tells the automations of a home yet that it starts or stops.
     #[error("nothing in the home starts an automation by `{0}` yet")]
     Trigger(&'static str),
     #[error("the automation cannot be used: {0}")]

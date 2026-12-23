@@ -39,6 +39,8 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
+    "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
+    "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
 ]
 ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
@@ -51,7 +53,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; server, REST API, auth, editor persistence, core subscription, other pages deferred"
-test_count              = 170   # 97 unit + 71 integration + 2 doc tests; the script itself is not among them, see [[unmapped]]
+test_count              = 179   # 99 unit + 78 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -107,6 +109,10 @@ spec = "An open page follows the home: events for a changed device, a changed ho
 ours = "src/live.rs::{device_changed,HOME_CHANGED,STILL_THERE,LONGEST_SILENCE} + assets/portal.js"
 
 [[mapped]]
+spec = "The browsers a household has. Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later run the script: iPads since 2013, Android with a Chrome of 2018 or later, televisions of LG and Samsung since 2020. An older browser cannot read it or stops at its first line, and has the page without a script: every button is a form, and the page says that it stands still"
+ours = "assets/portal.js + assets/portal.css"
+
+[[mapped]]
 spec = "What the server needs: addresses, form fields, headers with a Content-Security-Policy without anything inline, files with a version in their address"
 ours = "src/serving.rs::{file,File,PAGE_HEADERS,EVENT_HEADERS,field}"
 
@@ -130,7 +136,7 @@ note     = "ADR-019: the events and the script that takes them are here (src/liv
 [[unmapped]]
 area     = "Automated tests of the script in a browser"
 priority = "phase-1b"
-note     = "ADR-019: the tests here look at the script as a text: it finds on the page what it looks for, and has nothing its policy forbids. What it does was tried in Chromium against a small local server, by hand and not in CI, which has no browser."
+note     = "ADR-019: the tests here look at the script as a text: it finds on the page what it looks for, has nothing its policy forbids, and uses only what its oldest browsers know. What it does was tried in Chromium against a small local server, by hand and not in CI, which has no browser: changes, buttons, double taps, the focus, a connection that is lost or silent, a load that fails, signing in again, an update of the home, and the buttons without a script. Older browsers were imitated there: Safari of iOS 12.2 and iPadOS 15, Chrome 66, 68 and 95 and Firefox 58, each without everything MDN's data does not list for it, in the script and in the style sheet. No old tablet, no phone, no television and no screen reader has been tried yet."
 
 [[unmapped]]
 area     = "cave-home-core entity/state subscription"
@@ -177,6 +183,10 @@ ours         = "src/theme.rs::tests"
 [[spec_test]]
 designed_for = "The pages: well-formed (a strict reader of HTML in tests/pages/html.rs), one h1, a label for every control, every button a form, escaping of names and values in texts, attributes and addresses, no text from outside the vocabulary of the language, no developer content for residents, page + style sheet + script + policy fit together"
 ours         = "tests/pages/"
+
+[[spec_test]]
+designed_for = "The browsers of a household: the script asks for nothing that Chrome 66, Firefox 58 and Safari 12.1 do not know, stops before anything has begun where something is missing, takes a form only when there is a request for it, and brings the sign-in along; the style sheet has an older value in front of each newer one"
+ours         = "tests/pages/browsers.rs"
 
 [[spec_test]]
 designed_for = "WCAG 2.2 contrast for accent colours from all over the colour cube, light and dark"

@@ -186,7 +186,7 @@ async fn read_ws<S>(
             match decode_v5_within(&buf, limits.decode) {
                 Ok((PacketV5::Connect(connect), used)) => {
                     buf.drain(..used);
-                    let Some(admitted) = hub.connect(connect, tx, limits).await else {
+                    let Some(admitted) = hub.connect(connect, tx, limits) else {
                         return;
                     };
                     due = admitted.keep_alive.after(Instant::now());
@@ -232,7 +232,7 @@ async fn read_ws<S>(
             }
             Some(registration) => {
                 let Some(message) = before(due, stream.next()).await else {
-                    hub.keep_alive_timeout(registration).await;
+                    hub.keep_alive_timeout(registration);
                     return;
                 };
                 message
