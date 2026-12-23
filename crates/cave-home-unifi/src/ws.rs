@@ -15,7 +15,7 @@
 //! - [`WsConnection`] / [`WsConnector`] — the async seam (mirroring
 //!   [`crate::transport::HttpTransport`]). [`MockWsConnector`] replays canned
 //!   frames offline; [`TungsteniteConnector`] is the real `tokio-tungstenite` +
-//!   `rustls` client that tolerates the console's self-signed certificate.
+//!   `rustls` client, for the console with the certificate that it has to have.
 //! - [`EventPump`] — drains a connection, counts every frame into [`Metrics`]
 //!   per pillar, and forwards frames to an [`mpsc`] channel; the typed
 //!   [`EventPump::access_notifications`] decodes each frame to an
@@ -338,7 +338,7 @@ pub use real::TungsteniteConnector;
 
 mod real {
     use super::{Result, UnifiError, WsConnection, WsConnector, WsMessage, WsRequest};
-    use crate::tls::{self, ConsoleCertificate};
+    use crate::tls::ConsoleCertificate;
     use async_trait::async_trait;
     use futures_util::{SinkExt, StreamExt};
     use std::sync::Arc;
@@ -351,9 +351,9 @@ mod real {
     use tokio_tungstenite::tungstenite::{Error, Message};
     use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
-    /// The real WebSocket connector: `tokio-tungstenite` over `rustls`,
-    /// configured to accept the console's self-signed certificate (the same
-    /// trust posture as [`crate::transport::ReqwestTransport`]).
+    /// The real WebSocket connector: `tokio-tungstenite` over `rustls`. It talks
+    /// to the console with the certificate that it has to have and to nobody
+    /// else, as [`crate::transport::ReqwestTransport`] does.
     #[derive(Clone)]
     pub struct TungsteniteConnector {
         tls: std::result::Result<Arc<rustls::ClientConfig>, rustls::Error>,
@@ -367,17 +367,6 @@ mod real {
     }
 
     impl TungsteniteConnector {
-        /// Build a connector that trusts the console's self-signed certificate.
-        #[must_use]
-        pub fn new() -> Self {
-            // The settings are the same for every connection and work, or this
-            // program could not use rustls at all.
-            let tls = tls::client(Arc::new(no_verify::NoVerify::new()));
-            Self {
-                tls: tls.map(Arc::new),
-            }
-        }
-
         /// Build a connector that talks to the console with this certificate
         /// and to nobody else.
         #[must_use]
@@ -385,12 +374,6 @@ mod real {
             Self {
                 tls: certificate.client().map(Arc::new),
             }
-        }
-    }
-
-    impl Default for TungsteniteConnector {
-        fn default() -> Self {
-            Self::new()
         }
     }
 
@@ -532,75 +515,11 @@ mod real {
         }
     }
 
-    /// A rustls certificate verifier that accepts any server certificate — the
-    /// LAN-appliance trust posture (no public CA brokers a self-signed console
-    /// cert; Charter §9 keeps us off the cloud that otherwise would). No
-    /// `unsafe` is involved.
-    mod no_verify {
-        use rustls::client::danger::{
-            HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
-        };
-        use rustls::crypto::{
-            WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
-        };
-        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-        use rustls::{DigitallySignedStruct, Error, SignatureScheme};
-
-        #[derive(Debug)]
-        pub struct NoVerify {
-            algorithms: WebPkiSupportedAlgorithms,
-        }
-
-        impl NoVerify {
-            pub fn new() -> Self {
-                // The provider the connector's own config is built with.
-                Self {
-                    algorithms: crate::tls::provider().signature_verification_algorithms,
-                }
-            }
-        }
-
-        impl ServerCertVerifier for NoVerify {
-            fn verify_server_cert(
-                &self,
-                _end_entity: &CertificateDer<'_>,
-                _intermediates: &[CertificateDer<'_>],
-                _server_name: &ServerName<'_>,
-                _ocsp_response: &[u8],
-                _now: UnixTime,
-            ) -> Result<ServerCertVerified, Error> {
-                Ok(ServerCertVerified::assertion())
-            }
-
-            fn verify_tls12_signature(
-                &self,
-                message: &[u8],
-                cert: &CertificateDer<'_>,
-                dss: &DigitallySignedStruct,
-            ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls12_signature(message, cert, dss, &self.algorithms)
-            }
-
-            fn verify_tls13_signature(
-                &self,
-                message: &[u8],
-                cert: &CertificateDer<'_>,
-                dss: &DigitallySignedStruct,
-            ) -> Result<HandshakeSignatureValid, Error> {
-                verify_tls13_signature(message, cert, dss, &self.algorithms)
-            }
-
-            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-                self.algorithms.supported_schemes()
-            }
-        }
-    }
-
     #[cfg(test)]
     mod tests {
-        use super::no_verify::NoVerify;
         use super::{TungsteniteConnector, WsConnector, WsRequest};
         use crate::error::UnifiError;
+        use crate::tls::ConsoleCertificate;
         use futures_util::StreamExt;
         use rustls::client::danger::ServerCertVerifier;
         use tokio::net::TcpListener;
@@ -617,7 +536,7 @@ mod real {
                 url: format!("ws://{}/", listener.local_addr()?),
                 headers: Vec::new(),
             };
-            let connector = TungsteniteConnector::new();
+            let connector = TungsteniteConnector::trusting(&ConsoleCertificate::first());
             let console = async {
                 let (guest, _) = listener.accept().await?;
                 accept_async(guest).await.map_err(std::io::Error::other)
@@ -639,7 +558,7 @@ mod real {
 
         #[test]
         fn the_connector_offers_the_ring_provider_defaults() -> Result<(), rustls::Error> {
-            let tls = TungsteniteConnector::new().tls?;
+            let tls = TungsteniteConnector::trusting(&ConsoleCertificate::first()).tls?;
             let provider = tls.crypto_provider();
             let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
             let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
@@ -657,12 +576,13 @@ mod real {
         #[test]
         fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider()
         -> Result<(), rustls::Error> {
-            let provider_schemes = TungsteniteConnector::new()
+            let certificate = ConsoleCertificate::first();
+            let provider_schemes = TungsteniteConnector::trusting(&certificate)
                 .tls?
                 .crypto_provider()
                 .signature_verification_algorithms
                 .supported_schemes();
-            let schemes = NoVerify::new().supported_verify_schemes();
+            let schemes = certificate.supported_verify_schemes();
             assert_ne!(schemes, Vec::<rustls::SignatureScheme>::new());
             assert_eq!(schemes, provider_schemes);
             Ok(())
@@ -805,6 +725,6 @@ mod tests {
     fn real_connector_constructs() {
         // Build the real connector (exercises the rustls dangerous config path);
         // an actual connect needs a live console, covered by integration only.
-        let _c = TungsteniteConnector::new();
+        let _c = TungsteniteConnector::trusting(&crate::tls::ConsoleCertificate::first());
     }
 }

@@ -85,7 +85,7 @@ mod words;
 
 pub use access::MAX_DOORS;
 pub use address::{MacAddress, NoMacAddress};
-pub use memory::FILE_NAME;
+pub use memory::{FILE_NAME, remembered_certificate};
 pub use pictures::{Picture, PictureError, Pictures};
 pub use protect::MAX_CAMERAS;
 pub use report::{LineStatus, Trouble};
@@ -93,7 +93,7 @@ pub use words::Language;
 
 use crate::access::{AccessClient, AccessConfig};
 use crate::auth::Credentials;
-use crate::console::{Console, ConsoleKind};
+use crate::console::{Console, ConsoleKind, NoAddress};
 use crate::error::UnifiError;
 use crate::tls::Fingerprint;
 use access::{AccessSide, AccessWire};
@@ -239,10 +239,8 @@ impl fmt::Debug for AccessSettings {
 /// Why nothing was started. The sentences are for the person at the hub.
 #[derive(Debug, Error)]
 pub enum StartError {
-    #[error(
-        "`{0}` is no address of a UniFi console — write it as `192.0.2.1` or `console.example.net`"
-    )]
-    Address(String),
+    #[error(transparent)]
+    Address(#[from] NoAddress),
     #[error(
         "what your home remembers of your UniFi console in `{}` cannot be read ({reason}) — put a \
          saved copy back, or delete the file: your home then takes the console it finds for \
@@ -335,8 +333,7 @@ impl Unifi {
     /// # Errors
     /// The address is none, or [`FILE_NAME`] cannot be used.
     pub fn start(config: UnifiConfig, home: &Home) -> Result<Self, StartError> {
-        let (host, port) = place(&config.address)?;
-        let port = port.unwrap_or_else(|| config.kind.default_port());
+        let console = Console::at(&config.address, config.kind)?;
         let memory = Arc::new(Memory::open(&config.data_dir)?);
         let (stop, stopped) = watch::channel(false);
         let mut start = Start {
@@ -349,16 +346,10 @@ impl Unifi {
         let hands = Hands::new(start.runtime.clone(), stopped);
         let language = config.language;
 
-        let console = match config.kind {
-            ConsoleKind::UnifiOs => Console::unifi_os(&host),
-            ConsoleKind::Legacy => Console::legacy(&host),
-        };
-        let gate = |port: u16, given| Gate::new(format!("{host}:{port}"), given, memory.clone());
-        let station = Station::new(
-            console.with_port(port),
-            config.sign_in,
-            gate(port, config.certificate)?,
-        )?;
+        let host = console.host().to_owned();
+        let gate = |place: String, given| Gate::new(place, given, memory.clone());
+        let gate_of_console = gate(console.place(), config.certificate)?;
+        let station = Station::new(console, config.sign_in, gate_of_console)?;
         let station = Arc::new(station);
         let protect = config
             .protect
@@ -367,8 +358,8 @@ impl Unifi {
         // Before anything is started, so that an error leaves nothing behind.
         let access = match config.access {
             Some(settings) => {
-                let gate = gate(settings.port, settings.certificate)?;
-                let reached = AccessConfig::new(&host, settings.token).with_port(settings.port);
+                let reached = AccessConfig::new(host, settings.token).with_port(settings.port);
+                let gate = gate(reached.place(), settings.certificate)?;
                 let client = AccessClient::new(reached, gate.transport()?);
                 Some(Arc::new(AccessWire::new(client, gate)))
             }
@@ -465,22 +456,6 @@ impl Unifi {
     }
 }
 
-/// The host in `address`, and the port if there is one.
-fn place(address: &str) -> Result<(String, Option<u16>), StartError> {
-    let wrong = || StartError::Address(address.to_owned());
-    let address = address.trim();
-    if address.contains(['/', '@', '?', '#', '\\']) {
-        return Err(wrong());
-    }
-    // With another scheme than https, which would leave out its usual port.
-    let url = url::Url::parse(&format!("wss://{address}")).map_err(|_| wrong())?;
-    let host = url.host_str().filter(|host| !host.is_empty());
-    // `:443` is the usual one of wss as well, and says the same as none.
-    let is_usual = address.ends_with(":443");
-    let port = url.port().or_else(|| is_usual.then_some(443));
-    Ok((host.ok_or_else(wrong)?.to_owned(), port))
-}
-
 /// The error of a command, in the words of the home.
 fn refusal(error: &UnifiError) -> ControlError {
     let why = match error {
@@ -499,34 +474,4 @@ fn refusal(error: &UnifiError) -> ControlError {
         _ => "your UniFi console does not answer".to_owned(),
     };
     ControlError::Unreachable(why)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_is_a_host_with_or_without_a_port() {
-        for (address, host, port) in [
-            ("192.0.2.1", "192.0.2.1", None),
-            (" console.example.net ", "console.example.net", None),
-            ("192.0.2.1:8443", "192.0.2.1", Some(8443)),
-            ("192.0.2.1:443", "192.0.2.1", Some(443)),
-            ("[2001:db8::1]:7443", "[2001:db8::1]", Some(7443)),
-            ("[2001:db8::1]", "[2001:db8::1]", None),
-        ] {
-            let found = place(address).ok();
-            assert_eq!(found, Some((host.to_owned(), port)), "{address}");
-        }
-        for address in [
-            "",
-            ":443",
-            "https://192.0.2.1",
-            "a@192.0.2.1",
-            "192.0.2.1/x",
-            "a b",
-        ] {
-            assert!(place(address).is_err(), "{address}");
-        }
-    }
 }

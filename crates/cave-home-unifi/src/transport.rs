@@ -7,10 +7,10 @@
 //! [`HttpRequest`] → [`HttpResponse`] over the [`HttpTransport`] trait and never
 //! touches a socket directly. Two implementations live here:
 //!
-//! - [`ReqwestTransport`] — the real one: a `reqwest` client over `rustls`,
-//!   built **self-signed-cert tolerant** because every UniFi OS console and
-//!   Cloud Key ships a self-signed certificate on its local management
-//!   interface. It exposes raw response headers (we need `set-cookie`).
+//! - [`ReqwestTransport`] — the real one: a `reqwest` client over `rustls`. A
+//!   console has a certificate it has made itself, so it goes by whether it is
+//!   the one it has to be ([`ConsoleCertificate`]). It exposes raw response
+//!   headers (we need `set-cookie`).
 //! - [`MockTransport`] — a fully offline, deterministic transport that replays
 //!   queued responses and records every request, so the auth flow and all
 //!   three API surfaces are unit-testable with no network.
@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error::{Result, UnifiError};
-use crate::tls::ConsoleCertificate;
+use crate::tls::{ConsoleCertificate, Fingerprint};
 
 /// The HTTP verbs the UniFi local APIs use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,8 +306,8 @@ const IDLE_LIMIT: Duration = Duration::from_secs(30);
 /// The real transport: a `reqwest` client over `rustls`.
 ///
 /// Built **once** and shared (it pools connections). A console has a
-/// certificate it has made itself. [`trusting`](Self::trusting) talks to the
-/// one console that has it, [`new`](Self::new) to any.
+/// certificate it has made itself, and this talks to the one that has it and to
+/// nobody else ([`trusting`](Self::trusting)).
 ///
 /// It goes to the console directly, never by way of a proxy, and follows no
 /// redirection: what says who asks is for the console only. An answer longer
@@ -323,18 +323,6 @@ impl std::fmt::Debug for ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    /// Build a transport that trusts the console's self-signed certificate and
-    /// applies a per-request timeout.
-    ///
-    /// # Errors
-    /// Fails if the underlying TLS backend cannot be initialised.
-    pub fn new(timeout: Duration) -> Result<Self> {
-        Self::build(
-            reqwest::Client::builder().danger_accept_invalid_certs(true),
-            timeout,
-        )
-    }
-
     /// Build a transport that talks to the console with this certificate and to
     /// nobody else, and gives up on an answer that is not there after
     /// `timeout`.
@@ -345,14 +333,8 @@ impl ReqwestTransport {
         let tls = certificate
             .client()
             .map_err(|e| UnifiError::Transport(format!("tls: {e}")))?;
-        Self::build(
-            reqwest::Client::builder().use_preconfigured_tls(tls),
-            timeout,
-        )
-    }
-
-    fn build(builder: reqwest::ClientBuilder, timeout: Duration) -> Result<Self> {
-        let client = builder
+        let client = reqwest::Client::builder()
+            .use_preconfigured_tls(tls)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_LIMIT)
@@ -364,13 +346,6 @@ impl ReqwestTransport {
         Ok(Self { client })
     }
 
-    /// Build from an already-configured `reqwest` client (e.g. one that pins a
-    /// CA in a hardened deployment).
-    #[must_use]
-    pub fn from_client(client: reqwest::Client) -> Self {
-        Self { client }
-    }
-
     fn method(m: HttpMethod) -> reqwest::Method {
         match m {
             HttpMethod::Get => reqwest::Method::GET,
@@ -380,6 +355,23 @@ impl ReqwestTransport {
             HttpMethod::Delete => reqwest::Method::DELETE,
         }
     }
+}
+
+/// The certificate of whatever answers at `url`, for a person who has to say
+/// whether that is the console. It is asked for its first page only, and not
+/// told who asks: there is no name, no password and no key in that.
+///
+/// # Errors
+/// Nobody answers there, or without a certificate.
+pub async fn certificate_at(url: &str) -> Result<Fingerprint> {
+    let certificate = ConsoleCertificate::first();
+    let transport = ReqwestTransport::trusting(&certificate, CONNECT_LIMIT)?;
+    let answer = transport.execute(HttpRequest::new(HttpMethod::Get, url));
+    let answer = answer.await;
+    // Whatever it has answered.
+    let none = || UnifiError::Transport("there is no certificate".to_owned());
+    let found = certificate.fingerprint();
+    found.ok_or_else(|| answer.err().unwrap_or_else(none))
 }
 
 #[async_trait]

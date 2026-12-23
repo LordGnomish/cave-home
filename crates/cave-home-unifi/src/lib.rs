@@ -28,8 +28,8 @@
 //! It is the single console client a household's UniFi stack actually needs:
 //!
 //! - [`transport`] — the async [`HttpTransport`] seam, a real `reqwest` +
-//!   `rustls` [`transport::ReqwestTransport`] (self-signed-cert tolerant, as
-//!   every UniFi OS console ships one), and a [`transport::MockTransport`] for
+//!   `rustls` [`transport::ReqwestTransport`] for the console with the
+//!   certificate that it has to have, and a [`transport::MockTransport`] for
 //!   fast offline unit tests.
 //! - [`console`] — the [`console::Console`] abstraction over a **Cloud Key /
 //!   UniFi OS console** (Dream Machine, UNVR, Cloud Key Gen2+) versus a
@@ -80,7 +80,7 @@ pub mod ws;
 pub use access::{AccessClient, AccessConfig};
 pub use auth::{Credentials, Session};
 pub use client::ConsoleClient;
-pub use console::{Console, ConsoleKind};
+pub use console::{Console, ConsoleKind, NoAddress};
 pub use error::{Result, UnifiError};
 pub use network::NetworkApi;
 pub use protect::ProtectApi;

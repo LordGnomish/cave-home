@@ -123,8 +123,16 @@ impl ConsoleCertificate {
 
     /// The settings of a client that talks to the console with this
     /// certificate.
+    ///
+    /// # Errors
+    /// rustls cannot be used this way.
     pub(crate) fn client(self: &Arc<Self>) -> Result<ClientConfig, Error> {
-        client(self.clone())
+        let config = ClientConfig::builder_with_provider(provider())
+            .with_safe_default_protocol_versions()?
+            .dangerous()
+            .with_custom_certificate_verifier(self.clone())
+            .with_no_client_auth();
+        Ok(config)
     }
 
     /// Refuse every certificate but the expected one.
@@ -145,19 +153,6 @@ impl ConsoleCertificate {
         let expected = *self.expected.lock().get_or_insert(found);
         self.compare(found, Some(expected))
     }
-}
-
-/// The settings of a client that goes by what `verifier` says.
-///
-/// # Errors
-/// rustls cannot be used this way.
-pub(crate) fn client(verifier: Arc<dyn ServerCertVerifier>) -> Result<ClientConfig, Error> {
-    let config = ClientConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()?
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    Ok(config)
 }
 
 impl ServerCertVerifier for ConsoleCertificate {

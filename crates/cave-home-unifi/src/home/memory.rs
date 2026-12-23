@@ -17,6 +17,19 @@ use std::path::{Path, PathBuf};
 /// The name of the file in the data folder of the home.
 pub const FILE_NAME: &str = "unifi.json";
 
+/// The certificate that the home with the data folder `folder` remembers of the
+/// console at `place`, which has the port as well: `192.0.2.1:443`. `None` if
+/// the home has not talked to it yet.
+///
+/// # Errors
+/// [`StartError::Memory`]: there is a file, and it cannot be used.
+pub fn remembered_certificate(
+    folder: &Path,
+    place: &str,
+) -> Result<Option<Fingerprint>, StartError> {
+    Memory::open(folder)?.certificate(place)
+}
+
 /// How a camera was set before its privacy was turned on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {

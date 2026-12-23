@@ -20,6 +20,31 @@
 //! port with bearer auth and is modelled separately (see [`crate::access`]),
 //! because it is not proxied behind the console session.
 
+use thiserror::Error;
+
+/// The text is no address of a console.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error(
+    "`{0}` is no address of a UniFi console — write it as `192.0.2.1` or `console.example.net`"
+)]
+pub struct NoAddress(String);
+
+/// The host in `address`, and the port if there is one.
+pub(crate) fn place(address: &str) -> Result<(String, Option<u16>), NoAddress> {
+    let wrong = || NoAddress(address.to_owned());
+    let address = address.trim();
+    if address.contains(['/', '@', '?', '#', '\\']) {
+        return Err(wrong());
+    }
+    // With another scheme than https, which would leave out its usual port.
+    let url = url::Url::parse(&format!("wss://{address}")).map_err(|_| wrong())?;
+    let host = url.host_str().filter(|host| !host.is_empty());
+    // `:443` is the usual one of wss as well, and says the same as none.
+    let is_usual = address.ends_with(":443");
+    let port = url.port().or_else(|| is_usual.then_some(443));
+    Ok((host.ok_or_else(wrong)?.to_owned(), port))
+}
+
 /// Which flavour of console we are talking to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsoleKind {
@@ -90,6 +115,29 @@ pub struct Console {
 }
 
 impl Console {
+    /// The console of this `kind` at `address`: its address or its name in the
+    /// network of the home, with a port behind a colon if it is another one
+    /// than usual.
+    ///
+    /// # Errors
+    /// `address` is none.
+    pub fn at(address: &str, kind: ConsoleKind) -> Result<Self, NoAddress> {
+        let (host, port) = place(address)?;
+        Ok(Self {
+            host,
+            port: port.unwrap_or_else(|| kind.default_port()),
+            kind,
+            tls: true,
+        })
+    }
+
+    /// Where it is, always with the port: its certificate is remembered by
+    /// this.
+    #[must_use]
+    pub fn place(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
     /// A UniFi OS console at `host` on the default port 443 over TLS.
     #[must_use]
     pub fn unifi_os(host: impl Into<String>) -> Self {
@@ -245,6 +293,43 @@ impl Console {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_a_host_with_or_without_a_port() {
+        for (address, host, port) in [
+            ("192.0.2.1", "192.0.2.1", None),
+            (" console.example.net ", "console.example.net", None),
+            ("192.0.2.1:8443", "192.0.2.1", Some(8443)),
+            ("192.0.2.1:443", "192.0.2.1", Some(443)),
+            ("[2001:db8::1]:7443", "[2001:db8::1]", Some(7443)),
+            ("[2001:db8::1]", "[2001:db8::1]", None),
+        ] {
+            let found = place(address).ok();
+            assert_eq!(found, Some((host.to_owned(), port)), "{address}");
+        }
+        for address in [
+            "",
+            ":443",
+            "https://192.0.2.1",
+            "a@192.0.2.1",
+            "192.0.2.1/x",
+            "a b",
+        ] {
+            assert!(place(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_console_is_at_its_usual_port_unless_the_address_has_another() -> Result<(), NoAddress> {
+        for (address, kind, place) in [
+            ("192.0.2.1", ConsoleKind::UnifiOs, "192.0.2.1:443"),
+            ("192.0.2.1", ConsoleKind::Legacy, "192.0.2.1:8443"),
+            ("192.0.2.1:7443", ConsoleKind::Legacy, "192.0.2.1:7443"),
+        ] {
+            assert_eq!(Console::at(address, kind)?.place(), place);
+        }
+        Ok(())
+    }
 
     #[test]
     fn defaults_match_console_kind() {

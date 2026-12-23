@@ -26,6 +26,7 @@ use super::types::{
     AccessEnvelope, DoorStatus, Visitor, WireAccessDevice, WireDoor, WireLogs, WireVisitor,
     acknowledged,
 };
+use crate::console::{NoAddress, place};
 use crate::error::{Result, UnifiError};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
@@ -62,6 +63,24 @@ impl AccessConfig {
             token: token.into(),
             tls: true,
         }
+    }
+
+    /// A config for the appliance at `address`, with a port behind a colon if it
+    /// is another one than usual.
+    ///
+    /// # Errors
+    /// `address` is none.
+    pub fn at(address: &str, token: impl Into<String>) -> std::result::Result<Self, NoAddress> {
+        let (host, port) = place(address)?;
+        let port = port.unwrap_or(DEFAULT_ACCESS_PORT);
+        Ok(Self::new(host, token).with_port(port))
+    }
+
+    /// Where it is, always with the port: its certificate is remembered by
+    /// this.
+    #[must_use]
+    pub fn place(&self) -> String {
+        format!("{}:{}", self.host, self.port)
     }
 
     /// Builder: override the port.
@@ -372,6 +391,18 @@ mod tests {
         let t = MockTransport::new();
         t.push(HttpResponse::json(200, body.to_vec()));
         AccessClient::new(AccessConfig::new("10.0.0.2", "TOK").with_tls(false), t)
+    }
+
+    #[test]
+    fn it_has_a_port_of_its_own_unless_the_address_has_another() {
+        for (address, place) in [
+            ("192.0.2.1", Some("192.0.2.1:12445")),
+            ("192.0.2.1:443", Some("192.0.2.1:443")),
+            ("https://192.0.2.1", None),
+        ] {
+            let found = AccessConfig::at(address, "T").ok();
+            assert_eq!(found.map(|config| config.place()).as_deref(), place);
+        }
     }
 
     #[test]

@@ -15,15 +15,18 @@
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cave_home_unifi::access::{AccessClient, AccessConfig};
-use cave_home_unifi::console::Console;
+use cave_home_unifi::console::{Console, ConsoleKind};
+use cave_home_unifi::home::remembered_certificate;
 use cave_home_unifi::network::NetworkApi;
 use cave_home_unifi::protect::ProtectApi;
 use cave_home_unifi::render::{self, Lang, Section};
-use cave_home_unifi::transport::ReqwestTransport;
-use cave_home_unifi::{ConsoleClient, Credentials};
+use cave_home_unifi::transport::{ReqwestTransport, certificate_at};
+use cave_home_unifi::{ConsoleCertificate, ConsoleClient, Credentials, Fingerprint, UnifiError};
 
 /// Build the top-level `unifi` command.
 #[must_use]
@@ -53,7 +56,14 @@ fn live_cmd() -> Command {
              \n  CAVEHOME_UNIFI_USER / CAVEHOME_UNIFI_PASS\
              \n  CAVEHOME_UNIFI_KIND      unifios (default) | legacy\
              \n  CAVEHOME_UNIFI_SITE      site name (default: default)\
-             \n  CAVEHOME_ACCESS_HOST / CAVEHOME_ACCESS_TOKEN  (for doors)",
+             \n  CAVEHOME_ACCESS_HOST / CAVEHOME_ACCESS_TOKEN  (for doors)\
+             \n  CAVEHOME_UNIFI_CERTIFICATE / CAVEHOME_ACCESS_CERTIFICATE\
+             \n                           fingerprint of the certificate of your\
+             \n                           console; the first time you read here\
+             \n                           what to set\
+             \n  CAVEHOME_DATA_DIR        where the home on this computer has its\
+             \n                           data (default: /var/lib/cave-home); it\
+             \n                           may know the certificate already",
         )
         .arg_required_else_help(true)
         .arg(
@@ -368,64 +378,111 @@ fn dispatch_talk(sub: &ArgMatches, verbose: bool) -> i32 {
 // live — the real cave-home-unifi client path (4-track integration).
 // ---------------------------------------------------------------------------
 
-/// Connection settings for the live console, read from the environment.
-struct LiveConfig {
-    console: Console,
-    site: String,
-    creds: Credentials,
-    access: Option<(String, String)>,
+/// Where a home has its data, unless `CAVEHOME_DATA_DIR` says otherwise.
+const DATA_DIR: &str = "/var/lib/cave-home";
+
+/// How long a console may take to answer.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
+/// What to tell the person, and the exit code.
+struct Failure(i32, String);
+
+impl Failure {
+    /// There is something to set first.
+    fn unset(what: impl ToString) -> Self {
+        Self(2, what.to_string())
+    }
 }
 
-impl LiveConfig {
-    /// Build from `CAVEHOME_UNIFI_*` / `CAVEHOME_ACCESS_*` environment.
-    fn from_env() -> Result<Self, String> {
-        let host = std::env::var("CAVEHOME_UNIFI_HOST")
-            .map_err(|_| "set CAVEHOME_UNIFI_HOST to your console IP/hostname".to_string())?;
-        let kind = std::env::var("CAVEHOME_UNIFI_KIND").unwrap_or_else(|_| "unifios".into());
-        let console = if kind.eq_ignore_ascii_case("legacy") {
-            Console::legacy(host)
-        } else {
-            Console::unifi_os(host)
+/// A setting from the environment. An empty one is none.
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// The way to one port of a console, which has a certificate of its own.
+struct Way {
+    /// The address with the port.
+    place: String,
+    /// The setting with its certificate.
+    variable: &'static str,
+    certificate: Arc<ConsoleCertificate>,
+}
+
+impl Way {
+    /// The way to the console at `place`, if its certificate is known: from the
+    /// setting `variable`, or because the home on this computer remembers it.
+    ///
+    /// Otherwise the console is told nothing. The person has to say first that
+    /// it is the right one, and reads how.
+    async fn to(place: String, url: &str, variable: &'static str) -> Result<Self, Failure> {
+        let known = match setting(variable) {
+            Some(text) => {
+                let known = text.parse::<Fingerprint>();
+                Some(known.map_err(|why| Failure::unset(format!("{variable}: {why}")))?)
+            }
+            None => {
+                let folder = setting("CAVEHOME_DATA_DIR").unwrap_or_else(|| DATA_DIR.to_owned());
+                // Whoever cannot read that does not know the console yet.
+                remembered_certificate(Path::new(&folder), &place).unwrap_or_default()
+            }
         };
-        let site = std::env::var("CAVEHOME_UNIFI_SITE").unwrap_or_else(|_| "default".into());
-        let creds = if let Ok(key) = std::env::var("CAVEHOME_UNIFI_API_KEY") {
-            Credentials::api_key(key)
-        } else {
-            let user = std::env::var("CAVEHOME_UNIFI_USER").map_err(|_| {
-                "set CAVEHOME_UNIFI_API_KEY, or CAVEHOME_UNIFI_USER + CAVEHOME_UNIFI_PASS"
-                    .to_string()
-            })?;
-            let pass = std::env::var("CAVEHOME_UNIFI_PASS")
-                .map_err(|_| "set CAVEHOME_UNIFI_PASS".to_string())?;
-            Credentials::password(user, pass)
-        };
-        let access = match (
-            std::env::var("CAVEHOME_ACCESS_HOST"),
-            std::env::var("CAVEHOME_ACCESS_TOKEN"),
-        ) {
-            (Ok(h), Ok(t)) => Some((h, t)),
-            _ => None,
+        let Some(known) = known else {
+            let found = certificate_at(url).await;
+            let found = found.map_err(|error| Failure(1, error.to_string()))?;
+            return Err(Failure::unset(format!(
+                "this is the first time with the console at `{place}`, so it was not told who you \
+                 are yet. Its certificate has the fingerprint {found}. If this is your console, \
+                 set {variable} to that and do the same again"
+            )));
         };
         Ok(Self {
-            console,
-            site,
-            creds,
-            access,
+            place,
+            variable,
+            certificate: ConsoleCertificate::known(known),
         })
     }
+
+    fn transport(&self) -> Result<ReqwestTransport, Failure> {
+        ReqwestTransport::trusting(&self.certificate, ANSWER_LIMIT)
+            .map_err(|error| Failure(1, error.to_string()))
+    }
+
+    /// What to tell about `error`.
+    fn failure(&self, error: &UnifiError) -> Failure {
+        let Some(found) = self.certificate.other() else {
+            return Failure(1, error.to_string());
+        };
+        let Self {
+            place, variable, ..
+        } = self;
+        Failure(
+            1,
+            format!(
+                "the console at `{place}` has another certificate than the one that is known, so \
+                 it was not told who you are. If you have replaced it or set it up anew, set \
+                 {variable} to the fingerprint of the new one, {found}, and do the same again"
+            ),
+        )
+    }
+}
+
+/// How to sign in at the console, from the environment.
+fn credentials() -> Result<Credentials, Failure> {
+    if let Some(key) = setting("CAVEHOME_UNIFI_API_KEY") {
+        return Ok(Credentials::api_key(key));
+    }
+    let user = setting("CAVEHOME_UNIFI_USER").ok_or_else(|| {
+        Failure::unset("set CAVEHOME_UNIFI_API_KEY, or CAVEHOME_UNIFI_USER + CAVEHOME_UNIFI_PASS")
+    })?;
+    let pass = setting("CAVEHOME_UNIFI_PASS");
+    let pass = pass.ok_or_else(|| Failure::unset("set CAVEHOME_UNIFI_PASS"))?;
+    Ok(Credentials::password(user, pass))
 }
 
 fn dispatch_live(sub: &ArgMatches, verbose: bool) -> i32 {
     let target = sub
         .get_one::<String>("target")
         .map_or("devices", String::as_str);
-    let cfg = match LiveConfig::from_env() {
-        Ok(cfg) => cfg,
-        Err(why) => {
-            eprintln!("unifi live: {why}");
-            return 2;
-        }
-    };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -436,97 +493,89 @@ fn dispatch_live(sub: &ArgMatches, verbose: bool) -> i32 {
             return 1;
         }
     };
-    runtime.block_on(run_live(&cfg, target, verbose))
+    let shown = runtime.block_on(async {
+        if target == "doors" {
+            show_doors().await
+        } else {
+            show_console(target, verbose).await
+        }
+    });
+    match shown {
+        Ok(()) => 0,
+        Err(Failure(code, why)) => {
+            eprintln!("unifi live: {why}");
+            code
+        }
+    }
 }
 
-async fn run_live(cfg: &LiveConfig, target: &str, verbose: bool) -> i32 {
-    let transport = match ReqwestTransport::new(Duration::from_secs(15)) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("unifi live: {e}");
-            return 1;
-        }
+/// Show what Network or Protect knows.
+async fn show_console(target: &str, verbose: bool) -> Result<(), Failure> {
+    let host = setting("CAVEHOME_UNIFI_HOST")
+        .ok_or_else(|| Failure::unset("set CAVEHOME_UNIFI_HOST to your console IP/hostname"))?;
+    let kind = match setting("CAVEHOME_UNIFI_KIND") {
+        Some(kind) if kind.eq_ignore_ascii_case("legacy") => ConsoleKind::Legacy,
+        _ => ConsoleKind::UnifiOs,
     };
-    let client = ConsoleClient::new(cfg.console.clone(), transport, cfg.creds.clone());
-    if let Err(e) = client.login().await {
-        eprintln!("unifi live: login failed: {e}");
-        return 1;
-    }
+    let console = Console::at(&host, kind).map_err(Failure::unset)?;
+    let site = setting("CAVEHOME_UNIFI_SITE").unwrap_or_else(|| "default".to_owned());
+    let credentials = credentials()?;
+
+    let (place, url) = (console.place(), console.base_url());
+    let way = Way::to(place, &url, "CAVEHOME_UNIFI_CERTIFICATE").await?;
+    let client = ConsoleClient::new(console, way.transport()?, credentials);
+    let failure = |error: UnifiError| way.failure(&error);
+    client.login().await.map_err(failure)?;
     let lang = Lang::Tr;
     match target {
-        "devices" => match NetworkApi::new(&client).devices(&cfg.site).await {
-            Ok(devices) => {
-                println!("{}", render::header(Section::Devices, lang));
-                for d in &devices {
-                    println!("{}", render::device_line(d, lang));
-                }
-                if verbose {
-                    println!("  ({} devices on site {})", devices.len(), cfg.site);
-                }
-                0
-            }
-            Err(e) => {
-                eprintln!("unifi live: {e}");
-                1
-            }
-        },
-        "clients" => match NetworkApi::new(&client).clients(&cfg.site).await {
-            Ok(clients) => {
-                println!("{}", render::header(Section::Clients, lang));
-                for c in &clients {
-                    println!("{}", render::client_line(c, lang));
-                }
-                0
-            }
-            Err(e) => {
-                eprintln!("unifi live: {e}");
-                1
-            }
-        },
-        "cameras" => match ProtectApi::new(&client).cameras().await {
-            Ok(cameras) => {
-                println!("{}", render::header(Section::Cameras, lang));
-                for cam in &cameras {
-                    println!("{}", render::camera_line(cam, lang));
-                }
-                0
-            }
-            Err(e) => {
-                eprintln!("unifi live: {e}");
-                1
-            }
-        },
-        "doors" => {
-            let Some((host, token)) = &cfg.access else {
-                eprintln!("unifi live doors: set CAVEHOME_ACCESS_HOST + CAVEHOME_ACCESS_TOKEN");
-                return 2;
-            };
-            let access = AccessClient::new(
-                AccessConfig::new(host.clone(), token.clone()),
-                match ReqwestTransport::new(Duration::from_secs(15)) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        eprintln!("unifi live: {e}");
-                        return 1;
-                    }
-                },
-            );
-            match access.doors().await {
-                Ok(doors) => {
-                    println!("{}", render::header(Section::Doors, lang));
-                    for d in &doors {
-                        println!("{}", render::door_line(d, lang));
-                    }
-                    0
-                }
-                Err(e) => {
-                    eprintln!("unifi live: {e}");
-                    1
-                }
+        "clients" => {
+            let clients = NetworkApi::new(&client).clients(&site).await;
+            let clients = clients.map_err(failure)?;
+            println!("{}", render::header(Section::Clients, lang));
+            for client in &clients {
+                println!("{}", render::client_line(client, lang));
             }
         }
-        _ => 2,
+        "cameras" => {
+            let cameras = ProtectApi::new(&client).cameras().await;
+            let cameras = cameras.map_err(failure)?;
+            println!("{}", render::header(Section::Cameras, lang));
+            for camera in &cameras {
+                println!("{}", render::camera_line(camera, lang));
+            }
+        }
+        _ => {
+            let devices = NetworkApi::new(&client).devices(&site).await;
+            let devices = devices.map_err(failure)?;
+            println!("{}", render::header(Section::Devices, lang));
+            for device in &devices {
+                println!("{}", render::device_line(device, lang));
+            }
+            if verbose {
+                println!("  ({} devices on site {site})", devices.len());
+            }
+        }
     }
+    Ok(())
+}
+
+/// Show what Access knows, which has a port, a certificate and a token of its
+/// own.
+async fn show_doors() -> Result<(), Failure> {
+    let set = || Failure::unset("set CAVEHOME_ACCESS_HOST + CAVEHOME_ACCESS_TOKEN");
+    let host = setting("CAVEHOME_ACCESS_HOST").ok_or_else(set)?;
+    let token = setting("CAVEHOME_ACCESS_TOKEN").ok_or_else(set)?;
+    let config = AccessConfig::at(&host, token).map_err(Failure::unset)?;
+    let (place, url) = (config.place(), config.base_url());
+    let way = Way::to(place, &url, "CAVEHOME_ACCESS_CERTIFICATE").await?;
+    let access = AccessClient::new(config, way.transport()?);
+    let doors = access.doors().await.map_err(|error| way.failure(&error))?;
+    let lang = Lang::Tr;
+    println!("{}", render::header(Section::Doors, lang));
+    for door in &doors {
+        println!("{}", render::door_line(door, lang));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -86,6 +86,17 @@ CAVEHOME_ACCESS_HOST     UniFi Access appliance host  (for `live doors`)
 CAVEHOME_ACCESS_TOKEN    UniFi Access developer API token
 ```
 
+Since 2026-12-23 the command talks to the console whose certificate is known
+and to no other: the one that the home on this computer remembers in
+`unifi.json`, or the one whose fingerprint is in a variable. The first time it
+sends nothing and says what to set.
+
+```
+CAVEHOME_UNIFI_CERTIFICATE   fingerprint of the certificate of the console
+CAVEHOME_ACCESS_CERTIFICATE  the same for the port of UniFi Access
+CAVEHOME_DATA_DIR            where the home has its data (/var/lib/cave-home)
+```
+
 ## Tests
 
 - **114 tests** in `cave-home-unifi` (108 unit + 6 wiremock e2e), all green.
