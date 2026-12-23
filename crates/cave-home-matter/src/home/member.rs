@@ -20,6 +20,7 @@ use crate::case::Resumption;
 use crate::cert::Member as Who;
 use crate::client::{Subscription, answer, receive_report, refuse};
 use crate::commissioner::leave;
+use crate::discovery::Announcement;
 use crate::error::MatterError;
 use crate::handshake::with_member;
 use crate::im::{AttributePath, EventPath, Report, SUCCESS, SubscribeRequest};
@@ -55,6 +56,9 @@ const LASTS: Duration = Duration::from_secs(60);
 /// How long a device that says how it is keeps others from doing that. A large
 /// bridge has more to say, and goes on beside them.
 const TURN: Duration = Duration::from_secs(60);
+/// When a device is asked again for what it was too busy to say. Each pause is
+/// twice as long as the one before, up to [`LONGEST_PAUSE`].
+const FIRST_QUESTION: Duration = Duration::from_secs(5);
 /// In how many places a device is looked for. Everybody can announce more.
 const MOST_PLACES: usize = 8;
 /// How long a device that is removed is waited for.
@@ -72,8 +76,9 @@ pub struct Order {
 pub enum Request {
     /// Leave the home, and say whether the device has heard that.
     Leave(oneshot::Sender<bool>),
-    /// What the device is called, and its entities.
-    Describe(oneshot::Sender<Device>),
+    /// What the device is called, and its entities. With it goes whether there
+    /// is something it could not say yet.
+    Describe(oneshot::Sender<(Device, bool)>),
 }
 
 /// A session with the device, and what it has said at its beginning.
@@ -109,6 +114,10 @@ enum Next {
     /// It has said it, or stopped in the middle.
     Heard(Exchange, Option<Report>),
     Met(Result<Met, MatterError>),
+    /// It is time to ask for what the device could not say.
+    Ask,
+    /// What it has said about that in the session with this number.
+    Told(u16, Option<Report>),
     Silent,
     /// Something in the network has changed.
     Network,
@@ -147,8 +156,15 @@ struct Work {
     connection: Option<Connection>,
     /// A new session that is being made.
     meeting: Option<BoxFuture<'static, Result<Met, MatterError>>>,
+    /// Where the device is called now.
+    calling: Option<SocketAddr>,
+    /// Whether a call has ended early in this round, because the device was
+    /// announced somewhere else. That is done once: everybody can announce it.
+    has_turned: bool,
     /// Where else the device can be, if it is not where it is called now.
     places: VecDeque<(SocketAddr, Timing)>,
+    /// How often it was looked for in vain.
+    round: usize,
     /// When to make a new session, `None` if there is no need to.
     again: Option<Instant>,
     /// When that was done last, and how long to wait after that.
@@ -160,6 +176,9 @@ struct Work {
     waiting: Option<Order>,
     /// What the device is saying.
     hearing: Option<BoxFuture<'static, (Exchange, Option<Report>)>>,
+    /// When to ask for what the device could not say, and the pause after that.
+    question: Option<(Instant, Duration)>,
+    asking: Option<BoxFuture<'static, (u16, Option<Report>)>>,
 }
 
 impl Member {
@@ -217,6 +236,8 @@ impl Member {
                     call.map_or(Next::Silent, Next::Call)
                 }
                 met = whenever(&mut work.meeting) => Next::Met(met),
+                (session, report) = whenever(&mut work.asking) => Next::Told(session, report),
+                () = until(work.question.map(|(at, _)| at)) => Next::Ask,
                 Some(order) = self.orders.recv(), if takes_orders => Next::Order(order),
                 () = until(due) => Next::Silent,
                 Ok(()) = changes.changed() => Next::Network,
@@ -231,12 +252,13 @@ impl Member {
                     return Ok(());
                 }
                 Next::Request(Request::Describe(answer)) => {
-                    let _ = answer.send(Device {
+                    let device = Device {
                         id: super::id(self.known.node),
                         name: self.things.name(&work.picture),
                         entities: self.things.ids(),
                         is_there: work.connection.is_some(),
-                    });
+                    };
+                    let _ = answer.send((device, !work.picture.open().is_empty()));
                 }
                 Next::Order(order) => work.take(order),
                 Next::Done(order, Ok(())) => {
@@ -264,32 +286,62 @@ impl Member {
                 }
                 Next::Heard(call, report) => self.hear(work, call, report).await?,
                 Next::Met(met) => self.met(work, met).await?,
-                Next::Silent => self.lose(work).await?,
-                Next::Again => self.begin(work)?,
-                Next::Network => {
-                    let now = self.shared.hub.network.member(&self.instance);
-                    let before = std::mem::replace(&mut announced, now);
-                    let Some(now) = &announced else { continue };
-                    if before.as_ref() == Some(now) {
-                        continue;
+                Next::Ask => work.ask(),
+                Next::Told(session, report) => {
+                    if let Some(report) = report.filter(|_| work.is_with(session)) {
+                        self.show(report, &mut work.picture)?;
                     }
-                    match &work.connection {
-                        // What is said last counts, also while it is called.
-                        None if work.meeting.is_some() => work.places = self.places(),
-                        // It is where it was, and has not been away.
-                        Some(connection)
-                            if before.is_some() && now.addresses.contains(&connection.address) => {}
-                        Some(_) => work.again = Some(work.next_time()),
-                        // A power cut can have been a long one.
-                        None => {
-                            let soon = work.tried.map(|tried| tried + FIRST_PAUSE);
-                            let soon = soon.map_or_else(Instant::now, |at| at.max(Instant::now()));
-                            work.again = Some(work.again.map_or(soon, |again| again.min(soon)));
-                        }
+                    if work.picture.open().is_empty() {
+                        work.question = None;
                     }
                 }
+                Next::Silent => self.lose(work).await?,
+                Next::Again => self.begin(work)?,
+                Next::Network => self.look_around(work, &mut announced)?,
             }
         }
+    }
+
+    /// Something was announced in the network. `announced` is what was said
+    /// about this device before.
+    fn look_around(
+        &mut self,
+        work: &mut Work,
+        announced: &mut Option<Announcement>,
+    ) -> Result<(), Refused> {
+        let now = self.shared.hub.network.member(&self.instance);
+        let before = std::mem::replace(announced, now);
+        let Some(now) = announced else {
+            return Ok(());
+        };
+        if before.as_ref() == Some(now) {
+            return Ok(());
+        }
+        if work.meeting.is_some() {
+            // What is said last counts, also while it is called.
+            work.places = self.places(work.round);
+            let is_elsewhere = work
+                .calling
+                .is_some_and(|address| !now.addresses.contains(&address));
+            if is_elsewhere && !std::mem::replace(&mut work.has_turned, true) {
+                work.meeting = None;
+                self.next_place(work)?;
+            }
+        }
+        match &work.connection {
+            // It is where it was, and has not been away.
+            Some(connection) if before.is_some() && now.addresses.contains(&connection.address) => {
+            }
+            Some(_) => work.again = Some(work.next_time()),
+            // A power cut can have been a long one.
+            None if work.meeting.is_none() => {
+                let soon = work.tried.map(|tried| tried + FIRST_PAUSE);
+                let soon = soon.map_or_else(Instant::now, |at| at.max(Instant::now()));
+                work.again = Some(work.again.map_or(soon, |again| again.min(soon)));
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     /// The session has ended, or the device does not answer in it.
@@ -299,6 +351,8 @@ impl Member {
         };
         connection.session.close().await;
         work.hearing = None;
+        work.question = None;
+        work.asking = None;
         if connection.since.elapsed() >= LASTS {
             work.pause = FIRST_PAUSE;
         }
@@ -322,13 +376,16 @@ impl Member {
         work.again = None;
         work.tried = Some(Instant::now());
         work.pause = (work.pause * 2).min(LONGEST_PAUSE);
-        work.places = self.places();
+        work.has_turned = false;
+        work.places = self.places(work.round);
+        work.round = work.round.wrapping_add(1);
         self.next_place(work)
     }
 
     /// Call the device in the next place.
     fn next_place(&mut self, work: &mut Work) -> Result<(), Refused> {
         if let Some(place) = work.places.pop_front() {
+            work.calling = Some(place.0);
             work.meeting = Some(self.meet(place));
             return Ok(());
         }
@@ -355,8 +412,10 @@ impl Member {
             }
         };
         work.places.clear();
+        work.round = 0;
         work.again = None;
         work.hearing = None;
+        work.asking = None;
         if let Some(old) = work.connection.take() {
             if old.since.elapsed() >= LASTS {
                 work.pause = FIRST_PAUSE;
@@ -367,6 +426,8 @@ impl Member {
         // more it has not got any more.
         work.picture = Picture::default();
         work.picture.take(met.report.attributes);
+        work.question = None;
+        work.wonder();
         // What has happened while nobody was listening is over: a press from an
         // hour ago is not to switch a lamp now.
         let last = met.report.events.iter().map(|event| event.number).max();
@@ -393,11 +454,11 @@ impl Member {
     }
 
     /// Where the device can be.
-    fn places(&self) -> VecDeque<(SocketAddr, Timing)> {
+    fn places(&self, round: usize) -> VecDeque<(SocketAddr, Timing)> {
         let said = self.shared.hub.network.member(&self.instance);
         let said = said.map(|device| (device.in_order(), device.timing()));
         let (addresses, timing) = said.unwrap_or_default();
-        in_turn(addresses, timing, self.known.address)
+        in_turn(addresses, timing, self.known.address, round)
     }
 
     /// Make a session with the device at `place`, and have it say how it is.
@@ -493,6 +554,7 @@ impl Member {
         let latest = connection.subscription.latest;
         connection.due = Instant::now() + latest + GRACE.min(latest);
         self.show(report, &mut work.picture)?;
+        work.wonder();
         // It has been shown before the device hears that: what it says next
         // comes after it.
         tokio::spawn(async move {
@@ -515,7 +577,7 @@ impl Member {
 
     /// Have the device forget the home. Returns whether it has.
     async fn leave(&self, work: &mut Work) -> bool {
-        let mut places = self.places().into_iter();
+        let mut places = self.places(0).into_iter();
         // It is being called at this moment, or it is called now.
         let mut meeting = work.meeting.take();
         if meeting.is_none() && work.connection.is_none() {
@@ -523,7 +585,13 @@ impl Member {
         }
         let farewell = async {
             if let Some(Connection { session, .. }) = &work.connection {
-                return leave(session).await;
+                if leave(session).await {
+                    return true;
+                }
+                // It may have started again, and know nothing of the session.
+                if meeting.is_none() {
+                    meeting = places.next().map(|place| self.meet(place));
+                }
             }
             while let Some(calling) = meeting.take() {
                 if let Ok(met) = calling.await {
@@ -554,6 +622,32 @@ impl Work {
         }
         self.tried
             .map_or(now, |tried| (tried + self.pause).max(now))
+    }
+
+    /// If there is something the device could not say, it is asked for soon.
+    fn wonder(&mut self) {
+        if self.question.is_none() && !self.picture.open().is_empty() {
+            self.question = Some((Instant::now() + FIRST_QUESTION, FIRST_QUESTION * 2));
+        }
+    }
+
+    /// Ask for what the device could not say, in the session there is. While it
+    /// is asked, the pause after that begins.
+    fn ask(&mut self) {
+        let open = self.picture.open();
+        let question = self.question.take().filter(|_| !open.is_empty());
+        let (Some(connection), Some((_, pause))) = (&self.connection, question) else {
+            return;
+        };
+        if self.asking.is_none() {
+            let session = connection.session.clone();
+            self.asking = Some(Box::pin(async move {
+                let report = session.read(&open).await.ok();
+                (session.id(), report)
+            }));
+        }
+        let next = (pause * 2).min(LONGEST_PAUSE);
+        self.question = Some((Instant::now() + pause, next));
     }
 
     fn take(&mut self, order: Order) {
@@ -595,17 +689,25 @@ impl Work {
 }
 
 /// The places in which to look for a device that has announced `addresses` and
-/// was at `known` the last time, the most likely ones first.
+/// was at `known` the last time, the most likely ones first. If there are more
+/// than are tried at once, others come in the next `round`.
 fn in_turn(
     addresses: Vec<SocketAddr>,
     timing: Timing,
     known: Option<SocketAddr>,
+    round: usize,
 ) -> VecDeque<(SocketAddr, Timing)> {
     // It has said this one, and it has worked before.
     let sure = known.filter(|known| addresses.contains(known));
     let others = addresses
         .into_iter()
         .filter(|address| Some(*address) != sure);
+    let mut others: Vec<_> = others.collect();
+    if others.len() >= MOST_PLACES {
+        let count = others.len();
+        // One of the places is for the last one that has worked.
+        others.rotate_left(round * (MOST_PLACES - 1) % count);
+    }
     let all = sure.into_iter().chain(others);
     let mut places: VecDeque<_> = all.map(|address| (address, timing)).collect();
     // It may not have said where it is, or somebody else has.
@@ -748,7 +850,7 @@ mod tests {
         let at = |port| SocketAddr::from(([192, 0, 2, 1], port));
         let ports = |said: &[u16], known: Option<u16>| -> Vec<u16> {
             let said = said.iter().copied().map(at).collect();
-            let places = in_turn(said, Timing::default(), known.map(at));
+            let places = in_turn(said, Timing::default(), known.map(at), 0);
             places.iter().map(|(address, _)| address.port()).collect()
         };
         assert_eq!(ports(&[1, 2, 3], Some(3)), [3, 1, 2]);
@@ -758,5 +860,13 @@ mod tests {
         // Nobody looks in a hundred places.
         let many: Vec<u16> = (1..=100).collect();
         assert_eq!(ports(&many, Some(200)), [1, 200, 2, 3, 4, 5, 6, 7]);
+        let later = |round| -> Vec<u16> {
+            let said = many.iter().copied().map(at).collect();
+            let places = in_turn(said, Timing::default(), Some(at(200)), round);
+            places.iter().map(|(address, _)| address.port()).collect()
+        };
+        // The next ones come later, and the one that has worked every time.
+        assert_eq!(later(1), [8, 200, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(later(15), [6, 200, 7, 8, 9, 10, 11, 12]);
     }
 }

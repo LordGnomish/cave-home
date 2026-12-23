@@ -248,6 +248,8 @@ type Ways = Mutex<BTreeMap<u64, Way>>;
 pub struct Matter {
     inner: Arc<Inner>,
     stop: watch::Sender<bool>,
+    /// Writes down what is noted.
+    keeping: JoinHandle<()>,
 }
 
 struct Inner {
@@ -293,7 +295,12 @@ impl Matter {
         let (link, _calls) = opened.map_err(StartError::Network)?;
         let authority = store.authority().clone();
         let us = authority.hub().map_err(StoreError::NoKey)?;
-        network.keep_only(authority.home_name().map_err(StoreError::NoKey)?);
+        let names = store
+            .devices()
+            .iter()
+            .map(|one| authority.instance(one.node));
+        let names: Result<Vec<String>, _> = names.collect();
+        network.keep_only(names.map_err(StoreError::NoKey)?);
         let hub = Hub {
             link,
             network,
@@ -314,7 +321,7 @@ impl Matter {
         let known = store.devices().to_vec();
         let (stop, stopped) = watch::channel(false);
         let keeper = Arc::new(Keeper::new(store));
-        tokio::spawn(keeper.clone().run(stopped.clone()));
+        let keeping = tokio::spawn(keeper.clone().run(stopped.clone()));
         let inner = Arc::new(Inner {
             shared: Arc::new(Shared {
                 hub,
@@ -331,7 +338,11 @@ impl Matter {
         for device in known {
             inner.look_after(device, None);
         }
-        Ok(Self { inner, stop })
+        Ok(Self {
+            inner,
+            stop,
+            keeping,
+        })
     }
 
     /// Add the device whose `code` somebody has typed: the digits from its box,
@@ -342,7 +353,8 @@ impl Matter {
     /// on all the same: a device is not left half added.
     ///
     /// # Errors
-    /// It is not in the home, and as it was.
+    /// It is not in the home, and as it was. With [`JoinError::Unsure`] nobody
+    /// knows that, and the home keeps it among its [`devices`](Self::devices).
     pub async fn add(&self, code: &str) -> Result<NewDevice, AddError> {
         let code: SetupCode = code.parse()?;
         let inner = self.inner.clone();
@@ -391,7 +403,8 @@ impl Matter {
         let nodes: Vec<u64> = self.inner.ways.lock().keys().copied().collect();
         let mut devices = Vec::new();
         for node in nodes {
-            devices.extend(self.inner.describe(node).await);
+            let described = self.inner.describe(node).await;
+            devices.extend(described.map(|(device, _)| device));
         }
         devices
     }
@@ -399,12 +412,13 @@ impl Matter {
     /// The device that the entity `entity_id` belongs to: for a lamp behind a
     /// bridge, that is the bridge with all of its lamps.
     pub async fn device_of(&self, entity_id: &str) -> Option<Device> {
-        self.inner.describe(self.inner.node_of(entity_id)?).await
+        let described = self.inner.describe(self.inner.node_of(entity_id)?).await;
+        described.map(|(device, _)| device)
     }
 
     /// Stop listening, and wait until nothing of it runs any more, for less
     /// than ten seconds. The devices stay in the home and are `unavailable`.
-    pub async fn stop(self) {
+    pub async fn stop(mut self) {
         // One that is being removed can hear that before the end.
         let removed = timeout(LAST_WORDS, self.inner.removing.write()).await;
         drop(removed);
@@ -421,6 +435,8 @@ impl Matter {
                 tracing::error!(target: LOG, "a Matter device ended: {error}");
             }
         }
+        // What is being written is on the disk before the end.
+        let _ = (&mut self.keeping).await;
         self.inner.shared.keeper.catch_up().await;
     }
 }
@@ -435,6 +451,19 @@ impl Drop for Matter {
 /// What whoever adds a device is to know about it (ADR-007: in plain words).
 const NOTHING_TO_SHOW: &str = "the device belongs to your home now, but your home can show \
                                nothing of it, because it does not know this kind of device yet";
+
+/// The same about a device that takes its time, a large bridge for example.
+const NOTHING_YET: &str = "the device belongs to your home now, and is still busy. Its lamps, \
+                           switches and sensors show up by themselves, in some minutes at the latest";
+
+/// The same if it has no `entities`, and `is_ready` or not.
+const fn nothing_warning(entities: &[String], is_ready: bool) -> Option<&'static str> {
+    match (entities, is_ready) {
+        ([], true) => Some(NOTHING_TO_SHOW),
+        ([], false) => Some(NOTHING_YET),
+        _ => None,
+    }
+}
 
 /// The same about who has made it.
 const fn maker_warning(findings: Findings) -> Option<&'static str> {
@@ -512,16 +541,19 @@ impl Inner {
         // It belongs to the home already. If it takes longer than this to say
         // how it is, it shows up later.
         let has_come = matches!(timeout(INTRODUCTION, ready).await, Ok(Ok(())));
-        let device = self.describe(node).await.unwrap_or_else(|| Device {
-            id: id(node),
-            name: String::new(),
-            entities: Vec::new(),
-            is_there: false,
+        let (device, is_busy) = self.describe(node).await.unwrap_or_else(|| {
+            let device = Device {
+                id: id(node),
+                name: String::new(),
+                entities: Vec::new(),
+                is_there: false,
+            };
+            (device, true)
         });
-        let has_nothing = has_come && device.entities.is_empty();
+        let is_ready = has_come && !is_busy;
         let warnings = [
             maker_warning(added.findings),
-            has_nothing.then_some(NOTHING_TO_SHOW),
+            nothing_warning(&device.entities, is_ready),
         ];
         let warnings: Vec<_> = warnings.into_iter().flatten().collect();
         for warning in &warnings {
@@ -536,6 +568,9 @@ impl Inner {
     }
 
     async fn forget(&self, node: u64) {
+        if let Ok(instance) = self.shared.hub.authority.instance(node) {
+            self.shared.hub.network.let_go(&instance);
+        }
         if let Err(error) = self.shared.keeper.forget(node).await {
             tracing::error!(target: LOG, "{error}");
         }
@@ -598,8 +633,9 @@ impl Inner {
         is_ready
     }
 
-    /// Ask the task of the device `node` what it looks after.
-    async fn describe(&self, node: u64) -> Option<Device> {
+    /// Ask the task of the device `node` what it looks after, and whether there is
+    /// something the device could not say yet.
+    async fn describe(&self, node: u64) -> Option<(Device, bool)> {
         let requests = self.ways.lock().get(&node)?.requests.clone();
         let (answer, answered) = oneshot::channel();
         requests.send(Request::Describe(answer)).await.ok()?;

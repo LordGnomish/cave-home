@@ -291,6 +291,12 @@ pub(crate) struct Unwritten {
 }
 
 impl Unwritten {
+    /// The error for a file that was not written for this `reason`.
+    pub(crate) fn unwritten(&self, reason: io::Error) -> StoreError {
+        let path = self.folder.join(FILE_NAME);
+        StoreError::NotSaved { path, reason }
+    }
+
     /// Write everything: to a new file that takes the place of the old one when
     /// it is complete, so that a power cut leaves one of the two.
     pub(crate) fn write(&self) -> std::result::Result<(), StoreError> {
