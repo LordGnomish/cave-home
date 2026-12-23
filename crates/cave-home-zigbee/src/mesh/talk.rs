@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Messages to devices, their answers, and the wait for those that sleep.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use tokio::sync::oneshot;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+
+use super::{Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, MeshError, MeshEvent, Question, zdo};
+use crate::ezsp::ncp::{ApsFrame, Ncp, Status, aps_option};
+use crate::zcl::data_type::AttributeValue;
+use crate::zcl::foundation::{ReadAttributes, ReadAttributesResponse};
+use crate::zcl::frame::ZclFrame;
+
+/// How often a device that is awake is tried.
+const TRIES: u32 = 3;
+const BETWEEN_TRIES: Duration = Duration::from_millis(500);
+
+/// How long the stick may take to say what has become of a message. It repeats
+/// it three times itself, and keeps it for a sleeping device.
+const DELIVERY: Duration = Duration::from_secs(40);
+
+/// How long a stick without room for a message is asked again, and how often.
+const NO_ROOM: Duration = Duration::from_millis(50);
+const NO_ROOM_TRIES: u32 = 200;
+
+/// A message for one device, without its sequence number.
+pub struct Letter<'a> {
+    pub endpoint: u8,
+    pub profile: u16,
+    pub cluster: u16,
+    /// Writes the message with its sequence number, and with the short
+    /// address of the device: some have that in them.
+    pub message: &'a (dyn Fn(u8, u16) -> Vec<u8> + Send + Sync),
+}
+
+impl Inner {
+    pub fn next_sequence(&self) -> u8 {
+        self.sequence.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Send to one short address, and wait until the message has arrived.
+    async fn deliver(&self, ncp: &Ncp, short: u16, letter: &Letter<'_>, message: &[u8]) -> bool {
+        let sleepy = self.with(|state| {
+            let address = state.shorts.get(&short);
+            let known = address.and_then(|address| state.devices.get(address));
+            known.is_some_and(|known| known.device.is_sleepy())
+        });
+        let places = if sleepy {
+            &self.on_the_way_asleep
+        } else {
+            &self.on_the_way
+        };
+        let aps = ApsFrame {
+            profile: letter.profile,
+            cluster: letter.cluster,
+            source_endpoint: if letter.profile == 0 { 0 } else { HUB_ENDPOINT },
+            destination_endpoint: letter.endpoint,
+            options: aps_option::RETRY | aps_option::ENABLE_ROUTE_DISCOVERY,
+        };
+        let Ok(_place) = places.acquire().await else {
+            return false;
+        };
+        for _ in 0..NO_ROOM_TRIES {
+            let (outcome, arrived) = oneshot::channel();
+            // There are always fewer on their way than there are tags.
+            let tag = loop {
+                let tag = self.tag.fetch_add(1, Ordering::Relaxed) & ncp.tags();
+                if !self.sent.lock().contains_key(&tag) {
+                    break tag;
+                }
+            };
+            self.sent.lock().insert(tag, outcome);
+            let taken = ncp.send_unicast(short, aps, tag, message).await;
+            if matches!(taken, Ok(Status::Ok)) {
+                let arrived = timeout(DELIVERY, arrived).await;
+                self.sent.lock().remove(&tag);
+                return matches!(arrived, Ok(Ok(true)));
+            }
+            self.sent.lock().remove(&tag);
+            if !matches!(taken, Ok(Status::Busy)) {
+                return false;
+            }
+            sleep(NO_ROOM).await;
+        }
+        false
+    }
+
+    /// Send `letter` to a device until it has arrived, and return what
+    /// `answer` makes of that. A device that is awake is tried a few times. One
+    /// that sleeps is tried whenever it says something, for as long as the
+    /// settings allow.
+    async fn try_until<T, F>(
+        &self,
+        address: Eui64,
+        letter: &Letter<'_>,
+        patient: bool,
+        question: impl Fn(u16, u8) -> Option<Question> + Send + Sync,
+        answer: F,
+    ) -> Result<T, MeshError>
+    where
+        F: Fn(Vec<u8>) -> Option<T> + Send + Sync,
+    {
+        let deadline = Instant::now() + self.config.timing.sleeper_patience;
+        let mut tries = 0;
+        loop {
+            let (short, sleepy, awake) = self
+                .with_known(address, |known| {
+                    let device = &known.device;
+                    (device.short, device.is_sleepy(), known.awake.clone())
+                })
+                .ok_or(MeshError::NoDevice)?;
+            // From here on nothing it says is missed.
+            let speaks = awake.notified();
+            tokio::pin!(speaks);
+            speaks.as_mut().enable();
+
+            let ncp = self.ncp.borrow().clone();
+            if let Some(ncp) = ncp {
+                let sequence = self.next_sequence();
+                let message = (letter.message)(sequence, short);
+                let question = question(short, sequence);
+                let answered = question.map(|question| {
+                    let (sender, answered) = oneshot::channel();
+                    self.questions.lock().insert(question, sender);
+                    answered
+                });
+                let arrived = self.deliver(&ncp, short, letter, &message).await;
+                let outcome = match answered {
+                    None => arrived.then(Vec::new),
+                    Some(answered) if arrived => {
+                        let time = self.config.timing.answer;
+                        timeout(time, answered).await.ok().and_then(Result::ok)
+                    }
+                    Some(_) => None,
+                };
+                if let Some(question) = question {
+                    self.questions.lock().remove(&question);
+                }
+                if let Some(outcome) = outcome {
+                    // What it has said is its answer, also if that is no.
+                    return answer(outcome).ok_or(MeshError::Refused);
+                }
+            } else if !(sleepy && patient) {
+                return Err(MeshError::NotReady);
+            }
+            tries += 1;
+            if sleepy && patient {
+                let spoken = timeout_at(deadline, speaks).await;
+                spoken.map_err(|_| MeshError::NoAnswer)?;
+            } else if tries < TRIES {
+                sleep(BETWEEN_TRIES).await;
+            } else {
+                self.with(|state| state.set_available(address, false));
+                return Err(MeshError::NoAnswer);
+            }
+        }
+    }
+
+    /// Ask a device about itself.
+    pub async fn ask_zdo<T>(
+        &self,
+        address: Eui64,
+        cluster: u16,
+        message: &(dyn Fn(u8, u16) -> Vec<u8> + Send + Sync),
+        answer: impl Fn(&[u8]) -> Option<T> + Send + Sync,
+    ) -> Result<T, MeshError> {
+        let letter = Letter {
+            endpoint: 0,
+            profile: 0,
+            cluster,
+            message,
+        };
+        let question = |short, sequence| Some(Question::Zdo { short, sequence });
+        self.try_until(address, &letter, true, question, |bytes| answer(&bytes))
+            .await
+    }
+
+    /// Ask a cluster of a device, with a command of the foundation.
+    pub async fn ask_zcl<T>(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+        answer: impl Fn(&ZclFrame) -> Option<T> + Send + Sync,
+    ) -> Result<T, MeshError> {
+        let message =
+            |sequence, _: u16| ZclFrame::profile_wide(sequence, command, payload.to_vec()).encode();
+        let letter = Letter {
+            endpoint,
+            profile: self.profile(address, endpoint),
+            cluster,
+            message: &message,
+        };
+        let question = |_, sequence| {
+            Some(Question::Zcl {
+                address,
+                cluster,
+                sequence,
+            })
+        };
+        self.try_until(address, &letter, true, question, |bytes| {
+            answer(&ZclFrame::decode(&bytes).ok()?)
+        })
+        .await
+    }
+
+    pub async fn read(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        attributes: &[u16],
+    ) -> Result<Vec<(u16, AttributeValue)>, MeshError> {
+        let ids = attributes.to_vec();
+        let payload = ReadAttributes { ids }.encode();
+        let values = self
+            .ask_zcl(address, endpoint, cluster, 0x00, &payload, |frame| {
+                let read = ReadAttributesResponse::decode(&frame.payload).ok()?;
+                (frame.command_id == 0x01).then_some(read.records)
+            })
+            .await?;
+        let values: Vec<_> = values
+            .into_iter()
+            .filter_map(|record| Some((record.id, record.value?)))
+            .collect();
+        self.tell_values(address, endpoint, cluster, &values);
+        Ok(values)
+    }
+
+    pub fn tell_values(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        values: &[(u16, AttributeValue)],
+    ) {
+        self.with(|state| {
+            for (attribute, value) in values {
+                state.tell(&MeshEvent::Value {
+                    address,
+                    endpoint,
+                    cluster,
+                    attribute: *attribute,
+                    value: value.clone(),
+                });
+            }
+        });
+    }
+
+    pub async fn command(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), MeshError> {
+        // The confirmation of the transport is enough, so the device need not
+        // send another one ("Disable Default Response", ZCL 2.4.1.1.4).
+        let message = |sequence, _: u16| {
+            let mut frame = ZclFrame::cluster_specific(sequence, command, payload.to_vec());
+            frame.control.disable_default_response = true;
+            frame.encode()
+        };
+        let letter = Letter {
+            endpoint,
+            profile: self.profile(address, endpoint),
+            cluster,
+            message: &message,
+        };
+        self.try_until(address, &letter, false, |_, _| None, |_| Some(()))
+            .await
+    }
+
+    /// Try to send `letter` once. Returns whether it has arrived.
+    pub async fn tell_once(&self, address: Eui64, letter: &Letter<'_>) -> bool {
+        let short = self.with_known(address, |known| known.device.short);
+        let ncp = self.ncp.borrow().clone();
+        let (Some(short), Some(ncp)) = (short, ncp) else {
+            return false;
+        };
+        let message = (letter.message)(self.next_sequence(), short);
+        self.deliver(&ncp, short, letter, &message).await
+    }
+
+    /// Send something to a device that has just asked for it. Nothing depends
+    /// on whether it arrives: the device asks again.
+    pub async fn reply(&self, short: u16, aps: ApsFrame, frame: &ZclFrame) {
+        let Some(ncp) = self.ncp.borrow().clone() else {
+            return;
+        };
+        let letter = Letter {
+            endpoint: aps.source_endpoint,
+            profile: aps.profile,
+            cluster: aps.cluster,
+            message: &|_, _| Vec::new(),
+        };
+        self.deliver(&ncp, short, &letter, &frame.encode()).await;
+    }
+
+    /// Ask who has the address `short`.
+    pub async fn who_is(&self, short: u16) -> Option<Eui64> {
+        let ncp = self.ncp.borrow().clone()?;
+        if let Ok(Some(address)) = ncp.eui64_of(short).await {
+            return Some(Eui64(address));
+        }
+        let sequence = self.next_sequence();
+        let (sender, answered) = oneshot::channel();
+        let question = Question::Zdo { short, sequence };
+        self.questions.lock().insert(question, sender);
+        let letter = Letter {
+            endpoint: 0,
+            profile: 0,
+            cluster: zdo::cluster::IEEE_ADDR,
+            message: &|_, _| Vec::new(),
+        };
+        let message = zdo::ieee_addr(sequence, short);
+        let arrived = self.deliver(&ncp, short, &letter, &message).await;
+        let answer = if arrived {
+            timeout(self.config.timing.answer, answered).await.ok()
+        } else {
+            None
+        };
+        self.questions.lock().remove(&question);
+        zdo::address_in(&answer?.ok()?)
+    }
+
+    /// The profile of an endpoint. Lamps of the time before Zigbee 3.0 say
+    /// Light Link, and answer to Home Automation, as they have to.
+    fn profile(&self, address: Eui64, endpoint: u8) -> u16 {
+        const LIGHT_LINK: u16 = 0xc05e;
+        let told = self.with_known(address, |known| {
+            known
+                .device
+                .endpoint(endpoint)
+                .map(|endpoint| endpoint.profile)
+        });
+        match told.flatten() {
+            None | Some(LIGHT_LINK) => HOME_AUTOMATION,
+            Some(profile) => profile,
+        }
+    }
+}

@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A Zigbee network that runs: the stick, the network it keeps, and the
+//! devices in it.
+//!
+//! [`Mesh::start`] begins with what is in the data folder and goes on until
+//! [`Mesh::stop`]. A stick that is not there, or is pulled out, is looked for
+//! again and again; when it is back, so is the same network. What happens is
+//! told to everybody who has [subscribed](Mesh::subscribe).
+//!
+//! The hub is the coordinator and trust centre of a centralised network
+//! (Zigbee R23, 4.6; Base Device Behavior 3.0.1, chapter 6).
+
+mod device;
+mod file;
+mod interview;
+mod run;
+mod talk;
+mod zdo;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU16};
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use thiserror::Error;
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+
+pub use crate::ezsp::port::Port;
+pub use device::{Colour, Device, Endpoint, Kind, Stage, Zone};
+pub use file::{DEVICES_FILE, Eui64, NETWORK_FILE, NoAddress};
+
+use crate::ezsp::ncp::{Incoming, Ncp, NcpError};
+use crate::pairing::InstallCode;
+use crate::zcl::data_type::AttributeValue;
+use file::Folder;
+
+/// The endpoint of the hub, and the profile of its messages: Home Automation,
+/// which every Zigbee 3.0 device has (Base Device Behavior 3.0.1, 6.1).
+const HUB_ENDPOINT: u8 = 1;
+const HOME_AUTOMATION: u16 = 0x0104;
+
+/// How many messages may be on their way at the same time, and how many of
+/// them besides to devices that sleep: those can take half a minute to fail,
+/// and nobody who switches a lamp is to wait for that.
+const AT_ONCE: usize = 8;
+const AT_ONCE_ASLEEP: usize = 8;
+
+/// What a network needs to know before it starts.
+#[derive(Clone, Debug)]
+pub struct MeshConfig {
+    /// Where the stick is.
+    pub port: Port,
+    /// The data folder.
+    pub data_dir: PathBuf,
+    /// Whether a stick that already has a network, of which there is nothing
+    /// in the data folder, gives it up for a new one. The devices of the other
+    /// network are lost then.
+    pub replace_other_network: bool,
+    pub timing: Timing,
+}
+
+impl MeshConfig {
+    /// The usual settings.
+    #[must_use]
+    pub fn new(port: Port, data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            port,
+            data_dir: data_dir.into(),
+            replace_other_network: false,
+            timing: Timing::default(),
+        }
+    }
+}
+
+/// How long things take. The numbers are ours, except where it says otherwise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Timing {
+    /// How long a device that is awake may take for an answer.
+    pub answer: Duration,
+    /// How long a message for a sleeping device waits for it to wake up.
+    pub sleeper_patience: Duration,
+    /// How long nothing has to be heard of a device with mains power before it
+    /// is asked whether it is there.
+    pub silence: Duration,
+    /// How long nothing has to be heard of a sleeping device before it is
+    /// taken for gone. It cannot be asked. Its battery is reported at least
+    /// every twelve hours.
+    pub sleeper_silence: Duration,
+    /// How often that is looked at.
+    pub look: Duration,
+    /// The pause before a stick that is not there is looked for again. It
+    /// doubles each time, up to `retry_most`.
+    pub retry: Duration,
+    pub retry_most: Duration,
+    /// How long after a command a device is asked what it has made of it.
+    pub settle: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            answer: Duration::from_secs(10),
+            sleeper_patience: Duration::from_secs(26 * 3600),
+            silence: Duration::from_secs(15 * 60),
+            sleeper_silence: Duration::from_secs(25 * 3600),
+            look: Duration::from_secs(60),
+            retry: Duration::from_secs(1),
+            retry_most: Duration::from_secs(30),
+            settle: Duration::from_millis(1500),
+        }
+    }
+}
+
+/// What can go wrong, in sentences for the person at the hub (Charter §6.3).
+#[derive(Debug, Error)]
+pub enum MeshError {
+    #[error(
+        "the Zigbee stick at `{port}` cannot be reached ({reason}) — check that it is plugged in \
+         and that no other program uses it"
+    )]
+    NoStick { port: Port, reason: io::Error },
+    #[error("the Zigbee stick does not work ({0}) — unplug it, plug it in again and wait a minute")]
+    Stick(NcpError),
+    #[error(
+        "the software on the Zigbee stick does not fit this hub — install the version that its \
+         maker recommends"
+    )]
+    StickSoftware,
+    #[error(
+        "the Zigbee stick already belongs to another Zigbee network — use another stick, or have \
+         this one start anew: the devices of the other network then have to be added again"
+    )]
+    OtherNetwork,
+    #[error(
+        "this is not the Zigbee stick your devices know — plug the earlier one in, or start a new \
+         Zigbee network and add your devices again"
+    )]
+    OtherStick,
+    #[error(
+        "`{}` cannot be read ({reason}) — make the file readable for cave-home",
+        path.display()
+    )]
+    Unreadable { path: PathBuf, reason: io::Error },
+    #[error("`{}` is damaged — put a saved copy of it back", path.display())]
+    Damaged { path: PathBuf },
+    #[error(
+        "`{}` cannot be saved ({reason}) — make the data folder writable for cave-home",
+        path.display()
+    )]
+    NotSaved { path: PathBuf, reason: io::Error },
+    /// The computer has no random numbers to give.
+    #[error("this computer cannot make a safe key for the Zigbee network ({0})")]
+    NoKey(String),
+    #[error("the Zigbee stick is not ready — wait a minute and try again")]
+    NotReady,
+    #[error("adding devices is possible for 1 to 254 seconds at a time")]
+    Duration,
+    #[error("the code of the device is not right — compare it with the label and enter it again")]
+    Code,
+    #[error(
+        "the software on the Zigbee stick is too old for codes — add the device without its code, \
+         or update the stick"
+    )]
+    CodeNotPossible,
+    #[error("there is no such device in the Zigbee network")]
+    NoDevice,
+    #[error("the device does not answer — check that it has power, and try again")]
+    NoAnswer,
+    #[error("the device cannot do that")]
+    Refused,
+}
+
+/// Why messages to the stick fail, as a [`MeshError`].
+impl From<NcpError> for MeshError {
+    fn from(error: NcpError) -> Self {
+        match error {
+            NcpError::TooOld(_) | NcpError::TooNew(_) => Self::StickSoftware,
+            error => Self::Stick(error),
+        }
+    }
+}
+
+/// How the network is.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MeshStatus {
+    /// The stick is being started.
+    Starting,
+    Running {
+        /// The protocol version of the stick.
+        protocol: u8,
+        channel: u8,
+    },
+    /// The stick is not there or does not work, for this reason, and is tried
+    /// again.
+    Waiting(String),
+    Stopped,
+}
+
+/// What happens in the network.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MeshEvent {
+    /// A device has told what it is, for the first time or anew.
+    Device(Device),
+    /// Whether a device can be reached.
+    Available { address: Eui64, available: bool },
+    /// A device is not in the network any more, because somebody has
+    /// [removed](Mesh::remove) it.
+    Removed(Eui64),
+    /// A device has told a value of one of its attributes.
+    Value {
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        attribute: u16,
+        value: AttributeValue,
+    },
+    /// A device has asked for something, as a button does.
+    Command {
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: Vec<u8>,
+    },
+}
+
+/// The running network. A clone is the same network.
+#[derive(Clone)]
+pub struct Mesh {
+    inner: Arc<Inner>,
+}
+
+/// What the clones of a [`Mesh`] and its tasks share.
+struct Inner {
+    config: MeshConfig,
+    folder: Folder,
+    state: Mutex<State>,
+    /// The stick, while it works.
+    ncp: watch::Sender<Option<Ncp>>,
+    status: watch::Sender<MeshStatus>,
+    stopped: watch::Sender<bool>,
+    /// Answers that are waited for.
+    questions: Mutex<HashMap<Question, oneshot::Sender<Vec<u8>>>>,
+    /// Messages of which the stick has not said yet whether they arrived.
+    sent: Mutex<HashMap<u16, oneshot::Sender<bool>>>,
+    sequence: AtomicU8,
+    tag: AtomicU16,
+    on_the_way: Semaphore,
+    on_the_way_asleep: Semaphore,
+    /// Told when a device has changed that is to be saved.
+    changed: Notify,
+    tasks: Mutex<JoinSet<()>>,
+}
+
+/// What an answer is recognised by.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Question {
+    /// To a device, about itself (ZDO).
+    Zdo { short: u16, sequence: u8 },
+    /// To a cluster of a device.
+    Zcl {
+        address: Eui64,
+        cluster: u16,
+        sequence: u8,
+    },
+}
+
+#[derive(Default)]
+struct State {
+    /// The address of the stick, once it has told it.
+    hub: Option<Eui64>,
+    devices: HashMap<Eui64, Known>,
+    /// Which device has which short address at the moment.
+    shorts: HashMap<u16, Eui64>,
+    /// Messages of devices whose long address is being asked for.
+    strangers: HashMap<u16, VecDeque<Incoming>>,
+    listeners: Vec<mpsc::UnboundedSender<MeshEvent>>,
+    /// The number of the time new devices may join, while they may.
+    open: Option<u64>,
+    opened: u64,
+}
+
+struct Known {
+    device: Device,
+    available: bool,
+    /// When it was heard last, since the start.
+    heard: Option<Instant>,
+    /// Told when it says something: a sleeping device can be reached then.
+    awake: Arc<Notify>,
+    /// Whether somebody is asking it what it is.
+    interviewed: bool,
+    /// Whether somebody is asking it for its values.
+    refreshed: bool,
+    /// The command it has sent last: a repeat has the same number.
+    last_command: Option<(u16, u8, Instant)>,
+}
+
+impl Known {
+    fn new(device: Device) -> Self {
+        Self {
+            device,
+            available: false,
+            heard: None,
+            awake: Arc::default(),
+            interviewed: false,
+            refreshed: false,
+            last_command: None,
+        }
+    }
+
+    const fn is_ready(&self) -> bool {
+        self.device.is_described()
+    }
+}
+
+impl State {
+    fn tell(&mut self, event: &MeshEvent) {
+        self.listeners
+            .retain(|listener| listener.send(event.clone()).is_ok());
+    }
+
+    /// Say whether the device can be reached, if that is news.
+    fn set_available(&mut self, address: Eui64, available: bool) {
+        let Some(known) = self.devices.get_mut(&address) else {
+            return;
+        };
+        if known.available != available && known.is_ready() {
+            known.available = available;
+            self.tell(&MeshEvent::Available { address, available });
+        }
+    }
+}
+
+impl Mesh {
+    /// Start the network of the data folder of `config`, or a new one if there
+    /// is none. It is there once its [status](Self::status) says so.
+    ///
+    /// To be called in a tokio runtime, on which it then runs until it is
+    /// [stopped](Self::stop), also if nobody holds it any more.
+    ///
+    /// # Errors
+    /// What is in the data folder cannot be read. It has not been changed.
+    pub fn start(config: MeshConfig) -> Result<Self, MeshError> {
+        let folder = Folder::new(config.data_dir.clone());
+        // Read again when the stick is there. It is better to hear now that
+        // that will not work.
+        folder.network()?;
+        let mut state = State::default();
+        for device in folder.devices()? {
+            state.shorts.insert(device.short, device.address);
+            state.devices.insert(device.address, Known::new(device));
+        }
+        let inner = Arc::new(Inner {
+            config,
+            folder,
+            state: Mutex::new(state),
+            ncp: watch::Sender::new(None),
+            status: watch::Sender::new(MeshStatus::Starting),
+            stopped: watch::Sender::new(false),
+            questions: Mutex::default(),
+            sent: Mutex::default(),
+            sequence: AtomicU8::new(0),
+            tag: AtomicU16::new(0),
+            on_the_way: Semaphore::new(AT_ONCE),
+            on_the_way_asleep: Semaphore::new(AT_ONCE_ASLEEP),
+            changed: Notify::new(),
+            tasks: Mutex::default(),
+        });
+        let (running, saving) = (inner.clone(), inner.clone());
+        let mut tasks = inner.tasks.lock();
+        tasks.spawn(async move { running.run().await });
+        tasks.spawn(async move { saving.save().await });
+        drop(tasks);
+        Ok(Self { inner })
+    }
+
+    /// Stop the network, and wait until what has changed last is saved. The
+    /// stick keeps the network and the devices stay in it.
+    ///
+    /// # Errors
+    /// [`MeshError::NotSaved`]: it has stopped all the same.
+    pub async fn stop(&self) -> Result<(), MeshError> {
+        self.inner.stopped.send_replace(true);
+        let mut tasks = std::mem::take(&mut *self.inner.tasks.lock());
+        tasks.shutdown().await;
+        self.inner.ncp.send_replace(None);
+        self.inner.status.send_replace(MeshStatus::Stopped);
+        self.inner.with(|state| state.listeners.clear());
+        self.inner.save_devices().await
+    }
+
+    /// How the network is, now and later.
+    #[must_use]
+    pub fn status(&self) -> watch::Receiver<MeshStatus> {
+        self.inner.status.subscribe()
+    }
+
+    /// The devices that have told what they are, in the order of their
+    /// addresses, and whether each can be reached.
+    #[must_use]
+    pub fn devices(&self) -> Vec<(Device, bool)> {
+        self.inner.with(|state| state.ready())
+    }
+
+    /// The devices as [`devices`](Self::devices) has them, and everything that
+    /// happens from then on.
+    #[must_use]
+    pub fn subscribe(&self) -> (Vec<(Device, bool)>, mpsc::UnboundedReceiver<MeshEvent>) {
+        let (listener, events) = mpsc::unbounded_channel();
+        let devices = self.inner.with(|state| {
+            state.listeners.push(listener);
+            state.ready()
+        });
+        (devices, events)
+    }
+
+    /// Let new devices join for `time`, up to 254 seconds. It ends by itself.
+    /// Called again, the time starts again.
+    ///
+    /// The Base Device Behavior asks for at least 180 seconds (5.1.2).
+    ///
+    /// # Errors
+    /// The stick is not ready, or `time` is too long or nothing.
+    pub async fn permit_join(&self, time: Duration) -> Result<(), MeshError> {
+        self.inner.open(time, None).await
+    }
+
+    /// Let the device `address` join for `time` with the code on its label, and
+    /// no device without a code.
+    ///
+    /// # Errors
+    /// As [`permit_join`](Self::permit_join), and also if the code is mistyped
+    /// or the stick cannot use it.
+    pub async fn permit_join_with_code(
+        &self,
+        address: Eui64,
+        code: &InstallCode,
+        time: Duration,
+    ) -> Result<(), MeshError> {
+        if !code.crc_valid() {
+            return Err(MeshError::Code);
+        }
+        self.inner.open(time, Some((address, code))).await
+    }
+
+    /// Let no new devices join any more.
+    ///
+    /// # Errors
+    /// The stick is not ready. Then nobody can join either.
+    pub async fn stop_joining(&self) -> Result<(), MeshError> {
+        self.inner.close(None).await
+    }
+
+    /// Ask a device to leave, and forget it. Returns whether it has heard that:
+    /// one that has not may come back when it has power again.
+    ///
+    /// # Errors
+    /// [`MeshError::NoDevice`], or it cannot be saved.
+    pub async fn remove(&self, address: Eui64) -> Result<bool, MeshError> {
+        self.inner.remove(address).await
+    }
+
+    /// Send a command of a cluster to a device. It is done when the device has
+    /// the command, not when it has obeyed. A little later the device is asked
+    /// how it is, which comes as [`MeshEvent::Value`].
+    ///
+    /// # Errors
+    /// The device cannot be reached.
+    pub async fn command(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), MeshError> {
+        self.inner
+            .command(address, endpoint, cluster, command, payload)
+            .await?;
+        self.inner.look_later(address, endpoint);
+        Ok(())
+    }
+
+    /// Ask a device for the values of attributes. They come as
+    /// [`MeshEvent::Value`] as well.
+    ///
+    /// # Errors
+    /// The device cannot be reached or does not answer. A sleeping one is
+    /// waited for.
+    pub async fn read(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        attributes: &[u16],
+    ) -> Result<Vec<(u16, AttributeValue)>, MeshError> {
+        self.inner
+            .read(address, endpoint, cluster, attributes)
+            .await
+    }
+}
+
+impl std::fmt::Debug for Mesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mesh")
+            .field("port", &self.inner.config.port)
+            .finish_non_exhaustive()
+    }
+}
+
+impl State {
+    fn ready(&self) -> Vec<(Device, bool)> {
+        let mut devices: Vec<_> = self
+            .devices
+            .values()
+            .filter(|known| known.is_ready())
+            .map(|known| (known.device.clone(), known.available))
+            .collect();
+        devices.sort_by_key(|(device, _)| device.address);
+        devices
+    }
+}
+
+impl Inner {
+    /// Look at what is known, or change it. Everybody else waits meanwhile.
+    fn with<T>(&self, what: impl FnOnce(&mut State) -> T) -> T {
+        what(&mut self.state.lock())
+    }
+
+    /// The same for one device, if there is such a one.
+    fn with_known<T>(&self, address: Eui64, what: impl FnOnce(&mut Known) -> T) -> Option<T> {
+        self.with(|state| state.devices.get_mut(&address).map(what))
+    }
+
+    /// Whoever waits for the answer to `question`.
+    fn asker(&self, question: Question) -> Option<oneshot::Sender<Vec<u8>>> {
+        self.questions.lock().remove(&question)
+    }
+}
+
+/// The addresses among `devices` for which `what` is true.
+fn addresses(state: &State, what: impl Fn(&Known) -> bool) -> HashSet<Eui64> {
+    state
+        .devices
+        .iter()
+        .filter(|(_, known)| what(known))
+        .map(|(address, _)| *address)
+        .collect()
+}

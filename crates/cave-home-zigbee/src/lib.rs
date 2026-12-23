@@ -47,6 +47,7 @@ pub mod ezsp;
 pub mod groups;
 pub mod ias_zone;
 pub mod level_control;
+pub mod mesh;
 pub mod network;
 pub mod occupancy_sensing;
 pub mod onoff;
