@@ -237,6 +237,8 @@ struct State {
     last_conn: u64,
     /// When to save what has changed, `None` when nobody keeps it.
     schedule: Option<Schedule>,
+    /// Whether a CONNECT was refused because of its user name or its password.
+    has_not_let_in: bool,
 }
 
 impl State {
@@ -364,6 +366,10 @@ impl State {
             // closes it.
             for action in actions {
                 if let Action::Send { packet, .. } = action {
+                    self.has_not_let_in |= matches!(
+                        &packet,
+                        PacketV5::ConnAck(ack) if ack.reason_code == ReasonCode::BadUserNameOrPassword
+                    );
                     let _ = outbox.send(packet);
                 }
             }
@@ -686,6 +692,7 @@ impl Hub {
                 conns: HashMap::new(),
                 last_conn: 0,
                 schedule: None,
+                has_not_let_in: false,
             }),
             departed: Departed::default(),
             stopping: watch::Sender::new(false),
@@ -740,12 +747,16 @@ impl Hub {
             .send_if_modified(|before| std::mem::replace(before, save_due) != save_due);
         let full_sessions = state.broker.take_full_sessions();
         let full_retained = state.broker.take_full_retained();
+        let has_not_let_in = std::mem::take(&mut state.has_not_let_in);
         drop(state);
         for client_id in full_sessions {
             log::session_is_full(&client_id);
         }
         if let Some(client_id) = full_retained {
             log::no_room_for_retained(&client_id);
+        }
+        if has_not_let_in {
+            log::not_let_in();
         }
         result
     }
@@ -2024,11 +2035,11 @@ impl Server {
                 let deadline = limits.connect_deadline();
                 let connection = serve(self.hub.clone(), sock, limits, deadline);
                 let running = Running::new(&self.hub);
-                tokio::spawn(async move {
+                tokio::spawn(log::FROM.scope(peer.ip(), async move {
                     connection.await;
                     drop(seat);
                     drop(running);
-                });
+                }));
             }
             Ok(())
         };
@@ -2180,6 +2191,7 @@ mod tests {
             conns: HashMap::new(),
             last_conn: 0,
             schedule: None,
+            has_not_let_in: false,
         }
     }
 

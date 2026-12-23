@@ -10,6 +10,11 @@ use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::net::IpAddr;
 
+tokio::task_local! {
+    /// The address the connection comes from that a task serves.
+    pub(super) static FROM: IpAddr;
+}
+
 /// As much of a client identifier as is written, in characters. A server has
 /// to take identifiers of up to 23 (5.0 and 3.1.1 `[MQTT-3.1.3-5]`), and
 /// devices rarely have longer ones.
@@ -105,6 +110,17 @@ pub(super) fn not_saved_in_time() {
     tracing::warn!(
         "saving what your devices have said takes too long: after the restart the last \
          minutes may be missing"
+    );
+}
+
+/// A device was not let in. What it has said is in no line: a password with one
+/// wrong letter is nearly the right one, and the user name may be the password
+/// in the wrong field.
+pub(super) fn not_let_in() {
+    let address = FROM.try_with(|address| format!(" at {}", address.to_canonical()));
+    tracing::warn!(
+        "a device{} could not sign in to your home: its user name or its password is wrong",
+        address.unwrap_or_default()
     );
 }
 

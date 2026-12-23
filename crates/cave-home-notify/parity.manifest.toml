@@ -120,7 +120,7 @@ upstream = "ntfy docs/config.md, Users and roles, Access tokens — accounts wit
 ours     = "src/runtime/accounts.rs"
 
 [[mapped]]
-upstream = "ntfy docs/config.md, Rate limiting; server/config.go — limits for connections, streams, requests, wrong sign-ins, sizes; Retry-After; the numbers of the errors (server/errors.go)"
+upstream = "ntfy docs/config.md, Rate limiting; server/config.go — limits for connections, streams, requests, wrong sign-ins, sizes; Retry-After; a phone that is gone gives its place back within two keepalives; the numbers of the errors (server/errors.go)"
 ours     = "src/runtime/limits.rs, src/runtime/server/{mod,connection,refusal}.rs"
 
 [[mapped]]
@@ -136,7 +136,7 @@ upstream = "homeassistant/components/notify/legacy.py — notify.<name>, notify.
 ours     = "src/runtime/services.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/notify/__init__.py — notify.send_message, entities whose state is the time of the last message"
+upstream = "homeassistant/components/notify/__init__.py — notify.send_message, to entities and to the rooms they are in; entities whose state is the time of the last message"
 ours     = "src/runtime/services.rs"
 
 [[mapped]]
@@ -156,7 +156,7 @@ upstream = "first-party — notifications.yaml and notifications-secrets.yaml, w
 ours     = "src/runtime/{settings,yaml}.rs"
 
 [[mapped]]
-upstream = "first-party — another ntfy server, a web address, e-mail over SMTP with TLS: kept on the disk, tried again with pauses that grow, given up with a line in the log"
+upstream = "first-party — another ntfy server, a web address, e-mail over SMTP with TLS: kept on the disk, tried again with pauses that grow, one that the server has trouble with behind the others, given up with a line in the log"
 ours     = "src/runtime/ways/"
 
 # ---- unmapped (not in this crate) --------------------------------------------
@@ -207,9 +207,9 @@ priority = "phase-2"
 note     = "homeassistant/components/notify/__init__.py: a message on the page of the home belongs to the Portal"
 
 [[unmapped]]
-area     = "Devices, areas and labels as targets of notify.send_message"
+area     = "Devices, floors and labels as targets of notify.send_message"
 priority = "phase-1b"
-note     = "homeassistant/helpers/target.py: the services of cave-home-hub take entities only; the reader of automations refuses the others"
+note     = "homeassistant/helpers/target.py: the entities of the people belong to no device, and cave-home-hub has no floors and labels"
 
 [[unmapped]]
 area     = "The state of a notify entity over a restart"

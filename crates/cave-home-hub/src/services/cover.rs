@@ -3,40 +3,49 @@
 //! `position` from 0 (closed) to 100, `toggle`, and the same for the slats
 //! (`components/cover/__init__.py`).
 
-use super::fields::{Fields, byte, whole, within};
-use super::{Ask, Entity, Kind, Service};
+use super::{Kind, Service, always, is_closed, plain};
 use crate::Command;
-use crate::command::{Cover, Percent};
+use crate::command::Cover;
 use crate::feature::cover::{
     CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
 };
+use crate::service::Entity;
 
 pub const COVER: Kind = Kind {
     domain: "cover",
     features,
     services: &[
-        simple("open_cover", &[OPEN], |_| Ok(always(Cover::Open))),
-        simple("close_cover", &[CLOSE], |_| Ok(always(Cover::Close))),
-        simple("stop_cover", &[STOP], |_| Ok(always(Cover::Stop))),
-        simple("toggle", &[OPEN | CLOSE], |_| {
+        plain("open_cover", &[OPEN], |_| {
+            Ok(always(Command::Cover(Cover::Open)))
+        }),
+        plain("close_cover", &[CLOSE], |_| {
+            Ok(always(Command::Cover(Cover::Close)))
+        }),
+        plain("stop_cover", &[STOP], |_| {
+            Ok(always(Command::Cover(Cover::Stop)))
+        }),
+        plain("toggle", &[OPEN | CLOSE], |_| {
             Ok(Box::new(|cover| Ok(Command::Cover(toggled(cover)))))
         }),
         Service {
             name: "set_cover_position",
             takes: &[&["position"]],
             needs: &[SET_POSITION],
-            read: |fields| Ok(always(Cover::Position(percent(fields, "position")?))),
+            read: |fields| {
+                let position = fields.need("position")?.percent()?;
+                Ok(always(Command::Cover(Cover::Position(position))))
+            },
         },
-        simple("open_cover_tilt", &[OPEN_TILT], |_| {
-            Ok(always(Cover::OpenTilt))
+        plain("open_cover_tilt", &[OPEN_TILT], |_| {
+            Ok(always(Command::Cover(Cover::OpenTilt)))
         }),
-        simple("close_cover_tilt", &[CLOSE_TILT], |_| {
-            Ok(always(Cover::CloseTilt))
+        plain("close_cover_tilt", &[CLOSE_TILT], |_| {
+            Ok(always(Command::Cover(Cover::CloseTilt)))
         }),
-        simple("stop_cover_tilt", &[STOP_TILT], |_| {
-            Ok(always(Cover::StopTilt))
+        plain("stop_cover_tilt", &[STOP_TILT], |_| {
+            Ok(always(Command::Cover(Cover::StopTilt)))
         }),
-        simple("toggle_cover_tilt", &[OPEN_TILT | CLOSE_TILT], |_| {
+        plain("toggle_cover_tilt", &[OPEN_TILT | CLOSE_TILT], |_| {
             Ok(Box::new(|cover| {
                 let is_closed = cover.number("current_tilt_position") == Some(0.0);
                 Ok(Command::Cover(if is_closed {
@@ -51,38 +60,12 @@ pub const COVER: Kind = Kind {
             takes: &[&["tilt_position"]],
             needs: &[SET_TILT_POSITION],
             read: |fields| {
-                Ok(always(Cover::TiltPosition(percent(
-                    fields,
-                    "tilt_position",
-                )?)))
+                let tilt = fields.need("tilt_position")?.percent()?;
+                Ok(always(Command::Cover(Cover::TiltPosition(tilt))))
             },
         },
     ],
 };
-
-/// A service that takes nothing besides whom it is for.
-const fn simple(
-    name: &'static str,
-    needs: &'static [u32],
-    read: fn(Fields<'_>) -> Result<Ask, String>,
-) -> Service {
-    Service {
-        name,
-        takes: &[],
-        needs,
-        read,
-    }
-}
-
-/// Whatever the cover does at the moment.
-fn always(command: Cover) -> Ask {
-    Box::new(move |_| Ok(Command::Cover(command)))
-}
-
-fn percent(fields: Fields<'_>, name: &str) -> Result<Percent, String> {
-    let value = within(name, whole(name, fields.need(name)?)?, 0.0..=100.0)?;
-    Percent::new(byte(value)).ok_or_else(|| format!("takes 0 to 100 for `{name}`"))
-}
 
 /// `CoverEntity.supported_features` of a cover that does not say.
 fn features(cover: &Entity) -> u32 {
@@ -100,14 +83,11 @@ fn features(cover: &Entity) -> u32 {
 /// next time it moves the other way.
 fn toggled(cover: &Entity) -> Cover {
     let (opens, closes) = (cover.is("opening"), cover.is("closing"));
+    let is_open = cover.number("current_position") == Some(100.0);
     let can = cover.features().unwrap_or_else(|| features(cover));
     if can & STOP != 0 && (opens || closes) {
         Cover::Stop
-    } else if cover.is("closed") || closes {
-        Cover::Open
-    } else if opens || cover.number("current_position") == Some(100.0) {
-        Cover::Close
-    } else if cover.was_closing {
+    } else if is_closed(cover) || closes || (cover.was_closing && !is_open) {
         Cover::Open
     } else {
         Cover::Close
