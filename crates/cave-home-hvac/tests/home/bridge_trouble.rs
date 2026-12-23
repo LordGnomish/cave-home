@@ -308,3 +308,17 @@ async fn it_ends_in_every_order() -> TestResult {
     assert!(!hub.home.services().has_service("heat_pump", "extra_heat"));
     hub.stop().await
 }
+
+/// The program can start it again then.
+#[tokio::test]
+async fn the_program_hears_that_the_adapter_has_ended() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let _pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    let adapter = hub.adapter.as_ref().ok_or("there is no adapter")?;
+    let early = tokio::time::timeout(Duration::from_millis(50), adapter.ended()).await;
+    assert!(early.is_err());
+    hub.server.stop().await;
+    within("the end", adapter.ended()).await?;
+    hub.until_it_is(HOT_WATER, "unavailable").await
+}

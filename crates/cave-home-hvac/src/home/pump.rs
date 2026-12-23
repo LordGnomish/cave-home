@@ -711,7 +711,7 @@ mod tests {
     use super::super::extra::{ExtraHeat, FILE_NAME, Records};
     use super::super::orders::{MoreHeat, NotDone, Order, Wish};
     use super::super::point::{Limits, Reading, Readings, Takes, Value, What};
-    use super::super::{LOG, Pace};
+    use super::super::{LOG, MostWrites, Pace};
     use super::{Place, Pump};
     use crate::Lang;
     use cave_home_hub::{Command, Home, HomeConfig};
@@ -739,6 +739,7 @@ mod tests {
             language: Lang::En,
             pace: Pace::default(),
             usual: ExtraHeat::default(),
+            most_writes: MostWrites::default(),
             records: Records::open(folder.join(FILE_NAME))?,
             orders: mpsc::channel(1).0,
         };
@@ -887,6 +888,145 @@ mod tests {
             let off = Wish::Command(Command::OFF);
             assert_eq!(switched(&mut pump, &mut now, off, 55.0)?, [50.0]);
         }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_that_nobody_looks_after_any_more_is_not_there() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("dropped")?;
+        pump.learn(warm())?;
+        let home = pump.place.home.clone();
+        let states = || -> Vec<String> {
+            let states = home.states().all(None).into_iter();
+            states.map(|state| state.state).collect()
+        };
+        assert!(states().contains(&"47".to_owned()));
+        drop(pump);
+        assert!(states().iter().all(|state| state == "unavailable"));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// It is back, and says for a long time nothing about what was raised. Then
+    /// it is set back all the same.
+    #[tokio::test(start_paused = true)]
+    async fn the_way_back_waits_for_a_word_and_not_for_ever() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("no-word")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        let on = Wish::Command(Command::ON);
+        assert_eq!(switched(&mut pump, &mut now, on, 52.0)?, [52.0]);
+        pump.is_away(&NotDone::Away)?;
+        if let Some(record) = &mut pump.record {
+            record.until = 0;
+        }
+        let outside = Reading::of(Some(Value::Number(3.0)));
+        let outside = Readings::from([(What::OutsideTemperature.of(0), outside)]);
+        pump.learn(outside.clone())?;
+        assert_eq!(pump.next_job(), None);
+        let wait = pump.next_moment().ok_or("it is forgotten")? - Instant::now();
+        assert!(wait > std::time::Duration::from_secs(60), "{wait:?}");
+        tokio::time::advance(wait).await;
+        pump.learn(outside)?;
+        let write = pump.next_write(now + wait * 2).ok_or("nothing")?;
+        assert_eq!(write.value, Value::Number(47.0));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_same_wish_of_many_is_written_once() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("many")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        let mut waiting = Vec::new();
+        let mut writes = 0;
+        for _ in 0..6 {
+            let (order, answered) = order(Thing::ExtraHeat, Command::ON);
+            pump.take(order, now);
+            waiting.push(answered);
+            writes += usize::from(pump.next_write(now).is_some());
+        }
+        for _ in 0..6 {
+            pump.written(&Ok(()));
+            now += std::time::Duration::from_secs(10);
+            writes += usize::from(pump.next_write(now).is_some());
+        }
+        assert_eq!(writes, 1);
+        for answered in waiting {
+            assert_eq!(answered.await?, Ok(()));
+        }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A rule that goes back and forth, as somebody wants it.
+    #[tokio::test]
+    async fn there_is_an_end_to_what_is_written_in_an_hour() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("often")?;
+        pump.place.most_writes = MostWrites {
+            in_an_hour: 4,
+            in_a_day: 6,
+        };
+        let began = Instant::now();
+        let minutes = |minutes: u64| began + std::time::Duration::from_secs(minutes * 60);
+        pump.learn(warm())?;
+        let mut set = |pump: &mut Pump, degrees: f64, now: Instant| {
+            let target = Thing::One(What::HotWaterTarget.of(0));
+            let (order, mut answered) = order(target, Command::Number(degrees));
+            pump.take(order, now);
+            let later = now + std::time::Duration::from_secs(40);
+            if pump.next_write(later).is_some() {
+                pump.written(&Ok(()));
+            }
+            answered.try_recv()
+        };
+        for time in [0, 1, 2] {
+            let degrees = if time % 2 == 0 { 48.0 } else { 49.0 };
+            assert_eq!(set(&mut pump, degrees, minutes(time))?, Ok(()));
+        }
+        // Extra heat, which has a way back in any case.
+        let (on, _on) = order(Thing::ExtraHeat, Command::ON);
+        pump.take(on, minutes(3));
+        assert!(pump.next_write(minutes(4)).is_some());
+        pump.written(&Ok(()));
+        let refused = set(&mut pump, 45.0, minutes(5))?;
+        assert!(matches!(refused, Err(NotDone::Enough(_))), "{refused:?}");
+        let (again, mut answered) = order(Thing::ExtraHeat, Command::OFF);
+        pump.take(again, minutes(6));
+        assert!(pump.next_write(minutes(7)).is_some());
+        pump.written(&Ok(()));
+        assert_eq!(answered.try_recv()?, Ok(()));
+        let (more, mut answered) = order(Thing::ExtraHeat, Command::ON);
+        pump.take(more, minutes(8));
+        assert!(matches!(answered.try_recv()?, Err(NotDone::Enough(_))));
+        assert!(pump.record.is_none());
+        // An hour later there is one left for the day, and then none.
+        assert_eq!(set(&mut pump, 45.0, minutes(70))?, Ok(()));
+        assert!(set(&mut pump, 46.0, minutes(140))?.is_err());
+        assert_eq!(set(&mut pump, 46.0, minutes(25 * 60))?, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The disk takes nothing any more when everything is as before.
+    #[tokio::test]
+    async fn a_file_that_stays_is_no_reason_to_hurry() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("stays")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        let on = Wish::Command(Command::ON);
+        assert_eq!(switched(&mut pump, &mut now, on, 52.0)?, [52.0]);
+        let path = folder.join(FILE_NAME);
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(&path)?;
+        let off = Wish::Command(Command::OFF);
+        assert_eq!(switched(&mut pump, &mut now, off, 47.0)?, [47.0]);
+        let wait = pump.next_moment().ok_or("it is forgotten")? - Instant::now();
+        assert!(wait > std::time::Duration::from_secs(60), "{wait:?}");
+        assert_eq!(pump.next_job(), None);
+        std::fs::remove_dir(&path)?;
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }

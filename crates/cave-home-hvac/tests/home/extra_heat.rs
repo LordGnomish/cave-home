@@ -291,3 +291,68 @@ async fn the_same_wish_once_more_only_makes_it_longer() -> TestResult {
     hub.until_it_is(HOT_WATER, "55").await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn it_is_for_a_day_at_most() -> TestResult {
+    let (mut hub, _hands, pump) = at_noon().await?;
+    let two = json!({ "duration": { "days": 2 } });
+    let why = hub.refused("heat_pump.extra_heat", EXTRA, two).await?;
+    assert!(why.contains("a day"), "{why}");
+    assert_eq!(pump.written(), Vec::<Value>::new());
+    let one = json!({ "duration": { "days": 1 } });
+    hub.call("heat_pump.extra_heat", EXTRA, one).await?;
+    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
+        .await?;
+    hub.stop_adapter().await?;
+    for wrong in [
+        json!({ "minutes": 1441 }),
+        json!({ "hot_water_by": -1 }),
+        json!({ "rooms_by": 1e300 }),
+    ] {
+        let mut config = hub.config(Vec::new(), quick()).await?;
+        config.extra_heat = serde_json::from_value(wrong)?;
+        let started = HeatPumps::start(config, &hub.home).await;
+        assert!(matches!(started, Err(NotStarted::ExtraHeat)));
+    }
+    hub.stop().await
+}
+
+/// Somebody has written it into the file.
+#[tokio::test]
+async fn a_note_of_the_way_back_is_for_a_day_at_most_as_well() -> TestResult {
+    let (mut hub, _hands, _pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    hub.stop_adapter().await?;
+    let path = hub.scratch.path().join(FILE);
+    let mut note: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    for name in ["until", "lasts"] {
+        note["open3e"][name] = json!(4_000_000_000_i64);
+    }
+    std::fs::write(&path, note.to_string())?;
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
+        .await?;
+    hub.stop().await
+}
+
+/// The hub was off when the time was over, and somebody has made the water
+/// cooler at the device. The first thing it says is about something else.
+#[tokio::test]
+async fn what_was_changed_while_the_hub_was_off_stays() -> TestResult {
+    let (mut hub, hands, pump) = at_noon().await?;
+    hub.call("switch.turn_on", EXTRA, json!({})).await?;
+    hub.restart(hands.clock()).await?;
+    pump.changes(396, "", json!(42.0));
+    hands.pass(Duration::from_secs(3 * 60 * 60));
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    hub.until_it_is(HOT_WATER, "42").await?;
+    hub.until_it_is(EXTRA, "off").await?;
+    hub.until("the end of the file", |hub| {
+        !hub.scratch.path().join(FILE).exists()
+    })
+    .await?;
+    assert_eq!(pump.written(), [json!([[396, 52]])]);
+    hub.stop().await
+}
