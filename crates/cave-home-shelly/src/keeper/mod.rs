@@ -271,6 +271,7 @@ impl Keeper {
             self.known = None;
             return Ok(());
         }
+        self.says(None);
         self.show()
     }
 
