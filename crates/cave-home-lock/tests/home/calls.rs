@@ -7,7 +7,7 @@ use cave_home_lock::home::{NukiConfig, Pace};
 use serde_json::json;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpListener, TcpStream};
 
 /// A bridge that is asked by itself once in an hour, and may call.
 fn quiet(bridge: &Bridge) -> Result<NukiConfig, TestError> {
@@ -117,6 +117,10 @@ async fn an_old_address_of_this_home_is_replaced() -> TestResult {
         hub.stop().await?;
         assert_eq!(bridge.state().calls, [(7, other.clone())]);
         bridge.state().calls = kept;
+        // Its port is taken now, by this or by somebody else already, so that the
+        // hub gets another one.
+        let place = ours.trim_start_matches("http://").split('/').next();
+        let _taken = TcpListener::bind(place.ok_or("no address")?).await.ok();
 
         let again = Scratch::new()?;
         let hub = Hub::with(&again, quiet(&bridge)?).await?;

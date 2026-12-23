@@ -51,21 +51,26 @@ impl fmt::Debug for Token {
 pub struct Signer {
     token: Token,
     number: u16,
+    /// From one number to the next. It is odd, so that every number has its turn
+    /// before one comes again.
+    stride: u16,
 }
 
 impl Signer {
-    /// It begins anywhere: a hub that was started twice in a second does not ask
-    /// with the same numbers.
+    /// It begins anywhere and goes on in steps of its own. So a hub that was
+    /// started twice in a second, or a second hub, hardly ever asks with the same
+    /// number, and not with the next one as well.
     pub fn new(token: Token) -> Self {
-        let [first, second, ..] = RandomState::new().hash_one(()).to_ne_bytes();
+        let [first, second, third, fourth, ..] = RandomState::new().hash_one(()).to_ne_bytes();
         Self {
             token,
             number: u16::from_ne_bytes([first, second]),
+            stride: u16::from_ne_bytes([third, fourth]) | 1,
         }
     }
 
     pub fn sign(&mut self) -> String {
-        self.number = self.number.wrapping_add(1);
+        self.number = self.number.wrapping_add(self.stride);
         self.token.sign(OffsetDateTime::now_utc(), self.number)
     }
 }
@@ -73,6 +78,7 @@ impl Signer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use time::macros::datetime;
 
     /// Calculated with `sha256sum`.
@@ -91,6 +97,15 @@ mod tests {
     fn no_question_is_like_the_one_before() {
         let mut signer = Signer::new(Token::new("home1234".to_owned()));
         assert_ne!(signer.sign(), signer.sign());
+        let numbers: BTreeSet<u16> = (0..=u16::MAX)
+            .map(|_| {
+                signer.sign();
+                signer.number
+            })
+            .collect();
+        assert_eq!(numbers.len(), 1 << 16);
+        let other = Signer::new(Token::new("home1234".to_owned()));
+        assert_ne!((other.number, other.stride), (signer.number, signer.stride));
     }
 
     #[test]
