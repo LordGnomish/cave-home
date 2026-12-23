@@ -202,6 +202,20 @@ impl Hub {
         )
     }
 
+    /// The device of `entity_id` in the list of the home, without its number.
+    pub fn device(&self, entity_id: &str) -> Result<Value, TestError> {
+        let entity = self.home.entities().get(entity_id).ok_or("no entity")?;
+        let device = entity.device_id.ok_or("no device")?;
+        let mut device = json!(self.home.devices().get(&device));
+        let fields = device.as_object_mut().ok_or("no device")?;
+        fields.remove("id");
+        if let Some(whole) = fields.remove("via_device_id") {
+            let whole = whole.as_str().and_then(|id| self.home.devices().get(id));
+            fields.insert("part_of".to_owned(), json!(whole.map(|whole| whole.name)));
+        }
+        Ok(device)
+    }
+
     /// Every entity and its state.
     pub fn shown(&self) -> Vec<(String, String)> {
         let states = self.home.states().all(None).into_iter();

@@ -47,10 +47,14 @@ async fn an_older_plug_is_in_the_home() -> TestResult {
         .get("switch.washer")
         .ok_or("no switch")?;
     assert_eq!(entity.unique_id, "00005E005311-relay_0");
-    let device = entity.device_id.and_then(|id| hub.home.devices().get(&id));
-    let device = device.ok_or("no device")?;
-    assert_eq!(device.model.as_deref(), Some("Shelly Plug S"));
-    assert_eq!(device.sw_version.as_deref(), Some("1.14.0"));
+    assert_eq!(
+        hub.device("switch.washer")?,
+        json!({
+            "config_entries": ["shelly"], "identifiers": [["shelly", "00005E005311"]],
+            "connections": [["mac", "00:00:5e:00:53:11"]], "manufacturer": "Shelly", "model": "Shelly Plug S",
+            "name": "Washer", "hw_version": "gen1", "sw_version": "1.14.0",
+        })
+    );
 
     hub.call("switch.turn_on", "switch.washer", json!({}))
         .await?;
@@ -619,15 +623,14 @@ async fn an_older_box_with_two_relays_has_two_parts() -> TestResult {
         hub.attribute("light.ceiling", "supported_color_modes"),
         json!(["onoff"])
     );
-    let device = |id: &str| {
-        let entity = hub.home.entities().get(id)?;
-        hub.home.devices().get(&entity.device_id?)
-    };
-    let (one, two) = (device("light.ceiling"), device("switch.cellar_channel_2"));
-    let (one, two) = (one.ok_or("no light")?, two.ok_or("no switch")?);
-    assert_ne!(one.id, two.id);
-    assert!(one.via_device_id.is_some());
-    assert_eq!(one.via_device_id, two.via_device_id);
+    assert_eq!(
+        hub.device("light.ceiling")?,
+        json!({
+            "config_entries": ["shelly"], "identifiers": [["shelly", "00005E005321-relay_0"]], "connections": [],
+            "manufacturer": "Shelly", "model": "Shelly 2.5", "name": "Ceiling", "part_of": "Cellar",
+        })
+    );
+    assert_eq!(hub.device("update.cellar_update")?["name"], json!("Cellar"));
     hub.call("switch.turn_on", "switch.cellar_channel_2", json!({}))
         .await?;
     hub.until_it_is("switch.cellar_channel_2", "on").await?;

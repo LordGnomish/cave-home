@@ -86,12 +86,14 @@ async fn a_relay_is_in_the_home_with_what_it_measures() -> TestResult {
     let energy = hub.home.entities().get("sensor.boiler_energy");
     let energy = energy.ok_or("no sensor")?;
     assert_eq!(energy.unique_id, "00005E005301-switch:0-energy");
-    let device = entity.device_id.ok_or("no device")?;
-    let device = hub.home.devices().get(&device).ok_or("no device")?;
-    assert_eq!(device.name.as_deref(), Some("Boiler"));
-    assert_eq!(device.manufacturer.as_deref(), Some("Shelly"));
-    assert_eq!(device.model.as_deref(), Some("Shelly Plus 1PM"));
-    assert_eq!(device.sw_version.as_deref(), Some("1.4.4"));
+    assert_eq!(
+        hub.device("switch.boiler")?,
+        json!({
+            "config_entries": ["shelly"], "identifiers": [["shelly", "00005E005301"]],
+            "connections": [["mac", "00:00:5e:00:53:01"]], "manufacturer": "Shelly", "model": "Shelly Plus 1PM",
+            "name": "Boiler", "hw_version": "gen2", "sw_version": "1.4.4",
+        })
+    );
     assert_eq!(hub.home.devices().list().len(), 1);
     hub.stop().await
 }
@@ -166,14 +168,15 @@ async fn a_box_with_two_relays_is_a_device_with_two_parts() -> TestResult {
     );
     assert_eq!(hub.attribute("light.ceiling", "color_mode"), json!("onoff"));
     assert_eq!(hub.state("sensor.ceiling_power").as_deref(), Some("8.1"));
-    let part = |id: &str| {
-        let device = hub.home.entities().get(id)?.device_id?;
-        hub.home.devices().get(&device)
-    };
-    let whole = part("update.hall_update").ok_or("no device")?;
-    let ceiling = part("light.ceiling").ok_or("no part")?;
-    assert_eq!(ceiling.via_device_id, Some(whole.id.clone()));
-    assert_eq!(ceiling.name.as_deref(), Some("Ceiling"));
+    assert_eq!(
+        hub.device("light.ceiling")?,
+        json!({
+            "config_entries": ["shelly"], "identifiers": [["shelly", "00005E005302-switch:0"]],
+            "connections": [], "manufacturer": "Shelly", "model": "Shelly Plus 2PM",
+            "name": "Ceiling", "part_of": "Hall",
+        })
+    );
+    assert_eq!(hub.device("update.hall_update")?["name"], json!("Hall"));
     assert_eq!(hub.home.devices().list().len(), 3);
 
     hub.call("light.turn_off", "light.ceiling", json!({}))

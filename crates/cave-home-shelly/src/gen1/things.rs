@@ -748,3 +748,208 @@ fn readable(firmware: &str) -> String {
         |[one, two, three]| format!("{one}.{two}.{three}"),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gen1::known::{Info, blocks};
+
+    /// A device of this model with one block that has this value.
+    fn device(model: &str, block: &str, name: &str, value: &Value) -> Option<Known> {
+        let info = Info::read(&json!({
+            "type": model, "mac": "00005E005311", "fw": "20230913-112003/v1.14.0-gcb84623",
+        }))?;
+        let described = json!({
+            "blk": [{"I": 1, "D": block}], "sen": [{"I": 2, "D": name, "L": 1}],
+        });
+        let settings = json!({"name": "Attic"});
+        let mut known = Known::new(info, settings, json!({}), blocks(&described)?);
+        known.is_now(&json!({"G": [[0, 2, value]]}));
+        Some(known)
+    }
+
+    /// The only thing of it: its name, its state, its class and its unit.
+    fn shown(block: &str, name: &str, value: &Value) -> Option<(String, Reading, Value, Value)> {
+        let known = device("SHXX-1", block, name, value)?;
+        let mut things = things(&known, "192.0.2.10", Language::English);
+        let thing = things.pop().filter(|_| things.is_empty())?;
+        assert_eq!(thing.unique_id, format!("00005E005311-{block}-{name}"));
+        let link = thing.device.configuration_url;
+        assert_eq!(link.as_deref(), Some("http://192.0.2.10"));
+        let has = |name: &str| thing.attributes.get(name).cloned().unwrap_or_default();
+        Some((
+            thing.name,
+            thing.reading,
+            has("device_class"),
+            has("unit_of_measurement"),
+        ))
+    }
+
+    #[test]
+    fn every_value_has_its_name_its_class_and_its_unit() -> Result<(), String> {
+        let energy = ("energy", "kWh", "0.0020");
+        let (power, voltage) = (("power", "W", "120"), ("voltage", "V", "120"));
+        let current = ("current", "A", "120");
+        let warm = ("temperature", "°C", "120");
+        let percent = |class| (class, "%", "120");
+        for (block, name, title, (class, unit, state), unknown) in [
+            ("device", "battery", "Battery", percent("battery"), Some(-1)),
+            ("device", "power", "Power", power, Some(-1)),
+            ("device", "voltage", "Voltage", voltage, Some(-1)),
+            ("device", "energy", "Energy", energy, Some(-1)),
+            (
+                "device",
+                "neutralCurrent",
+                "Neutral current",
+                current,
+                Some(-1),
+            ),
+            ("relay_0", "power", "Power", power, Some(-1)),
+            ("relay_0", "energy", "Energy", energy, Some(-1)),
+            ("light_0", "power", "Power", power, Some(-1)),
+            ("light_0", "energy", "Energy", energy, Some(-1)),
+            ("roller_0", "rollerPower", "Power", power, Some(-1)),
+            ("roller_0", "rollerEnergy", "Energy", energy, Some(-1)),
+            ("emeter_0", "power", "Power", power, None),
+            ("emeter_0", "voltage", "Voltage", voltage, Some(-1)),
+            ("emeter_0", "current", "Current", current, Some(-1)),
+            (
+                "emeter_0",
+                "powerFactor",
+                "Power factor",
+                ("power_factor", "", "120"),
+                None,
+            ),
+            (
+                "emeter_0",
+                "energy",
+                "Energy",
+                ("energy", "kWh", "0.1200"),
+                Some(-1),
+            ),
+            (
+                "emeter_0",
+                "energyReturned",
+                "Energy returned",
+                ("energy", "kWh", "0.1200"),
+                Some(-1),
+            ),
+            ("sensor_0", "temp", "Temperature", warm, Some(999)),
+            ("sensor_0", "extTemp", "Temperature", warm, Some(999)),
+            (
+                "sensor_0",
+                "humidity",
+                "Humidity",
+                percent("humidity"),
+                Some(999),
+            ),
+            (
+                "sensor_0",
+                "luminosity",
+                "Light level",
+                ("illuminance", "lx", "120"),
+                Some(-1),
+            ),
+            ("sensor_0", "tilt", "Tilt", ("", "°", "120"), Some(-1)),
+            (
+                "sensor_0",
+                "concentration",
+                "Gas concentration",
+                ("", "ppm", "120"),
+                Some(-1),
+            ),
+            ("sensor_0", "power", "Power", power, Some(-1)),
+            ("sensor_0", "voltage", "Voltage", voltage, Some(-1)),
+            ("adc_0", "adc", "Voltage", voltage, Some(-1)),
+        ] {
+            let what = || format!("{block} {name}");
+            let or_null = |text: &str| {
+                if text.is_empty() {
+                    json!(null)
+                } else {
+                    json!(text)
+                }
+            };
+            let expected = |reading| {
+                let title = format!("Attic {title}");
+                (title, reading, or_null(class), or_null(unit))
+            };
+            let found = shown(block, name, &json!(120)).ok_or_else(what)?;
+            assert_eq!(found, expected(Reading::Is(state.to_owned())), "{}", what());
+            // What it says when it does not know it, and what others say then.
+            for value in [-1, 999] {
+                let (_, reading, ..) = shown(block, name, &json!(value)).ok_or_else(what)?;
+                let is_away = reading == Reading::Away;
+                assert_eq!(is_away, unknown == Some(value), "{} {value}", what());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_so_or_not_has_its_class() -> Result<(), String> {
+        let leak = crate::gen2::things::LEAK;
+        for (block, name, title, class) in [
+            ("device", "overtemp", "Overheating", "problem"),
+            ("device", "overpower", "Overload", "problem"),
+            ("light_0", "overpower", "Overload", "problem"),
+            ("relay_0", "overpower", "Overload", "problem"),
+            ("sensor_0", "dwIsOpened", "Door", "opening"),
+            ("sensor_0", leak, "Water leak", "moisture"),
+            ("sensor_0", "smoke", "Smoke", "smoke"),
+            ("sensor_0", "vibration", "Vibration", "vibration"),
+            ("sensor_0", "motion", "Motion", "motion"),
+        ] {
+            for (value, reading) in [
+                (json!(1), Reading::on_off(Some(true))),
+                (json!(0), Reading::on_off(Some(false))),
+                (json!(true), Reading::on_off(Some(true))),
+                (json!(false), Reading::on_off(Some(false))),
+                (json!(-1), Reading::Away),
+            ] {
+                let what = || format!("{block} {name} {value}");
+                let found = shown(block, name, &value).ok_or_else(what)?;
+                let expected = (format!("Attic {title}"), reading, json!(class), json!(null));
+                assert_eq!(found, expected, "{}", what());
+            }
+        }
+        for (gas, is_there) in [
+            ("none", false),
+            ("mild", true),
+            ("heavy", true),
+            ("test", false),
+        ] {
+            let found = shown("sensor_0", "gas", &json!(gas)).ok_or("no gas")?;
+            assert_eq!(found.1, Reading::on_off(Some(is_there)), "{gas}");
+            assert_eq!(found.2, json!("gas"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_first_count_of_a_button_is_a_press_if_that_has_woken_it() -> Result<(), &'static str> {
+        for (model, reason, count) in [
+            ("SHBTN-2", json!(["button"]), 1),
+            ("SHBTN-2", json!(["periodic"]), 0),
+            ("SHIX3-1", json!(["button"]), 0),
+        ] {
+            let info = Info::read(&json!({"type": model, "mac": "00005E005311"}));
+            let described = blocks(&json!({
+                "blk": [{"I": 1, "D": "input_0"}, {"I": 2, "D": "device"}],
+                "sen": [
+                    {"I": 3, "D": "inputEvent", "L": 1}, {"I": 4, "D": "inputEventCnt", "L": 1},
+                    {"I": 5, "D": "wakeupEvent", "L": 2},
+                ],
+            }));
+            let (info, described) = (info.ok_or("no device")?, described.ok_or("no blocks")?);
+            let before = Known::new(info, json!({}), json!({}), described);
+            let mut now = before.clone();
+            now.is_now(&json!({"G": [[0, 3, "SS"], [0, 4, 7], [0, 5, reason]]}));
+            let found = presses(Some(&before), &now);
+            let press = ("input_0-1".to_owned(), 1, "double");
+            assert_eq!(found, vec![press; count], "{model} {reason}");
+            assert_eq!(presses(Some(&now), &now), []);
+        }
+        Ok(())
+    }
+}
