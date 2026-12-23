@@ -31,7 +31,7 @@
 //! | platform | domain | what |
 //! |---|---|---|
 //! | `unifi` | `device_tracker` | each phone in [`NetworkSettings::follow`], `home` or `not_home`. It has left when nothing was heard of it for [`NetworkSettings::away_after`]. |
-//! | | `switch` | each Wi-Fi for guests; the network access of each device in [`NetworkSettings::pausable`] |
+//! | | `switch` | each Wi-Fi for guests, if [`NetworkSettings::guest_wifi`] says so; the network access of each device in [`NetworkSettings::pausable`] |
 //! | `unifiprotect` | `camera` | each camera: `recording`, `idle`, or not available |
 //! | | `event` | the doorbell, `ring` |
 //! | | `binary_sensor` | movement, and a person, a vehicle or an animal that a camera has recognised |
@@ -49,7 +49,8 @@
 //! Nobody, until the settings name a phone ([`NetworkSettings::follow`]). To be
 //! on the Wi-Fi is not to agree to that. Of every other device the home keeps
 //! nothing: it is not in its states, nor in [`FILE_NAME`], nor in the log.
-//! Whoever is taken out of the settings is gone with the next start.
+//! Whoever is taken out of the settings is gone with the next start. A home that
+//! wants no more than the switch for the guests does not even ask who is there.
 //!
 //! # When the console is away
 //!
@@ -187,8 +188,9 @@ pub struct NetworkSettings {
     pub away_after: Duration,
     /// The devices that can be paused: the tablet of a child.
     pub pausable: Vec<Device>,
-    /// The Wi-Fi networks for guests by name, if the console does not mark
-    /// them as such.
+    /// The Wi-Fi networks for guests that can be switched: those that the console
+    /// marks as such, and these by name as well. `None` if there is to be no
+    /// switch for any of them.
     pub guest_wifi: Option<Vec<String>>,
 }
 
@@ -375,8 +377,8 @@ impl Unifi {
 
         let network = config.network.map(|settings| {
             let look = Arc::new(Notify::new());
-            let wire = NetworkWire::new(station.clone(), settings.site.clone());
-            let wire = Arc::new(wire);
+            let wire = Arc::new(NetworkWire::new(station.clone(), &settings));
+            let follows_somebody = !settings.follow.is_empty();
             let side = NetworkSide::new(
                 home.clone(),
                 settings,
@@ -386,7 +388,8 @@ impl Unifi {
                 hands.clone(),
                 look.clone(),
             );
-            start.line(Application::Network, &station.gate, wire, side, look)
+            let application = Application::Network { follows_somebody };
+            start.line(application, &station.gate, wire, side, look)
         });
         let protect = protect.map(|wire| {
             let side = ProtectSide::new(

@@ -437,7 +437,7 @@ mod tests {
             side: Curious(Instant::now()),
             look: Arc::default(),
             stop: stopped,
-            report: Report::new(Application::Network, address, certificate, None),
+            report: Report::new(Application::Protect, address, certificate, None),
         };
         let running = tokio::spawn(line.run());
         assert_eq!(looks(&wire, 29).await, 0);

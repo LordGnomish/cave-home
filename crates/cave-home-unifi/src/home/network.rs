@@ -81,9 +81,16 @@ fn block_id(address: MacAddress) -> String {
 
 const BLOCK: &str = "block-";
 
+/// What the home knows the switch for the Wi-Fi `id` by.
+fn wifi_id(id: &str) -> String {
+    format!("{WIFI}{id}")
+}
+
+const WIFI: &str = "wlan-";
+
 /// Take out of the home and out of `memory` whom the settings do not name any
-/// more: nothing would be left of them but a name. `settings` is `None` if the
-/// home is to know nothing of the network.
+/// more, and the switches that nobody wants: nothing would be left of them but a
+/// name. `settings` is `None` if the home is to know nothing of the network.
 ///
 /// # Errors
 /// [`Refused::Stopped`]
@@ -102,11 +109,14 @@ pub fn remove_others(
         let pausable = settings.pausable.iter();
         named.extend(pausable.map(|device| (SWITCH, block_id(device.address))));
     }
+    let has_wifi = settings.is_some_and(|settings| settings.guest_wifi.is_some());
     memory.keep_wireless(&followed);
     for own in home.own_entities(PLATFORM) {
         let domain = match own.domain() {
             TRACKER => TRACKER,
-            SWITCH if own.unique_id().starts_with(BLOCK) => SWITCH,
+            // Which of them are for guests only the console knows.
+            SWITCH if own.unique_id().starts_with(WIFI) && has_wifi => continue,
+            SWITCH => SWITCH,
             _ => continue,
         };
         if !named.contains(&(domain, own.unique_id().to_owned())) {
@@ -122,6 +132,10 @@ pub fn remove_others(
 pub struct NetworkWire {
     pub station: Arc<Station>,
     pub site: String,
+    /// Whether the settings name a device, and whether they want a switch for a
+    /// Wi-Fi. What they do not want the console is not asked for.
+    has_devices: bool,
+    has_wifi: bool,
     /// Whether the console did not have the site when it was asked last.
     is_lost: AtomicBool,
 }
@@ -144,10 +158,12 @@ struct Clock {
 }
 
 impl NetworkWire {
-    pub const fn new(station: Arc<Station>, site: String) -> Self {
+    pub fn new(station: Arc<Station>, settings: &NetworkSettings) -> Self {
         Self {
             station,
-            site,
+            site: settings.site.clone(),
+            has_devices: !(settings.follow.is_empty() && settings.pausable.is_empty()),
+            has_wifi: settings.guest_wifi.is_some(),
             is_lost: AtomicBool::new(false),
         }
     }
@@ -163,6 +179,15 @@ impl NetworkWire {
         let clock = answer.date().map(|time| Clock { time, at });
         let answer: Envelope<Value> = answer.json_body()?;
         Ok((answer.into_data()?, clock))
+    }
+
+    /// The same if the home `wants` it, and nothing otherwise.
+    async fn list_if(&self, wants: bool, what: &str) -> Result<(Vec<Value>, Option<Clock>)> {
+        if wants {
+            self.list(what).await
+        } else {
+            Ok((Vec::new(), None))
+        }
     }
 
     /// An error if the console does not have the site.
@@ -191,14 +216,18 @@ impl NetworkWire {
 
     async fn everything(&self) -> Result<NetworkAll> {
         let (active, known, wifi) = tokio::join!(
-            self.list("stat/sta"),
-            self.list("rest/user"),
-            self.list("rest/wlanconf")
+            self.list_if(self.has_devices, "stat/sta"),
+            self.list_if(self.has_devices, "rest/user"),
+            self.list_if(self.has_wifi, "rest/wlanconf")
         );
         // An account that may only look does not see how the Wi-Fi is set up.
         // The phones are there all the same.
         let wifi = match wifi {
-            Err(UnifiError::Forbidden(_) | UnifiError::Http { status: 0, .. }) => Vec::new(),
+            Err(UnifiError::Forbidden(_) | UnifiError::Http { status: 0, .. })
+                if self.has_devices =>
+            {
+                Vec::new()
+            }
             other => other?.0,
         };
         let (active, clock) = active?;
@@ -421,11 +450,11 @@ impl NetworkSide {
         };
         let name = text(fields, "name").unwrap_or_default().to_owned();
         let is_marked = fields.get("is_guest").and_then(Value::as_bool) == Some(true);
-        let named = self.settings.guest_wifi.as_ref();
-        let is_named = named.is_some_and(|names| names.contains(&name));
+        let guests = self.settings.guest_wifi.as_ref();
+        let is_wanted = guests.is_some_and(|names| is_marked || names.contains(&name));
         let is_on = fields.get("enabled").and_then(Value::as_bool);
-        let unique_id = format!("wlan-{id}");
-        let (Some(name), true) = (one_line(&name), is_marked || is_named) else {
+        let unique_id = wifi_id(id);
+        let (Some(name), true) = (one_line(&name), is_wanted) else {
             return self.shown.remove(SWITCH, &unique_id);
         };
         let thing = Thing {
@@ -528,7 +557,7 @@ impl Side for NetworkSide {
         self.wifi = all.wifi.iter().filter_map(wifi).collect();
         for id in before {
             if !self.wifi.contains_key(&id) {
-                self.shown.hide(SWITCH, &format!("wlan-{id}"))?;
+                self.shown.hide(SWITCH, &wifi_id(&id))?;
             }
         }
         let wifi: Vec<String> = self.wifi.keys().cloned().collect();
@@ -605,7 +634,7 @@ impl Side for NetworkSide {
                 "wlanconf:delete" => {
                     if let Some((id, _)) = wifi(item) {
                         self.wifi.remove(&id);
-                        self.shown.remove(SWITCH, &format!("wlan-{id}"))?;
+                        self.shown.remove(SWITCH, &wifi_id(&id))?;
                     }
                 }
                 _ => {}
@@ -638,7 +667,8 @@ impl Side for NetworkSide {
     }
 
     fn next_look(&self) -> Option<Instant> {
-        Some(self.heard + QUIET)
+        // A Wi-Fi says by itself that it is switched.
+        (!self.clients.is_empty()).then(|| self.heard + QUIET)
     }
 }
 
@@ -785,8 +815,7 @@ mod tests {
 
     /// The side of a home with these settings.
     fn side(parts: &Parts, settings: NetworkSettings) -> NetworkSide {
-        let wire = NetworkWire::new(parts.station.clone(), settings.site.clone());
-        let wire = Arc::new(wire);
+        let wire = Arc::new(NetworkWire::new(parts.station.clone(), &settings));
         NetworkSide::new(
             parts.home.clone(),
             settings,

@@ -43,7 +43,7 @@ pub enum Trouble {
 /// Which application of the console it is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Application {
-    Network,
+    Network { follows_somebody: bool },
     Protect,
     Access,
 }
@@ -51,7 +51,7 @@ pub enum Application {
 impl Application {
     const fn name(self) -> &'static str {
         match self {
-            Self::Network => "Network",
+            Self::Network { .. } => "Network",
             Self::Protect => "Protect",
             Self::Access => "Access",
         }
@@ -60,7 +60,10 @@ impl Application {
     /// What the home does not know without it.
     const fn missing(self) -> &'static str {
         match self {
-            Self::Network => "who is at home by their phones",
+            Self::Network {
+                follows_somebody: true,
+            } => "who is at home by their phones",
+            Self::Network { .. } => "who may use your Wi-Fi",
             Self::Protect => "who rings and what the cameras see",
             Self::Access => "how the doors are",
         }
