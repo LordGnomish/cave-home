@@ -764,15 +764,7 @@
     load();
   };
 
-  // Which day it is. A page says "yesterday", and is wrong the next day.
-  let today = new Date().getDate();
-
   const check = () => {
-    const now = new Date().getDate();
-    if (now !== today) {
-      today = now;
-      load();
-    }
     if (!stream) return;
     // Until the stream is there, this is an answer like any other.
     const limit = stream.readyState === EventSource.OPEN ? patience : inTime;
