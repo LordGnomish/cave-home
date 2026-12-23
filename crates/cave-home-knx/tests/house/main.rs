@@ -6,6 +6,7 @@
 //! home shows something. That something does not happen is shown by what
 //! happens after it.
 
+mod colors;
 mod covers;
 mod devices;
 mod hub;

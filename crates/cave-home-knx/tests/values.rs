@@ -2,7 +2,7 @@
 //! What a sensor of `knx.yaml` can measure: the types by name and by number,
 //! with the unit and the class Home Assistant gives them, and the values.
 
-use cave_home_knx::dpt::{dpt9, dpt16, dpt17, dpt18, dpt20, dpt29};
+use cave_home_knx::dpt::{dpt9, dpt16, dpt17, dpt18, dpt20, dpt29, dpt232, dpt242, dpt251};
 use cave_home_knx::value::{Reading, ValueType};
 use cave_home_knx::{KnxError, Payload};
 
@@ -280,5 +280,40 @@ fn text_and_large_numbers() -> TestResult {
     assert!(dpt16::decode_latin1(b"short").is_err());
     assert_eq!(dpt29::decode(&dpt29::encode(i64::MIN))?, i64::MIN);
     assert!(dpt29::decode(&[0; 4]).is_err());
+    Ok(())
+}
+
+#[test]
+fn colors_in_three_ways() -> TestResult {
+    assert_eq!(dpt232::encode([1, 2, 3]), [1, 2, 3]);
+    assert_eq!(dpt232::decode(&[1, 2, 3])?, [1, 2, 3]);
+    assert!(dpt232::decode(&[1, 2]).is_err());
+
+    // Each part says whether it is meant.
+    let all = dpt251::Rgbw::all([1, 2, 3, 4]);
+    assert_eq!(dpt251::encode(all), [1, 2, 3, 4, 0, 0x0f]);
+    let blue = dpt251::Rgbw([None, None, Some(3), None]);
+    assert_eq!(dpt251::encode(blue), [0, 0, 3, 0, 0, 0x02]);
+    for color in [all, blue] {
+        assert_eq!(dpt251::decode(&dpt251::encode(color))?, color);
+    }
+    assert!(dpt251::decode(&[1, 2, 3, 4]).is_err());
+
+    let color = dpt242::Xyy {
+        point: Some((0.5, 1.0)),
+        brightness: None,
+    };
+    assert_eq!(dpt242::encode(color)?, [0x80, 0, 0xff, 0xff, 0, 0x02]);
+    let read = dpt242::decode(&[0x80, 0, 0xff, 0xff, 7, 0x03])?;
+    assert_eq!(read.point, Some((0.50001, 1.0)));
+    assert_eq!(read.brightness, Some(7));
+    let dimmed = dpt242::decode(&[1, 1, 1, 1, 7, 0x01])?;
+    assert_eq!((dimmed.point, dimmed.brightness), (None, Some(7)));
+    let outside = dpt242::Xyy {
+        point: Some((1.1, 0.0)),
+        brightness: None,
+    };
+    assert!(dpt242::encode(outside).is_err());
+    assert!(dpt242::decode(&[0; 5]).is_err());
     Ok(())
 }

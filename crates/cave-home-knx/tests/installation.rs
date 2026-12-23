@@ -48,6 +48,13 @@ knx:
       state_address: ["1/1/9", "1/1/200"]
       brightness_address: "1/2/9"
       brightness_state_address: "1/3/9"
+      color_address: "1/4/9"
+      color_state_address: "1/5/9"
+      color_temperature_address: "1/6/9"
+      color_temperature_state_address: "1/7/9"
+      color_temperature_mode: RELATIVE
+      min_kelvin: 2550
+      max_kelvin: 6200
   switch:
     name: Coffee machine
     address: 2561
@@ -134,13 +141,13 @@ fn a_house_with_one_of_each() -> TestResult {
         things(HOUSE)?,
         [
             thing("light", "Kitchen", "1/0/9", 4),
-            thing("switch", "Coffee machine", "1/2/1", 10),
-            thing("cover", "Blind", "3/0/0_3/3/0", 17),
-            thing("climate", "Bath", "6/2/1_6/2/3_6/2/2_6/2/4", 32),
-            thing("sensor", "Outside", "6/2/30", 66),
-            thing("sensor", "Wind", "6/2/31", 73),
-            thing("binary_sensor", "Window", "6/2/40", 77),
-            thing("scene", "Dinner", "8/7/8_23", 84),
+            thing("switch", "Coffee machine", "1/2/1", 17),
+            thing("cover", "Blind", "3/0/0_3/3/0", 24),
+            thing("climate", "Bath", "6/2/1_6/2/3_6/2/2_6/2/4", 39),
+            thing("sensor", "Outside", "6/2/30", 73),
+            thing("sensor", "Wind", "6/2/31", 80),
+            thing("binary_sensor", "Window", "6/2/40", 84),
+            thing("scene", "Dinner", "8/7/8_23", 91),
         ]
     );
     assert_eq!(notes(HOUSE)?, [""; 0]);
@@ -317,6 +324,56 @@ climate:
     );
 }
 
+/// One way to say a color, and all that belongs to it.
+#[test]
+fn colors_that_do_not_fit_together() -> TestResult {
+    let text = "
+light:
+  - name: Two
+    address: 1/1/1
+    color_address: 1/1/2
+    rgbw_address: 1/1/3
+  - name: Half
+    address: 1/1/4
+    hue_address: 1/1/5
+  - name: Parts
+    individual_colors:
+      red: {brightness_address: 1/2/1}
+      green: {address: 1/2/2, colour: 1}
+  - name: White
+    address: 1/1/6
+    color_temperature_address: 1/1/7
+    color_temperature_mode: warm
+    min_kelvin: 0
+  - name: Turned
+    address: 1/1/8
+    min_kelvin: 5000
+    max_kelvin: 3000
+  - name: Text
+    individual_colors: red
+";
+    assert_eq!(
+        problems(text),
+        [
+            "line 6, light \"Two\": a light has only one of `individual_colors`, `color_address`, \
+             `rgbw_address`, `xyy_address` or `hue_address`",
+            "line 7, light \"Half\": a light needs `saturation_address`",
+            "line 7, light \"Half\": a light needs `brightness_address`",
+            "line 12, light \"Parts\": a light needs `blue`",
+            "line 13, light \"Parts\": a light needs `brightness_address`",
+            "line 13, light \"Parts\": `colour` is not a field of a light",
+            "line 17, light \"White\": `color_temperature_mode` cannot be `warm`; it can be \
+             `absolute`, `absolute_float` or `relative`",
+            "line 18, light \"White\": `min_kelvin` needs a whole number from 1 to 65535, not `0`",
+            "line 22, light \"Turned\": `max_kelvin` needs a whole number from 5001 to 65535, not \
+             `3000`",
+            "line 24, light \"Text\": `individual_colors` needs fields, each with a colon, not \
+             `red`",
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn numbers_and_words_have_their_limits() {
     for (field, value, why) in [
@@ -367,12 +424,7 @@ knx:
   light:
     - name: Ceiling
       address: 1/1/1
-      color_address: 1/1/2
-      color_temperature_mode: absolute
       entity_category: config
-    - name: Strip
-      individual_colors:
-        red: {brightness_address: 1/1/3}
   fan:
     - name: Bath
       address: 1/1/4
@@ -398,22 +450,16 @@ knx:
     assert_eq!(
         notes(text)?,
         [
-            "line 6, light \"Ceiling\": `color_address` is not possible yet; the light works \
-             without it",
-            "line 7, light \"Ceiling\": `color_temperature_mode` is not possible yet; the light \
-             works without it",
-            "line 8, light \"Ceiling\": `entity_category` changes nothing here",
-            "line 9, light \"Strip\": a light without `address` is not possible yet; it is not in \
-             the home",
-            "line 12: `fan` is not possible yet; nothing of it is in the home",
-            "line 15: `expose` is not possible yet; nothing of it is in the home",
-            "line 22, thermostat \"Office\": `fan_speed_address` is not possible yet; the \
+            "line 6, light \"Ceiling\": `entity_category` changes nothing here",
+            "line 7: `fan` is not possible yet; nothing of it is in the home",
+            "line 10: `expose` is not possible yet; nothing of it is in the home",
+            "line 17, thermostat \"Office\": `fan_speed_address` is not possible yet; the \
              thermostat works without it",
-            "line 27, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
+            "line 17, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
              without it",
-            "line 31, binary sensor \"Button\": `ignore_internal_state` is not possible yet; the \
+            "line 26, binary sensor \"Button\": `ignore_internal_state` is not possible yet; the \
              binary sensor works without it",
-            "line 32, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
+            "line 17, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
              sensor works without it",
         ]
     );

@@ -197,7 +197,7 @@ async fn the_end_comes_in_every_order() -> TestResult {
     drop(hub.knx.take());
     interface.is_free().await?;
     hub.until_it_is("light.lamp", "unavailable").await?;
-    assert!(!hub.home.services().has_service("cover", "open_cover"));
+    assert!(!hub.home.services().has_service("climate", "turn_on"));
 
     // Started again in the same home, with the same ids.
     hub.knx = Some(Knx::start(
@@ -206,8 +206,8 @@ async fn the_end_comes_in_every_order() -> TestResult {
     )?);
     hub.until_it_is("light.lamp", "on").await?;
     assert_eq!(hub.home.entities().list().len(), 1);
-    let refusal = hub.refusal("cover.open_cover", "cover.none", json!({}));
-    assert!(refusal.await?.contains("cover"));
+    let refusal = hub.refusal("climate.turn_on", "climate.none", json!({}));
+    assert!(refusal.await?.contains("climate"));
     interface.behaves(|conduct| conduct.is_silent = true);
     // The goodbye is not answered, and the stop does not wait for ever.
     hub.stop().await?;

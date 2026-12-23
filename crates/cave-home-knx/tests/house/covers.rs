@@ -276,6 +276,7 @@ async fn calls_that_are_none() -> TestResult {
             "does not take `speed`",
         ),
         ("cover.stop_cover", json!({}), "cannot do that"),
+        ("cover.stop_cover_tilt", json!({}), "cannot do that"),
         ("cover.open_cover_tilt", json!({}), "cannot do that"),
     ] {
         let refusal = hub.refusal(service, "cover.awning", data).await?;
