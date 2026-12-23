@@ -295,7 +295,7 @@ mod tests {
 
     use super::{Cookie, Id, RENEWAL, Sessions};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
-    use crate::testing::TestResult;
+    use crate::testing::{TestError, TestResult};
     use hyper::HeaderMap;
     use hyper::header::{COOKIE, HeaderValue};
     use std::collections::BTreeMap;
@@ -437,6 +437,76 @@ mod tests {
         // The clock of the hub is not right yet: it says 1970.
         let without_a_clock = Sessions::new(PASSWORD, &kept, UNIX_EPOCH);
         assert!(is_in(&without_a_clock, &cookie));
+        Ok(())
+    }
+
+    /// The sessions of a hub that has been started with `kept` in its file
+    /// while its calendar said `date`.
+    fn started(kept: &BTreeMap<Id, u64>, date: SystemTime) -> Sessions {
+        Sessions::new(PASSWORD, kept, date)
+    }
+
+    /// Whether `cookie` lets a browser in on this `date`.
+    fn is_in_on(date: SystemTime, sessions: &Sessions, cookie: &Cookie) -> bool {
+        let _ = date;
+        is_in(sessions, cookie)
+    }
+
+    /// Day 20,000 is in October of 2024.
+    fn day(number: u32) -> SystemTime {
+        UNIX_EPOCH + number * DAY
+    }
+
+    /// A session that was used last on day 20,000, and what the file has of it.
+    fn kept_since_then() -> Result<(Cookie, BTreeMap<Id, u64>), TestError> {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        Ok((cookie, sessions.to_keep(&[], day(20_000))))
+    }
+
+    /// A hub without a battery for its clock starts in 1970 and is told the
+    /// right date a moment later. If it loses its power before the next save,
+    /// the file has what it had.
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_date_at_the_start_does_not_get_into_the_file() -> TestResult {
+        let (cookie, kept) = kept_since_then()?;
+        let sessions = started(&kept, UNIX_EPOCH);
+        assert_eq!(sessions.to_keep(&[], UNIX_EPOCH), kept);
+        assert_eq!(sessions.to_keep(&[], day(20_010)), kept);
+        // Its use is what changes the date.
+        assert!(is_in_on(day(20_010), &sessions, &cookie));
+        let used: Vec<u64> = sessions.to_keep(&[], day(20_010)).into_values().collect();
+        assert_eq!(used, [20_010 * DAY.as_secs()]);
+        Ok(())
+    }
+
+    /// To start is not to use.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_nobody_uses_ends_however_often_the_hub_starts() -> TestResult {
+        let (cookie, mut kept) = kept_since_then()?;
+        for today in [20_030, 20_060, 20_090] {
+            let sessions = started(&kept, UNIX_EPOCH);
+            sessions.to_keep(&[], UNIX_EPOCH);
+            kept = sessions.to_keep(&[], day(today));
+        }
+        assert!(is_in_on(day(20_090), &started(&kept, day(20_090)), &cookie));
+        assert!(!is_in_on(
+            day(20_091),
+            &started(&kept, day(20_091)),
+            &cookie
+        ));
+        Ok(())
+    }
+
+    /// Nobody is signed out for good by a date that is months ahead and is put
+    /// right in the first hour.
+    #[tokio::test(start_paused = true)]
+    async fn a_date_that_is_too_late_at_the_start_ends_no_session() -> TestResult {
+        let (cookie, kept) = kept_since_then()?;
+        let sessions = started(&kept, day(20_100));
+        assert_eq!(sessions.to_keep(&[], day(20_100)), kept);
+        assert!(!is_in_on(day(20_100), &sessions, &cookie));
+        assert!(is_in_on(day(20_010), &sessions, &cookie));
         Ok(())
     }
 

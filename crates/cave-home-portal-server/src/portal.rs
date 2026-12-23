@@ -299,8 +299,34 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
-    use super::Ending;
-    use crate::testing::TestResult;
+    use super::{EVERY_NOW_AND_THEN, Ending};
+    use crate::limits::LONGEST_ABSENCE;
+    use crate::testing::{Hub, TestResult};
+    use tokio::net::TcpListener;
+    use tokio::time::sleep;
+
+    /// Everybody finds the page for signing in then, also when it is the date
+    /// of the hub that is wrong.
+    #[tokio::test(start_paused = true)]
+    async fn the_log_says_why_everybody_has_to_sign_in_once_more() -> TestResult {
+        let hub = Hub::new()?;
+        hub.signed_in()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        sleep(LONGEST_ABSENCE).await;
+        assert_eq!(hub.lines.take(), [""; 0]);
+        sleep(2 * EVERY_NOW_AND_THEN).await;
+        let lines = hub.lines.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("90 days"), "{lines:?}");
+        // Nobody is left to whom it could happen again.
+        sleep(2 * EVERY_NOW_AND_THEN).await;
+        assert_eq!(hub.lines.take(), [""; 0]);
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn it_begins_to_end_when_somebody_says_so_or_nobody_can_any_more() -> TestResult {
