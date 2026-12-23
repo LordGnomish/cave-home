@@ -55,6 +55,8 @@
 //!   states, events and commands.
 //! - [`metrics`] — the Prometheus exposition for the console client.
 //! - [`render`] — the grandma-friendly EN/DE/TR rendering used by the CLI track.
+//! - `testing` — a console on 127.0.0.1 for the tests of whoever talks to one
+//!   (feature `testing`).
 //!
 //! Per Charter §9 only the **local** console API is ever targeted — there is no
 //! Ubiquiti-cloud dependency in any path here.
@@ -69,6 +71,8 @@ pub mod metrics;
 pub mod network;
 pub mod protect;
 pub mod render;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod tls;
 pub mod transport;
 pub mod ws;

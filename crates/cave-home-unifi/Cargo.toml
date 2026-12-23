@@ -13,6 +13,11 @@ upstream    = "Ubiquiti UniFi public local APIs (Network controller REST, Access
 port-method = "behavioural reimplementation (Home Assistant, the documentation, and clients under the MIT licence; see parity.manifest.toml)"
 adr         = "ADR-009"
 
+[features]
+# A console on 127.0.0.1 that speaks HTTPS and WebSocket, for the tests of
+# whoever talks to one.
+testing = ["dep:rcgen", "dep:tokio-rustls", "tokio/io-util"]
+
 [dependencies]
 cave-home-unifi-network = { path = "../cave-home-unifi-network" }
 cave-home-unifi-access  = { path = "../cave-home-unifi-access" }
@@ -25,6 +30,7 @@ base64      = "0.22"
 flate2      = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 parking_lot = "0.12"
+rcgen       = { version = "0.13", default-features = false, features = ["ring"], optional = true }
 reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # A console makes its certificate itself, so it is compared with the one it had
 # before (`src/tls.rs`). reqwest has no such check of its own and takes a rustls
@@ -37,6 +43,7 @@ serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["rustls-tls-native-roots", "connect"] }
 # The time of an event, as Home Assistant writes it.
 time        = { version = "0.3", features = ["formatting", "macros"] }
@@ -46,10 +53,7 @@ url         = "2"
 [dev-dependencies]
 # A rule from the text of an automations.yaml.
 cave-home-automation = { path = "../cave-home-automation" }
-# The console of the tests: a certificate made for each run, HTTPS and
-# WebSocket on 127.0.0.1.
-rcgen       = { version = "0.13", default-features = false, features = ["ring"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+cave-home-unifi = { path = ".", features = ["testing"] }
 tokio    = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "test-util"] }
 # 0.6.5 needs a later Rust than 1.85.
 wiremock = ">=0.6.0, <0.6.5"

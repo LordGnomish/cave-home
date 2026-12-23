@@ -3,7 +3,7 @@
 //! certificate made for the run. It checks who asks, as a console does, knows
 //! the things of the house, does what it is told and says what changes.
 
-use crate::support::{TestError, within};
+use super::{TestError, within};
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -55,7 +55,7 @@ impl Identity {
     }
 
     fn acceptor(&self) -> Result<TlsAcceptor, TestError> {
-        let config = ServerConfig::builder_with_provider(cave_home_unifi::tls::provider())
+        let config = ServerConfig::builder_with_provider(crate::tls::provider())
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(

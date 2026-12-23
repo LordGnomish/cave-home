@@ -3,28 +3,14 @@
 
 use cave_home_hub::{Event, Home, HomeConfig, ListenerHandle};
 use serde_json::{Value, json};
-use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::time::timeout;
 
-pub type TestError = Box<dyn std::error::Error + Send + Sync>;
-pub type TestResult = Result<(), TestError>;
-
-/// Upper bound for any single step. No test expects one to be quick.
-const WAIT: Duration = Duration::from_secs(60);
-
-/// Take `step`, or fail the test when it is not done within [`WAIT`].
-pub async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestError> {
-    timeout(WAIT, step)
-        .await
-        .map_err(|_| format!("{what}: not within {} seconds", WAIT.as_secs()).into())
-}
+pub use cave_home_unifi::testing::{TestError, TestResult, within};
 
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);

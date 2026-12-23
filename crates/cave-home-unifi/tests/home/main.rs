@@ -10,7 +10,6 @@
 
 mod access;
 mod certificate;
-mod console;
 mod ending;
 mod house;
 mod log;
@@ -21,3 +20,5 @@ mod removed;
 mod rules;
 mod support;
 mod trouble;
+
+use cave_home_unifi::testing::console;
