@@ -500,6 +500,37 @@ fn a_call_can_mean_something_else_than_its_name() {
     assert!(warmer(json!({ "target_temp_low": 20, "target_temp_high": 21 })).is_ok());
 }
 
+#[test]
+fn a_light_is_toggled_by_what_it_is_now() -> TestResult {
+    let folder = Folder::new("toggle")?;
+    let mut room = Room::new(folder.home()?);
+    let light = r#"{"command_topic": "set", "state_topic": "state", "name": "Lamp"}"#;
+    room.say("homeassistant/light/lamp/config", light, false)?;
+    for (state, expected) in [("ON", "OFF"), ("OFF", "ON")] {
+        room.say("state", state, false)?;
+        let lamp = Whom::Entity("light.lamp".to_owned());
+        let asked = room.devices.ask(&lamp, &Wish::Toggle, room.now)?;
+        let asked: Result<Vec<Asked>, String> = asked.into_iter().collect();
+        assert_eq!(asked?[0].messages[0].payload, expected);
+    }
+    Ok(())
+}
+
+/// What an event has with it is kept in the home, so it has an end.
+#[test]
+fn an_event_has_a_size() -> TestResult {
+    let folder = Folder::new("event")?;
+    let mut room = Room::new(folder.home()?);
+    let button = r#"{"state_topic": "state", "event_types": ["press"], "name": "Button"}"#;
+    room.say("homeassistant/event/button/config", button, false)?;
+    let press = |text: &str| json!({ "event_type": "press", "text": text }).to_string();
+    room.say("state", &press(&"x".repeat(17 * 1024)), false)?;
+    assert!(room.home.states().is_state("event.button", "unknown"));
+    room.say("state", &press("x"), false)?;
+    assert!(!room.home.states().is_state("event.button", "unknown"));
+    Ok(())
+}
+
 /// A thousand things do not share one topic, nor do all of them have
 /// wildcards.
 #[test]
