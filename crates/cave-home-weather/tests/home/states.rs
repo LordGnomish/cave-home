@@ -5,7 +5,7 @@ use crate::support::{
     HOME, MORNING, Rig, Scratch, Server, TestResult, forecast, good, holds, hours, minutes, oslo,
     reply, state, until,
 };
-use cave_home_hub::TestClock;
+use cave_home_hub::{Home, TestClock};
 use cave_home_weather::{ATTRIBUTION, Weather, WeatherConfig};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -136,6 +136,22 @@ async fn what_is_to_come() -> TestResult {
     Ok(())
 }
 
+fn has_no_service(home: &Home) -> bool {
+    let all = home.services().services();
+    all.get("weather").is_none_or(HashMap::is_empty)
+}
+
+/// A symbol that nobody knows yet does not become some other weather.
+#[tokio::test]
+async fn a_new_symbol() -> TestResult {
+    let server = Server::new(|_| good("rainbow")).await?;
+    let rig = Rig::new(&server).await?;
+    rig.until("unknown").await?;
+    until(|| rig.attribute(HOME, "temperature") == 0.0).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
 /// Settings that make no sense. Nothing is there then.
 #[tokio::test]
 async fn a_home_without_a_place() -> TestResult {
@@ -208,7 +224,7 @@ async fn a_second_start() -> TestResult {
     rig.weather.stop().await;
     rig.weather.stop().await;
     assert_eq!(rig.state(HOME), "unavailable");
-    assert!(rig.forecast("daily").await.is_err());
+    assert!(has_no_service(&rig.home) && rig.forecast("daily").await.is_err());
     let again = Weather::start(config, rig.home.clone()).await?;
     assert_eq!(rig.state(HOME), "fog", "it was kept");
     assert_eq!(rig.attribute(HOME, "friendly_name"), "Outside");
@@ -253,11 +269,7 @@ async fn weather_that_is_dropped() -> TestResult {
     let weather = Weather::start(config, home.clone()).await?;
     until(|| state(&home, HOME) == "fog").await?;
     drop(weather);
-    until(|| {
-        let all = home.services().services();
-        all.get("weather").is_none_or(HashMap::is_empty)
-    })
-    .await?;
+    until(|| has_no_service(&home)).await?;
     hands.pass(minutes(24 * 60));
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert_eq!((state(&home, HOME).as_str(), server.count()), ("fog", 1));
