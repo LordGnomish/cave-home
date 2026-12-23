@@ -234,6 +234,27 @@ fn a_description_that_is_none_is_refused() {
 }
 
 #[test]
+fn elements_can_be_inside_each_other_64_times_and_not_more() {
+    let nested = |depth: usize| {
+        let (open, close) = ("<a>".repeat(depth - 2), "</a>".repeat(depth - 2));
+        let text = format!("<root><device>{open}{close}</device></root>");
+        Description::read(text.as_bytes())
+    };
+    assert_eq!(nested(64), Some(Description::default()));
+    assert_eq!(nested(65), None);
+    assert_eq!(nested(1_000_000), None);
+}
+
+#[test]
+fn characters_that_are_written_as_names_or_numbers_are_read() {
+    let text = "<root><device><friendlyName>&#66;&#xfc;ro &quot;1&quot; &nbsp;</friendlyName>\
+        <modelName><![CDATA[A & B]]></modelName></device></root>";
+    let about = Description::read(text.as_bytes()).unwrap_or_default();
+    assert_eq!(about.name.as_deref(), Some("B\u{fc}ro \"1\" \u{fffd}"));
+    assert_eq!(about.model.as_deref(), Some("A & B"));
+}
+
+#[test]
 fn a_description_in_another_encoding_is_read_as_far_as_possible() {
     let about = Description::read(b"<root><device><friendlyName>B\xfcro</friendlyName></device></root>");
     assert_eq!(about.and_then(|about| about.name).as_deref(), Some("B\u{fffd}ro"));

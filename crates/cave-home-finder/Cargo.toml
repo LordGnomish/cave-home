@@ -23,8 +23,9 @@ hyper-util     = { version = "0.1", default-features = false, features = ["tokio
 # Which networks this computer is in; std cannot say it.
 if-addrs       = "0.15"
 parking_lot    = "0.12"
-# Reads a description without following the DTD in it.
-roxmltree      = "0.20"
+# Reads the description of a device piece by piece. A reader that builds a
+# tree (roxmltree) ran out of stack with elements that are nested deeply.
+quick-xml      = { version = "0.41", default-features = false }
 serde          = { version = "1", features = ["derive"] }
 serde_json     = "1"
 # Listening to a multicast group next to other programs; std has no option
