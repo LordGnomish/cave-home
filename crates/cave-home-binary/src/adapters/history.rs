@@ -18,8 +18,9 @@ use std::time::Duration;
 
 pub struct History;
 
-/// The kinds of entities that say where somebody is.
-const PEOPLE: [&str; 2] = ["person", "device_tracker"];
+/// The kinds of entities that say where somebody is. The state of a zone is how
+/// many people are in it, and with one person that is the same.
+const PEOPLE: [&str; 3] = ["person", "device_tracker", "zone"];
 
 /// What the recorder of Home Assistant has for its database.
 const UNUSED: [&str; 9] = [
@@ -160,7 +161,10 @@ mod tests {
             assert_eq!(settings.history, usual.history);
             assert_eq!(settings.save_every, usual.save_every);
             // Whatever else it is.
-            assert_eq!(settings.exclude.kinds, words(&["device_tracker", "person"]));
+            assert_eq!(
+                settings.exclude.kinds,
+                words(&["device_tracker", "person", "zone"])
+            );
             assert_eq!(told, [""; 0]);
         }
         Ok(())
@@ -192,7 +196,7 @@ history: {exclude: {entities: sensor.cellar}}
         );
         assert_eq!(
             settings.exclude.kinds,
-            words(&["camera", "device_tracker", "person"])
+            words(&["camera", "device_tracker", "person", "zone"])
         );
         assert_eq!(
             told,
