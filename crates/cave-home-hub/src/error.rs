@@ -17,6 +17,13 @@ pub enum HomeError {
         folder.display()
     )]
     Folder { folder: PathBuf, reason: io::Error },
+    /// Somebody has the data folder already ([`DataFolder`](crate::DataFolder)).
+    #[error(
+        "another cave-home is running with the data folder `{}` — stop that one first, or choose \
+         another folder for this one",
+        folder.display()
+    )]
+    InUse { folder: PathBuf },
     /// The file is there and cannot be read.
     #[error(
         "the names and rooms of your home in `{}` cannot be read ({reason}) — make the file \

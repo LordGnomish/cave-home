@@ -7,7 +7,7 @@ use crate::known::Known;
 use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
-use crate::{Control, HomeError, Refused, services};
+use crate::{Control, DataFolder, HomeError, Refused, services};
 use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
@@ -73,7 +73,8 @@ pub struct Inner {
     running: ReentrantMutex<Cell<bool>>,
     /// Told when something may have to be written.
     changed: Arc<Notify>,
-    file: Mutex<HomeFile>,
+    /// `None` once the home has stopped: another one may have the folder.
+    file: Mutex<Option<HomeFile>>,
     file_path: PathBuf,
     /// Where everything runs that the home starts, `None` once it has stopped.
     runtime: Mutex<Option<Runtime>>,
@@ -85,9 +86,25 @@ impl Home {
     ///
     /// # Errors
     /// The home cannot start, for a reason that is a sentence for the person
-    /// at the hub. A file that is there has not been changed.
+    /// at the hub, another home in the same folder for instance. A file that is
+    /// there has not been changed.
     pub fn prepare(config: HomeConfig) -> Result<PreparedHome, HomeError> {
-        let (mut file, stored) = HomeFile::open(config.data_dir)?;
+        let folder = DataFolder::take(config.data_dir.as_path())?;
+        Self::prepare_in(&folder, config)
+    }
+
+    /// [`prepare`](Self::prepare) for a program that has taken the folder of
+    /// `config` already. If `folder` is another one, the home takes its own.
+    ///
+    /// # Errors
+    /// Those of [`prepare`](Self::prepare).
+    pub fn prepare_in(folder: &DataFolder, config: HomeConfig) -> Result<PreparedHome, HomeError> {
+        let folder = if folder.path() == config.data_dir {
+            folder.clone()
+        } else {
+            DataFolder::take(config.data_dir)?
+        };
+        let (mut file, stored) = HomeFile::open(folder)?;
         let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
         file.says(known.to_stored());
         // One thread, as Home Assistant has one event loop. What an adapter
@@ -117,7 +134,7 @@ impl Home {
                 running: ReentrantMutex::new(Cell::new(true)),
                 changed: Arc::default(),
                 file_path: file.path().to_owned(),
-                file: Mutex::new(file),
+                file: Mutex::new(Some(file)),
                 runtime: Mutex::new(Some(runtime)),
             }),
         }))
@@ -241,7 +258,13 @@ impl PreparedHome {
         let Self(home) = self;
         services::register(&home.inner.services, &Arc::downgrade(&home.inner));
         home.inner.show_known();
-        if home.inner.file.lock().is_due() {
+        let is_due = home
+            .inner
+            .file
+            .lock()
+            .as_ref()
+            .is_some_and(HomeFile::is_due);
+        if is_due {
             home.inner.changed.notify_one();
         }
         let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
@@ -301,7 +324,7 @@ impl Inner {
     fn save(&self) -> io::Result<()> {
         let mut file = self.file.lock();
         let known = self.known.read().to_stored();
-        file.save(known)
+        file.as_mut().map_or(Ok(()), |file| file.save(known))
     }
 
     /// See [`Home::stop`]. The error is that of the last write.
@@ -320,6 +343,7 @@ impl Inner {
         let adapters = std::mem::take(&mut *self.adapters.lock());
         drop(adapters);
         let saved = self.save();
+        *self.file.lock() = None;
         drop(place);
         saved
     }

@@ -49,13 +49,13 @@
 //! its real name in the place of the one before. So it is there in full at
 //! every moment, also when the power fails in between.
 
-use crate::HomeError;
+use crate::{DataFolder, HomeError};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
@@ -144,10 +144,10 @@ pub struct StoredEntity {
     pub room: Option<String>,
 }
 
-/// The file of one home.
+/// The file of one home, which has the folder for itself.
 #[derive(Debug)]
 pub struct HomeFile {
-    folder: PathBuf,
+    folder: DataFolder,
     path: PathBuf,
     /// What the file says, as far as this program knows.
     says: Stored,
@@ -157,13 +157,12 @@ pub struct HomeFile {
 
 impl HomeFile {
     /// The file in `folder`, and what it says: nothing if it is not there yet.
-    /// The folder is created if it is missing, for its owner only.
     ///
     /// # Errors
     /// Nothing can be written in the folder, or the file cannot be used. The
     /// file has not been changed then.
-    pub fn open(folder: PathBuf) -> Result<(Self, Stored), HomeError> {
-        let path = folder.join(FILE_NAME);
+    pub fn open(folder: DataFolder) -> Result<(Self, Stored), HomeError> {
+        let path = folder.path().join(FILE_NAME);
         let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new());
         let (stored, is_open) = read(&path)?.unwrap_or((nothing, false));
         let file = Self {
@@ -173,7 +172,7 @@ impl HomeFile {
             is_due: is_open,
         };
         file.try_folder().map_err(|reason| HomeError::Folder {
-            folder: file.folder.clone(),
+            folder: file.folder.path().to_owned(),
             reason,
         })?;
         Ok((file, stored))
@@ -216,20 +215,15 @@ impl HomeFile {
         Ok(())
     }
 
-    /// Create the folder if it is missing, and see whether files can be
-    /// created in it.
+    /// See whether files can be created in the folder.
     fn try_folder(&self) -> io::Result<()> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)?;
         self.create_unfinished()?;
         fs::remove_file(self.unfinished())
     }
 
     /// The name the file has while it is written.
     fn unfinished(&self) -> PathBuf {
-        self.folder.join(format!(".{FILE_NAME}.unfinished"))
+        self.folder.path().join(format!(".{FILE_NAME}.unfinished"))
     }
 
     /// A new, empty file under that name, for its owner only. What an
@@ -260,7 +254,7 @@ impl HomeFile {
             return Err(error);
         }
         // The new name is on the disk as well.
-        File::open(&self.folder)?.sync_all()
+        self.folder.sync()
     }
 }
 
@@ -280,11 +274,7 @@ fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
             });
         }
         Ok(found) => found.permissions().mode() & 0o077 != 0,
-        // Without its folder there is no file either. The folder is seen to
-        // afterwards.
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(None);
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(unreadable(error)),
     };
     let content = fs::read(path).map_err(unreadable)?;

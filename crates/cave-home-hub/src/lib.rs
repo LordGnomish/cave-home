@@ -7,7 +7,8 @@
 //! them, keeps them together and stops them, and has no network code: a device
 //! comes in through the adapter of its family, a person through the Portal.
 //!
-//! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`].
+//! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`], and
+//!   [`DataFolder`] if it has files of its own in the folder of the home.
 //! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands,
 //!   [`Home::report`], [`Home::set_available`], [`Home::remove_entity`].
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
@@ -16,8 +17,9 @@
 //! - What the home does by itself: [`Home::automations`].
 //!
 //! Names, rooms and entity ids survive a restart, in one file in the data
-//! folder ([`FILE_NAME`]). States do not: after a start an entity is
-//! `unavailable` until its adapter adds it again.
+//! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
+//! not: after a start an entity is `unavailable` until its adapter adds it
+//! again.
 //!
 //! # An adapter
 //!
@@ -70,6 +72,7 @@ mod bus;
 mod control;
 mod entity;
 mod error;
+mod folder;
 mod home;
 mod known;
 mod saving;
@@ -83,6 +86,7 @@ pub use automations::Automations;
 pub use control::{Command, Control, ControlError};
 pub use entity::NewEntity;
 pub use error::{HomeError, Refused};
+pub use folder::DataFolder;
 pub use home::{Home, HomeConfig, PreparedHome};
 pub use storage::FILE_NAME;
 pub use views::{Areas, Devices, Entities, States};
