@@ -87,7 +87,8 @@ fn certificate() -> Result<TlsAcceptor, TestError> {
     let key = rcgen::KeyPair::generate()?;
     let certificate = rcgen::CertificateParams::new(Vec::new())?.self_signed(&key)?;
     let key = PrivateKeyDer::try_from(key.serialize_der())?;
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(cave_home_hue::tls::provider())
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(vec![certificate.der().clone()], key)?;
     Ok(TlsAcceptor::from(Arc::new(config)))

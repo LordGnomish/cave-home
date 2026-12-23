@@ -210,7 +210,8 @@ pub struct Kept {
     pub wills: BTreeMap<String, KeptWill>,
     /// When it was written last, by the calendar.
     pub written: u64,
-    /// Whether nothing has happened since: the broker was stopped then.
+    /// Whether the broker was stopped then. That something has happened since is
+    /// possible all the same: the next one may not have been able to write.
     pub stopped: bool,
 }
 
