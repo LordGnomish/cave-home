@@ -248,6 +248,42 @@ fn a_browser_that_cannot_run_the_script_keeps_the_forms() -> TestResult {
     Ok(())
 }
 
+/// The hub sends a page for 30 seconds, which is enough for a home with 200
+/// devices on a phone at the edge of its network
+/// (cave-home-portal-server, src/limits.rs). A page that gives up earlier would
+/// never be loaded there.
+#[test]
+fn a_page_is_waited_for_as_long_as_the_hub_sends_it() -> TestResult {
+    let script = script()?;
+    let (_, load) = script
+        .split_once("ask(location.pathname, ")
+        .ok_or("the page is never loaded again")?;
+    let (time, _) = load.split_once(')').ok_or("no end")?;
+    assert_eq!(time.parse::<u32>()?, 30_000);
+    Ok(())
+}
+
+/// A press is done when the home says so. The page behind that answer may take
+/// longer than anybody waits for a button, and it is not needed: what the
+/// device does comes as an event.
+#[test]
+fn a_press_does_not_wait_for_the_page_behind_its_answer() -> TestResult {
+    let script = script()?;
+    let (_, press) = script
+        .split_once("addEventListener(\"submit\"")
+        .ok_or("no form is sent")?;
+    let (press, _) = press.split_once("\n  });").ok_or("no end")?;
+    let (before, _) = press
+        .split_once("answer.text()")
+        .ok_or("nobody reads what went wrong")?;
+    let (_, done) = before
+        .split_once("if (answer.ok) {")
+        .ok_or("nobody asks whether it went well")?;
+    let (done, _) = done.split_once('}').ok_or("no end")?;
+    assert!(done.contains("return;"), "{done}");
+    Ok(())
+}
+
 /// Chrome before 72 and Firefox before 61 leave the cookie of the sign-in out
 /// if nobody tells them. The answer to every press would be the page for
 /// signing in.
