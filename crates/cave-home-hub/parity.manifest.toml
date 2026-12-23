@@ -77,8 +77,8 @@ upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.write_unavai
 ours     = "src/entity.rs::Inner::show_known"
 
 [[mapped]]
-upstream = "homeassistant/helpers/device_registry.py::DeviceRegistry.async_get_or_create — found by an identifier, then by a connection; the suggested area is taken up when the device is new"
-ours     = "src/known.rs::Known::add_device; an identifier belongs to one device"
+upstream = "homeassistant/helpers/device_registry.py::{DeviceRegistry.async_get_or_create,format_mac} — found by an identifier, then by a connection; an address in the network is the same one however it is written; the suggested area is taken up when the device is new"
+ours     = "src/known.rs::{Known::add_device,in_one_form}; an identifier belongs to one device"
 
 [[mapped]]
 upstream = "homeassistant/helpers/area_registry.py + async_clear_area_id of the other two registries — a removed area leaves its things without one"
