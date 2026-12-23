@@ -370,6 +370,26 @@ after_the_restart() {
     the_home_works
     same "$(stat -c %U "$data/device-sign-in.txt")" cave-home "the owner of the sign-in"
 
+    step "Somebody has started it by hand, and its files belong to root"
+    systemctl stop cave-home
+    timeout --signal TERM 3 cave-home run >/dev/null || true
+    chown root:root "$data"/*
+    systemctl start cave-home
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+
+    step "Copied to a USB stick with cp, and back"
+    systemctl stop cave-home
+    mkdir /media/usb
+    cp -r "$data" /media/usb/
+    mv "$data" /root/before
+    cp -r /media/usb/cave-home /var/lib/
+    systemctl start cave-home
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+
     step "A home that was switched off stays off during an update"
     systemctl disable --quiet --now cave-home
     dpkg --install newer.deb >/dev/null 2>&1 || fail "the update"
@@ -402,6 +422,29 @@ after_the_restart() {
         [ -z "$(commands "$heading")" ] || grep --quiet --line-regexp --fixed-strings -- "$heading" followed \
             || fail "nobody followed '$heading'"
     done
+
+    step "From a unit that was copied by hand, with a user of systemd's own"
+    dpkg-deb --extract newer.deb by-hand
+    install -m 755 by-hand/usr/bin/cave-home /usr/local/bin/
+    install -m 644 by-hand.service /etc/systemd/system/cave-home.service
+    systemctl daemon-reload
+    systemctl enable --quiet --now cave-home
+    soon answers
+    [ -L "$data" ] || fail "the trial did not get the folder of such a unit"
+    password > /trial/password
+    apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
+    # The old unit comes before that of the package, and the package says so.
+    said "sudo mv /etc/systemd/system/cave-home.service"
+    sed -n 's/^ *sudo //p' /tmp/said > /tmp/advice
+    bash -e /tmp/advice || fail "the advice of the package"
+    the_home_works
+    same "$(password)" "$(cat /trial/password)" "the password"
+    [ ! -L "$data" ] || fail "the folder is still a link"
+    same "$(stat -c '%U %a' "$data")" "cave-home 700" "the data folder"
+    same "$(stat -c %U "/proc/$(main_process)")" cave-home "the user of the program"
+    [ "$(id --user cave-home)" -lt 1000 ] || fail "the user is not one of the system"
+    systemctl restart cave-home
+    the_home_works
 }
 
 "$@"
