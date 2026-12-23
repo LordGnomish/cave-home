@@ -987,6 +987,8 @@ async fn two_robots_exchange_their_names() -> TestResult {
     house.until_it_is("switch.alfa_quiet_time", "on").await?;
     house.until_it_is("switch.zeta_quiet_time", "on").await?;
 
+    let stream = "robot/state/attributes/sse";
+    let opened = [alfa.times(stream), zeta.times(stream)];
     alfa.answers(MQTT, robbie_with_broker("down")[MQTT].clone());
     let asked = alfa.times(MQTT);
     down.introduces_itself("Alfa", "127.0.0.1").await?;
@@ -1000,6 +1002,8 @@ async fn two_robots_exchange_their_names() -> TestResult {
         .until("Zeta is asked", |_| zeta.times(MQTT) > asked)
         .await?;
 
+    // Nobody had to connect anew for that.
+    assert_eq!([alfa.times(stream), zeta.times(stream)], opened);
     assert_eq!(alfa.orders_so_far(), []);
     alfa.switch_off().await;
     house

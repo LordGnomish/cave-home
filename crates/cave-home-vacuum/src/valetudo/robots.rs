@@ -588,3 +588,48 @@ impl Robots {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::support::{House, Log, TestResult};
+    use super::*;
+    use cave_home_mqtt::broker::auth::Authenticator;
+    use cave_home_mqtt::broker::{Broker, BrokerConfig};
+    use cave_home_mqtt::runtime::Server;
+
+    /// One that somebody has read about is not told again because of the next.
+    #[tokio::test]
+    async fn each_robot_that_cannot_be_told_is_told_once() -> TestResult {
+        let house = House::empty()?;
+        let broker = Broker::new(BrokerConfig::default(), Authenticator::default());
+        let server = Server::new(broker);
+        let publisher = server.local_client("valetudo").await?.publisher();
+        let mut robots = Robots::new(house.home.clone(), Arc::default(), Lang::En);
+        for (topic, is_said) in [("valetudo/one", true), ("valetudo/two", false)] {
+            let way = Way::Broker {
+                publisher: publisher.clone(),
+                topic: topic.to_owned(),
+            };
+            let unclear = Unclear {
+                way,
+                facts: Facts::default(),
+                since: Instant::now(),
+                is_said,
+            };
+            let id = WayId::Broker(topic.to_owned());
+            robots.unclear.insert(id, unclear);
+        }
+        let (log, _listening) = Log::listen();
+        let hour = Duration::from_secs(3600);
+        assert!(robots.next_word(hour) > Some(Instant::now()));
+        robots.say(hour);
+        assert_eq!(log.lines().len(), 0);
+        robots.say(Duration::ZERO);
+        robots.say(Duration::ZERO);
+        let lines = log.lines();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("`two`"), "{lines:?}");
+        assert_eq!(robots.next_word(hour), None);
+        house.stop().await
+    }
+}
