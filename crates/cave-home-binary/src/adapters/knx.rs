@@ -16,6 +16,7 @@ use cave_home_knx::home::KnxConfig;
 use cave_home_knx::installation;
 use cave_home_knx::knxip::KNXIP_PORT;
 use cave_home_knx::line::Way;
+use std::future::{Future, ready};
 
 pub struct Knx;
 
@@ -35,11 +36,14 @@ impl Adapter for Knx {
         reading.section("knx", settings)
     }
 
-    async fn start(settings: &KnxConfig, with: &With) -> Result<Self::Running, NotNow> {
+    fn start(
+        settings: &KnxConfig,
+        with: &With,
+    ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send {
         let line = format!("your home connects to {}", settings.line.way);
         log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings.clone(), &with.home);
-        started.map_err(|error| NotNow::Never(error.to_string()))
+        ready(started.map_err(|error| NotNow::Never(error.to_string())))
     }
 
     async fn stop(running: Self::Running) {

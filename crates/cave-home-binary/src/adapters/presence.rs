@@ -17,6 +17,7 @@ use cave_home_configuration::{Expected, Node};
 use cave_home_core::util::slugify;
 use cave_home_presence::{Person, Presence, PresenceConfig, Zone};
 use std::collections::BTreeSet;
+use std::future::{Future, ready};
 
 pub struct WhoIsThere;
 
@@ -28,7 +29,8 @@ impl Adapter for WhoIsThere {
 
     fn read(reading: &mut Reading, home: &HomeSettings) -> Option<PresenceConfig> {
         let zones = reading.section("zone", zones).unwrap_or_default();
-        let people = reading.section("person", people).unwrap_or_default();
+        let people = reading.section("person", |section| Some(people(section)));
+        let people = people.unwrap_or_default();
         let sun = reading.section("sun", |_| Some(()));
         if home.place.is_none() && zones.is_empty() && people.is_empty() && sun.is_none() {
             return None;
@@ -43,9 +45,12 @@ impl Adapter for WhoIsThere {
         })
     }
 
-    async fn start(settings: &PresenceConfig, with: &With) -> Result<Presence, NotNow> {
+    fn start(
+        settings: &PresenceConfig,
+        with: &With,
+    ) -> impl Future<Output = Result<Presence, NotNow>> + Send {
         let started = Presence::start(settings.clone(), with.home.clone());
-        started.map_err(|error| NotNow::Never(error.to_string()))
+        ready(started.map_err(|error| NotNow::Never(error.to_string())))
     }
 
     async fn stop(presence: Presence) {
@@ -79,7 +84,7 @@ fn zones(section: &Section<'_>) -> Option<Vec<Zone>> {
     Some(zones.collect())
 }
 
-fn people(section: &Section<'_>) -> Option<Vec<Person>> {
+fn people(section: &Section<'_>) -> Vec<Person> {
     let mut ids = BTreeSet::new();
     let mut people = Vec::new();
     for node in section.items() {
@@ -134,5 +139,5 @@ fn people(section: &Section<'_>) -> Option<Vec<Person>> {
             is_followed: followed.unwrap_or_default(),
         });
     }
-    Some(people)
+    people
 }

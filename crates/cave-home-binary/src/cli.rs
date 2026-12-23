@@ -158,9 +158,9 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "server" | "serve" => parse_serve(ServeRole::Server, rest),
         "agent" => parse_serve(ServeRole::Agent, rest),
         "etcd" => parse_serve(ServeRole::Etcd, rest),
-        "devices" => parse_look(rest, Look::AtDevices),
-        "check-automations" => parse_look(rest, Look::AtRules),
-        "check-config" => parse_look(rest, Look::AtSettings),
+        "devices" => parse_look(rest, Look::Devices),
+        "check-automations" => parse_look(rest, Look::Rules),
+        "check-config" => parse_look(rest, Look::Settings),
         "hue" => parse_hue(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
@@ -286,12 +286,12 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
 /// What a command looks at that needs no running home.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
-    AtDevices,
+    Devices,
     /// In a file of its own, if one is named.
-    AtRules,
-    AtSettings,
+    Rules,
+    Settings,
     /// At the bridge with the address that is named.
-    AtBridge,
+    Bridge,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
@@ -304,10 +304,10 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
         match arg.as_str() {
             "-h" | "--help" => {
                 let topic = match look {
-                    Look::AtDevices => "devices",
-                    Look::AtRules => "check-automations",
-                    Look::AtSettings => "check-config",
-                    Look::AtBridge => "hue",
+                    Look::Devices => "devices",
+                    Look::Rules => "check-automations",
+                    Look::Settings => "check-config",
+                    Look::Bridge => "hue",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
@@ -317,7 +317,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if matches!(look, Look::AtRules | Look::AtBridge) && file.is_none() => {
+            other if matches!(look, Look::Rules | Look::Bridge) && file.is_none() => {
                 file = Some(other.to_string());
             }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
@@ -325,10 +325,10 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     }
     let flags = Box::new(flags);
     Ok(match look {
-        Look::AtDevices => Command::Devices { flags },
-        Look::AtRules => Command::CheckAutomations { file, flags },
-        Look::AtSettings => Command::CheckConfig { flags },
-        Look::AtBridge => Command::PairHue {
+        Look::Devices => Command::Devices { flags },
+        Look::Rules => Command::CheckAutomations { file, flags },
+        Look::Settings => Command::CheckConfig { flags },
+        Look::Bridge => Command::PairHue {
             address: file.ok_or(ParseError::MissingArgument("address of your Hue bridge"))?,
             flags,
         },
@@ -340,7 +340,7 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
         return Err(ParseError::MissingArgument("hue action (pair)"));
     };
     match sub.as_str() {
-        "pair" => parse_look(tail, Look::AtBridge),
+        "pair" => parse_look(tail, Look::Bridge),
         other if is_help_flag(other) => Ok(Command::Help {
             topic: Some("hue".to_string()),
         }),
@@ -354,7 +354,7 @@ fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
     };
     match sub.as_str() {
         // Once this said that all was well without looking.
-        "check" => parse_look(tail, Look::AtSettings),
+        "check" => parse_look(tail, Look::Settings),
         "show" => no_args(tail, Command::ConfigShow),
         "-h" | "--help" => Ok(Command::Help {
             topic: Some("config".to_string()),
@@ -1662,7 +1662,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_about_the_settings_says_where_they_are_and_what_the_check_does() -> TestResult {
+    fn the_page_about_the_settings_says_where_they_are_and_what_the_check_does() {
         let page = help_text(Some("check-config"));
         let words = page.split_whitespace().collect::<Vec<_>>().join(" ");
         for expected in [
@@ -1688,7 +1688,6 @@ mod tests {
         ] {
             assert!(!lower.contains(word), "`{word}` in: {page}");
         }
-        Ok(())
     }
 
     #[test]

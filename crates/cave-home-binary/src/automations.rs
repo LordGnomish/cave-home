@@ -261,7 +261,9 @@ pub fn follow_those<L: FnMut(&str)>(
     let (told, path, what_to_do) = match source {
         Source::File { name, path } => match follow_file(home, &name, &path) {
             Ok((text, followed)) => {
-                followed.about.iter().for_each(|line| log(line));
+                for line in &followed.about {
+                    log(line);
+                }
                 let kept = if followed.on + followed.off > 0 {
                     keep(data_dir, COPY_NAME, &text)
                 } else {
@@ -310,7 +312,9 @@ pub fn follow_those<L: FnMut(&str)>(
             let followed = now.as_ref().map(|text| follow_text(home, text));
             match followed {
                 Some(Ok(followed)) => {
-                    followed.about.iter().for_each(|line| log(line));
+                    for line in &followed.about {
+                        log(line);
+                    }
                     log(&verdict(&path, &followed, None));
                     return nodes;
                 }
@@ -319,7 +323,9 @@ pub fn follow_those<L: FnMut(&str)>(
             }
         }
     };
-    told.iter().for_each(|line| log(line));
+    for line in &told {
+        log(line);
+    }
     let (instead, nodes) = instead_of_them(home, &copy, before, &mut log);
     log(&format!(
         "your home follows {instead} until {} is all right — {what_to_do}",

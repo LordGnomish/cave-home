@@ -56,14 +56,17 @@ impl Adapter for Messages {
         let running = started
             .await
             .map_err(|error| NotNow::Later(Some(error.to_string())))?;
-        let mut line = format!(
-            "your home writes to the phones of your family: the app finds it at port {port}"
-        );
+        // The family deletes that file when everybody has it in their app.
         let sign_in = with.folder.join(SIGN_IN_FILE);
-        if sign_in.exists() {
-            line += &format!(", and what to enter there is in {}", sign_in.display());
-        }
-        log_line(&line);
+        let sign_in = if sign_in.exists() {
+            format!(", and what to enter there is in {}", sign_in.display())
+        } else {
+            String::new()
+        };
+        log_line(&format!(
+            "your home writes to the phones of your family: the app finds it at port \
+             {port}{sign_in}"
+        ));
         Ok(running)
     }
 

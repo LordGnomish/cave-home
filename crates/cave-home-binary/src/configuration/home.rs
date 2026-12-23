@@ -10,7 +10,6 @@ use super::{HOME, Reading, Section};
 use cave_home_automation::place::Place;
 use cave_home_configuration::{Expected, Node};
 use cave_home_hub::Clock;
-use std::ops::RangeInclusive;
 
 /// The settings of the home as a whole. What nobody has written is not there.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -44,6 +43,9 @@ const UNUSED: [&str; 17] = [
     "webrtc",
     "debug",
 ];
+
+/// How far around its middle a home can reach, in metres. No home is wider.
+const WIDEST: i64 = 100_000;
 
 /// The first word of the only system of units there is here.
 const METRIC: &str = "metric";
@@ -102,10 +104,10 @@ impl HomeSettings {
         }
         let settings = Self {
             place,
-            radius: block.take("radius", |node| {
-                node.to_whole(metres())
-                    .map(|metres| f64::from(metres as i32))
-            }),
+            radius: block
+                .take("radius", |node| node.to_whole(1..=WIDEST))
+                .and_then(|metres| u32::try_from(metres).ok())
+                .map(f64::from),
             time_zone: block.take("time_zone", |node| {
                 let name = node.to_text()?;
                 let zone = Clock::system().in_zone(name);
@@ -122,6 +124,7 @@ impl HomeSettings {
 
     /// The clock the home goes by: that of the computer, in the time zone of the
     /// home if somebody has written one, and knowing where it stands.
+    #[must_use]
     pub fn clock(&self) -> Clock {
         let clock = self
             .time_zone
@@ -131,10 +134,4 @@ impl HomeSettings {
         clock.set_place(self.place);
         clock
     }
-}
-
-/// How far around its middle a home can reach. No home is a hundred kilometres
-/// wide.
-const fn metres() -> RangeInclusive<i64> {
-    1..=100_000
 }

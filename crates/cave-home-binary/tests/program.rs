@@ -301,7 +301,8 @@ fn a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order() -> TestRe
 fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
     let data_dir = Scratch::new()?;
     // Each of them is a line.
-    let many: String = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
+    let many: Vec<String> = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
+    let many = many.concat();
     fs::write(data_dir.path().join("configuration.yaml"), many)?;
     let (api, devices) = free_places(own_address())?;
     let mut program = start_at("run", data_dir.path(), api, devices)

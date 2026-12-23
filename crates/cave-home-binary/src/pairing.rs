@@ -30,15 +30,12 @@ pub async fn pair_hue(
     let end = Instant::now() + PATIENCE;
     let mut is_asked = false;
     loop {
-        let error = match PairedBridge::pair(folder, address).await {
-            Ok(_) => {
-                return Ok(
-                    "Your Hue bridge belongs to your home now. If your home is running, its lamps \
-                     are on the page within a minute."
-                        .to_owned(),
-                );
-            }
-            Err(error) => error,
+        let Err(error) = PairedBridge::pair(folder, address).await else {
+            return Ok(
+                "Your Hue bridge belongs to your home now. If your home is running, its lamps are \
+                 on the page within a minute."
+                    .to_owned(),
+            );
         };
         match &error {
             PairingError::ButtonNotPressed if Instant::now() < end => {

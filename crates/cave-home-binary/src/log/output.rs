@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How many lines wait. A home says so many in weeks.
 const MOST: usize = 1000;
@@ -75,16 +75,14 @@ impl Output {
 
     /// Waits until everything is written, but not longer than `patience`.
     pub fn wait(&self, patience: Duration) {
-        let end = Instant::now() + patience;
-        let mut waiting = self.waiting();
-        while !waiting.lines.is_empty() || waiting.missing > 0 || waiting.is_writing {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return;
-            }
-            let woken = self.changed.wait_timeout(waiting, left);
-            waiting = woken.unwrap_or_else(PoisonError::into_inner).0;
-        }
+        let is_there_more = |waiting: &mut Waiting| {
+            !waiting.lines.is_empty() || waiting.missing > 0 || waiting.is_writing
+        };
+        // Whoever has given up knows as much as whoever has not.
+        drop(
+            self.changed
+                .wait_timeout_while(self.waiting(), patience, is_there_more),
+        );
     }
 
     /// The next line, as soon as there is one. The one before is written.
@@ -128,6 +126,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Instant;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -150,7 +149,7 @@ mod tests {
         let (output, go, lines) = slow()?;
         output.put("0".to_owned());
         // Until the first one is taken out of the queue.
-        while output.waiting().lines.len() > 0 {
+        while !output.waiting().lines.is_empty() {
             thread::yield_now();
         }
         for number in 1..=MOST + 3 {

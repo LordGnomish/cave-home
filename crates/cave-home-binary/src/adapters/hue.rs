@@ -7,6 +7,7 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use cave_home_hue::home::{HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError};
+use std::future::{Future, ready};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -39,26 +40,11 @@ impl Adapter for Hue {
         })
     }
 
-    async fn start(language: &Language, with: &With) -> Result<Running, NotNow> {
-        let config = HueConfig {
-            data_dir: with.folder.clone(),
-            language: *language,
-        };
-        // The line comes first: what the bridge has to say follows it in the
-        // log.
-        let devices = PairedBridge::load(&with.folder).and_then(|_| {
-            log_line("your home connects to your Hue bridge");
-            HueDevices::start(&config, &with.home)
-        });
-        match devices {
-            Ok(devices) => {
-                let devices = Arc::new(devices);
-                let watching = tokio::spawn(watch(devices.clone()));
-                Ok(Running { devices, watching })
-            }
-            Err(StoredError::NotPaired) => Err(NotNow::Later(None)),
-            Err(error) => Err(NotNow::Later(Some(error.to_string()))),
-        }
+    fn start(
+        language: &Language,
+        with: &With,
+    ) -> impl Future<Output = Result<Running, NotNow>> + Send {
+        ready(connect(*language, with))
     }
 
     async fn stop(running: Running) {
@@ -68,6 +54,28 @@ impl Adapter for Hue {
         if let Some(devices) = Arc::into_inner(running.devices) {
             devices.stop().await;
         }
+    }
+}
+
+fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
+    let config = HueConfig {
+        data_dir: with.folder.clone(),
+        language,
+    };
+    // The line comes first: what the bridge has to say follows it in the
+    // log.
+    let devices = PairedBridge::load(&with.folder).and_then(|_| {
+        log_line("your home connects to your Hue bridge");
+        HueDevices::start(&config, &with.home)
+    });
+    match devices {
+        Ok(devices) => {
+            let devices = Arc::new(devices);
+            let watching = tokio::spawn(watch(devices.clone()));
+            Ok(Running { devices, watching })
+        }
+        Err(StoredError::NotPaired) => Err(NotNow::Later(None)),
+        Err(error) => Err(NotNow::Later(Some(error.to_string()))),
     }
 }
 

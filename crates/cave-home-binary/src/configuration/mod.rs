@@ -45,6 +45,7 @@ use cave_home_configuration::{
     text_of,
 };
 use cave_home_hub::Clock;
+use std::cell::OnceCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -122,7 +123,7 @@ pub struct Reading {
     now: Arc<Configuration>,
     state: State,
     /// The sections from before, once somebody has asked for them.
-    before: Option<Option<Arc<Configuration>>>,
+    before: OnceCell<Option<Arc<Configuration>>>,
     /// Everything there is to say, with its place.
     said: Vec<Problem>,
     of_other_files: Vec<String>,
@@ -174,12 +175,13 @@ struct Made<T> {
 
 impl Reading {
     /// Reads the file in `folder`.
+    #[must_use]
     pub fn of(folder: &Path) -> Self {
         let mut reading = Self {
             folder: folder.to_owned(),
             now: Arc::default(),
             state: State::None,
-            before: None,
+            before: OnceCell::new(),
             said: Vec::new(),
             of_other_files: Vec::new(),
             known: Vec::new(),
@@ -198,7 +200,7 @@ impl Reading {
             Err(problems) => {
                 reading.said = problems;
                 reading.state = State::Lost;
-                if let Some(before) = reading.from_before() {
+                if let Some(before) = reading.earlier() {
                     reading.state = State::Before;
                     reading.now = before;
                 }
@@ -208,12 +210,14 @@ impl Reading {
     }
 
     /// The data folder.
+    #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
     /// Whether the home reads its rules from the file at `path`, as far as that
     /// is the one in which rules stand unless somebody says something else.
+    #[must_use]
     pub fn has_its_rules_in(&self, path: &Path) -> bool {
         let is_the_usual_one = self.folder.join(automations::FILE_NAME) == path;
         let says_where = self.now.sections.iter().any(|one| one.name == RULES);
@@ -239,7 +243,7 @@ impl Reading {
             return made.value;
         }
         self.said.append(&mut made.problems);
-        let before = self.from_before();
+        let before = self.earlier();
         let before = before.and_then(|before| made_of(&before, name, &read));
         if let Some(mut before) = before.filter(|before| before.problems.is_empty()) {
             self.good.append(&mut before.nodes);
@@ -264,13 +268,12 @@ impl Reading {
     }
 
     /// The sections from before, if they can be used and do not count already.
-    fn from_before(&mut self) -> Option<Arc<Configuration>> {
+    fn earlier(&self) -> Option<Arc<Configuration>> {
         if self.state == State::Before {
             return None;
         }
-        let folder = &self.folder;
-        let before = self.before.get_or_insert_with(|| {
-            let found = Configuration::read_as(folder, COPY_NAME);
+        let before = self.before.get_or_init(|| {
+            let found = Configuration::read_as(&self.folder, COPY_NAME);
             found.ok().flatten().map(Arc::new)
         });
         before.clone()
@@ -279,8 +282,8 @@ impl Reading {
     /// Where the rules of the home stand.
     fn rules(&mut self) -> Rules {
         self.known.push(RULES);
-        let before = self.from_before().and_then(|before| {
-            let made = made_of(&before, RULES, |section| section.text())?;
+        let before = self.earlier().and_then(|before| {
+            let made = made_of(&before, RULES, as_text)?;
             Some(Before {
                 copy: self.folder.join(COPY_NAME),
                 text: made.value?,
@@ -306,7 +309,7 @@ impl Reading {
             };
             return Rules { source, before };
         }
-        let made = made_of(&self.now, RULES, |section| section.text());
+        let made = made_of(&self.now, RULES, as_text);
         let (now, nodes) = made.map_or((None, Vec::new()), |mut made| {
             self.said.append(&mut made.problems);
             (made.value, made.nodes)
@@ -325,6 +328,7 @@ impl Reading {
     }
 
     /// Everything has been read that somebody knows.
+    #[must_use]
     pub fn finish(mut self) -> Settings {
         let rules = self.rules();
         self.tell_the_others();
@@ -356,7 +360,7 @@ impl Reading {
             good: self.good,
             rules,
             // What counts from before has secrets as well.
-            hiding: match self.before.flatten() {
+            hiding: match self.before.into_inner().flatten() {
                 Some(before) => Arc::new(self.now.with_secrets_of(&before)),
                 None => self.now,
             },
@@ -480,10 +484,10 @@ fn made_of<T>(
     let sections: Vec<_> = sections.filter(|one| one.name == name).collect();
     let place = sections.first()?.place.clone();
     let mut problems = Vec::new();
-    let mut nodes = Vec::new();
+    let mut parts = Vec::new();
     for section in sections {
         match &section.content {
-            Ok(node) => nodes.push((section.key(), node.clone())),
+            Ok(node) => parts.push((section.key(), node.clone())),
             Err(told) => problems.extend(told.iter().cloned()),
         }
     }
@@ -493,12 +497,12 @@ fn made_of<T>(
             value: None,
             problems,
             notes: Vec::new(),
-            nodes,
+            nodes: parts,
         });
     }
     let found = Findings::default();
     let value = read(&Section {
-        nodes: nodes.iter().map(|(_, node)| node).collect(),
+        nodes: parts.iter().map(|(_, node)| node).collect(),
         found: &found,
         all: configuration,
     });
@@ -508,12 +512,18 @@ fn made_of<T>(
         value,
         problems,
         notes,
-        nodes,
+        nodes: parts,
     })
+}
+
+/// All of a section as a text, for the reader of rules.
+fn as_text(section: &Section<'_>) -> Option<Text> {
+    section.text()
 }
 
 impl<'r> Section<'r> {
     /// The only node in it. That it stands there more than once is told.
+    #[must_use]
     pub fn one(&self) -> Option<&'r Node> {
         let (first, others) = self.nodes.split_first()?;
         for other in others {
@@ -532,11 +542,13 @@ impl<'r> Section<'r> {
     }
 
     /// All of it as one list in a text, for a reader that takes a text.
+    #[must_use]
     pub fn text(&self) -> Option<Text> {
         Node::list_of(&self.nodes).map(|list| self.text_of(&list))
     }
 
     /// `node`, a part of this section, as a text.
+    #[must_use]
     pub fn text_of(&self, node: &Node) -> Text {
         Text {
             written: node.written(Secrets::Open),
@@ -552,16 +564,19 @@ pub struct Text {
 }
 
 impl Text {
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.written.text
     }
 
     /// Where the line of the text comes from.
+    #[must_use]
     pub fn place(&self, line: usize) -> &Place {
         self.written.place(line)
     }
 
     /// `words` about the text without anything secret.
+    #[must_use]
     pub fn hide(&self, words: &str) -> String {
         self.hiding.without_secrets(words)
     }
@@ -586,6 +601,7 @@ pub struct Settings {
 
 impl Settings {
     /// The lines for the start of the home, before its parts have a say.
+    #[must_use]
     pub fn lines(&self) -> Vec<String> {
         let path = self.path.display();
         let mut lines = Vec::new();
@@ -595,7 +611,7 @@ impl Settings {
         lines.extend(self.about.iter().cloned());
         let mut verdict = self.verdict("starts", "goes");
         if let Some(last) = verdict.last_mut() {
-            *last += &format!(" — {}", self.what_to_do);
+            *last = format!("{last} — {}", self.what_to_do);
         }
         lines.extend(verdict);
         lines
@@ -691,6 +707,7 @@ pub struct Copy {
 impl Copy {
     /// Keeps them in `folder`, and `rules` with them. What there is to say if that
     /// does not work.
+    #[must_use]
     pub fn keep(self, folder: &Path, rules: Vec<(String, Node)>) -> Option<String> {
         let mut sections = self.sections?;
         sections.extend(rules);
