@@ -122,7 +122,9 @@ pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
     answer
 }
 
-/// Back to the page for signing in, which has a `message`.
+/// Back to the page for signing in, which has a `message`. The connection ends
+/// with that. One that brings a password behind the other would have a place
+/// among those who wait for as long as they last.
 pub fn sign_in_once_more(message: Message) -> Answer {
-    with_cookie(see_other(serving::SIGN_IN), &message.cookie())
+    last(with_cookie(see_other(serving::SIGN_IN), &message.cookie()))
 }

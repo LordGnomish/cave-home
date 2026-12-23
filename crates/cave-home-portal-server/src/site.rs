@@ -216,8 +216,7 @@ impl Site {
             Tried::Right => {}
             Tried::Wrong => return answer::sign_in_once_more(Message::Wrong),
             Tried::WrongAgain => return answer::sign_in_once_more(Message::WrongAgain),
-            // Its connection ends with that, because others need the place.
-            Tried::NotNow => return answer::last(answer::sign_in_once_more(Message::Later)),
+            Tried::NotNow => return answer::sign_in_once_more(Message::Later),
         }
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);

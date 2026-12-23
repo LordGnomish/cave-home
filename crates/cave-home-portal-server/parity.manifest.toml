@@ -63,7 +63,7 @@ spec = "One sign-in for the people of the home, made at the first start; compare
 ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]
-spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. After a try that did not succeed the browser is sent back to the page for signing in (303), which says why, once, and when the next try has to wait; so somebody can go back to every page. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
+spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. A connection ends with a try that did not succeed, so it has one of these places once. After a try that did not succeed the browser is sent back to the page for signing in (303), which says why, once, and when the next try has to wait; so somebody can go back to every page. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
 ours = "src/tries.rs::Tries, src/message.rs::Message"
 
 [[mapped]]
