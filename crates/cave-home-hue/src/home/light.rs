@@ -8,38 +8,15 @@
 //! and white in Kelvin in the home, percent and mirek at the bridge.
 
 use crate::v2::color::{
-    hs_to_xy, hsv_to_rgb, kelvin_to_hs, kelvin_to_mired, mirek_to_kelvin, rgb_to_hs, rgb_to_xy,
-    xy_to_full_rgb,
+    hs_to_xy, hsv_to_rgb, kelvin_to_hs, kelvin_to_mired, mirek_to_kelvin, rgb_to_hs, xy_to_full_rgb,
 };
+use cave_home_hub::command::{Color, TurnOn};
 use cave_home_hub::{Attributes, ControlError};
 use serde_json::{Value, json};
-use std::num::NonZeroU8;
 
 /// The mirek of most lamps, for one that does not say what it can.
 const COLDEST: u16 = 153;
 const WARMEST: u16 = 500;
-
-/// How a lamp shall be when it is switched on. What is `None` stays as it is.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct LightChange {
-    /// From 1 to 255. A lamp that cannot be dimmed takes no notice of it.
-    pub brightness: Option<NonZeroU8>,
-    pub color: Option<LightColor>,
-}
-
-/// A colour, in one of the ways Home Assistant knows.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LightColor {
-    /// A white. What is warmer or colder than the lamp can is as warm or as
-    /// cold as it gets.
-    Kelvin(u32),
-    /// A point of the CIE 1931 colour space, both from 0 to 1.
-    Xy(f64, f64),
-    /// Red, green and blue. How bright it is, is for the brightness to say.
-    Rgb(u8, u8, u8),
-    /// The hue from 0 to 360 and the saturation from 0 to 100.
-    Hs(f64, f64),
-}
 
 /// What a lamp, or several together, can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,41 +28,32 @@ pub struct Abilities {
 }
 
 impl Abilities {
-    /// What the bridge is asked for so that a lamp is as `change` says.
+    /// What the bridge is asked for so that a lamp is as `wanted` says.
+    ///
+    /// The home asks a lamp for what its attributes say it has: a white in
+    /// Kelvin, or a colour as a point of the colour space. What is warmer or
+    /// colder than the lamp can is as warm or as cold as it gets.
     ///
     /// # Errors
-    /// The lamp has no colours, or not even whites.
-    pub fn turn_on(self, change: LightChange) -> Result<Value, ControlError> {
+    /// The lamp has nothing of the kind.
+    pub fn turn_on(self, wanted: &TurnOn) -> Result<Value, ControlError> {
         let mut body = json!({"on": {"on": true}});
-        if let Some(brightness) = change.brightness.filter(|_| self.is_dimmable) {
+        if let Some(brightness) = wanted.brightness.filter(|_| self.is_dimmable) {
             let percent = f64::from(brightness.get()) / 255.0 * 100.0;
             body["dimming"] = json!({ "brightness": percent });
         }
-        let xy = match change.color {
-            None => return Ok(body),
-            Some(LightColor::Kelvin(kelvin)) => {
-                if let Some((coldest, warmest)) = self.whites {
-                    // Below that there is no mirek that fits.
-                    let mirek = kelvin_to_mired(kelvin.max(100)).max(coldest).min(warmest);
-                    body["color_temperature"] = json!({ "mirek": mirek });
-                    return Ok(body);
-                }
-                let (h, s) = kelvin_to_hs(kelvin);
-                hs_to_xy(h, s)
+        match (wanted.color, self.whites) {
+            (None, _) => {}
+            (Some(Color::Kelvin(kelvin)), Some((coldest, warmest))) => {
+                // Below that there is no mirek that fits.
+                let mirek = kelvin_to_mired(kelvin.max(100)).max(coldest).min(warmest);
+                body["color_temperature"] = json!({ "mirek": mirek });
             }
-            Some(LightColor::Xy(x, y)) => (x, y),
-            Some(LightColor::Rgb(red, green, blue)) => {
-                let (x, y, _) = rgb_to_xy(red, green, blue);
-                (x, y)
+            (Some(Color::Xy(x, y)), _) if self.has_colors => {
+                body["color"] = json!({"xy": {"x": x, "y": y}});
             }
-            Some(LightColor::Hs(h, s)) => hs_to_xy(h, s),
-        };
-        let is_part = |part: &f64| (0.0..=1.0).contains(part);
-        let is_color = is_part(&xy.0) && is_part(&xy.1);
-        if !self.has_colors || !is_color {
-            return Err(ControlError::NotSupported);
+            _ => return Err(ControlError::NotSupported),
         }
-        body["color"] = json!({"xy": {"x": xy.0, "y": xy.1}});
         Ok(body)
     }
 }
@@ -266,6 +234,7 @@ fn rounded(value: f64, places: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::num::NonZeroU8;
 
     fn lamp(on: bool, brightness: f64, mirek: Option<u16>) -> Value {
         json!({
@@ -368,42 +337,43 @@ mod tests {
 
     #[test]
     fn a_lamp_is_not_asked_for_what_it_cannot_do() {
-        let change = |color| LightChange {
+        let wanted = |color| TurnOn {
             brightness: NonZeroU8::new(255),
-            color: Some(color),
+            color,
+            ..TurnOn::default()
         };
+        let (white, colored) = (Color::Kelvin(4000), Color::Xy(0.522, 0.387));
         let plain = Abilities::default();
-        let bright = LightChange {
-            brightness: NonZeroU8::new(255),
-            color: None,
-        };
-        assert_eq!(plain.turn_on(bright), Ok(json!({"on": {"on": true}})));
-        for color in [LightColor::Kelvin(3000), LightColor::Rgb(1, 2, 3)] {
-            assert_eq!(
-                plain.turn_on(change(color)),
-                Err(ControlError::NotSupported)
-            );
-        }
-        let colors = Abilities {
-            has_colors: true,
-            ..plain
-        };
-        // The nearest colour, for a lamp without whites.
-        assert_eq!(
-            colors.turn_on(change(LightColor::Kelvin(2732))),
-            Ok(json!({"on": {"on": true}, "color": {"xy": {"x": 0.522, "y": 0.387}}}))
-        );
-        for (x, y) in [(1.5, 0.3), (f64::NAN, 0.3), (0.3, -0.1)] {
-            let refused = colors.turn_on(change(LightColor::Xy(x, y)));
-            assert_eq!(refused, Err(ControlError::NotSupported));
-        }
         let whites = Abilities {
             whites: Some((153, 454)),
             ..plain
         };
+        let colors = Abilities {
+            has_colors: true,
+            ..plain
+        };
+        assert_eq!(
+            plain.turn_on(&wanted(None)),
+            Ok(json!({"on": {"on": true}}))
+        );
+        for (lamp, color) in [
+            (plain, white),
+            (plain, colored),
+            (colors, white),
+            (whites, colored),
+            // The home asks for a colour in no other way.
+            (colors, Color::Rgb(1, 2, 3)),
+        ] {
+            let refused = lamp.turn_on(&wanted(Some(color)));
+            assert_eq!(refused, Err(ControlError::NotSupported), "{color:?}");
+        }
+        assert_eq!(
+            colors.turn_on(&wanted(Some(colored))),
+            Ok(json!({"on": {"on": true}, "color": {"xy": {"x": 0.522, "y": 0.387}}}))
+        );
         for (kelvin, mirek) in [(0, 454), (2000, 454), (4000, 250), (u32::MAX, 153)] {
             assert_eq!(
-                whites.turn_on(change(LightColor::Kelvin(kelvin))),
+                whites.turn_on(&wanted(Some(Color::Kelvin(kelvin)))),
                 Ok(json!({"on": {"on": true}, "color_temperature": {"mirek": mirek}}))
             );
         }

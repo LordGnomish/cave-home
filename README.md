@@ -120,6 +120,10 @@ With `from: "off"` nothing happens when the switch only comes back after a
 power cut. A lamp that cannot be dimmed is a `switch` for your home, and its
 action is `switch.toggle`.
 
+A rule can be for a whole room: with `area_id: kitchen` in the place of
+`entity_id: light.porch` it is for every light in the kitchen. The rooms stand
+in `names-and-rooms.json` in the data folder, each with its `id`.
+
 The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:
 
@@ -138,8 +142,8 @@ sudo systemctl restart cave-home
 
 Rules by the clock go by the time zone of the computer the home runs on.
 
-Not possible yet, for example: rules by the sun, an action for a whole room.
-The home says so instead of leaving something out.
+Not possible yet, for example: rules by the sun, an action for a floor or a
+label. The home says so instead of leaving something out.
 [The whole list](crates/cave-home-automation/parity.manifest.toml) is under
 `[[unmapped]]`, with what each part needs.
 
