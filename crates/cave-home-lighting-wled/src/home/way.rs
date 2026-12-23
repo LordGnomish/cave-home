@@ -8,7 +8,7 @@
 use super::Address;
 use crate::message;
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Bytes;
 use hyper::client::conn::http1;
 use hyper::header::{CONNECTION, CONTENT_TYPE, HOST};
@@ -127,8 +127,14 @@ async fn exchange(address: &Address, question: &Question) -> Result<Bytes, NoAns
             _ => return Err(NoAnswer::Strange),
         }
         let body = Limited::new(answer.into_body(), question.limit);
-        // Too much of it, or it ends in the middle.
-        let body = body.collect().await.map_err(|_| NoAnswer::Strange)?;
+        let body = body.collect().await.map_err(|error| {
+            if error.is::<LengthLimitError>() {
+                NoAnswer::Strange
+            } else {
+                // It ends in the middle.
+                NoAnswer::Silence
+            }
+        })?;
         let body = body.to_bytes();
         if question.again != Again::Never && message::Message::read(&body) == message::Message::Busy
         {
