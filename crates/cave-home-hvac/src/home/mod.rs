@@ -347,7 +347,8 @@ pub enum NotStarted {
     )]
     WayBack { path: PathBuf, reason: io::Error },
     #[error(
-        "the extra heat in the settings is for a day at most, and not for colder water or rooms"
+        "the extra heat in the settings is for a day at most, for rooms that are 5 degrees warmer \
+         at most, and not for colder ones"
     )]
     ExtraHeat,
     #[error(transparent)]

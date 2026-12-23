@@ -268,6 +268,43 @@ impl Reading {
         made.value.filter(|_| counts_in_part)
     }
 
+    /// Whether the field `field` of the section `name` says yes, by the file as it is
+    /// now: what somebody has said there before does not count.
+    #[must_use]
+    pub fn says_yes(&self, name: &str, field: &str) -> bool {
+        let mut sections = self.now.sections.iter().filter(|one| one.name == name);
+        let is_yes = |section: &cave_home_configuration::Section| {
+            let content = section.content.as_ref().ok();
+            let answer = content.and_then(|node| node.field(field)?.to_bool().ok());
+            answer == Some(true)
+        };
+        sections.any(is_yes) && sections.all(is_yes)
+    }
+
+    /// Whether there is a section `name` in the file as it is now.
+    #[must_use]
+    pub fn has(&self, name: &str) -> bool {
+        self.now.sections.iter().any(|one| one.name == name)
+    }
+
+    /// The home goes without the section `name`, for the reason in `why`, and also
+    /// if it had one before.
+    pub fn without(&mut self, name: &'static str, why: &str) {
+        self.known.push(name);
+        for section in self.now.sections.iter().filter(|one| one.name == name) {
+            match &section.content {
+                Ok(node) => {
+                    self.said.push(Problem::new(&section.place, why));
+                    self.good.push((section.key(), node.clone()));
+                }
+                Err(problems) => {
+                    self.said.extend(problems.iter().cloned());
+                    self.left_out.push((section.place.clone(), section.key()));
+                }
+            }
+        }
+    }
+
     /// Whether the home has nothing of the section `name` because of a mistake, and
     /// not because nobody has written one.
     #[must_use]

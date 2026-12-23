@@ -6,7 +6,7 @@
 //! while it runs ([`crate::adapters`]), and the file belongs to the user it runs
 //! as.
 
-use crate::adapters::{account, for_its_user};
+use crate::adapters::{account, for_its_user, forget_the_account};
 use crate::configuration::no_home_in;
 use cave_home_hue::home::{Language, PairedBridge, PairingError};
 use cave_home_hvac::home::{SignIn, SignInError};
@@ -145,9 +145,7 @@ pub async fn sign_in_vicare(
 /// # Errors
 /// What is the matter, and what to do about it. Nothing has changed then.
 pub fn sign_out_vicare(folder: &Path) -> Result<String, String> {
-    let maker = account(folder)?;
-    let forgotten = maker.sign_out(folder);
-    forgotten.map_err(|error| not_signed_in(&SignInError::NotSaved(error), folder))?;
+    forget_the_account(folder)?;
     let what_now = "Your home asks the maker of your heat pump nothing any more. If extra heat was \
                     on, set the hot water as you want it at the heat pump. On the maker's page \
                     for developers you can remove the client as well.";

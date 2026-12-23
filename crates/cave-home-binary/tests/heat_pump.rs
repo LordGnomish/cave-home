@@ -464,10 +464,13 @@ async fn whoever_has_not_written_anything_yet_is_told_what() -> TestResult {
     assert!(!is_done);
     assert!(told.contains("write `vicare:`"), "{told}");
     let path = folder.path().join("configuration.yaml");
-    fs::write(&path, "vicare:\n  client_id: an-id\n")?;
-    let (told, is_done) = said(&["vicare", "sign-in"], folder.path()).await?;
-    assert!(!is_done);
-    assert!(told.contains("check-config"), "{told}");
+    let agreed = "  data_goes_to_the_maker: true\n  scan_interval: 1\n";
+    for (more, expected) in [("", "nobody has agreed yet"), (agreed, "check-config")] {
+        fs::write(&path, format!("vicare:\n  client_id: an-id\n{more}"))?;
+        let (told, is_done) = said(&["vicare", "sign-in"], folder.path()).await?;
+        assert!(!is_done);
+        assert!(told.contains(expected), "{told}");
+    }
     Ok(())
 }
 

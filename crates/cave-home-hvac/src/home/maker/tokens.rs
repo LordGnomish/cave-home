@@ -87,6 +87,12 @@ impl Tokens {
         (tokens.client_id == client_id).then_some(tokens)
     }
 
+    /// Whether there are some in the file at `path`, for whomever.
+    pub fn are_in(path: &Path) -> bool {
+        let content = files::read(path).ok().flatten();
+        content.is_some_and(|content| serde_json::from_slice::<Self>(&content).is_ok())
+    }
+
     pub fn write(&self, path: &Path) -> io::Result<()> {
         files::write(path, &serde_json::to_vec(self)?)
     }

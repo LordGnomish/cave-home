@@ -13,6 +13,7 @@ use super::point::{Point, Readings, Takes, Value, What, number, text};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -82,10 +83,15 @@ pub struct Record {
 impl ExtraHeat {
     /// Whether it makes sense: for a day at most, and warmer rather than colder.
     pub(super) fn is_sensible(&self) -> bool {
-        let is_so = |degrees: f64| (0.0..=50.0).contains(&degrees);
-        i64::from(self.minutes) * 60 <= A_DAY && is_so(self.hot_water_by) && is_so(self.rooms_by)
+        i64::from(self.minutes) * 60 <= A_DAY
+            && (0.0..=50.0).contains(&self.hot_water_by)
+            && WARMER_ROOMS.contains(&self.rooms_by)
     }
 }
+
+/// How much warmer the rooms can get, in degrees. Whoever writes 21 means how warm
+/// they are to be.
+pub const WARMER_ROOMS: RangeInclusive<f64> = 0.0..=5.0;
 
 /// Nobody means more than that, in seconds.
 pub const A_DAY: i64 = 24 * 60 * 60;

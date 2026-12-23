@@ -19,7 +19,7 @@ use cave_home_configuration::{Block, Expected, Node};
 use cave_home_hub::Home;
 use cave_home_hvac::Lang;
 use cave_home_hvac::home::{
-    ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NotStarted, Servers, SignedIn,
+    ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NoMaker, NotStarted, Servers, SignedIn,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,9 @@ pub struct HeatPump;
 /// The name of the section.
 const SECTION: &str = "vicare";
 
+/// The field in it with which somebody agrees that the maker is asked.
+const AGREED: &str = "data_goes_to_the_maker";
+
 /// Before it is started again when it has ended by itself. The next pause is twice
 /// as long.
 const FIRST_PAUSE: Duration = Duration::from_secs(10);
@@ -40,9 +43,6 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 
 /// What Home Assistant had there as well.
 const UNUSED: [&str; 5] = ["circuit", "heating_type", "name", "password", "username"];
-
-/// How warm it can get by itself, at most, in degrees more.
-const MOST_DEGREES: f64 = 50.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -69,6 +69,12 @@ impl Adapter for HeatPump {
             "tr" => Lang::Tr,
             _ => Lang::En,
         };
+        // What the file says now about this one thing counts, whatever is wrong with
+        // the rest: a no is not to become the yes of last year.
+        if reading.has(SECTION) && !reading.says_yes(SECTION, AGREED) {
+            reading.without(SECTION, &NoMaker::NobodyAgreed.to_string());
+            return None;
+        }
         reading.section(SECTION, |section| settings(section, language))
     }
 
@@ -154,24 +160,61 @@ async fn look_after(
 /// # Errors
 /// There is none, and this is what to do about it.
 pub fn account(folder: &Path) -> Result<MakerSettings, String> {
+    let mut reading = settings_in(folder)?;
+    let settings = HeatPump::read(&mut reading, &HomeSettings::default());
+    if let Some(settings) = settings {
+        return Ok(settings.maker);
+    }
+    Err(if reading.is_in_doubt(SECTION) {
+        "There is a mistake in the settings of your home. `sudo cave-home check-config` says what \
+         to correct."
+            .to_owned()
+    } else if reading.has(SECTION) {
+        format!("Nobody is signed in: {}.", NoMaker::NobodyAgreed)
+    } else {
+        "The settings of your home do not say anything about your heat pump yet: write `vicare:` \
+         with your `client_id` into configuration.yaml first."
+            .to_owned()
+    })
+}
+
+/// Forgets every sign-in that the home in `folder` can have, whatever is wrong with
+/// its settings, or missing there.
+///
+/// # Errors
+/// A file cannot be removed, and this is what to do about it.
+pub fn forget_the_account(folder: &Path) -> Result<(), String> {
+    let reading = settings_in(folder)?;
+    let files = reading.whatever_counts(SECTION);
+    let files = files.iter().filter_map(|node| node.field("token_file"));
+    let files = files.filter_map(|node| Some(PathBuf::from(node.to_text().ok()?.trim())));
+    let mut maker = MakerSettings::new("");
+    let mut forgotten = Ok(());
+    for file in files.map(Some).chain([None]) {
+        maker.token_file = file.filter(|file| !file.as_os_str().is_empty());
+        // One that stays is no reason for the others to stay.
+        forgotten = forgotten.and(maker.sign_out(folder));
+    }
+    forgotten.map_err(|error| match error.kind() {
+        ErrorKind::PermissionDenied => for_its_user(folder),
+        ErrorKind::InvalidData => {
+            "The `token_file` in the settings of your home is no sign-in, and stays as it is. \
+                 Look at its name."
+                .to_owned()
+        }
+        _ => format!("The file with the sign-in cannot be removed: {error}."),
+    })
+}
+
+/// The settings of the home in `folder`, if there is one that this user can see.
+fn settings_in(folder: &Path) -> Result<Reading, String> {
     let found = std::fs::read_dir(folder).map_err(|error| error.kind());
     match found {
         Err(ErrorKind::PermissionDenied) => return Err(for_its_user(folder)),
         Err(ErrorKind::NotFound | ErrorKind::NotADirectory) => return Err(no_home_in(folder)),
         _ => {}
     }
-    let mut reading = Reading::of(folder);
-    if let Some(settings) = HeatPump::read(&mut reading, &HomeSettings::default()) {
-        return Ok(settings.maker);
-    }
-    Err(if reading.is_in_doubt(SECTION) {
-        "There is a mistake in the settings of your home. `sudo cave-home check-config` says what \
-         to correct."
-    } else {
-        "The settings of your home do not say anything about your heat pump yet: write `vicare:` \
-         with your `client_id` into configuration.yaml first."
-    }
-    .to_owned())
+    Ok(Reading::of(folder))
 }
 
 /// What a person reads who has to put `sudo` in front.
@@ -189,7 +232,7 @@ fn settings(section: &Section<'_>, language: Lang) -> Option<Settings> {
     let client = block.needed("client_id", |node| {
         not_empty(node, "the id from the maker's page for developers")
     });
-    let agreed = block.take("data_goes_to_the_maker", Node::to_bool);
+    let agreed = block.take(AGREED, Node::to_bool);
     let every = block.take("scan_interval", |node| node.to_whole(60..=3600));
     let redirect = block.take("redirect_uri", |node| {
         let expected = "the address that you have written on the maker's page for developers";
@@ -255,20 +298,23 @@ fn extra_heat(block: &Block<'_>, section: &Section<'_>) -> ExtraHeat {
     let field = block.field("extra_heat");
     let own = field.and_then(|field| field.value.block("`extra_heat`", section.found));
     if let Some(own) = own {
-        let degrees = |node: &Node| {
-            let expected = Expected::Said("a number of degrees from 0 to 50");
+        let degrees = |node: &Node, most: f64, expected| {
             let degrees = node.to_number().ok();
-            let degrees = degrees.filter(|degrees| (0.0..=MOST_DEGREES).contains(degrees));
-            degrees.ok_or(expected)
+            let degrees = degrees.filter(|degrees| (0.0..=most).contains(degrees));
+            degrees.ok_or(Expected::Said(expected))
         };
         let minutes = own.take("minutes", |node| node.to_whole(1..=24 * 60));
         if let Some(minutes) = minutes.and_then(|minutes| u32::try_from(minutes).ok()) {
             extra_heat.minutes = minutes;
         }
-        if let Some(by) = own.take("hot_water_by", degrees) {
+        if let Some(by) = own.take("hot_water_by", |node| {
+            degrees(node, 50.0, "a number of degrees from 0 to 50")
+        }) {
             extra_heat.hot_water_by = by;
         }
-        if let Some(by) = own.take("rooms_by", degrees) {
+        if let Some(by) = own.take("rooms_by", |node| {
+            degrees(node, 5.0, "a number of degrees from 0 to 5")
+        }) {
             extra_heat.rooms_by = by;
         }
         own.finish();

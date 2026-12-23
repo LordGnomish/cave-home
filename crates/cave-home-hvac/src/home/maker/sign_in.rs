@@ -243,9 +243,15 @@ impl MakerSettings {
     /// signs in again or sets it there: whoever signs out switches it off before.
     ///
     /// # Errors
-    /// The file cannot be removed.
+    /// The file cannot be removed, or is something else
+    /// ([`InvalidData`](io::ErrorKind::InvalidData)): then it stays as it is.
     pub fn sign_out(&self, data_dir: &Path) -> io::Result<()> {
-        files::remove(&self.tokens_in(data_dir))
+        let path = self.tokens_in(data_dir);
+        // Somebody may have written the name of another file into the settings.
+        if self.token_file.is_some() && path.exists() && !Tokens::are_in(&path) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        files::remove(&path)
     }
 }
 

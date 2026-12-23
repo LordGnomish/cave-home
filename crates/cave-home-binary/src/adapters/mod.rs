@@ -39,7 +39,7 @@ mod vacuums;
 mod vicare;
 mod zigbee;
 
-pub use vicare::{account, for_its_user};
+pub use vicare::{account, for_its_user, forget_the_account};
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};

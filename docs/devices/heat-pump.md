@@ -47,7 +47,8 @@ vicare_client_id: the-word-from-the-page
 
 `data_goes_to_the_maker: true` says that everybody in the house is fine with it:
 from then on the maker hears when your home asks and what you set. Without this
-line your home asks nothing.
+line, or with `false`, your home asks nothing, from its next start on. If it is to
+end at once, sign out, as the last part of this page says.
 
 ## 3. Sign in
 
@@ -130,6 +131,9 @@ vicare:
     hot_water_by: 7
     rooms_by: 1
 ```
+
+`rooms_by` is how much warmer the rooms get, 5 degrees at most, and not how warm
+they are to be.
 
 This rule switches it on when there is electricity to spare for ten minutes.
 Write the names that the two things have in your home:

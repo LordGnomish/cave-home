@@ -66,9 +66,10 @@ pub struct Api {
     client_id: String,
     file: PathBuf,
     tokens: Option<Tokens>,
-    /// One that the maker does not take any more. Somebody signs in again, and
-    /// the file has another one then.
-    dead: Option<Secret>,
+    /// The refresh token that was in the file last. With another one somebody has
+    /// signed in again, and this one is not read a second time: the maker may not
+    /// take it any more.
+    seen: Option<Secret>,
     /// New tokens on their way. The old ones may be worth nothing any more, so
     /// this comes to its end also if nobody waits for it.
     renewal: Option<JoinHandle<Result<Tokens, Trouble>>>,
@@ -88,7 +89,7 @@ impl Api {
             client_id: settings.client_id.clone(),
             file: settings.tokens_in(folder),
             tokens: None,
-            dead: None,
+            seen: None,
             renewal: None,
             budget,
         }
@@ -144,10 +145,9 @@ impl Api {
                 continue;
             }
             if is_old {
-                // A new one is not good either.
-                let dead = self.tokens.take().map(|tokens| tokens.refresh);
-                self.has_ended(dead);
-                return Err(Trouble::NotSignedIn);
+                // It has just handed out a new one. Something is wrong there, and
+                // not with the sign-in.
+                return Err(Trouble::Away);
             }
             if status == StatusCode::TOO_MANY_REQUESTS {
                 let until = until(answer.as_ref(), now);
@@ -171,9 +171,17 @@ impl Api {
             // Somebody has signed out.
             self.tokens = None;
         }
-        if self.tokens.is_none() {
-            let known = Tokens::read(&self.file, &self.client_id);
-            self.tokens = known.filter(|tokens| self.dead.as_ref() != Some(&tokens.refresh));
+        // Somebody may have signed in again, with another account perhaps: that
+        // counts from now on.
+        let saved = Tokens::read(&self.file, &self.client_id);
+        if let Some(saved) = saved.filter(|saved| self.seen.as_ref() != Some(&saved.refresh)) {
+            self.seen = Some(saved.refresh.clone());
+            let is_known = self.tokens.as_ref() == Some(&saved);
+            self.tokens = Some(saved);
+            if !is_known {
+                // New tokens for the old ones come to their end by themselves.
+                self.renewal = None;
+            }
         }
         let tokens = self.tokens.as_ref().ok_or(Trouble::NotSignedIn)?;
         // One for longer than a day is from before the clock was set.
@@ -203,7 +211,7 @@ impl Api {
             }
             Err(Trouble::Refused) => {
                 self.tokens = None;
-                self.has_ended(Some(before));
+                self.has_ended(&before);
                 Err(Trouble::NotSignedIn)
             }
             Err(trouble) => Err(trouble),
@@ -212,14 +220,13 @@ impl Api {
 
     /// The maker does not take `dead` any more. That is in the file as well, for
     /// whoever looks there, if nobody has signed in again meanwhile.
-    fn has_ended(&mut self, dead: Option<Secret>) {
+    fn has_ended(&self, dead: &Secret) {
         let known = Tokens::read(&self.file, &self.client_id);
-        if let Some(mut tokens) = known.filter(|known| Some(&known.refresh) == dead.as_ref()) {
+        if let Some(mut tokens) = known.filter(|known| known.refresh == *dead) {
             tokens.has_ended = true;
             // Without it the maker is asked once more after the next start.
             let _ = tokens.write(&self.file);
         }
-        self.dead = dead;
     }
 
     /// Nothing is asked any more. What is on its way comes to its end.
@@ -273,8 +280,13 @@ pub async fn grant(http: &Client, url: &str, form: &[(&str, &str)]) -> Result<Gr
     if status.is_success() {
         return serde_json::from_slice(&answer).map_err(|_| Trouble::Away);
     }
-    // RFC 6749, 5.2.
-    let is_final = [StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED].contains(&status);
+    // RFC 6749, 5.2. Whatever else is wrong passes, and is no reason for somebody
+    // to sign in again.
+    let answer: Option<Json> = serde_json::from_slice(&answer).ok();
+    let error = answer.as_ref().and_then(|answer| answer["error"].as_str());
+    let of_the_sign_in = ["invalid_grant", "invalid_client", "unauthorized_client"];
+    let is_final = [StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED].contains(&status)
+        && error.is_some_and(|error| of_the_sign_in.contains(&error));
     Err(if is_final {
         Trouble::Refused
     } else {
