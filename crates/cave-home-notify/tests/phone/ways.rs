@@ -4,14 +4,16 @@
 use crate::others::{HANGS_UP, Mail, NO_GOODBYE, NO_SIGN_IN, SILENCE, WORKS, Web, acceptor, log};
 use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, within};
 use cave_home_notify::{Limits, SECRETS_FILE};
+use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 /// Limits with which the next attempt comes soon.
@@ -876,6 +878,172 @@ async fn an_old_message_does_not_replace_a_newer_one() -> TestResult {
         sleep(Duration::from_millis(900)).await;
         let comes_back = web.requests.try_recv().is_ok();
         assert_eq!(comes_back, kind == "webhook", "{kind}, {trouble}");
+    }
+    Ok(())
+}
+
+/// Some mail servers look up who is calling before they say anything, and that
+/// can take a while each time.
+#[tokio::test]
+async fn a_mail_server_can_take_its_time_to_greet() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[]).await?;
+    let behind = mail.address;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let fields = letters(listener.local_addr()?, &scratch);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok((mut caller, _)) = listener.accept().await {
+            sleep(Duration::from_millis(1500)).await;
+            if let Ok(mut mail) = TcpStream::connect(behind).await {
+                let _ = copy_bidirectional(&mut caller, &mut mail).await;
+            }
+        }
+    });
+    let limits = Limits {
+        delivery_patience: Duration::from_secs(1),
+        ..soon()
+    };
+    let hub = Hub::start(scratch, &with_way("thorough", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    // Not only the last try has the time for it.
+    let letter = timeout(Duration::from_secs(10), mail.letters.recv()).await?;
+    assert!(letter.is_some());
+    Ok(())
+}
+
+/// The usual mistake: the port for one kind of encryption with the other kind.
+#[tokio::test]
+async fn an_email_needs_the_right_encryption_for_the_port() -> TestResult {
+    log();
+    for (name, starttls, expected) in [
+        ("port_587", true, ["`encryption`", "`port`"]),
+        ("port_465", false, ["does not answer", "`encryption: tls`"]),
+    ] {
+        let scratch = Scratch::new()?;
+        let mail = Mail::new(&scratch, starttls, &[]).await?;
+        let encryption = if starttls { "tls" } else { "starttls" };
+        let fields = letters(mail.address, &scratch) + "    encryption: " + encryption + "\n";
+        let limits = Limits {
+            delivery_patience: Duration::from_millis(300),
+            ..soon()
+        };
+        let hub = Hub::start(scratch, &with_way(name, &fields), limits).await?;
+        tell(&hub, "ben", json!({ "message": "a" })).await?;
+        let line = log().line(&format!("`{name}`"), "have to wait").await?;
+        for word in expected {
+            assert!(line.contains(word), "{line}");
+        }
+    }
+    Ok(())
+}
+
+/// A message that a server does not answer has more time with each try, but only
+/// while nothing new comes.
+#[tokio::test]
+async fn a_new_message_does_not_wait_for_a_long_try() -> TestResult {
+    let limits = || Limits {
+        delivery_patience: Duration::from_secs(1),
+        ..soon()
+    };
+    log();
+    let mut web = Web::with(|request| {
+        let is_bad = request.body.contains("poison");
+        if is_bad { SILENCE } else { "200 OK" }.to_owned()
+    })
+    .await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = Hub::with(&with_way("abyss", &fields), limits()).await?;
+    tell(&hub, "ben", json!({ "message": "poison" })).await?;
+    // The third try has four seconds.
+    for _ in 0..3 {
+        web.next().await?;
+    }
+    sleep(Duration::from_millis(300)).await;
+    let began = Instant::now();
+    tell(&hub, "ben", json!({ "message": "leak" })).await?;
+    assert!(web.next().await?.body.contains("leak"));
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_millis(2500), "{waited:?}");
+
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[SILENCE; 3]).await?;
+    let fields = letters(mail.address, &scratch);
+    let hub = Hub::start(scratch, &with_way("abyss_too", &fields), limits()).await?;
+    tell(&hub, "ben", json!({ "message": "poison" })).await?;
+    // The first two tries are over after three seconds.
+    sleep(Duration::from_millis(3800)).await;
+    let began = Instant::now();
+    tell(&hub, "ben", json!({ "message": "leak" })).await?;
+    assert!(mail.next().await?.text.contains("leak"));
+    let waited = began.elapsed();
+    assert!(waited < Duration::from_millis(2500), "{waited:?}");
+    Ok(())
+}
+
+/// Each try has the usual time in any case.
+#[tokio::test]
+async fn a_new_message_waits_for_the_usual_time() -> TestResult {
+    let mut is_first = true;
+    let mut web = Web::with(move |request| {
+        let is_slow = request.body.contains("slow");
+        let status = match (is_slow, std::mem::take(&mut is_first)) {
+            (true, true) => HANGS_UP,
+            (true, false) => WORKS,
+            (false, _) => "200 OK",
+        };
+        status.to_owned()
+    })
+    .await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "steady", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "slow" })).await?;
+    for _ in 0..2 {
+        assert!(web.next().await?.body.contains("slow"));
+    }
+    for text in ["new", "newer"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+        assert!(web.next().await?.body.contains(text));
+    }
+    sleep(Duration::from_millis(500)).await;
+    assert!(web.requests.try_recv().is_err());
+    Ok(())
+}
+
+/// What was taken back while it waited does not go out to another server for the
+/// app, where nothing would take it away. A web address is told everything.
+#[tokio::test]
+async fn what_was_taken_back_stays_here() -> TestResult {
+    for (kind, is_deleted) in [("ntfy", false), ("ntfy", true), ("webhook", false)] {
+        let mut is_first = true;
+        let mut web = Web::with(move |_| {
+            let is_first = std::mem::take(&mut is_first);
+            if is_first { HANGS_UP } else { "200 OK" }.to_owned()
+        })
+        .await?;
+        let fields = format!(
+            "    type: {kind}\n    address: http://{}/door\n",
+            web.address
+        );
+        let limits = Limits {
+            first_pause: Duration::from_millis(500),
+            ..wide()
+        };
+        log();
+        let hub = Hub::with(&with_way("shed", &fields), limits).await?;
+        let door = |text: &str| json!({ "message": text, "data": { "tag": "door" } });
+        tell(&hub, "ben", door("open")).await?;
+        web.next().await?;
+        if is_deleted {
+            let delete = hub.http.request(Method::DELETE, hub.url("/ben/door"));
+            let delete = delete.bearer_auth(hub.token("ben")?);
+            assert_eq!(delete.send().await?.status(), 200);
+        } else {
+            tell(&hub, "ben", door("clear_notification")).await?;
+        }
+        sleep(Duration::from_millis(1200)).await;
+        let comes = web.requests.try_recv().is_ok();
+        assert_eq!(comes, kind == "webhook", "{kind}, {is_deleted}");
     }
     Ok(())
 }

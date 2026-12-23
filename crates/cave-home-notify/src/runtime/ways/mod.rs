@@ -644,6 +644,32 @@ mod tests {
         Ok(())
     }
 
+    /// Of the same person, and with the same name.
+    #[tokio::test]
+    async fn only_what_was_taken_back_goes() -> TestResult {
+        let (lane, _scratch) = lane("back", &["a".to_owned()])?;
+        for (id, topic, name) in [
+            ("b", "ben", "door"),
+            ("c", "anna", "door"),
+            ("d", "ben", "gate"),
+            ("e", "ben", "door"),
+        ] {
+            let message = json!({
+                "id": id, "time": 1, "event": "message", "topic": topic, "sequence_id": name,
+            });
+            lane.add(serde_json::from_value(
+                json!({ "until": u32::MAX, "message": message }),
+            )?);
+        }
+        lane.taken_back("ben", "door");
+        let waiting: Vec<String> = {
+            let waiting = lane.waiting.lock();
+            waiting.iter().map(|it| it.message.id.clone()).collect()
+        };
+        assert_eq!(waiting, ["a", "c", "d"]);
+        Ok(())
+    }
+
     #[test]
     fn a_pause_is_twice_the_last_one() {
         let seconds = Duration::from_secs;

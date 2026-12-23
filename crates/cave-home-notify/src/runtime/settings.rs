@@ -1032,6 +1032,9 @@ no_repeats_within: 1m
             ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
             ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
             ("webhook", "example.com", "`example.com`"),
+            // Not every word is a server.
+            ("webhook", "abc", "`…`"),
+            ("webhook", "abc:1", "`…`"),
             ("webhook", "/a/b", "`/…`"),
             ("webhook", "a:b/c@example.com/d", "`…`"),
             ("ntfy", "https://example.com/a/b", "`https://example.com/…`"),
@@ -1044,7 +1047,7 @@ no_repeats_within: 1m
             let problems = Settings::from_text(&file).err().unwrap_or_default();
             let said = text(&problems);
             assert!(said.contains(expected), "{address}: {said}");
-            for behind in ["a/b", "a=b", r"a\b", "to="] {
+            for behind in ["a/b", "a=b", r"a\b", "to=", "abc"] {
                 assert!(!said.contains(behind), "{said}");
             }
         }
