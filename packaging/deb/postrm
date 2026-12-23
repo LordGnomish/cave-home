@@ -7,8 +7,7 @@ if [ "$1" = purge ]; then
     # stays: its number must not go to somebody else while a file has it.
     # Another disk that is mounted in the folder keeps its files, and the
     # folder it is in.
-    rm -rf --one-file-system /var/lib/cave-home /etc/default/cave-home \
-        /etc/default/cave-home.new 2>/dev/null || true
+    rm -rf --one-file-system /var/lib/cave-home /etc/default/cave-home 2>/dev/null || true
     if [ -d /var/lib/cave-home ]; then
         echo "Your home is deleted. The folder /var/lib/cave-home is still there, because"
         echo "another disk is mounted in it."

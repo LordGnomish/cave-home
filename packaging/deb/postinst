@@ -18,10 +18,9 @@ systemd-sysusers cave-home.conf
 
 # The settings belong to the household. They are no "conffile": an update
 # would stop with a question whenever both sides have changed it.
-# The file is there as a whole or not at all, also when the disk is full.
+# An empty file is one for which there was no room on the disk.
 if [ "$1" = configure ] && [ ! -s /etc/default/cave-home ]; then
-    install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home.new
-    mv /etc/default/cave-home.new /etc/default/cave-home
+    install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home
 fi
 
 # Start with the computer. An update changes nothing here: this does not bring
