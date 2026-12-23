@@ -89,7 +89,7 @@ impl Clock {
 
     /// Waits for `time` from now on. It is no matter for this whether somebody
     /// sets the clock.
-    pub(crate) fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
+    pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
         // From now on, not from the moment somebody begins to wait.
         self.sleep_until(self.running() + time)
     }

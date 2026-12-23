@@ -223,3 +223,25 @@ async fn an_event_starts_an_automation() -> TestResult {
     assert_eq!(within(asked.recv()).await?, None);
     Ok(())
 }
+
+/// A script or a template that somebody else runs looks at this home and asks
+/// its services.
+#[tokio::test]
+async fn a_script_can_run_in_the_home() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "1", "Lamp"), control)?;
+    home.report(&lamp, "off", Attributes::new())?;
+
+    let context = home.script_context();
+    assert!(context.sm.is_state(&lamp, "off"));
+    let data = json!({ "entity_id": lamp });
+    let call = context
+        .services
+        .call("light", "turn_on", Some(data), None, false);
+    call.await?;
+    assert_eq!(within(asked.recv()).await?, Some(ON));
+    home.stop().await?;
+    Ok(())
+}

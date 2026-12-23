@@ -11,6 +11,7 @@ use crate::{Control, DataFolder, HomeError, Refused, services};
 use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
 use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
+use cave_home_automation::script::ScriptContext;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard, RwLock};
 use std::cell::Cell;
@@ -222,6 +223,22 @@ impl Home {
     #[must_use]
     pub fn services(&self) -> &Arc<ServiceRegistry> {
         &self.inner.services
+    }
+
+    /// What a script and a template need of the home to run in it.
+    ///
+    /// The states in it are there to be looked at: whoever has an entity
+    /// reports its state ([`report`](Self::report)).
+    #[must_use]
+    pub fn script_context(&self) -> ScriptContext {
+        let Inner {
+            states,
+            services,
+            bus,
+            ..
+        } = &*self.inner;
+        let scenes = Arc::new(SceneRegistry::new());
+        ScriptContext::new(states.clone(), services.clone(), bus.clone(), scenes)
     }
 
     /// What the home does by itself.
