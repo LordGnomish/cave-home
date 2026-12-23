@@ -8,6 +8,7 @@ use cave_home_hub::{
     Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, HassError,
     NewEntity,
 };
+use cave_home_notify::Limits;
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -366,6 +367,16 @@ async fn only_who_has_the_message_can_answer() -> TestResult {
         assert_eq!(refused(request).await?, (404, 40401), "{body}");
     }
     assert!(heard.try_recv().is_err());
+    // Guessing has a pace, the same as with passwords.
+    let limits = Limits {
+        wrong_sign_ins: 2,
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    for expected in [(404, 40401), (404, 40401), (429, 42909)] {
+        let request = hub.http.post(hub.url("/v1/answer")).body("a guess");
+        assert_eq!(refused(request).await?, expected);
+    }
     Ok(())
 }
 

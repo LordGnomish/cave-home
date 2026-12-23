@@ -105,6 +105,15 @@ impl Journal {
     /// # Errors
     /// The file cannot be written, or there is no thread for it.
     pub fn begin(path: PathBuf, what: &'static str, contents: Contents) -> io::Result<Self> {
+        Self::with_pause(path, what, contents, PAUSE)
+    }
+
+    fn with_pause(
+        path: PathBuf,
+        what: &'static str,
+        contents: Contents,
+        pause: Duration,
+    ) -> io::Result<Self> {
         let mut paper = Paper {
             path,
             what,
@@ -112,6 +121,7 @@ impl Journal {
             file: None,
             size: 0,
             worth: 0,
+            pause,
             has_failed: false,
         };
         paper.write_anew()?;
@@ -170,6 +180,8 @@ struct Paper {
     size: u64,
     /// How large it was when it was new.
     worth: u64,
+    /// See [`PAUSE`].
+    pause: Duration,
     has_failed: bool,
 }
 
@@ -179,7 +191,7 @@ impl Paper {
             let first = if self.file.is_some() {
                 inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
-                inbox.recv_timeout(PAUSE)
+                inbox.recv_timeout(self.pause)
             };
             let mut orders = match first {
                 Ok(order) => vec![order],
@@ -300,10 +312,12 @@ mod tests {
 
         fn begin(&self) -> io::Result<Journal> {
             let known = self.known.clone();
-            Journal::begin(
+            let contents = Arc::new(move || known.lock().clone());
+            Journal::with_pause(
                 self.path(),
                 "the lines",
-                Arc::new(move || known.lock().clone()),
+                contents,
+                Duration::from_millis(50),
             )
         }
 
@@ -372,6 +386,14 @@ mod tests {
         journal.add("x".repeat(300 * 1024));
         journal.written().0.blocking_recv()?;
         fs::rename(&away, &scratch.folder)?;
+        // Nothing happens in the home meanwhile.
+        for _ in 0..1000 {
+            if read(&scratch.path())? == ["a", "b"] {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(read(&scratch.path())?, ["a", "b"]);
         scratch.add(&journal, "c");
         journal.written().0.blocking_recv()?;
         assert_eq!(read(&scratch.path())?, ["a", "b", "c"]);

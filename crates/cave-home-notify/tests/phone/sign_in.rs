@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Who may read and write, and how somebody says who they are.
 
-use crate::support::{HOUSEHOLD, Hub, TestResult, good, json, refused, wide};
+use crate::support::{HOUSEHOLD, Hub, Scratch, TestResult, good, json, refused, wide};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use cave_home_notify::Limits;
+use cave_home_notify::{Limits, SECRETS_FILE, SETTINGS_FILE, Settings, SettingsError};
 use reqwest::RequestBuilder;
+use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]
 async fn nothing_is_open_by_itself() -> TestResult {
@@ -115,6 +116,26 @@ async fn wrong_passwords_have_a_pace() -> TestResult {
     assert_eq!(refused(request).await?, (429, 42909));
     // Who does not sign in is not held up.
     good(hub.http.get(hub.url("/weather/auth"))).await?;
+    Ok(())
+}
+
+/// The passwords for other servers are nobody else's business.
+#[test]
+fn a_file_with_passwords_is_private() -> TestResult {
+    let scratch = Scratch::new()?;
+    let settings = "address: http://hub.example.org\npeople: [{name: Anna}]\nother_ways:\n  - \
+                    {name: board, type: webhook, address: 'https://example.net/'}\n";
+    scratch.write(SETTINGS_FILE, settings)?;
+    scratch.write(SECRETS_FILE, "board: x\n")?;
+    assert!(Settings::read(scratch.path())?.is_some());
+    let path = scratch.path().join(SECRETS_FILE);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    let refused = Settings::read(scratch.path()).err().ok_or("it was read")?;
+    assert!(matches!(refused, SettingsError::OpenToOthers { .. }));
+    assert!(refused.to_string().contains("chmod 600"), "{refused}");
+    // Without settings there are no messages, and that is no mistake.
+    std::fs::remove_file(scratch.path().join(SETTINGS_FILE))?;
+    assert!(Settings::read(scratch.path())?.is_none());
     Ok(())
 }
 

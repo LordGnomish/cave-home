@@ -264,6 +264,7 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
     use std::path::PathBuf;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -335,7 +336,32 @@ mod tests {
             .await
             .map_err(full)?;
         assert_eq!(listener.next().await.ok_or("no more")?.id, "last");
+        assert!(listener.next().now_or_never().is_none());
         Ok(())
+    }
+
+    /// The hub looks at the clock when a message is written for later, and not
+    /// only every now and then.
+    #[tokio::test]
+    async fn what_is_written_for_later_comes_in_time() -> TestResult {
+        let scratch = Scratch::new("in-time")?;
+        let post = scratch.open()?;
+        let (_, mut listener) = post.listen(&topics(), &Since::Nothing, false);
+        let written = async {
+            // The other one sleeps by now.
+            sleep(Duration::from_millis(100)).await;
+            let written = post.publish(message("a", "1", 1), Vec::new()).await;
+            written.map_err(full)?;
+            Ok::<_, Box<dyn std::error::Error>>(listener.next().await)
+        };
+        tokio::select! {
+            () = post.look_after_time() => Err("the time stands still".into()),
+            () = sleep(LONGEST_PAUSE / 2) => Err("it is late".into()),
+            heard = written => {
+                assert_eq!(heard?.ok_or("no more")?.id, "1");
+                Ok(())
+            }
+        }
     }
 
     #[tokio::test]
