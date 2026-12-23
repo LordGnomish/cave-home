@@ -5,7 +5,7 @@
 use crate::bridge::{Bridge, FRONT, TOKEN, front_door};
 use crate::lock::{Lock, but, front_door as says};
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestError, TestResult, pace, within};
-use cave_home_lock::home::{NukiConfig, Pace};
+use cave_home_lock::home::{MAX_DEVICES, NukiConfig, Pace};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -221,5 +221,27 @@ async fn a_device_that_nobody_knows_is_named() -> TestResult {
         "{line}"
     );
     assert_eq!(hub.shown(), []);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_home_that_is_full_says_so_once() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let locks = (1..=MAX_DEVICES as u64 + 2).map(|id| (id, front_door()));
+    let bridge = Bridge::start(&locks.collect::<Vec<_>>()).await?;
+    let hub = Hub::with(&scratch, bridge.config()).await?;
+    let line = log.line(1).await?;
+    assert_eq!(
+        line,
+        "your home has room for 32 locks, and all of it is taken; `Front door` and any further \
+         one are left out"
+    );
+    bridge.is_asked("list", 2).await?;
+    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    hub.says("nuki/2B00F1C4/connected", "true", false).await?;
+    hub.says("nuki/2B00F1C4/deviceType", "4", false).await?;
+    bridge.is_asked("list", 2).await?;
+    assert_eq!(log.lines().len(), 1);
     hub.stop().await
 }

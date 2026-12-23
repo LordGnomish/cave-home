@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-lock — residential smart locks (Nuki, SwitchBot, August/Yale, ESPHome lock components) + Zigbee/Z-Wave/Matter lock-domain bindings; port method: spec-based (lock state machine) + first-party (safety/PIN logic) (ADR-016)"
+description = "cave-home-lock — residential door locks: the state machine, codes and words of a lock, and the adapter for locks and Openers of Nuki in the running home; port method: spec-based (state machine, public documentation of Nuki) + first-party (safety and PIN logic) (ADR-016)"
 
 [package.metadata.cave-home]
 upstream    = "home-assistant/core (lock-domain integrations) + Nuki/SwitchBot public REST APIs"

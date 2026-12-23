@@ -2,7 +2,150 @@
 //! The front door in the running home: locks and Openers of Nuki (ADR-016,
 //! ADR-035).
 //!
-//! PLACEHOLDER
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_lock::home::{BRIDGE_PORT, BridgeConfig, Nuki, NukiConfig, Token};
+//! use cave_home_mqtt::runtime::Server;
+//!
+//! # async fn run(server: Server, code: String) -> Result<(), Box<dyn std::error::Error>> {
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let config = NukiConfig {
+//!     // For locks that are connected to the home themselves:
+//!     broker: Some(server.local_client("nuki").await?),
+//!     // For locks behind a bridge, with the access code from the Nuki app:
+//!     bridges: vec![BridgeConfig {
+//!         host: "nuki-bridge.home.arpa".to_owned(),
+//!         port: BRIDGE_PORT,
+//!         token: Token::new(code),
+//!     }],
+//!     listen: Some("0.0.0.0:8124".parse()?),
+//!     ..NukiConfig::default()
+//! };
+//! let locks = Nuki::start(config, &home).await?;
+//! // … the locks are in `home.states()` a moment later. From then on:
+//! let data = serde_json::json!({ "entity_id": "lock.front_door" });
+//! home.services().call("lock", "lock", Some(data), None, false).await?;
+//! // Who relies on something stops before it.
+//! locks.stop().await;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # What a person does at the lock
+//!
+//! **A lock with Wi-Fi or Thread** (Smart Lock 3.0 Pro, all of the 4th
+//! generation, Ultra, Pro and Go of the 5th) connects to the home itself. In the
+//! Nuki app, in the settings of the lock under *Features & Configuration*,
+//! *MQTT*:
+//!
+//! 1. Switch it on, and enter the address of the hub, and the name and the
+//!    password of the devices of the home. They are in `device-sign-in.txt` in
+//!    the data folder.
+//! 2. Leave *Allow locking* on. Without it the lock only says how it is.
+//! 3. Switch *Home Assistant discovery* off. This adapter does not need it, and
+//!    a home that has an adapter for that as well would show the lock twice.
+//!
+//! The lock looks for the home at port 1883, and only in the network of the home.
+//! What it says is not encrypted; Nuki has no way to change that.
+//!
+//! **A lock with a bridge**: in the Nuki app, in the settings of the bridge,
+//! switch on that other programs may use it (*HTTP API*), and copy its address and
+//! its access code (*token*). The home does not look for bridges: the only way
+//! that Nuki describes for that asks a server on the internet.
+//!
+//! # What the home gets
+//!
+//! | entity | unique id | when |
+//! |---|---|---|
+//! | `lock` | the number of the lock, in hexadecimal: `2B00F1C4` | always |
+//! | `binary_sensor`, `door` | `…_doorsensor` | there is a sensor at the door |
+//! | `sensor`, `battery`, in percent | `…_battery_level` | the lock says so |
+//! | `binary_sensor`, `battery`: change it | `…_battery_critical` | the lock says so |
+//! | `binary_sensor`, `battery_charging` | `…_battery_charging` | the lock says so |
+//! | `binary_sensor`, `battery` of the door sensor | `…_doorsensor_battery_critical` | the lock is connected itself, and has a sensor |
+//! | `binary_sensor`, `battery` of the keypad | `…_keypad_battery_critical` | from the first time on that it is low: a lock without a keypad says that it is fine |
+//! | `event`, `doorbell` | `…_ring` | it is an Opener |
+//!
+//! They are those of Home Assistant 2026.5.2 (`components/nuki`), and the lock
+//! and the door are called like the lock. What differs: a lock that is stuck is
+//! `jammed` and not unavailable; one that does not know itself how it is, because
+//! it is not calibrated say, is `unknown`; the bell is an `event`, and the event
+//! `nuki_event` comes with it as there.
+//!
+//! The lock has the attributes `supported_features`, and `code_format` if the
+//! household has chosen a code. While it is known who has moved the bolt last,
+//! there are also:
+//!
+//! | attribute | |
+//! |---|---|
+//! | `changed_by` | the name of the person, if [`NukiConfig::people`] has it, or how it was done: "Code at the keypad" |
+//! | `last_action` | `lock`, `unlock`, `unlatch`, `lock_n_go`, … |
+//! | `last_action_by` | `app`, `auto_unlock`, `keypad`, `fingerprint`, `keypad_button`, `fob`, `button`, `auto_lock`, `schedule`, `matter`, `home`, `program` |
+//! | `last_action_user`, `last_action_code` | the numbers that the lock has for the person and for the code |
+//!
+//! A key, or a hand at the knob, moves the bolt without a word about who it was.
+//! These attributes are gone then: whoever is named has done what the state
+//! shows. A bridge does not say who it was either, so behind one only this home
+//! itself is named.
+//!
+//! An Opener is `unlocked` while a ring opens the door, for the next one or for
+//! everybody (`continuous_mode`).
+//!
+//! # What is not known is not said
+//!
+//! - Only the lock says how it is. A command changes nothing in the home until the
+//!   lock has said what it has done.
+//! - A lock that is gone is `unavailable`, never `locked`. One that has come back
+//!   is `unknown` until it has said how it is: what the broker has kept from
+//!   before does not count.
+//! - A bridge remembers the last state of a lock for ever. So a lock behind one
+//!   counts as there only while there are signs of it. When there has been none
+//!   for [`Pace::silence`], the lock itself is asked, and one that does not answer
+//!   is `unavailable`. So are all of them when the bridge has not answered for
+//!   [`Pace::trust`].
+//! - When a bridge calls, what it says is not read: the call is the reason to ask
+//!   it. So it does not matter who calls, nor in which order.
+//!
+//! # Commands
+//!
+//! `lock.lock`, `lock.unlock` and `lock.open` of the home, and for as long as the
+//! adapter runs, as in Home Assistant:
+//!
+//! | service | takes, next to `entity_id` |
+//! |---|---|
+//! | `nuki.lock_n_go`: unlock, wait and lock | `unlatch`: pull the latch as well |
+//! | `nuki.set_continuous_mode`, for an Opener | `enable` |
+//!
+//! - A call returns when the lock has said what has become of the command. If it
+//!   was not done, or if nobody knows, the call is an error that says so.
+//! - A lock does one thing at a time, so the next command waits. One that could
+//!   not go out within [`Pace::fresh`] is not carried out any more.
+//! - To a lock with a connection of its own a command goes at `QoS` 0. Nuki
+//!   recommends `QoS` 2 with an expiry of ten seconds, and a client inside the hub
+//!   cannot set one. At 0 the broker sends a command at once or not at all, and a
+//!   lock that was away does not find it when it is back.
+//! - A lock does not say which command it answers. If one comes after
+//!   [`Pace::action`] is over, it is taken for that of the next command, if there
+//!   is one. The state of the lock is not affected by that.
+//!
+//! # A code of the household
+//!
+//! With [`NukiConfig::code`] everything that lets somebody in needs that code:
+//! unlocking, opening, lock 'n' go, and an Opener that is to open. Rules give it
+//! in the field `code`. Locking needs none. After five wrong ones in a row no
+//! code is taken for [`Pace::wrong_codes`].
+//!
+//! # A lock that is reached in two ways
+//!
+//! It is in the home once. Its own connection goes first, and while it has none, a
+//! bridge that reaches it speaks for it.
+//!
+//! # What is not here
+//!
+//! The access code for a bridge is copied by hand (`/auth` is not used). The
+//! button of a lock and a fob that are set to do nothing are not events. The rest
+//! is in `parity.manifest.toml`, and `SOURCES.md` lists what this was made from.
 
 mod bell;
 mod board;
