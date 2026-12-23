@@ -185,15 +185,15 @@ impl Drop for Program {
     }
 }
 
+/// Three ports on `address` that nobody listens on.
 fn free_ports(address: Ipv4Addr) -> Result<[String; 3], TestError> {
-    let mut ports = [const { String::new() }; 3];
-    let mut open = Vec::new();
-    for port in &mut ports {
-        let listener = TcpListener::bind((address, 0))?;
-        *port = listener.local_addr()?.port().to_string();
-        open.push(listener);
-    }
-    Ok(ports)
+    // All of them are open at the same time, so they differ.
+    let open = [(); 3].map(|()| TcpListener::bind((address, 0)));
+    let places = open.iter().flatten().flat_map(TcpListener::local_addr);
+    let ports: Vec<String> = places.map(|place| place.port().to_string()).collect();
+    ports
+        .try_into()
+        .map_err(|_| "there are no free ports".into())
 }
 
 impl Program {
