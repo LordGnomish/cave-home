@@ -10,10 +10,12 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::crypto::{
     CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms, ring,
@@ -30,6 +32,14 @@ use tracing::{Metadata, Subscriber};
 pub const HANGS_UP: &str = "nothing";
 /// For one that takes it and says nothing.
 pub const SILENCE: &str = "silence";
+
+/// For one that takes [`WORK`] before it says that it has the message.
+pub const WORKS: &str = "works";
+pub const WORK: Duration = Duration::from_millis(1400);
+/// For a mail server that takes the letter and does not say goodbye.
+pub const NO_GOODBYE: &str = "250 no goodbye";
+/// For a mail server without a sign-in.
+pub const NO_SIGN_IN: &str = "250 no sign-in";
 
 /// A request, as it came.
 #[derive(Debug)]
@@ -66,6 +76,28 @@ impl Web {
         status: impl FnMut(&Request) -> String + Send + 'static,
     ) -> Result<Self, TestError> {
         Self::serve(TcpListener::bind(("127.0.0.1", 0)).await?, status)
+    }
+
+    /// One that [`WORKS`], for several at the same time.
+    pub async fn slow() -> Result<Self, TestError> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let (sender, requests) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            let mut open = JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                let sender = sender.clone();
+                open.spawn(async move {
+                    let _ = answer(stream, &mut |_| WORKS.to_owned(), &sender).await;
+                });
+            }
+        });
+        Ok(Self {
+            address,
+            requests,
+            _tasks: tasks,
+        })
     }
 
     /// One with a certificate of its own, which is in no list.
@@ -156,6 +188,12 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
         let _ = stream.read(&mut [0]).await?;
         return Ok(());
     }
+    let status = if status == WORKS {
+        sleep(WORK).await;
+        "200 OK".to_owned()
+    } else {
+        status
+    };
     let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     stream.write_all(answer.as_bytes()).await?;
     stream.shutdown().await
@@ -335,7 +373,13 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
             return Ok(());
         }
         let line = line.trim_end();
-        let said = if line.starts_with("EHLO") {
+        if line == "QUIT" && answer == Some(NO_GOODBYE) {
+            let _ = stream.read(&mut [0]).await?;
+            return Ok(());
+        }
+        let said = if line.starts_with("EHLO") && answer == Some(NO_SIGN_IN) {
+            "250 a"
+        } else if line.starts_with("EHLO") {
             "250-a\r\n250 AUTH PLAIN"
         } else if let Some(given) = line.strip_prefix("AUTH PLAIN ") {
             let given = STANDARD.decode(given).unwrap_or_default();
@@ -356,7 +400,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                     return Ok(());
                 }
             }
-            if answer.is_none_or(|answer| answer.starts_with('2')) {
+            if answer.is_none_or(|answer| answer.starts_with('2') || answer == WORKS) {
                 let _ = letters.send(std::mem::replace(
                     &mut letter,
                     Letter {
@@ -375,7 +419,12 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                 let _ = stream.read(&mut [0]).await?;
                 return Ok(());
             }
-            answer.unwrap_or("250 a")
+            if answer == Some(WORKS) {
+                sleep(WORK).await;
+                "250 a"
+            } else {
+                answer.unwrap_or("250 a")
+            }
         } else {
             "250 a"
         };
