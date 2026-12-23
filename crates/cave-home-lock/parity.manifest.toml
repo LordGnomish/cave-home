@@ -39,12 +39,12 @@ linux_min_kernel = "7.1"
 # fill_ratio is against the FULL crate scope (state-machine engine + PIN model
 # + i18n labels + the vendor I/O adapters + real crypto hashing + core-state
 # integration). It is the number of `[[mapped]]` entries in all entries without
-# the permanent one: 24 of 33.
-fill_ratio              = 0.73
-fill_ratio_basis        = "24 mapped of 33 entries: state machine, keypad PIN model, EN/DE/TR UX, and the adapter for Nuki in the running home; SwitchBot, August/Yale, Aqara, cryptographic PIN hashing and a part of Nuki are missing"
+# the permanent one: 25 of 34.
+fill_ratio              = 0.74
+fill_ratio_basis        = "25 mapped of 34 entries: state machine, keypad PIN model, EN/DE/TR UX, and the adapter for Nuki in the running home; SwitchBot, August/Yale, Aqara, cryptographic PIN hashing and a part of Nuki are missing"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-016 phase disposition
-honest_ratio            = 1.00  # 0.73 / (0.73 + unjustified_gap=0)
+honest_ratio            = 1.00  # 0.74 / (0.74 + unjustified_gap=0)
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -141,6 +141,10 @@ spec = "ADR-016: a simulated lock and a simulated bridge for the tests of the ad
 ours = "tests/home"
 
 [[mapped]]
+spec = "ADR-016: captured traces, through broker or bridge and the adapter into the home. Covered: a Smart Lock 3.0 Pro over MQTT (unlocking, the same command again, connecting again), the lists of three bridges with Smart Locks 1.0 to 3.0 and an Opener, a list of calls of the firmware 2.18.0, an Opener without a name, its calls for a ring"
+ours = "tests/home/traces.rs"
+
+[[mapped]]
 spec = "Locks as entities of the running home, with its services and automations"
 ours = "src/home/mod.rs::Nuki"
 
@@ -157,9 +161,9 @@ priority = "phase-1b"
 note     = "None of it says anything about a door. The home has no diagnostic entities yet that a household does not see."
 
 [[unmapped]]
-area     = "Tries with a real lock, a real bridge and a real Opener"
+area     = "Tries with a real lock, a real bridge and a real Opener, and traces of our own from them"
 priority = "phase-1b"
-note     = "ADR-016 accepted-costs asks for captured traces. There was no device to capture any from: the simulated ones speak as the documentation says."
+note     = "The traces in tests/home/traces.rs were captured by others, who have shown them in the forum of Nuki. None of them has a jammed bolt, a command over a bridge, everything a lock says when it connects for the first time, or a Smart Lock of the 4th or 5th generation: there the simulated devices speak as the documentation says."
 
 [[unmapped]]
 area     = "SwitchBot Lock adapter (HA integration + SwitchBot Lock API)"

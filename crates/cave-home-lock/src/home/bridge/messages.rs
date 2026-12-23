@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a bridge says (Bridge HTTP API 1.13.3, section 5).
 
+use crate::home::bell::Ring;
 use crate::home::codes::{self, Kind, NukiId};
 use crate::home::words::one_line;
 use serde_json::Value;
@@ -18,7 +19,7 @@ pub struct Words {
     pub battery_critical: Option<bool>,
     pub battery_charging: Option<bool>,
     pub keypad_battery_critical: Option<bool>,
-    pub rung: Option<OffsetDateTime>,
+    pub ring: Option<Ring>,
 }
 
 impl Words {
@@ -26,6 +27,7 @@ impl Words {
         let number = |name: &str| said[name].as_u64().and_then(|code| u8::try_from(code).ok());
         let is_so = |name: &str| said[name].as_bool();
         let rung = said["ringactionTimestamp"].as_str();
+        let rung = rung.and_then(|time| OffsetDateTime::parse(time, &Rfc3339).ok());
         Self {
             state: number("state"),
             mode: number("mode"),
@@ -34,7 +36,10 @@ impl Words {
             battery_critical: is_so("batteryCritical"),
             battery_charging: is_so("batteryCharging"),
             keypad_battery_critical: is_so("keypadBatteryCritical"),
-            rung: rung.and_then(|time| OffsetDateTime::parse(time, &Rfc3339).ok()),
+            ring: rung.map(|at| Ring {
+                at,
+                is_now: is_so("ringactionState"),
+            }),
         }
     }
 }

@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 /// A bridge that is asked by itself once in an hour, and may call.
-fn quiet(bridge: &Bridge) -> Result<NukiConfig, TestError> {
+pub fn quiet(bridge: &Bridge) -> Result<NukiConfig, TestError> {
     let poll = Duration::from_secs(60 * 60);
     Ok(NukiConfig {
         listen: Some("127.0.0.1:0".parse()?),

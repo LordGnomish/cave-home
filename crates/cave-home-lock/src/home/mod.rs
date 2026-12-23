@@ -91,6 +91,9 @@
 //!
 //! An Opener is `unlocked` while a ring opens the door, for the next one or for
 //! everybody (`continuous_mode`).
+//! A ring that is over when the home hears of it is no event: the bridge says
+//! whether somebody rings just now, and where nobody says so a ring counts for a
+//! minute.
 //!
 //! # What is not known is not said
 //!

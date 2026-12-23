@@ -12,7 +12,7 @@
 //! arrive, for as long as the connection lasts. Whether the lock has it, the lock
 //! says itself, in its answer.
 
-use super::bell::Bell;
+use super::bell::{Bell, Ring};
 use super::board::{Board, Remembered, Source};
 use super::codes::{self, Action, Fault, Kind, NukiId};
 use super::orders::{Order, WAITING};
@@ -226,11 +226,13 @@ impl Device {
         }
     }
 
-    /// Whether it says that somebody rings.
-    fn is_rung(&mut self) -> bool {
+    /// Whether it says that somebody rings, at the time `now`.
+    fn is_rung(&mut self, now: OffsetDateTime) -> bool {
         let read = |text: &str| OffsetDateTime::parse(text, &Rfc3339).ok();
-        let rung = self.now("ringactionTimestamp", read);
-        rung.is_some_and(|rung| self.bell.is_told(rung))
+        let ring = self.now("ringactionTimestamp", read);
+        // No topic says whether it is over.
+        let ring = ring.map(|at| Ring { at, is_now: None });
+        ring.is_some_and(|ring| self.bell.is_told(ring, now))
     }
 
     /// Answer those whose time is over at `now`.
@@ -325,8 +327,11 @@ impl Devices {
             }
             _ => device.says(name, text, message.retained),
         }
-        if name == "ringactionTimestamp" && device.is_rung() {
-            self.board.lock().rings(Source::Itself, id)?;
+        if name == "ringactionTimestamp" {
+            let mut board = self.board.lock();
+            if device.is_rung(board.now()) {
+                board.rings(Source::Itself, id)?;
+            }
         }
         self.show(id)
     }

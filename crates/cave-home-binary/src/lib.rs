@@ -59,6 +59,7 @@ pub mod cli;
 pub mod config;
 pub mod configuration;
 pub mod copies;
+pub mod found;
 pub mod health;
 mod household;
 pub mod http;

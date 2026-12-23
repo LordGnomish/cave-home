@@ -149,6 +149,11 @@ impl Board {
         place.show(&self.home, &self.looks, false)
     }
 
+    /// What the clock of the home says.
+    pub fn now(&self) -> OffsetDateTime {
+        self.home.clock().now()
+    }
+
     /// Somebody rings at the Opener `id`, as `source` says.
     ///
     /// # Errors

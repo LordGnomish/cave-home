@@ -37,7 +37,9 @@ impl Adapter for Nuki {
         let mut settings = reading.section("nuki", settings).unwrap_or_default();
         // There may be a code that nobody can read. The door is not open to
         // everybody because of that.
-        let is_in_doubt = reading.is_in_doubt("nuki") || reading.is_as_before("nuki");
+        let is_in_doubt = reading.is_in_doubt("nuki")
+            || reading.is_as_before("nuki")
+            || reading.is_misspelt("nuki");
         if settings.unlocking == Unlocking::Free && is_in_doubt {
             settings.unlocking = Unlocking::Never;
         }
@@ -298,6 +300,29 @@ mod tests {
         ] {
             let home = Starts::new("section")?;
             assert_eq!(home.with(text, SECRETS)?, Unlocking::Never, "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_section_whose_name_has_a_slip_leaves_nobody_to_unlock() -> TestResult {
+        for name in ["Nuki", "nukki"] {
+            let home = Starts::new("name")?;
+            let slip = WITH_A_CODE.replace("nuki", name);
+            assert_eq!(home.with(&slip, SECRETS)?, Unlocking::Never, "{name}");
+            assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+            assert_eq!(home.with(&slip, SECRETS)?, Unlocking::Never, "{name}");
+            // The code stands in the one that nobody reads.
+            let both = format!("nuki: {{listen_port: 8124}}\n{slip}");
+            assert_eq!(home.with(&both, SECRETS)?, Unlocking::Never, "{name}");
+        }
+        // These are no slips.
+        for other in ["hue", "knx"] {
+            let home = Starts::new("name")?;
+            let text = format!("{other}: {{}}\n");
+            assert_eq!(home.with(&text, SECRETS)?, Unlocking::Free, "{other}");
+            let text = format!("{text}{WITH_A_CODE}");
+            assert_eq!(home.with(&text, SECRETS)?, the_code()?, "{other}");
         }
         Ok(())
     }
