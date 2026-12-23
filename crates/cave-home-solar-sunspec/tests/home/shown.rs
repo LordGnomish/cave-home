@@ -273,7 +273,8 @@ async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
     };
     let device = Device::plug_in().await?;
     device.put(1, BASE, &with_battery(0, 700));
-    // One without a battery, and one of somebody else with four strings.
+    // One without a battery, one of somebody else with four strings, and one
+    // that tells of two strings only.
     let four = [(1, 1000), (2, 2000), (3, 3000), (4, 4000)];
     let others = Chain::new()
         .who("Fronius", "Primo", "F-2")
@@ -282,6 +283,10 @@ async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
         .who("Sunmaker", "Large", "S-4")
         .model(103, &inverter(10, 1000, RUNNING))
         .model(160, &modules(&four))
+        .model(124, &storage)
+        .who("Fronius", "Small", "F-3")
+        .model(103, &inverter(10, 1000, RUNNING))
+        .model(160, &modules(&four[..2]))
         .model(124, &storage)
         .end();
     device.put(2, BASE, &others);
@@ -295,6 +300,7 @@ async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
         ("sensor.gen24_battery_discharging_energy_total", "35"),
         ("sensor.primo_string_4_power", "4"),
         ("sensor.large_string_4_power", "4"),
+        ("sensor.small_string_2_power", "2"),
     ])
     .await?;
     assert_eq!(home.state("sensor.gen24_string_3_power"), None);

@@ -274,6 +274,13 @@ fn a_small_counter_that_is_back_where_it_was_has_not_counted_its_life() {
     assert!(counter.sum().abs() < 1e-9, "{}", counter.sum());
     counter.hear(803.0, evening + time::Duration::hours(11));
     assert!((counter.sum() - 2.0).abs() < 1e-9, "{}", counter.sum());
+    // It may be back with a little less, and one that is not back has counted.
+    for (value, counted) in [(790.0, 0.0), (25.0, 25.0)] {
+        let mut counter = Counter::from(800.0, evening);
+        counter.hear(0.0, evening);
+        counter.hear(value, evening + time::Duration::hours(10));
+        assert!((counter.sum() - counted).abs() < 1e-9, "{}", counter.sum());
+    }
     // One that begins again every night comes there step by step.
     let mut counter = Counter::from(30.0, evening);
     for energy in [0.0, 10.0, 20.0, 29.0, 31.0] {
