@@ -190,8 +190,8 @@
 //! hour, of the quarter of an hour at which it begins, written as a time; a `1` if the number was known all the time, or a `0` and
 //! for how many milliseconds in 22 bits; how often it changed, written as a
 //! time; and four numbers: the average, the smallest, the largest and the
-//! growth of a meter, or how far the directions of an angle agree, from 0 to
-//! 1. Each of these five goes on from its own one before. The
+//! growth of a meter or, of an angle, how far its directions agree (0 to 1).
+//! Each of these five goes on from its own one before. The
 //! average is rounded to two decimals more than the device says.
 
 mod bits;
