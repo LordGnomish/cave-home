@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Things that the home shows and cannot ask for anything yet: the modules
+//! How valves, texts, dates and times, updates, water heaters, alarms and media
+//! players are: the modules
 //! of these names in `components/esphome`, and `__init__.py` of the
 //! components.
 
@@ -16,6 +17,17 @@ use crate::messages::{
 use cave_home_hub::Attributes;
 use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat};
 use serde_json::json;
+
+/// The modes of a water heater, in the order of their numbers.
+pub const HEATS: [&str; 7] = [
+    "off",
+    "eco",
+    "electric",
+    "performance",
+    "high_demand",
+    "heat_pump",
+    "gas",
+];
 
 /// The word for `number`, if there is one.
 fn word(words: &[&str], number: i32) -> Option<String> {
@@ -63,12 +75,16 @@ pub fn text(
     state: Option<&TextStateResponse>,
     attributes: &mut Attributes,
 ) -> Option<String> {
-    let mode = if listed.mode == 1 { "password" } else { "text" };
+    let is_password = listed.mode == 1;
+    let mode = if is_password { "password" } else { "text" };
     set(attributes, "mode", json!(mode));
     set(attributes, "min", json!(listed.min_length));
     set(attributes, "max", json!(listed.max_length));
     set(attributes, "pattern", json!(listed.pattern));
-    Some(state.filter(|is| !is.missing_state)?.state.clone())
+    // A state is on the page and in the history, and a password belongs in
+    // neither. Home Assistant shows it.
+    let state = state.filter(|is| !is.missing_state && !is_password)?;
+    Some(state.state.clone())
 }
 
 pub fn date(state: Option<&DateStateResponse>) -> Option<String> {
@@ -151,15 +167,6 @@ pub fn water_heater(
     state: Option<&WaterHeaterStateResponse>,
     attributes: &mut Attributes,
 ) -> Option<String> {
-    const MODES: [&str; 7] = [
-        "off",
-        "eco",
-        "electric",
-        "performance",
-        "high_demand",
-        "heat_pump",
-        "gas",
-    ];
     /// `WaterHeaterFeature` in `model.py`
     const CAN_BE_AWAY: u32 = 1 << 3;
     const CAN_BE_OFF: u32 = 1 << 4;
@@ -176,12 +183,12 @@ pub fn water_heater(
         let value = value.and_then(finite);
         json!(value.map(|value| round_to(value, 1)))
     };
-    let mode = state.and_then(|is| word(&MODES, is.mode));
+    let mode = state.and_then(|is| word(&HEATS, is.mode));
     let mut features = TARGET_TEMPERATURE;
     if !listed.supported_modes.is_empty() {
         features |= OPERATION_MODE;
         let modes = listed.supported_modes.iter();
-        let modes: Vec<_> = modes.filter_map(|mode| word(&MODES, *mode)).collect();
+        let modes: Vec<_> = modes.filter_map(|mode| word(&HEATS, *mode)).collect();
         set(attributes, "operation_list", json!(modes));
         set(attributes, "operation_mode", json!(mode));
     }

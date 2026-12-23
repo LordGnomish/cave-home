@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The home from its start to its stop.
 
+use crate::abilities::AbilitiesFile;
 use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::entity::Adapter;
@@ -31,7 +32,7 @@ const SOON: Duration = Duration::from_secs(1);
 
 /// How long the stop waits for a task that does not let go of its thread. It
 /// is as long as device messaging waits for a device that does not read.
-const PATIENCE: Duration = Duration::from_secs(5);
+pub const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The settings of a home.
 ///
@@ -39,7 +40,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// zone it goes by the clock given to [`PreparedHome::with_clock`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeConfig {
-    /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it.
+    /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it,
+    /// and what its devices can do.
     pub data_dir: PathBuf,
 }
 
@@ -64,7 +66,7 @@ pub struct PreparedHome(Home);
 
 /// What the clones of a [`Home`] share.
 pub struct Inner {
-    bus: Arc<dyn EventBus>,
+    pub bus: Arc<dyn EventBus>,
     pub states: Arc<StateMachine>,
     pub services: Arc<ServiceRegistry>,
     pub engine: AutomationEngine,
@@ -81,10 +83,30 @@ pub struct Inner {
     /// Told when something may have to be written.
     changed: Arc<Notify>,
     /// `None` once the home has stopped: another one may have the folder.
-    file: Mutex<Option<HomeFile>>,
+    files: Mutex<Option<Files>>,
     file_path: PathBuf,
     /// Where everything runs that the home starts, `None` once it has stopped.
     runtime: Mutex<Option<Runtime>>,
+}
+
+/// What the home writes.
+struct Files {
+    names: HomeFile,
+    abilities: AbilitiesFile,
+}
+
+impl Files {
+    /// Have what is `known` in them. The error is that of the names and rooms:
+    /// the home does well without the other one.
+    fn save(&mut self, known: &RwLock<Known>) -> io::Result<()> {
+        let (names, abilities) = {
+            let known = known.read();
+            (known.to_stored(), known.able())
+        };
+        let saved = self.names.save(names);
+        self.abilities.save(abilities);
+        saved
+    }
 }
 
 impl Home {
@@ -111,9 +133,11 @@ impl Home {
         } else {
             DataFolder::take(config.data_dir)?
         };
-        let (mut file, stored) = HomeFile::open(folder)?;
-        let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
-        file.says(known.to_stored());
+        let (mut names, stored) = HomeFile::open(folder.clone())?;
+        let mut known = Known::from_stored(&stored).ok_or_else(|| names.damaged())?;
+        names.says(known.to_stored());
+        let abilities = AbilitiesFile::open(folder);
+        known.take_up(abilities.says());
         // One thread, as Home Assistant has one event loop. What an adapter
         // does by itself runs where the adapter runs.
         let runtime = Builder::new_multi_thread()
@@ -140,8 +164,8 @@ impl Home {
                 running,
                 tasks,
                 changed: Arc::default(),
-                file_path: file.path().to_owned(),
-                file: Mutex::new(Some(file)),
+                file_path: names.path().to_owned(),
+                files: Mutex::new(Some(Files { names, abilities })),
                 runtime: Mutex::new(Some(runtime)),
             }),
         }))
@@ -161,7 +185,11 @@ impl Home {
     /// Everything the home has started ends, wherever it is, and what has
     /// changed last is written. From then on every change is
     /// [`Refused::Stopped`]; what the home knew can still be read. Another home
-    /// can start with the data folder. A second stop waits for the first and
+    /// can start with the data folder.
+    ///
+    /// Rules for this moment (`trigger: homeassistant`, `event: shutdown`) come
+    /// to their end first, for which the home waits five seconds at most. A
+    /// second stop waits for the first and
     /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
@@ -186,6 +214,8 @@ impl Home {
 
     /// The bus of the home: `state_changed` for every state, `call_service`
     /// for every call, `automation_triggered` for every automation that begins,
+    /// `homeassistant_start` and `homeassistant_started` a moment after the
+    /// start, `homeassistant_stop` before the stop,
     /// and whatever the parts of the program tell each other.
     ///
     /// A listener runs on the thread and inside the call that fires the event,
@@ -296,10 +326,8 @@ fn engine(
         .with_entity_ids(entity_of)
 }
 
-/// The entity that would stand for `automation` in Home Assistant, by which a
-/// rule from there may ask for it. This home has no such entities yet: two
-/// automations with one name get the same id, where Home Assistant numbers the
-/// second one.
+/// The entity that stands for `automation`, by the id it would have in Home
+/// Assistant. The engine numbers those that would get the same.
 fn entity_of(automation: &AutomationConfig) -> String {
     let id = &automation.id;
     let name = automation.alias.as_ref().unwrap_or(id);
@@ -339,16 +367,17 @@ impl PreparedHome {
         home.inner.show_known();
         let is_due = home
             .inner
-            .file
+            .files
             .lock()
             .as_ref()
-            .is_some_and(HomeFile::is_due);
+            .is_some_and(|files| files.names.is_due());
         if is_due {
             home.inner.changed.notify_one();
         }
         let (inner, changed) = (Arc::downgrade(&home.inner), home.inner.changed.clone());
         if let Some(runtime) = home.inner.runtime.lock().as_ref() {
             runtime.spawn(keep(inner, changed));
+            home.inner.serve_rules(runtime);
         }
         home
     }
@@ -399,11 +428,12 @@ impl Inner {
         self.changed.notify_one();
     }
 
-    /// Write what the home knows, if it is not in the file already.
+    /// Write what the home knows, if it is not in its files already.
     fn save(&self) -> io::Result<()> {
-        let mut file = self.file.lock();
-        let known = self.known.read().to_stored();
-        file.as_mut().map_or(Ok(()), |file| file.save(known))
+        let mut place = self.files.lock();
+        place
+            .as_mut()
+            .map_or(Ok(()), |files| files.save(&self.known))
     }
 
     /// See [`Home::stop`]. The error is that of the last write.
@@ -413,6 +443,7 @@ impl Inner {
         let Some(runtime) = place.take() else {
             return Ok(());
         };
+        self.tell_the_stop(&runtime);
         // The change that is being made comes to its end first.
         self.running.lock().set(false);
         let rules = std::mem::take(&mut *self.rules.lock());
@@ -422,7 +453,7 @@ impl Inner {
         let adapters = std::mem::take(&mut *self.adapters.lock());
         drop(adapters);
         let saved = self.save();
-        *self.file.lock() = None;
+        *self.files.lock() = None;
         drop(place);
         saved
     }

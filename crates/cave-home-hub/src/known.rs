@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home knows whether a device is there or not: its rooms, devices and
-//! entities. It is what [`crate::storage`] keeps.
+//! entities. It is what [`crate::storage`] keeps, and what the entities can do,
+//! which [`crate::abilities`] keeps.
 //!
 //! The registries are those of cave-home-core. They know nothing of each
 //! other, so what concerns more than one of them is here: the device of an
 //! entity goes with its last entity, and a room that is removed leaves its
-//! things without one.
+//! things without one. What an adapter has taken out is remembered
+//! ([`crate::removed`]).
 
+use crate::abilities::{self, Able};
+use crate::removed::{Removed, RemovedEntity};
 use crate::storage::{Identity, Stored, StoredDevice, StoredEntity, StoredRoom};
-use crate::{NewEntity, Refused};
+use crate::{Attributes, NewEntity, Refused};
 use cave_home_automation::state::{split_entity_id, valid_domain};
 use cave_home_core::area_registry::{AreaError, AreaUpdate};
 use cave_home_core::device_registry::DeviceUpdate;
@@ -28,11 +32,18 @@ pub struct Known {
     /// What its adapter calls each entity, by entity id. The registry has the
     /// name a person gives and no other.
     names: HashMap<String, String>,
+    /// What each entity can do, by entity id, if it has said anything.
+    abilities: HashMap<String, Attributes>,
+    /// What is not here at the moment, and what it is when it is back.
+    removed: Removed,
 }
 
 impl Known {
     /// The id of the entity `new`: the one it had when it was added before, or
     /// a new one made from its name. Its device is registered as well.
+    ///
+    /// One that has been [set aside](Self::set_aside) has its name and its room
+    /// again, and its id if nothing else has got that meanwhile.
     ///
     /// # Errors
     /// `new` is not told from other entities, or its device from other
@@ -55,17 +66,39 @@ impl Known {
             Some(device) => Some(self.add_device(&platform, device)?),
             None => None,
         };
+        let is_known = self
+            .entities
+            .get_entity_id(&domain, &platform, &unique_id)
+            .is_some();
+        let before = if is_known {
+            None
+        } else {
+            self.removed.take_entity(&domain, &platform, &unique_id)
+        };
+        let is_free = |before: &&RemovedEntity| self.entities.get(before.entity_id()).is_none();
+        let its_own = before.as_ref().filter(is_free);
+        let object_id = its_own
+            .and_then(RemovedEntity::object_id)
+            .map_or_else(|| object_id(&name, &platform, &unique_id), str::to_owned);
         let entry = self.entities.get_or_create(
             &domain,
             &platform,
             &unique_id,
             EntityCreate {
-                suggested_object_id: Some(object_id(&name, &platform, &unique_id)),
+                suggested_object_id: Some(object_id),
                 device_id: device_id.clone(),
                 ..EntityCreate::default()
             },
         );
         let id = entry.entity_id.clone();
+        if let Some(before) = before {
+            let changes = EntityUpdate {
+                name: Some(given(before.given_name.as_deref())),
+                area_id: Some(self.if_there(before.room)),
+                ..EntityUpdate::default()
+            };
+            let _ = self.entities.update(&id, changes);
+        }
         self.names.insert(id.clone(), name.trim().to_owned());
         if device_id.is_some() && device_id != entry.device_id {
             self.move_to_device(entry, device_id);
@@ -79,7 +112,7 @@ impl Known {
     /// `info` that the home knows says which device this is; what belongs to
     /// another one stays there. The registry would give it to both, and could
     /// then take either of them for this device.
-    fn add_device(&self, platform: &str, mut info: DeviceInfo) -> Result<String, Refused> {
+    fn add_device(&mut self, platform: &str, mut info: DeviceInfo) -> Result<String, Refused> {
         if info.identifiers.is_empty() && info.connections.is_empty() {
             return Err(Refused::DeviceWithoutIdentity);
         }
@@ -89,6 +122,12 @@ impl Known {
             .map(|identifier| self.device_with(Some(identifier), None))
             .chain(connections.map(|connection| self.device_with(None, Some(connection))))
             .find_map(|device| device);
+        let before = if known.is_some() {
+            None
+        } else {
+            let (identifiers, connections) = (&info.identifiers, &info.connections);
+            self.removed.take_device(identifiers, connections)
+        };
         let is_free = |device: Option<String>| device.is_none() || device == known;
         info.identifiers
             .retain(|identifier| is_free(self.device_with(Some(identifier), None)));
@@ -104,12 +143,26 @@ impl Known {
         // only (`helpers/device_registry.py`, release 2026.5.2).
         info.suggested_area = info
             .suggested_area
-            .filter(|_| known.is_none())
+            .filter(|_| known.is_none() && before.is_none())
             .and_then(|name| self.area_called(name.trim()));
-        self.devices
+        let device = self
+            .devices
             .get_or_create(platform, &info)
-            .map(|device| device.id)
-            .map_err(|_| Refused::DeviceWithoutIdentity)
+            .map_err(|_| Refused::DeviceWithoutIdentity)?;
+        if let Some(before) = before {
+            let changes = DeviceUpdate {
+                name_by_user: Some(given(before.given_name.as_deref())),
+                area_id: Some(self.if_there(before.room)),
+                ..DeviceUpdate::default()
+            };
+            let _ = self.devices.update(&device.id, changes);
+        }
+        Ok(device.id)
+    }
+
+    /// `room`, unless there is no such room any more.
+    fn if_there(&self, room: Option<String>) -> Option<String> {
+        room.filter(|id| self.areas.get(id).is_some())
     }
 
     /// The id of the device with this identifier or this connection.
@@ -143,7 +196,7 @@ impl Known {
         let _ = self.entities.remove(&entry.entity_id);
         self.put(&RegistryEntry { device_id, ..entry });
         if let Some(device) = before {
-            self.remove_device_if_empty(&device);
+            let _ = self.remove_device_if_empty(&device);
         }
     }
 
@@ -172,26 +225,49 @@ impl Known {
         made.entity_id
     }
 
-    /// Remove the entity `entity_id`, and its device if that was the last one.
+    /// Remove the entity `entity_id` for good, and its device if that was the
+    /// last one.
     ///
     /// # Errors
     /// There is no such entity.
     pub fn remove(&mut self, entity_id: &str) -> Result<(), Refused> {
-        let removed = self
-            .entities
-            .remove(entity_id)
-            .ok_or_else(|| Refused::NoEntity(entity_id.to_owned()))?;
-        self.names.remove(entity_id);
-        if let Some(device) = removed.device_id {
-            self.remove_device_if_empty(&device);
+        self.take_out(entity_id).map(drop)
+    }
+
+    /// The same for one that may come back. [`add`](Self::add) knows it then,
+    /// and its device.
+    ///
+    /// # Errors
+    /// There is no such entity.
+    pub fn set_aside(&mut self, entity_id: &str) -> Result<(), Refused> {
+        let (entity, device) = self.take_out(entity_id)?;
+        self.removed.note_entity(entity);
+        if let Some(device) = device {
+            self.removed.note_device(device);
         }
         Ok(())
     }
 
-    fn remove_device_if_empty(&self, device_id: &str) {
-        if self.entities.entities_for_device(device_id).is_empty() {
-            let _ = self.devices.remove(device_id);
-        }
+    /// Take the entity `entity_id` out, and its device if that was the last
+    /// one. Returns both.
+    fn take_out(
+        &mut self,
+        entity_id: &str,
+    ) -> Result<(RegistryEntry, Option<DeviceEntry>), Refused> {
+        let entity = self
+            .entities
+            .remove(entity_id)
+            .ok_or_else(|| Refused::NoEntity(entity_id.to_owned()))?;
+        self.names.remove(entity_id);
+        self.abilities.remove(entity_id);
+        let device = entity.device_id.as_deref();
+        let device = device.and_then(|device| self.remove_device_if_empty(device));
+        Ok((entity, device))
+    }
+
+    fn remove_device_if_empty(&self, device_id: &str) -> Option<DeviceEntry> {
+        let is_empty = self.entities.entities_for_device(device_id).is_empty();
+        is_empty.then(|| self.devices.remove(device_id)).flatten()
     }
 
     /// What a person sees as the name of `entity_id`: the one a person has
@@ -204,6 +280,20 @@ impl Known {
                 .filter(|name| !name.is_empty())
                 .cloned()
         })
+    }
+
+    /// What the entity `entity_id` can do, as it has said last.
+    pub fn abilities(&self, entity_id: &str) -> Attributes {
+        self.abilities.get(entity_id).cloned().unwrap_or_default()
+    }
+
+    /// Have `abilities` as what the entity `entity_id` can do.
+    pub fn set_abilities(&mut self, entity_id: &str, abilities: Attributes) {
+        if abilities.is_empty() {
+            self.abilities.remove(entity_id);
+        } else {
+            self.abilities.insert(entity_id.to_owned(), abilities);
+        }
     }
 
     /// Have a person's `name` for the entity `entity_id`, or none.
@@ -336,7 +426,7 @@ impl Known {
     ///
     /// # Errors
     /// There is no such room.
-    pub fn remove_area(&self, id: &str) -> Result<(), Refused> {
+    pub fn remove_area(&mut self, id: &str) -> Result<(), Refused> {
         self.areas
             .delete(id)
             .ok_or_else(|| Refused::NoRoom(id.to_owned()))?;
@@ -348,6 +438,7 @@ impl Known {
                 self.place_entity(&entity.entity_id, None)?;
             }
         }
+        self.removed.forget_room(id);
         Ok(())
     }
 
@@ -409,7 +500,35 @@ impl Known {
         devices.sort_by(|a, b| {
             (&a.identifiers, &a.connections).cmp(&(&b.identifiers, &b.connections))
         });
-        Stored::new(rooms, devices, entities.remove(&None).unwrap_or_default())
+        let entities = entities.remove(&None).unwrap_or_default();
+        Stored::new(rooms, devices, entities, self.removed.clone())
+    }
+
+    /// What the entities can do, for the file.
+    pub fn able(&self) -> Vec<Able> {
+        let entities = self.entities.list().into_iter();
+        let able = entities.filter_map(|entity| {
+            let can = self.abilities.get(&entity.entity_id)?.clone();
+            Some(Able {
+                platform: entity.platform,
+                domain: entity.domain,
+                unique_id: entity.unique_id,
+                can,
+            })
+        });
+        able.collect()
+    }
+
+    /// Take up what the file says about the entities there are.
+    pub fn take_up(&mut self, able: &[Able]) {
+        for one in able {
+            let id = self
+                .entities
+                .get_entity_id(&one.domain, &one.platform, &one.unique_id);
+            if let Some(id) = id {
+                self.set_abilities(&id, abilities::of(&one.domain, &one.can));
+            }
+        }
     }
 
     /// What `stored` says, `None` if it says something a home does not know:
@@ -418,6 +537,7 @@ impl Known {
     pub fn from_stored(stored: &Stored) -> Option<Self> {
         let mut known = Self {
             areas: areas_from(&stored.rooms)?,
+            removed: stored.removed.clone(),
             ..Self::default()
         };
         let mut ids = Vec::with_capacity(stored.devices.len());

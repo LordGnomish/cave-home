@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! From the bus to the recorder, without the bus ever waiting for a disk.
 
-use crate::store::Description;
+use crate::store::{Description, Value};
+
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// What the bus has said about an entity.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     pub entity_id: Arc<str>,
     /// When, by the clock that nobody sets.
@@ -15,6 +16,8 @@ pub struct Report {
     /// `None` when the entity was removed.
     pub state: Option<Arc<str>>,
     pub description: Arc<Description>,
+    /// The attributes that are kept, as far as it has them.
+    pub parts: Vec<(&'static str, Value)>,
 }
 
 #[derive(Debug, Default)]

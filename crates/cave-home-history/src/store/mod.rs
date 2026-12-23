@@ -51,11 +51,25 @@
 //! writes about 50 million bytes (calculated from the above), and loses up to
 //! ten seconds in a power cut.
 //!
+//! What a page asks ([`History::page`]) was measured with a year of 200
+//! sensors, 100 lamps and 20 doors on a computer that was slowed down ten
+//! times, to about what a small one of the size of a card does: a page took
+//! 0.17 seconds at most, the averages of a day of all sensors one second.
+//!
+//! # Attributes
+//!
+//! An attribute that people look at over time, the brightness of a light say,
+//! has a history like that of an entity, under the id of its entity, a `#` and
+//! its name: `light.hall#brightness`. [`History::entities`] and
+//! [`History::events`] leave these out, [`History::attributes`] names them.
+//!
 //! # Times
 //!
 //! All times are milliseconds since 1970 in UTC. A day in a file is a day in
 //! UTC; days in the time zone of the home are a matter of the question
-//! ([`Zone`]). An entity never has two states in the same millisecond.
+//! ([`Zone`]). The hours of the averages are those of the home
+//! ([`Settings::zone`]), which begin at half past where the clock is half an
+//! hour off; midnight in UTC cuts such an hour in two. An entity never has two states in the same millisecond.
 //!
 //! # The files
 //!
@@ -84,8 +98,9 @@
 //! and the folder is brought to the disk. Bytes 4 to 7 of every file are the
 //! version, two bytes, and the same with every bit turned round, in every
 //! version there will be. A program that finds a newer version than its own
-//! changes nothing and says so ([`HistoryError::Newer`]). The only version so
-//! far is 1.
+//! changes nothing and says so ([`HistoryError::Newer`]). This one writes
+//! version 2 and reads version 1, in which there was no record of the kind 7
+//! and hours were counted in whole ones.
 //!
 //! ## A log
 //!
@@ -114,6 +129,7 @@
 //! | 4 | a decimal number: entity, time, how many decimals in a byte, its digits as a signed number |
 //! | 5 | another number: entity, time, the eight bytes of an `f64` |
 //! | 6 | a word: entity, time, a text |
+//! | 7 | an entity has another id, or none any more: a number, 0, the id as a text, the new one or an empty text; it is about all that was told before, and about the files with a lower number than that |
 //!
 //! where a time is a signed number, the difference to the time before in the
 //! same record.
@@ -170,11 +186,12 @@
 //! - `111`, how many zeros come before the bits that differ and how many these
 //!   are less one, in six bits each, and these bits.
 //!
-//! An average is the number of its five minutes or its hour since 1970,
-//! written as a time; a `1` if the number was known all the time, or a `0` and
+//! An average is the number of its five minutes since 1970 or, for one of an
+//! hour, of the quarter of an hour at which it begins, written as a time; a `1` if the number was known all the time, or a `0` and
 //! for how many milliseconds in 22 bits; how often it changed, written as a
 //! time; and four numbers: the average, the smallest, the largest and the
-//! growth of a meter. Each of these five goes on from its own one before. The
+//! growth of a meter or, of an angle, how far its directions agree (0 to 1).
+//! Each of these five goes on from its own one before. The
 //! average is rounded to two decimals more than the device says.
 
 mod bits;
@@ -183,6 +200,7 @@ mod disk;
 mod history;
 mod hot;
 mod log;
+mod page;
 mod query;
 mod segment;
 mod tidy;
@@ -194,8 +212,9 @@ mod zone;
 mod tests;
 
 pub use history::{FOLDER_NAME, History};
+pub use page::{Amount, Moment, NoSpan, Page, Series, Span, Stretch};
 pub use query::{Entity, EntityStates, Event, Known, Point, StateAt, Statistics};
-pub use value::{Change, Description, Entry, Number, Value};
+pub use value::{Change, Description, Entry, LAST_RESET, Number, Value, part, split};
 pub use zone::{Period, Zone};
 
 use crate::retention::{RetentionPolicy, Tier};
@@ -206,6 +225,9 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub keep: Keep,
+    /// The time zone of the home: its days and hours are those of the averages
+    /// that are kept for years.
+    pub zone: Zone,
     /// How many bytes all files together may have. When there are more, the
     /// oldest details go first, then the oldest averages. A little more is
     /// possible for a moment: a day is written anew before it is removed.
@@ -220,6 +242,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keep: Keep::default(),
+            zone: Zone::utc(),
             limit: 2_000_000_000,
             keep_free: 100_000_000,
         }
@@ -297,6 +320,14 @@ pub enum HistoryError {
         folder.display()
     )]
     NotSaved { folder: PathBuf, reason: io::Error },
+    /// Not all files have the new id of an entity, or some have one yet that
+    /// was taken out.
+    #[error(
+        "the history of your home in `{}` could not be changed completely ({reason}) — it goes \
+         on by itself as soon as that is possible",
+        folder.display()
+    )]
+    NotMoved { folder: PathBuf, reason: io::Error },
     /// The operating system gave the history no thread to run on.
     #[error("this computer could not start the history of your home ({0})")]
     NoThread(io::Error),

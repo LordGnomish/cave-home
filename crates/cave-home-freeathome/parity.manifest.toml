@@ -23,10 +23,10 @@ ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 
 [ratios]
-# An estimate: 24 of the about 35 kinds of channel the MIT integration knows,
+# An estimate: 28 of the about 35 kinds of channel the MIT integration knows,
 # and all of the interface but virtual devices.
-fill_ratio          = 0.65
-fill_ratio_basis    = "configuration, commands, WebSocket, the certificate, reconnecting; switches, dimmers, covers, thermostats, sensors, doors, triggers, wall switches with names and rooms; tested against an access point written for the tests"
+fill_ratio          = 0.75
+fill_ratio_basis    = "configuration, commands, WebSocket, the certificate, reconnecting; switches, dimmers, covers, thermostats, valves, sensors, doors, triggers, wall switches with names and rooms; tested against an access point written for the tests"
 test_port_ratio     = 0.0   # tests designed from the documentation
 adr_justified_ratio = 1.00  # every [[unmapped]] entry carries both priority and note
 honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
@@ -79,7 +79,7 @@ note = "There an unknown switch or thermostat is off. Here it is unknown."
 
 [[deviation]]
 area = "Stopping a blind"
-note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has been told to move can be stopped before it has said that it moves, and only once: a second stop is a step of the slats."
+note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has been told to move can be stopped before it has said that it moves, and several stops within three seconds are one: a second stop is a step of the slats."
 
 [[deviation]]
 area = "Slats"
@@ -109,9 +109,9 @@ priority = "permanent"
 note     = "The vendor's documentation says that the local API cannot do it: a scene is linked with a switch in the app. A Trigger channel is a button."
 
 [[unmapped]]
-area     = "Colours, fans and air conditioners, heating and cooling valves, air quality, energy, media players, forced positions, blocking a movement detector, LEDs of wall switches, dry-contact and M-Wire inputs"
+area     = "Colours, fans and air conditioners, energy, media players, forced positions, blocking a movement detector, LEDs of wall switches, dry-contact and M-Wire inputs"
 priority = "phase-2"
-note     = "Functions the table in cave-home-free-home does not know are left out."
+note     = "Neither the public documentation nor the MIT client says what the values of colours and fans mean. Functions the table in cave-home-free-home does not know are left out."
 
 [[unmapped]]
 area     = "Virtual devices of our own (PUT virtualdevice)"

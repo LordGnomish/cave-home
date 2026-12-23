@@ -18,7 +18,7 @@ use reqwest::header::{
     AUTHORIZATION, CONNECTION, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
     SEC_WEBSOCKET_VERSION, UPGRADE,
 };
-use reqwest::{StatusCode, Upgraded, Url};
+use reqwest::{StatusCode, Upgraded};
 use serde_json::Value as Json;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
-use crate::config::ClientConfig;
+use crate::config::{ClientConfig, without_sign_in};
 use crate::error::{FreeAtHomeError, Result};
 use crate::event::{FreeAtHomeEvent, parse_ws_frame};
 use crate::metrics::Metrics;
@@ -78,12 +78,17 @@ impl FreeAtHomeClient {
     /// Build a client from a connection config, for the access point with this
     /// `certificate`.
     pub fn new(config: ClientConfig, certificate: &Arc<AccessPointCertificate>) -> Result<Self> {
-        let host = config.host();
-        let is_plain = !host.is_empty() && !host.contains(['/', '\\', '?', '#', '@']);
-        Url::parse(&config.rest_base_url())
-            .ok()
-            .filter(|url| is_plain && url.has_host())
-            .ok_or_else(|| FreeAtHomeError::Config(format!("`{}` is no address", config.host())))?;
+        if !config.has_address() {
+            let host = without_sign_in(config.host());
+            return Err(FreeAtHomeError::Config(if config.host().contains('@') {
+                format!(
+                    "the name and the password have no place in the address `{host}`: they are \
+                     settings of their own"
+                )
+            } else {
+                format!("`{host}` is no address")
+            }));
+        }
         let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
             .use_preconfigured_tls(certificate.client().map_err(failed)?)
@@ -249,7 +254,9 @@ impl FreeAtHomeClient {
         let request = RestRequest::set_datapoint(&uuid, serial, channel, datapoint, value);
         let answer: Json = serde_json::from_str(&self.send_rest(request).await?)?;
         // `{"<uuid>": {"result": "OK"}}`
-        let result = answer[&uuid]["result"].as_str().unwrap_or_default();
+        let result = answer[&uuid]["result"]
+            .as_str()
+            .ok_or_else(|| FreeAtHomeError::Decode("the answer has no result".to_string()))?;
         if result.eq_ignore_ascii_case("ok") {
             Ok(())
         } else {
@@ -318,6 +325,9 @@ async fn read(mut response: reqwest::Response) -> Result<String> {
         return Err(FreeAtHomeError::Auth(format!(
             "SysAP rejected credentials ({status})"
         )));
+    }
+    if status.is_server_error() {
+        return Err(FreeAtHomeError::Failed(format!("SysAP returned {status}")));
     }
     if !status.is_success() {
         return Err(FreeAtHomeError::Refused(format!("SysAP returned {status}")));

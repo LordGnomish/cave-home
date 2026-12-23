@@ -10,6 +10,7 @@ use crate::codes::SetupCode;
 use crate::error::{MatterError, Result};
 use crate::session::Timing;
 use mdns_sd::{IfKind, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
@@ -20,6 +21,9 @@ use tokio::task::JoinHandle;
 /// How many devices of each kind are kept. Everybody in the network can say
 /// that he is one.
 const MOST: usize = 1024;
+
+/// How many milliseconds are believed that a device has to be waited for.
+const SLOWEST: u32 = 5000;
 
 /// What a device can say about itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,11 +60,12 @@ impl Announcement {
         self.text.get(name)?.parse().ok()
     }
 
-    /// How fast it answers (4.3.4).
+    /// How fast it answers (4.3.4). Everybody can say this. When there is a
+    /// session, the device says it once more itself.
     #[must_use]
     pub fn timing(&self) -> Timing {
         let known = Timing::default();
-        let number = |name, known: u32| self.number(name).unwrap_or(known).min(Timing::LONGEST);
+        let number = |name, known: u32| self.number(name).unwrap_or(known).min(SLOWEST);
         Timing {
             idle_ms: number("SII", known.idle_ms),
             active_ms: number("SAI", known.active_ms),
@@ -110,6 +115,8 @@ type Seen = BTreeMap<(Kind, String), Announcement>;
 #[derive(Clone)]
 pub struct Network {
     seen: Arc<watch::Sender<Seen>>,
+    /// How the names of the members begin that are kept, if not all are.
+    only: Arc<Mutex<Option<String>>>,
     /// Kept for as long as somebody asks for devices.
     looking: Option<Arc<Looking>>,
 }
@@ -144,6 +151,7 @@ impl Network {
     pub fn by_hand() -> Self {
         Self {
             seen: Arc::new(watch::Sender::new(Seen::new())),
+            only: Arc::default(),
             looking: None,
         }
     }
@@ -178,15 +186,15 @@ impl Network {
         };
         for kind in Kind::ALL {
             let events = looking.daemon.browse(kind.service()).map_err(failed)?;
-            let seen = network.seen.clone();
+            let seen = network.clone();
             looking.tasks.push(tokio::spawn(async move {
                 while let Ok(event) = events.recv_async().await {
                     match event {
                         ServiceEvent::ServiceResolved(service) => {
-                            put(&seen, kind, announcement(&service));
+                            seen.announce(kind, announcement(&service));
                         }
                         ServiceEvent::ServiceRemoved(_, name) => {
-                            remove(&seen, kind, instance(&name));
+                            seen.is_gone(kind, instance(&name));
                         }
                         _ => {}
                     }
@@ -199,7 +207,23 @@ impl Network {
 
     /// A device has said that it is there.
     pub fn announce(&self, kind: Kind, device: Announcement) {
-        put(&self.seen, kind, device);
+        let name = device.instance.to_ascii_uppercase();
+        let is_ours = |home: &String| name.starts_with(home);
+        if kind == Kind::Waiting || self.only.lock().as_ref().is_none_or(is_ours) {
+            put(&self.seen, kind, device);
+        }
+    }
+
+    /// Keep only the members of the home `home` from now on. A device has a
+    /// name for each home it is in, and those of the others are of no use.
+    pub fn keep_only(&self, home: u64) {
+        let ours = format!("{home:016X}-");
+        self.seen.send_if_modified(|seen| {
+            let before = seen.len();
+            seen.retain(|(kind, name), _| *kind == Kind::Waiting || name.starts_with(&ours));
+            seen.len() != before
+        });
+        *self.only.lock() = Some(ours);
     }
 
     /// A device has said that it is not there any more.
@@ -236,7 +260,8 @@ impl Network {
 fn put(seen: &watch::Sender<Seen>, kind: Kind, device: Announcement) {
     let key = (kind, device.instance.to_ascii_uppercase());
     seen.send_if_modified(|seen| {
-        let is_full = seen.len() >= MOST && !seen.contains_key(&key);
+        let is_full = !seen.contains_key(&key)
+            && seen.keys().filter(|(other, _)| *other == kind).count() >= MOST;
         if is_full || device.addresses.is_empty() || seen.get(&key) == Some(&device) {
             return false;
         }

@@ -11,16 +11,13 @@
 //! moment, and up to date a second after something has changed.
 
 use crate::log::one_line;
-use cave_home_hub::{FILE_NAME, HomeError};
+use cave_home_hub::{FILE_NAME, FILE_VERSION, HomeError};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-
-/// The version of the file whose fields are known here.
-const VERSION: u64 = 1;
 
 /// What `cave-home devices` says about the home with its data in `data_dir`.
 ///
@@ -44,7 +41,9 @@ pub fn list(data_dir: &Path) -> Result<String, String> {
     };
     let known: Value = serde_json::from_slice(&content).unwrap_or_default();
     match known.get("version").and_then(Value::as_u64) {
-        Some(version) if version > VERSION => return Err(HomeError::Newer { path }.to_string()),
+        Some(version) if version > FILE_VERSION => {
+            return Err(HomeError::Newer { path }.to_string());
+        }
         _ => {}
     }
     let Some(devices) = devices(&known) else {

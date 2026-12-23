@@ -3,60 +3,150 @@
 //!
 //! Uses [`minijinja`] (Rust crate) as the Jinja2-class engine and
 //! registers the HA-flavoured globals/filters listed in
-//! [`Template::register_extensions`].
+//! `register` in its modules.
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 
+mod dates;
+mod lists;
+mod numbers;
 pub(crate) mod operators;
 pub(crate) mod pieces;
+pub mod places;
 mod python;
+pub(crate) mod seen;
+pub(crate) mod states;
+mod strftime;
+mod text;
+mod times;
+pub(crate) mod value;
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock, Weak};
 
-use minijinja::value::Value as JinjaValue;
+use minijinja::value::{Rest, Value as JinjaValue};
 use minijinja::{Environment, Error as JinjaError, ErrorKind as JinjaErrorKind};
-use parking_lot::RwLock;
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::clock::Clock;
 use crate::error::{HassError, HassResult};
-use crate::num::i64_to_f64;
 use crate::state::StateMachine;
 
-/// Snapshot of a single state for the template environment.
-fn state_to_jinja(state: &crate::state::State) -> JinjaValue {
-    JinjaValue::from_serialize(serde_json::json!({
-        "entity_id": state.entity_id,
-        "domain": state.domain,
-        "object_id": state.object_id,
-        "state": state.state,
-        "attributes": state.attributes,
-        "last_changed": state.last_changed.unix_timestamp(),
-        "last_updated": state.last_updated.unix_timestamp(),
-    }))
+pub(crate) use dates::{Span, Stamp, clock_time};
+pub(crate) use lists::boolean;
+use python::{Answer, Given};
+pub(crate) use text::METHODS;
+
+/// The variables of a template, by their names.
+pub(crate) type Variables = BTreeMap<String, JinjaValue>;
+
+/// The most text a template gives (`MAX_TEMPLATE_OUTPUT`).
+const LONGEST: usize = 256 * 1024;
+
+/// Registers `answer` as a function and as a filter: the first argument is the
+/// value in front of the filter, and `names` are those of the others.
+fn both(
+    env: &mut Environment<'static>,
+    name: &'static str,
+    names: &'static [&'static str],
+    answer: impl Fn(&JinjaValue, &Given) -> Answer + Clone + Send + Sync + 'static,
+) {
+    let filter = answer.clone();
+    env.add_filter(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        filter(&value, &Given::new(given, names)?)
+    });
+    env.add_function(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        answer(&value, &Given::new(given, names)?)
+    });
 }
 
-/// Lookup helper around a (typically shared) [`StateMachine`].
-fn lookup(sm: &Arc<StateMachine>, entity_id: &str) -> Option<crate::state::State> {
-    sm.get(entity_id)
+/// What the templates of a home are run with. A home has one of these for all
+/// of them ([`StateMachine::templates`]).
+pub(crate) struct Templates {
+    /// With the states and the time of the home.
+    whole: OnceLock<Environment<'static>>,
+    /// Without them, for a template that is asked before there is a run.
+    limited: OnceLock<Environment<'static>>,
 }
 
-/// Numeric reading of a non-string template value, shared by the `float`
-/// and `as_timestamp` filters.
-///
-/// A value the engine can hand out as an `i64` — an integer in that
-/// range, a boolean (`1`/`0`, as in Python) or a float holding such an
-/// integer — converts through [`i64_to_f64`]. Every other number, that is
-/// a float such as `3.7` or an integer beyond the `i64` range, is the
-/// `f64` the engine holds or derives for it; non-finite floats are
-/// returned as they are. `None` means the value is not a number at all
-/// (a string, `none`, undefined, a sequence, a map).
-fn number_to_f64(value: &JinjaValue) -> Option<f64> {
-    i64::try_from(value.clone())
-        .map(i64_to_f64)
-        .or_else(|_| f64::try_from(value.clone()))
-        .ok()
+impl std::fmt::Debug for Templates {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Templates").finish_non_exhaustive()
+    }
+}
+
+impl Templates {
+    pub(crate) const fn new() -> Self {
+        Self {
+            whole: OnceLock::new(),
+            limited: OnceLock::new(),
+        }
+    }
+
+    fn get(&self, home: &Arc<StateMachine>, is_limited: bool) -> &Environment<'static> {
+        let place = if is_limited {
+            &self.limited
+        } else {
+            &self.whole
+        };
+        place.get_or_init(|| environment(&Arc::downgrade(home), is_limited))
+    }
+}
+
+/// The functions that need the home, which a limited template does not have.
+pub(crate) const OF_THE_HOME: [&str; 25] = [
+    "area_devices",
+    "area_entities",
+    "area_id",
+    "area_name",
+    "areas",
+    "device_attr",
+    "device_entities",
+    "device_id",
+    "device_name",
+    "expand",
+    "has_value",
+    "is_device_attr",
+    "is_state",
+    "is_state_attr",
+    "now",
+    "relative_time",
+    "state_attr",
+    "states",
+    "time_since",
+    "time_until",
+    "today_at",
+    "utcnow",
+    "as_local",
+    "timestamp_local",
+    "timestamp_custom",
+];
+
+fn environment(home: &Weak<StateMachine>, is_limited: bool) -> Environment<'static> {
+    let mut env = Environment::new();
+    env.set_formatter(|out, _, value| {
+        out.write_str(&value::printed(value))
+            .map_err(JinjaError::from)
+    });
+    env.set_unknown_method_callback(|_, value, name, args| text::method(value, name, args));
+    python::register(&mut env);
+    numbers::register(&mut env);
+    lists::register(&mut env);
+    times::register(&mut env, home);
+    states::register(&mut env, home);
+    places::register(&mut env, home);
+    if is_limited {
+        // Those by the clock alone are there in Home Assistant as well.
+        let is_there =
+            |name: &&str| !matches!(*name, "as_local" | "timestamp_local" | "timestamp_custom");
+        for name in OF_THE_HOME.into_iter().filter(is_there) {
+            env.remove_global(name);
+            env.remove_filter(name);
+            env.remove_test(name);
+        }
+    }
+    env
 }
 
 /// Wrapper around a `minijinja` template string, paired with a state
@@ -65,7 +155,8 @@ fn number_to_f64(value: &JinjaValue) -> Option<f64> {
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template`
 pub struct Template {
     src: String,
-    env: Arc<RwLock<Environment<'static>>>,
+    /// Whether it gets along without the home.
+    is_limited: bool,
     /// Held for callers that need to inspect the bound state machine
     /// (e.g. the engine when re-binding the template at run time).
     state_machine: Arc<StateMachine>,
@@ -92,93 +183,20 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.__init__`
     pub fn new(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
-        let mut env = Environment::new();
-        Self::register_extensions(&mut env, &state_machine);
         Self {
             src: src.into(),
-            env: Arc::new(RwLock::new(env)),
+            is_limited: false,
             state_machine,
         }
     }
 
-    /// Register HA-flavoured globals/filters on a fresh `minijinja::Environment`.
-    ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
-    ///   (`TemplateEnvironment.__init__` — `globals` / `filters` registration)
-    fn register_extensions(env: &mut Environment<'static>, sm: &Arc<StateMachine>) {
-        // states(entity_id) — fetch the bare state value, or all states if no arg.
-        let sm_states = sm.clone();
-        env.add_function(
-            "states",
-            move |args: &[JinjaValue]| -> Result<JinjaValue, JinjaError> {
-                if args.is_empty() {
-                    let snapshot: Vec<JinjaValue> =
-                        sm_states.all(None).iter().map(state_to_jinja).collect();
-                    return Ok(JinjaValue::from(snapshot));
-                }
-                let key = args[0].as_str().ok_or_else(|| {
-                    JinjaError::new(
-                        minijinja::ErrorKind::InvalidOperation,
-                        "states() expects an entity_id string",
-                    )
-                })?;
-                Ok(match lookup(&sm_states, key) {
-                    Some(s) => JinjaValue::from(s.state),
-                    None => JinjaValue::from("unknown"),
-                })
-            },
-        );
-
-        // now() -> ISO-8601 UTC timestamp string
-        env.add_function("now", || -> Result<JinjaValue, JinjaError> {
-            Ok(JinjaValue::from(iso_now()))
-        });
-
-        // today_at(time_str) -> ISO-8601 datetime at today's date + given HH:MM:SS.
-        env.add_function(
-            "today_at",
-            |time_str: &str| -> Result<JinjaValue, JinjaError> {
-                let parts: Vec<&str> = time_str.split(':').collect();
-                let hh = parts
-                    .first()
-                    .and_then(|s| s.parse::<u8>().ok())
-                    .unwrap_or(0);
-                let mm = parts.get(1).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
-                let ss = parts.get(2).and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
-                let now = OffsetDateTime::now_utc();
-                let target = now
-                    .replace_hour(hh)
-                    .and_then(|d| d.replace_minute(mm))
-                    .and_then(|d| d.replace_second(ss))
-                    .map_err(|e| {
-                        JinjaError::new(minijinja::ErrorKind::InvalidOperation, e.to_string())
-                    })?;
-                Ok(JinjaValue::from(iso(target)))
-            },
-        );
-
-        // as_timestamp(value) -> f64 unix timestamp. An ISO 8601 string is
-        // parsed; a number (integer or float) or a numeric string already is
-        // seconds since the epoch; anything else is undefined.
-        env.add_filter(
-            "as_timestamp",
-            |value: JinjaValue| -> Result<JinjaValue, JinjaError> {
-                if let Some(s) = value.as_str() {
-                    if let Ok(parsed) = OffsetDateTime::parse(
-                        s,
-                        &time::format_description::well_known::Iso8601::DEFAULT,
-                    ) {
-                        return Ok(JinjaValue::from(i64_to_f64(parsed.unix_timestamp())));
-                    }
-                    if let Ok(n) = s.parse::<f64>() {
-                        return Ok(JinjaValue::from(n));
-                    }
-                }
-                Ok(number_to_f64(&value).map_or(JinjaValue::UNDEFINED, JinjaValue::from))
-            },
-        );
-
-        python::register(env, sm);
+    /// The same for one that knows neither the states nor the time: it is
+    /// asked once, before anything happens.
+    pub(crate) fn limited(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
+        Self {
+            is_limited: true,
+            ..Self::new(src, state_machine)
+        }
     }
 
     /// Render the template and return the result string.
@@ -187,14 +205,43 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.async_render`
     pub fn render(&self, variables: &Value) -> HassResult<String> {
+        self.print(JinjaValue::from_serialize(variables))
+    }
+
+    /// The value the template gives: a number for `{{ 5 }}`, a list for
+    /// `{{ [1, 2] }}`, and a text for everything that is no value of Python.
+    pub fn render_value(&self, variables: &Value) -> HassResult<Value> {
+        let text = self.render(variables)?;
+        Ok(value::parsed(text.trim()))
+    }
+
+    /// The text the template gives with these variables, without the spaces
+    /// around it.
+    pub(crate) fn text(&self, variables: &Variables) -> HassResult<String> {
+        let text = self.print(JinjaValue::from_serialize(variables))?;
+        Ok(text.trim().to_owned())
+    }
+
+    /// The value in the text the template gives.
+    pub(crate) fn value(&self, variables: &Variables) -> HassResult<Value> {
+        self.text(variables).map(|text| value::parsed(&text))
+    }
+
+    fn print(&self, variables: JinjaValue) -> HassResult<String> {
         let written = operators::write(&self.src).ok_or_else(|| {
             HassError::TemplateError("too many brackets stand inside one another".into())
         })?;
-        self.env
-            .read()
+        let env = self.state_machine.templates();
+        let env = env.get(&self.state_machine, self.is_limited);
+        let text = env
             .template_from_str(&written.template)
-            .and_then(|tmpl| tmpl.render(JinjaValue::from_serialize(variables)))
-            .map_err(|e| HassError::TemplateError(e.to_string()))
+            .and_then(|template| template.render(variables))
+            .map_err(|e| HassError::TemplateError(e.to_string()))?;
+        if text.len() > LONGEST {
+            let long = "the template gives more text than there is room for";
+            return Err(HassError::TemplateError(long.into()));
+        }
+        Ok(text)
     }
 
     /// Render returning the result coerced to a boolean — used by the
@@ -215,39 +262,101 @@ pub(crate) fn is_yes(rendered: &str) -> bool {
 
 /// Whether `text` is a number other than 0 that is written the plain way:
 /// digits, with a sign and a point. `04` and `1e3` are texts for a trigger.
-///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::_IS_NUMERIC`
 fn is_number_but_zero(text: &str) -> bool {
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let has_zero_in_front =
-        digits.starts_with('0') && digits.as_bytes().get(1).is_some_and(u8::is_ascii_digit);
-    let is_plain = digits.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !has_zero_in_front;
-    is_plain && text.parse::<f64>().is_ok_and(|n| n.abs() > 0.0)
+    value::is_plain_number(text) && text.parse::<f64>().is_ok_and(|n| n.abs() > 0.0)
+}
+
+/// `value` with everything that is a template in it replaced by the value it
+/// gives, in the names of its fields as well.
+///
+/// # Upstream: `homeassistant/helpers/template/__init__.py::render_complex`
+pub(crate) fn filled_in(
+    value: &Value,
+    home: &Arc<StateMachine>,
+    variables: &Variables,
+) -> HassResult<Value> {
+    filled(value, &|text| {
+        Template::new(text, home.clone()).value(variables)
+    })
+}
+
+/// [`filled_in`] with templates that know neither the states nor the time.
+pub(crate) fn filled_in_before(
+    value: &Value,
+    home: &Arc<StateMachine>,
+    variables: &Variables,
+) -> HassResult<Value> {
+    filled(value, &|text| {
+        Template::limited(text, home.clone()).value(variables)
+    })
+}
+
+/// The point in time that is written in `text`. One without a zone is that of
+/// the home.
+pub(crate) fn moment_in(text: &str, clock: &Clock) -> Option<OffsetDateTime> {
+    dates::stamp_in(text, clock).map(|stamp| stamp.moment())
+}
+
+fn filled(value: &Value, ask: &dyn Fn(&str) -> HassResult<Value>) -> HassResult<Value> {
+    match value {
+        Value::String(text) if value::is_template(text) => ask(text),
+        Value::Array(items) => {
+            let items = items.iter().map(|item| filled(item, ask));
+            items.collect::<HassResult<_>>().map(Value::Array)
+        }
+        Value::Object(fields) => {
+            let fields = fields.iter().map(|(name, item)| {
+                let name = if value::is_template(name) {
+                    match ask(name)? {
+                        Value::String(name) => name,
+                        other => value::printed(&JinjaValue::from_serialize(other)),
+                    }
+                } else {
+                    name.clone()
+                };
+                Ok((name, filled(item, ask)?))
+            });
+            fields.collect::<HassResult<_>>().map(Value::Object)
+        }
+        other => Ok(other.clone()),
+    }
 }
 
 /// What templates can use, for a look at one before it ever runs. The answers
 /// come from the engine itself, with a home that has no states, so that they
 /// are those a template gets when it runs.
-pub(crate) struct Names(Environment<'static>);
+pub(crate) struct Names {
+    whole: Environment<'static>,
+    limited: Environment<'static>,
+}
 
 impl Names {
     pub(crate) fn new() -> Self {
-        let bus = Arc::new(crate::event_bus::InMemoryEventBus::new());
-        let mut env = Environment::new();
-        Template::register_extensions(&mut env, &Arc::new(StateMachine::new(bus)));
-        Self(env)
+        // Whatever a template asks of a home that is gone is an error, and
+        // not that there is no such name.
+        Self {
+            whole: environment(&Weak::new(), false),
+            limited: environment(&Weak::new(), true),
+        }
+    }
+
+    /// Whether `name` is something a limited template has as well.
+    pub(crate) fn is_limited(&self, name: &str) -> bool {
+        let is_defined = format!("{{{{ {name} is defined }}}}");
+        let has_function = self.limited.render_str(&is_defined, ());
+        has_function.is_ok_and(|answer| answer == "True") || !OF_THE_HOME.contains(&name)
     }
 
     /// The names `src` looks up without having set them itself, functions
     /// among them; `None` if it is not a template that can be read.
     pub(crate) fn looked_up(&self, src: &str) -> Option<BTreeSet<String>> {
-        let template = self.0.template_from_str(src).ok()?;
+        let template = self.whole.template_from_str(src).ok()?;
         Some(template.undeclared_variables(false).into_iter().collect())
     }
 
     /// Whether there is a function or a variable `name`.
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.0
+        self.whole
             .render_str(&format!("{{{{ {name} is defined }}}}"), ())
             .is_ok_and(|answer| answer.eq_ignore_ascii_case("true"))
     }
@@ -268,26 +377,18 @@ impl Names {
 
     /// Whether `src` ends in anything but the error `unknown`.
     fn answers(&self, src: &str, unknown: JinjaErrorKind) -> bool {
-        self.0
+        self.whole
             .render_str(src, ())
             .err()
             .is_none_or(|err| err.kind() != unknown)
     }
 }
 
-fn iso(t: OffsetDateTime) -> String {
-    t.format(&time::format_description::well_known::Iso8601::DEFAULT)
-        .unwrap_or_else(|_| t.unix_timestamp().to_string())
-}
-
-fn iso_now() -> String {
-    iso(OffsetDateTime::now_utc())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::event_bus::InMemoryEventBus;
+    use crate::num::i64_to_f64;
     use std::collections::BTreeMap;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -343,11 +444,16 @@ mod tests {
 
     /// Upstream-test: `tests/helpers/test_template.py::test_now`
     #[test]
-    fn template_now_returns_utc() -> TestResult {
+    fn template_now_is_what_the_clock_of_the_home_shows() -> TestResult {
         let sm = machine_with("light.kitchen", "on", vec![])?;
-        let tmpl = Template::new("{{ now() }}", sm);
-        let rendered = tmpl.render(&Value::Null)?;
-        assert!(rendered.contains('T'));
+        let now = sm.clock().now();
+        let tmpl = Template::new("{{ now().timestamp() }}", sm.clone());
+        let rendered: f64 = tmpl.render(&Value::Null)?.parse()?;
+        assert!((rendered - i64_to_f64(now.unix_timestamp())).abs() < 60.0);
+        let offset = Template::new("{{ now().utcoffset().total_seconds() }}", sm);
+        let rendered: f64 = offset.render(&Value::Null)?.parse()?;
+        let expected = f64::from(now.offset().whole_seconds());
+        assert!((rendered - expected).abs() < 1.0);
         Ok(())
     }
 
@@ -573,8 +679,7 @@ mod tests {
         ])
     }
 
-    /// Every input form `as_timestamp` already converted keeps its result,
-    /// and input that is neither a date string nor a number stays undefined.
+    /// Every input form `as_timestamp` already converted keeps its result.
     #[test]
     fn template_as_timestamp_keeps_existing_conversions() -> TestResult {
         assert_renders(&[
@@ -588,11 +693,20 @@ mod tests {
             ),
             ("{{ '1700000000' | as_timestamp }}", "1700000000.0"),
             ("{{ '1.5' | as_timestamp }}", "1.5"),
-            ("{{ 'not a date' | as_timestamp }}", ""),
-            ("{{ ('not a date' | as_timestamp) is undefined }}", "True"),
-            ("{{ none | as_timestamp }}", ""),
-            ("{{ [1.5] | as_timestamp }}", ""),
+            ("{{ 'not a date' | as_timestamp(5) }}", "5"),
+            ("{{ none | as_timestamp(default='never') }}", "never"),
         ])
+    }
+
+    /// What is neither a date nor a number is an error, as in the release.
+    #[test]
+    fn template_as_timestamp_without_a_default_wants_a_date() -> TestResult {
+        let sm = greenhouse()?;
+        for value in ["'not a date'", "none", "[1.5]"] {
+            let template = Template::new(format!("{{{{ {value} | as_timestamp }}}}"), sm.clone());
+            assert!(template.render(&Value::Null).is_err(), "{value}");
+        }
+        Ok(())
     }
 
     /// A float is taken as seconds since the epoch, exactly like an

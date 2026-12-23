@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The way back.
+
+use crate::support::{
+    TestResult, chosen, file_of, home_tree, names, order, restore_to, small_home, tree, write,
+};
+use cave_home_backup::BackupError;
+use cave_home_hub::DataFolder;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn a_home_that_is_there_stays_unless_somebody_says_so() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let copied = home_tree(&scratch.home())?;
+    write(&scratch.home().join("names-and-rooms.json"), "later")?;
+    let later = tree(&scratch.home())?;
+
+    let home = scratch.home();
+    let refused = order(&home, &file, &key, false)
+        .run()
+        .err()
+        .ok_or("restored")?;
+    assert!(
+        matches!(refused, BackupError::NotEmpty { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(tree(&home)?, later);
+
+    let restored = order(&home, &file, &key, true).run()?;
+    assert_eq!(tree(&home)?, copied);
+    let aside = restored.kept_aside.ok_or("nothing was kept")?;
+    assert_eq!(tree(&aside)?, later);
+    let mut there = vec![
+        "home".to_owned(),
+        "stick".to_owned(),
+        aside.file_name().ok_or("no name")?.to_string_lossy().into(),
+    ];
+    there.sort();
+    assert_eq!(names(scratch.path())?, there);
+
+    // And once more: the one before is kept as well.
+    let again = order(&home, &file, &key, true).run()?;
+    assert_ne!(again.kept_aside.ok_or("nothing was kept")?, aside);
+    assert_eq!(tree(&aside)?, later);
+    Ok(())
+}
+
+/// The power has failed right after the old and the new home have changed
+/// places: the old one is still where the new one was put together.
+#[test]
+fn an_old_home_that_an_interrupted_attempt_has_left_is_put_aside() -> TestResult {
+    // A note about another folder, and one that nobody can read.
+    for note in [r#"{"device":1,"number":1}"#, "{"] {
+        let scratch = small_home()?;
+        let (backup, key) = chosen(&scratch)?;
+        let file = file_of(&backup.make()?);
+        let left = scratch.path().join(".home.restoring");
+        write(&left.join("home/names-and-rooms.json"), "from before")?;
+        write(&left.join("ready.json"), note)?;
+        let refused = order(&scratch.home(), &file, &key, true).run()?;
+        assert!(refused.kept_aside.is_some());
+        assert!(!left.exists());
+        let mut kept = Vec::new();
+        for name in names(scratch.path())? {
+            if name.starts_with("home.before-") {
+                let file = scratch.path().join(name).join("names-and-rooms.json");
+                kept.push(fs::read_to_string(file)?);
+            }
+        }
+        kept.sort();
+        assert_eq!(kept, ["from before", r#"{"version":1}"#]);
+    }
+    Ok(())
+}
+
+/// Two attempts at once would put their homes together in the same place.
+#[test]
+fn one_home_is_restored_at_a_time() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let workshop = scratch.path().join(".new.restoring");
+    fs::create_dir(&workshop)?;
+    // This is all that another attempt does before it begins.
+    let other = fs::File::open(&workshop)?;
+    rustix::fs::flock(&other, rustix::fs::FlockOperation::LockExclusive)?;
+    let to = scratch.path().join("new");
+    let error = order(&to, &file, &key, false).run().err();
+    assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+    assert!(!to.exists());
+    drop(other);
+    restore_to(&to, &file, &key)?;
+    Ok(())
+}
+
+/// What an attempt has left that did not come so far is of no use.
+#[test]
+fn half_a_home_that_an_interrupted_attempt_has_left_goes() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let left = scratch.path().join(".new.restoring");
+    write(&left.join("home/names-and-rooms.json"), "half")?;
+    restore_to(&scratch.path().join("new"), &file, &key)?;
+    assert_eq!(names(scratch.path())?, ["home", "new", "stick"]);
+    Ok(())
+}
+
+/// The installer has made the folder already.
+#[test]
+fn an_empty_folder_is_a_fresh_one_and_keeps_its_permissions() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("new");
+    fs::create_dir(&to)?;
+    // A new file system comes with this one.
+    fs::create_dir(to.join("lost+found"))?;
+    fs::set_permissions(&to, fs::Permissions::from_mode(0o750))?;
+    restore_to(&to, &file, &key)?;
+    assert_eq!(tree(&to)?, home_tree(&scratch.home())?);
+    assert_eq!(fs::metadata(&to)?.permissions().mode() & 0o777, 0o750);
+    Ok(())
+}
+
+#[test]
+fn the_folders_above_are_made() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("var/lib/new");
+    restore_to(&to, &file, &key)?;
+    assert_eq!(tree(&to)?, home_tree(&scratch.home())?);
+    Ok(())
+}
+
+#[test]
+fn a_home_that_runs_is_not_replaced() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let running = DataFolder::take(scratch.home())?;
+    let before = tree(&scratch.home())?;
+    let error = order(&scratch.home(), &file, &key, true).run().err();
+    assert!(
+        matches!(error, Some(BackupError::Running { .. })),
+        "{error:?}"
+    );
+    assert_eq!(tree(&scratch.home())?, before);
+    drop(running);
+    order(&scratch.home(), &file, &key, true).run()?;
+    Ok(())
+}
+
+/// The service has its folder behind a link when systemd makes up its user.
+#[test]
+fn a_folder_behind_a_link_is_replaced_and_the_link_stays() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let real = scratch.path().join("private/new");
+    fs::create_dir_all(&real)?;
+    let link = scratch.path().join("new");
+    std::os::unix::fs::symlink(&real, &link)?;
+    restore_to(&link, &file, &key)?;
+    assert!(fs::symlink_metadata(&link)?.is_symlink());
+    assert_eq!(tree(&real)?, home_tree(&scratch.home())?);
+    Ok(())
+}
+
+/// The restored home belongs to whom the folder belonged, whoever restores.
+#[test]
+fn the_owner_of_the_folder_owns_what_is_in_it() -> TestResult {
+    use std::os::unix::fs::{MetadataExt, chown};
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("new");
+    fs::create_dir(&to)?;
+    if chown(&to, Some(4711), Some(4712)).is_err() {
+        // Only root can give a folder to somebody else.
+        return Ok(());
+    }
+    restore_to(&to, &file, &key)?;
+    for name in ["", "history", "history/log-1", "names-and-rooms.json"] {
+        let about = fs::metadata(to.join(name))?;
+        assert_eq!((about.uid(), about.gid()), (4711, 4712), "{name}");
+    }
+    Ok(())
+}
+
+/// The home that comes back goes on with its copies, on the same stick and with
+/// the same key.
+#[test]
+fn a_restored_home_goes_on_with_its_copies() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("new");
+    restore_to(&to, &file, &key)?;
+    let backup = cave_home_backup::Backup::new(&to, crate::support::about());
+    assert_eq!(backup.status()?.last_good, None);
+    let made = backup.make()?;
+    assert_eq!(made.folder, scratch.stick());
+    cave_home_backup::check(&file_of(&made), &key, "1.4.0")?;
+    // It is no news for the person that there is a key.
+    assert!(backup.choose(&scratch.stick())?.key.is_none());
+    Ok(())
+}

@@ -35,6 +35,8 @@ pub struct Model {
 #[derive(Clone)]
 pub enum Fault {
     Never,
+    /// It goes to sleep when it is asked for this.
+    NeverFor(&'static str),
     Raw(String),
     /// It does not take a command.
     Refuses,
@@ -366,6 +368,7 @@ async fn receive(mut stream: TcpStream, inner: Arc<Inner>) {
     let fault = inner.model.lock().fault.clone();
     let (status, body) = match fault {
         Some(Fault::Never) => return std::future::pending().await,
+        Some(Fault::NeverFor(what)) if path == what => return std::future::pending().await,
         Some(Fault::Raw(text)) => ("200 OK", text),
         _ => reply(&mut inner.model.lock(), &path, &request),
     };

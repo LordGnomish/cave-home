@@ -72,8 +72,8 @@ otherwise, so `cavehomectl get nodes` finds the home without `--server`. The
 port for the devices has an address of its own, `--device-bind`, by default
 0.0.0.0. When other computers can reach the home's own port, the log says at
 the start what that means: the port asks nobody for a sign-in. `status`, `node
-list`, `node join`, `backup` and `restore` say that they are not ready yet and
-end with exit code 1.)
+list` and `node join` say that they are not ready yet and end with exit code 1.
+`backup` and `restore` do their work: docs/backup.md.)
 
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.

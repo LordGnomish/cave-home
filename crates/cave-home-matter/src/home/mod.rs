@@ -66,6 +66,7 @@
 //! device is taken, and [`NewDevice::warning`] says that nobody here knows its
 //! maker. A device that contradicts itself is not taken.
 
+mod keeper;
 mod kinds;
 mod member;
 mod picture;
@@ -78,12 +79,13 @@ pub use words::Language;
 
 use crate::attestation::{Findings, Maker, Trusted};
 use crate::codes::{NotACode, SetupCode};
-use crate::commissioner::{Added, Hub, JoinError};
+use crate::commissioner::{Added, Hub, JoinError, sign};
 use crate::discovery::Network;
 use crate::error::MatterError;
 use crate::link::Link;
 use crate::store::{Known, Remembered, Store, StoreError};
 use cave_home_hub::Home;
+use keeper::Keeper;
 use member::{Member, Request};
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
@@ -95,7 +97,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use things::Things;
 use thiserror::Error;
-use tokio::sync::{Mutex as Turn, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Mutex as Turn, RwLock, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -110,8 +112,10 @@ const WAITING_ORDERS: usize = 16;
 const WAITING_REPORTS: usize = 32;
 /// How many devices are called at the same time.
 const TURNS: usize = 8;
-/// How long a new device has to say how it is.
+/// How long to wait until a new device has said how it is.
 const INTRODUCTION: Duration = Duration::from_secs(60);
+/// How long a stop waits for a device that is just being added or removed.
+const LAST_WORDS: Duration = Duration::from_secs(20);
 
 /// The settings of the adapter.
 #[derive(Debug, Clone)]
@@ -170,6 +174,8 @@ pub enum AddError {
     Code(#[from] NotACode),
     #[error(transparent)]
     Join(#[from] JoinError),
+    #[error("your home does not listen to its Matter devices any more")]
+    Stopped,
 }
 
 /// Why a device was not removed.
@@ -181,9 +187,22 @@ pub enum RemoveError {
     Stopped,
 }
 
+/// A Matter device of the home, with everything behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// What it is told by from all others, for as long as it is in the home.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// The ids of its entities.
+    pub entities: Vec<String>,
+}
+
 /// A device that has just come into the home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDevice {
+    /// What it is told by from all others ([`Device::id`]).
+    pub id: String,
     /// What it is called.
     pub name: String,
     /// The ids of its entities.
@@ -205,7 +224,7 @@ pub enum Removed {
 /// What the tasks of all devices share.
 struct Shared {
     hub: Hub,
-    store: Mutex<Store>,
+    keeper: Arc<Keeper>,
     turns: Semaphore,
 }
 
@@ -234,6 +253,8 @@ struct Inner {
     ways: Ways,
     /// One device is added at a time.
     adding: Turn<()>,
+    /// Shared by all that are being removed.
+    removing: RwLock<()>,
     stopped: watch::Receiver<bool>,
 }
 
@@ -268,6 +289,7 @@ impl Matter {
         let (link, _calls) = opened.map_err(StartError::Network)?;
         let authority = store.authority().clone();
         let us = authority.hub().map_err(StoreError::NoKey)?;
+        network.keep_only(authority.home_name().map_err(StoreError::NoKey)?);
         let hub = Hub {
             link,
             network,
@@ -276,18 +298,30 @@ impl Matter {
             trusted: Arc::new(trusted),
             patience: config.patience,
         };
+        if store.is_new() && !home.own_entities(things::PLATFORM).is_empty() {
+            tracing::warn!(
+                target: LOG,
+                "your home has a new key for its Matter devices, and the devices it knows have \
+                 another one. If you have a saved copy of `{}`, put it back; without one, reset \
+                 each Matter device and add it again",
+                crate::store::FILE_NAME
+            );
+        }
         let known = store.devices().to_vec();
         let (stop, stopped) = watch::channel(false);
+        let keeper = Arc::new(Keeper::new(store));
+        tokio::spawn(keeper.clone().run(stopped.clone()));
         let inner = Arc::new(Inner {
             shared: Arc::new(Shared {
                 hub,
-                store: Mutex::new(store),
+                keeper,
                 turns: Semaphore::new(TURNS),
             }),
             home,
             language: config.language,
             ways: Mutex::default(),
             adding: Turn::new(()),
+            removing: RwLock::new(()),
             stopped,
         });
         for device in known {
@@ -300,98 +334,88 @@ impl Matter {
     /// or the text of the square code. The device has to be in the network of
     /// the home and to wait to be added.
     ///
-    /// It is in the home when this returns.
+    /// It is in the home when this returns. If nobody waits for that, it goes
+    /// on all the same: a device is not left half added.
     ///
     /// # Errors
     /// It is not in the home, and as it was.
     pub async fn add(&self, code: &str) -> Result<NewDevice, AddError> {
         let code: SetupCode = code.parse()?;
-        let inner = &self.inner;
-        let _turn = inner.adding.lock().await;
-        let (calls, called) = mpsc::channel(WAITING_REPORTS);
-        let added = inner.shared.hub.add(&code, calls).await?;
-        let warning = warning(added.findings);
-        if let Some(warning) = &warning {
-            tracing::warn!(target: LOG, "{warning}");
-        }
-        let Added {
-            node,
-            session,
-            resumption,
-            ..
-        } = added;
-        let known = Known {
-            node,
-            maker: added.maker,
-            product: added.product,
-            address: Some(added.address),
-            last_event: None,
-            last_session: Some(Remembered {
-                id: resumption.id,
-                secret: resumption.secret,
-            }),
-        };
-        let saved = inner.shared.store.lock().put(known.clone());
-        saved.map_err(|error| JoinError::NotSaved(error.to_string()))?;
-        let ready = inner.look_after(known, Some((session, called)));
-        // It belongs to the home already. If it takes longer than this to say
-        // how it is, it shows up later.
-        let _ = timeout(INTRODUCTION, ready).await;
-        let (name, entities) = inner.names(node).await.unwrap_or_default();
-        Ok(NewDevice {
-            name,
-            entities,
-            warning,
-        })
+        let inner = self.inner.clone();
+        let adding = tokio::spawn(async move { inner.add(&code).await });
+        adding.await.unwrap_or(Err(AddError::Stopped))
     }
 
     /// Remove the device that the entity `entity_id` belongs to, with
     /// everything it has, from the home, and tell it that it has none.
+    /// [`device_of`](Self::device_of) says what goes with it.
+    ///
+    /// Like [`add`](Self::add), it goes on if nobody waits.
     ///
     /// # Errors
     /// There is no such device.
     pub async fn remove(&self, entity_id: &str) -> Result<Removed, RemoveError> {
-        let not_there = || RemoveError::NotThere(entity_id.to_owned());
-        let inner = &self.inner;
-        // One that has not been there since the start has no task that knows
-        // its entities. The home does.
-        let entity = inner.home.entities().get(entity_id);
-        let entity = entity.filter(|entity| entity.platform == things::PLATFORM);
-        let unique_id = entity.ok_or_else(not_there)?.unique_id;
-        let node = unique_id.split('-').nth(1);
-        let node = node.and_then(|node| u64::from_str_radix(node, 16).ok());
+        let node = self.inner.node_of(entity_id);
+        self.remove_node(node, entity_id).await
+    }
+
+    /// The same for the device with this [`id`](Device::id), which may have
+    /// nothing to show.
+    ///
+    /// # Errors
+    /// There is no such device.
+    pub async fn remove_device(&self, id: &str) -> Result<Removed, RemoveError> {
+        let node = u64::from_str_radix(id, 16).ok();
+        self.remove_node(node, id).await
+    }
+
+    async fn remove_node(&self, node: Option<u64>, name: &str) -> Result<Removed, RemoveError> {
+        let not_there = || RemoveError::NotThere(name.to_owned());
         let node = node.ok_or_else(not_there)?;
-        let way = inner.ways.lock().remove(&node).ok_or_else(not_there)?;
-        let (answer, answered) = oneshot::channel();
-        let request = Request::Leave(answer);
-        way.requests
-            .send(request)
-            .await
-            .map_err(|_| RemoveError::Stopped)?;
-        let has_heard = answered.await.map_err(|_| RemoveError::Stopped)?;
-        let _ = way.running.await;
-        let forgotten = inner.shared.store.lock().forget(node);
-        if let Err(error) = forgotten {
-            tracing::error!(target: LOG, "{error}");
+        let way = self.inner.ways.lock().remove(&node);
+        let way = way.ok_or_else(not_there)?;
+        let inner = self.inner.clone();
+        let removing = tokio::spawn(async move {
+            let _busy = inner.removing.read().await;
+            inner.remove(node, way).await
+        });
+        removing.await.unwrap_or(Err(RemoveError::Stopped))
+    }
+
+    /// All Matter devices of the home, also those that cannot be reached.
+    pub async fn devices(&self) -> Vec<Device> {
+        let nodes: Vec<u64> = self.inner.ways.lock().keys().copied().collect();
+        let mut devices = Vec::new();
+        for node in nodes {
+            devices.extend(self.inner.describe(node).await);
         }
-        Ok(if has_heard {
-            Removed::Everywhere
-        } else {
-            Removed::OnlyHere
-        })
+        devices
+    }
+
+    /// The device that the entity `entity_id` belongs to: for a lamp behind a
+    /// bridge, that is the bridge with all of its lamps.
+    pub async fn device_of(&self, entity_id: &str) -> Option<Device> {
+        self.inner.describe(self.inner.node_of(entity_id)?).await
     }
 
     /// Stop listening, and wait until nothing of it runs any more. The devices
     /// stay in the home and are `unavailable`.
     pub async fn stop(self) {
+        // One that is being removed is gone before that.
+        let removed = timeout(LAST_WORDS, self.inner.removing.write()).await;
+        drop(removed);
         // Nobody hears it if they have ended already.
         let _ = self.stop.send(true);
+        // One that is being added is in the home or not, and nothing between. It
+        // gives up by itself if this is too soon.
+        let _turn = timeout(LAST_WORDS, self.inner.adding.lock()).await;
         let ways = std::mem::take(&mut *self.inner.ways.lock());
         for (_, way) in ways {
             if let Err(error) = way.running.await {
                 tracing::error!(target: LOG, "a Matter device ended: {error}");
             }
         }
+        self.inner.shared.keeper.catch_up().await;
     }
 }
 
@@ -403,23 +427,137 @@ impl Drop for Matter {
 }
 
 /// What whoever adds a device is to know about it (ADR-007: in plain words).
-fn warning(findings: Findings) -> Option<String> {
-    let text = match findings.maker {
-        Maker::Known => return None,
-        Maker::Test => {
+const NOTHING_TO_SHOW: &str = "the device belongs to your home now, but your home can show \
+                               nothing of it, because it does not know this kind of device yet";
+
+/// The same about who has made it.
+const fn maker_warning(findings: Findings) -> Option<&'static str> {
+    match findings.maker {
+        Maker::Known => None,
+        Maker::Test => Some(
             "this device says of itself that it is only a test device, and not one from a shop. It \
-             works all the same"
-        }
-        Maker::Unknown => {
+             works all the same",
+        ),
+        Maker::Unknown => Some(
             "your hub does not know who has made this device, so it cannot say whether it is \
              genuine. If you have bought it from somebody you trust, there is nothing to do: it \
-             works all the same"
-        }
-    };
-    Some(text.to_owned())
+             works all the same",
+        ),
+    }
+}
+
+/// What is remembered of a device that has just been added.
+const fn known(added: &Added) -> Known {
+    Known {
+        node: added.node,
+        maker: added.maker,
+        product: added.product,
+        address: Some(added.address),
+        last_event: None,
+        last_session: Some(Remembered {
+            id: added.resumption.id,
+            secret: added.resumption.secret,
+        }),
+    }
+}
+
+/// How a device is written down that has this number.
+fn id(node: u64) -> String {
+    format!("{node:016X}")
 }
 
 impl Inner {
+    async fn add(&self, code: &SetupCode) -> Result<NewDevice, AddError> {
+        let _turn = self.adding.lock().await;
+        let hub = &self.shared.hub;
+        let mut stopped = self.stopped.clone();
+        let session = tokio::select! {
+            biased;
+            _ = stopped.wait_for(|stopped| *stopped) => return Err(AddError::Stopped),
+            session = hub.open(code) => session?,
+        };
+        let (calls, called) = mpsc::channel(WAITING_REPORTS);
+        let nearly = hub.prepare(session, calls).await?;
+        let node = nearly.added.node;
+        // Before the last step, so that no device belongs to a home that does
+        // not know it.
+        if let Err(error) = self.shared.keeper.put(known(&nearly.added)).await {
+            nearly.stop().await;
+            self.forget(node).await;
+            return Err(JoinError::NotSaved(error.to_string()).into());
+        }
+        let added = match hub.finish(nearly).await {
+            Ok(added) => added,
+            Err(unfinished) => {
+                if unfinished.may_belong {
+                    let known = self.shared.keeper.get(node);
+                    known.map(|known| self.look_after(known, None));
+                } else {
+                    self.forget(node).await;
+                }
+                return Err(unfinished.error.into());
+            }
+        };
+        let known = known(&added);
+        let session = added.session;
+        let signed = session.clone();
+        tokio::spawn(async move { sign(&signed).await });
+        let ready = self.look_after(known, Some((session, called)));
+        // It belongs to the home already. If it takes longer than this to say
+        // how it is, it shows up later.
+        let has_come = matches!(timeout(INTRODUCTION, ready).await, Ok(Ok(())));
+        let device = self.describe(node).await.unwrap_or_else(|| Device {
+            id: id(node),
+            name: String::new(),
+            entities: Vec::new(),
+        });
+        let has_nothing = has_come && device.entities.is_empty();
+        let warnings = [
+            maker_warning(added.findings),
+            has_nothing.then_some(NOTHING_TO_SHOW),
+        ];
+        let warnings: Vec<_> = warnings.into_iter().flatten().collect();
+        for warning in &warnings {
+            tracing::warn!(target: LOG, "{warning}");
+        }
+        Ok(NewDevice {
+            id: device.id,
+            name: device.name,
+            entities: device.entities,
+            warning: (!warnings.is_empty()).then(|| warnings.join(". Also, ")),
+        })
+    }
+
+    async fn forget(&self, node: u64) {
+        if let Err(error) = self.shared.keeper.forget(node).await {
+            tracing::error!(target: LOG, "{error}");
+        }
+    }
+
+    /// The device the entity `entity_id` belongs to.
+    fn node_of(&self, entity_id: &str) -> Option<u64> {
+        // One that has not been there since the start has no task that knows
+        // its entities. The home does.
+        let entity = self.home.entities().get(entity_id)?;
+        let is_ours = entity.platform == things::PLATFORM;
+        let node = entity.unique_id.split('-').nth(1).filter(|_| is_ours)?;
+        u64::from_str_radix(node, 16).ok()
+    }
+
+    async fn remove(&self, node: u64, way: Way) -> Result<Removed, RemoveError> {
+        let (answer, answered) = oneshot::channel();
+        let request = way.requests.send(Request::Leave(answer)).await;
+        request.map_err(|_| RemoveError::Stopped)?;
+        let has_heard = answered.await.map_err(|_| RemoveError::Stopped)?;
+        let _ = way.running.await;
+        self.forget(node).await;
+        Ok(if has_heard {
+            Removed::Everywhere
+        } else {
+            Removed::OnlyHere
+        })
+    }
+
     /// Have a task for the device `known`. Resolves when the home has it.
     fn look_after(
         &self,
@@ -450,19 +588,11 @@ impl Inner {
         is_ready
     }
 
-    /// Ask the task of the device `node`.
-    async fn request<T>(
-        &self,
-        node: u64,
-        request: impl FnOnce(oneshot::Sender<T>) -> Request + Send,
-    ) -> Option<T> {
+    /// Ask the task of the device `node` what it looks after.
+    async fn describe(&self, node: u64) -> Option<Device> {
         let requests = self.ways.lock().get(&node)?.requests.clone();
         let (answer, answered) = oneshot::channel();
-        requests.send(request(answer)).await.ok()?;
+        requests.send(Request::Describe(answer)).await.ok()?;
         answered.await.ok()
-    }
-
-    async fn names(&self, node: u64) -> Option<(String, Vec<String>)> {
-        self.request(node, Request::Names).await
     }
 }

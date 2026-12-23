@@ -26,6 +26,8 @@ pub enum Trouble {
     NotSignedIn,
     /// There are no questions left until then, in seconds since 1970.
     NoMoreUntil(i64),
+    /// There are some, for what people want, and none for a look until then.
+    Saving(i64),
     /// The maker does not answer, or says that it cannot at the moment.
     Away,
     /// The maker does not reach the device.
@@ -114,7 +116,13 @@ impl Api {
         let mut is_renewed = false;
         loop {
             let access = self.access(now, is_renewed).await?;
-            self.budget.take(who, now).map_err(Trouble::NoMoreUntil)?;
+            self.budget.take(who, now).map_err(|until| {
+                if self.budget.is_open_for_somebody(now) {
+                    Trouble::Saving(until)
+                } else {
+                    Trouble::NoMoreUntil(until)
+                }
+            })?;
             let url = format!("{}{path}", self.servers.api);
             let mut request = self
                 .http
@@ -158,13 +166,17 @@ impl Api {
 
     /// The token that goes with a question, a new one if it `has_to_be`.
     async fn access(&mut self, now: i64, has_to_be: bool) -> Result<Secret, Trouble> {
+        if !self.file.exists() {
+            // Somebody has signed out.
+            self.tokens = None;
+        }
         if self.tokens.is_none() {
             let known = Tokens::read(&self.file, &self.client_id);
             self.tokens = known.filter(|tokens| self.dead.as_ref() != Some(&tokens.refresh));
         }
         let tokens = self.tokens.as_ref().ok_or(Trouble::NotSignedIn)?;
         // One for longer than a day is from before the clock was set.
-        let is_good = (EARLY..=24 * 3600).contains(&(tokens.until - now));
+        let is_good = (EARLY..=24 * 3600).contains(&tokens.until.saturating_sub(now));
         if is_good && !has_to_be {
             return Ok(tokens.access.clone());
         }
@@ -223,7 +235,8 @@ async fn renew(
     ];
     let granted = grant(http, url, &form).await?;
     // Somebody may have signed in again meanwhile. That counts.
-    let is_mine = Tokens::read(file, client_id).is_none_or(|known| known.refresh == old);
+    // Or somebody has signed out, and then there is none.
+    let is_mine = Tokens::read(file, client_id).is_some_and(|known| known.refresh == old);
     let tokens = Tokens::of(client_id, granted, Some(old), now).ok_or(Trouble::Away)?;
     if is_mine {
         if let Err(error) = tokens.write(file) {

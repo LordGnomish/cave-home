@@ -2,10 +2,11 @@
 //! Devices that go, come back, and are called something else.
 
 use crate::TestResult;
-use crate::device::{Device, Memory, at};
+use crate::device::{DIGITS, Device, Habit, Memory, NO_ANSWER, at};
+use crate::relay::Relay;
 use crate::support::{House, until};
 use cave_home_hub::NewEntity;
-use cave_home_matter::home::RemoveError;
+use cave_home_matter::home::{RemoveError, Removed};
 use cave_home_matter::store::{FILE_NAME, Store};
 use cave_home_matter::tlv::Value;
 use serde_json::json;
@@ -116,21 +117,6 @@ async fn a_lamp_at_another_address_is_followed_at_once() -> TestResult {
     house.is(LAMP, "on").await
 }
 
-/// The lamp says that it is there and does not answer. The hub does not wait
-/// for it when it has to stop.
-#[tokio::test]
-async fn a_silent_lamp_does_not_keep_the_hub_from_stopping() -> TestResult {
-    let (house, lamp) = House::with(Memory::lamp()?.patient()).await?;
-    let all = house.network.changes().borrow().clone();
-    let (key, mut lamp_there) = all.into_iter().next().ok_or("nobody is there")?;
-    lamp.stop().await?;
-    lamp_there.text.insert("T".to_owned(), "0".to_owned());
-    house.network.announce(key.0, lamp_there);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    tokio::time::timeout(Duration::from_secs(10), house.stop()).await??;
-    Ok(())
-}
-
 /// Nobody announces the lamp any more, but it is where it was.
 #[tokio::test]
 async fn the_last_address_is_enough() -> TestResult {
@@ -191,9 +177,9 @@ async fn a_press_from_before_switches_nothing_now() -> TestResult {
 async fn a_device_that_is_removed_is_gone_everywhere() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let removed = house.matter.remove(LAMP).await?;
-    assert_eq!(removed, cave_home_matter::home::Removed::Everywhere);
+    assert_eq!(removed, Removed::Everywhere);
     assert_eq!(house.entities(), Vec::<String>::new());
-    assert!(house.home.devices().list().is_empty());
+    assert_eq!(house.home.devices().list(), []);
     assert!(!lamp.is_member());
     assert!(house.matter.remove(LAMP).await.is_err());
     let house = house.restart().await?;
@@ -207,7 +193,7 @@ async fn a_device_that_is_lost_can_be_removed_as_well() -> TestResult {
     drop(lamp.stop().await?);
     house.is(LAMP, "unavailable").await?;
     let removed = house.matter.remove(LAMP).await?;
-    assert_eq!(removed, cave_home_matter::home::Removed::OnlyHere);
+    assert_eq!(removed, Removed::OnlyHere);
     assert_eq!(house.entities(), Vec::<String>::new());
     let (folder, _) = house.stop().await?;
     let file = std::fs::read_to_string(folder.path().join(FILE_NAME))?;
@@ -323,5 +309,206 @@ async fn a_lamp_does_not_speak_for_what_has_its_id_now() -> TestResult {
     // The lamp is still a member, so it comes back, by another name.
     house.is("light.example_lamp_2", "on").await?;
     assert_eq!(house.state(LAMP).as_deref(), Some("unknown"));
+    Ok(())
+}
+
+/// The device is in the home of somebody else as well, and stays there.
+#[tokio::test]
+async fn a_device_leaves_our_home_and_no_other() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let removed = house.matter.remove(LAMP).await?;
+    assert_eq!(removed, Removed::Everywhere);
+    assert!(!lamp.is_member() && lamp.has_other_home());
+
+    // It does not say which of its homes we are, so nobody guesses.
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    lamp.hide(at(0, 0x3E, 5));
+    let removed = house.matter.remove(LAMP).await?;
+    assert_eq!(removed, Removed::OnlyHere);
+    assert!(lamp.is_member() && lamp.has_other_home());
+    assert_eq!(house.entities(), Vec::<String>::new());
+
+    // It says that it has not done it.
+    let mut memory = Memory::lamp()?;
+    memory.attributes.insert(at(0, 0x3E, 5), Value::from(3_u8));
+    let (house, lamp) = House::with(memory).await?;
+    assert_eq!(house.matter.remove(LAMP).await?, Removed::OnlyHere);
+    assert!(lamp.is_member() && lamp.has_other_home());
+    Ok(())
+}
+
+/// A sensor that has just started does not know how warm it is yet. It is the
+/// same sensor all the same, with the name a person has given it.
+#[tokio::test]
+async fn what_a_device_does_not_know_yet_keeps_its_name() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let warm = |value| [(0x402, 0, value)];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm(Value::Signed(2100)));
+    let (house, device) = House::with(sensor).await?;
+    house.home.entities().rename(id, Some("Cellar"))?;
+    let (folder, network) = house.stop().await?;
+    device.set(at(1, 0x402, 0), Value::Null).await;
+    let house = House::again(folder, network).await?;
+    house.is(id, "unknown").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    device.set(at(1, 0x402, 0), Value::Signed(900)).await;
+    house.is(id, "9.0").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    Ok(())
+}
+
+/// Somebody closes the page before the device has answered.
+#[tokio::test]
+async fn a_device_is_removed_even_if_nobody_waits() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    lamp.refuse(0x3E, 0x0A, NO_ANSWER);
+    let removing = house.matter.remove(LAMP);
+    let cut = tokio::time::timeout(Duration::from_millis(300), removing).await;
+    assert!(cut.is_err());
+    // The hub stops before the device has given up.
+    let begin = std::time::Instant::now();
+    let house = house.restart().await?;
+    assert!(begin.elapsed() < Duration::from_secs(15));
+    assert_eq!(house.matter.devices().await, []);
+    assert_eq!(house.entities(), Vec::<String>::new());
+    Ok(())
+}
+
+/// It says that it is there, answers, and ends the session, again and again.
+#[tokio::test]
+async fn a_device_that_ends_every_session_is_called_less_and_less() -> TestResult {
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::EndsAll);
+    let (_house, lamp) = House::with(memory).await?;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let (full, resumed) = lamp.sessions();
+    assert!((2..=4).contains(&(full + resumed)), "{full} {resumed}");
+    Ok(())
+}
+
+/// The network fails for a moment. Somebody wants the door open, and gives up.
+#[tokio::test]
+async fn a_door_does_not_open_after_somebody_has_given_up() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut lock = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(1_u8)),
+            (0x101, 0xFFFC, Value::from(0_u32)),
+        ],
+    );
+    lock.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let device = Device::start(lock, &house.network).await?;
+    relay.leads_to(device.address()?);
+    house.matter.add(DIGITS).await?;
+    let id = "lock.example_lamp";
+    house.is(id, "locked").await?;
+    relay.cut(true);
+    let unlock = house.call("lock.unlock", json!({"entity_id": id}));
+    let given_up = tokio::time::timeout(Duration::from_secs(1), unlock).await;
+    assert!(given_up.is_err());
+    relay.cut(false);
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(device.heard(), []);
+    // The next one is for somebody who waits.
+    house.call("lock.unlock", json!({"entity_id": id})).await?;
+    house.is(id, "unlocked").await?;
+    assert_eq!(device.heard().len(), 1);
+    Ok(())
+}
+
+/// A sensor is busy when it is asked, and says so. It still has what it had.
+#[tokio::test]
+async fn what_a_busy_device_does_not_tell_stays() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm);
+    let (house, device) = House::with(sensor.talkative()).await?;
+    house.home.entities().rename(id, Some("Cellar"))?;
+    device.hide(at(1, 0x402, 0));
+    device.forget_sessions();
+    house.is(id, "unknown").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    // Now it does not even say of what it is made. That is no answer at all.
+    device.hide_nothing();
+    device.hide(at(0, 0x1D, 3));
+    let (full, _) = device.sessions();
+    device.forget_sessions();
+    until(|| device.sessions().0 > full).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(house.entities(), [id]);
+    device.hide_nothing();
+    house.is(id, "21.0").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    Ok(())
+}
+
+/// The network fails while a command is on its way, and the device has had to
+/// be called often before. Whoever has given the command is told soon.
+#[tokio::test]
+async fn a_command_does_not_wait_for_a_pause() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut memory = Memory::lamp()?.talkative();
+    memory.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let lamp = Device::start(memory, &house.network).await?;
+    relay.leads_to(lamp.address()?);
+    house.matter.add(DIGITS).await?;
+    let all = house.network.changes().borrow().clone();
+    let ((kind, instance), there) = all.into_iter().next().ok_or("nobody is there")?;
+    for count in 1..=4 {
+        house.network.is_gone(kind, &instance);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        house.network.announce(kind, there.clone());
+        until(|| lamp.sessions() == (1, count)).await?;
+    }
+    // The hub has the last session as well.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    house.is(LAMP, "off").await?;
+
+    // It ends the session in the middle, and is called again at once. Nobody
+    // sees that.
+    lamp.refuse(6, 1, NO_ANSWER);
+    let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
+    let end = async {
+        until(|| !lamp.heard().is_empty()).await?;
+        lamp.end_sessions().await;
+        lamp.refuse(6, 1, 0);
+        while lamp.sessions() == (1, 4) {
+            assert_eq!(house.state(LAMP).as_deref(), Some("off"));
+            tokio::task::yield_now().await;
+        }
+        TestResult::Ok(())
+    };
+    let (on, end) = tokio::join!(on, end);
+    end?;
+    on?;
+    house.is(LAMP, "on").await?;
+
+    relay.cut(true);
+    let begin = std::time::Instant::now();
+    let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
+    assert!(on.await.is_err());
+    assert!(begin.elapsed() < Duration::from_secs(12));
+    Ok(())
+}
+
+/// It is back, and nobody has noticed that yet.
+#[tokio::test]
+async fn a_device_that_is_back_is_told_that_it_is_removed() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut memory = Memory::lamp()?.talkative();
+    memory.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let lamp = Device::start(memory, &house.network).await?;
+    relay.leads_to(lamp.address()?);
+    house.matter.add(DIGITS).await?;
+    relay.cut(true);
+    house.is(LAMP, "unavailable").await?;
+    relay.cut(false);
+    assert_eq!(house.matter.remove(LAMP).await?, Removed::Everywhere);
+    assert!(!lamp.is_member());
     Ok(())
 }

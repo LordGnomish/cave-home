@@ -5,7 +5,7 @@ use crate::kinds::{Form, KINDS, Settings};
 use crate::problem::{Findings, Problem, cut};
 use crate::reader::Block;
 use crate::yaml::{self, Node, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The text of a file, with the name a person knows it by.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +45,8 @@ impl<'t> Text<'t> {
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     pub(crate) things: Vec<Thing>,
+    /// The sections of which nobody knows what is in them.
+    pub(crate) not_read: BTreeSet<String>,
 }
 
 /// One of them.
@@ -114,6 +116,21 @@ impl Config {
         }
     }
 
+    /// This and what is in `other`, which has been read from other sections.
+    #[must_use]
+    pub fn and(mut self, mut other: Self) -> Self {
+        self.things.append(&mut other.things);
+        self.not_read.append(&mut other.not_read);
+        self
+    }
+
+    /// Nobody could read `section`, `timer` say. What the home has of it is not
+    /// removed and not forgotten: it may be there again when somebody has
+    /// corrected that.
+    pub fn is_not_read(&mut self, section: impl Into<String>) {
+        self.not_read.insert(section.into());
+    }
+
     /// The ids of everything in it, `timer.bath` say.
     #[must_use]
     pub fn ids(&self) -> Vec<String> {
@@ -175,10 +192,10 @@ impl Config {
         };
         for (line, thing) in things {
             let place = (found.file.clone(), line);
-            if let Some((file, first)) = places.insert(thing.id(), place) {
-                let what = format!("there is one with this name already, in {file}, line {first}");
+            if let Some(first) = places.insert(thing.id(), place) {
+                let what = "there is one with this name already";
                 found.part = Some(format!("{} \"{}\"", thing.domain, thing.key));
-                found.tell(line, what);
+                found.tell_of_two(line, what, Some(first));
                 found.part = None;
             }
             self.things.push(thing);

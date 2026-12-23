@@ -6,40 +6,53 @@
 //! has an answer again, because a template is asked at every change of anything
 //! in the home.
 
+use std::cell::RefCell;
 use std::fmt::{Debug, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::OnceLock;
+use std::thread::LocalKey;
 
 use cave_home_automation::automation::{Action, AutomationConfig, Trigger};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::set_global_default;
 use tracing::{Event, Metadata, Subscriber};
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
-/// The log of this thread, for as long as it is there.
-struct Log {
-    lines: Arc<Mutex<Vec<String>>>,
-    _held: DefaultGuard,
+thread_local! {
+    static LINES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
+
+/// The log of this thread, for as long as it is there.
+///
+/// One writer serves all threads from the first test to the last: `tracing`
+/// remembers for each place in the program whether anybody listens to it, and
+/// a writer that comes or goes on another thread at that moment can make it
+/// forget.
+struct Log(&'static LocalKey<RefCell<Option<Vec<String>>>>);
 
 impl Log {
     fn new() -> Self {
-        let lines = Arc::default();
-        Self {
-            lines: Arc::clone(&lines),
-            _held: set_default(Writer(lines)),
-        }
+        static WRITER: OnceLock<bool> = OnceLock::new();
+        WRITER.get_or_init(|| set_global_default(Writer).is_ok());
+        LINES.set(Some(Vec::new()));
+        Self(&LINES)
     }
 
     /// The lines since the last time.
     fn lines(&self) -> Vec<String> {
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        std::mem::take(&mut *lines)
+        self.0.replace(Some(Vec::new())).unwrap_or_default()
     }
 }
 
-struct Writer(Arc<Mutex<Vec<String>>>);
+impl Drop for Log {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
+}
+
+struct Writer;
 
 /// `WARN message field=value`
 struct Line(String);
@@ -61,8 +74,7 @@ impl Subscriber for Writer {
     fn event(&self, event: &Event<'_>) {
         let mut line = Line(event.metadata().level().to_string());
         event.record(&mut line);
-        let mut lines = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(line.0);
+        LINES.with_borrow_mut(|lines| lines.as_mut().map(|lines| lines.push(line.0)));
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -220,5 +232,72 @@ async fn a_rule_that_hears_of_itself_says_nothing() -> TestResult {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("still running"), "{lines:?}");
     assert!(lines[0].contains("automation=diary"), "{lines:?}");
+    Ok(())
+}
+
+/// A rule says itself how loud it is when it cannot start once more.
+#[tokio::test(start_paused = true)]
+async fn how_loud_a_rule_is_that_is_full() -> TestResult {
+    let cases = [
+        ("mode: single", Some("WARN")),
+        ("max_exceeded: silent", None),
+        ("max_exceeded: info", Some("INFO")),
+        ("max_exceeded: debug", Some("DEBUG")),
+        (
+            "{ mode: queued, max: 2, max_exceeded: error }",
+            Some("ERROR"),
+        ),
+        ("{ mode: parallel, max: 2 }", Some("WARN")),
+    ];
+    for (fields, level) in cases {
+        let log = Log::new();
+        let mut home = Home::with(&[])?;
+        let more = fields.trim_matches(['{', '}']).trim().replace(", ", "\n  ");
+        let text = format!(
+            "- id: a\n  {more}\n  triggers: {{ trigger: event, event_type: go }}\n  actions:\n    \
+             - delay: 60\n"
+        );
+        for rule in read(&text)?.rules {
+            home.add(rule.config)?;
+        }
+        for _ in 0..if fields.contains("max: 2") { 3 } else { 2 } {
+            assert_eq!(log.lines(), NOTHING, "{fields}");
+            home.send("go", serde_json::json!({}));
+        }
+        let lines = log.lines();
+        assert_eq!(lines.len(), usize::from(level.is_some()), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with(level.unwrap_or_default()))
+        );
+    }
+    Ok(())
+}
+
+/// A rule that goes around for ever is told of, long before it is ended.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_goes_around_for_ever_is_told_of() -> TestResult {
+    let log = Log::new();
+    let mut home = Home::with(&["test.end"])?;
+    let text = r#"
+- id: around
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - repeat:
+        while: "{{ true }}"
+        sequence: []
+    - action: test.end
+"#;
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    home.send("go", serde_json::json!({}));
+    home.wait(1).await;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("5000th time"), "{lines:?}");
+    assert!(lines[1].contains("10000 times"), "{lines:?}");
+    assert_eq!(home.called().await, NOTHING);
     Ok(())
 }
