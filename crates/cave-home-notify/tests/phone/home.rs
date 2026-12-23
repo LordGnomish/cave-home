@@ -609,6 +609,46 @@ async fn what_was_taken_away_can_be_said_again() -> TestResult {
     Ok(())
 }
 
+/// What is taken away or replaced is gone, and everything else is still there.
+#[tokio::test]
+async fn only_what_had_the_same_tag_can_be_said_again() -> TestResult {
+    let hub = Hub::with(&format!("no_repeats_within: 1h\n{HOUSEHOLD}"), wide()).await?;
+    let mut expected = Vec::new();
+    for (tag, text, is_told) in [
+        ("garage", "The garage is open", true),
+        ("door", "The door is open", true),
+        ("door", "The door is open", false),
+        ("door", "clear_notification", true),
+        ("garage", "The garage is open", false),
+        ("door", "The door is open", true),
+        // This is what the phone shows now.
+        ("door", "The door is closed", true),
+        ("door", "The door is open", true),
+        ("garage", "The garage is open", false),
+        // Without a tag it is a message like any other.
+        ("", "clear_notification", true),
+        ("", "clear_notification", false),
+        ("garage", "The garage is open", false),
+    ] {
+        let data = if tag.is_empty() {
+            json!({})
+        } else {
+            json!({ "tag": tag })
+        };
+        hub.call("anna", json!({ "message": text, "data": data }))
+            .await?;
+        if is_told {
+            expected.push(text);
+        }
+        assert_eq!(
+            hub.all("anna").await?.len(),
+            expected.len(),
+            "{tag}: {text}"
+        );
+    }
+    Ok(())
+}
+
 /// The file says in which room somebody is, by its name or its id.
 #[tokio::test]
 async fn a_room_from_the_file_gets_a_message() -> TestResult {

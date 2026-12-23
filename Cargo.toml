@@ -12,6 +12,7 @@ members = [
     "crates/cave-home-helpers",
     "crates/cave-home-files",
     "crates/cave-home-presence",
+    "crates/cave-home-weather",
     "crates/cave-home-sign-in",
     "crates/cave-home-tls",
     "crates/cave-home-devices",
