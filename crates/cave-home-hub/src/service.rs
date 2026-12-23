@@ -8,7 +8,8 @@
 //! other. The rest is as for the services of the home itself:
 //!
 //! - An entity that is named and does not exist, is not available or is none of
-//!   those the service is for is left out, with a line in the log.
+//!   those the service is for is left out, with a line in the log that says
+//!   which.
 //! - One that is named and cannot do it is an error, and one that is only found
 //!   through a room or a device is left out without a word.
 //! - A field the service does not take, or cannot use, is an error before
@@ -76,7 +77,7 @@ pub use fields::{Field, Fields};
 
 use crate::home::Inner;
 use crate::services::{self, Answer, Offer};
-use crate::{ControlError, Home, Refused};
+use crate::{ControlError, Home, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceFuture, ServiceResponse};
 use cave_home_automation::{Context, ServiceCall, SupportsResponse};
 use std::fmt;
@@ -93,6 +94,18 @@ pub enum Whom {
         platform: &'static str,
         domain: &'static str,
     },
+}
+
+impl Whom {
+    /// Whether the entity `known` is one of these.
+    pub(crate) fn has(self, known: &RegistryEntry) -> bool {
+        match self {
+            Self::Domain(domain) => known.domain == domain,
+            Self::Platform { platform, domain } => {
+                known.domain == domain && known.platform == platform
+            }
+        }
+    }
 }
 
 /// A service for entities, that takes `T` besides whom it is for. A home offers
@@ -271,20 +284,13 @@ impl Home {
             needs: service.needs,
             features: |_| 0,
             answers: service.answers,
-            is_a_command: false,
             read: Box::new(move |fields| {
                 let wanted = read(fields)?;
                 let ask = ask.clone();
-                Ok(Box::new(move |asked, _| -> Answer {
+                Ok(Box::new(move |asked, _| -> Option<Answer> {
                     let (ask, wanted) = (ask.clone(), wanted.clone());
                     // Nothing of it runs before the home is done with looking.
-                    Box::pin(async move {
-                        let is_named = asked.is_named;
-                        match ask(asked, wanted).await {
-                            Err(ControlError::NotSupported) if !is_named => Ok(None),
-                            answer => answer,
-                        }
-                    })
+                    Some(Box::pin(async move { ask(asked, wanted).await }))
                 }))
             }),
         };
