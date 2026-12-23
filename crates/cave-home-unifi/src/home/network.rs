@@ -18,6 +18,7 @@ use super::{Device, NetworkSettings, refusal};
 use crate::error::{Result, UnifiError};
 use crate::network::NetworkApi;
 use crate::network::types::Envelope;
+use crate::transport::{HttpMethod, HttpRequest};
 use crate::ws::WsMessage;
 use async_trait::async_trait;
 use cave_home_hub::{
@@ -124,14 +125,28 @@ pub struct NetworkAll {
     /// All devices that have ever been there.
     known: Vec<Value>,
     wifi: Vec<Value>,
+    clock: Option<Clock>,
+}
+
+/// The time by the clock of the console at one moment, in seconds since 1970.
+#[derive(Clone, Copy)]
+struct Clock {
+    time: i64,
+    at: Instant,
 }
 
 impl NetworkWire {
-    async fn list(&self, what: &str) -> Result<Vec<Value>> {
+    /// What is in this list, and the time by the clock of the console if it says
+    /// so.
+    async fn list(&self, what: &str) -> Result<(Vec<Value>, Option<Clock>)> {
         let client = &self.station.client;
         let url = client.console().network_site_url(&self.site, what);
-        let answer: Envelope<Value> = client.get_json(url, "home/network").await?;
-        answer.into_data()
+        let request = HttpRequest::new(HttpMethod::Get, url);
+        let answer = client.send(request, "home/network").await?;
+        let at = Instant::now();
+        let clock = answer.date().map(|time| Clock { time, at });
+        let answer: Envelope<Value> = answer.json_body()?;
+        Ok((answer.into_data()?, clock))
     }
 }
 
@@ -158,12 +173,14 @@ impl Wire for NetworkWire {
         // The phones are there all the same.
         let wifi = match wifi {
             Err(UnifiError::Forbidden(_) | UnifiError::Http { status: 0, .. }) => Vec::new(),
-            other => other?,
+            other => other?.0,
         };
+        let (active, clock) = active?;
         Ok(NetworkAll {
-            active: active?,
-            known: known?,
+            active,
+            known: known?.0,
             wifi,
+            clock,
         })
     }
 
@@ -199,6 +216,8 @@ pub struct NetworkSide {
     wifi: BTreeMap<String, Fields>,
     /// The clock of [`Stay`] begins here.
     start: Instant,
+    /// `None` if the console does not say how late it is.
+    clock: Option<Clock>,
 }
 
 impl NetworkSide {
@@ -233,6 +252,7 @@ impl NetworkSide {
             clients,
             wifi: BTreeMap::new(),
             start: Instant::now(),
+            clock: None,
         }
     }
 
@@ -260,12 +280,33 @@ impl NetworkSide {
         let is_wired = device["is_wired"] == json!(true);
         let is_mistaken = is_wired && self.memory.is_wireless(address);
         let (now, delay) = (self.now(), self.settings.away_after);
+        let silent_for = self.since(device["last_seen"].as_i64());
         let client = self.clients.get_mut(&address);
         if let Some(client) = client.filter(|_| !is_mistaken) {
-            let last_seen = device["last_seen"].as_u64();
-            client.stay.heard_of(now, since(last_seen), delay);
+            client.stay.heard_of(now, silent_for, delay);
         }
         Some(address)
+    }
+
+    /// How long ago `last_seen` was, which is a time by the clock of the
+    /// console, in seconds since 1970. No time at all means long ago.
+    ///
+    /// Either clock may be wrong, that of the hub or that of the console, and be
+    /// put right while the home listens. So both count, and the one that says
+    /// less: a wrong clock keeps somebody at home for longer, and sends nobody
+    /// away.
+    fn since(&self, last_seen: Option<i64>) -> Duration {
+        let Some(last_seen) = last_seen else {
+            return Duration::MAX;
+        };
+        let there = self.clock.map(|Clock { time, at }| {
+            let since = i64::try_from(at.elapsed().as_secs()).unwrap_or(i64::MAX);
+            time.saturating_add(since)
+        });
+        let here = seconds();
+        let now = there.map_or(here, |there| there.min(here));
+        let seconds = now.saturating_sub(last_seen);
+        Duration::from_secs(u64::try_from(seconds).unwrap_or(0))
     }
 
     /// Have the home show the device at `address` as it is.
@@ -403,6 +444,7 @@ impl Side for NetworkSide {
     type All = NetworkAll;
 
     fn show(&mut self, all: NetworkAll, is_new: bool) -> std::result::Result<(), Refused> {
+        self.clock = all.clock;
         let (now, delay) = (self.now(), self.settings.away_after);
         if is_new {
             // Nobody has listened. Whoever was at home then is given time: the
@@ -581,15 +623,10 @@ impl Control for Lever {
     }
 }
 
-/// How long ago `last_seen` was, in seconds since 1970. A clock that is ahead
-/// of the one of the hub means now, and none at all means long ago.
-fn since(last_seen: Option<u64>) -> Duration {
-    let Some(last_seen) = last_seen else {
-        return Duration::MAX;
-    };
+/// The time by the clock of the hub, in seconds since 1970.
+fn seconds() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    now.unwrap_or_default()
-        .saturating_sub(Duration::from_secs(last_seen))
+    i64::try_from(now.unwrap_or_default().as_secs()).unwrap_or(i64::MAX)
 }
 
 /// The MAC address in `value`.

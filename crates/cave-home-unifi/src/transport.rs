@@ -25,6 +25,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
+use time::PrimitiveDateTime;
+use time::macros::format_description;
 
 use crate::error::{Result, UnifiError};
 use crate::tls::{ConsoleCertificate, Fingerprint};
@@ -202,6 +204,18 @@ impl HttpResponse {
     #[must_use]
     pub fn header_value(&self, name: &str) -> Option<&str> {
         self.header_all(name).into_iter().next()
+    }
+
+    /// The time by the clock of the console when it answered, in seconds since
+    /// 1970. `None` if it does not say.
+    #[must_use]
+    pub fn date(&self) -> Option<i64> {
+        // The form that everybody has to write (RFC 9110, 5.6.7).
+        let form = format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        );
+        let date = PrimitiveDateTime::parse(self.header_value("date")?, form).ok()?;
+        Some(date.assume_utc().unix_timestamp())
     }
 
     /// Deserialize the JSON body into `T`.
@@ -455,6 +469,21 @@ mod tests {
         assert_eq!(cookies.len(), 2);
         assert!(cookies.iter().any(|c| c.starts_with("TOKEN=")));
         assert!(cookies.iter().any(|c| c.starts_with("csrf_token=")));
+    }
+
+    #[test]
+    fn an_answer_has_the_time_of_the_console() {
+        let date = |text: &str| {
+            HttpResponse::json(200, "{}")
+                .with_header("Date", text)
+                .date()
+        };
+        // `date -u -d @1798020000` says the same.
+        assert_eq!(date("Wed, 23 Dec 2026 10:00:00 GMT"), Some(1_798_020_000));
+        for text in ["", "tomorrow", "Wed, 23 Dec 2026 10:00:00"] {
+            assert_eq!(date(text), None, "{text}");
+        }
+        assert_eq!(HttpResponse::json(200, "{}").date(), None);
     }
 
     #[test]
