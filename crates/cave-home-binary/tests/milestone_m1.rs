@@ -565,8 +565,11 @@ const RULE: &str = r#"
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rule_from_the_file_toggles_a_lamp_after_every_start() -> TestResult {
     let data_dir = Scratch::new()?;
-    std::fs::write(data_dir.path().join("automations.yaml"), RULE)?;
-    for _start in 0..2 {
+    // The third text has a mistake in it, and the home goes on with the rule
+    // it had before.
+    let mistake = RULE.replace("light.toggle", "light.stairs.toggle");
+    for text in [RULE, RULE, &mistake] {
+        std::fs::write(data_dir.path().join("automations.yaml"), text)?;
         let home = Home::boot(data_dir.path()).await?;
         let rule = home.core.automations().get("button");
         assert!(rule.is_some(), "the home does not follow the rule");

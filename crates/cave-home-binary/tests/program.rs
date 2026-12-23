@@ -9,7 +9,7 @@ use scratch::Scratch;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -237,15 +237,27 @@ const WAIT: Duration = Duration::from_secs(60);
 const CANNOT: &str = "cannot take new connections at the moment";
 const CAN_AGAIN: &str = "can take new connections again";
 
-/// `command`, started with a limit of `files` on the files it may have open.
-fn with_open_files(files: usize, command: &Command) -> Command {
+/// `command`, started by a shell that has done `limits` before.
+fn limited(limits: &str, command: &Command) -> Command {
     let mut limited = Command::new("sh");
     limited
-        .args(["-c", "ulimit -n \"$0\"; exec \"$@\" 2>&1"])
-        .arg(files.to_string())
+        .args(["-c", &format!("{limits}; exec \"$0\" \"$@\" 2>&1")])
         .arg(command.get_program())
         .args(command.get_args());
     limited
+}
+
+/// `command`, started with a limit of `files` on the files it may have open.
+fn with_open_files(files: usize, command: &Command) -> Command {
+    limited(&format!("ulimit -n {files}"), command)
+}
+
+/// `command`, started as on a computer whose disk is full: it cannot write
+/// anything into a file.
+fn with_a_full_disk(command: &Command) -> Command {
+    // The limit on the size of a file is an error only where its signal is
+    // left out (setrlimit(2), RLIMIT_FSIZE).
+    limited("trap '' XFSZ; ulimit -f 0", command)
 }
 
 /// The program, running with room for [`FILES`] open files. It is ended when
@@ -286,12 +298,22 @@ impl Home {
         api: Ipv4Addr,
         devices: Ipv4Addr,
     ) -> Result<Self, TestError> {
+        Self::start_as(data_dir, api, devices, |api, devices| {
+            with_open_files(FILES, &start_at(name, data_dir, api, devices))
+        })
+    }
+
+    /// The home that `command` starts, given the addresses of its two ports.
+    fn start_as(
+        data_dir: &Path,
+        api: Ipv4Addr,
+        devices: Ipv4Addr,
+        command: impl Fn(SocketAddr, SocketAddr) -> Command,
+    ) -> Result<Self, TestError> {
         for _ in 0..ATTEMPTS {
             let (port, device_port) = free_ports()?;
             let (api, devices) = ((api, port).into(), (devices, device_port).into());
-            let mut program = with_open_files(FILES, &start_at(name, data_dir, api, devices))
-                .stdout(Stdio::piped())
-                .spawn()?;
+            let mut program = command(api, devices).stdout(Stdio::piped()).spawn()?;
             let stdout = program.stdout.take().ok_or("no output")?;
             let (sender, lines) = channel();
             thread::spawn(move || {
@@ -768,7 +790,12 @@ fn home_with_stairs() -> Result<Scratch, TestError> {
 /// its data in `data_dir`.
 fn about_rules(data_dir: &Path) -> Result<Vec<String>, TestError> {
     let here = Ipv4Addr::LOCALHOST;
-    let printed = Home::start_at("run", data_dir, here, here)?.stop()?;
+    lines_about_rules(Home::start_at("run", data_dir, here, here)?)
+}
+
+/// What `home` has said about rules when it has stopped.
+fn lines_about_rules(home: Home) -> Result<Vec<String>, TestError> {
+    let printed = home.stop()?;
     let lines: Vec<String> = printed
         .into_iter()
         .filter(|line| line.contains("rule") || line.contains("automations"))
@@ -952,6 +979,7 @@ fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
     // One byte more, a letter of two bytes that stands on the limit, and so
     // much that no computer would hold it.
     let two_bytes = text[..LARGEST - 1].to_owned() + "é";
+    let here = Ipv4Addr::LOCALHOST;
     for (content, size) in [
         (text + ".", LARGEST + 1),
         (two_bytes, LARGEST + 1),
@@ -964,11 +992,195 @@ fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
             .write(true)
             .open(&path)?
             .set_len(u64::try_from(size)?)?;
-        let said = about_rules(data_dir.path())?;
+        // A program that read all of it would end before the computer has a
+        // problem: it has 4 GiB to itself, address space and not memory.
+        let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+            let run = start_at("run", data_dir.path(), api, devices);
+            limited("ulimit -v 4194304", &run)
+        })?;
+        let said = lines_about_rules(home)?;
         assert_eq!(said.len(), 2, "{size}: {said:#?}");
         assert!(said[0].contains("up to 1048576 bytes"), "{said:#?}");
         expect_no_rules_until_corrected(&said, &path)?;
     }
+    Ok(())
+}
+
+// ---- a mistake in the file, and the rules from before ------------------------------------
+
+/// The copy the home keeps of the last rules without a mistake.
+const COPY: &str = "automations.last-good.yaml";
+
+/// [`rule`] with a slip in its second line.
+fn slip(alias: &str) -> String {
+    rule(alias).replace("triggers", "trigers")
+}
+
+/// The names of everything in `folder`.
+fn names_in(folder: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The home follows `count` rules that it had before, and the last of the
+/// lines in `said` says so, where they are, and what to do.
+fn expect_the_rules_from_before(said: &[String], data_dir: &Path, count: &str) -> TestResult {
+    let last = said.last().ok_or("nothing about rules")?;
+    assert!(last.contains(&format!("follows the {count} ")), "{said:#?}");
+    assert!(last.contains("start your home again"), "{said:#?}");
+    for name in [RULES, COPY] {
+        let path = data_dir.join(name);
+        assert!(last.contains(&*path.to_string_lossy()), "{said:#?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn after_a_mistake_the_home_follows_the_rules_from_before() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let copy = data_dir.path().join(COPY);
+    // Of two texts without a mistake it is the later one.
+    for text in [rule("Attic"), rule("Stairs") + &rule("Hall")] {
+        fs::write(&path, &text)?;
+        assert_eq!(about_rules(data_dir.path())?.len(), 1);
+        assert_eq!(fs::read_to_string(&copy)?, text);
+    }
+    let before = fs::read(&copy)?;
+    let mistakes: [(Vec<u8>, usize, &str); 4] = [
+        ((rule("Attic") + &slip("Hall")).into_bytes(), 1, "line 11"),
+        ((slip("Attic") + &slip("Hall")).into_bytes(), 2, "line 2"),
+        (b"- alias: Ak\xfeam\n".to_vec(), 1, "UTF-8"),
+        (vec![b'#'; 1024 * 1024 + 1], 1, "too much text"),
+    ];
+    for (text, lines, expected) in mistakes {
+        fs::write(&path, &text)?;
+        for _start in 0..2 {
+            let said = about_rules(data_dir.path())?;
+            assert_eq!(said.len(), lines + 1, "{said:#?}");
+            assert!(said[0].contains(expected), "{said:#?}");
+            expect_the_rules_from_before(&said, data_dir.path(), "2 rules")?;
+            assert_eq!(fs::read(&copy)?, before);
+            assert_eq!(fs::read(&path)?, text);
+        }
+    }
+    // Something else in the place of the file is no different.
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    let said = about_rules(data_dir.path())?;
+    expect_the_rules_from_before(&said, data_dir.path(), "2 rules")?;
+    // The file is all right again.
+    fs::remove_dir(&path)?;
+    fs::write(&path, rule("Attic"))?;
+    let said = about_rules(data_dir.path())?;
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].contains("follows 1 rule from"), "{said:#?}");
+    assert_eq!(fs::read_to_string(&copy)?, rule("Attic"));
+    Ok(())
+}
+
+#[test]
+fn the_copy_is_for_its_owner_only_and_written_when_the_text_has_changed() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let copy = data_dir.path().join(COPY);
+    // A person can let others read the file, and what an interrupted start
+    // has left behind is in nobody's way.
+    fs::write(&path, rule("Stairs"))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    let unfinished = data_dir.path().join(format!(".{COPY}.unfinished"));
+    fs::write(&unfinished, "- alias: St")?;
+    let start = || -> Result<(u64, u32), TestError> {
+        assert_eq!(about_rules(data_dir.path())?.len(), 1);
+        assert_eq!(fs::read(&copy)?, fs::read(&path)?);
+        let names = [COPY, RULES, FILE_NAME, cave_home_hub::FILE_NAME];
+        assert_eq!(names_in(data_dir.path())?, names);
+        let found = fs::metadata(&copy)?;
+        // Another file has another number.
+        Ok((found.ino(), found.permissions().mode() & 0o7777))
+    };
+    let (first, mode) = start()?;
+    assert_eq!(mode, 0o600);
+    assert_eq!(start()?, (first, 0o600));
+    // It is made private again, and follows the text.
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o644))?;
+    let (private, mode) = start()?;
+    assert_ne!(private, first);
+    assert_eq!(mode, 0o600);
+    fs::write(&path, rule("Hallway"))?;
+    let (changed, mode) = start()?;
+    assert_ne!(changed, private);
+    assert_eq!(mode, 0o600);
+    Ok(())
+}
+
+#[test]
+fn without_a_file_or_a_rule_in_it_the_home_follows_none_and_keeps_the_copy() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let path = data_dir.path().join(RULES);
+    let copy = data_dir.path().join(COPY);
+    fs::write(&path, rule("Stairs"))?;
+    about_rules(data_dir.path())?;
+    let without: [Put; 3] = [
+        |path| fs::write(path, ""),
+        |path| fs::write(path, "# None at the moment.\n[]\n"),
+        |path| fs::remove_file(path),
+    ];
+    for change in without {
+        change(&path)?;
+        let said = about_rules(data_dir.path())?;
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(said[0].contains("follows no rules"), "{said:#?}");
+        // The person may not have meant it.
+        for path in [&path, &copy] {
+            assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
+        }
+        assert_eq!(fs::read_to_string(&copy)?, rule("Stairs"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_that_cannot_be_used_is_a_line_and_stops_no_home() -> TestResult {
+    let copies: [Put; 3] = [
+        |path| fs::write(path, slip("Stairs")),
+        |path| fs::create_dir(path),
+        |path| std::os::unix::fs::symlink(path, path),
+    ];
+    for put in copies {
+        let data_dir = home_with_stairs()?;
+        let path = data_dir.path().join(RULES);
+        fs::write(&path, slip("Stairs") + &slip("Hall"))?;
+        put(&data_dir.path().join(COPY))?;
+        let said = about_rules(data_dir.path())?;
+        assert_eq!(said.len(), 4, "{said:#?}");
+        assert!(said[2].contains(COPY), "{said:#?}");
+        expect_no_rules_until_corrected(&said, &path)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let here = Ipv4Addr::LOCALHOST;
+    // The first start writes the sign-in for the devices.
+    about_rules(data_dir.path())?;
+    fs::write(data_dir.path().join(RULES), rule("Stairs"))?;
+    let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        with_a_full_disk(&start_at("run", data_dir.path(), api, devices))
+    })?;
+    let said = lines_about_rules(home)?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert!(said[0].contains(COPY), "{said:#?}");
+    assert!(said[1].contains("follows 1 rule from"), "{said:#?}");
+    // Nothing that looks like the rules is left.
+    let names = [RULES, FILE_NAME, cave_home_hub::FILE_NAME];
+    assert_eq!(names_in(data_dir.path())?, names);
     Ok(())
 }
 
