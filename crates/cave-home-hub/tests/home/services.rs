@@ -541,6 +541,11 @@ async fn these_are_the_services_of_a_home() -> TestResult {
         "switch.toggle",
         "switch.turn_off",
         "switch.turn_on",
+        "valve.close_valve",
+        "valve.open_valve",
+        "valve.set_valve_position",
+        "valve.stop_valve",
+        "valve.toggle",
     ];
     assert_eq!(names, expected);
     Ok(())

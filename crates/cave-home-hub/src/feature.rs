@@ -67,6 +67,15 @@ pub mod lock {
     pub const OPEN: u32 = 1;
 }
 
+/// A valve (`ValveEntityFeature`, `components/valve/__init__.py`). It has none
+/// of them if it does not say.
+pub mod valve {
+    pub const OPEN: u32 = 1;
+    pub const CLOSE: u32 = 2;
+    pub const SET_POSITION: u32 = 4;
+    pub const STOP: u32 = 8;
+}
+
 /// A fan (`FanEntityFeature`, `components/fan/__init__.py`). It has none of them
 /// if it does not say.
 pub mod fan {

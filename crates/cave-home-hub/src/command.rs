@@ -69,6 +69,8 @@ pub enum Command {
     Number(f64),
     /// Activate a scene that a device has, in this time.
     Activate(Option<Duration>),
+    /// Turn a valve, for water or for gas.
+    Valve(Valve),
 }
 
 impl Command {
@@ -306,6 +308,20 @@ impl std::fmt::Debug for Code {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Code(..)")
     }
+}
+
+/// What a valve can be asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Valve {
+    /// Only for one that knows no positions.
+    Open,
+    /// Only for one that knows no positions.
+    Close,
+    /// Stay where it is.
+    Stop,
+    /// How far open, 0 is closed. One that has said that it knows positions is
+    /// opened and closed with this as well.
+    Position(Percent),
 }
 
 /// What a fan can be asked for.
