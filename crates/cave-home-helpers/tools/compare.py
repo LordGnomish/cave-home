@@ -134,8 +134,9 @@ class Case:
         self.now = Clock.now = moment
 
     async def settle(self):
-        for _ in range(3):
-            await self.hass.async_block_till_done()
+        # Not until all is done: a script may wait for the clock.
+        for _ in range(200):
+            await asyncio.sleep(0)
 
     async def pass_time(self, seconds):
         end = self.loop.passed + seconds
@@ -191,7 +192,7 @@ class Case:
             is_right = True
             for name in config:
                 is_right &= await async_setup_component(hass, name, config)
-            await self.settle()
+            await hass.async_block_till_done()
             if "scene" in config:
                 # A scene that is wrong is only left out there.
                 is_right &= bool(hass.states.async_entity_ids("scene"))
@@ -202,6 +203,9 @@ class Case:
                 await self.step(step)
             return self.answers
         finally:
+            if hass.services.has_service("script", "turn_off"):
+                everything = {"entity_id": "all"}
+                await hass.services.async_call("script", "turn_off", everything, True)
             await hass.async_stop(force=True)
 
     def config(self, text):
@@ -230,21 +234,30 @@ class Case:
                 "homeassistant.config.async_hass_config_yaml", return_value=config
             ):
                 for name in config:
-                    await hass.services.async_call(name, "reload", blocking=True)
+                    if hass.services.has_service(name, "reload"):
+                        await hass.services.async_call(name, "reload", blocking=True)
         else:
             domain, service = step["call"].split(".")
             data = dict(step.get("data", {}))
             if "for" in step:
                 data["entity_id"] = step["for"]
-            answers = bool(hass.services.supports_response(domain, service).value != "none")
-            try:
-                answer = await hass.services.async_call(
+            answers = hass.services.supports_response(domain, service).value == "only"
+            # `script.turn_on` of a script that runs already and cannot run once
+            # more is answered there when that run ends, so nobody waits here.
+            call = asyncio.ensure_future(
+                hass.services.async_call(
                     domain, service, data, blocking=True, return_response=answers
                 )
-                if answers:
+            )
+            await self.settle()
+            try:
+                if call.done() and (answer := call.result()) is not None and answers:
                     more["answer"] = json.loads(json.dumps(answer, default=shown))
             except (HomeAssistantError, voluptuous.Invalid, ValueError):
                 more["error"] = True
+            except asyncio.CancelledError:
+                # A script that was turned off while the call waited for it.
+                pass
         await self.settle()
         self.show(**more)
 
@@ -320,9 +333,19 @@ def main():
     for name in names:
         cases = yaml.safe_load((CASES / f"{name}.yaml").read_text())
         answers = {case["name"]: play(case) for case in cases}
-        (CASES / f"{name}.json").write_text(written(answers))
         refused = sum(answer == "refused" for answer in answers.values())
         print(f"{name}: {len(answers)} cases, {refused} refused")
+        if name == "scripts":
+            # The test reads no YAML, so the cases stand next to the answers.
+            answers = {
+                case["name"]: {"case": case, "shown": answers[case["name"]]}
+                for case in cases
+            }
+            text = json.dumps(answers, ensure_ascii=False)
+            text = text.replace('{"states"', '\n  {"states"').replace('{"case"', '\n {"case"')
+            (CASES / f"{name}.json").write_text(text + "\n")
+            continue
+        (CASES / f"{name}.json").write_text(written(answers))
 
 
 if __name__ == "__main__":

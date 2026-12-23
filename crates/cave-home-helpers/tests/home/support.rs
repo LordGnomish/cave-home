@@ -19,7 +19,7 @@ pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
 
 /// Upper bound for any single step. No test expects one to be quick.
-const WAIT: Duration = Duration::from_secs(60);
+const WAIT: Duration = Duration::from_secs(5);
 
 /// Take `step`, or fail the test when it is not done within [`WAIT`].
 pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
@@ -165,7 +165,7 @@ impl Lived {
     }
 }
 
-/// The events of a home whose name begins with `timer.`.
+/// The events of the timers and scripts of a home.
 pub struct Heard {
     events: Arc<Mutex<Vec<(String, Value)>>>,
     _listening: ListenerHandle,
@@ -176,7 +176,7 @@ impl Heard {
         let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let heard = events.clone();
         let listener = move |event: &Event| {
-            if event.event_type.starts_with("timer.") {
+            if event.event_type.starts_with("timer.") || event.event_type == "script_started" {
                 let event = (event.event_type.clone(), event.data.clone());
                 heard.lock().push(event);
             }

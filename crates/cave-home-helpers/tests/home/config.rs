@@ -182,3 +182,49 @@ fn a_name_can_be_there_once_in_all_files() {
         "b.yaml, line 1, timer \"bath\": there is one with this name already, in a.yaml, line 2";
     assert_eq!(said.as_deref(), Some(expected));
 }
+
+#[test]
+fn what_is_wrong_with_scenes_and_scripts_is_said() {
+    are_told(&[
+        (
+            "scene:\n  - name: Film\n    entities:\n      light.a: 5\n",
+            "line 4, scene \"Film\": `light.a` needs a state, and that is a text; write it in \
+             quotes: `\"5\"`",
+        ),
+        (
+            "scene:\n  - name: Film\n    entities: {lamp: on}\n",
+            "line 3, scene \"Film\": `lamp` is not the id of an entity",
+        ),
+        (
+            "scene:\n  - entities: {light.a: on}\n",
+            "line 2: `name` is missing",
+        ),
+        (
+            "script:\n  a:\n    alias: A\n",
+            "line 3, script \"a\": `sequence` is missing",
+        ),
+        (
+            "script:\n  toggle:\n    sequence: []\n",
+            "line 3, script \"toggle\": a script cannot be called `toggle`, which is a service of \
+             all scripts",
+        ),
+        (
+            "script:\n  a:\n    mode: often\n    sequence: []\n",
+            "line 3, script \"a\": `mode` has to be one of `single`, `restart`, `queued`, \
+             `parallel`, and `often` is not",
+        ),
+        (
+            "script:\n  a:\n    use_blueprint: {path: a.yaml}\n",
+            "line 3, script \"a\": a blueprint cannot be used yet; write the values into the steps",
+        ),
+        (
+            "script:\n  a:\n    sequence:\n      - delay: 5\n      - acton: light.turn_on\n",
+            "line 5, script \"a\": `acton` is not a field of a step; did you mean `action`?",
+        ),
+        (
+            "script:\n  a:\n    fields:\n      x: {requird: true}\n    sequence: []\n",
+            "line 4, script \"a\": `requird` is not a setting of a value of a script; did you mean \
+             `required`?",
+        ),
+    ]);
+}
