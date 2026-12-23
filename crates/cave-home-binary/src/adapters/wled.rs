@@ -25,7 +25,7 @@ impl Adapter for LightStrips {
     type Running = Wled;
 
     fn read(reading: &mut Reading, home: &HomeSettings) -> Option<WledConfig> {
-        let devices = reading.section("wled", addresses)?;
+        let devices = reading.section("wled", |section| Some(addresses(section)))?;
         (!devices.is_empty()).then(|| WledConfig {
             devices,
             language: language_of(home),
@@ -63,7 +63,7 @@ impl Adapter for LightStrips {
 
 /// The addresses in the section. What is none is told, and then the section does
 /// not count.
-fn addresses(section: &Section<'_>) -> Option<Vec<Address>> {
+fn addresses(section: &Section<'_>) -> Vec<Address> {
     let expected = "the address of a light strip, such as `192.0.2.30`";
     let nodes = section.nodes.iter();
     let items = nodes.flat_map(|node| match node.value {
@@ -73,7 +73,7 @@ fn addresses(section: &Section<'_>) -> Option<Vec<Address>> {
     });
     let found = section.found;
     let read = |item| found.value("wled", item, |item| item.to_parsed(expected));
-    Some(items.filter_map(read).collect())
+    items.filter_map(read).collect()
 }
 
 /// The language of the names that the entities of a strip get.
