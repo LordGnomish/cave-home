@@ -4,7 +4,9 @@ This crate is a clean-room implementation (Charter §6.1, ADR-002, ADR-036).
 Everything in it is from the public documentation of Tasmota for the people
 who use it, <https://tasmota.github.io/docs/>, and from the standards below.
 The firmware, its repository, its issues, its tests and other implementations
-of its messages were not opened.
+of its messages were not opened. What the pages say is said in our own words
+here, and the messages in the tests are our own: they share with the pages the
+names of topics, commands and fields, and the form.
 
 If you want to change this crate: work from these pages, add what you take to
 the table, and do not look anything up in the firmware. If you have read the

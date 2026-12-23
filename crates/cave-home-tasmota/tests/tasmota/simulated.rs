@@ -96,7 +96,7 @@ impl Tasmota {
             ("STATUS", "2") => vec![self.says(
                 "stat",
                 "STATUS2",
-                r#"{"StatusFWR":{"Version":"9.0.0.2(sonoff)"}}"#,
+                r#"{"StatusFWR":{"Version":"12.4.0(plugs)"}}"#,
             )],
             ("STATUS", "5") => vec![self.says(
                 "stat",

@@ -267,7 +267,7 @@ impl Device {
         self.known.name()
     }
 
-    /// What it is, `Sonoff Basic` for example.
+    /// What it is: the name of its module or of its template.
     #[must_use]
     pub fn model(&self) -> Option<&str> {
         self.known.model.as_deref()
