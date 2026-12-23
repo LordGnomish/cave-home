@@ -89,12 +89,14 @@ impl Reader {
 
 async fn keep(watch: Weak<Watch>, mut course: Course) {
     loop {
-        let pause = watch.upgrade().and_then(|watch| {
+        let next = watch.upgrade().and_then(|watch| {
             let pause = course.look(&watch)?;
-            Some(watch.around.sm.clock().sleep(pause))
+            // Counted from the look at the clock, and not from now.
+            let next = course.running + pause;
+            Some(watch.around.sm.clock().sleep_until(next))
         });
-        let Some(pause) = pause else { return };
-        pause.await;
+        let Some(next) = next else { return };
+        next.await;
     }
 }
 
