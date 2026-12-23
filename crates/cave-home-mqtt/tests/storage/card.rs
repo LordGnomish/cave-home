@@ -32,6 +32,8 @@ pub struct Contents {
     pub says_its_room: bool,
     /// The file cannot be read either.
     pub is_unreadable: bool,
+    /// So many times reading the file ends with an error after some bytes.
+    pub misread: usize,
     /// How often something was brought to the disk, and how many bytes.
     pub writes: usize,
     pub bytes: usize,
@@ -74,6 +76,15 @@ impl Card {
         card.contents().new.clone_from(&before.new);
         drop(before);
         card
+    }
+}
+
+/// A place on the card that cannot be read.
+struct Bad;
+
+impl Read for Bad {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the card does not answer"))
     }
 }
 
@@ -133,18 +144,41 @@ impl Contents {
 }
 
 impl Disk for Card {
+    fn room(&self) -> Option<u64> {
+        let contents = self.contents();
+        let room = contents.room(0).filter(|_| contents.says_its_room);
+        drop(contents);
+        room.and_then(|room| u64::try_from(room).ok())
+    }
+
     fn name(&self) -> String {
         "card/messages".to_owned()
     }
 
     fn read(&mut self) -> io::Result<Option<Box<dyn Read + '_>>> {
-        let contents = self.contents();
+        let mut contents = self.contents();
         if contents.is_unreadable {
             return Err(io::Error::other("the card does not answer"));
         }
         let file = contents.file.clone();
+        let is_misread = contents.misread > 0;
+        contents.misread = contents.misread.saturating_sub(1);
         drop(contents);
-        Ok(file.map(|file| Box::new(io::Cursor::new(file)) as Box<dyn Read>))
+        Ok(file.map(|mut file| {
+            if is_misread {
+                file.truncate(2000);
+                return Box::new(io::Cursor::new(file).chain(Bad)) as Box<dyn Read>;
+            }
+            Box::new(io::Cursor::new(file))
+        }))
+    }
+
+    fn keep(&mut self) -> io::Result<String> {
+        let mut contents = self.contents();
+        contents.step()?;
+        contents.aside = contents.file.clone();
+        drop(contents);
+        Ok("card/messages.unreadable".to_owned())
     }
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -173,7 +207,9 @@ impl Disk for Card {
         let new = new.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let (new, result) = contents.write(new, bytes);
         // One that is of no use does not take the room.
-        contents.new = Some(new).filter(|_| result.is_ok() || contents.capacity.is_none());
+        if result.is_ok() || contents.capacity.is_none() {
+            contents.new = Some(new);
+        }
         result
     }
 

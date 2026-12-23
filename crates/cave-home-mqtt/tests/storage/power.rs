@@ -149,7 +149,10 @@ fn a_damaged_file_is_good_up_to_the_damage() -> TestResult {
         file[place] ^= 0x10;
         let good = ends.iter().filter(|&&end| end <= place).count() - 1;
         let (_, kept, found) = Storage::open(Card::with(file))?;
-        assert!(matches!(found, Found::CutOff), "{place} {found:?}");
+        // Only in the last mark, of 18 bytes, there is nothing whole behind it.
+        let is_end = place >= whole.len() - 18;
+        assert_eq!(matches!(found, Found::CutOff), is_end, "{place} {found:?}");
+        assert_eq!(matches!(found, Found::Damaged { .. }), !is_end, "{place}");
         assert_eq!(kept, states[good], "{place}");
     }
     // It is cut off, too.
@@ -292,5 +295,77 @@ fn after_a_stop_nothing_is_written_any_more() -> TestResult {
     assert!(home.save()?);
     assert!(!kept_on(home.disk.clone())?.stopped);
     assert!(!home.save()?);
+    Ok(())
+}
+
+/// A home with so many retained messages, each saved on its own.
+fn many(count: usize) -> TestResult<Home> {
+    let mut home = Home::new()?;
+    home.connect("hub", 0);
+    for number in 0..count {
+        home.publish("hub", state(&format!("state/{number}"), "21.5"));
+        home.save()?;
+    }
+    Ok(home)
+}
+
+/// Damage in the middle is not from a power cut. What stands behind it is not
+/// read, and somebody may want it: the file stays, also when a new one takes its
+/// place.
+#[test]
+fn a_file_with_damage_in_the_middle_is_kept() -> TestResult {
+    let whole = many(500)?.disk.file();
+    // Any bit, that of a length among them, and a part that is gone.
+    let mut files: Vec<Vec<u8>> = (0..60)
+        .map(|place| {
+            let mut file = whole.clone();
+            file[whole.len() / 10 + place] ^= 0x10;
+            file
+        })
+        .collect();
+    let (front, back) = whole.split_at(whole.len() / 10);
+    files.push([front, &back[1000..]].concat());
+    files.push([front, &vec![0; 1000], &back[1000..]].concat());
+    for (number, file) in files.into_iter().enumerate() {
+        let card = Card::with(file.clone());
+        let mut home = Home::on(card.clone())?;
+        let Found::Damaged { kept_as } = &home.found else {
+            return Err(format!("{number}: {:?}", home.found).into());
+        };
+        assert_eq!(kept_as.as_deref(), Some("card/messages.unreadable"));
+        assert!((40..60).contains(&home.broker.retained_count()));
+        home.connect("hub", 0);
+        home.publish("hub", state("new", "1"));
+        home.save()?;
+        assert_eq!(card.contents().aside.as_ref(), Some(&file), "{number}");
+        let (_, kept, found) = Storage::open(card)?;
+        assert!(matches!(found, Found::Whole), "{number} {found:?}");
+        assert_eq!(kept.retained, home.known().retained);
+    }
+    Ok(())
+}
+
+/// That the disk does not answer says nothing about the file. It is read once
+/// more, and is put aside if that is of no use.
+#[test]
+fn a_disk_that_does_not_answer_once_costs_nothing() -> TestResult {
+    let whole = many(500)?.disk.file();
+    for (misread, is_there) in [(1, true), (5, false)] {
+        let card = Card::with(whole.clone());
+        card.contents().misread = misread;
+        let mut home = Home::on(card.clone())?;
+        if is_there {
+            assert!(matches!(home.found, Found::Whole), "{:?}", home.found);
+            assert_eq!(home.broker.retained_count(), 500);
+            continue;
+        }
+        let Found::Unreadable { kept_as, .. } = &home.found else {
+            return Err(format!("{:?}", home.found).into());
+        };
+        assert_eq!(kept_as.as_deref(), Some("card/messages.unreadable"));
+        home.connect("hub", 0);
+        home.save()?;
+        assert_eq!(card.contents().aside.as_ref(), Some(&whole));
+    }
     Ok(())
 }

@@ -215,9 +215,10 @@ async fn a_full_disk_is_said_once_and_the_home_goes_on() -> TestResult {
 /// missing.
 #[tokio::test]
 async fn a_damaged_file_is_said_once() -> TestResult {
-    for (is_cut, text) in [
-        (true, "the end of what was saved is damaged"),
-        (false, "the old file has been kept"),
+    for (damage, text) in [
+        ("the end", "the end of what was saved is damaged"),
+        ("the middle", "a part of what was saved is damaged"),
+        ("the beginning", "the old file has been kept"),
     ] {
         let scratch = Scratch::new();
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
@@ -228,17 +229,21 @@ async fn a_damaged_file_is_said_once() -> TestResult {
         home.stop().await?;
         let file = scratch.0.join("messages");
         let mut bytes = fs::read(&file)?;
-        if is_cut {
-            bytes.extend_from_slice(b"half a rec");
-        } else {
-            bytes[0] = b'C';
+        match damage {
+            "the end" => bytes.extend_from_slice(b"half a rec"),
+            "the middle" => bytes.extend([&bytes[22..], &bytes[22..]].concat()),
+            _ => bytes[0] = b'C',
+        }
+        if damage == "the middle" {
+            let second = bytes.len() / 2;
+            bytes[second] ^= 1;
         }
         fs::write(&file, bytes)?;
         let home = Home::on(Folder::at(&scratch.0), QUICK).await?;
         let mut client = home.server.local_client("panel").await?;
         client.subscribe("t").await?;
         let kept = tokio::time::timeout(Duration::from_millis(50), client.next()).await;
-        assert_eq!(kept.is_ok(), is_cut);
+        assert_eq!(kept.is_ok(), damage != "the beginning", "{damage}");
         let lines = log::installed().lines(&file.display().to_string());
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(

@@ -48,6 +48,12 @@ impl Disk for Place {
     fn name(&self) -> String {
         Folder::at(&self.0).name()
     }
+    fn keep(&mut self) -> io::Result<String> {
+        self.folder().keep()
+    }
+    fn room(&self) -> Option<u64> {
+        Folder::at(&self.0).room()
+    }
     fn read(&mut self) -> io::Result<Option<Box<dyn Read + '_>>> {
         self.folder().read()
     }
@@ -393,6 +399,47 @@ fn where_there_is_no_room_for_a_new_file_the_old_one_goes_on() -> TestResult {
         }
         assert!(!home.disk.file().starts_with(&before));
         assert_eq!(kept_on(home.disk.clone())?.retained, home.known().retained);
+    }
+    Ok(())
+}
+
+/// The damaged file is there under another name before the new one takes its
+/// place, and only the last one that was damaged is.
+#[test]
+fn a_damaged_file_is_there_under_another_name() -> TestResult {
+    let scratch = Scratch::new();
+    let (file, aside) = (
+        scratch.0.join("messages"),
+        scratch.0.join("messages.unreadable"),
+    );
+    let place = || Place(scratch.0.clone(), None);
+    let mut home = Home::on(place())?;
+    assert!(home.disk.room().is_some_and(|room| room > 0));
+    for round in 0..3 {
+        home.connect("hub", 0);
+        for number in 0..20 {
+            home.publish("hub", state(&format!("{round}/{number}"), "1"));
+            home.save()?;
+        }
+        let mut damaged = fs::read(&file)?;
+        let middle = damaged.len() - 100;
+        damaged[middle] ^= 1;
+        fs::write(&file, &damaged)?;
+        // The hub starts twice before it saves anything.
+        for _ in 0..2 {
+            home = Home::on(place())?;
+            let Found::Damaged { kept_as } = &home.found else {
+                return Err(format!("{:?}", home.found).into());
+            };
+            assert_eq!(kept_as.as_deref(), aside.to_str());
+            assert_eq!(names(&scratch.0)?, ["messages", "messages.unreadable"]);
+        }
+        home.save()?;
+        assert_eq!(names(&scratch.0)?, ["messages", "messages.unreadable"]);
+        assert_eq!(fs::read(&aside)?, damaged);
+        assert!(!fs::read(&file)?.starts_with(&damaged[..middle]));
+        home = Home::on(place())?;
+        assert!(matches!(home.found, Found::Whole));
     }
     Ok(())
 }
