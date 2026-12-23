@@ -2,14 +2,14 @@
 //! The devices in the home: what the family sees of them, what it can ask of
 //! them, and what the home does by itself when a button is pressed.
 
-use crate::devices::Device;
-use crate::stick::Stick;
 use crate::support::{Scratch, TestError, TestResult, add, config, is_so, start, until, waiting};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, NewEntity, OwnEntity, State, color};
 use cave_home_zigbee::home::{Zigbee, device_of, things_of};
 use cave_home_zigbee::mesh::{DEVICES_FILE, Eui64, Mesh, MeshEvent, MeshStatus, NETWORK_FILE};
+use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::stick::Stick;
 use serde_json::{Value, json};
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -88,7 +88,11 @@ impl House {
         Ok(())
     }
 
-    fn act(&self, address: u64, what: impl FnOnce(&mut Device) -> Vec<crate::devices::Said>) {
+    fn act(
+        &self,
+        address: u64,
+        what: impl FnOnce(&mut Device) -> Vec<cave_home_zigbee_stick::devices::Said>,
+    ) {
         self.stick.with(|world| {
             world.act(address, what);
         });

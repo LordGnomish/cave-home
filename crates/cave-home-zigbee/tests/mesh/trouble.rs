@@ -2,13 +2,13 @@
 //! What goes wrong in a home: a stick that is pulled out, a bad line, devices
 //! that sleep, are slow, move, leave or have no power.
 
-use crate::devices::Device;
-use crate::stick::{Fault, Noise, Stick};
 use crate::support::{
     Scratch, TestResult, add, config, hear, is_set_up, is_so, running, start, until, value, waiting,
 };
 use cave_home_zigbee::ezsp::ncp::{Callback, Ncp};
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Port, Stage};
+use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::stick::{Fault, Noise, Stick};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -606,7 +606,7 @@ async fn a_device_that_is_removed_leaves() -> TestResult {
     assert!(!is_kept(PLUG)? && is_kept(LAMP)?);
     assert_eq!(
         stick.with(|world| world.device(PLUG).short),
-        crate::devices::NOWHERE
+        cave_home_zigbee_stick::devices::NOWHERE
     );
     let removed = hear(&mut events, |event| match event {
         MeshEvent::Removed(address) => Some(address),

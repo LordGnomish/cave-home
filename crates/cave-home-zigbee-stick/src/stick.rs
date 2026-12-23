@@ -172,6 +172,7 @@ impl World {
         &mut self.devices[place.unwrap_or(0)]
     }
 
+    #[must_use]
     pub fn is_open(&self) -> bool {
         self.open_until.is_some_and(|until| Instant::now() < until)
     }
@@ -730,6 +731,9 @@ impl World {
 
 impl Stick {
     /// A stick that speaks `protocol`, with no network yet.
+    ///
+    /// # Errors
+    /// This computer has no port left for it.
     pub async fn new(protocol: u8) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?;

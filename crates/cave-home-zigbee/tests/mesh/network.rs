@@ -2,13 +2,13 @@
 //! The network itself: formed once, the same after a restart, and open only
 //! when somebody wants it to be.
 
-use crate::devices::Device;
-use crate::stick::{Fault, Stick, WELL_KNOWN};
 use crate::support::{Scratch, TestResult, add, config, is_set_up, is_so, start, waiting};
 use cave_home_zigbee::mesh::{
     DEVICES_FILE, Eui64, Kind, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE, Port,
 };
 use cave_home_zigbee::pairing::InstallCode;
+use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::stick::{Fault, Stick, WELL_KNOWN};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 

@@ -41,6 +41,8 @@ tracing     = "0.1"
 rustix      = { version = "1", features = ["event", "fs", "termios"] }
 
 [dev-dependencies]
+# The other end of the line.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # For the rule with a button in the tests.
 cave-home-automation = { path = "../cave-home-automation" }
 # Two ends of a line that behaves as a serial port does.
