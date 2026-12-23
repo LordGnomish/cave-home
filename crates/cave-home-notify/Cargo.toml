@@ -6,12 +6,102 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-notify — notification routing brain (priority scale, validated pub/sub topics, subscription/channel routing, dedup window + per-topic token-bucket rate limit, EN/DE/TR grandma-friendly rendering); first-party ntfy-class domain model, std-only, no transports (ADR-021)"
+description = "cave-home-notify — messages of the home on the family's phones: the decisions (who gets what, how loudly, how often), and a server the ntfy app reads, accounts, the notify services of Home Assistant, and other ways out (ADR-021)"
 
 [package.metadata.cave-home]
-upstream    = "none (first-party ntfy-class semantics)"
-port-method = "spec-based (self-hosted notification semantics) + first-party (routing/throttle/i18n logic)"
+upstream    = "binwiederhier/ntfy + home-assistant/core"
+# The HTTP interface that ntfy documents and the notify services of Home
+# Assistant, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
 adr         = "ADR-021"
+
+# The releases whose documentation and source (both Apache-2.0) the behaviour
+# was read from.
+[package.metadata.upstream]
+ntfy           = "2.39.0"
+home-assistant = "2026.5.2"
+
+[features]
+default = ["runtime"]
+# Everything that talks to a phone, a disk, another server or the home. Without
+# it the crate is the decisions alone, and needs nothing but `std`.
+runtime = [
+    "dep:argon2",
+    "dep:base64",
+    "dep:cave-home-automation",
+    "dep:cave-home-core",
+    "dep:cave-home-hub",
+    "dep:form_urlencoded",
+    "dep:futures-util",
+    "dep:getrandom",
+    "dep:granit-parser",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:lettre",
+    "dep:parking_lot",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:time",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:tracing",
+]
+
+[dependencies]
+# The running home: its services, its entities and its events.
+cave-home-hub        = { path = "../cave-home-hub", optional = true }
+# What a service of the home is made of, which the hub does not hand on.
+cave-home-automation = { path = "../cave-home-automation", optional = true }
+# `slugify`: the name of a service is made of the name of a person as Home
+# Assistant makes it.
+cave-home-core       = { path = "../cave-home-core", optional = true }
+
+# Passwords are kept as Argon2id, by the implementation of RustCrypto.
+argon2      = { version = "0.6", optional = true }
+base64      = { version = "0.22", optional = true }
+# The names and values behind the `?` of an address, as browsers write them.
+form_urlencoded = { version = "1", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"], optional = true }
+# Secrets come from the random source of the operating system.
+getrandom   = { version = "0.4", features = ["std"], optional = true }
+# `notifications.yaml`, with the line of everything in it: the parser that
+# cave-home-automation reads rules with.
+granit-parser = { version = "3", default-features = false, features = ["std"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+hyper       = { version = "1", default-features = false, features = ["server", "http1"], optional = true }
+hyper-util  = { version = "0.1", default-features = false, features = ["tokio"], optional = true }
+# E-mail: the letter in the form mail servers want, and the talk with them.
+lettre      = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"], optional = true }
+parking_lot = { version = "0.12", optional = true }
+reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+serde       = { version = "1", features = ["derive", "rc"], optional = true }
+serde_json  = { version = "1", optional = true }
+sha2        = { version = "0.10", optional = true }
+thiserror   = { version = "2", optional = true }
+time        = { version = "0.3", features = ["formatting", "macros", "parsing"], optional = true }
+tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "macros", "time"], optional = true }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+tracing     = { version = "0.1", optional = true }
+
+[dev-dependencies]
+# A certificate for the mail server of a test, made when it runs.
+rcgen        = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+tokio        = { version = "1", features = ["rt-multi-thread", "net", "io-std", "io-util", "macros", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+base64       = "0.22"
+reqwest      = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[[example]]
+name              = "messages"
+required-features = ["runtime"]
+
+[[test]]
+name              = "phone"
+required-features = ["runtime"]
 
 [lints]
 workspace = true
