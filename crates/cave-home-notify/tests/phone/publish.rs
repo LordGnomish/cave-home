@@ -182,7 +182,7 @@ async fn a_message_that_is_not_kept() -> TestResult {
     .await?;
     assert!(sent["expires"].is_null());
     assert_eq!(phone.message().await?["message"], "psst");
-    assert!(hub.poll("anna", "/anna/json?poll=1").await?.is_empty());
+    assert_eq!(hub.poll("anna", "/anna/json?poll=1").await?.len(), 0);
     Ok(())
 }
 
@@ -211,7 +211,7 @@ async fn what_cannot_be_a_message() -> TestResult {
     }
     let request = hub.post("anna", "/anna")?.body(vec![0xff, 0xfe]);
     assert_eq!(refused(request).await?, (400, 40011));
-    assert!(hub.poll("anna", "/anna/json?poll=1").await?.is_empty());
+    assert_eq!(hub.poll("anna", "/anna/json?poll=1").await?.len(), 0);
     // The header of RFC 9218 with the same name is about the request.
     let request = hub
         .post("anna", "/anna")?

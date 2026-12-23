@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Things that a home shows and cannot ask for anything yet.
+//! Valves, texts, dates and times, updates, water heaters, alarms and media
+//! players: how they are, and what they are told.
 
 use crate::node::{Node, Setup};
 use crate::support::{Hub, Scratch, TestError, TestResult, at};
 use cave_home_esphome::messages::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::fmt::Debug;
 
 /// A home with a device that has this `thing` and says this `state`.
 async fn started(
@@ -64,7 +66,6 @@ async fn a_text_that_can_be_set() -> TestResult {
         name: "Greeting".into(),
         min_length: 1,
         max_length: 20,
-        mode: 1,
         ..ListEntitiesTextResponse::default()
     };
     let hello = TextStateResponse {
@@ -75,7 +76,7 @@ async fn a_text_that_can_be_set() -> TestResult {
     let (hub, node) = started(&scratch, &text, &hello).await?;
     let id = "text.house_greeting";
     hub.until_it_is(id, "hello").await?;
-    let expected = json!({ "min": 1, "max": 20, "mode": "password", "pattern": "" });
+    let expected = json!({ "min": 1, "max": 20, "mode": "text", "pattern": "" });
     assert_eq!(hub.attributes(id), expected);
     let unique_id = hub.home.entities().get(id).map(|entity| entity.unique_id);
     // Home Assistant has always called the kind like that.
@@ -393,4 +394,405 @@ async fn a_media_player() -> TestResult {
     let expected = json!({ "device_class": "speaker", "supported_features": 12 });
     assert_eq!(hub.attributes(id), expected);
     hub.stop().await
+}
+
+/// What `thing` is told when the home calls `service` for it.
+async fn told<M: Numbered>(
+    thing: &impl Numbered,
+    state: &impl Numbered,
+    calls: Vec<(&str, Value)>,
+) -> Result<Vec<M>, TestError> {
+    let scratch = Scratch::new()?;
+    let (hub, mut node) = started(&scratch, thing, state).await?;
+    let id = hub.ids().pop().ok_or("nothing is there")?;
+    hub.until("what the device says", |hub| {
+        hub.state(&id).is_some_and(|state| state != "unknown")
+    })
+    .await?;
+    let mut told = Vec::new();
+    for (service, data) in calls {
+        hub.call(service, &id, data).await?;
+        told.push(node.is_told().await?);
+    }
+    assert_eq!(node.commands_left(), 0);
+    hub.stop().await?;
+    Ok(told)
+}
+
+/// `thing` is told what is `expected`, one for each call.
+async fn are_told<M: Numbered + PartialEq + Debug>(
+    thing: &impl Numbered,
+    state: &impl Numbered,
+    calls: Vec<(&str, Value)>,
+    expected: &[M],
+) -> TestResult {
+    assert_eq!(told::<M>(thing, state, calls).await?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_valve_is_turned() -> TestResult {
+    let valve = |supports_position| ListEntitiesValveResponse {
+        key: 1,
+        name: "Water".into(),
+        supports_position,
+        supports_stop: true,
+        ..ListEntitiesValveResponse::default()
+    };
+    let is = ValveStateResponse {
+        key: 1,
+        position: 0.4,
+        ..ValveStateResponse::default()
+    };
+    let to = |position| ValveCommandRequest {
+        key: 1,
+        has_position: true,
+        position,
+        ..ValveCommandRequest::default()
+    };
+    let calls = || {
+        vec![
+            ("valve.open_valve", json!({})),
+            ("valve.close_valve", json!({})),
+            ("valve.stop_valve", json!({})),
+        ]
+    };
+    let stop = ValveCommandRequest {
+        key: 1,
+        stop: true,
+        ..ValveCommandRequest::default()
+    };
+    let expected = [to(1.0), to(0.0), stop];
+    are_told(&valve(false), &is, calls(), &expected).await?;
+    are_told(&valve(true), &is, calls(), &expected).await?;
+    let position = vec![("valve.set_valve_position", json!({ "position": 37 }))];
+    are_told(&valve(true), &is, position, &[to(0.37)]).await?;
+    Ok(())
+}
+
+/// A password is set like any other text, and the home shows it to nobody.
+#[tokio::test]
+async fn a_text_that_is_a_password() -> TestResult {
+    let scratch = Scratch::new()?;
+    let text = ListEntitiesTextResponse {
+        key: 1,
+        name: "Guest Wi-Fi".into(),
+        max_length: 20,
+        mode: 1,
+        ..ListEntitiesTextResponse::default()
+    };
+    let is = |state: &str| TextStateResponse {
+        key: 1,
+        state: state.into(),
+        ..TextStateResponse::default()
+    };
+    let (hub, mut node) = started(&scratch, &text, &is("open please")).await?;
+    let id = "text.house_guest_wi_fi";
+    // It is known when the attributes are there.
+    hub.until("the attributes", |hub| {
+        hub.attributes(id)["max"] == json!(20)
+    })
+    .await?;
+    hub.call("text.set_value", id, json!({ "value": "open now" }))
+        .await?;
+    let expected = TextCommandRequest {
+        key: 1,
+        state: "open now".into(),
+        device_id: 0,
+    };
+    assert_eq!(node.is_told::<TextCommandRequest>().await?, expected);
+    node.says(&is("open now"));
+    // Each message is behind the one before.
+    hub.call("text.set_value", id, json!({ "value": "x" }))
+        .await?;
+    node.is_told::<TextCommandRequest>().await?;
+    assert_eq!(hub.state(id).as_deref(), Some("unknown"));
+    let expected = json!({ "min": 0, "max": 20, "mode": "password", "pattern": "" });
+    assert_eq!(hub.attributes(id), expected);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn days_and_times_are_set() -> TestResult {
+    let day = ListEntitiesDateResponse {
+        key: 1,
+        name: "Day".into(),
+        ..Default::default()
+    };
+    let is = DateStateResponse {
+        key: 1,
+        year: 2026,
+        month: 2,
+        day: 28,
+        ..Default::default()
+    };
+    let calls = vec![("date.set_value", json!({ "date": "2026-12-24" }))];
+    let expected = DateCommandRequest {
+        key: 1,
+        year: 2026,
+        month: 12,
+        day: 24,
+        device_id: 0,
+    };
+    are_told(&day, &is, calls, &[expected]).await?;
+
+    let wake = ListEntitiesTimeResponse {
+        key: 1,
+        name: "Wake".into(),
+        ..Default::default()
+    };
+    let is = TimeStateResponse {
+        key: 1,
+        hour: 6,
+        ..Default::default()
+    };
+    let calls = vec![("time.set_value", json!({ "time": "07:30:15" }))];
+    let expected = TimeCommandRequest {
+        key: 1,
+        hour: 7,
+        minute: 30,
+        second: 15,
+        device_id: 0,
+    };
+    are_told(&wake, &is, calls, &[expected]).await?;
+
+    let start = ListEntitiesDateTimeResponse {
+        key: 1,
+        name: "Start".into(),
+        ..Default::default()
+    };
+    let is = DateTimeStateResponse {
+        key: 1,
+        epoch_seconds: 1024,
+        ..Default::default()
+    };
+    let at = |moment: &str| ("datetime.set_value", json!({ "datetime": moment }));
+    let expected = |epoch_seconds| DateTimeCommandRequest {
+        key: 1,
+        epoch_seconds,
+        device_id: 0,
+    };
+    let calls = vec![
+        at("1970-01-02T00:00:07+00:00"),
+        at("1970-01-02T02:00:07+02:00"),
+    ];
+    let twice = [expected(86_407), expected(86_407)];
+    are_told(&start, &is, calls, &twice).await?;
+    for moment in ["1969-12-31T23:59:59+00:00", "2106-02-07T06:28:16+00:00"] {
+        let call = told::<DateTimeCommandRequest>(&start, &is, vec![at(moment)]).await;
+        let refused = call.err().ok_or("it is possible")?.to_string();
+        assert!(refused.contains("cannot count to that date"), "{refused}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_software_is_installed() -> TestResult {
+    let update = ListEntitiesUpdateResponse {
+        key: 1,
+        name: "Software".into(),
+        ..ListEntitiesUpdateResponse::default()
+    };
+    let is = UpdateStateResponse {
+        key: 1,
+        current_version: "1".into(),
+        latest_version: "2".into(),
+        ..UpdateStateResponse::default()
+    };
+    let expected = UpdateCommandRequest {
+        key: 1,
+        command: 1,
+        device_id: 0,
+    };
+    let calls = vec![("update.install", json!({}))];
+    are_told(&update, &is, calls, &[expected]).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn hot_water_is_set() -> TestResult {
+    let boiler = ListEntitiesWaterHeaterResponse {
+        key: 1,
+        name: "Boiler".into(),
+        min_temperature: 30.0,
+        max_temperature: 65.0,
+        supported_modes: vec![0, 1, 5],
+        supported_features: 31,
+        ..ListEntitiesWaterHeaterResponse::default()
+    };
+    let is = WaterHeaterStateResponse {
+        key: 1,
+        mode: 5,
+        ..WaterHeaterStateResponse::default()
+    };
+    let expected = |has_fields, mode, target_temperature, state| WaterHeaterCommandRequest {
+        key: 1,
+        has_fields,
+        mode,
+        target_temperature,
+        state,
+        device_id: 0,
+    };
+    let set = "water_heater.set_temperature";
+    let calls = vec![
+        ("water_heater.turn_on", json!({})),
+        ("water_heater.turn_off", json!({})),
+        ("water_heater.set_away_mode", json!({ "away_mode": true })),
+        ("water_heater.set_away_mode", json!({ "away_mode": false })),
+        (
+            "water_heater.set_operation_mode",
+            json!({ "operation_mode": "heat_pump" }),
+        ),
+        (set, json!({ "temperature": 55.5 })),
+        (set, json!({ "temperature": 50, "operation_mode": "eco" })),
+    ];
+    are_told(
+        &boiler,
+        &is,
+        calls,
+        &[
+            expected(32, 0, 0.0, 2),
+            expected(32, 0, 0.0, 0),
+            expected(64, 0, 0.0, 1),
+            expected(64, 0, 0.0, 0),
+            expected(1, 5, 0.0, 0),
+            expected(2, 0, 55.5, 0),
+            expected(3, 1, 50.0, 0),
+        ],
+    )
+    .await?;
+    // The device knows it, and this one does not have it.
+    let gas = vec![(set, json!({ "temperature": 50, "operation_mode": "gas" }))];
+    let call = told::<WaterHeaterCommandRequest>(&boiler, &is, gas).await;
+    let refused = call.err().ok_or("it is possible")?.to_string();
+    assert!(
+        refused.contains("has no `operation_mode` with the name `gas`"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alarm_is_armed() -> TestResult {
+    let alarm = ListEntitiesAlarmControlPanelResponse {
+        key: 1,
+        name: "Alarm".into(),
+        supported_features: 47,
+        requires_code: true,
+        ..ListEntitiesAlarmControlPanelResponse::default()
+    };
+    let is = AlarmControlPanelStateResponse {
+        key: 1,
+        ..AlarmControlPanelStateResponse::default()
+    };
+    let words = [
+        "disarm",
+        "arm_away",
+        "arm_home",
+        "arm_night",
+        "arm_vacation",
+        "trigger",
+    ];
+    let services = words.map(|word| format!("alarm_control_panel.alarm_{word}"));
+    let calls = services
+        .iter()
+        .map(|service| (&**service, json!({ "code": "2580" })));
+    let told = told::<AlarmControlPanelCommandRequest>(&alarm, &is, calls.collect()).await?;
+    let commands: Vec<_> = told
+        .iter()
+        .map(|told| (told.command, &*told.code))
+        .collect();
+    assert_eq!(
+        commands,
+        [0, 1, 2, 3, 4, 6].map(|command| (command, "2580"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_media_player_plays() -> TestResult {
+    let radio = ListEntitiesMediaPlayerResponse {
+        key: 1,
+        name: "Radio".into(),
+        // Everything there is.
+        feature_flags: (1 << 23) - 1,
+        ..ListEntitiesMediaPlayerResponse::default()
+    };
+    let is = MediaPlayerStateResponse {
+        key: 1,
+        state: 2,
+        volume: 0.3,
+        ..MediaPlayerStateResponse::default()
+    };
+    let mute = |mute: bool| json!({ "is_volume_muted": mute });
+    let repeat = |repeat: &str| json!({ "repeat": repeat });
+    let calls = vec![
+        ("media_player.media_play", json!({})),
+        ("media_player.media_pause", json!({})),
+        ("media_player.media_stop", json!({})),
+        ("media_player.volume_mute", mute(true)),
+        ("media_player.volume_mute", mute(false)),
+        ("media_player.volume_up", json!({})),
+        ("media_player.volume_down", json!({})),
+        ("media_player.repeat_set", repeat("one")),
+        ("media_player.repeat_set", repeat("off")),
+        ("media_player.clear_playlist", json!({})),
+        ("media_player.turn_on", json!({})),
+        ("media_player.turn_off", json!({})),
+    ];
+    let press = |command| MediaPlayerCommandRequest {
+        key: 1,
+        has_command: true,
+        command,
+        ..MediaPlayerCommandRequest::default()
+    };
+    let expected = [0, 1, 2, 3, 4, 6, 7, 9, 10, 11, 12, 13].map(press);
+    are_told(&radio, &is, calls, &expected).await?;
+
+    let play = |more: Value| {
+        let mut data = json!({
+            "media_content_id": "http://example.com/a.mp3", "media_content_type": "music",
+        });
+        for (name, value) in more.as_object().into_iter().flatten() {
+            data[name] = value.clone();
+        }
+        ("media_player.play_media", data)
+    };
+    let calls = vec![
+        ("media_player.volume_set", json!({ "volume_level": 0.5 })),
+        play(json!({})),
+        play(json!({ "announce": true })),
+    ];
+    let volume = MediaPlayerCommandRequest {
+        key: 1,
+        has_volume: true,
+        volume: 0.5,
+        ..MediaPlayerCommandRequest::default()
+    };
+    let song = MediaPlayerCommandRequest {
+        key: 1,
+        has_media_url: true,
+        media_url: "http://example.com/a.mp3".into(),
+        ..MediaPlayerCommandRequest::default()
+    };
+    let announced = MediaPlayerCommandRequest {
+        has_announcement: true,
+        announcement: true,
+        ..song.clone()
+    };
+    are_told(&radio, &is, calls, &[volume, song, announced]).await?;
+    for (call, why) in [
+        (play(json!({ "enqueue": "next" })), "plays at once"),
+        (play(json!({ "enqueue": "add" })), "plays at once"),
+        (
+            ("media_player.media_next_track", json!({})),
+            "cannot do that",
+        ),
+        (("media_player.repeat_set", repeat("all")), "cannot do that"),
+    ] {
+        let call = told::<MediaPlayerCommandRequest>(&radio, &is, vec![call]).await;
+        let refused = call.err().ok_or("it is possible")?.to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
+    Ok(())
 }
