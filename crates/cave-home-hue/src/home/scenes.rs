@@ -184,3 +184,46 @@ fn read(fields: Fields<'_>) -> Result<Wanted, String> {
         brightness: number("brightness", 1.0, 255.0)?.map(|level| level / 255.0 * 100.0),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ahead(seconds: i64) -> String {
+        let time = OffsetDateTime::now_utc() + time::Duration::seconds(seconds);
+        super::super::shown::written(time)
+    }
+
+    #[test]
+    fn a_choice_of_the_home_is_not_told_again_by_the_bridge() {
+        let mut choice = Choice::default();
+        assert_eq!(choice.state(), "unknown");
+        choice.by_the_home(Instant::now());
+        let state = choice.state();
+        for time in [ahead(5), ahead(-5), "no time".to_owned()] {
+            choice.by_the_bridge(&time);
+            assert_eq!(choice.state(), state, "{time}");
+        }
+        let later = ahead(15);
+        choice.by_the_bridge(&later);
+        assert_eq!(choice.state(), later);
+        // What it was before does not come back.
+        choice.by_the_bridge(&ahead(12));
+        assert_eq!(choice.state(), later);
+    }
+
+    #[test]
+    fn the_bridge_can_say_so_before_it_answers() {
+        let mut choice = Choice::default();
+        let began = Instant::now();
+        let time = ahead(1);
+        choice.by_the_bridge(&time);
+        choice.by_the_home(began);
+        choice.by_the_bridge(&ahead(2));
+        assert_eq!(choice.state(), time);
+        // The next one of the home is another one.
+        std::thread::sleep(Duration::from_millis(5));
+        choice.by_the_home(Instant::now());
+        assert_ne!(choice.state(), time);
+    }
+}
