@@ -90,7 +90,7 @@ ours     = "src/storage.rs — one file for the three registries, in a format of
 
 [[mapped]]
 upstream = "homeassistant/helpers/service.py::entity_service_call — the entities of the domain that are available, a warning for the others that were named; what cannot do it is an error if it was named and left out if it was found; all devices at the same time, the error after all of them"
-ours     = "src/services/mod.rs::{carry_out,asked}"
+ours     = "src/services/mod.rs::{carry_out,asked}. Other than there, that holds as well for what only the service itself finds out, an air conditioner that takes two temperatures and no single one or a fan without any modes, and for a device that says so when it is asked"
 
 [[mapped]]
 upstream = "homeassistant/helpers/config_validation.py::{comp_entity_ids,entity_ids,make_entity_service_schema,ENTITY_SERVICE_FIELDS} — one id, several, `all`, `none`; nothing that is not known"
@@ -178,7 +178,7 @@ ours     = "src/services/switch.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/__init__.py::async_handle_turn_service — the general turn_on, turn_off, toggle"
-ours     = "src/services/general.rs. Other than there, what a call only finds through a room or a device and cannot do it is no error, as in every other service"
+ours     = "src/services/general.rs. Other than there, what a call only finds through a room or a device and cannot do it is no error, as in every other service. A kind of device of which none is named is told the fields that it takes, so that a plug goes on with the lamps of its room and not without them; what no kind takes is an error, and nobody is asked"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity.py::ToggleEntity.async_toggle — by the state that is known"
@@ -371,7 +371,7 @@ designed_for = "Services of other crates: for entities, rooms and devices; for t
 ours         = "tests/home/own_services.rs, src/service/fields.rs::tests"
 
 [[spec_test]]
-designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found; the general services in a room; a rule from the text of a file for a room; what a call says in the log"
+designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found, and says so only when it is asked; the general services in a room, and what each kind of device is told; a rule from the text of a file for a room, and that it goes on behind what cannot do it; what a call says in the log"
 ours         = "tests/home/targets.rs, tests/log.rs"
 
 [[spec_test]]

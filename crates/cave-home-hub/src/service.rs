@@ -271,20 +271,13 @@ impl Home {
             needs: service.needs,
             features: |_| 0,
             answers: service.answers,
-            is_a_command: false,
             read: Box::new(move |fields| {
                 let wanted = read(fields)?;
                 let ask = ask.clone();
-                Ok(Box::new(move |asked, _| -> Answer {
+                Ok(Box::new(move |asked, _| -> Option<Answer> {
                     let (ask, wanted) = (ask.clone(), wanted.clone());
                     // Nothing of it runs before the home is done with looking.
-                    Box::pin(async move {
-                        let is_named = asked.is_named;
-                        match ask(asked, wanted).await {
-                            Err(ControlError::NotSupported) if !is_named => Ok(None),
-                            answer => answer,
-                        }
-                    })
+                    Some(Box::pin(async move { ask(asked, wanted).await }))
                 }))
             }),
         };
