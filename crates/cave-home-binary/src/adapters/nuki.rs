@@ -37,7 +37,9 @@ impl Adapter for Nuki {
         let mut settings = reading.section("nuki", settings).unwrap_or_default();
         // There may be a code that nobody can read. The door is not open to
         // everybody because of that.
-        let is_in_doubt = reading.is_in_doubt("nuki") || reading.is_as_before("nuki");
+        let is_in_doubt = reading.is_in_doubt("nuki")
+            || reading.is_as_before("nuki")
+            || reading.is_misspelt("nuki");
         if settings.unlocking == Unlocking::Free && is_in_doubt {
             settings.unlocking = Unlocking::Never;
         }

@@ -294,6 +294,19 @@ impl Reading {
         self.as_before.iter().any(|(_, known)| known == name)
     }
 
+    /// Whether there is a section whose name looks like a slip in `name`. Nobody
+    /// reads what stands there, so it counts as one that cannot be read.
+    #[must_use]
+    pub fn is_misspelt(&self, name: &str) -> bool {
+        let others = self
+            .now
+            .sections
+            .iter()
+            .map(|section| section.name.as_str());
+        let mut others = others.filter(|other| *other != name);
+        others.any(|other| cave_home_configuration::nearest(other, [name]).is_some())
+    }
+
     /// A `file` with settings of its own cannot be used, and that is told, a line
     /// for each thing.
     pub fn other_file(&mut self, file: &str, told: &str) {
