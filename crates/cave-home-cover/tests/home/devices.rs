@@ -3,7 +3,7 @@
 
 use crate::support::{House, TestResult};
 use cave_home_cover::DeviceClass;
-use cave_home_cover::somfy::Wish;
+use cave_home_cover::somfy::{SomfyConfig, Wish};
 use serde_json::{Value, json};
 
 pub const AWNING: &str = "io://1234-1234-1234/1";
@@ -261,15 +261,7 @@ async fn a_blind_that_never_answers_is_unknown() -> TestResult {
 /// A motor of which the box does not know what it moves may be one of a gate.
 #[tokio::test]
 async fn a_gate_is_one_until_the_household_says_something_else() -> TestResult {
-    let motor = |number: u32, label: &str| {
-        device(
-            &format!("rts://1234-1234-1234/{number}"),
-            label,
-            ["Generic", "RTSGeneric"],
-            &["open", "close", "stop"],
-            &[],
-        )
-    };
+    let motor = |number: u32, label: &str| motor(&format!("rts://1234-1234-1234/{number}"), label);
     let wish = |name: Option<&str>, class| Wish {
         name: name.map(str::to_owned),
         class: Some(class),
@@ -292,6 +284,70 @@ async fn a_gate_is_one_until_the_household_says_something_else() -> TestResult {
     ] {
         assert_eq!(house.attribute(id, "device_class"), json!(class), "{id}");
     }
+    house.stop().await
+}
+
+/// The settings of a household that says that `label` is an awning.
+pub fn as_awning(config: &mut SomfyConfig, label: &str) {
+    let wish = Wish {
+        name: None,
+        class: Some(DeviceClass::Awning),
+    };
+    config.wishes.insert(label.to_owned(), wish);
+}
+
+/// A motor that knows only up and down, and may move anything.
+pub fn motor(url: &str, label: &str) -> Value {
+    let commands = ["open", "close", "stop", "my"];
+    device(url, label, ["Generic", "RTSGeneric"], &commands, &[])
+}
+
+/// "Down" lets an awning out, and "up" brings it in.
+#[tokio::test]
+async fn an_awning_on_a_motor_nobody_knows_comes_in_when_it_closes() -> TestResult {
+    let devices = vec![
+        motor("rts://1234-1234-1234/1", "Balcony"),
+        motor("rts://1234-1234-1234/2", "Drive"),
+    ];
+    let house = House::set_up(devices, |config| as_awning(config, "Balcony")).await?;
+    for (service, id) in [
+        ("cover.close_cover", "cover.balcony"),
+        ("cover.open_cover", "cover.balcony"),
+        ("cover.stop_cover", "cover.balcony"),
+        // A gate is as before.
+        ("cover.close_cover", "cover.drive"),
+        ("cover.open_cover", "cover.drive"),
+    ] {
+        house.call(service, id, Value::Null).await?;
+    }
+    let commands = house.tahoma.commands();
+    assert_eq!(commands, ["open", "close", "stop", "close", "open"]);
+    house.stop().await
+}
+
+/// The box takes it for a shutter: everything about it is the other way round.
+#[tokio::test]
+async fn an_awning_that_the_box_calls_a_shutter_is_turned_round() -> TestResult {
+    let url = "io://1234-1234-1234/5";
+    let devices = vec![shutter(url, "Balcony")];
+    let house = House::set_up(devices, |config| as_awning(config, "Balcony")).await?;
+    let id = "cover.balcony";
+    // A shutter that is all the way down is an awning that is all the way out.
+    assert_eq!(house.state(id), "open");
+    assert_eq!(house.attribute(id, "current_position"), json!(100));
+    assert_eq!(house.attribute(id, "device_class"), json!("awning"));
+    house.call("cover.close_cover", id, Value::Null).await?;
+    house.until_state(id, "closed").await?;
+    let to = json!({ "position": 30 });
+    house.call("cover.set_cover_position", id, to).await?;
+    house
+        .until("it is a little out", || {
+            house.attribute(id, "current_position") == json!(30)
+        })
+        .await?;
+    let orders = house.tahoma.orders();
+    let orders: Vec<_> = orders.iter().map(|one| (&*one.1, one.2.clone())).collect();
+    assert_eq!(orders, [("open", json!([])), ("setClosure", json!([30]))]);
     house.stop().await
 }
 

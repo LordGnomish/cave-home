@@ -115,6 +115,60 @@ async fn a_locked_motor_is_an_error_for_whoever_asks() -> TestResult {
     house.stop().await
 }
 
+/// The box has begun to bring the awning in by itself when a rule wants the
+/// same. When it is in, there is no problem any more.
+#[tokio::test]
+async fn a_problem_goes_when_the_device_is_where_it_was_to_go() -> TestResult {
+    let house = House::with(vec![awning()]).await?;
+    let locked = Obeys::Refuses("PRIORITY_LOCK__WIND");
+    house.tahoma.behave(|manners| manners.obeys = locked);
+    house.refused("cover.close_cover", ID).await?;
+    house.until_state(PROBLEM, "on").await?;
+    house.tahoma.says(AWNING, "core:DeploymentState", 20);
+    house.until_heard().await?;
+    assert_eq!(house.state(PROBLEM), "on");
+    house.tahoma.says(AWNING, "core:DeploymentState", 0);
+    house.tahoma.says(AWNING, "core:OpenClosedState", "closed");
+    house.until_state(PROBLEM, "off").await?;
+    // And whoever wants it now has it already.
+    house.call("cover.close_cover", ID, Value::Null).await?;
+    house.until_heard().await?;
+    assert_eq!(house.state(PROBLEM), "off");
+    house.stop().await
+}
+
+/// The box takes its time with one motor, and another one is to stop.
+#[tokio::test]
+async fn a_stop_does_not_wait_for_other_motors() -> TestResult {
+    let mut devices = vec![awning()];
+    let windows = (0..9).map(|number| {
+        shutter(
+            &format!("io://1234-1234-1234/w{number}"),
+            &format!("Window {number}"),
+        )
+    });
+    devices.extend(windows);
+    let house = House::with(devices).await?;
+    let slow = Some(("w", Duration::from_secs(3600)));
+    house.tahoma.behave(|manners| manners.slow_motors = slow);
+    let home = house.home.clone();
+    let others = tokio::spawn(async move {
+        let ids: Vec<String> = (0..9).map(|one| format!("cover.window_{one}")).collect();
+        let data = json!({ "entity_id": ids });
+        let services = home.services();
+        services
+            .call("cover", "open_cover", Some(data), None, false)
+            .await
+    });
+    house
+        .until("the box is at it", || house.tahoma.slowed() > 0)
+        .await?;
+    house.call("cover.stop_cover", ID, Value::Null).await?;
+    assert_eq!(house.tahoma.commands(), ["stop"]);
+    others.abort();
+    house.stop().await
+}
+
 /// Nobody waits for the end of the way, and the problem is there all the same.
 #[tokio::test]
 async fn an_order_that_fails_half_way_is_a_problem() -> TestResult {

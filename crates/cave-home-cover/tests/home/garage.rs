@@ -242,6 +242,89 @@ async fn something_in_the_way_is_said() -> TestResult {
     house.stop().await
 }
 
+/// Somebody drives through while the door goes up.
+#[tokio::test]
+async fn a_car_below_a_door_that_opens_is_no_problem() -> TestResult {
+    let house = House::start().await?;
+    house.wants("cover.open_cover").await?;
+    house.until_state(ID, "opening").await?;
+    house.device.is("obstruct", 1);
+    house.device.is("dist", 99);
+    house
+        .until_state("sensor.garage_door_distance", "99")
+        .await?;
+    assert_eq!(state(&house.home, ID), "opening");
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.stop().await
+}
+
+#[tokio::test]
+async fn a_door_that_is_only_slow_has_no_problem_in_the_end() -> TestResult {
+    let house = House::set_up(|config| {
+        config.pace.travel = Duration::from_millis(100);
+    })
+    .await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.wants("cover.close_cover").await?;
+    house.until_state(PROBLEM, "on").await?;
+    house.device.is("door", 0);
+    house.until_state(PROBLEM, "off").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.stop().await
+}
+
+/// The device has heard the order, and nobody has heard the answer. A second
+/// one would stop the door, or turn it round.
+#[tokio::test]
+async fn a_second_press_after_a_lost_answer_moves_nothing() -> TestResult {
+    let house = House::set_up(|config| {
+        config.pace.answer = Duration::from_millis(300);
+    })
+    .await?;
+    house.device.is_slow(Duration::from_secs(3600));
+    refused(&house.home, "cover.open_cover", ID).await?;
+    house.until_state(ID, "opening").await?;
+    house.wants("cover.open_cover").await?;
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("moves at the moment"), "{said}");
+    assert_eq!(house.device.orders(), [OPEN]);
+    house.stop().await
+}
+
+/// The same when whoever has asked does not wait for the answer.
+#[tokio::test]
+async fn a_second_press_of_somebody_impatient_moves_nothing() -> TestResult {
+    let house = House::start().await?;
+    house.device.is_slow(Duration::from_secs(3600));
+    let home = house.home.clone();
+    let first = tokio::spawn(async move { call(&home, "cover.open_cover", ID, Value::Null).await });
+    until(&house.home, "the order is there", || {
+        house.device.orders().len() == 1
+    })
+    .await?;
+    first.abort();
+    let _ = first.await;
+    house.until_state(ID, "opening").await?;
+    house.wants("cover.open_cover").await?;
+    assert_eq!(house.device.orders(), [OPEN]);
+    house.stop().await
+}
+
+/// A device that says no has not moved anything, and can be asked again.
+#[tokio::test]
+async fn an_order_that_is_refused_is_not_under_way() -> TestResult {
+    let house = House::start().await?;
+    house.device.answers(48);
+    refused(&house.home, "cover.open_cover", ID).await?;
+    house.device.answers(1);
+    house.wants("cover.open_cover").await?;
+    assert_eq!(house.device.orders(), [OPEN, OPEN]);
+    house.stop().await
+}
+
 #[tokio::test]
 async fn what_the_device_says_no_with_is_a_sentence() -> TestResult {
     let house = House::start().await?;

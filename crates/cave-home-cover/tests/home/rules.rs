@@ -2,7 +2,7 @@
 //! An awning that comes in when the wind rises, in the words of an
 //! `automations.yaml`. It is the rule of `docs/devices/somfy.md`.
 
-use crate::devices::{AWNING, WIND, awning, garage_door, wind};
+use crate::devices::{AWNING, WIND, as_awning, awning, garage_door, motor, wind};
 use crate::support::{House, TestError, TestResult};
 use cave_home_automation::rules::from_text;
 use cave_home_hub::{Attributes, NewEntity};
@@ -109,6 +109,22 @@ async fn the_awning_comes_in_when_the_box_is_back_in_a_storm() -> TestResult {
     house.tahoma.says(WIND, "core:WindSpeedState", 20);
     house.tahoma.comes_back().await?;
     house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
+/// Such a motor never says where it is, so nobody would notice.
+#[tokio::test]
+async fn an_awning_on_a_motor_nobody_knows_comes_in_as_well() -> TestResult {
+    let label = "Terrace awning";
+    let devices = vec![motor("rts://1234-1234-1234/1", label), wind()];
+    let house = House::set_up(devices, |config| as_awning(config, label)).await?;
+    follow(&house, "\"00:05:00\"")?;
+    house.tahoma.says(WIND, "core:WindSpeedState", 14);
+    house
+        .until("it comes in", || !house.tahoma.orders().is_empty())
+        .await?;
+    // "Up" is the way in.
+    assert_eq!(house.tahoma.commands(), ["open"]);
     house.stop().await
 }
 

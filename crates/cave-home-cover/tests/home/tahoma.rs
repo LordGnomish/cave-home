@@ -46,6 +46,8 @@ pub struct Manners {
     pub says: Option<(&'static str, u16, String)>,
     /// It takes so long for whatever begins like this path.
     pub slow: Option<(&'static str, Duration)>,
+    /// It takes so long for an order for a motor whose number begins like this.
+    pub slow_motors: Option<(&'static str, Duration)>,
 }
 
 /// An order it has taken: the device, the command and its parameters.
@@ -61,6 +63,8 @@ struct Inside {
     /// The paths it was asked for, with the token if there was one.
     asked: Vec<(String, Option<String>)>,
     count: u32,
+    /// How many orders it takes its time for.
+    slowed: usize,
 }
 
 pub struct Tahoma {
@@ -138,6 +142,10 @@ impl Tahoma {
     /// It forgets who listens, and is there all the time.
     pub fn forgets_listeners(&self) {
         self.inside.lock().listeners.clear();
+    }
+
+    pub fn slowed(&self) -> usize {
+        self.inside.lock().slowed
     }
 
     pub fn listeners(&self) -> usize {
@@ -369,6 +377,13 @@ fn serve(
                     let slow = inside.lock().manners.slow;
                     if let Some((path, pause)) = slow {
                         if question.path.contains(path) {
+                            tokio::time::sleep(pause).await;
+                        }
+                    }
+                    let slow = inside.lock().manners.slow_motors;
+                    if let Some((motor, pause)) = slow {
+                        if question.body.contains(&format!("1234/{motor}")) {
+                            inside.lock().slowed += 1;
                             tokio::time::sleep(pause).await;
                         }
                     }
