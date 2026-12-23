@@ -57,8 +57,9 @@ sudo apt install "$(ls -t ~/Downloads/cave-home_*.deb | head -n 1)"
 If your folder for downloads has another name, because your system speaks
 another language, write that name instead of `Downloads`.
 
-The line takes the newest file of cave-home from that folder and installs it. At the end it says that your home is installed. If it also says that a
-download was done "unsandboxed", that is all right.
+The line takes the newest file of cave-home from that folder and installs it.
+At the end it says that your home is installed. If it also says that a download
+was done "unsandboxed", that is all right.
 
 ## See that it runs
 
@@ -227,7 +228,8 @@ and not by a person.
    What comes out ends in `.deb`.
 
 Then go on with [Install it](#install-it), or with [Update it](#update-it) if
-your home runs already. A release that comes later is an update as well.
+your home runs already. A release that comes later is an update as well,
+if its number is higher than the one your home has.
 
 ## On a small PC
 

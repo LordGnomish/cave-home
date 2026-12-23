@@ -83,6 +83,14 @@ fn settings(section: &Section<'_>) -> Option<VacuumConfig> {
 
 fn robot(node: &Node, found: &Findings) -> Option<RobotConfig> {
     let block = node.block("a robot vacuum", found)?;
+    let host = block.field("host").map(|field| &field.value);
+    if let Some(host) = host.filter(|host| host.to_text().is_ok_and(|text| text.contains('@'))) {
+        // What stands there can be a password, so it is not repeated.
+        let what = "`host` is only the address of a robot vacuum; a name and a password belong \
+                    in `username` and `password`";
+        found.problem(&host.place, what);
+        return None;
+    }
     let address = block.needed("host", |node| {
         let expected = Expected::Said("an address such as `192.0.2.30`");
         Address::parse(node.to_text()?).map_err(|_| expected)

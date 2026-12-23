@@ -2,9 +2,11 @@
 //! Reading messages: as they come, and those from before.
 
 use crate::support::HOUSEHOLD;
-use crate::support::{Hub, Stream, TestResult, good, json, lines, refused, texts, wide, within};
+use crate::support::{
+    Hub, Stream, TestResult, at_most, good, json, lines, refused, texts, wide, within,
+};
 use cave_home_notify::Limits;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_line_of_json_for_each_message() -> TestResult {
@@ -15,12 +17,10 @@ async fn a_line_of_json_for_each_message() -> TestResult {
     let open = phone.next().await?;
     assert_eq!(open["event"], "open");
     assert_eq!(open["topic"], "anna");
-    let began = Instant::now();
-    let sent = hub
-        .say("anna", "anna", "The washing machine is done")
-        .await?;
-    assert_eq!(phone.next().await?, sent);
-    assert!(began.elapsed() < Duration::from_secs(1));
+    let sent = hub.say("anna", "anna", "The washing machine is done");
+    let both = async { (sent.await, phone.next().await) };
+    let (sent, heard) = at_most(Duration::from_secs(1), both).await?;
+    assert_eq!(heard?, sent?);
     Ok(())
 }
 
@@ -183,9 +183,7 @@ async fn a_stop_ends_the_streams() -> TestResult {
     let hub = Hub::new().await?;
     let mut phone = hub.stream("anna", "/anna/json").await?;
     let mut page: Stream = hub.stream("ben", "/ben/sse").await?;
-    let began = Instant::now();
-    hub.stop().await?;
-    assert!(began.elapsed() < Duration::from_secs(4));
+    at_most(Duration::from_secs(4), hub.stop()).await??;
     while phone.line().await?.is_some() {}
     while page.line().await?.is_some() {}
     Ok(())
