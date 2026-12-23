@@ -99,10 +99,16 @@ async fn an_access_point_that_knows_nothing_removes_nothing() -> TestResult {
     house
         .until_state("light.kitchen_ceiling", "unavailable")
         .await?;
+    // Also when all of the time has passed.
+    tokio::time::sleep(3 * quick().patience).await;
+    let looks = house.point.looks();
     house
         .point
         .send(&json!({ UUID: { "devices": { serial(4): {} } } }).to_string());
-    tokio::time::sleep(3 * quick().patience).await;
+    house
+        .until("somebody looks", || house.point.looks() > looks)
+        .await?;
+    tokio::time::sleep(quick().patience).await;
     assert_eq!(house.home.entities().list().len(), known);
     house.stop().await
 }
