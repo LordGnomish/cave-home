@@ -228,11 +228,27 @@ impl Interface {
 
     /// The same for whoever has the address `source`.
     pub fn says_as(&self, source: &str, address: &str, value: Payload) -> Result<(), TestError> {
+        self.tells(source, address, GroupService::Write, value)
+    }
+
+    /// Somebody has asked for the value of the group `address`, and a device
+    /// answers.
+    pub fn answers(&self, address: &str, value: Payload) -> Result<(), TestError> {
+        self.tells(DEVICE, address, GroupService::Response, value)
+    }
+
+    fn tells(
+        &self,
+        source: &str,
+        address: &str,
+        service: GroupService,
+        payload: Payload,
+    ) -> Result<(), TestError> {
         let telegram = GroupTelegram {
             source: IndividualAddress::parse(source)?,
             destination: group(address)?,
-            service: GroupService::Write,
-            payload: value,
+            service,
+            payload,
         };
         self.shared.bus().tell(telegram);
         self.shared.work.notify_one();
