@@ -225,13 +225,17 @@ async fn two_people_at_once() -> TestResult {
 #[tokio::test]
 async fn a_command_without_an_answer_ends() -> TestResult {
     let house = House::start().await?;
+    let looks = house.point.looks();
     house.point.behave(|manners| manners.obeys = Obeys::Never);
     let why = house
         .refused("switch.turn_on", "switch.bath_fan", Value::Null)
         .await?;
     assert!(why.contains("free@home is not responding"), "{why}");
-    // It is asked once and not again.
+    // It is asked once and not again, and somebody looks how things are.
     assert_eq!(house.point.commands("Bath fan").len(), 1);
+    house
+        .until("somebody looks", || house.point.looks() > looks)
+        .await?;
     within(house.stop()).await?
 }
 
@@ -257,5 +261,28 @@ async fn a_connection_that_was_closed_is_made_again() -> TestResult {
         house.until_state("switch.bath_fan", state).await?;
     }
     assert_eq!(house.point.commands("Bath fan").len(), 10);
+    house.stop().await
+}
+
+/// It ends the connection in the middle of a command. A lamp is asked again:
+/// being on twice is being on. A button is not: it would be pressed twice.
+#[tokio::test]
+async fn a_command_that_was_cut_off_is_tried_once_more() -> TestResult {
+    let house = House::start().await?;
+    let hang_up = || {
+        house
+            .point
+            .behave(|manners| manners.obeys = Obeys::HangsUpOnce);
+    };
+    hang_up();
+    house
+        .call("switch.turn_on", "switch.bath_fan", Value::Null)
+        .await?;
+    house.until_state("switch.bath_fan", "on").await?;
+    hang_up();
+    let id = "button.stairs_light";
+    let why = house.refused("button.press", id, Value::Null).await?;
+    assert!(why.contains("free@home is not responding"), "{why}");
+    assert_eq!(house.point.commands("Stairs light").len(), 1);
     house.stop().await
 }

@@ -70,6 +70,8 @@ pub enum Obeys {
     Error,
     /// It never answers.
     Never,
+    /// It ends the connection instead of an answer, and behaves again.
+    HangsUpOnce,
 }
 
 /// A command that has reached the access point: the name of the channel, the
@@ -292,7 +294,7 @@ impl Inner {
             } else if request.path == "/fhapi/v1/api/ws" {
                 return self.listener(socket, &request).await;
             } else {
-                self.answer(&request).await
+                self.answer(&request).await?
             };
             let head = format!(
                 "HTTP/1.1 {status} Example\r\nContent-Type: application/json\r\n\
@@ -359,10 +361,10 @@ impl Inner {
         messages
     }
 
-    async fn answer(&self, request: &Request) -> (u16, String) {
+    async fn answer(&self, request: &Request) -> Option<(u16, String)> {
         let manners = self.manners.lock().clone();
         let path = request.path.strip_prefix("/fhapi/v1/api/rest/");
-        match (request.method.as_str(), path.unwrap_or_default()) {
+        let answer = match (request.method.as_str(), path.unwrap_or_default()) {
             ("GET", "configuration") => {
                 *self.looks.lock() += 1;
                 // What is said while it is on its way is newer.
@@ -391,15 +393,21 @@ impl Inner {
             ("PUT", path) => {
                 let address = path.strip_prefix(&format!("datapoint/{UUID}/"));
                 let Some(address) = address.filter(|address| !address.contains('/')) else {
-                    return (404, "Not Found".to_owned());
+                    return Some((404, "Not Found".to_owned()));
                 };
-                self.command(address, &request.body, &manners).await
+                self.command(address, &request.body, &manners).await?
             }
             _ => (404, "Not Found".to_owned()),
-        }
+        };
+        Some(answer)
     }
 
-    async fn command(&self, address: &str, value: &str, manners: &Manners) -> (u16, String) {
+    async fn command(
+        &self,
+        address: &str,
+        value: &str,
+        manners: &Manners,
+    ) -> Option<(u16, String)> {
         let found = {
             let house = self.house.lock().clone();
             let mut parts = address.split('.');
@@ -416,20 +424,24 @@ impl Inner {
             })
         };
         let Some(written) = found else {
-            return (404, "Not Found".to_owned());
+            return Some((404, "Not Found".to_owned()));
         };
         self.written.lock().push((Instant::now(), written.clone()));
         tokio::time::sleep(manners.slow_command).await;
         match manners.obeys {
             Obeys::Never => std::future::pending().await,
-            Obeys::Error => return (502, "Bad Gateway".to_owned()),
+            Obeys::Error => return Some((502, "Bad Gateway".to_owned())),
             Obeys::Not => {
-                return (200, json!({ UUID: { "result": "error" } }).to_string());
+                return Some((200, json!({ UUID: { "result": "error" } }).to_string()));
+            }
+            Obeys::HangsUpOnce => {
+                self.manners.lock().obeys = Obeys::Aloud;
+                return None;
             }
             Obeys::Silently => {}
             Obeys::Aloud => self.obey(&written),
         }
-        (200, json!({ UUID: { "result": "OK" } }).to_string())
+        Some((200, json!({ UUID: { "result": "OK" } }).to_string()))
     }
 
     /// Do what a command says, as a device does it: it says itself how it is

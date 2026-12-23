@@ -100,6 +100,12 @@ async fn it_ends_when_it_is_dropped() -> TestResult {
     };
     within(waiting).await?;
     assert!(!house.home.services().has_service("lock", "unlock"));
+    // The lamps are as they were, and nobody asks them for anything.
+    let data = json!({ "entity_id": "switch.bath_fan" });
+    let services = house.home.services();
+    let asked = services.call("switch", "turn_on", Some(data), None, false);
+    assert!(within(asked).await?.is_err());
+    assert_eq!(house.point.written(), []);
     within(house.home.stop()).await??;
     Ok(())
 }
