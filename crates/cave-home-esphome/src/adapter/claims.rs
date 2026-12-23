@@ -40,6 +40,8 @@ pub struct Known {
     with: Option<usize>,
     /// The key it has been spoken to with, `None` if it had none.
     key: Option<Print>,
+    /// Whether it sleeps most of the time.
+    pub sleeps: bool,
 }
 
 impl Known {
@@ -138,10 +140,12 @@ impl Claims {
         number: usize,
         names: [MacAddress; 2],
         key: Option<&Key>,
+        sleeps: bool,
     ) -> Result<(), Trouble> {
         let own = Known {
             with: Some(number),
             key: key.map(print),
+            sleeps,
         };
         let mut state = self.state.lock();
         let is_with_another = |name| {
@@ -194,7 +198,10 @@ impl Claims {
         let devices: Vec<Value> = state
             .known
             .iter()
-            .map(|(mac, known)| json!({ "mac": mac.to_string(), "key": known.key.map(to_text) }))
+            .map(|(mac, known)| {
+                let key = known.key.map(to_text);
+                json!({ "mac": mac.to_string(), "key": key, "sleeps": known.sleeps })
+            })
             .collect();
         let last = self.places.iter().zip(&state.last);
         let last =
@@ -226,7 +233,13 @@ fn read(file: &Path, places: &[String]) -> io::Result<State> {
             Value::Null => None,
             key => Some(key.as_str().and_then(from_text).ok_or_else(wrong)?),
         };
-        known.insert(mac(&device["mac"])?, Known { with: None, key });
+        let it = Known {
+            with: None,
+            key,
+            // A file from before this was written down does not say.
+            sleeps: device["sleeps"] == json!(true),
+        };
+        known.insert(mac(&device["mac"])?, it);
     }
     let last = content["last"].as_object().ok_or_else(wrong)?;
     let last = places
@@ -324,10 +337,10 @@ mod tests {
         let claims = Claims::of(&devices, Some(&folder.0));
         for (number, mac) in [a, b, c].into_iter().enumerate() {
             claims
-                .claim(number, [mac, mac], devices[number].key.as_ref())
+                .claim(number, [mac, mac], devices[number].key.as_ref(), mac == b)
                 .map_err(|trouble| format!("{trouble:?}"))?;
         }
-        assert_eq!(claims.claim(1, [a, a], None), Err(Trouble::Twice));
+        assert_eq!(claims.claim(1, [a, a], None, false), Err(Trouble::Twice));
         claims.save();
         let file = folder.0.join(FILE_NAME);
         assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
@@ -348,8 +361,10 @@ mod tests {
             [a, b, c].map(has_key),
             [Some(true), Some(false), Some(true)]
         );
+        let sleeps = |mac| claims.known(mac).map(|known| known.sleeps);
+        assert_eq!([a, b].map(sleeps), [Some(false), Some(true)]);
         // Nobody is connected yet.
-        assert_eq!(claims.claim(0, [a, a], None), Ok(()));
+        assert_eq!(claims.claim(0, [a, a], None, false), Ok(()));
         // Where it was before nobody waits for it.
         assert_eq!((claims.last(0), claims.last(1)), (Some(a), None));
         Ok(())
@@ -373,7 +388,7 @@ mod tests {
             fs::write(file.with_extension("new"), "half")?;
             let claims = Claims::of(&[device("a", None)], Some(&folder.0));
             assert_eq!(claims.last(0), None, "{text}");
-            assert_eq!(claims.claim(0, [mac, mac], None), Ok(()));
+            assert_eq!(claims.claim(0, [mac, mac], None, false), Ok(()));
             claims.save();
             let claims = Claims::of(&[device("a", None)], Some(&folder.0));
             assert_eq!(claims.last(0), Some(mac), "{text}");

@@ -29,11 +29,11 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 /// How long a device may take to take a connection. It may be starting.
 const CONNECT: Duration = Duration::from_secs(60);
 
-/// How long there is quiet before a device is asked whether it is there
-/// (`KEEP_ALIVE_FREQUENCY`).
-const QUIET: Duration = Duration::from_secs(20);
-/// How long it may take to say anything then (`KEEP_ALIVE_TIMEOUT_RATIO`).
+/// How long a device that has been asked whether it is there may take to say
+/// anything (`KEEP_ALIVE_TIMEOUT_RATIO`), and how long one may that wishes for
+/// much quiet (`SERVER_KEEP_ALIVE_TIMEOUT_MAX`).
 const NO_ANSWER: Duration = Duration::from_secs(90);
+const LONGEST_NO_ANSWER: Duration = Duration::from_secs(300);
 
 /// The pauses after the first, the second and every further attempt that has
 /// failed, in seconds: 1.8 times as long each time, and one minute at most
@@ -133,15 +133,17 @@ impl<D: Dial> Device<D> {
         claims: Arc<Claims>,
     ) -> Self {
         let line = Arc::new(Line::default());
+        let mac = config.mac.or_else(|| claims.last(number));
+        let known = mac.and_then(|mac| claims.known(mac));
         Self {
-            mac: config.mac.or_else(|| claims.last(number)),
+            mac,
             config,
             dial,
             number,
             claims,
             place: Place::new(home, line.clone()),
             line,
-            sleeps: false,
+            sleeps: known.is_some_and(|known| known.sleeps),
             failed: 0,
             doubled: 0,
             said: Vec::new(),
@@ -207,7 +209,9 @@ impl<D: Dial> Device<D> {
         };
         self.is_expected(&greeting, key.as_ref())?;
         let names = [mac, self.identity(mac).known_as];
-        self.claims.claim(self.number, names, key.as_ref())?;
+        let sleeps = info.has_deep_sleep;
+        self.claims
+            .claim(self.number, names, key.as_ref(), sleeps)?;
         if self.mac.replace(mac).is_some_and(|before| before != mac) {
             // What the home wants of the one before is not for this one.
             self.line = Arc::default();
@@ -297,11 +301,12 @@ impl<D: Dial> Device<D> {
             return Ok(Trouble::Nameless.into());
         };
         let who = self.identity(mac);
+        let pulse = Pulse::new(introduction.quiet);
         self.place.settle(&self.config.host, who, introduction)?;
         let end = tokio::select! {
             biased;
             () = stopped(stop) => Err(Stopped),
-            end = self.exchange(&mut channel) => end,
+            end = self.exchange(&mut channel, pulse) => end,
         };
         let is_asleep = self.sleeps && matches!(end, Ok(End::Goodbye));
         self.line.hang_up(is_asleep);
@@ -323,13 +328,16 @@ impl<D: Dial> Device<D> {
         Ok(end)
     }
 
-    async fn exchange(&mut self, channel: &mut Channel<D::Stream>) -> Result<End, Stopped> {
+    async fn exchange(
+        &mut self,
+        channel: &mut Channel<D::Stream>,
+        mut pulse: Pulse,
+    ) -> Result<End, Stopped> {
         let states = vec![SubscribeStatesRequest {}.body()];
         if let Err(trouble) = channel.send(states).await {
             return Ok(trouble.into());
         }
         let mut orders = self.line.connect();
-        let mut pulse = Pulse::new();
         loop {
             // In this order: what somebody wants does not wait behind
             // everything the device has to say.
@@ -451,7 +459,9 @@ async fn until(moment: Option<Instant>) {
 /// Say goodbye, so that the device has room for others at once.
 async fn farewell<S: AsyncRead + AsyncWrite + Unpin>(mut channel: Channel<S>) {
     let goodbye = async {
-        channel.send(vec![DisconnectRequest {}.body()]).await?;
+        channel
+            .send(vec![DisconnectRequest::default().body()])
+            .await?;
         loop {
             let frame = channel.next().await?;
             let message = read(frame.message_type, &frame.payload)?;
@@ -466,6 +476,8 @@ async fn farewell<S: AsyncRead + AsyncWrite + Unpin>(mut channel: Channel<S>) {
 
 /// Whether the device is still there (`_async_send_keep_alive`).
 struct Pulse {
+    /// How long there is quiet before it is asked.
+    quiet: Duration,
     /// When to look again whether there was anything.
     look: Instant,
     /// Whether nothing has come since the last look.
@@ -475,9 +487,10 @@ struct Pulse {
 }
 
 impl Pulse {
-    fn new() -> Self {
+    fn new(quiet: Duration) -> Self {
         Self {
-            look: Instant::now() + QUIET,
+            quiet,
+            look: Instant::now() + quiet,
             is_quiet: true,
             limit: None,
         }
@@ -500,10 +513,10 @@ impl Pulse {
     /// Look whether it is time to ask the device.
     fn asks(&mut self) -> bool {
         let now = Instant::now();
-        self.look = now + QUIET;
+        self.look = now + self.quiet;
         let is_quiet = std::mem::replace(&mut self.is_quiet, true);
         if is_quiet && self.limit.is_none() {
-            self.limit = Some(now + NO_ANSWER);
+            self.limit = Some(now + (self.quiet * 3 / 2).clamp(NO_ANSWER, LONGEST_NO_ANSWER));
         }
         is_quiet
     }

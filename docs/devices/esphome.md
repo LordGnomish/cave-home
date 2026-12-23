@@ -108,6 +108,7 @@ the names. What is `disabled_by_default` in the settings of the device is not th
 
 - A device that sleeps most of the time keeps what it said last. After a start
   of your home it is not available until it has been awake once.
+- Temperatures are in degrees Celsius, also when the device counts in Fahrenheit.
 - A text that is a password can be set, and your home shows `unknown` for it, so
   that it is neither on the page nor in the history.
 - What changes many times in a second is shown once a second. Something that

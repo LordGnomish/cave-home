@@ -165,7 +165,7 @@ async fn say(channel: &mut Channel<DuplexStream>, message: &impl Numbered) -> Te
 fn hello() -> HelloResponse {
     HelloResponse {
         api_version_major: 1,
-        api_version_minor: 14,
+        api_version_minor: 21,
         ..HelloResponse::default()
     }
 }
@@ -201,6 +201,7 @@ async fn introduce(channel: &mut Channel<DuplexStream>, has_deep_sleep: bool) ->
                     key: 1,
                     state: true,
                     device_id: 0,
+                    missing_state: false,
                 };
                 return say(channel, &on).await;
             }
@@ -289,6 +290,37 @@ async fn a_device_that_says_nothing_any_more_is_given_up() -> TestResult {
     bench.end().await
 }
 
+/// It saves power, and wishes for five minutes of quiet. The times are those of
+/// `_keep_alive_interval` and `_keep_alive_timeout` in `connection.py`.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_wishes_for_quiet() -> TestResult {
+    for (wish, first, last) in [
+        (5, 40, 130),
+        (60, 120, 210),
+        (100, 200, 350),
+        (300, 600, 900),
+        // Nobody waits for days to see that it is gone.
+        (u32::MAX, 7200, 7500),
+    ] {
+        let mut bench = Bench::new(&format!("wish-{wish}"), None)?;
+        let mut plug = bench.connection().await?;
+        assert_eq!(next(&mut plug).await?, HelloRequest::NUMBER);
+        let hello = HelloResponse {
+            keepalive_interval: wish,
+            ..hello()
+        };
+        say(&mut plug, &hello).await?;
+        introduce(&mut plug, false).await?;
+        let began = Instant::now();
+        assert_eq!(next(&mut plug).await?, PingRequest::NUMBER);
+        assert_eq!(began.elapsed().as_secs(), first, "{wish}");
+        while next(&mut plug).await.is_ok() {}
+        assert_eq!(began.elapsed().as_secs(), last, "{wish}");
+        bench.end().await?;
+    }
+    Ok(())
+}
+
 /// It answers, late, and has nothing else to say for a day.
 #[tokio::test(start_paused = true)]
 async fn a_device_that_answers_stays() -> TestResult {
@@ -311,7 +343,7 @@ async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
     let mut bench = Bench::new("goodbye", None)?;
     for _ in 0..3 {
         let mut plug = bench.plug(false).await?;
-        say(&mut plug, &DisconnectRequest {}).await?;
+        say(&mut plug, &DisconnectRequest::default()).await?;
         // The hub knows, and hangs up.
         assert_eq!(next(&mut plug).await?, DisconnectResponse::NUMBER);
         assert!(next(&mut plug).await.is_err());
@@ -330,7 +362,7 @@ async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
 async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
     let mut bench = Bench::new("sleeps", None)?;
     let mut plug = bench.plug(true).await?;
-    say(&mut plug, &DisconnectRequest {}).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
     let began = Instant::now();
     let mut last = began;
@@ -352,6 +384,28 @@ async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
 }
 
 /// Each byte is there in time, and all of them together are not.
+/// The home has started again while it slept. It is awake for some seconds only,
+/// so there is no time for long pauses.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_sleeps_is_known_after_a_start() -> TestResult {
+    let mac = "00:00:5E:00:53:30".parse()?;
+    for (sleeps, expected) in [(true, [0, 5, 5, 5, 5, 5]), (false, [0, 2, 3, 6, 10, 19])] {
+        let claims = Arc::new(Claims::default());
+        let claimed = claims.claim(0, [mac, mac], None, sleeps);
+        claimed.map_err(|trouble| format!("{trouble:?}"))?;
+        claims.let_go(0);
+        let config = DeviceConfig::new("plug.example.com");
+        let mut bench = Bench::among(&format!("start-{sleeps}"), config, claims)?;
+        let mut pauses = Vec::new();
+        for _ in 0..6 {
+            pauses.push(bench.pause().await?);
+        }
+        assert_eq!(pauses, expected);
+        bench.end().await?;
+    }
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_that_is_too_slow_is_given_up() -> TestResult {
     let mut bench = Bench::new("slow", None)?;
@@ -382,7 +436,7 @@ async fn an_introduction_has_an_end() -> TestResult {
     let mut channel = bench.connection().await?;
     let hello = HelloResponse {
         api_version_major: 1,
-        api_version_minor: 14,
+        api_version_minor: 21,
         ..HelloResponse::default()
     };
     say(&mut channel, &hello).await?;
@@ -511,7 +565,7 @@ async fn the_log_says_each_reason_once() -> TestResult {
         say(&mut plug, &PingRequest {}).await?;
     }
     // It sleeps, so nobody wonders where it is.
-    say(&mut plug, &DisconnectRequest {}).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
     for _ in 0..10 {
         bench.pause().await?;
@@ -552,7 +606,7 @@ async fn a_goodbye_instead_of_a_hello() -> TestResult {
     let mut attempt = bench.attempt().await?;
     for _ in 0..8 {
         let mut channel = taken(attempt).await?;
-        say(&mut channel, &DisconnectRequest {}).await?;
+        say(&mut channel, &DisconnectRequest::default()).await?;
         while next(&mut channel).await.is_ok() {}
         let began = Instant::now();
         attempt = bench.attempt().await?;
@@ -754,6 +808,7 @@ async fn what_changes_all_the_time_is_shown_once_a_second() -> TestResult {
         key: 1,
         state,
         device_id: 0,
+        missing_state: false,
     };
     let mut is_on = true;
     for _ in 0..10 {
@@ -790,12 +845,13 @@ async fn the_last_word_before_a_sleep_counts() -> TestResult {
         key: 1,
         state,
         device_id: 0,
+        missing_state: false,
     };
     for _ in 0..25 {
         say(&mut plug, &is(false)).await?;
     }
     say(&mut plug, &is(true)).await?;
-    say(&mut plug, &DisconnectRequest {}).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
     drop(bench.attempt().await?);
     assert_eq!(bench.state().as_deref(), Some("on"));
@@ -828,7 +884,7 @@ async fn a_device_that_is_with_another_entry() -> TestResult {
     let _listening = set_default(log.clone());
     let claims = Arc::new(Claims::default());
     let mac = "00:00:5E:00:53:30".parse()?;
-    let claimed = claims.claim(1, [mac, mac], None);
+    let claimed = claims.claim(1, [mac, mac], None, false);
     claimed.map_err(|trouble| format!("{trouble:?}"))?;
     let config = DeviceConfig::new("plug.example.com");
     let mut bench = Bench::among("twice", config, claims.clone())?;

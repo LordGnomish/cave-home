@@ -20,6 +20,9 @@ pub enum Trouble {
     /// it: whoever wrote the key down relies on it.
     HasNoKey,
     WrongPassword,
+    /// It has no key, and the time in which it could be given one is over. It
+    /// speaks to nobody until it starts again.
+    TooLateForAKey,
     /// It has another name than the one that was written down.
     OtherName,
     /// It is another device than the one that was written down, which the home
@@ -66,6 +69,7 @@ impl Trouble {
                 | Self::WrongKey
                 | Self::HasNoKey
                 | Self::WrongPassword
+                | Self::TooLateForAKey
                 | Self::OtherName
                 | Self::OtherDevice { .. }
                 | Self::Replaced { .. }
@@ -111,6 +115,10 @@ impl Trouble {
             Self::WrongPassword => {
                 "has another password than your home has for it; copy the password from the \
                  settings of the device once more"
+            }
+            Self::TooLateForAKey => {
+                "speaks to nobody any more, because it has no key and the time to give it one is \
+                 over; give it a key in its settings, or take it off power for a moment"
             }
             Self::OtherName => {
                 "has another name than the one you gave for it; check its address and its name"

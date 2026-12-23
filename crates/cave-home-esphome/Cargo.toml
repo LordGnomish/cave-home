@@ -13,15 +13,13 @@ upstream     = "esphome/aioesphomeapi (MIT, the client library) and home-assista
 port-method  = "behavioural-reimplementation"
 adr          = "ADR-032, ADR-035"
 
-# The releases whose source the behaviour was read from.
+# Where the behaviour was read. The releases are in parity.manifest.toml.
 [package.metadata.upstream]
 repo    = "home-assistant/core"
-release = "2026.5.2"
 subpath = "homeassistant/components/esphome"
 
 [package.metadata.upstream-client]
 repo    = "esphome/aioesphomeapi"
-release = "44.24.1"
 
 [package.metadata.clean-room]
 component         = "ESPHome firmware compiler / YAML config / on-device drivers (the device side)"

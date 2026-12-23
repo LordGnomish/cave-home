@@ -65,7 +65,7 @@ async fn a_device_without_the_key_that_it_should_have() -> TestResult {
     let config = answering(|mut wire| async move {
         let hello = HelloResponse {
             api_version_major: 1,
-            api_version_minor: 14,
+            api_version_minor: 21,
             ..Default::default()
         };
         wire.send(&[hello.body()]).await
@@ -170,6 +170,22 @@ async fn a_device_that_is_there_twice() -> TestResult {
     assert_eq!(node.listeners(), 1);
     assert_eq!(log.lines(), [""; 0]);
     hub.stop().await
+}
+
+/// It has no key, and nobody gave it one in time.
+#[tokio::test]
+async fn a_device_that_waits_for_nobody_any_more() -> TestResult {
+    let config =
+        answering(
+            |mut wire| async move { wire.send(&[DisconnectRequest { reason: 1 }.body()]).await },
+        )
+        .await?;
+    assert_eq!(
+        said(config).await?,
+        "the device at `127.0.0.1` speaks to nobody any more, because it has no key and the time \
+         to give it one is over; give it a key in its settings, or take it off power for a moment"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -311,7 +327,6 @@ async fn a_device_that_says_something_strange_later() -> TestResult {
     hub.stop().await
 }
 
-/// Names in another alphabet: the ids of both are `___`.
 #[tokio::test]
 async fn two_things_that_cannot_be_told_apart() -> TestResult {
     let (log, _listening) = Log::new();
@@ -322,7 +337,8 @@ async fn two_things_that_cannot_be_told_apart() -> TestResult {
         name: name.into(),
         ..ListEntitiesSwitchResponse::default()
     };
-    let mut setup = setup().with(&door(2, "дом")).with(&door(3, "сад"));
+    let mut setup = setup().with(&door(2, "дом")).with(&door(3, "дом"));
+    setup = setup.with(&door(4, "дом")).with(&door(5, "сад"));
     setup.things.push((43, Vec::new()));
     let node = setup.plug_in().await?;
     let hub = Hub::start(&scratch, vec![at(&node)])?;
@@ -330,13 +346,13 @@ async fn two_things_that_cannot_be_told_apart() -> TestResult {
     assert_eq!(
         log.lines(),
         [
-            "two things of the device at `127.0.0.1` have names your home cannot tell apart, so \
-             it shows only one of them; give them names that differ in a letter from a to z or a \
-             digit",
+            "two things of the device at `127.0.0.1` have the same name, so your home shows only \
+             one of them; give them different names",
             "the device at `127.0.0.1` can do 1 more things that your home cannot show yet",
         ]
     );
-    assert_eq!(hub.ids().len(), 2);
+    // One without a name, the garden, and a house.
+    assert_eq!(hub.ids().len(), 3);
     hub.stop().await
 }
 

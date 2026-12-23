@@ -3,8 +3,8 @@
 //!
 //! The hub connects to each device, asks who it is and what it can do, and
 //! from then on hears of every change and tells the device what the home wants
-//! of it. How a device becomes entities is as in Home Assistant 2026.5.2
-//! (`components/esphome`), how the two speak as in `aioesphomeapi` 44.24.1.
+//! of it. How a device becomes entities is as in Home Assistant
+//! (`components/esphome`), how the two speak as in `aioesphomeapi`.
 //!
 //! ```no_run
 //! use cave_home_esphome::adapter::{DeviceConfig, Esphome};

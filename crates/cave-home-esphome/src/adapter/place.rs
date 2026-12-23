@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The things of one device in the home: which there are, and how they are.
 
-use super::entities::{Identity, Thing, ThingKey, describe};
+use super::entities::{Identity, Thing, ThingKey, describe, unique_id_apart};
 use super::line::{Line, Way};
 use super::session::Introduction;
 use super::{PLATFORM, TARGET};
@@ -82,12 +82,26 @@ impl Place {
         self.held.clear();
         let version = introduction.version;
         let mut unique = BTreeSet::new();
+        let mut names = BTreeSet::new();
         let mut found = Vec::new();
+        let own = self.home.own_entities(PLATFORM);
+        let is_there = |domain: &str, id: &str| {
+            let mut own = own.iter();
+            own.any(|own| own.domain() == domain && own.unique_id() == id)
+        };
         for listed in introduction.things {
             if listed.is_disabled_by_default() {
                 continue;
             }
-            let entity = describe(&listed, &introduction.info, who);
+            let mut entity = describe(&listed, &introduction.info, who);
+            let apart = unique_id_apart(&listed, who);
+            let name = (entity.domain.clone(), entity.unique_id.clone());
+            let is_alone = names.insert(apart.clone());
+            // It keeps that id, also when the other one is gone. Which of two
+            // with one name is which, nobody knows.
+            if unique.contains(&name) && is_alone || is_there(&entity.domain, &apart) {
+                entity.unique_id = apart;
+            }
             if unique.insert((entity.domain.clone(), entity.unique_id.clone())) {
                 found.push((entity, Thing::new(listed, version)));
             } else {
@@ -131,10 +145,11 @@ impl Place {
         who: Identity,
         unique: &BTreeSet<(String, String)>,
     ) -> Result<(), Refused> {
-        let prefixes = [who.known_as, who.mac].map(|mac| format!("{mac}-"));
+        let macs = [who.known_as, who.mac];
+        let prefixes = macs.map(|mac| ["-", "/"].map(|sign| format!("{mac}{sign}")));
         for own in self.home.own_entities(PLATFORM) {
             let name = (own.domain().to_owned(), own.unique_id().to_owned());
-            let mut prefixes = prefixes.iter();
+            let mut prefixes = prefixes.iter().flatten();
             let is_ours = prefixes.any(|prefix| own.unique_id().starts_with(prefix));
             if is_ours && !unique.contains(&name) {
                 unless_stopped(own.remove())?;
@@ -265,9 +280,8 @@ impl Place {
         if !std::mem::replace(&mut self.is_said_alike, true) {
             tracing::warn!(
                 target: TARGET,
-                "two things of the device at `{host}` have names your home cannot tell apart, so \
-                 it shows only one of them; give them names that differ in a letter from a to z or \
-                 a digit"
+                "two things of the device at `{host}` have the same name, so your home shows only \
+                 one of them; give them different names"
             );
         }
     }

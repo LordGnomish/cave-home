@@ -3,7 +3,8 @@
 //! ever.
 //!
 //! The unique id is `<address>-<kind>-<object id>`, with `@<device>` behind it
-//! for a device behind this one (`build_device_unique_id` in `entry_data.py`).
+//! for a device behind this one (version 1 of `build_device_unique_id` in
+//! `model.py` of `aioesphomeapi`).
 //! The name begins with that of the device (`has_entity_name`), and the hub
 //! makes the entity id out of it.
 
@@ -66,6 +67,16 @@ pub fn describe(listed: &Listed, info: &DeviceInfoResponse, who: Identity) -> Ne
         name,
         device: Some(device),
     }
+}
+
+/// The unique id of `listed` when another thing of the device `who` has the one
+/// it would have: with its whole name, so that no letter is lost. Home Assistant
+/// gives it to every thing (version 3 in `build_unique_id`, `model.py`); here
+/// what a home knows keeps the id it has.
+pub fn unique_id_apart(listed: &Listed, who: Identity) -> String {
+    let kind = Kind::of(listed).name();
+    let name = one_line(listed.name()).unwrap_or_default();
+    format!("{}/{}/{kind}/{name}", who.known_as, listed.device_id())
 }
 
 /// The name of a device that has none for people: `garage_door` is
@@ -167,8 +178,9 @@ fn name_for_object_id<'a>(
     }
     if listed.device_id() != 0 {
         let mut devices = info.devices.iter();
-        let behind = devices.find(|device| device.device_id == listed.device_id());
-        return behind.map_or("", |device| &device.name);
+        if let Some(behind) = devices.find(|device| device.device_id == listed.device_id()) {
+            return &behind.name;
+        }
     }
     if !info.friendly_name.is_empty() {
         return &info.friendly_name;

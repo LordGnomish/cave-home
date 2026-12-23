@@ -29,6 +29,7 @@ const fn is(state: bool) -> SwitchStateResponse {
         key: 1,
         state,
         device_id: 0,
+        missing_state: false,
     }
 }
 

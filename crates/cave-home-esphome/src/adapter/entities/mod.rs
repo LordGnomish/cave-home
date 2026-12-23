@@ -2,15 +2,16 @@
 //! The things a device does, in the words of the home: their names, their
 //! states and attributes, and what a command of the home is for the device.
 //!
-//! All of it is as in Home Assistant 2026.5.2 (Apache-2.0,
+//! All of it is as in Home Assistant (Apache-2.0,
 //! `components/esphome` and the components of the domains), and as
-//! `aioesphomeapi` 44.24.1 (MIT) writes the commands, unless something else
+//! `aioesphomeapi` (MIT) writes the commands, unless something else
 //! is said.
 
 mod classes;
 mod climate;
 mod commands;
 mod cover;
+mod degrees;
 mod fan;
 mod light;
 mod lock;
@@ -21,12 +22,15 @@ mod settings;
 mod shown;
 
 use super::session::Version;
-use crate::messages::{ButtonCommandRequest, Listed, Numbered, State, SwitchCommandRequest};
+use crate::messages::{
+    ButtonCommandRequest, ClimateStateResponse, Listed, Numbered, State, SwitchCommandRequest,
+    SwitchStateResponse, WaterHeaterStateResponse,
+};
 use cave_home_hub::{Attributes, Command, ControlError};
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-pub use naming::{Identity, describe};
+pub use naming::{Identity, describe, unique_id_apart};
 
 const UNKNOWN: &str = "unknown";
 
@@ -173,7 +177,7 @@ pub struct Thing {
     /// When a button was pressed last, as far as this run of the hub knows.
     pressed: Option<String>,
     /// The same for something that happens, and what it was.
-    happened: Option<(String, String)>,
+    happened: Option<(DateTime<Utc>, String)>,
 }
 
 /// The message with this number and this body.
@@ -217,10 +221,13 @@ impl Thing {
     /// The device has said how it is.
     pub fn hears(&mut self, state: State) {
         if let State::Event(event) = &state {
-            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, false);
-            self.happened = Some((now, event.event_type.clone()));
+            // The time is the state, so two of them never have the same one.
+            let last = self.happened.as_ref().map(|(time, _)| *time);
+            let next = last.map(|last| last + TimeDelta::milliseconds(1));
+            let time = next.map_or_else(Utc::now, |next| next.max(Utc::now()));
+            self.happened = Some((time, event.event_type.clone()));
         }
-        self.state = Some(state);
+        self.state = Some(state).filter(is_known);
     }
 
     /// A button has been pressed.
@@ -273,7 +280,7 @@ impl Thing {
                 let (time, what) = self.happened.clone().unzip();
                 set(&mut attributes, "event_types", json!(listed.event_types));
                 set(&mut attributes, "event_type", json!(what));
-                time
+                time.map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, false))
             }
             (Listed::Valve(listed), state) => {
                 shown::valve(listed, only!(state, Valve), &mut attributes)
@@ -372,7 +379,9 @@ impl Thing {
                 Ok(light::on(listed, only!(state, Light), on))
             }
             (Listed::Light(listed), Command::TurnOff(off)) => Ok(light::off(listed, *off)),
-            (Listed::Cover(listed), Command::Cover(command)) => cover::message(listed, *command),
+            (Listed::Cover(listed), Command::Cover(command)) => {
+                Ok(cover::message(listed, *command))
+            }
             (Listed::Lock(listed), Command::Lock(command, code)) => {
                 lock::message(listed, *command, code.as_ref())
             }
@@ -417,6 +426,24 @@ impl Thing {
     }
 }
 
+/// Whether the device knows how the thing is. Home Assistant does not look at
+/// this for these three, and shows a switch as off.
+const fn is_known(state: &State) -> bool {
+    !matches!(
+        state,
+        State::Switch(SwitchStateResponse {
+            missing_state: true,
+            ..
+        }) | State::Climate(ClimateStateResponse {
+            missing_state: true,
+            ..
+        }) | State::WaterHeater(WaterHeaterStateResponse {
+            missing_state: true,
+            ..
+        })
+    )
+}
+
 /// The state of the kind `$kind` in `$state`, if it is one.
 macro_rules! only {
     ($state:expr, $kind:ident) => {
@@ -449,13 +476,14 @@ mod tests {
     use crate::adapter::mac::{MacAddress, NoMacAddress};
     use crate::adapter::session::Version;
     use crate::messages::{
-        DeviceInfoResponse, ListEntitiesCoverResponse, ListEntitiesLightResponse,
-        ListEntitiesSensorResponse, ListEntitiesSwitchResponse, Listed,
+        DeviceInfoResponse, EventResponse, ListEntitiesCoverResponse, ListEntitiesEventResponse,
+        ListEntitiesLightResponse, ListEntitiesSensorResponse, ListEntitiesSwitchResponse, Listed,
+        State, SubDevice,
     };
     use serde_json::json;
 
     fn thing(listed: Listed) -> Thing {
-        Thing::new(listed, Version(1, 14))
+        Thing::new(listed, Version(1, 21))
     }
 
     /// Newer devices leave the object id out. For a thing without a name it is
@@ -480,6 +508,43 @@ mod tests {
             assert_eq!(unique_id, format!("00:00:5E:00:53:32-switch-{object_id}"));
         }
         Ok(())
+    }
+
+    /// It is called like the device behind this one that it belongs to, or like
+    /// this one if that is not in the list.
+    #[test]
+    fn a_thing_without_a_name_behind_another_device() -> Result<(), NoMacAddress> {
+        let mac: MacAddress = "00:00:5E:00:53:32".parse()?;
+        let info = DeviceInfoResponse {
+            friendly_name: "Reading Lamp".to_owned(),
+            devices: vec![SubDevice {
+                device_id: 3,
+                name: "Night Light".to_owned(),
+                ..SubDevice::default()
+            }],
+            ..DeviceInfoResponse::default()
+        };
+        for (device_id, expected) in [(3, "night_light@3"), (4, "reading_lamp@4")] {
+            let listed = Listed::Switch(ListEntitiesSwitchResponse {
+                device_id,
+                ..ListEntitiesSwitchResponse::default()
+            });
+            let unique_id = describe(&listed, &info, Identity { mac, known_as: mac }).unique_id;
+            assert_eq!(unique_id, format!("{mac}-switch-{expected}"));
+        }
+        Ok(())
+    }
+
+    /// The time is the state, and each of them counts for the rules.
+    #[test]
+    fn each_time_a_bell_rings_is_another_one() {
+        let mut bell = thing(Listed::Event(ListEntitiesEventResponse::default()));
+        let mut times = Vec::new();
+        for _ in 0..100 {
+            bell.hears(State::Event(EventResponse::default()));
+            times.push(bell.shown().0);
+        }
+        assert!(times.is_sorted_by(|before, now| before < now), "{times:?}");
     }
 
     /// Older devices do not say whether a door can stop. It can.

@@ -4,9 +4,9 @@
 # the adapter that connects to the devices and shows them in the home.
 #
 # Port method: the messages, the order in which they go and the times are those
-# of `aioesphomeapi` 44.24.1 (MIT), the client library, whose source and
+# of `aioesphomeapi` (MIT), the client library, whose source and
 # `api.proto` were read. How a device becomes entities, their attributes and the
-# services were read in Home Assistant 2026.5.2 (Apache-2.0). Both are written
+# services were read in Home Assistant (Apache-2.0). Both are written
 # anew; numbers.rs follows the Python line by line. The services are the hub's.
 #
 # The firmware (`esphome/esphome`, GPL-3.0) was not opened, neither its C++ nor
@@ -21,15 +21,16 @@
 [crate]
 name             = "cave-home-esphome"
 upstream_repo    = "esphome/aioesphomeapi (MIT) and home-assistant/core (Apache-2.0); esphome/esphome firmware (GPL-3.0, NOT read)"
-upstream_release = "aioesphomeapi 44.24.1, home-assistant/core 2026.5.2"
+# The newest of each on 2026-12-23, and the only place where they are written.
+upstream_release = "aioesphomeapi 46.35.1, home-assistant/core 2026.12.3"
 port_method      = "behavioural reimplementation (read in the source of the releases above; not line-by-line, but for the rounding of numbers)"
 upstream_license = "MIT (aioesphomeapi), Apache-2.0 (home-assistant/core)"
 adr              = "ADR-032, ADR-035"
 spec_sources     = [
-    "esphome/aioesphomeapi 44.24.1, api.proto — numbers, names and types of the messages and their fields",
-    "esphome/aioesphomeapi 44.24.1, _frame_helper/*.py, connection.py, client.py, reconnect_logic.py, object_id.py, model.py, util.py",
-    "home-assistant/core 2026.5.2, homeassistant/components/esphome/*.py",
-    "home-assistant/core 2026.5.2, homeassistant/components/{button,climate,cover,fan,light,lock,number,select,sensor}/*.py, helpers/entity.py, util/{color,percentage,scaling}.py",
+    "esphome/aioesphomeapi, api.proto — numbers, names and types of the messages and their fields",
+    "esphome/aioesphomeapi, _frame_helper/*.py, connection.py, client.py, reconnect_logic.py, object_id.py, model.py, util.py",
+    "home-assistant/core, homeassistant/components/esphome/*.py",
+    "home-assistant/core, homeassistant/components/{button,climate,cover,fan,light,lock,number,select,sensor,water_heater}/*.py, helpers/{entity,temperature}.py, util/{color,percentage,scaling,unit_conversion}.py",
     "https://noiseprotocol.org/noise.html — the handshake, which the library snow does",
     "Protobuf base-128 (LEB128) unsigned varint: little-endian groups of 7 bits, high bit = continuation",
     "docs/adr/ADR-032-esphome-native-api.md, docs/adr/ADR-035-one-home-core.md, docs/CHARTER.md §6.3 and §8",
@@ -39,13 +40,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 26 entries under [[mapped]], 12 under [[unmapped]].
+# Counted, not estimated: 26 entries under [[mapped]], 14 under [[unmapped]].
 # The scope is what these two lists say. The firmware is a scope cut.
-fill_ratio          = 0.68
-fill_ratio_basis    = "26 [[mapped]] of 38 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.65
+fill_ratio_basis    = "26 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the two upstreams
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
+honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -78,20 +79,20 @@ upstream = "aioesphomeapi: _frame_helper/noise.py — Noise_NNpsk0_25519_ChaChaP
 ours     = "src/adapter/channel.rs, with the library snow"
 
 [[mapped]]
-upstream = "aioesphomeapi: connection.py — hello with the password behind it, the version, ping after 20 seconds of quiet, given up 90 seconds later, the answers to ping, time and goodbye"
-ours     = "src/adapter/{session,device}.rs. The time goes out without a time zone"
+upstream = "aioesphomeapi: connection.py — hello with the password behind it, the version, ping after 20 seconds of quiet or after as many as the device wishes for, given up 90 seconds later or after up to 300, the answers to ping, time and goodbye, and the goodbye of a device whose time to be set up is over"
+ours     = "src/adapter/{session,device}.rs. The time goes out without a time zone. A device cannot wish for more than an hour of quiet"
 
 [[mapped]]
 upstream = "aioesphomeapi: client.py::device_info_and_list_entities, object_id.py — who the device is and what it can do in one question; an object id that is left out is made of the name"
 ours     = "src/adapter/session.rs::begin, src/adapter/entities/naming.rs"
 
 [[mapped]]
-upstream = "aioesphomeapi: reconnect_logic.py — pauses that grow to a minute, a minute at once when the key or the password is wrong, five seconds after a goodbye"
-ours     = "src/adapter/device.rs::Device::pause. Other than there, a connection counts as good only after a minute, so that a device that drops it at once is not asked without a pause"
+upstream = "aioesphomeapi: reconnect_logic.py — pauses that grow to a minute, a minute at once when the key or the password is wrong, five seconds after a goodbye, short ones for a device that sleeps, also after a start of the hub"
+ours     = "src/adapter/device.rs::Device::pause. Other than there, a connection counts as good only after a minute, so that a device that drops it at once is not asked without a pause. A device that sleeps is tried every five seconds and not after up to fifteen"
 
 [[mapped]]
-upstream = "homeassistant/components/esphome/entry_data.py::build_device_unique_id, entity.py::EsphomeEntity._on_static_info_update — unique id, name, picture, what is disabled by default"
-ours     = "src/adapter/entities/naming.rs::describe, src/adapter/place.rs. What is disabled by default is left out, because the hub has no such entry"
+upstream = "aioesphomeapi: model.py::build_device_unique_id; homeassistant/components/esphome/entity.py::EsphomeEntity._on_static_info_update — unique id, name, picture, what is disabled by default"
+ours     = "src/adapter/entities/naming.rs::describe, src/adapter/place.rs. What is disabled by default is left out, because the hub has no such entry. The unique ids are those of version 1, because the hub cannot change the one of an entity it knows; a second thing with the same one gets that of version 3, with its whole name"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/manager.py::_async_setup_device_registry — the device and those behind it: name, maker, model, version, room"
@@ -119,7 +120,7 @@ ours     = "src/adapter/entities/mod.rs::Thing::{shown,shown_without_the_device}
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/switch.py"
-ours     = "src/adapter/entities/mod.rs::Thing::{shown,message}"
+ours     = "src/adapter/entities/mod.rs::Thing::{shown,message}. One that says that it does not know its state (missing_state) is unknown, as a climate and a water heater are; there it is off"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/light.py, components/light/__init__.py — the color mode for each set of abilities, the attributes, on and off with brightness, color, white, effect, flash and transition, the mode that is kept or the simplest one"
@@ -127,7 +128,7 @@ ours     = "src/adapter/entities/light.rs. A light with two whites has min_color
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/cover.py, components/cover/__init__.py — states, position, slats"
-ours     = "src/adapter/entities/cover.rs. The services, and what one button for everything means, are the hub's"
+ours     = "src/adapter/entities/cover.rs. The services, and what one button for everything means, are the hub's. Slats that can stop are told to; Home Assistant does not ask for it"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/lock.py, components/lock/__init__.py"
@@ -135,7 +136,7 @@ ours     = "src/adapter/entities/lock.rs. The hub compares the code with code_fo
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/climate.py, components/climate/__init__.py — modes, one or two temperatures, humidity, fan, swing, presets"
-ours     = "src/adapter/entities/climate.rs. The hub keeps to the limits that are reported"
+ours     = "src/adapter/entities/climate.rs. The hub keeps to the limits that are reported. Fahrenheit and Kelvin are converted, in entities/degrees.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/fan.py, components/fan/__init__.py"
@@ -156,14 +157,19 @@ ours     = "src/adapter/entities/naming.rs::Identity, DeviceConfig::replaces. A 
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
+area     = "A device that connects to the hub by itself when it wakes up (api_outgoing_connection_supported), and checks for new software that a device asks of the hub (messages 165 and 166)"
+priority = "phase-2"
+note     = "The hub does not say that it can, so no device tries."
+
+[[unmapped]]
 area     = "Finding devices in the network (mDNS, _esphomelib._tcp), and connecting at once when a device says there that it is awake"
 priority = "phase-1b"
 note     = "A later item. Until then a device that sleeps is tried every five seconds."
 
 [[unmapped]]
-area     = "Whether a device sleeps, after a restart of the hub"
+area     = "The states of a device that sleeps, after a restart of the hub"
 priority = "phase-1b"
-note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once. Which device was at an address and whether it had a key is kept (src/adapter/claims.rs)."
+note     = "Home Assistant keeps what a device has said (entry_data.py::async_save_to_store). Here a sleeping device is unavailable until it has been awake once. Which device was at an address, whether it had a key and whether it sleeps is kept (src/adapter/claims.rs)."
 
 [[unmapped]]
 area     = "What a media player is to play: files and stations of the home, and a change into a format that the player takes (media_player.py::_get_proxy_url)"
@@ -173,7 +179,7 @@ note     = "An address on the network is passed on as it is."
 [[unmapped]]
 area     = "Camera, siren, infrared, radio"
 priority = "phase-2"
-note     = "They are counted, and the log says how many a device has. Home Assistant 2026.5.2 has no sirens for these devices either."
+note     = "They are counted, and the log says how many a device has. Home Assistant has no sirens for these devices either."
 
 [[unmapped]]
 area     = "Actions of the home that a device asks for, states of the home that a device wants to know, and actions a device offers (messages 34 to 42)"
@@ -196,9 +202,14 @@ priority = "phase-2"
 note     = "Its unique id is another one then, and the hub cannot change it. It is removed and added."
 
 [[unmapped]]
-area     = "Units: temperatures that a device says in Fahrenheit"
+area     = "A cover that turns round with each command (supports_toggle)"
 priority = "phase-2"
-note     = "The field temperature_unit is not read. Home Assistant 2026.5.2 takes no notice of it either."
+note     = "The hub works out itself whether it opens or closes. Home Assistant takes no notice of the field either."
+
+[[unmapped]]
+area     = "Whether a device behind this one is a part of it or stands alone (relation)"
+priority = "phase-2"
+note     = "Each is a device of its own behind this one, as all of them are for devices that do not say."
 
 [[unmapped]]
 area     = "Categories (settings, diagnostics) and force_update"
@@ -206,7 +217,7 @@ priority = "phase-2"
 note     = "The registry of the hub has no place for the first, and its states no way for the second."
 
 [[unmapped]]
-area     = "Bluetooth proxy, voice, Z-Wave and serial proxies, the log of a device"
+area     = "Bluetooth proxy, voice, Sendspin, Z-Wave and serial proxies, the log of a device, its report after a crash, its settings, and the wizard that asks which things of the home it is to use (messages 149 to 164)"
 priority = "phase-2"
 note     = "Nothing in the home uses them."
 
