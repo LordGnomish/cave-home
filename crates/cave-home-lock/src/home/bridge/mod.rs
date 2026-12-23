@@ -29,7 +29,7 @@ use super::things::Report;
 use super::words::NotDone;
 use super::{BridgeConfig, LOG, Pace};
 use cave_home_hub::Refused;
-use http::{NoAnswer, encoded, get};
+use http::{Connection, NoAnswer, encoded};
 use hyper::body::Bytes;
 use messages::{Listed, Words};
 use parking_lot::Mutex;
@@ -291,20 +291,49 @@ impl Bridge {
     /// before it was started again. Nothing has happened then, so it is asked once
     /// more, with another signature.
     async fn ask(&mut self, what: &str, with: &str, within: Duration) -> Result<Bytes, AskError> {
-        match self.ask_once(what, with, within).await {
-            Err(AskError::Refused(Trouble::WrongToken)) => self.ask_once(what, with, within).await,
+        self.ask_for(None, what, with, within).await
+    }
+
+    /// The same for an `order`, which does not go out any more when nobody
+    /// expects it.
+    async fn ask_for(
+        &mut self,
+        order: Option<&Order>,
+        what: &str,
+        with: &str,
+        within: Duration,
+    ) -> Result<Bytes, AskError> {
+        match self.ask_once(order, what, with, within).await {
+            Err(AskError::Refused(Trouble::WrongToken)) => {
+                self.ask_once(order, what, with, within).await
+            }
             other => other,
         }
     }
 
     async fn ask_once(
         &mut self,
+        order: Option<&Order>,
         what: &str,
         with: &str,
         within: Duration,
     ) -> Result<Bytes, AskError> {
-        let path = format!("/{what}?{with}{}", self.signer.sign());
-        let answered = get(&self.address, &path, within).await;
+        let fresh = self.pace.fresh;
+        let left = order.map_or(within, |order| {
+            let left = order.until(fresh).saturating_duration_since(Instant::now());
+            left.min(within)
+        });
+        let answered = match Connection::to(&self.address, left).await {
+            // It can have taken long to get there.
+            Ok(_) if order.is_some_and(|order| !order.is_fresh(Instant::now(), fresh)) => {
+                return Err(AskError::NotAsked(Trouble::Silent));
+            }
+            Ok(connection) => {
+                let path = format!("/{what}?{with}{}", self.signer.sign());
+                connection.get(&path, within).await
+            }
+            Err(why) => Err(why),
+        };
         let answered = answered.map_err(|why| match why {
             NoAnswer::Elsewhere => AskError::NotAsked(Trouble::Elsewhere),
             NoAnswer::Nobody => AskError::NotAsked(Trouble::Silent),
@@ -611,7 +640,10 @@ impl Bridge {
         let (id, action) = (order.id.0, action.code());
         let with = format!("nukiId={id}&deviceType={device_type}&action={action}&nowait=0&");
         loop {
-            let why = match self.ask("lockAction", &with, self.pace.action).await {
+            let why = match self
+                .ask_for(Some(order), "lockAction", &with, self.pace.action)
+                .await
+            {
                 Ok(body) => {
                     return match messages::success(&body) {
                         Some(true) => Ok(()),

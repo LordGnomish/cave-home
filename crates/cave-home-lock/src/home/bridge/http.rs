@@ -49,16 +49,33 @@ pub struct Answered {
     pub from: IpAddr,
 }
 
-/// Ask what is at `address` for `path`, which has everything in it.
-pub async fn get(address: &Address, path: &str, within: Duration) -> Result<Answered, NoAnswer> {
-    let stream = timeout(within, connect(address))
-        .await
-        .unwrap_or(Err(NoAnswer::Nobody))?;
-    let from = stream.local_addr().map_err(|_| NoAnswer::Nobody)?.ip();
-    let (status, body) = timeout(within, exchange(stream, address, path))
-        .await
-        .unwrap_or(Err(NoAnswer::Silence))?;
-    Ok(Answered { status, body, from })
+/// A connection to a bridge that has not been asked anything yet.
+pub struct Connection {
+    stream: TcpStream,
+    /// The bridge as it is called in a question.
+    host: String,
+    from: IpAddr,
+}
+
+impl Connection {
+    /// Reach what is at `address`.
+    pub async fn to(address: &Address, within: Duration) -> Result<Self, NoAnswer> {
+        let stream = timeout(within, connect(address))
+            .await
+            .unwrap_or(Err(NoAnswer::Nobody))?;
+        let from = stream.local_addr().map_err(|_| NoAnswer::Nobody)?.ip();
+        let host = format!("{}:{}", address.host, address.port);
+        Ok(Self { stream, host, from })
+    }
+
+    /// Ask for `path`, which has everything in it.
+    pub async fn get(self, path: &str, within: Duration) -> Result<Answered, NoAnswer> {
+        let (status, body) = timeout(within, exchange(self.stream, &self.host, path))
+            .await
+            .unwrap_or(Err(NoAnswer::Silence))?;
+        let from = self.from;
+        Ok(Answered { status, body, from })
+    }
 }
 
 async fn connect(address: &Address) -> Result<TcpStream, NoAnswer> {
@@ -88,13 +105,9 @@ const fn is_at_home(ip: IpAddr) -> bool {
     }
 }
 
-async fn exchange(
-    stream: TcpStream,
-    address: &Address,
-    path: &str,
-) -> Result<(u16, Bytes), NoAnswer> {
+async fn exchange(stream: TcpStream, host: &str, path: &str) -> Result<(u16, Bytes), NoAnswer> {
     let request = Request::get(path)
-        .header(HOST, format!("{}:{}", address.host, address.port))
+        .header(HOST, host)
         .header(CONNECTION, "close")
         .body(Empty::<Bytes>::new())
         .map_err(|_| NoAnswer::Nobody)?;
