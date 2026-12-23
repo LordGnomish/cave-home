@@ -294,6 +294,26 @@ async fn a_room_with_another_name_stays_the_same_room() -> TestResult {
     house.stop().await
 }
 
+/// The new name is that of a room a person has made: the things go there.
+#[tokio::test]
+async fn a_room_can_get_the_name_of_another_one() -> TestResult {
+    let house = House::start().await?;
+    let pantry = house.home.areas().create("Pantry")?;
+    house.point.changes(|house| {
+        house["floorplan"]["floors"]["01"]["rooms"]["01"]["name"] = json!("Pantry");
+        json!({ "devices": { serial(1): {} } })
+    });
+    for id in ["light.kitchen_ceiling", "switch.coffee_machine"] {
+        house
+            .until("it is in the pantry", || {
+                let area = house.home.entities().area_of(id);
+                area.is_some_and(|area| area.id == pantry.id)
+            })
+            .await?;
+    }
+    house.stop().await
+}
+
 /// A device without power or with an empty battery.
 #[tokio::test]
 async fn a_device_that_does_not_answer_is_not_available() -> TestResult {
