@@ -5,6 +5,7 @@
 use crate::console::{Console, Fault, Identity, KEY, PASSWORD, TOKEN};
 use crate::house::{House, fingerprint, things, with_key};
 use crate::support::{TestResult, call, until, until_it_is, within};
+use cave_home_unifi::Fingerprint;
 use cave_home_unifi::home::{FILE_NAME, LineStatus, Trouble};
 use parking_lot::Mutex;
 use serde_json::json;
@@ -88,6 +89,14 @@ fn is_plain(address: &str) {
         }
     }
     for line in sentences(address) {
+        // Any number can be in the address, in a fingerprint and in the path
+        // of the file.
+        let line = line.replace(address, "");
+        let is_word = |word: &&str| {
+            word.trim_end_matches('.').parse::<Fingerprint>().is_err() && !word.contains(FILE_NAME)
+        };
+        let words = line.split_whitespace().filter(is_word);
+        let line = words.collect::<Vec<_>>().join(" ");
         for word in [
             "HTTP",
             "socket",
