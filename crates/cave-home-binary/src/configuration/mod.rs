@@ -578,13 +578,16 @@ impl Settings {
     /// mistake in it.
     fn checked(&self, clock: &Clock) -> Result<Vec<String>, Vec<String>> {
         let path = self.path.display();
-        if self.state == State::None {
-            return Err(vec![format!(
-                "there is no file `{path}`: your home starts without one"
-            )]);
-        }
         let mut lines = self.about.clone();
         let verdict = self.verdict("would start", "would go");
+        if self.state == State::None {
+            // Another file can have a mistake all the same.
+            lines.extend(verdict);
+            lines.push(format!(
+                "there is no file `{path}`: your home starts without one"
+            ));
+            return Err(lines);
+        }
         let (more, rules) = automations::look(&self.rules, clock);
         lines.extend(more);
         match rules {

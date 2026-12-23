@@ -2,10 +2,14 @@
 //! `configuration.yaml`: what a household writes there is what its home is, and
 //! a mistake takes nothing away that worked before.
 
+use crate::address::own_address;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult};
+use cave_home_history::store::{self, History};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -37,11 +41,16 @@ fn home_with(files: &[(&str, &str)]) -> Result<Scratch, TestError> {
     let folder = Scratch::new()?;
     fs::set_permissions(folder.path(), fs::Permissions::from_mode(0o700))?;
     for (name, text) in files {
-        let path = folder.path().join(name);
-        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
-        fs::write(path, text)?;
+        write(&folder, name, text)?;
     }
     Ok(folder)
+}
+
+fn write(folder: &Scratch, name: &str, text: &str) -> TestResult {
+    let path = folder.path().join(name);
+    fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+    fs::write(path, text)?;
+    Ok(())
 }
 
 /// What a home with its data in `folder` says about its files, from its start
@@ -520,5 +529,219 @@ async fn a_file_that_is_open_to_others_is_a_line() -> TestResult {
         ],
     );
     assert_eq!(said(path).await?, expected);
+    Ok(())
+}
+
+/// What `cave-home <arguments>` prints on its error output when it fails.
+fn refused(arguments: &[&str]) -> Result<String, TestError> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(arguments)
+        .output()?;
+    assert!(!output.status.success(), "{arguments:?}");
+    assert_eq!(String::from_utf8(output.stdout)?, "");
+    Ok(String::from_utf8(output.stderr)?)
+}
+
+/// Another program has the port when the home starts. The home goes on without
+/// the messages, and has them as soon as the port is free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_begin_when_their_port_is_free() -> TestResult {
+    let taken = TcpListener::bind((own_address(), 0))?;
+    let address = taken.local_addr()?;
+    let folder = home_with(&[(
+        "notifications.yaml",
+        &format!(
+            "address: http://192.0.2.7:{}\npeople: [{{name: Ada}}]\n",
+            address.port()
+        ),
+    )])?;
+    // The page of the home and the messages are on one address.
+    let on = address.ip().to_string();
+    let mut home = Program::run(folder.path(), &["--portal-bind", &on]).await?;
+    let port = address.port();
+    let line = home.said("the messages to your phones")?;
+    assert!(
+        line.contains(&format!(
+            "your home starts without the messages to your phones, and tries it again: network \
+             port {port} cannot be used"
+        )),
+        "{line}"
+    );
+    drop(taken);
+    let line = home.wait_for("your home writes to the phones").await?;
+    let sign_in = folder.path().join("notifications-sign-in.txt");
+    let expected = format!(
+        "cave-home: your home writes to the phones of your family: the app finds it at port \
+         {port}, and what to enter there is in {}",
+        sign_in.display()
+    );
+    assert_eq!(line, expected);
+    let mut app = TcpStream::connect(address)?;
+    app.write_all(b"GET /v1/health HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n")?;
+    let mut answer = String::new();
+    app.read_to_string(&mut answer)?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    home.stop().await?;
+    assert!(TcpStream::connect(address).is_err());
+
+    // A mistake in that file is told like one in the other.
+    write(&folder, "notifications.yaml", "people: [{nmae: Ada}]\n")?;
+    let (said, code) = check(folder.path())?;
+    let said = said.join("\n");
+    assert_eq!(code, 1);
+    assert!(said.contains("notifications.yaml, line 1: "), "{said}");
+    Ok(())
+}
+
+/// Whoever reads the history of a home does not find out where somebody was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_remembers_what_happens_and_not_where_people_are() -> TestResult {
+    let place = "homeassistant: {latitude: 48.21, longitude: 16.37}\n\
+                 person: [{name: Ada, followed: true}]\n";
+    let folder = home_with(&[(FILE, place)])?;
+    said(folder.path()).await?;
+    // Not without somebody who wants it.
+    assert!(!folder.path().join("history").exists());
+    let recorder = "recorder: {purge_keep_days: 3, exclude: {entities: [zone.home]}, db_url: x}\n";
+    write(&folder, FILE, &format!("{place}{recorder}"))?;
+    let expected = [
+        "your home has the settings in {}/configuration.yaml",
+        "configuration.yaml, line 3: `db_url` of what your home remembers is not used yet",
+        "your home remembers what happens, in {}/history",
+        "your home follows no rules yet: it looks for them in {}/automations.yaml",
+    ];
+    assert_eq!(said(folder.path()).await?, lines(folder.path(), &expected));
+    let history = History::open(folder.path(), &store::Settings::default())?;
+    let known = history.entities().into_iter();
+    let known: Vec<String> = known.map(|one| one.entity_id.to_string()).collect();
+    assert_eq!(known, ["sun.sun"]);
+    Ok(())
+}
+
+/// The KNX section is read by somebody else, who knows only a text. Its lines
+/// lead back to the files.
+#[test]
+fn a_mistake_in_a_knx_installation_has_its_place() -> TestResult {
+    let folder = home_with(&[
+        (
+            FILE,
+            "knx:\n  tunneling: {host: 192.0.2.20, prot: 1}\n  light: !include knx/lights.yaml\n  \
+             fan: []\n",
+        ),
+        (
+            "knx/lights.yaml",
+            "\n- name: Stairs\n  address: 1/0/9\n\n- name: Attic\n  adress: 1/0/10\n",
+        ),
+    ])?;
+    let expected = [
+        "configuration.yaml, line 2: `prot` is not a field of the way to your KNX interface; did \
+         you mean `port`?",
+        "knx/lights.yaml, line 5: light \"Attic\": a light needs `address`",
+        "knx/lights.yaml, line 6: light \"Attic\": `adress` is not a field of a light; did you \
+         mean `address`?",
+        "your home would start without `knx`",
+    ];
+    let (said, code) = check(folder.path())?;
+    assert_eq!((said, code), (expected.map(str::to_owned).to_vec(), 1));
+
+    for (way, expected) in [
+        (
+            "",
+            "configuration.yaml, line 2: your KNX installation needs the address of your KNX \
+             interface, as in `tunneling: {host: 192.0.2.20}`",
+        ),
+        (
+            "tunneling: {host: a}, routing: {}, ",
+            "configuration.yaml, line 2: there is one way to your KNX installation: `tunneling`, \
+             `tunneling_tcp` or `routing`",
+        ),
+        (
+            "tunneling_tcp: {port: 1}, ",
+            "configuration.yaml, line 2: the way to your KNX interface needs `host`",
+        ),
+        (
+            "routing: {local_ip: hub}, ",
+            "configuration.yaml, line 2: `local_ip` needs an address such as `192.0.2.7`, not \
+             `hub`",
+        ),
+    ] {
+        write(&folder, FILE, &format!("knx:\n  {{{way}switch: []}}\n"))?;
+        let (said, _) = check(folder.path())?;
+        assert_eq!(said[0], expected);
+    }
+    write(
+        &folder,
+        FILE,
+        "knx:\n  {routing: , individual_address: 1.1.250}\n",
+    )?;
+    assert_eq!(check(folder.path())?.1, 0);
+    Ok(())
+}
+
+/// The rules are gone because the file has another name now, and the home still
+/// has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
+    let rules = "- alias: Tea\n  triggers: [{trigger: sun, event: sunrise}]\n  actions: [{delay: \
+                 1}]\n";
+    let folder = home_with(&[
+        (
+            FILE,
+            "homeassistant: {latitude: 48.21, longitude: 16.37}\nautomation: !include rules.yaml\n",
+        ),
+        ("rules.yaml", rules),
+    ])?;
+    let path = folder.path();
+    let follows = |lines: &[String]| lines.last().cloned().ok_or("it said nothing");
+    let first = said(path).await?;
+    assert!(
+        follows(&first)?.ends_with(
+            "follows 1 rule from {}/rules.yaml"
+                .replace("{}", &path.display().to_string())
+                .as_str()
+        ),
+        "{first:#?}"
+    );
+    // The place comes from the settings.
+    let rules_file = path.join("rules.yaml").display().to_string();
+    let folder_name = path.to_string_lossy();
+    let said_of_them = says(&["check-automations", "--data-dir", &folder_name, &rules_file])?;
+    assert!(
+        said_of_them.contains("is all right: 1 rule"),
+        "{said_of_them}"
+    );
+    let told = refused(&["check-automations", "--data-dir", "/nowhere", &rules_file])?;
+    assert!(told.contains("where your home is"), "{told}");
+
+    fs::rename(path.join("rules.yaml"), path.join("tea.yaml"))?;
+    let after = said(path).await?;
+    let expected = format!(
+        "your home follows the 1 rule it had before, kept in {0}/automations.last-good.yaml, until \
+         {0}/configuration.yaml is all right — correct it, check it with `sudo cave-home \
+         check-config --data-dir {0}`, and start your home again",
+        path.display()
+    );
+    assert_eq!(follows(&after)?, expected);
+    assert!(
+        after.contains(&"configuration.yaml, line 2: there is no file `rules.yaml`".to_owned()),
+        "{after:#?}"
+    );
+    Ok(())
+}
+
+/// With somebody at the bridge this is tested in cave-home-hue. Here it is about
+/// what they read when it does not work.
+#[test]
+fn a_hue_bridge_that_is_not_there_is_told_with_what_to_do() -> TestResult {
+    let folder = home_with(&[])?;
+    let place = folder.path().to_string_lossy();
+    let nobody = own_address().to_string();
+    let told = refused(&["hue", "pair", &nobody, "--data-dir", &place])?;
+    assert_eq!(
+        told,
+        "Your Hue bridge does not answer. Check that it has power and is connected to your home \
+         network, and that the address is right.\n"
+    );
+    assert_eq!(fs::read_dir(folder.path())?.count(), 0);
     Ok(())
 }

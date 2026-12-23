@@ -272,3 +272,274 @@ async fn look_after(
     let _ = stop.await;
     part.stop().await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_hub::HomeConfig;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, PoisonError};
+    use tokio::time::{Instant, advance};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What has happened, and when, in seconds from the start of the test.
+    #[derive(Clone)]
+    struct Diary {
+        begin: Instant,
+        lines: Arc<Mutex<Vec<(u64, String)>>>,
+    }
+
+    impl Diary {
+        fn new() -> Self {
+            Self {
+                begin: Instant::now(),
+                lines: Arc::default(),
+            }
+        }
+
+        fn note(&self, what: &str) {
+            let line = (self.begin.elapsed().as_secs(), what.to_owned());
+            let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+            lines.push(line);
+        }
+
+        fn take(&self) -> Vec<(u64, String)> {
+            let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut lines)
+        }
+    }
+
+    /// A part that does what a test wants.
+    struct Actor {
+        name: &'static str,
+        diary: Diary,
+        /// What comes of each start, the last one first. None is a good one.
+        starts: Vec<NotNow>,
+        /// How long a start and a stop take.
+        slow: Duration,
+        runs: bool,
+    }
+
+    impl Part for Actor {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn start<'p>(&'p mut self, _: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
+            Box::pin(async {
+                self.diary.note(&format!("{} tries", self.name));
+                sleep(self.slow).await;
+                self.starts.pop().map_or(Ok(()), Err)?;
+                self.diary.note(&format!("{} runs", self.name));
+                self.runs = true;
+                Ok(())
+            })
+        }
+
+        fn stop(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {
+                assert!(self.runs, "{} was never started", self.name);
+                self.diary.note(&format!("{} stops", self.name));
+                sleep(self.slow).await;
+                self.diary.note(&format!("{} has stopped", self.name));
+            })
+        }
+    }
+
+    /// A home in a folder of its own, which is removed when the test is over.
+    struct Place(With);
+
+    impl Place {
+        fn new() -> Result<Self, Box<dyn std::error::Error>> {
+            /// Tells the folders of one test process apart.
+            static NUMBER: AtomicU32 = AtomicU32::new(0);
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let name = format!("cave-home-adapters-{}-{number}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&folder);
+            let data_dir = folder.clone();
+            Ok(Self(With {
+                home: Home::start(HomeConfig { data_dir })?,
+                folder,
+                devices: None,
+                address: String::new(),
+                hiding: Arc::default(),
+            }))
+        }
+
+        fn with(&self) -> With {
+            With {
+                home: self.0.home.clone(),
+                folder: self.0.folder.clone(),
+                devices: None,
+                address: String::new(),
+                hiding: Arc::default(),
+            }
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0.folder);
+        }
+    }
+
+    fn actor(name: &'static str, diary: &Diary) -> Actor {
+        Actor {
+            name,
+            diary: diary.clone(),
+            starts: Vec::new(),
+            slow: Duration::ZERO,
+            runs: false,
+        }
+    }
+
+    fn expect(diary: &Diary, expected: &[(u64, &str)]) {
+        let lines = diary.take();
+        let lines: Vec<(u64, &str)> = lines.iter().map(|(at, what)| (*at, &**what)).collect();
+        assert_eq!(lines, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn they_start_one_after_the_other_and_stop_the_other_way_round() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let slow = Duration::from_secs(2);
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                slow,
+                ..actor("a", &diary)
+            }),
+            Box::new(actor("b", &diary)),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        expect(
+            &diary,
+            &[(0, "a tries"), (2, "a runs"), (2, "b tries"), (2, "b runs")],
+        );
+        adapters.stop().await;
+        expect(
+            &diary,
+            &[
+                (2, "b stops"),
+                (2, "b has stopped"),
+                (2, "a stops"),
+                (4, "a has stopped"),
+            ],
+        );
+        Ok(())
+    }
+
+    /// A bridge that does not answer holds up nobody, and one that cannot start
+    /// is asked again with pauses that grow.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_cannot_start_stops_no_other_and_is_tried_again() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let later = || NotNow::Later(Some("the port is taken".to_owned()));
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                slow: Duration::from_secs(60),
+                ..actor("slow", &diary)
+            }),
+            Box::new(Actor {
+                starts: vec![NotNow::Never("no such thing".to_owned())],
+                ..actor("never", &diary)
+            }),
+            Box::new(Actor {
+                starts: vec![NotNow::Later(None), later(), later(), later()],
+                ..actor("later", &diary)
+            }),
+            Box::new(actor("last", &diary)),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        // It has waited for the first one as long as it waits for anybody.
+        expect(
+            &diary,
+            &[
+                (0, "slow tries"),
+                (3, "never tries"),
+                (3, "later tries"),
+                (3, "last tries"),
+                (3, "last runs"),
+            ],
+        );
+        for _ in 0..30 {
+            advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+        expect(
+            &diary,
+            &[
+                (4, "later tries"),
+                (6, "later tries"),
+                (10, "later tries"),
+                (18, "later tries"),
+                (18, "later runs"),
+            ],
+        );
+        // The slow one is still at its start: it gets its time, and no more.
+        adapters.stop().await;
+        let lines = diary.take();
+        let lines: Vec<&str> = lines.iter().map(|(_, what)| &**what).collect();
+        assert_eq!(
+            lines,
+            [
+                "last stops",
+                "last has stopped",
+                "later stops",
+                "later has stopped"
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pauses_do_not_grow_without_end() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let starts = (0..12).map(|_| NotNow::Later(None)).collect();
+        let parts: Vec<Box<dyn Part>> = vec![Box::new(Actor {
+            starts,
+            ..actor("a", &diary)
+        })];
+        let adapters = Adapters::start(parts, place.with()).await;
+        for _ in 0..600 {
+            advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+        let tries: Vec<u64> = diary.take().iter().map(|(at, _)| *at).collect();
+        let pauses: Vec<u64> = tries.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60, 0]);
+        // One that waits for its next try is not waited for.
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed(), Duration::ZERO);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_ever() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(actor("a", &diary)),
+            Box::new(Actor {
+                slow: Duration::from_millis(2900),
+                ..actor("b", &diary)
+            }),
+        ];
+        let mut adapters = Adapters::start(parts, place.with()).await;
+        // From now on it hangs.
+        let hangs = tokio::spawn(std::future::pending::<()>());
+        let before = std::mem::replace(&mut adapters.0[1].task, hangs);
+        diary.take();
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed(), LAST);
+        let lines = diary.take();
+        assert!(
+            lines.iter().any(|(_, line)| line == "a has stopped"),
+            "{lines:?}"
+        );
+        before.await?;
+        Ok(())
+    }
+}
