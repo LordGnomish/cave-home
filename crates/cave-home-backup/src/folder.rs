@@ -173,7 +173,10 @@ impl Files<'_> {
             }
             Group::Folder(path) => {
                 let mut found = Found::new();
-                self.below(path, &mut Vec::new(), &mut found)?;
+                let root = fs::metadata(self.root);
+                let root = root.map_err(|reason| unreadable(Path::new(""), reason))?;
+                let mut above = vec![(root.dev(), root.ino())];
+                self.below(path, &mut above, &mut found)?;
                 Ok(found)
             }
         }

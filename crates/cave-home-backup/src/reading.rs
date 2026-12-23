@@ -3,7 +3,7 @@
 
 use crate::BackupError;
 use crate::contents::{Contents, FORMAT, HEAD, HOME, Head, LIST, is_newer};
-use crate::copying::{Sum, hex};
+use crate::copying::{Sum, hex, same};
 use crate::key::RecoveryKey;
 use age::DecryptError;
 use sha2::{Digest, Sha256};
@@ -260,10 +260,7 @@ impl<R: Read> Read for Watched<R> {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
         self.input.read(into).inspect_err(|error| {
             if error.kind() != io::ErrorKind::Interrupted {
-                let same = error
-                    .raw_os_error()
-                    .map_or_else(|| error.kind().into(), io::Error::from_raw_os_error);
-                self.noted.0.borrow_mut().get_or_insert(same);
+                self.noted.0.borrow_mut().get_or_insert(same(error));
             }
         })
     }
@@ -295,11 +292,14 @@ impl<R: Read> Read for Summed<R> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Failed, Nowhere, place_of, read};
-    use crate::copying::Order;
+    use super::{Failed, Nowhere, Sink, place_of, read};
+    use crate::copying::{Copying, Order};
     use crate::{About, BackupError, RecoveryKey};
-    use std::io::{self, Read};
+    use std::collections::BTreeMap;
+    use std::io::{self, Read, Write};
     use std::path::{Path, PathBuf};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
     fn a_path_that_leads_out_of_the_home_is_none() {
@@ -316,6 +316,130 @@ mod tests {
         ] {
             assert_eq!(place_of(Path::new(path)), expected.map(PathBuf::from));
         }
+    }
+
+    fn about() -> About {
+        About {
+            program: "1.0.0".to_owned(),
+            home: "Our home".to_owned(),
+        }
+    }
+
+    /// The copy that `parts` make.
+    fn copy_of(
+        key: &RecoveryKey,
+        parts: impl FnOnce(&mut Copying<'_>) -> Result<(), BackupError>,
+    ) -> Result<Vec<u8>, BackupError> {
+        let order = Order {
+            about: &about(),
+            made: jiff::Timestamp::UNIX_EPOCH,
+            locks: &[key.lock()],
+            place: Path::new("/stick"),
+            scratch: Path::new("/none"),
+        };
+        let mut copy = Vec::new();
+        order.write(&mut copy, parts)?;
+        Ok(copy)
+    }
+
+    /// Remembers what it has at the end.
+    #[derive(Default)]
+    struct Kept(BTreeMap<PathBuf, Vec<u8>>);
+
+    impl Sink for Kept {
+        fn folder(&mut self, path: &Path) -> io::Result<()> {
+            self.0.insert(path.to_owned(), Vec::new());
+            Ok(())
+        }
+
+        fn file(&mut self, path: &Path, _: u64, content: &mut dyn Read) -> io::Result<()> {
+            let mut kept = Vec::new();
+            content.read_to_end(&mut kept)?;
+            self.0.insert(path.to_owned(), kept);
+            Ok(())
+        }
+
+        fn remove(&mut self, path: &Path) -> io::Result<()> {
+            self.0.remove(path);
+            Ok(())
+        }
+    }
+
+    /// A file was copied, then it was another one, and one has gone.
+    #[test]
+    fn the_last_of_several_counts_and_what_has_gone_is_not_there() -> TestResult {
+        let key = RecoveryKey::make();
+        let copy = copy_of(&key, |copying| {
+            copying.file(Path::new("a"), 0o600, 3, &mut &b"old"[..])?;
+            copying.file(Path::new("gone"), 0o600, 3, &mut &b"old"[..])?;
+            copying.file(Path::new("a"), 0o600, 5, &mut &b"newer"[..])?;
+            copying.forget(Path::new("gone"));
+            Ok(())
+        })?;
+        let mut kept = Kept::default();
+        let contents = read(&copy[..], Path::new("copy"), &key, "1.0.0", &mut kept);
+        let contents = contents.map_err(|error| format!("{error:?}"))?;
+        assert_eq!(contents.bytes(), 5);
+        assert_eq!(kept.0, BTreeMap::from([("a".into(), b"newer".to_vec())]));
+        Ok(())
+    }
+
+    /// Lock `archive` as it is.
+    fn locked(key: &RecoveryKey, archive: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let lock = key.lock();
+        let keys = std::iter::once(&lock.0 as &dyn age::Recipient);
+        let mut copy = Vec::new();
+        let mut sealed = age::Encryptor::with_recipients(keys)?.wrap_output(&mut copy)?;
+        sealed.write_all(archive)?;
+        sealed.finish()?;
+        Ok(copy)
+    }
+
+    fn opened(key: &RecoveryKey, copy: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let sealed = age::Decryptor::new(copy)?;
+        let mut archive = Vec::new();
+        sealed
+            .decrypt(std::iter::once(key.identity() as &dyn age::Identity))?
+            .read_to_end(&mut archive)?;
+        Ok(archive)
+    }
+
+    fn is_damaged(key: &RecoveryKey, copy: &[u8]) -> bool {
+        let result = read(copy, Path::new("copy"), key, "1.0.0", &mut Nowhere);
+        matches!(result, Err(Failed::Copy(BackupError::Damaged { .. })))
+    }
+
+    /// The disk of the hub, or its memory, had a wrong bit while the copy was
+    /// made: the lock is whole, and what is behind it is not.
+    #[test]
+    fn a_file_that_is_not_what_the_list_says_is_damage() -> TestResult {
+        let key = RecoveryKey::make();
+        let copy = copy_of(&key, |copying| {
+            copying.file(Path::new("a"), 0o600, 9, &mut &b"the lamps"[..])
+        })?;
+        let archive = opened(&key, &copy)?;
+        assert!(!is_damaged(&key, &locked(&key, &archive)?));
+        let at = archive.windows(9).position(|some| some == b"the lamps");
+        let mut wrong = archive;
+        wrong[at.ok_or("no lamps")?] ^= 1;
+        assert!(is_damaged(&key, &locked(&key, &wrong)?));
+        Ok(())
+    }
+
+    /// Everything that has a name is there, and only the end of the encryption
+    /// is missing. Somebody who cuts that off could have cut off more.
+    #[test]
+    fn an_end_that_is_missing_is_damage_even_if_nothing_was_in_it() -> TestResult {
+        let key = RecoveryKey::make();
+        let copy = copy_of(&key, |copying| copying.folder(Path::new("a"), 0o700))?;
+        let mut archive = opened(&key, &copy)?;
+        archive.resize(4 * 65_536, 0);
+        let copy = locked(&key, &archive)?;
+        assert!(!is_damaged(&key, &copy));
+        assert!(is_damaged(&key, &copy[..copy.len() - 65_536 - 16]));
+        archive[3 * 65_536] = 1;
+        assert!(is_damaged(&key, &locked(&key, &archive)?));
+        Ok(())
     }
 
     /// Gives what it has, and then an error like that of a stick that is pulled
@@ -335,19 +459,7 @@ mod tests {
     #[test]
     fn a_disk_that_cannot_be_read_is_no_damaged_copy() -> Result<(), BackupError> {
         let key = RecoveryKey::make();
-        let about = About {
-            program: "1.0.0".to_owned(),
-            home: "Our home".to_owned(),
-        };
-        let order = Order {
-            about: &about,
-            made: jiff::Timestamp::UNIX_EPOCH,
-            locks: &[key.lock()],
-            place: Path::new("/stick"),
-            scratch: Path::new("/none"),
-        };
-        let mut copy = Vec::new();
-        order.write(&mut copy, |copying| {
+        let copy = copy_of(&key, |copying| {
             copying.file(Path::new("a"), 0o600, 200_000, &mut io::repeat(1))
         })?;
         for len in [0, 100, 1_000, 100_000, copy.len()] {

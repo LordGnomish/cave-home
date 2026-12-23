@@ -3,8 +3,11 @@
 
 use crate::support::{TestResult, about, chosen, copies, file_of, names, small_home, write};
 use cave_home_backup::{Backup, BackupError, check};
+use cave_home_hub::TestClock;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
+use time::macros::datetime;
 
 #[test]
 fn a_copy_is_for_its_owner_and_nothing_else_is_left() -> TestResult {
@@ -39,10 +42,14 @@ fn without_a_place_there_is_no_copy() -> TestResult {
 fn a_stick_that_is_not_there_is_noticed() -> TestResult {
     let scratch = small_home()?;
     let (backup, _) = chosen(&scratch)?;
+    let hands = TestClock::at(datetime!(2027-06-01 12:00 UTC));
+    let backup = backup.by_clock(hands.clock());
     let good = backup.make()?;
     let away = scratch.path().join("away");
     fs::rename(scratch.stick(), &away)?;
+    let mut since = None;
     for is_there in [false, true] {
+        hands.pass(Duration::from_secs(3_600));
         if is_there {
             fs::create_dir(scratch.stick())?;
         }
@@ -51,7 +58,11 @@ fn a_stick_that_is_not_there_is_noticed() -> TestResult {
         assert_eq!(scratch.stick().exists(), is_there);
         let status = backup.status()?;
         assert_eq!(status.last_good.as_ref(), Some(&good));
-        assert_eq!(status.problem.ok_or("no problem")?.what, error.to_string());
+        let problem = status.problem.ok_or("no problem")?;
+        assert_eq!(problem.what, error.to_string());
+        // It is one problem, for as long as it lasts.
+        assert_eq!(*since.get_or_insert(problem.since), problem.since);
+        assert_eq!(problem.tried > problem.since, is_there);
     }
     assert_eq!(names(&scratch.stick())?, [""; 0]);
     fs::remove_dir(scratch.stick())?;

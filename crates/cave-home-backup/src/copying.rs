@@ -239,6 +239,39 @@ impl Read for Content<'_> {
     }
 }
 
+/// Remembers the first error of what is written to.
+struct Noted<'a> {
+    out: &'a mut dyn Write,
+    error: Option<io::Error>,
+}
+
+impl Noted<'_> {
+    fn note(&mut self, error: &io::Error) {
+        if self.error.is_none() && error.kind() != io::ErrorKind::Interrupted {
+            self.error = Some(same(error));
+        }
+    }
+}
+
+impl Write for Noted<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.out.write(bytes);
+        written.inspect_err(|error| self.note(error))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let flushed = self.out.flush();
+        flushed.inspect_err(|error| self.note(error))
+    }
+}
+
+/// The same error once more.
+pub fn same(error: &io::Error) -> io::Error {
+    error
+        .raw_os_error()
+        .map_or_else(|| error.kind().into(), io::Error::from_raw_os_error)
+}
+
 /// Where a copy goes and what it says about itself.
 pub struct Order<'a> {
     pub about: &'a About,
@@ -253,6 +286,21 @@ pub struct Order<'a> {
 impl Order<'_> {
     /// Write a copy into `out` with everything that `parts` adds.
     pub fn write(
+        &self,
+        out: &mut dyn Write,
+        parts: impl FnOnce(&mut Copying<'_>) -> Result<(), BackupError>,
+    ) -> Result<Contents, BackupError> {
+        let mut out = Noted { out, error: None };
+        let written = self.write_all(&mut out, parts);
+        // What writes into it may have made its own of the error: that the disk
+        // is full is then only a word in a text.
+        match (written, out.error) {
+            (Err(_), Some(reason)) => Err(BackupError::writing(self.place, reason)),
+            (written, _) => written,
+        }
+    }
+
+    fn write_all(
         &self,
         out: &mut dyn Write,
         parts: impl FnOnce(&mut Copying<'_>) -> Result<(), BackupError>,

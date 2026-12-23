@@ -180,3 +180,111 @@ impl Read for Source {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{SMALL, Source};
+    use crate::copying::Sum;
+    use sha2::{Digest, Sha256};
+    use std::fs::{self, File};
+    use std::io::{self, Read};
+    use std::os::unix::fs::FileExt;
+    use std::path::PathBuf;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A file of `size` bytes in which somebody counts: first in its first eight
+    /// bytes, then in its last eight, as fast as this computer can, with a break
+    /// now and then. At every moment the two are the same, or the first is one
+    /// ahead.
+    struct Counted {
+        path: PathBuf,
+        writer: thread::JoinHandle<io::Result<()>>,
+    }
+
+    impl Counted {
+        fn new(size: u64) -> io::Result<Self> {
+            let name = format!("cave-home-steady-test-{}-{size}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let file = File::create(&path)?;
+            file.set_len(size)?;
+            let writer = thread::spawn(move || {
+                let begun = Instant::now();
+                let mut number = 0_u64;
+                while begun.elapsed() < Duration::from_secs(1) {
+                    for _ in 0..2_000 {
+                        number += 1;
+                        file.write_all_at(&number.to_be_bytes(), 0)?;
+                        file.write_all_at(&number.to_be_bytes(), size - 8)?;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Ok(())
+            });
+            Ok(Self { path, writer })
+        }
+
+        /// See whether `content` is what the file was at one moment.
+        fn look_at(content: &[u8]) -> TestResult {
+            let first = content.first_chunk().ok_or("no first")?;
+            let last = content.last_chunk().ok_or("no last")?;
+            let (first, last) = (u64::from_be_bytes(*first), u64::from_be_bytes(*last));
+            assert!(first == last || first == last + 1, "{first} and {last}");
+            Ok(())
+        }
+    }
+
+    /// Whoever writes it once more right now may leave no trace in its times.
+    #[test]
+    fn a_file_that_was_just_written_is_not_known_by_its_times() -> TestResult {
+        let path = std::env::temp_dir().join(format!("cave-home-new-{}", std::process::id()));
+        fs::write(&path, "new")?;
+        let is_known = || -> io::Result<Option<bool>> {
+            Ok(Source::open(&path)?.map(|source| source.stamp().is_some()))
+        };
+        assert_eq!(is_known()?, Some(false));
+        thread::sleep(super::SETTLED * 2);
+        assert_eq!(is_known()?, Some(true));
+        fs::remove_file(&path)?;
+        assert_eq!(is_known()?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_small_file_is_what_it_was_at_one_moment() -> TestResult {
+        let file = Counted::new(SMALL - 8)?;
+        let mut steady = 0;
+        while !file.writer.is_finished() || steady == 0 {
+            let mut source = Source::open(&file.path)?.ok_or("no file")?;
+            if source.is_steady()? {
+                let mut content = Vec::new();
+                source.read_to_end(&mut content)?;
+                Counted::look_at(&content)?;
+                steady += 1;
+            }
+        }
+        fs::remove_file(&file.path)?;
+        file.writer.join().map_err(|_| "the writer has ended")??;
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_file_is_what_it_was_at_one_moment() -> TestResult {
+        let file = Counted::new(SMALL + 8)?;
+        loop {
+            let mut source = Source::open(&file.path)?.ok_or("no file")?;
+            assert!(source.is_steady()?);
+            let mut content = Vec::new();
+            source.read_to_end(&mut content)?;
+            if source.was_steady(&Sum::from(Sha256::digest(&content)))? {
+                Counted::look_at(&content)?;
+                break;
+            }
+        }
+        fs::remove_file(&file.path)?;
+        file.writer.join().map_err(|_| "the writer has ended")??;
+        Ok(())
+    }
+}

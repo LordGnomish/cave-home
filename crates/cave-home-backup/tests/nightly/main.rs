@@ -346,6 +346,15 @@ async fn a_status_that_cannot_be_kept_does_not_keep_the_home_from_copies() -> Te
     living.until_events(2).await?;
     sleep(QUIET).await;
     assert_eq!(living.copies()?.len(), 2);
+
+    // The same for one that fails.
+    fs::rename(living.stick(), living.folder.join("away"))?;
+    living.hands.pass(24 * HOUR);
+    let events = living.until_events(3).await?;
+    assert_eq!(events[2].event_type, "backup_failed");
+    living.hands.pass(HOUR / 2);
+    sleep(QUIET).await;
+    assert_eq!(living.events().len(), 3);
     nightly.stop().await;
     Ok(())
 }

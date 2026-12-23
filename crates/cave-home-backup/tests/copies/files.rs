@@ -6,9 +6,10 @@ use cave_home_backup::{BackupError, Contents, check};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 
 fn has(contents: &Contents, name: &str) -> bool {
     contents
@@ -24,6 +25,8 @@ fn a_home_comes_back_as_it_was() -> TestResult {
     fs::create_dir(home.join("empty"))?;
     write(&home.join("rules.yaml"), "- alias: evening\n")?;
     fs::set_permissions(home.join("rules.yaml"), fs::Permissions::from_mode(0o644))?;
+    let last_year = UNIX_EPOCH + Duration::from_secs(1_770_000_000);
+    fs::File::open(home.join("rules.yaml"))?.set_modified(last_year)?;
     write(&home.join("nothing"), "")?;
     let (backup, key) = chosen(&scratch)?;
     let made = backup.make()?;
@@ -35,10 +38,7 @@ fn a_home_comes_back_as_it_was() -> TestResult {
     assert_eq!(fs::metadata(&to)?.permissions().mode() & 0o777, 0o700);
     // When a file was changed last is a thing to know about it as well, to the
     // second.
-    assert_eq!(
-        fs::metadata(to.join("rules.yaml"))?.mtime(),
-        fs::metadata(home.join("rules.yaml"))?.mtime()
-    );
+    assert_eq!(fs::metadata(to.join("rules.yaml"))?.modified()?, last_year);
     Ok(())
 }
 
@@ -149,14 +149,19 @@ fn a_link_is_followed() -> TestResult {
     let other = scratch.path().join("other-disk");
     write(&other.join("day-1"), "one")?;
     symlink(&other, home.join("days"))?;
-    // One that leads back into the home does not lead round for ever.
+    // One that leads back into the home, or to itself, does not lead round.
     symlink(&home, other.join("back"))?;
+    symlink(&other, other.join("again"))?;
+    symlink("circle", other.join("circle"))?;
     let (backup, key) = chosen(&scratch)?;
     let made = backup.make()?;
     let to = scratch.path().join("new");
     restore_to(&to, &file_of(&made), &key)?;
     assert_eq!(fs::read(to.join("days/day-1"))?, b"one");
     assert!(!fs::symlink_metadata(to.join("days"))?.is_symlink());
+    for name in ["back", "again", "circle"] {
+        assert!(!to.join("days").join(name).exists(), "{name}");
+    }
     Ok(())
 }
 

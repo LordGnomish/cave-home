@@ -48,6 +48,47 @@ fn a_home_that_is_there_stays_unless_somebody_says_so() -> TestResult {
     Ok(())
 }
 
+/// The power has failed right after the old and the new home have changed
+/// places: the old one is still where the new one was put together.
+#[test]
+fn an_old_home_that_an_interrupted_attempt_has_left_is_put_aside() -> TestResult {
+    // A note about another folder, and one that nobody can read.
+    for note in [r#"{"device":1,"number":1}"#, "{"] {
+        let scratch = small_home()?;
+        let (backup, key) = chosen(&scratch)?;
+        let file = file_of(&backup.make()?);
+        let left = scratch.path().join(".home.restoring");
+        write(&left.join("home/names-and-rooms.json"), "from before")?;
+        write(&left.join("ready.json"), note)?;
+        let refused = order(&scratch.home(), &file, &key, true).run()?;
+        assert!(refused.kept_aside.is_some());
+        assert!(!left.exists());
+        let mut kept = Vec::new();
+        for name in names(scratch.path())? {
+            if name.starts_with("home.before-") {
+                let file = scratch.path().join(name).join("names-and-rooms.json");
+                kept.push(fs::read_to_string(file)?);
+            }
+        }
+        kept.sort();
+        assert_eq!(kept, ["from before", r#"{"version":1}"#]);
+    }
+    Ok(())
+}
+
+/// What an attempt has left that did not come so far is of no use.
+#[test]
+fn half_a_home_that_an_interrupted_attempt_has_left_goes() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let left = scratch.path().join(".new.restoring");
+    write(&left.join("home/names-and-rooms.json"), "half")?;
+    restore_to(&scratch.path().join("new"), &file, &key)?;
+    assert_eq!(names(scratch.path())?, ["home", "new", "stick"]);
+    Ok(())
+}
+
 /// The installer has made the folder already.
 #[test]
 fn an_empty_folder_is_a_fresh_one_and_keeps_its_permissions() -> TestResult {
