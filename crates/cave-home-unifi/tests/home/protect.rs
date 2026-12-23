@@ -243,6 +243,25 @@ async fn a_camera_goes_and_comes_back_and_changes() -> TestResult {
     house.stop().await
 }
 
+/// Some cameras have a lens that can be taken off. The console says so among
+/// what the camera can do.
+#[tokio::test]
+async fn a_camera_without_a_lens_gives_no_picture() -> TestResult {
+    let house = cameras().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let lens = |lens: &str| {
+        let data = json!({"featureFlags": {"lensType": lens}});
+        mind.protect("update", "camera", "cam-door", &data);
+    };
+    lens("none");
+    until_it_is(home, CAMERA, "unavailable").await?;
+    // The rest of it is still there.
+    assert_eq!(state(home, MODE).as_deref(), Some("always"));
+    lens("wide");
+    until_it_is(home, CAMERA, "recording").await?;
+    house.stop().await
+}
+
 /// Somebody gives a camera away, and the console still knows it for a while.
 #[tokio::test]
 async fn a_camera_that_the_console_has_let_go_is_not_available() -> TestResult {

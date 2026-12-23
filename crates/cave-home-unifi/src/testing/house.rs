@@ -34,7 +34,7 @@ pub fn doorbell() -> Value {
         "id": "cam-door", "modelKey": "camera", "mac": "00005E005311", "name": "Front door",
         "type": "UVC Example Doorbell", "marketName": "Example Doorbell", "state": "CONNECTED",
         "firmwareVersion": "4.1.2", "isAdopted": true, "isAdoptedByOther": false,
-        "isVideoReady": true, "isRecording": true, "isMotionDetected": false, "useGlobal": false,
+        "isRecording": true, "isMotionDetected": false, "useGlobal": false,
         "micVolume": 80, "privacyZones": [],
         "recordingSettings": {"mode": "always", "enableMotionDetection": true},
         "smartDetectSettings": {"objectTypes": ["person", "vehicle"]},
