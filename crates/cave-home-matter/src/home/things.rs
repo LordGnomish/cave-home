@@ -204,9 +204,8 @@ impl Things {
     /// Whether the thing `endpoint` belongs to can be reached: a bridge says it
     /// about what is behind it.
     fn is_reachable(picture: &Picture, endpoint: u16) -> bool {
-        let whole = picture.whole(endpoint);
-        let said = picture.get(whole, BRIDGED, 17);
-        !picture.is_bridged(whole) || said.and_then(crate::tlv::Value::truth) != Some(false)
+        let said = picture.get(picture.whole(endpoint), BRIDGED, 17);
+        said.and_then(crate::tlv::Value::truth) != Some(false)
     }
 
     /// Have the home know the device as `picture` shows it.

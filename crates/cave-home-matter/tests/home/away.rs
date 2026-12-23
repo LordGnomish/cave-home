@@ -178,6 +178,8 @@ async fn a_press_from_before_switches_nothing_now() -> TestResult {
     device.happens(1, 0x3B, 1, pressed()).await;
     let house = House::again(folder, network).await?;
     house.is(id, "unknown").await?;
+    device.says_it_again().await;
+    assert_eq!(house.state(id).as_deref(), Some("unknown"));
     device.happens(1, 0x3B, 1, pressed()).await;
     house
         .until(|house| house.attribute(id, "event_type") == json!("initial_press"))
