@@ -178,7 +178,8 @@ impl Writer {
                     let id = &*report.entity_id;
                     changes.retain(|change| split(&change.entity_id).0 != id);
                     self.known.retain(|known, _| split(known).0 != id);
-                    removed = removed.and(self.history.remove(id));
+                    let gone = self.history.remove(id);
+                    removed = removed.and(gone);
                 }
             } else {
                 self.passwords.remove(&report.entity_id);

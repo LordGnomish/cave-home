@@ -180,7 +180,6 @@ impl PreparedHousehold {
             messaging: devices.map(Devices::start),
             home: None,
             adapters: Adapters::default(),
-            memory: Memory::default(),
             page: None,
             whereabouts,
         };
@@ -200,7 +199,8 @@ impl PreparedHousehold {
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
             hiding: settings.hiding.clone(),
-            memory: household.memory.clone(),
+            // The page can be given a clone of it as well.
+            memory: Memory::default(),
         };
         household.adapters = Adapters::start(core.parts, with).await;
         let copy = settings.to_keep();
@@ -445,18 +445,11 @@ pub struct Household {
     messaging: Option<Messaging>,
     home: Option<Home>,
     adapters: Adapters,
-    memory: Memory,
     page: Option<Portal>,
     whereabouts: Whereabouts,
 }
 
 impl Household {
-    /// The way to what the home remembers, for whoever shows it.
-    #[must_use]
-    pub fn memory(&self) -> Memory {
-        self.memory.clone()
-    }
-
     /// Run until `end` resolves or one of the two ports cannot be used any
     /// more. Then stop everything, and return when nothing of it runs any more.
     ///
@@ -473,7 +466,6 @@ impl Household {
             adapters,
             page,
             whereabouts,
-            ..
         } = self;
         let on_the_page = page.as_ref().map(Portal::hub_address);
         let (close, closing) = oneshot::channel::<()>();

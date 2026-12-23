@@ -80,9 +80,8 @@ impl Memory {
         let turn = timeout(PATIENCE, self.0.asking.clone().acquire_owned()).await;
         // Nobody closes it.
         let turn = turn.map_err(|_| NoPage::Busy)?.map_err(|_| NoPage::Busy)?;
-        let history = self.0.history.read();
-        let history = history.unwrap_or_else(PoisonError::into_inner).clone();
-        let (history, id) = (history.ok_or(NoPage::NotRemembered)?, id.to_owned());
+        let history = self.history().ok_or(NoPage::NotRemembered)?;
+        let id = id.to_owned();
         let answer = tokio::task::spawn_blocking(move || {
             let page = history.page(&id, span, now).map(|page| page.to_json());
             // Also if nobody waits for it any more, it is over only now.
@@ -91,6 +90,11 @@ impl Memory {
         });
         let page = answer.await.map_err(|_| NoPage::Busy)?;
         page.ok_or(NoPage::NotRemembered)
+    }
+
+    fn history(&self) -> Option<Arc<History>> {
+        let history = self.0.history.read();
+        history.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The home remembers with this from now on, or no longer.

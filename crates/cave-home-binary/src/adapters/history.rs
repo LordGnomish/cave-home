@@ -178,7 +178,12 @@ fn both(mut one: RecorderSettings, mut other: RecorderSettings) -> RecorderSetti
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use crate::memory::NoPage;
+    use cave_home_history::store::Span;
+    use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
     use std::collections::BTreeSet;
+    use std::sync::Arc;
+    use std::time::Instant;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -288,6 +293,55 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
                 "line 1: `entities` needs names such as `sensor.garden`, not `camera`",
             ]
         );
+        Ok(())
+    }
+
+    /// From its start to its stop the page can ask it.
+    #[tokio::test]
+    async fn the_page_can_ask_while_it_runs() -> TestResult {
+        let folder =
+            std::env::temp_dir().join(format!("cave-home-remembers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let data_dir = folder.clone();
+        let with = With {
+            home: Home::start(HomeConfig { data_dir })?,
+            folder: folder.clone(),
+            devices: None,
+            address: String::new(),
+            hiding: Arc::default(),
+            memory: Memory::default(),
+        };
+        let lamp = with.home.add_entity(
+            NewEntity {
+                platform: "test".to_owned(),
+                unique_id: "hall".to_owned(),
+                domain: "light".to_owned(),
+                name: "Hall".to_owned(),
+                device: None,
+            },
+            None,
+        )?;
+        with.home.report(&lamp, "on", Attributes::new())?;
+        let (settings, _) = read("recorder: {commit_interval: 1}\n")?;
+        let mut settings = settings.ok_or("it does not remember")?;
+        settings.history.keep_free = 0;
+        let ask = || with.memory.page(&lamp, Span::Day, i64::MAX / 2);
+        assert_eq!(ask().await, Err(NoPage::NotRemembered));
+        let running = History::start(&settings, &with).await;
+        let running = running.map_err(|why| format!("{why:?}"))?;
+        // It writes once a second.
+        let begun = Instant::now();
+        while ask().await.is_err() {
+            assert!(
+                begun.elapsed() < Duration::from_secs(60),
+                "nothing is there"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        History::stop(running).await;
+        assert_eq!(ask().await, Err(NoPage::NotRemembered));
+        with.home.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
         Ok(())
     }
 }
