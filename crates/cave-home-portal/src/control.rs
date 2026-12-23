@@ -384,11 +384,19 @@ fn choice(of: Choice, now: Option<&str>, all: Vec<String>) -> Option<Control> {
     (all.len() > 1).then_some(Control::Choice { of, now, all })
 }
 
+/// Whether a lock wants a code for `kind`. One that can be asked without a code
+/// has it for what lets people in.
+pub(crate) fn needs_a_code(state: &EntityState, kind: ActionKind) -> bool {
+    let may_be_empty = state.text("code_may_be_empty").is_some();
+    state.text("code_format").is_some() && (kind == ActionKind::Unlock || !may_be_empty)
+}
+
 /// The field of a lock that wants a code, `None` while there is nothing to ask
-/// it for.
+/// it for with one.
 fn of_a_lock(state: &EntityState) -> Option<Control> {
     let format = state.text("code_format")?;
-    let actions = viewmodel::next_actions(Domain::Lock, state);
+    let mut actions = viewmodel::next_actions(Domain::Lock, state);
+    actions.retain(|kind| needs_a_code(state, *kind));
     (!actions.is_empty()).then(|| Control::Code {
         is_of_digits: is_of_digits(format),
         actions,

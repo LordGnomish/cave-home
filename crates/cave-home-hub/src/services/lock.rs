@@ -6,7 +6,7 @@
 //! it looks like. A call without one that fits is an error. Home Assistant can
 //! keep a code for a lock and add it by itself; this home keeps none.
 
-use super::{Choose, Kind, Service, is_like};
+use super::{Choose, Kind, Service};
 use crate::command::{Code, Lock};
 use crate::feature::lock::OPEN;
 use crate::service::{Entity, Field, Fields};
@@ -54,10 +54,10 @@ fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     let Some(format) = format.and_then(Value::as_str) else {
         return Ok(());
     };
-    let why = match is_like(format, code) {
+    let why = match Code::suits(format, code) {
         Some(true) => return Ok(()),
-        Some(false) => "the device needs a `code` that suits it".to_owned(),
-        None => Code::UNREADABLE_FORMAT.to_owned(),
+        Some(false) => Code::UNSUITABLE,
+        None => Code::UNREADABLE_FORMAT,
     };
-    Err(ControlError::Unsuitable(why))
+    Err(ControlError::Unsuitable(why.to_owned()))
 }

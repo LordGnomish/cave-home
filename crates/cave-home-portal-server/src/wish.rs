@@ -74,6 +74,10 @@ pub async fn carry_out(
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
     if let Wish::WithCode(_) = wish {
+        if code.is_empty() {
+            // Nobody has typed anything, whatever the lock says to that.
+            return Err(Problem::WrongCode.into());
+        }
         if !codes.takes_one(&device.id, state.last_changed) {
             return Err(Refusal::no_more_codes(&device.id));
         }
@@ -130,7 +134,9 @@ mod tests {
     use crate::view;
     use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity, State};
     use cave_home_portal::control::Wish;
+    use cave_home_portal::label::Lang;
     use cave_home_portal::page::Problem;
+    use cave_home_portal::viewmodel;
     use parking_lot::Mutex;
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -302,8 +308,13 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
-                    // It is locked already.
-                    None if done.is_ok() && domain == "lock" => assert_eq!(times, 0, "{what}"),
+                    // It is locked already, or this is the button of its tile.
+                    None if done.is_ok() && domain == "lock" => {
+                        let tile = viewmodel::tile(&entity, &reported, Lang::En);
+                        let mut actions = tile.actions.iter();
+                        let has_one = actions.any(|action| action.kind.word() == word);
+                        assert_eq!(times, u32::from(has_one), "{what}");
+                    }
                     None => {
                         let old_page = Err(Problem::OldPage.into());
                         assert_eq!((done, times), (old_page, 0), "{what}");

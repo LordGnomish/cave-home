@@ -64,45 +64,51 @@ impl Refusal {
         }
     }
 
-    /// Why the device `id` was not asked: the error of a service that is for
-    /// this device alone.
+    /// Why the device `id` was not asked, or has not done it: the error of a
+    /// service that is for this device alone.
     pub fn of_a_device(id: &str, error: &HassError) -> Self {
-        // A service returns the error of a device as text, behind its id.
-        let says = |error: ControlError| format!("{id}: {error}");
         let problem = match error {
-            HassError::Other(why) if why.starts_with(&says(NO_WAY)) => Problem::SilentDevice,
-            HassError::Other(why) if why.starts_with(&format!("{id}: ")) => Problem::NotPossible,
+            HassError::Other(why) => why
+                .strip_prefix(&format!("{id}: "))
+                .map_or(Problem::Hub, |said| meant(id, said)),
             HassError::ServiceNotFound { .. } => Problem::NotPossible,
             _ => Problem::Hub,
         };
         Self::because(problem, error)
     }
 
-    /// The same for the lock `id`, which was asked with this `code`. What does
-    /// not suit it can only be the code, unless no code would. The reason has
-    /// neither the code nor what the lock says about it.
+    /// The same for the lock `id`, which was asked with this `code`. The reason
+    /// does not have it: a lock may repeat what somebody has typed.
     pub fn of_a_code(mut self, id: &str, code: &str) -> Self {
-        let Some(reason) = self.reason.take() else {
-            return self;
-        };
-        let said = reason.strip_prefix(&format!("{id}: "));
-        let whatever_the_code = [
-            ControlError::NotSupported.to_string(),
-            Code::UNREADABLE_FORMAT.to_owned(),
-        ];
-        let is_the_code = |said: &str| !whatever_the_code.iter().any(|one| one == said);
-        if self.problem == Problem::NotPossible && said.is_some_and(is_the_code) {
-            self.problem = Problem::WrongCode;
+        if self.problem == Problem::WrongCode {
             self.reason = Some(format!("{id}: the code does not suit the lock"));
-            return self;
+        } else if !code.is_empty() {
+            // An empty one would be between all letters.
+            self.reason = self.reason.map(|reason| reason.replace(code, "…"));
         }
-        // An empty code would be between all letters.
-        self.reason = Some(if code.is_empty() {
-            reason
-        } else {
-            reason.replace(code, "…")
-        });
         self
+    }
+}
+
+/// What a person can do when `said` is the error of the device `id`. A service
+/// hands it on as text.
+///
+/// Only the home itself says for sure that it was the code. What a lock says is
+/// about the code, the bolt, its batteries or the way to it, and there is no
+/// other mode or number that somebody could ask it for. A kind of [`ControlError`]
+/// for "asked, and not done", and one for a code that the device does not take,
+/// belong here when the home has them.
+fn meant(id: &str, said: &str) -> Problem {
+    let is = |error: ControlError| said == error.to_string();
+    let is_a_lock = id.starts_with("lock.");
+    if said.starts_with(&NO_WAY.to_string()) {
+        Problem::SilentDevice
+    } else if said == Code::UNSUITABLE {
+        Problem::WrongCode
+    } else if is_a_lock && said != Code::UNREADABLE_FORMAT && !is(ControlError::NotSupported) {
+        Problem::NotDone
+    } else {
+        Problem::NotPossible
     }
 }
 
@@ -206,26 +212,38 @@ mod tests {
         }
     }
 
-    /// Whether it is the right code, only the lock knows. What it says about
-    /// that is for nobody else to read.
+    /// The home says that a code does not suit. What a lock says itself can be
+    /// about the code or about anything else, and goes to the log without the
+    /// code.
     #[test]
     fn a_lock_that_was_asked_with_a_code() {
         let of_the_lock = |error: ControlError| HassError::msg(format!("lock.a: {error}"));
-        let not_it = || ControlError::Unsuitable("2580 is not it, 25 80 neither".to_owned());
-        let unreadable = || ControlError::Unsuitable(Code::UNREADABLE_FORMAT.to_owned());
+        let says = |why: &str| of_the_lock(ControlError::Unsuitable(why.to_owned()));
         for (error, code, problem, reason) in [
             (
-                of_the_lock(not_it()),
+                says(Code::UNSUITABLE),
                 "2580",
                 Problem::WrongCode,
                 "lock.a: the code does not suit the lock",
             ),
             // Somebody has typed nothing at all.
             (
-                of_the_lock(ControlError::Unsuitable("no code".to_owned())),
+                says(Code::UNSUITABLE),
                 "",
                 Problem::WrongCode,
                 "lock.a: the code does not suit the lock",
+            ),
+            (
+                says("2580 is not it, 25 80 neither"),
+                "2580",
+                Problem::NotDone,
+                "lock.a: … is not it, 25 80 neither",
+            ),
+            (
+                says("the bolt is jammed"),
+                "",
+                Problem::NotDone,
+                "lock.a: the bolt is jammed",
             ),
             (
                 of_the_lock(ControlError::Unreachable("asleep 2580".to_owned())),
@@ -241,7 +259,7 @@ mod tests {
                 "lock.a: the device cannot do that",
             ),
             (
-                of_the_lock(unreadable()),
+                says(Code::UNREADABLE_FORMAT),
                 "2580",
                 Problem::NotPossible,
                 &*format!("lock.a: {}", Code::UNREADABLE_FORMAT),

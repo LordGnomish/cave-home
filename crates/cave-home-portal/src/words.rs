@@ -1097,6 +1097,20 @@ pub const NOT_POSSIBLE_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene.",
 };
 
+/// A device was asked, and has not done it.
+pub const NOT_DONE: Words = Words {
+    en: "The device has not done it",
+    de: "Das Gerät hat es nicht getan",
+    tr: "Cihaz bunu yapmadı",
+};
+
+/// What to do then. A lock may be jammed, or does not take the code.
+pub const NOT_DONE_NEXT: Words = Words {
+    en: "Have a look at it, and check the code if you have typed one. Then try again.",
+    de: "Sieh dort nach, und prüfe den Code, wenn du einen eingegeben hast. Versuche es dann noch einmal.",
+    tr: "Ona bir bak, kod yazdıysan onu da kontrol et. Sonra yeniden dene.",
+};
+
 /// The lock wants another code.
 pub const WRONG_CODE: Words = Words {
     en: "The code is not right",
@@ -1347,6 +1361,8 @@ pub const ALL: &[Words] = &[
     NOT_ALL_NEXT,
     NOT_POSSIBLE,
     NOT_POSSIBLE_NEXT,
+    NOT_DONE,
+    NOT_DONE_NEXT,
     WRONG_CODE,
     WRONG_CODE_NEXT,
     NO_CODE_NOW,

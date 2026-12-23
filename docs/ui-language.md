@@ -238,6 +238,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
 | Device cannot do what it was asked for | Cihaz bunu yapamıyor | The device cannot do that | Das kann das Gerät nicht |
 | … what to do | Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene. | Nothing was changed. Look at the device itself, or try something else. | Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes. |
+| A device was asked, and has not done it | Cihaz bunu yapmadı | The device has not done it | Das Gerät hat es nicht getan |
+| … what to do | Ona bir bak, kod yazdıysan onu da kontrol et. Sonra yeniden dene. | Have a look at it, and check the code if you have typed one. Then try again. | Sieh dort nach, und prüfe den Code, wenn du einen eingegeben hast. Versuche es dann noch einmal. |
 | Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |

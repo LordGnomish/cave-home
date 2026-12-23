@@ -141,7 +141,7 @@ fn always(command: Command) -> Choose {
 /// Whether `text` is of the form that `pattern` says, `None` if nobody can read
 /// that. It counts from the beginning on, and not necessarily to the end
 /// (`re.match` in Python).
-fn is_like(pattern: &str, text: &str) -> Option<bool> {
+pub fn is_like(pattern: &str, text: &str) -> Option<bool> {
     let pattern = Regex::new(&format!("^(?:{pattern})")).ok()?;
     Some(pattern.is_match(text))
 }

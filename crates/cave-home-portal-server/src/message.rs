@@ -70,6 +70,7 @@ impl Message {
                 Problem::SilentDevice => "silent-device",
                 Problem::NotAll => "not-all",
                 Problem::NotPossible => "not-possible",
+                Problem::NotDone => "not-done",
                 Problem::WrongCode => "wrong-code",
                 Problem::TooManyCodes => "too-many-codes",
                 Problem::AskFirst => "ask-first",

@@ -6,6 +6,7 @@
 //! through its [`Control`](crate::Control), checked and in the form its device
 //! has said it knows: see [`crate::feature`] for how it says that.
 
+use crate::services::is_like;
 use std::num::NonZeroU8;
 use std::time::Duration;
 
@@ -320,6 +321,10 @@ pub enum Lock {
 pub struct Code(String);
 
 impl Code {
+    /// What a service says when the code does not suit the lock, or when there is
+    /// none.
+    pub const UNSUITABLE: &'static str = "the device needs a `code` that suits it";
+
     /// What a service says about a lock whose `code_format` nobody can read. No
     /// code opens it then.
     pub const UNREADABLE_FORMAT: &'static str = "the `code_format` of the device cannot be read, \
@@ -333,6 +338,13 @@ impl Code {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether a lock with this `code_format` takes `code`, `None` if nobody can
+    /// read that. One that takes an empty code can be asked without any.
+    #[must_use]
+    pub fn suits(code_format: &str, code: &str) -> Option<bool> {
+        is_like(code_format, code)
     }
 }
 
