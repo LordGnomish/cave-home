@@ -64,7 +64,7 @@ impl Site {
             // hyper leaves out the body of an answer to `HEAD`.
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
-                serving::SIGN_IN => reader.entrance(StatusCode::OK, FIRST),
+                serving::SIGN_IN => self.entrance(&reader),
                 serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
                 path => serving::file(path)
                     .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
@@ -76,6 +76,15 @@ impl Site {
             },
             _ => reader.problem(Problem::NoPage),
         }
+    }
+
+    /// The page for signing in. Whoever is in already is led home: this address
+    /// is what somebody keeps, or sends to the others.
+    fn entrance(&self, reader: &Reader) -> Answer {
+        if self.find(reader.cookies.clone()).is_some() {
+            return answer::see_other(serving::HOME);
+        }
+        reader.entrance(StatusCode::OK, FIRST)
     }
 
     /// Who comes with these cookies, `None` if nobody is signed in with one of
@@ -179,7 +188,7 @@ impl Site {
         };
         let name = form.field(field::NAME).unwrap_or_default();
         let password = form.field(field::PASSWORD).unwrap_or_default();
-        let is_right = || sign_in::is_right(&self.sign_in, name, password);
+        let is_right = || sign_in::is_right(&self.sign_in, password);
         if !self.tries.look_at(address, is_right).await {
             return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name });
         }

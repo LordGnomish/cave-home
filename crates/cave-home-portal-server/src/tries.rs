@@ -368,8 +368,7 @@ mod tests {
         let line = wrong(7).await.pop().ok_or("nothing was said")?;
         assert_eq!(
             line,
-            "somebody at 192.0.0.7 could not sign in to your home: the name or the password was \
-             wrong"
+            "somebody at 192.0.0.7 could not sign in to your home: the password was wrong"
         );
         assert_eq!(wrong(7).await, [""; 0]);
         assert_eq!(wrong(8).await, [""; 0], "another one a moment later");

@@ -140,8 +140,8 @@ because the log puts `cave-home:` in front of it.
 | List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
 | … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
 | … the file cannot be saved | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra herkesin bir kez daha giriş yapması gerekebilir | the list of who is signed in to your home, `{}`, cannot be saved ({}): after the next start everybody may have to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start müssen sich vielleicht alle noch einmal anmelden |
-| Wrong name or password | {} adresinden birisi evinin sayfasına giriş yapamadı: ad ya da şifre yanlıştı | somebody at {} could not sign in to your home: the name or the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Der Name oder das Passwort war falsch |
-| … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: ad ya da şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the name or the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Der Name oder das Passwort war falsch ({}-mal) |
+| Wrong password | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı | somebody at {} could not sign in to your home: the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch |
+| … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch ({}-mal) |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | Everybody has been signed out | {} gündür evinin sayfasını kimse açmadı, bu yüzden herkesin bir kez daha giriş yapması gerekiyor; açan olduysa hub'ının tarihini kontrol et | nobody has opened the page of your home for {} days, so everybody has to sign in once more; if somebody has, check the date on your hub | seit {} Tagen hat niemand die Seite deines Zuhauses geöffnet, darum müssen sich alle noch einmal anmelden; wenn doch, prüfe das Datum auf deinem Hub |
 | The page has ended by itself | evinin sayfası artık açılamıyor ({}) — hub'ını yeniden başlat | the page of your home can no longer be opened ({}) — restart your hub | die Seite deines Zuhauses kann nicht mehr geöffnet werden ({}) — starte deinen Hub neu |
@@ -151,9 +151,10 @@ This is above the name and the password in `portal-sign-in.txt`:
 ```text
 Evindeki kişiler için giriş bilgileri.
 
-Evinin sayfasını bir telefonda, tablette ya da bilgisayarda aç ve bu adla bu
-şifreyi gir. Çizgileri yazmasan da olur, büyük harf de kullanabilirsin. Her
-telefonda, tablette ve bilgisayarda bir kez giriş yapman yeter.
+Evinin sayfasını bir telefonda, tablette ya da bilgisayarda aç ve bu şifreyi
+gir. Ad zaten yazılı. Çizgileri yazmasan da olur, büyük harf de
+kullanabilirsin. Her telefonda, tablette ve bilgisayarda bir kez giriş yapman
+yeter.
 
 Bu dosyayı kimseye gösterme. Evin onu her açılışta okur ve hiç değiştirmez.
 Silersen bir sonraki açılış yeni giriş bilgileri oluşturur ve herkesin onlarla
@@ -164,8 +165,8 @@ bir kez daha giriş yapması gerekir.
 The sign-in for the people in your home.
 
 Open the page of your home on a phone, a tablet or a computer, and type this
-name and this password. You can leave out the dashes, and capital letters are
-fine too. Each phone, tablet or computer stays signed in.
+password. The name is there already. You can leave out the dashes, and capital
+letters are fine too. Each phone, tablet or computer stays signed in.
 
 Keep this file private. Your home reads it at every start and never changes
 it. If you delete it, the next start makes a new sign-in, and everybody has
@@ -176,9 +177,9 @@ to sign in again with the new one.
 Die Anmeldedaten für die Menschen in deinem Zuhause.
 
 Öffne die Seite deines Zuhauses auf einem Handy, einem Tablet oder einem
-Computer und gib diesen Namen und dieses Passwort ein. Die Striche kannst du
-weglassen, und Großbuchstaben sind auch in Ordnung. Jedes Handy, jedes Tablet
-und jeder Computer bleibt angemeldet.
+Computer und gib dieses Passwort ein. Der Name steht schon da. Die Striche
+kannst du weglassen, und Großbuchstaben sind auch in Ordnung. Jedes Handy,
+jedes Tablet und jeder Computer bleibt angemeldet.
 
 Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
 ändert sie nie. Wenn du sie löschst, erstellt der nächste Start neue

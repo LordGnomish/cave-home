@@ -13,17 +13,14 @@ use std::path::Path;
 pub const NO_ROOM: &str = "nobody else can open the page of your home at the moment; your home keeps \
                            trying, and if this does not pass, restart your hub";
 
-/// The name or the password was wrong, so many `times` since the last line
-/// about `address`.
+/// The password was wrong, so many `times` since the last line about
+/// `address`.
 pub fn could_not_sign_in(address: impl Display, times: u32) -> String {
     let times = match times {
         0 | 1 => String::new(),
         times => format!(" ({times} times)"),
     };
-    format!(
-        "somebody at {address} could not sign in to your home: the name or the password was \
-         wrong{times}"
-    )
+    format!("somebody at {address} could not sign in to your home: the password was wrong{times}")
 }
 
 /// What the file at `path` holds is no list of who is signed in.
