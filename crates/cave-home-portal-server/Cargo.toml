@@ -26,6 +26,12 @@ hyper      = { version = "1", default-features = false, features = ["server", "h
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 
 parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+# The hub keeps only a hash of what lets a browser in.
+sha2        = "0.10"
+# Comparing a password in a time that does not depend on it.
+subtle      = "2"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 

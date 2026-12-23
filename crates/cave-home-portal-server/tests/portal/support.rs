@@ -2,8 +2,9 @@
 //! What the tests share: a data folder, and a home with its Portal in it.
 
 use crate::client::{Browser, Client};
-use cave_home_hub::{Home, HomeConfig};
+use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
+use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,8 @@ pub struct Hub {
     pub portal: Portal,
     pub address: SocketAddr,
     pub lines: Lines,
+    /// What the people of the home type to sign in.
+    pub password: String,
 }
 
 impl Hub {
@@ -116,6 +119,7 @@ impl Hub {
             data_dir: folder.to_owned(),
         })?;
         Ok(Self {
+            password: prepared.sign_in().password().to_owned(),
             portal: prepared.start(listener, home.clone()),
             home,
             address,
@@ -129,6 +133,44 @@ impl Hub {
 
     pub const fn browser(&self, language: &'static str) -> Browser {
         Browser::new(self.address, language)
+    }
+
+    /// The browser of somebody who has signed in.
+    pub async fn signed_in(&self, language: &'static str) -> Result<Browser, TestError> {
+        let mut browser = self.browser(language);
+        let answer = browser.try_to_sign_in("family", &self.password).await?;
+        match answer.leads_to() {
+            Some("/") => Ok(browser),
+            _ => Err(format!("not signed in: {answer:?}").into()),
+        }
+    }
+
+    /// Add a device of the kind `domain` and have it report `state`. Returns
+    /// its id. One without a state has not reported yet.
+    pub fn add(
+        &self,
+        domain: &str,
+        name: &str,
+        state: Option<(&str, Value)>,
+    ) -> Result<String, TestError> {
+        let entity = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: format!("{domain} {name}"),
+            domain: domain.to_owned(),
+            name: name.to_owned(),
+            device: None,
+        };
+        let id = self.home.add_entity(entity, None)?;
+        if let Some((state, attributes)) = state {
+            self.report(&id, state, attributes)?;
+        }
+        Ok(id)
+    }
+
+    /// Have the device `id` report `state`, with an object of attributes.
+    pub fn report(&self, id: &str, state: &str, attributes: Value) -> TestResult {
+        let attributes: Attributes = serde_json::from_value(attributes)?;
+        Ok(self.home.report(id, state, attributes)?)
     }
 
     /// Stop the Portal, and then the home.

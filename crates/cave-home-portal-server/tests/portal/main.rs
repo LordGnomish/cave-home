@@ -5,7 +5,10 @@
 
 mod client;
 mod connections;
+mod home_page;
+mod restart;
 mod serving;
+mod sign_in;
 mod start;
 mod stop;
 mod support;

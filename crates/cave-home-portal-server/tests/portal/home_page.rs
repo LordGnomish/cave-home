@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The page of the home: what the home knows and its devices report, the way a
+//! tile reads it.
+
+use crate::support::{Hub, Scratch, TestError, TestResult};
+use cave_home_hub::{DeviceInfo, NewEntity};
+use cave_home_portal::label::Lang;
+use cave_home_portal::words;
+use serde_json::{Value, json};
+
+/// The tile of the device `id` in the first place it has on `page`.
+fn tile<'a>(page: &'a str, id: &str) -> Result<&'a str, TestError> {
+    let start = format!("data-entity=\"{id}\">");
+    let (_, rest) = page.split_once(&start).ok_or("no tile")?;
+    let (tile, _) = rest.split_once("</li>").ok_or("no end of the tile")?;
+    Ok(tile)
+}
+
+/// What the tile says under the name of the device.
+fn status(tile: &str) -> Option<&str> {
+    let (_, rest) = tile.split_once("<p class=\"status\" dir=\"auto\">")?;
+    Some(rest.split_once("</p>")?.0)
+}
+
+/// What the button of the tile asks for.
+fn action(tile: &str) -> Option<&str> {
+    let (_, rest) = tile.split_once("name=\"action\" value=\"")?;
+    Some(rest.split_once('"')?.0)
+}
+
+#[tokio::test]
+async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
+    type Row<'a> = (&'a str, &'a str, Value, Option<&'a str>, Option<&'a str>);
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let nothing = || json!({});
+    let rows: Vec<Row<'_>> = vec![
+        (
+            "light",
+            "on",
+            json!({ "brightness": 128 }),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        ("light", "off", nothing(), Some("Off"), Some("turn_on")),
+        ("switch", "on", nothing(), Some("On"), Some("turn_off")),
+        ("lock", "locked", nothing(), Some("Locked"), Some("unlock")),
+        (
+            "lock",
+            "unlocked",
+            nothing(),
+            Some("Unlocked"),
+            Some("lock"),
+        ),
+        // How far it is open counts, not the word (Home Assistant,
+        // `current_position`: 0 is closed).
+        (
+            "cover",
+            "open",
+            json!({ "current_position": 40 }),
+            Some("Open"),
+            Some("close"),
+        ),
+        (
+            "cover",
+            "open",
+            json!({ "current_position": 0 }),
+            Some("Closed"),
+            Some("open"),
+        ),
+        ("cover", "closed", nothing(), Some("Closed"), Some("open")),
+        (
+            "climate",
+            "heat",
+            json!({ "current_temperature": 21.4 }),
+            Some("21° · On"),
+            None,
+        ),
+        (
+            "climate",
+            "off",
+            json!({ "current_temperature": 18 }),
+            Some("18° · Off"),
+            None,
+        ),
+        (
+            "sensor",
+            "61.96",
+            json!({ "unit_of_measurement": "%" }),
+            Some("62.0 %"),
+            None,
+        ),
+        (
+            "sensor",
+            "3",
+            json!({ "unit_of_measurement": "kW" }),
+            Some("3 kW"),
+            None,
+        ),
+        ("sensor", "-4.25", nothing(), Some("-4.2"), None),
+        ("sensor", "Rain", nothing(), Some("Rain"), None),
+        // A number to a computer, and none to a person.
+        ("sensor", "nan", nothing(), Some("nan"), None),
+        ("sensor", "Infinity", nothing(), Some("Infinity"), None),
+        ("binary_sensor", "on", nothing(), Some("Open"), None),
+        ("binary_sensor", "off", nothing(), Some("Closed"), None),
+        ("camera", "streaming", nothing(), Some("On"), None),
+        (
+            "media_player",
+            "playing",
+            nothing(),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "scene",
+            "2026-12-23T18:00:00+00:00",
+            nothing(),
+            None,
+            Some("run"),
+        ),
+        // What has reported nothing it could show, and what does not answer.
+        ("light", "unknown", nothing(), Some("Not responding"), None),
+        (
+            "light",
+            "unavailable",
+            nothing(),
+            Some("Not responding"),
+            None,
+        ),
+        ("climate", "heat", nothing(), Some("Not responding"), None),
+    ];
+    let mut ids = Vec::new();
+    for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
+        let name = format!("Thing {number}");
+        ids.push(hub.add(domain, &name, Some((state, attributes.clone())))?);
+    }
+    let silent = hub.add("switch", "New", None)?;
+
+    let mut browser = hub.signed_in("en").await?;
+    let page = browser.get("/").await?.body;
+    for ((domain, state, attributes, says, offers), id) in rows.iter().zip(&ids) {
+        let tile = tile(&page, id)?;
+        let what = format!("{domain} {state} {attributes}: {tile}");
+        assert_eq!(status(tile), *says, "{what}");
+        assert_eq!(action(tile), *offers, "{what}");
+    }
+    assert_eq!(status(tile(&page, &silent)?), Some("Not responding"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_the_page_has_no_tile_for_is_left_out() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    hub.add("light", "Lamp", Some(("on", json!({}))))?;
+    for domain in ["vacuum", "update", "button", "lights", "light_2"] {
+        hub.add(domain, &format!("Gadget {domain}"), Some(("on", json!({}))))?;
+    }
+    let mut browser = hub.signed_in("en").await?;
+    let page = browser.get("/").await?.body;
+    assert_eq!(page.matches("data-entity=").count(), 1, "{page}");
+    assert!(!page.contains("Gadget"), "{page}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn names_and_rooms_are_those_of_the_household() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let on = || Some(("on", json!({})));
+    let lamp = hub.add("light", "Tasmota", on())?;
+    let plug = hub.add("switch", "Plug 2", on())?;
+    let lonely = hub.add("switch", "Fan", on())?;
+    let kitchen = hub.home.areas().create("Küche")?;
+    hub.home.entities().rename(&lamp, Some("Arbeitslicht"))?;
+    hub.home.entities().set_area(&lamp, Some(&kitchen.id))?;
+    // In the room of its device, which is what a person has moved.
+    let entity = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "switch Plug 2".to_owned(),
+        domain: "switch".to_owned(),
+        name: "Plug 2".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![("test".to_owned(), "plug".to_owned())],
+            ..DeviceInfo::default()
+        }),
+    };
+    assert_eq!(hub.home.add_entity(entity, None)?, plug);
+    let device = hub.home.devices().list().pop().ok_or("no device")?;
+    let office = hub.home.areas().create("Büro")?;
+    hub.home.devices().set_area(&device.id, Some(&office.id))?;
+
+    let mut browser = hub.signed_in("de").await?;
+    let page = browser.get("/").await?.body;
+    let headings: Vec<&str> = page
+        .split("</h2>")
+        .filter_map(|part| part.rsplit_once("<span dir=\"auto\">"))
+        .filter_map(|(_, heading)| heading.strip_suffix("</span>"))
+        .collect();
+    assert!(headings.contains(&"Küche"), "{headings:?}");
+    assert!(headings.contains(&"Büro"), "{headings:?}");
+    assert_eq!(headings.last(), Some(&"Sonstiges"), "{headings:?}");
+
+    let room = |name: &str| {
+        let sections = page.split("<section");
+        let mut rooms = sections.filter(|section| section.contains("class=\"room\""));
+        rooms.find(|section| section.contains(&format!(">{name}</span>")))
+    };
+    let has = |name: &str, id: &str| {
+        room(name).is_some_and(|room| room.contains(&format!("data-entity=\"{id}\"")))
+    };
+    assert!(has("Küche", &lamp) && has("Büro", &plug), "{page}");
+    assert!(has("Sonstiges", &lonely), "{page}");
+    assert!(page.contains("Arbeitslicht") && !page.contains("Tasmota"));
+    hub.stop().await
+}
+
+/// Two loads of the page show everything in the same places, whatever has
+/// happened in between.
+#[tokio::test]
+async fn nothing_jumps_from_one_load_to_the_next() -> TestResult {
+    fn places(page: &str) -> Vec<String> {
+        let ids = page.split("<li id=\"").skip(1);
+        ids.filter_map(|rest| rest.split('"').next())
+            .map(str::to_owned)
+            .collect()
+    }
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut ids = Vec::new();
+    for (number, room) in ["hall", "attic", "bath", "study"].iter().enumerate() {
+        let room = hub.home.areas().create(room)?;
+        for name in ["d", "a", "c", "b"] {
+            let name = format!("{name} {number}");
+            let id = hub.add("light", &name, Some(("on", json!({}))))?;
+            hub.home.entities().set_area(&id, Some(&room.id))?;
+            ids.push(id);
+        }
+    }
+    let mut browser = hub.signed_in("en").await?;
+    let before = places(&browser.get("/").await?.body);
+    assert!(before.len() >= ids.len(), "{before:?}");
+    for id in &ids {
+        hub.report(id, "off", json!({ "brightness": 3 }))?;
+        hub.home.set_available(id, false)?;
+    }
+    for language in ["en", "tr"] {
+        let mut other = hub.signed_in(language).await?;
+        assert_eq!(places(&other.get("/").await?.body), before);
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_home_without_a_device_says_how_the_first_one_gets_in() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    for (language, lang) in [("tr", Lang::Tr), ("en", Lang::En), ("de", Lang::De)] {
+        let mut browser = hub.signed_in(language).await?;
+        let page = browser.get("/").await?.body;
+        assert!(page.contains(words::FIRST_DEVICE.text(lang)), "{page}");
+        // What the settings of the Portal say (support.rs).
+        for fact in ["192.0.2.7", "lamps", "lamp-password.txt"] {
+            assert!(page.contains(&format!("<bdi>{fact}</bdi>")), "{page}");
+        }
+    }
+    hub.stop().await
+}

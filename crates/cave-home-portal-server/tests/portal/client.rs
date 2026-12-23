@@ -176,9 +176,10 @@ impl Client {
 
 /// Somebody's browser: it knows its language, keeps its cookies and says where
 /// a form comes from. It follows nothing by itself.
+#[derive(Clone)]
 pub struct Browser {
     address: SocketAddr,
-    from: IpAddr,
+    pub from: IpAddr,
     language: &'static str,
     pub cookies: BTreeMap<String, String>,
 }
@@ -193,8 +194,8 @@ impl Browser {
         }
     }
 
-    /// The head of a request with this first line, up to its last header.
-    fn head(&self, line: &str) -> String {
+    /// The first line of a request and the headers a browser always sends.
+    pub fn head(&self, line: &str) -> String {
         let mut head = format!(
             "{line} HTTP/1.1\r\nHost: {}\r\nAccept-Language: {}\r\n",
             self.address, self.language
@@ -209,30 +210,80 @@ impl Browser {
         head
     }
 
-    async fn ask(&mut self, request: &str) -> Result<Answer, TestError> {
+    /// A form with these fields, sent from the page `origin`.
+    pub fn form(&self, path: &str, origin: &str, fields: &[(&str, &str)]) -> String {
+        let fields: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", encoded(value)))
+            .collect();
+        let body = fields.join("&");
+        format!(
+            "{}Origin: {origin}\r\nContent-Type: application/x-www-form-urlencoded\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            self.head(&format!("POST {path}")),
+            body.len()
+        )
+    }
+
+    /// Send `request` on a connection of its own and keep the cookies that
+    /// come back.
+    pub async fn ask(&mut self, request: &str) -> Result<Answer, TestError> {
         let mut client = Client::connect_from(self.from, self.address).await?;
         client.send(request).await?;
         let answer = client.answer().await?;
-        self.keep_cookies(&answer);
-        Ok(answer)
-    }
-
-    fn keep_cookies(&mut self, answer: &Answer) {
-        for (name, value) in &answer.headers {
-            if name.eq_ignore_ascii_case("set-cookie") {
-                let cookie = value
-                    .split(';')
-                    .next()
-                    .and_then(|pair| pair.split_once('='));
-                if let Some((name, value)) = cookie {
-                    self.cookies.insert(name.to_owned(), value.to_owned());
-                }
-            }
+        if let Some(cookie) = answer.header("set-cookie") {
+            let (name, value) = cookie
+                .split(';')
+                .next()
+                .and_then(|pair| pair.split_once('='))
+                .ok_or("a cookie without a value")?;
+            self.cookies.insert(name.to_owned(), value.to_owned());
         }
+        Ok(answer)
     }
 
     pub async fn get(&mut self, path: &str) -> Result<Answer, TestError> {
         let request = self.head(&format!("GET {path}")) + "\r\n";
         self.ask(&request).await
     }
+
+    /// Send a form from a page of the home itself.
+    pub async fn post(&mut self, path: &str, fields: &[(&str, &str)]) -> Result<Answer, TestError> {
+        let origin = format!("http://{}", self.address);
+        let request = self.form(path, &origin, fields);
+        self.ask(&request).await
+    }
+
+    /// Open the page for signing in, and send its form with this name and this
+    /// password.
+    pub async fn try_to_sign_in(
+        &mut self,
+        name: &str,
+        password: &str,
+    ) -> Result<Answer, TestError> {
+        let token = self.get("/sign-in").await?.token()?;
+        let fields = [("token", &*token), ("name", name), ("password", password)];
+        self.post("/sign-in", &fields).await
+    }
+}
+
+/// `text` as a browser puts it into a form (WHATWG URL,
+/// "application/x-www-form-urlencoded").
+fn encoded(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b' ' => encoded.push('+'),
+            b'*' | b'-' | b'.' | b'_' => encoded.push(char::from(byte)),
+            byte if byte.is_ascii_alphanumeric() => encoded.push(char::from(byte)),
+            byte => {
+                encoded.push('%');
+                for digit in [byte >> 4, byte & 15] {
+                    let digit = char::from_digit(u32::from(digit), 16).unwrap_or('0');
+                    encoded.push(digit.to_ascii_uppercase());
+                }
+            }
+        }
+    }
+    encoded
 }
