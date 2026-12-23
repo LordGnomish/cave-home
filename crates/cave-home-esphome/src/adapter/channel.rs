@@ -453,4 +453,19 @@ mod tests {
         }
         Ok(())
     }
+
+    /// It is not the one that belongs there, so it hears nothing more.
+    #[tokio::test]
+    async fn another_device_is_left_before_anything_is_said() -> TestResult {
+        let (ours, mut theirs) = duplex(1024);
+        theirs.write_all(&sealed(b"\x01other\0")?).await?;
+        let key = Key::from(KEY);
+        let check = |greeting: &Greeting| {
+            assert_eq!(greeting.name.as_deref(), Some("other"));
+            Err(Trouble::OtherName)
+        };
+        let opened = Channel::open(ours, Some(&key), check).await;
+        assert_eq!(opened.err(), Some(Trouble::OtherName));
+        Ok(())
+    }
 }

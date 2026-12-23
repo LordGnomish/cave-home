@@ -9,10 +9,10 @@ use crate::adapter::line::Refusal;
 use crate::adapter::wish::Wish;
 use crate::adapter::{DeviceConfig, Key};
 use crate::messages::{
-    DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, FromDevice, HelloRequest,
-    HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest, ListEntitiesSwitchResponse,
-    Numbered, PingRequest, PingResponse, SubscribeStatesRequest, SwitchCommandRequest,
-    SwitchStateResponse,
+    DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, DisconnectResponse, FromDevice,
+    HelloRequest, HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest,
+    ListEntitiesSwitchResponse, Numbered, PingRequest, PingResponse, SubscribeStatesRequest,
+    SwitchCommandRequest, SwitchStateResponse,
 };
 use cave_home_hub::{Home, HomeConfig};
 use futures::FutureExt;
@@ -242,6 +242,15 @@ async fn there_is_no_hurry_when_the_key_is_wrong() -> TestResult {
     bench.end().await
 }
 
+/// It takes the connection and does not say who it is.
+#[tokio::test(start_paused = true)]
+async fn the_two_have_a_minute_to_make_their_keys() -> TestResult {
+    let mut bench = Bench::new("keys", Some(Key::from([1; 32])))?;
+    let _silent = bench.connection().await?;
+    assert_eq!(bench.pause().await?, 62);
+    bench.end().await
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_that_says_nothing_any_more_is_given_up() -> TestResult {
     let mut bench = Bench::new("quiet", None)?;
@@ -284,7 +293,9 @@ async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
     for _ in 0..3 {
         let mut plug = bench.plug(false).await?;
         say(&mut plug, &DisconnectRequest {}).await?;
-        while next(&mut plug).await.is_ok() {}
+        // The hub knows, and hangs up.
+        assert_eq!(next(&mut plug).await?, DisconnectResponse::NUMBER);
+        assert!(next(&mut plug).await.is_err());
         let began = Instant::now();
         let attempt = bench.attempt().await?;
         assert_eq!(began.elapsed().as_secs(), 5);

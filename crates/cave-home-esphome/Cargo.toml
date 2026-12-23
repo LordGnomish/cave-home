@@ -6,19 +6,29 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-esphome — ESPHome native-API protocol codec: the pure-logic, std-only wire engine (plaintext frame framing + base-128 varint + message-type registry + FNV-1 entity keys) cave-home uses to talk to ESPHome devices. Behavioural reimplementation of the PUBLIC native-API protocol; ESPHome firmware (GPL-3.0) NOT read."
+description = "cave-home-esphome — ESPHome devices in the home: the native API (frames, messages, plain and encrypted connections) and the adapter that shows the devices in the home and tells them what it wants. ESPHome firmware (GPL-3.0) NOT read (ADR-032)."
 
 [package.metadata.cave-home]
-upstream     = "ESPHome native-API protocol — public api.proto message IDs + plaintext frame format; aioesphomeapi (MIT) public client behaviour referenced. ESPHome firmware C++ (GPL-3.0) NOT read."
-port-method  = "behavioural-reimplementation (public ESPHome native-API plaintext wire format) + spec-based (protobuf base-128/LEB128 varint)"
-adr          = "ADR-032"
+upstream     = "esphome/aioesphomeapi (MIT, the client library) and home-assistant/core (Apache-2.0). ESPHome firmware (GPL-3.0) NOT read."
+port-method  = "behavioural-reimplementation"
+adr          = "ADR-032, ADR-035"
+
+# The releases whose source the behaviour was read from.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/esphome"
+
+[package.metadata.upstream-client]
+repo    = "esphome/aioesphomeapi"
+release = "44.24.1"
 
 [package.metadata.clean-room]
 component         = "ESPHome firmware compiler / YAML config / on-device drivers (the device side)"
 reason            = "The esphome/esphome firmware + codegen is GPL-3.0 (NOT read — clean-room recusal); license-incompatible with cave-home Apache-2.0. cave-home is the HUB; it needs to SPEAK the native API, not BE an ESPHome firmware."
-spec-source       = "Public native-API wire format (plaintext frame: 0x00 preamble + varint length + varint type + payload) and the public api.proto message-ID table; aioesphomeapi (MIT) public client behaviour."
+spec-source       = "api.proto and the behaviour of aioesphomeapi (MIT)"
 prohibited-source = ["esphome/esphome firmware C++ (GPL-3.0, clean-room — NOT read)", "ESPHome Python codegen (GPL-3.0, clean-room — NOT read)"]
-attestation       = "No esphome/esphome GPL-3.0 firmware or codegen source was ever read / consulted (clean-room). Protocol facts (frame layout, varint, message IDs) are from the public api.proto and the MIT aioesphomeapi client."
+attestation       = "No esphome/esphome GPL-3.0 firmware or codegen source was ever read / consulted (clean-room). Protocol facts are from api.proto and the source of the MIT client library aioesphomeapi."
 
 [features]
 default = ["home"]

@@ -3,7 +3,7 @@
 //! encrypted, lists what it can do, tells its states to everybody who is
 //! connected and notes what it is told.
 
-use crate::support::{TestError, TestResult, within};
+use crate::support::{TestError, TestResult, a_moment, within};
 use cave_home_esphome::frame::{ApiFrame, FrameDecode};
 use cave_home_esphome::messages::*;
 use std::collections::BTreeMap;
@@ -100,7 +100,7 @@ async fn bind(address: SocketAddr) -> std::io::Result<TcpListener> {
     loop {
         match TcpListener::bind(address).await {
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                tokio::task::yield_now().await;
+                a_moment().await;
             }
             bound => return bound,
         }
@@ -197,7 +197,7 @@ impl Node {
         let _ = self.inside.news.send(News::Goodbye);
         within("the goodbye", async {
             while self.inside.news.receiver_count() > 0 {
-                tokio::task::yield_now().await;
+                a_moment().await;
             }
         })
         .await?;

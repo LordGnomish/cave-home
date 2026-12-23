@@ -14,7 +14,7 @@
 //! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
 //! let mut garage = DeviceConfig::new("garage.example.com");
 //! garage.key = Some(key_of_the_garage.parse()?);
-//! let esphome = Esphome::start(vec![garage], &home)?;
+//! let esphome = Esphome::start(vec![garage], home.clone())?;
 //! // … the garage is in `home.states()` a moment later. From then on:
 //! let data = serde_json::json!({ "entity_id": "cover.garage_door" });
 //! home.services().call("cover", "open_cover", Some(data), None, false).await?;
@@ -173,7 +173,7 @@ impl Esphome {
     ///
     /// # Errors
     /// See [`StartError`]. Nothing has been started then.
-    pub fn start(devices: Vec<DeviceConfig>, home: &Home) -> Result<Self, StartError> {
+    pub fn start(devices: Vec<DeviceConfig>, home: Home) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let mut places = BTreeSet::new();
         for device in &devices {
@@ -187,7 +187,6 @@ impl Esphome {
         let (stop, stopped) = watch::channel(());
         let directory = Arc::new(Directory::default());
         let claims = Arc::new(Claims::default());
-        let registered = Registered::new(home.services().clone(), &directory);
         let mut tasks = JoinSet::new();
         for (number, config) in devices.into_iter().enumerate() {
             let network = Network {
@@ -198,6 +197,7 @@ impl Esphome {
             let device = Device::new(number, config, network, home.clone(), directory, claims);
             tasks.spawn_on(device.run(stopped.clone()), &runtime);
         }
+        let registered = Registered::new(home, &directory);
         let running = runtime.spawn(async move {
             while let Some(ended) = tasks.join_next().await {
                 if let Err(error) = ended {

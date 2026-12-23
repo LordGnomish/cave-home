@@ -18,7 +18,8 @@ use super::line::{Directory, Refusal};
 use super::wish::{ClimateWish, CoverWish, FanWish, LockWish, SelectWish, Wish};
 use cave_home_automation::service::{ServiceResponse, service_handler};
 use cave_home_automation::state::valid_entity_id;
-use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use cave_home_automation::{HassError, HassResult, ServiceCall, SupportsResponse};
+use cave_home_hub::Home;
 use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -177,14 +178,15 @@ const SERVICES: &[Service] = &[
 /// The services this adapter has registered. They are taken away when this is
 /// dropped.
 pub struct Registered {
-    services: Arc<ServiceRegistry>,
+    home: Home,
     names: Vec<(&'static str, &'static str)>,
 }
 
 impl Registered {
-    /// Register what `services` does not have yet, for the entities in
+    /// Register what `home` does not have yet, for the entities in
     /// `directory`.
-    pub fn new(services: Arc<ServiceRegistry>, directory: &Arc<Directory>) -> Self {
+    pub fn new(home: Home, directory: &Arc<Directory>) -> Self {
+        let services = home.services();
         let mut names = Vec::new();
         for (domain, name, fields, wish) in SERVICES {
             if services.has_service(domain, name) {
@@ -204,14 +206,14 @@ impl Registered {
             );
             names.push((*domain, *name));
         }
-        Self { services, names }
+        Self { home, names }
     }
 }
 
 impl Drop for Registered {
     fn drop(&mut self) {
         for (domain, name) in &self.names {
-            self.services.remove(domain, name);
+            self.home.services().remove(domain, name);
         }
     }
 }

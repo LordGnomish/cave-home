@@ -34,6 +34,11 @@ pub async fn within<F: Future>(what: &str, step: F) -> Result<F::Output, TestErr
         .map_err(|_| format!("{what}: not within {} seconds", WAIT.as_secs()).into())
 }
 
+/// The pause of somebody who looks again and again.
+pub async fn a_moment() {
+    tokio::time::sleep(Duration::from_millis(2)).await;
+}
+
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
@@ -88,7 +93,7 @@ impl Hub {
         let home = Home::start(HomeConfig {
             data_dir: scratch.0.clone(),
         })?;
-        let adapter = Esphome::start(devices, &home)?;
+        let adapter = Esphome::start(devices, home.clone())?;
         Ok(Self {
             home,
             adapter: Some(adapter),

@@ -3,7 +3,9 @@
 //! its end.
 
 use crate::node::{Node, Setup};
-use crate::support::{Changes, Hub, Log, Scratch, TestError, TestResult, at, with_key, within};
+use crate::support::{
+    Changes, Hub, Log, Scratch, TestError, TestResult, a_moment, at, with_key, within,
+};
 use cave_home_esphome::adapter::{DeviceConfig, Esphome, StartError};
 use cave_home_esphome::messages::*;
 use cave_home_hub::{Home, HomeConfig};
@@ -124,7 +126,7 @@ async fn a_device_that_sleeps_is_still_there() -> TestResult {
         loop {
             match hub.refused("switch.turn_off", PLUG, json!({})).await {
                 Ok(refused) if refused.contains("asleep") => return refused,
-                _ => tokio::task::yield_now().await,
+                _ => a_moment().await,
             }
         }
     })
@@ -228,7 +230,7 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
             if let Some(line) = line {
                 return line.clone();
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            a_moment().await;
         }
     })
     .await?;
@@ -276,7 +278,7 @@ async fn the_end_in_every_order() -> TestResult {
     let is_alone = async || {
         within("the end of the connection", async {
             while node.listeners() > 0 {
-                tokio::task::yield_now().await;
+                a_moment().await;
             }
         })
         .await
@@ -331,7 +333,7 @@ fn settings_that_cannot_be_right() -> TestResult {
     })?;
     let start = |devices: &[&str]| {
         let devices = devices.iter().copied().map(DeviceConfig::new).collect();
-        Esphome::start(devices, &home).err()
+        Esphome::start(devices, home.clone()).err()
     };
     assert_eq!(start(&["garage.example.com"]), Some(StartError::NoRuntime));
     let runtime = tokio::runtime::Builder::new_current_thread()
