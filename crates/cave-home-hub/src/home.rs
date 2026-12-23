@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The home from its start to its stop.
 
+use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::known::Known;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{Control, HomeError, Refused, services};
+use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
+use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard, RwLock};
 use std::cell::Cell;
@@ -54,6 +57,9 @@ pub struct Inner {
     bus: Arc<dyn EventBus>,
     pub states: Arc<StateMachine>,
     pub services: Arc<ServiceRegistry>,
+    pub engine: AutomationEngine,
+    /// What keeps the triggers of each automation alive, by its id.
+    pub rules: Mutex<HashMap<String, AutomationHandle>>,
     pub known: RwLock<Known>,
     /// The entities that have been added since the start, each with the way
     /// to its device if it takes commands.
@@ -88,11 +94,19 @@ impl Home {
             .build()
             .map_err(HomeError::NoThread)?;
         let bus: Arc<dyn EventBus> = Arc::new(HomeBus::new(runtime.handle().clone()));
+        let states = Arc::new(StateMachine::new(bus.clone()));
+        let services = Arc::new(ServiceRegistry::new(bus.clone()));
+        // No scenes: those of the engine write states instead of asking
+        // devices (ADR-035).
+        let scenes = Arc::new(SceneRegistry::new());
+        let engine = AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes);
         Ok(PreparedHome(Self {
             inner: Arc::new(Inner {
-                states: Arc::new(StateMachine::new(bus.clone())),
-                services: Arc::new(ServiceRegistry::new(bus.clone())),
                 bus,
+                states,
+                services,
+                engine,
+                rules: Mutex::default(),
                 known: RwLock::new(known),
                 adapters: Mutex::default(),
                 running: ReentrantMutex::new(Cell::new(true)),
@@ -172,6 +186,12 @@ impl Home {
     #[must_use]
     pub fn services(&self) -> &Arc<ServiceRegistry> {
         &self.inner.services
+    }
+
+    /// What the home does by itself.
+    #[must_use]
+    pub fn automations(&self) -> Automations<'_> {
+        Automations(&self.inner)
     }
 
     /// The entities the home knows, with their names and rooms.
@@ -285,6 +305,8 @@ impl Inner {
         };
         // The change that is being made comes to its end first.
         self.running.lock().set(false);
+        let rules = std::mem::take(&mut *self.rules.lock());
+        drop(rules);
         runtime.shutdown_timeout(PATIENCE);
         // An adapter may hold the home, which holds the way to its devices.
         let adapters = std::mem::take(&mut *self.adapters.lock());
