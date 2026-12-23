@@ -144,6 +144,14 @@ fn is_like(pattern: &str, text: &str) -> Option<bool> {
     Some(pattern.is_match(text))
 }
 
+/// Whether a cover or a valve is closed, as it says itself or by its position.
+/// One that has just begun to open still is.
+fn is_closed(device: &Entity) -> bool {
+    let said = device.state.attributes.get("is_closed");
+    said.and_then(Value::as_bool)
+        .unwrap_or_else(|| device.is("closed") || device.number("current_position") == Some(0.0))
+}
+
 /// `value`, which is at least 0, as a byte.
 fn byte(value: f64) -> u8 {
     (0..=u8::MAX)

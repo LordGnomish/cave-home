@@ -171,7 +171,8 @@ async fn a_toggle_goes_by_where_the_cover_is_and_whether_it_moves() -> TestResul
         ("closing", all, Some(40), Cover::Stop),
         ("opening", both, Some(40), Cover::Close),
         ("closing", both, Some(40), Cover::Open),
-        // It has just begun.
+        // It has just begun, and goes on.
+        ("opening", both, Some(0), Cover::Open),
         ("closing", both, Some(100), Cover::Open),
         // One that does not say what it can do can stop.
         ("closing", None, None, Cover::Stop),

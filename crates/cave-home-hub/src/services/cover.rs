@@ -3,7 +3,7 @@
 //! `position` from 0 (closed) to 100, `toggle`, and the same for the slats
 //! (`components/cover/__init__.py`).
 
-use super::{Kind, Service, always, plain};
+use super::{Kind, Service, always, is_closed, plain};
 use crate::Command;
 use crate::command::Cover;
 use crate::feature::cover::{
@@ -87,7 +87,7 @@ fn toggled(cover: &Entity) -> Cover {
     let can = cover.features().unwrap_or_else(|| features(cover));
     if can & STOP != 0 && (opens || closes) {
         Cover::Stop
-    } else if cover.is("closed") || closes || (cover.was_closing && !is_open) {
+    } else if is_closed(cover) || closes || (cover.was_closing && !is_open) {
         Cover::Open
     } else {
         Cover::Close

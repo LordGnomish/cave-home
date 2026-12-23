@@ -90,7 +90,7 @@ ours     = "src/services/mod.rs::{carry_out,asked}"
 
 [[mapped]]
 upstream = "homeassistant/helpers/config_validation.py::{comp_entity_ids,entity_ids,make_entity_service_schema,ENTITY_SERVICE_FIELDS} — one id, several, `all`, `none`; nothing that is not known"
-ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,write}, src/service/fields.rs. `true` and `false` are no numbers here"
+ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,write}, src/service/fields.rs. `true` and `false` are no numbers and no texts here"
 
 [[mapped]]
 upstream = "homeassistant/helpers/target.py::{TargetSelection,async_extract_referenced_entity_ids,SelectedEntities.log_missing} — a call is for entities, rooms (area_id) and devices (device_id) together; what is named and missing is said"
@@ -110,7 +110,7 @@ ours     = "src/services/cover.rs, src/entity.rs::Adapter.was_closing"
 
 [[mapped]]
 upstream = "homeassistant/components/climate/__init__.py::{async_setup,async_service_temperature_set,async_service_humidity_set,ClimateEntity._valid_mode_or_raise,ClimateEntity.async_turn_on,ClimateEntity.async_toggle} — a temperature or two, a humidity, and the modes, each within what the device has reported"
-ours     = "src/services/climate.rs. Other than there, a device that goes on is told the mode Home Assistant would set, and can use a command of its own instead"
+ours     = "src/services/climate.rs. Other than there, a device that goes on is told the mode Home Assistant would set, and can use a command of its own instead; one that has no such mode, or no mode for off, is asked all the same"
 
 [[mapped]]
 upstream = "homeassistant/components/lock/__init__.py::{async_setup,LockEntity.add_default_code} — lock, unlock, open, and the code a lock wants"
@@ -118,7 +118,7 @@ ours     = "src/services/lock.rs, src/command.rs::Code"
 
 [[mapped]]
 upstream = "homeassistant/components/fan/__init__.py::{async_setup,FanEntity._async_adjust_speed,FanEntity._valid_preset_mode_or_raise}, homeassistant/util/percentage.py::{percentage_to_ranged_value,ranged_value_to_percentage} — on, off, a speed, faster and slower, a mode, from side to side, a direction"
-ours     = "src/services/fan.rs. Other than there, on with a speed of 0 is off, and a fan without speeds is not told one"
+ours     = "src/services/fan.rs. Other than there, a speed of 0 is off, a fan without speeds is not told one, and a direction is one of the two there are"
 
 [[mapped]]
 upstream = "homeassistant/components/{button,select,number,scene}/__init__.py::async_setup — press; an option by its name and by its place; a number within its limits; a scene of a device"
@@ -146,7 +146,7 @@ ours     = "src/services/alarm_control_panel.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/media_player/__init__.py::{async_setup,_promote_media_fields,MediaPlayerEntity.async_toggle,MediaPlayerEntity.async_media_play_pause,MediaPlayerEntity.async_volume_up,MediaPlayerEntity.async_volume_down} — on, off, play, pause, forth and back, how loud, a source, something to play now or later, several players together"
-ours     = "src/services/media_player.rs. Other than there, louder and quieter are an error for a player that has not said how loud it is"
+ours     = "src/services/media_player.rs. Other than there, louder and quieter are an error for a player that has not said how loud it is, and `group_members` may be one text with commas and has each player once"
 
 [[mapped]]
 upstream = "homeassistant/components/humidifier/__init__.py::{async_setup,async_service_humidity_set} — on, off, toggle, a humidity within the limits the device has reported, a mode"
