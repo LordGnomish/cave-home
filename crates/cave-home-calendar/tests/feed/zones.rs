@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Time zones by their names and as calendars describe them, and the nights in
+//! which clocks are turned.
+
+use crate::support::{TestResult, calendar, clock, line, shown};
+use cave_home_calendar::feed::Calendar;
+use time::macros::datetime;
+
+/// Berlin as Outlook describes it, under a name of its own.
+const DESCRIBED: &str = "BEGIN:VTIMEZONE
+    TZID:Our place
+    BEGIN:STANDARD
+    DTSTART:16011028T030000
+    RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10
+    TZOFFSETFROM:+0200
+    TZOFFSETTO:+0100
+    END:STANDARD
+    BEGIN:DAYLIGHT
+    DTSTART:16010325T020000
+    RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3
+    TZOFFSETFROM:+0100
+    TZOFFSETTO:+0200
+    END:DAYLIGHT
+    END:VTIMEZONE\n";
+
+fn start(zones: &str, name: &str, time: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let calendar = calendar(&format!(
+        "{zones}BEGIN:VEVENT\nDTSTART;TZID={name}:{time}\nEND:VEVENT"
+    ))?;
+    let clock = clock("UTC")?;
+    let from = datetime!(2000-01-01 0:00 UTC);
+    let events = calendar.events(&clock, from, datetime!(2060-01-01 0:00 UTC), 1);
+    Ok(events.first().ok_or("no event")?.start_text())
+}
+
+#[test]
+fn names_of_zones() -> TestResult {
+    for (name, expected) in [
+        ("Europe/Berlin", "2027-07-01T07:00:00+00:00"),
+        ("\"Europe/Berlin\"", "2027-07-01T07:00:00+00:00"),
+        ("Europe/Kiev", "2027-07-01T06:00:00+00:00"),
+        ("W. Europe Standard Time", "2027-07-01T07:00:00+00:00"),
+        ("Turkey Standard Time", "2027-07-01T06:00:00+00:00"),
+        (
+            "/example.org/20260101_1/America/New_York",
+            "2027-07-01T13:00:00+00:00",
+        ),
+        ("UTC", "2027-07-01T09:00:00+00:00"),
+    ] {
+        assert_eq!(start("", name, "20270701T090000")?, expected, "{name}");
+    }
+    assert_eq!(
+        start("", "Europe/Berlin", "20270701T090000Z")?,
+        "2027-07-01T09:00:00+00:00",
+        "it says itself that it is that of Greenwich"
+    );
+    Ok(())
+}
+
+/// The zone that is described is Berlin, every six hours through some years,
+/// and each quarter of an hour around the nights in which clocks are turned.
+#[test]
+fn a_zone_that_is_described() -> TestResult {
+    let mut times = Vec::new();
+    for year in [2001, 2026, 2027, 2058] {
+        for month in 1..=12 {
+            for day in 1..=28 {
+                times.push(format!(
+                    "{year}{month:02}{day:02}T{:02}0000",
+                    (day * 7) % 24
+                ));
+            }
+        }
+    }
+    for day in ["20270328", "20271031"] {
+        for hour in 0..5 {
+            times.extend(["00", "15", "30", "45"].map(|m| format!("{day}T{hour:02}{m}00")));
+        }
+    }
+    let all = |zones: &str, name: &str| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let event = |time: &String| {
+            format!("BEGIN:VEVENT\nSUMMARY:{time}\nDTSTART;TZID={name}:{time}\nEND:VEVENT\n")
+        };
+        let events: String = times.iter().map(event).collect();
+        let calendar = calendar(&format!("{zones}{events}"))?;
+        let (from, to) = (
+            datetime!(2000-01-01 0:00 UTC),
+            datetime!(2060-01-01 0:00 UTC),
+        );
+        let events = calendar.events(&clock("UTC")?, from, to, 10_000);
+        let mut events: Vec<String> = events.iter().map(line).collect();
+        events.sort();
+        Ok(events)
+    };
+    let (described, named) = (all(DESCRIBED, "Our place")?, all("", "Europe/Berlin")?);
+    assert_eq!(described.len(), times.len());
+    for (described, named) in described.iter().zip(&named) {
+        assert_eq!(described, named);
+    }
+    Ok(())
+}
+
+#[test]
+fn other_descriptions() -> TestResult {
+    // One offset for ever, and a turn on some days that are listed.
+    let zone = "BEGIN:VTIMEZONE
+        TZID:Island
+        BEGIN:STANDARD
+        DTSTART:20200101T000000
+        TZOFFSETFROM:+0000
+        TZOFFSETTO:-0330
+        END:STANDARD
+        BEGIN:DAYLIGHT
+        DTSTART:20270601T000000
+        RDATE:20270601T000000,20290601T000000
+        TZOFFSETFROM:-0330
+        TZOFFSETTO:-023015
+        END:DAYLIGHT
+        END:VTIMEZONE\n";
+    let at = |time| start(zone, "Island", time);
+    assert_eq!(at("20190101T120000")?, "2019-01-01T12:00:00+00:00");
+    assert_eq!(at("20270501T120000")?, "2027-05-01T15:30:00+00:00");
+    assert_eq!(at("20270701T120000")?, "2027-07-01T14:30:15+00:00");
+    // A name that the world knows counts before its description, and the
+    // description can stand behind the event.
+    let wrong = DESCRIBED.replace("Our place", "Asia/Tokyo");
+    assert_eq!(
+        start(&wrong, "Asia/Tokyo", "20270701T090000")?,
+        "2027-07-01T00:00:00+00:00"
+    );
+    let event = "BEGIN:VEVENT\nDTSTART;TZID=Our place:20270701T090000\nEND:VEVENT\n";
+    let calendar = calendar(&format!("{event}{DESCRIBED}"))?;
+    let next = calendar.next(&clock("UTC")?, datetime!(2027-01-01 0:00 UTC));
+    let next = next.map(|event| event.start_text());
+    assert_eq!(next.as_deref(), Some("2027-07-01T07:00:00+00:00"));
+    Ok(())
+}
+
+/// A description that makes no sense is told, and its times are those of the
+/// home.
+#[test]
+fn a_description_that_makes_no_sense() -> TestResult {
+    let text = format!(
+        "BEGIN:VCALENDAR\n{}BEGIN:VEVENT\nDTSTART;TZID=Our place:20270701T090000\nEND:VEVENT\n\
+         END:VCALENDAR\n",
+        DESCRIBED.replace("TZOFFSETFROM:+0200", "TZOFFSETFROM:late")
+    );
+    let read = Calendar::read(text.replace("    ", "").as_bytes())?;
+    let problems: Vec<String> = read.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        problems,
+        [
+            "line 7: `late` is no day and no time, and is left out",
+            "line 18: nobody knows the time zone `Our place`, and its times are taken for those of \
+             your home"
+        ]
+    );
+    Ok(())
+}
+
+/// An event is at the same time by the clock in summer and in winter. One at a
+/// time that the clocks leave out is later by as much, and one that they show
+/// twice is the first of the two.
+#[test]
+fn the_nights_in_which_clocks_are_turned() -> TestResult {
+    let nightly = |home: &str, start: &str, from, to| {
+        let calendar = calendar(&format!(
+            "BEGIN:VEVENT\nSUMMARY:.\n{start}\nDURATION:PT30M\nRRULE:FREQ=DAILY\nEND:VEVENT"
+        ))?;
+        shown(&calendar, home, from, to)
+    };
+    let spring = (
+        datetime!(2027-03-27 0:00 UTC),
+        datetime!(2027-03-29 12:00 UTC),
+    );
+    let autumn = (
+        datetime!(2027-10-30 0:00 UTC),
+        datetime!(2027-11-01 12:00 UTC),
+    );
+    let berlin = "DTSTART;TZID=Europe/Berlin:20270101T023000";
+    assert_eq!(
+        nightly("Europe/Berlin", berlin, spring.0, spring.1)?,
+        [
+            "2027-03-27T02:30:00+01:00 2027-03-27T03:00:00+01:00 .",
+            "2027-03-28T03:30:00+02:00 2027-03-28T04:00:00+02:00 .",
+            "2027-03-29T02:30:00+02:00 2027-03-29T03:00:00+02:00 ."
+        ]
+    );
+    let expected = [
+        "2027-10-30T02:30:00+02:00 2027-10-30T03:00:00+02:00 .",
+        "2027-10-31T02:30:00+02:00 2027-10-31T02:00:00+01:00 .",
+        "2027-11-01T02:30:00+01:00 2027-11-01T03:00:00+01:00 .",
+    ];
+    assert_eq!(
+        nightly("Europe/Berlin", berlin, autumn.0, autumn.1)?,
+        expected
+    );
+    // The same without a zone: it is that of the home.
+    let own = "DTSTART:20270101T023000";
+    assert_eq!(nightly("Europe/Berlin", own, autumn.0, autumn.1)?, expected);
+    // A day begins at midnight there, whatever happens in its night.
+    let day = "DTSTART:20270101";
+    let days = nightly("Europe/Berlin", day, spring.0, spring.1)?;
+    assert_eq!(
+        days.first().map(String::as_str),
+        Some("2027-03-27 2027-03-28 .")
+    );
+    Ok(())
+}

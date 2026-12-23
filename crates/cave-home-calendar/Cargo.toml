@@ -14,5 +14,18 @@ port-method = "clean-room"
 spec-source = "RFC 5545 (iCalendar) + RFC 4791 (CalDAV)"
 adr         = "ADR-027"
 
+[dependencies]
+# The clock of the home, and in which zone it is.
+cave-home-automation = { path = "../cave-home-automation" }
+# The time zones of the world, and calendar arithmetic up to the year 9999. It
+# is in the clock of the home already.
+jiff      = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+thiserror = "2"
+time      = { version = "0.3", features = ["formatting", "macros"] }
+
+[[test]]
+name = "feed"
+path = "tests/feed/main.rs"
+
 [lints]
 workspace = true
