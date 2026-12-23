@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A connection whose other end has to take what it is sent.
+//!
+//! hyper has a time for the head of a request and none for an answer: it would
+//! wait for ever for somebody who does not read. [`Patient`] stands between the
+//! two. It also sees to it that the last answer arrives when the hub is done
+//! with a connection and the browser is not.
+
+use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
+use std::io::{self, IoSlice};
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::{Instant, Sleep, sleep_until};
+
+/// A connection that fails with [`io::ErrorKind::TimedOut`] when what is
+/// written to it is not gone within [`TIME_FOR_AN_ANSWER`], from the first
+/// byte that is written to the next flush. hyper flushes after every answer
+/// and every event.
+pub struct Patient<T> {
+    stream: T,
+    /// By when what is being written has to be gone, `None` if there is
+    /// nothing.
+    due: Option<Instant>,
+    /// Whether everything has been written that ever will be.
+    is_shut: bool,
+    clock: Option<Pin<Box<Sleep>>>,
+}
+
+impl<T> Patient<T> {
+    pub const fn new(stream: T) -> Self {
+        Self {
+            stream,
+            due: None,
+            is_shut: false,
+            clock: None,
+        }
+    }
+
+    /// Wait until it is `due`.
+    fn wait(&mut self, due: Instant, context: &mut Context<'_>) -> Poll<()> {
+        let clock = self.clock.get_or_insert_with(|| Box::pin(sleep_until(due)));
+        if clock.deadline() != due {
+            clock.as_mut().reset(due);
+        }
+        clock.as_mut().poll(context)
+    }
+
+    /// `written`, or the end of the patience if nothing could be written.
+    fn in_time(
+        &mut self,
+        written: Poll<io::Result<usize>>,
+        context: &mut Context<'_>,
+    ) -> Poll<io::Result<usize>> {
+        let due = *self
+            .due
+            .get_or_insert_with(|| Instant::now() + TIME_FOR_AN_ANSWER);
+        if written.is_pending() {
+            ready!(self.wait(due, context));
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
+        written
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Patient<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(context, bytes);
+        self.in_time(written, context)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        parts: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
+        self.in_time(written, context)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        ready!(Pin::new(&mut self.stream).poll_flush(context))?;
+        self.due = None;
+        Poll::Ready(Ok(()))
+    }
+
+    /// End the connection in stages (RFC 9112, section 9.6). Closing it while
+    /// something is there that nobody has read resets it, and the browser may
+    /// never see the answer. So this side says that it is done, and if the
+    /// other side is still sending, that is read and thrown away until it has
+    /// heard, or for [`TIME_TO_HEAR`].
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if !self.is_shut {
+            ready!(Pin::new(&mut self.stream).poll_shutdown(context))?;
+            self.is_shut = true;
+            self.due = None;
+        }
+        loop {
+            let mut scratch = [0; 1024];
+            let mut buffer = ReadBuf::new(&mut scratch);
+            match Pin::new(&mut self.stream).poll_read(context, &mut buffer) {
+                Poll::Ready(Ok(())) if !buffer.filled().is_empty() => {
+                    self.due
+                        .get_or_insert_with(|| Instant::now() + TIME_TO_HEAR);
+                }
+                // The other side is done as well, or gone.
+                Poll::Ready(_) => return Poll::Ready(Ok(())),
+                Poll::Pending => {
+                    // Without anything that was sent there is nothing to wait
+                    // for.
+                    let Some(due) = self.due else {
+                        return Poll::Ready(Ok(()));
+                    };
+                    return self.wait(due, context).map(Ok);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The clock is paused: it stands still while something can be done and
+    //! then moves to the end of the next wait.
+
+    use super::Patient;
+    use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
+    use std::io::ErrorKind;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+    use tokio::time::{Instant, sleep, sleep_until};
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What fits into the connection while nobody reads.
+    const ROOM: usize = 100;
+    const MOMENT: Duration = Duration::from_millis(1);
+
+    fn connection() -> (Patient<DuplexStream>, DuplexStream) {
+        let (hub, browser) = duplex(ROOM);
+        (Patient::new(hub), browser)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_nobody_takes_ends_the_connection() -> TestResult {
+        let (mut hub, _browser) = connection();
+        let begun = Instant::now();
+        let written = hub.write_all(&[1; ROOM + 1]).await;
+        let error = written.err().ok_or("somebody has read it")?;
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert_eq!(begun.elapsed(), TIME_FOR_AN_ANSWER);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_is_taken_in_the_last_moment_is_in_time() -> TestResult {
+        let (mut hub, mut browser) = connection();
+        let writes = async {
+            hub.write_all(&[1; ROOM + 1]).await?;
+            hub.flush().await
+        };
+        let reads = async {
+            sleep(TIME_FOR_AN_ANSWER.saturating_sub(MOMENT)).await;
+            browser.read_exact(&mut [0; ROOM + 1]).await
+        };
+        let (written, read) = tokio::join!(writes, reads);
+        written?;
+        read?;
+        Ok(())
+    }
+
+    /// Somebody who takes a byte now and then does not have the connection for
+    /// ever.
+    #[tokio::test(start_paused = true)]
+    async fn the_time_is_for_the_whole_answer() -> TestResult {
+        let (mut hub, mut browser) = connection();
+        let begun = Instant::now();
+        let writes = async {
+            let written = hub.write_all(&[1; 10 * ROOM]).await;
+            (written, begun.elapsed())
+        };
+        let reads = async {
+            while browser.read_u8().await.is_ok() {
+                sleep(Duration::from_secs(1)).await;
+                if begun.elapsed() > 2 * TIME_FOR_AN_ANSWER {
+                    break;
+                }
+            }
+        };
+        let ((written, took), ()) = tokio::join!(writes, reads);
+        let error = written.err().ok_or("it went on and on")?;
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert_eq!(took, TIME_FOR_AN_ANSWER);
+        Ok(())
+    }
+
+    /// The events of a page that is open all day have their time one by one.
+    #[tokio::test(start_paused = true)]
+    async fn every_answer_has_a_time_of_its_own() -> TestResult {
+        let (mut hub, mut browser) = connection();
+        for _ in 0..10 {
+            let writes = async {
+                hub.write_all(&[1; ROOM + 1]).await?;
+                hub.flush().await
+            };
+            let reads = async {
+                sleep(TIME_FOR_AN_ANSWER / 2).await;
+                browser.read_exact(&mut [0; ROOM + 1]).await
+            };
+            let (written, read) = tokio::join!(writes, reads);
+            written?;
+            read?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_is_done_is_closed_at_once() -> TestResult {
+        let (mut hub, mut browser) = connection();
+        let begun = Instant::now();
+        hub.write_all(b"the end").await?;
+        hub.shutdown().await?;
+        assert_eq!(begun.elapsed(), Duration::ZERO);
+        let mut heard = String::new();
+        browser.read_to_string(&mut heard).await?;
+        assert_eq!(heard, "the end");
+        Ok(())
+    }
+
+    /// A browser that is still sending hears the answer: nothing is closed
+    /// before it has stopped.
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_that_is_still_sending_is_listened_to_for_a_while() -> TestResult {
+        for (sends_for, waits) in [
+            (Duration::from_secs(1), Duration::from_secs(1)),
+            (Duration::from_secs(60), TIME_TO_HEAR),
+        ] {
+            let (mut hub, mut browser) = connection();
+            browser.write_all(b"a long story").await?;
+            hub.write_all(b"too long").await?;
+            let begun = Instant::now();
+            let ends = async {
+                let done = hub.shutdown().await;
+                // The connection is closed when it is done with it.
+                drop(hub);
+                (done, begun.elapsed())
+            };
+            let sends = async {
+                while begun.elapsed() < sends_for {
+                    let next = begun.elapsed() + Duration::from_millis(100);
+                    if browser.write_all(b" and then").await.is_err() {
+                        break;
+                    }
+                    sleep_until(begun + next).await;
+                }
+                let mut heard = String::new();
+                let read = browser.read_to_string(&mut heard).await;
+                drop(browser);
+                read.map(|_| heard)
+            };
+            let ((done, took), heard) = tokio::join!(ends, sends);
+            done?;
+            assert_eq!(took, waits);
+            assert_eq!(heard?, "too long");
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the program that starts the home says to the Portal.
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The settings of the Portal.
+#[derive(Debug, Clone)]
+pub struct PortalConfig {
+    /// The data folder. The Portal keeps the sign-in for the people of the
+    /// home in it ([`SignIn`](crate::SignIn)).
+    pub data_dir: PathBuf,
+    /// What a person enters in a device, for the page of a home that has none
+    /// yet.
+    pub device_sign_in: DeviceAccess,
+    /// Where the lines for the log go.
+    pub log: Log,
+}
+
+/// What a person enters in the settings of a device, so that it finds the home
+/// and may come in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAccess {
+    /// The address of the hub in the network of the home, as a person types
+    /// it: `192.0.2.10`, never `0.0.0.0`.
+    pub address: String,
+    /// The name every device signs in with.
+    pub name: String,
+    /// The name of the file on the hub that has the password. The password
+    /// itself is on no page.
+    pub password_file: String,
+}
+
+/// Takes what the Portal has to say to the person at the hub, a line at a
+/// time and without an end of line.
+///
+/// Nothing of the household's is in a line: no name, no state, no password.
+#[derive(Clone)]
+pub struct Log(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl Log {
+    /// `line` is called for every line, from any thread. It is to be quick.
+    pub fn new(line: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(line))
+    }
+
+    /// Say `line`.
+    pub(crate) fn line(&self, line: &str) {
+        (self.0)(line);
+    }
+}
+
+impl fmt::Debug for Log {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Log").finish_non_exhaustive()
+    }
+}

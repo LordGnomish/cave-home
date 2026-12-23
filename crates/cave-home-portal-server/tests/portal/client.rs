@@ -77,7 +77,7 @@ impl Client {
 
     /// Wait for more bytes. `false`: there are none any more.
     async fn more(&mut self) -> Result<bool, TestError> {
-        let mut bytes = [0; 16 * 1024];
+        let mut bytes = vec![0; 16 * 1024];
         let count = within(self.stream.read(&mut bytes)).await??;
         self.read.extend_from_slice(&bytes[..count]);
         Ok(count > 0)
@@ -204,7 +204,7 @@ impl Browser {
             let cookies: Vec<String> = cookies
                 .map(|(name, value)| format!("{name}={value}"))
                 .collect();
-            head += &format!("Cookie: {}\r\n", cookies.join("; "));
+            head = format!("{head}Cookie: {}\r\n", cookies.join("; "));
         }
         head
     }
