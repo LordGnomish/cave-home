@@ -122,13 +122,15 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit or a state class (frontend 20260429.4,
         // src/common/number/format_number.ts, `isNumericFromAttributes`): the
-        // version "14.10" stays as it is. Rust reads `nan` and `inf` as
-        // numbers too.
+        // version "14.10" stays as it is.
         Domain::Sensor => {
             let is_measured = text("unit_of_measurement").or_else(|| text("state_class"));
-            let value = state.state.parse().ok();
-            let value = value.filter(|value: &f64| value.is_finite());
-            ("value", is_measured.and(value))
+            let value: Option<f64> = is_measured.and_then(|_| state.state.parse().ok());
+            if value.is_some_and(|value| !value.is_finite()) {
+                // `nan` or `inf`: a thermometer that has lost its probe.
+                return EntityState::on_off("unknown");
+            }
+            ("value", value)
         }
         _ => return shown,
     };
