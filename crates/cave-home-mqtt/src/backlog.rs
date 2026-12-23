@@ -153,6 +153,18 @@ impl<T: Waits> Backlog<T> {
         Some((dropped, behind.map(|(_, waiting)| &mut waiting.message)))
     }
 
+    /// Take out the messages for which `keep` is not true.
+    pub fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+        let entries = self.waiting.iter();
+        let gone: Vec<u64> = entries
+            .filter(|(_, waiting)| !keep(&waiting.message))
+            .map(|(&number, _)| number)
+            .collect();
+        for number in gone {
+            self.remove(number);
+        }
+    }
+
     /// Drop the messages whose time is over at `now`.
     pub fn drop_expired(&mut self, now: Instant) {
         while let Some(&(expires, number)) = self.expiring.first() {

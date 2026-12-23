@@ -130,7 +130,8 @@ fn memory_under_way(message: &PublishV5) -> usize {
 }
 
 /// The place of a message that waits, in the same way.
-const PLACE_WAITING: usize = Backlog::<Waiting>::PLACE + Backlog::<Waiting>::PLACE_EXPIRING;
+pub(super) const PLACE_WAITING: usize =
+    Backlog::<Waiting>::PLACE + Backlog::<Waiting>::PLACE_EXPIRING;
 
 /// The memory `message` takes while it waits, in bytes. Its topic is there
 /// twice.
@@ -249,6 +250,25 @@ impl Outgoing {
     #[must_use]
     pub fn under_way(&self) -> usize {
         self.under_way.len()
+    }
+
+    /// Forget the messages on topics for which `may_hear` is not true: the
+    /// session goes on with somebody else, for whom they are not. They do not
+    /// count as dropped.
+    ///
+    /// Of a message whose PUBREL is outstanding only the packet identifier is
+    /// left. The client has the message, and the exchange is completed.
+    pub fn keep_for(&mut self, may_hear: impl Fn(&str) -> bool) {
+        self.waiting
+            .retain(|waiting| may_hear(&waiting.message.topic));
+        let sent = self.sent.iter();
+        let gone: Vec<u64> = sent
+            .filter(|(_, sent)| !may_hear(&sent.message.topic))
+            .map(|(&number, _)| number)
+            .collect();
+        for number in gone {
+            self.give_up(number);
+        }
     }
 
     /// The client has a network connection, on which it takes what `intake`
@@ -396,10 +416,7 @@ impl Outgoing {
             if intake.takes(&sent.message) {
                 return;
             }
-            if let Some(packet_id) = sent.message.packet_id {
-                self.under_way.remove(&packet_id);
-            }
-            self.forget(number);
+            self.give_up(number);
             self.dropped += 1;
         }
         while let Some(Waiting { message, .. }) = self.waiting.front() {
@@ -453,6 +470,16 @@ impl Outgoing {
             self.under_way.remove(&packet_id);
             self.released.remove(&number);
         }
+    }
+
+    /// Nothing more is sent of the message with this number, and its packet
+    /// identifier is free, although the client has not acknowledged it.
+    fn give_up(&mut self, number: u64) {
+        let sent = self.sent.get(&number);
+        if let Some(packet_id) = sent.and_then(|sent| sent.message.packet_id) {
+            self.under_way.remove(&packet_id);
+        }
+        self.forget(number);
     }
 
     /// The PUBLISH with this number is not sent again.
@@ -546,6 +573,36 @@ mod tests {
             assert_eq!(next.and_then(|message| message.packet_id), Some(free));
             assert_eq!(outgoing.next_id(), None);
         }
+    }
+
+    /// Its place, its packet identifier and its memory are free, whether it
+    /// waits or has been sent.
+    #[test]
+    fn nothing_is_left_of_a_message_that_is_not_for_the_new_user() {
+        let mut outgoing = Outgoing::default();
+        outgoing.connect(Intake {
+            places: NonZeroU16::MIN.saturating_add(3),
+            bytes: usize::MAX,
+            max_packet_size: None,
+        });
+        for topic in ["a", "b", "a", "b", "a", "b"] {
+            outgoing.push(message(topic, "1"), None);
+        }
+        let sent = std::iter::from_fn(|| outgoing.next_message(None)).count();
+        assert_eq!((sent, outgoing.waiting()), (4, 2));
+        outgoing.keep_for(|topic| topic == "b");
+        assert_eq!((outgoing.under_way(), outgoing.waiting()), (2, 1));
+        let one = message("b", "1");
+        assert_eq!(
+            outgoing.bytes(),
+            2 * memory_under_way(&one) + memory_waiting(&one)
+        );
+        // There are two places now, and one message waits.
+        let next = outgoing.next_message(None);
+        assert_eq!(next.and_then(|message| message.packet_id), Some(5));
+        assert_eq!(outgoing.next_message(None), None);
+        outgoing.keep_for(|_| false);
+        assert_eq!((outgoing.under_way(), outgoing.bytes()), (0, 0));
     }
 
     #[test]

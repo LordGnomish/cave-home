@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What is in the log when more messages wait for a device than its session
-//! keeps.
+//! keeps, and when there is no room for another retained message.
 //!
 //! All tests of this process share one log, which is there before the first
 //! server is ([`installed`]). Each looks for the lines about its own clients.
 
+use super::retained::RETAINED;
 use super::waiting::LIMIT;
-use super::{Home, QOS_1, TestResult, VERSIONS, Version, field, open_broker, packet};
+use super::{Device, Home, QOS_1, TestResult, VERSIONS, Version, field, open_broker, packet};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
 use std::fmt::{Debug, Write};
+use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -185,5 +187,56 @@ async fn a_client_inside_the_process_is_not_in_the_log() -> TestResult {
     let first = tortoise.next().await.ok_or("no message")?;
     assert!(first.missed > 9000, "{}", first.missed);
     assert_eq!(log.lines("tortoise"), [""; 0]);
+    Ok(())
+}
+
+/// The device reports these tyres, each on a topic of its own and to be
+/// retained, and the broker has all of it.
+async fn report(
+    radio: &mut Device,
+    version: Version,
+    tyres: Range<u32>,
+    payload: &str,
+) -> TestResult {
+    for number in tyres {
+        let topic = format!("tyre/{number}");
+        let report = version.publish(RETAINED, &topic, None, payload.as_bytes());
+        radio.send(&report).await?;
+    }
+    radio.expect_nothing().await
+}
+
+/// The line names the client whose message was the first one without room. It
+/// does not come for every message, nor each time one place has been free.
+#[tokio::test]
+async fn that_there_is_no_room_for_retained_messages_is_in_the_log_once() -> TestResult {
+    let log = installed();
+    for version in VERSIONS {
+        let home = Home::of(Server::new(open_broker()).with_max_retained_messages(4)).await?;
+        let client_id = format!("radio-{version:?}");
+        let line = || {
+            format!(
+                "WARN too many retained messages are kept: there was no room for one of this \
+                 client, and there is none for new topics until others are removed \
+                 client={client_id}"
+            )
+        };
+        let (mut radio, _) = home.accepted(&version.connect(&client_id)).await?;
+        report(&mut radio, version, 0..4, "flat").await?;
+        assert_eq!(log.lines(&client_id), [""; 0]);
+        report(&mut radio, version, 4..100, "flat").await?;
+        assert_eq!(log.lines(&client_id), [line()]);
+        // One place is free, and taken, and there is none any more.
+        report(&mut radio, version, 0..1, "").await?;
+        report(&mut radio, version, 4..100, "flat").await?;
+        assert_eq!(log.lines(&client_id), [line()]);
+        // Half of them are.
+        report(&mut radio, version, 1..3, "").await?;
+        report(&mut radio, version, 4..100, "flat").await?;
+        assert_eq!(log.lines(&client_id), [line(), line()]);
+    }
+    for private in ["tyre", "flat"] {
+        assert_eq!(log.lines(private), [""; 0]);
+    }
     Ok(())
 }
