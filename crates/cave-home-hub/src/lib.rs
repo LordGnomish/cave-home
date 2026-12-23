@@ -72,6 +72,7 @@ mod entity;
 mod error;
 mod home;
 mod known;
+mod saving;
 mod services;
 mod storage;
 mod views;
