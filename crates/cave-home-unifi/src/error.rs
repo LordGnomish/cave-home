@@ -70,6 +70,10 @@ pub enum UnifiError {
     #[error("login failed: {0}")]
     Login(String),
 
+    /// The account asks for a second factor, and there is nobody to give it.
+    #[error("the account asks for a second factor")]
+    SecondFactor,
+
     /// A WebSocket-layer fault (handshake, frame, or unexpected close).
     #[error("websocket error: {0}")]
     WebSocket(String),

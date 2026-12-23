@@ -28,6 +28,8 @@ pub enum Trouble {
     NotSignedIn,
     /// There have been too many attempts to sign in.
     TooManyAttempts,
+    /// The account asks for a second factor.
+    SecondFactor,
     /// It has another certificate than before, or than the one that was given.
     OtherCertificate(Fingerprint),
     /// The account or the key may not see this.
@@ -161,6 +163,11 @@ impl Report {
                 "your UniFi console at `{address}` does not accept the name and the password, or \
                  the key, that your home has for {name}, so it does not know {missing}; check them \
                  in the settings of your home"
+            ),
+            Trouble::SecondFactor => format!(
+                "the account that your home has for your UniFi console at `{address}` asks for a \
+                 second factor, and your home cannot give one, so it does not know {missing}; make \
+                 an account for your home there that can only be used in your house and has none"
             ),
             Trouble::TooManyAttempts => format!(
                 "your UniFi console at `{address}` wants to be left alone for a while, because \

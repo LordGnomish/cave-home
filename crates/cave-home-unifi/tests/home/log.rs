@@ -203,6 +203,32 @@ async fn an_answer_that_cannot_be_read_is_not_repeated() -> TestResult {
     Ok(())
 }
 
+/// An account that asks for a code of a telephone as well is of no use to a
+/// home, and nobody is to look for another password.
+#[tokio::test]
+async fn an_account_with_a_second_factor_is_said() -> TestResult {
+    lines();
+    let scratch = Scratch::new()?;
+    let console = Console::start(things()).await?;
+    let address = console.address.to_string();
+    console
+        .mind
+        .fails("/api/auth/login", Some(Fault::Status(499)));
+    let home = scratch.home()?;
+    let mut settings = config(&scratch, &console);
+    settings.protect = false;
+    settings.access = None;
+    let unifi = Unifi::start(settings, &home)?;
+    is_said(&address, "make an account for your home there").await?;
+    let network = unifi.status().network;
+    assert_eq!(network, Some(LineStatus::Away(Trouble::SecondFactor)));
+    is_plain(&address);
+    within("the stop", unifi.stop()).await?;
+    home.stop().await?;
+    console.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_the_household_can_do_about_it_is_said() -> TestResult {
     lines();
@@ -213,6 +239,7 @@ async fn what_the_household_can_do_about_it_is_said() -> TestResult {
     .await?;
     let address = house.console.address.to_string();
     is_said(&address, "check them in the settings of your home").await?;
+    is_said(&address, "only starting").await?;
     until_it_is(&house.home, "lock.street_door", "locked").await?;
     // A command that goes wrong tells nothing either.
     let door = "/api/v1/developer/doors/door-1";

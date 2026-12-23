@@ -638,6 +638,68 @@ mod tests {
         Ok(())
     }
 
+    /// The console asks another program whether the password is right, and that
+    /// one is not there. A wrong password is refused with a 403.
+    #[tokio::test(start_paused = true)]
+    async fn a_console_that_cannot_look_at_the_password_has_refused_nobody() -> TestResult {
+        let t = MockTransport::new();
+        t.push(HttpResponse::json(401, b"{}".to_vec()));
+        t.push(signed_in("first"));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        for _ in 0..3 {
+            let error = client.ensure_session().await.err().ok_or("no error")?;
+            assert!(
+                matches!(error, UnifiError::Http { status: 401, .. }),
+                "{error}"
+            );
+        }
+        assert_eq!(client.transport().request_count(), 1, "it is given time");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        client.ensure_session().await?;
+        Ok(())
+    }
+
+    /// A stand-alone controller says it in another way than UniFi OS.
+    #[tokio::test(start_paused = true)]
+    async fn an_account_with_a_second_factor_is_told_from_a_wrong_password() -> TestResult {
+        let reason = br#"{"meta":{"rc":"error","msg":"api.err.Ubic2faTokenRequired"}}"#;
+        for (console, status, body) in [
+            (unifi_os(), 499, &b"{}"[..]),
+            (Console::legacy("192.0.2.1"), 400, &reason[..]),
+        ] {
+            let t = MockTransport::new();
+            t.set_fallback(HttpResponse::json(status, body.to_vec()));
+            let client = ConsoleClient::new(console, t, Credentials::password("a", "b"));
+            for _ in 0..2 {
+                let error = client.ensure_session().await.err().ok_or("no error")?;
+                assert!(
+                    matches!(error, UnifiError::SecondFactor),
+                    "{status}: {error}"
+                );
+            }
+            assert_eq!(client.transport().request_count(), 1);
+        }
+        Ok(())
+    }
+
+    /// Each attempt while it wants to be left alone makes it longer.
+    #[tokio::test(start_paused = true)]
+    async fn the_pause_is_longer_each_time_that_there_were_too_many() -> TestResult {
+        let t = MockTransport::new();
+        t.set_fallback(HttpResponse::json(429, b"{}".to_vec()));
+        let client = ConsoleClient::new(unifi_os(), t, Credentials::password("a", "b"));
+        let mut asked = 0;
+        for pause in [300, 600, 1200, 2400, 3600, 3600] {
+            assert!(client.ensure_session().await.is_err());
+            asked += 1;
+            tokio::time::advance(Duration::from_secs(pause - 1)).await;
+            assert!(client.ensure_session().await.is_err());
+            assert_eq!(client.transport().request_count(), asked, "{pause}");
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn api_key_401_does_not_reauth() {
         let t = MockTransport::new();
