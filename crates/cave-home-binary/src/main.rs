@@ -155,7 +155,9 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             role.as_str()
         ),
     }
-    match runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg))) {
+    let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
+    log::close();
+    match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cave-home: {e}");

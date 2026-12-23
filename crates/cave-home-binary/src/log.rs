@@ -14,6 +14,9 @@
 //!   its own, and may repeat what it has received.
 //! - A line is one line and not endless, whatever a device or a person has put
 //!   into it.
+//! - Nobody waits for the output. A terminal or a pipe can stop taking lines, and
+//!   the home goes on ([`output`]).
+//! - What the household has as a secret is in none of these lines ([`hide`]).
 //! - The same warning or error comes once in an hour. A rule with a mistake in
 //!   its condition says so whenever a sensor reports, and a light that waits
 //!   for the next movement whenever somebody passes.
@@ -23,8 +26,11 @@
 //! choice of the crates and the hour would have to be written for it all the
 //! same.
 
+mod output;
+
 use crate::config::LogLevel;
 use cave_home_configuration::Configuration;
+use output::Output;
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
 use std::io::{self, Write as _};
@@ -48,6 +54,11 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 /// How many lines are remembered for that, the latest ones.
 const REMEMBERED: usize = 100;
 
+/// How long the end of the program waits for an output that takes nothing.
+const LAST: Duration = Duration::from_secs(2);
+
+static OUTPUT: Output = Output::new();
+
 /// Whether the output of this process is the log ([`open`]).
 static IS_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -60,7 +71,13 @@ static HIDING: RwLock<Option<Arc<Configuration>>> = RwLock::new(None);
 /// A process that runs homes for another reason leaves it out. Their lines are
 /// printed then like everything else, so that those of a test stay with it.
 pub fn open(level: LogLevel) {
-    IS_OPEN.store(true, Ordering::Relaxed);
+    // The home does not depend on it: when nobody reads the log any more, or there
+    // is no room for it, the line is lost and the home goes on.
+    let begun = OUTPUT.begin(|line| {
+        let _ = writeln!(io::stdout(), "cave-home: {line}");
+    });
+    // Without a thread for it everybody writes their own.
+    IS_OPEN.store(begun.is_ok(), Ordering::Relaxed);
     // An error would say that the parts have a log already.
     let _ = tracing::subscriber::set_global_default(from_parts(level, log_line));
 }
@@ -82,13 +99,18 @@ fn hidden(line: &str) -> String {
         .map_or_else(|| line.to_owned(), |hiding| hiding.without_secrets(line))
 }
 
-/// Write `line` to the log.
-///
-/// The home does not depend on it: when nobody reads the log any more, or
-/// there is no room for it, the line is lost and the home goes on.
+/// Wait until everything in the log is written, before the program ends or says
+/// something on another way.
+pub fn close() {
+    if IS_OPEN.load(Ordering::Relaxed) {
+        OUTPUT.wait(LAST);
+    }
+}
+
+/// Write `line` to the log. Whoever does that waits for nobody.
 pub(crate) fn log_line(line: &str) {
     if IS_OPEN.load(Ordering::Relaxed) {
-        let _ = writeln!(io::stdout(), "cave-home: {line}");
+        OUTPUT.put(line.to_owned());
     } else {
         println!("cave-home: {line}");
     }
