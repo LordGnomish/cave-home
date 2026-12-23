@@ -60,7 +60,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 524     # 330 unit/integration + 194 behind feature `runtime` (framing + e2e socket tests; CI runs them in a second step of its check / clippy / test jobs)
+test_count              = 533     # 330 unit/integration + 203 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -207,6 +207,10 @@ ours = "src/runtime/ws.rs::serve_packets, src/runtime/v311.rs::serve_ws (feature
 spec = "MQTT 5.0 §3.1.2.10 Keep Alive [MQTT-3.1.2-22] and 3.1.1 §3.1.2.10 [MQTT-3.1.2-24]: no control packet within one and a half times the Keep Alive, the network connection is closed as if the network had failed; Keep Alive 0 turns the mechanism off; 5.0 §3.14.2.1 DISCONNECT Reason Code 0x8D, nothing for 3.1.1 (§3.14); the Will, 5.0 §3.1.2.5, 3.1.1 §3.1.2.5"
 ours = "src/runtime/mod.rs::{KeepAlive, Deadline, before, State::keep_alive_timeout} + the readers: src/runtime/mod.rs::read_stream, src/runtime/v311.rs::{serve_stream,serve_ws}, src/runtime/ws.rs::{read_ws,serve_packets} (feature `runtime`)"
 
+[[spec_section]]
+spec = "The stop of a server: MQTT 5.0 §3.14.2.1 DISCONNECT Reason Code 0x8B Server shutting down, §3.14 [MQTT-3.14.0-1] nothing before a CONNACK that accepts, 3.1.1 §3.14 no DISCONNECT from a server; the Wills, 5.0 §3.1.2.5 [MQTT-3.1.2-8] and 3.1.1 §3.1.2.5 [MQTT-3.1.2-8], published after all connections have been closed and not deferred to a restart"
+ours = "src/runtime/mod.rs::{Server::stop, Hub::{stop,stopping,ended}, State::stop, Running} (feature `runtime`)"
+
 [[unmapped]]
 area     = "Bridge runtime pump (reconnect/backoff, remote client loop)"
 priority = "next"
@@ -228,9 +232,9 @@ priority = "later"
 note     = "Mosquitto features beyond the core broker; out of scope for the unified-binary embedded broker."
 
 [[unmapped]]
-area     = "cavehomectl / portal wiring"
+area     = "cavehomectl / portal / automation wiring"
 priority = "later"
-note     = "Broker exposes Broker::prometheus() and a BrokerHook seam for integration; wiring into cavehomectl + portal is a cross-crate follow-up kept out of this isolated worktree to avoid destabilising the workspace."
+note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the broker on plain TCP. Broker exposes Broker::prometheus() and a BrokerHook seam for integration; nothing in the hub uses them yet, and cavehomectl + portal are a cross-crate follow-up."
 
 [[spec_test]]
 designed_for = "MQTT 3.1.1 §2.2.3 var-int boundary values (0, 127, 128, 16383, 16384, 2_097_151, 2_097_152, 268_435_455)"
@@ -349,6 +353,10 @@ ours         = "tests/broker_flow.rs (a takeover and the session of the existing
 [[spec_test]]
 designed_for = "Keep Alive (5.0 §3.1.2.10 [MQTT-3.1.2-22], §3.14.2.1 Reason Code 0x8D, §3.1.2.5; 3.1.1 §3.1.2.10 [MQTT-3.1.2-24], §3.1.2.5, §3.14). Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a client with Keep Alive 1 that sends nothing is closed after one and a half seconds and not earlier, a 5.0 client after DISCONNECT 0x8D and a 3.1.1 client without a packet, its Will published once, the socket given up, the client identifier connects again; clients with Keep Alive 0 stay connected; a client with Keep Alive 2 stays connected for four seconds while its PINGREQ arrive, or its SUBSCRIBE / PUBLISH at QoS 1 and 2 / PUBREL / UNSUBSCRIBE without any PINGREQ, and is closed three seconds after its last packet and not earlier; the beginning of a packet, single bytes of it, a WebSocket Ping and a message without content do not start the period again; the Keep Alive is that of the network connection across session takeovers. Over a stream in memory: when the Keep Alive has run out the registry holds the connection no more. Without sockets or a clock: the period for Keep Alive 0, 1, 2, 3, 60 and 65 535 to the millisecond; the registry - DISCONNECT 0x8D and the end for the writer, the Will once, the session discarded or kept, nothing for a connection that was taken over, the DISCONNECT behind what is queued or left out when it does not fit; a wait that begins after the end of the period takes nothing, also not what is there already"
 ours         = "tests/runtime_keep_alive.rs::*, src/runtime/mod.rs::tests (Keep Alive)"
+
+[[spec_test]]
+designed_for = "The stop of a server (5.0 §3.14.2.1 Reason Code 0x8B, [MQTT-3.14.0-1], §3.1.2.5; 3.1.1 §3.14, §3.1.2.5). Over real sockets, TCP / TLS / WebSocket, 5.0 and 3.1.1: a 5.0 client is sent DISCONNECT 0x8B and a 3.1.1 client nothing, then the connection ends, and nobody is sent the Will of another client; the serve calls return, the ports can be bound again at once, no task is left; silent connections, unfinished handshakes and half a CONNECT are closed without a packet and not waited for; clients that do not read 12 MiB hold the stop up for the close timeout; stops at the same time, after a stop, without a listener. The registry without sockets: DISCONNECT and the end for every writer, retained Wills stored, a discarded Will not published, a CONNECT after the stop not answered"
+ours         = "tests/runtime_stop.rs::*, src/runtime/mod.rs::tests (the stop of the server)"
 
 [[spec_test]]
 designed_for = "The memory count of a queued packet (every packet type, every property with a buffer, capacity not length, never less than the length on the wire); what the queue of a connection takes: up to the limit, one packet into an empty queue whatever its size, counted until written, closed at the packet that does not fit; the registry: Will after the packet that did not fit, answers that do not fit, a resumed session whose backlog does not fit"
