@@ -3,9 +3,7 @@
 
 use crate::classic::{Classic, Fault, Model};
 use crate::support::{Changes, Hub, TestResult, impatient, quick, settings};
-use cave_home_shelly::{
-    Changes as Door, Pace, Password, Setting, ShellyConfig, ShellyDevice, Trouble,
-};
+use cave_home_shelly::{Changes as Door, Pace, Password, ShellyConfig, ShellyDevice, Trouble};
 use serde_json::json;
 use std::time::Duration;
 
@@ -533,26 +531,24 @@ async fn a_radiator_has_a_thermostat() -> TestResult {
     // The temperature is that of the thermostat, and no sensor of its own.
     assert_eq!(hub.state("sensor.radiator_temperature"), None);
     let id = "climate.radiator";
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    let mode = |mode: &str| Setting::HvacMode(mode.to_owned());
-    adapter.set(id, Setting::Temperature(22.5)).await?;
+    let warm = json!({"temperature": 22.5});
+    hub.call("climate.set_temperature", id, warm).await?;
     radiator.tells(hub.changes()?).await?;
     hub.until_it_has(id, "temperature", json!(22.5)).await?;
     // Off is as cold as it gets, and on is as warm as it was.
-    adapter.set(id, mode("off")).await?;
+    hub.call("climate.turn_off", id, json!({})).await?;
     radiator.tells(hub.changes()?).await?;
     hub.until_it_is(id, "off").await?;
-    adapter.set(id, mode("heat")).await?;
+    let mode = json!({"hvac_mode": "heat"});
+    hub.call("climate.set_hvac_mode", id, mode).await?;
     radiator.tells(hub.changes()?).await?;
     hub.until_it_has(id, "temperature", json!(22.5)).await?;
-    adapter
-        .set(id, Setting::PresetMode("Holiday".to_owned()))
-        .await?;
-    adapter
-        .set(id, Setting::PresetMode("none".to_owned()))
-        .await?;
-    adapter
-        .set("number.radiator_valve_position", Setting::Number(50.0))
+    for preset in ["Holiday", "none"] {
+        let preset = json!({"preset_mode": preset});
+        hub.call("climate.set_preset_mode", id, preset).await?;
+    }
+    let valve = "number.radiator_valve_position";
+    hub.call("number.set_value", valve, json!({"value": 50}))
         .await?;
     assert_eq!(
         radiator.asked_for("/thermostat"),

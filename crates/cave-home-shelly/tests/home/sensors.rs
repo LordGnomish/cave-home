@@ -3,8 +3,7 @@
 
 use crate::modern::{Fault, Model, Modern};
 use crate::support::{Hub, TestResult, impatient, settings};
-use cave_home_hub::ControlError;
-use cave_home_shelly::{Setting, ShellyConfig};
+use cave_home_shelly::ShellyConfig;
 use serde_json::json;
 
 #[tokio::test]
@@ -121,31 +120,31 @@ async fn a_thermostat_on_the_wall_is_one() -> TestResult {
         .await?;
 
     let id = "climate.living_room_thermostat";
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    adapter
-        .set(id, Setting::HvacMode("heat".to_owned()))
-        .await?;
+    hub.call("climate.turn_on", id, json!({})).await?;
     hub.until_it_is(id, "heat").await?;
-    adapter.set(id, Setting::Temperature(23.0)).await?;
+    hub.call("climate.turn_off", id, json!({})).await?;
+    hub.until_it_is(id, "off").await?;
+    let warm = json!({"temperature": 23, "hvac_mode": "heat"});
+    hub.call("climate.set_temperature", id, warm).await?;
     hub.until_it_has(id, "temperature", json!(23.0)).await?;
+    hub.until_it_is(id, "heat").await?;
     assert_eq!(
         display.asked_for("Thermostat.SetConfig"),
         [
             json!({"config": {"id": 0, "enable": true}}),
+            json!({"config": {"id": 0, "enable": false}}),
+            json!({"config": {"id": 0, "enable": true}}),
             json!({"config": {"id": 0, "target_C": 23.0}}),
         ]
     );
-    for (id, setting) in [
-        (id, Setting::Temperature(60.0)),
-        (id, Setting::Temperature(f64::NAN)),
-        (id, Setting::HvacMode("cool".to_owned())),
-        (id, Setting::PresetMode("eco".to_owned())),
-        ("sensor.living_room_power", Setting::Number(1.0)),
-        ("climate.somewhere_else", Setting::Temperature(20.0)),
+    for (service, data) in [
+        ("climate.set_temperature", json!({"temperature": 60})),
+        ("climate.set_hvac_mode", json!({"hvac_mode": "cool"})),
+        ("climate.set_preset_mode", json!({"preset_mode": "eco"})),
     ] {
-        let answer = adapter.set(id, setting).await;
-        assert_eq!(answer, Err(ControlError::NotSupported), "{id}");
+        hub.refused(service, id, data).await?;
     }
+    assert_eq!(display.asked_for("Thermostat.SetConfig").len(), 4);
     hub.stop().await
 }
 
@@ -203,9 +202,9 @@ async fn a_valve_behind_a_gateway_is_a_device_of_its_own() -> TestResult {
     gateway.changes("blutrv:200", json!({"current_C": 19.1, "pos": 0}));
     hub.until_it_has("climate.bath_radiator", "hvac_action", json!("idle"))
         .await?;
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
     let id = "climate.bath_radiator";
-    adapter.set(id, Setting::Temperature(22.5)).await?;
+    let warm = json!({"temperature": 22.5});
+    hub.call("climate.set_temperature", id, warm).await?;
     hub.until_it_has(id, "temperature", json!(22.5)).await?;
     assert_eq!(
         gateway.asked_for("BluTRV.Call"),
@@ -214,9 +213,9 @@ async fn a_valve_behind_a_gateway_is_a_device_of_its_own() -> TestResult {
         })]
     );
     // It is always on, so there is nothing to do.
-    adapter
-        .set(id, Setting::HvacMode("heat".to_owned()))
-        .await?;
+    let mode = json!({"hvac_mode": "heat"});
+    hub.call("climate.set_hvac_mode", id, mode).await?;
+    hub.call("climate.turn_on", id, json!({})).await?;
     assert_eq!(gateway.asked_for("BluTRV.Call").len(), 1);
     hub.stop().await
 }
@@ -246,9 +245,8 @@ async fn a_valve_takes_its_time() -> TestResult {
     // It sleeps, and answers later than others may.
     let slow = Fault::Slow(impatient().answer * 2);
     gateway.with(|model| model.answers.insert("BluTRV.Call".to_owned(), slow));
-    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
-    adapter
-        .set("climate.hall", Setting::Temperature(21.0))
+    let warm = json!({"temperature": 21});
+    hub.call("climate.set_temperature", "climate.hall", warm)
         .await?;
     hub.until_it_has("climate.hall", "temperature", json!(21.0))
         .await?;
