@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::auth::{Credentials, Session};
-use crate::console::Console;
+use crate::console::{Console, ConsoleKind};
 use crate::error::{Result, UnifiError, reason};
 use crate::metrics::Metrics;
 use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
@@ -40,6 +40,15 @@ use crate::transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 /// has had too many of them wait longer, and lock the account in the end
 /// (`RELOGIN_PAUSE` of aiounifi, MIT).
 pub const AFTER_A_REFUSAL: Duration = Duration::from_secs(300);
+
+/// The same when the console could not look at the password at all
+/// (`RELOGIN_INTERVAL` of aiounifi).
+const AFTER_NO_ANSWER: Duration = Duration::from_secs(60);
+
+/// What UniFi OS answers when the account asks for a second factor, and what a
+/// stand-alone controller says then.
+const SECOND_FACTOR: u16 = 499;
+const SECOND_FACTOR_REASON: &str = "api.err.Ubic2faTokenRequired";
 
 /// The authenticated console client every API surface is built on.
 pub struct ConsoleClient<T: HttpTransport> {
@@ -60,9 +69,34 @@ pub struct ConsoleClient<T: HttpTransport> {
 struct Refusal {
     /// Nobody may try again before.
     until: tokio::time::Instant,
-    /// Whether there were too many attempts. If not, it does not take the name
-    /// and the password.
-    was_too_much: bool,
+    /// How long that is.
+    pause: Duration,
+    why: Why,
+}
+
+/// Why a console lets nobody sign in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// It does not take the name and the password.
+    NotAccepted,
+    /// There were too many attempts.
+    TooMany,
+    SecondFactor,
+    /// It could not look at the password.
+    NotReady,
+}
+
+impl Why {
+    /// `None` if nothing is to be waited for.
+    const fn of(error: &UnifiError) -> Option<Self> {
+        match error {
+            UnifiError::Login(_) => Some(Self::NotAccepted),
+            UnifiError::RateLimited { .. } => Some(Self::TooMany),
+            UnifiError::SecondFactor => Some(Self::SecondFactor),
+            UnifiError::Http { status: 401, .. } => Some(Self::NotReady),
+            _ => None,
+        }
+    }
 }
 
 impl Refusal {
@@ -72,13 +106,17 @@ impl Refusal {
         if left.is_zero() {
             return None;
         }
-        Some(if self.was_too_much {
-            let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-            UnifiError::RateLimited {
-                retry_after_secs: Some(seconds),
-            }
-        } else {
-            UnifiError::Login("it was refused a moment ago".into())
+        let before = || "it was refused a moment ago".to_owned();
+        Some(match self.why {
+            Why::NotAccepted => UnifiError::Login(before()),
+            Why::TooMany => UnifiError::RateLimited {
+                retry_after_secs: Some(left.as_secs() + u64::from(left.subsec_nanos() > 0)),
+            },
+            Why::SecondFactor => UnifiError::SecondFactor,
+            Why::NotReady => UnifiError::Http {
+                status: 401,
+                message: before(),
+            },
         })
     }
 }
@@ -163,14 +201,23 @@ impl<T: HttpTransport> ConsoleClient<T> {
                     retry_after_secs: retry_after(&resp),
                 });
             }
-            if resp.status >= 500 {
-                // It is starting, and has not looked at the password yet.
-                return Err(Self::error_of(&resp));
+            let reason = extract_message(&resp);
+            if resp.status == SECOND_FACTOR || reason.as_deref() == Some(SECOND_FACTOR_REASON) {
+                return Err(UnifiError::SecondFactor);
+            }
+            let is_unifi_os = self.console.kind() == ConsoleKind::UnifiOs;
+            if resp.status >= 500 || (is_unifi_os && resp.status == 401) {
+                // It is starting, or the program that knows the accounts is not
+                // there: nobody has looked at the password yet.
+                return Err(UnifiError::Http {
+                    status: resp.status,
+                    message: reason.unwrap_or_else(|| format!("HTTP {}", resp.status)),
+                });
             }
             return Err(UnifiError::Login(format!(
                 "console returned {} — {}",
                 resp.status,
-                extract_message(&resp).unwrap_or_else(|| "check username/password".into())
+                reason.unwrap_or_else(|| "check username/password".into())
             )));
         }
 
@@ -225,20 +272,27 @@ impl<T: HttpTransport> ConsoleClient<T> {
         if let Some(error) = refusal.and_then(|before| before.error(now)) {
             return Err(error);
         }
-        *refusal = None;
+        let last = refusal.take();
         self.metrics.record_reauth();
         let answer = self.login().await;
-        let pause = match &answer {
-            Err(UnifiError::Login(_)) => Some((AFTER_A_REFUSAL, false)),
-            Err(UnifiError::RateLimited { retry_after_secs }) => {
-                let named = Duration::from_secs(retry_after_secs.unwrap_or(0));
-                Some((named.clamp(AFTER_A_REFUSAL, 12 * AFTER_A_REFUSAL), true))
+        let why = answer.as_ref().err().and_then(Why::of);
+        *refusal = why.map(|why| {
+            let pause = match (why, &answer) {
+                (Why::TooMany, Err(UnifiError::RateLimited { retry_after_secs })) => {
+                    // It counts every attempt, so each one waits longer.
+                    let last = last.filter(|last| last.why == Why::TooMany);
+                    let longer = last.map_or(AFTER_A_REFUSAL, |last| 2 * last.pause);
+                    let named = Duration::from_secs(retry_after_secs.unwrap_or(0));
+                    named.max(longer).min(12 * AFTER_A_REFUSAL)
+                }
+                (Why::NotReady, _) => AFTER_NO_ANSWER,
+                _ => AFTER_A_REFUSAL,
+            };
+            Refusal {
+                until: now + pause,
+                pause,
+                why,
             }
-            _ => None,
-        };
-        *refusal = pause.map(|(pause, was_too_much)| Refusal {
-            until: now + pause,
-            was_too_much,
         });
         answer
     }

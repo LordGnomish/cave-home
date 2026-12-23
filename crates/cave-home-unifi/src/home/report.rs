@@ -145,6 +145,7 @@ impl Report {
         match error {
             UnifiError::Login(_) | UnifiError::Unauthorized(_) => Trouble::NotSignedIn,
             UnifiError::RateLimited { .. } => Trouble::TooManyAttempts,
+            UnifiError::SecondFactor => Trouble::SecondFactor,
             UnifiError::Forbidden(_) => Trouble::NotAllowed,
             UnifiError::Http { status: 404, .. } => Trouble::NotThere,
             _ => Trouble::NoAnswer,
@@ -162,7 +163,8 @@ impl Report {
             Trouble::NotSignedIn => format!(
                 "your UniFi console at `{address}` does not accept the name and the password, or \
                  the key, that your home has for {name}, so it does not know {missing}; check them \
-                 in the settings of your home"
+                 in the settings of your home. If they are right, the console was only starting: \
+                 your home tries again after a few minutes"
             ),
             Trouble::SecondFactor => format!(
                 "the account that your home has for your UniFi console at `{address}` asks for a \

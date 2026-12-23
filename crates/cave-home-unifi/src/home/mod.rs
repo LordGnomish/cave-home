@@ -470,11 +470,12 @@ fn refusal(error: &UnifiError) -> ControlError {
     let unreachable = |why: &str| ControlError::Unreachable(why.to_owned());
     match error {
         UnifiError::InvalidArgument(why) => unsuitable(why),
-        UnifiError::Login(_) | UnifiError::Unauthorized(_) | UnifiError::Forbidden(_) => {
-            unsuitable(
-                "your UniFi console does not allow that with the account or the key it was given",
-            )
-        }
+        UnifiError::Login(_)
+        | UnifiError::SecondFactor
+        | UnifiError::Unauthorized(_)
+        | UnifiError::Forbidden(_) => unsuitable(
+            "your UniFi console does not allow that with the account or the key it was given",
+        ),
         UnifiError::Http { status, .. } if *status < 500 => {
             unsuitable("your UniFi console has refused")
         }
@@ -497,6 +498,7 @@ mod tests {
         assert_eq!(refused.to_string(), why);
         for error in [
             UnifiError::Login(String::new()),
+            UnifiError::SecondFactor,
             UnifiError::Unauthorized(String::new()),
             UnifiError::Forbidden(String::new()),
             UnifiError::from_status(400, ""),
