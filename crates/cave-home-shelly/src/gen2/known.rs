@@ -267,7 +267,7 @@ mod tests {
         assert_eq!((read.mac.as_str(), read.realm), ("00005E005302", None));
         let mut locked = info();
         locked["auth_en"] = json!(true);
-        locked["auth_domain"] = json!("shellyplus2pm-00005e005302");
+        locked["auth_domain"] = json!("something else");
         let read = Info::read(&locked).ok_or("nothing is read")?;
         assert_eq!(read.realm.as_deref(), Some("shellyplus2pm-00005e005302"));
         for (name, value) in [
@@ -377,6 +377,30 @@ mod tests {
             known.config = json!({"ws": ws});
             assert_eq!(known.has_no_hub(), has_none, "{ws}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_kept_has_a_limit_as_well() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let page = |from: usize| -> Vec<Value> {
+            let ids = from..from + PARTS - 10;
+            ids.map(|id| json!({"key": format!("number:{id}"), "status": {"value": id}}))
+                .collect()
+        };
+        let mut before = Known::new(info.clone(), Fields::new(), Fields::new());
+        before.learn(&page(0));
+        let mut now = Known::new(info, Fields::new(), Fields::new());
+        now.learn(&page(1000));
+        now.keep_extra(&before);
+        assert_eq!(now.extra.len(), PARTS);
+        assert_eq!(now.parts("number").count(), PARTS);
+        // Too much at once changes nothing.
+        let known = now.clone();
+        let mut more = Fields::from_iter([("number:1000".to_owned(), json!({}))]);
+        more.insert("one:more".to_owned(), json!({}));
+        now.is_wholly(more);
+        assert_eq!(now, known);
         Ok(())
     }
 }
