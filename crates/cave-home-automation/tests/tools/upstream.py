@@ -106,9 +106,15 @@ async def home_of(course, folder):
             registry.async_setup(hass)
         await registry.async_load(hass)
     await restore_state.async_load(hass)
+    # Triggers and conditions such as `light.turned_on` have to be asked for.
+    from homeassistant.components.labs.const import LABS_DATA
+    from homeassistant.components.labs.models import LabsData, LabsStoreData
+    wanted = {("automation", "new_triggers_conditions")}
+    hass.data[LABS_DATA] = LabsData(store=None, data=LabsStoreData(preview_feature_status=wanted))
     await trigger.async_setup(hass)
     await condition.async_setup(hass)
-    hass.set_state(CoreState.running)
+    if course.get("begins") != "stopped":
+        hass.set_state(CoreState.running)
     return hass, async_setup_component
 
 
@@ -144,7 +150,7 @@ async def run(course, folder):
     for entity_id, state in course.get("states", {}).items():
         set_state(entity_id, state)
     from homeassistant.util.yaml import parse_yaml
-    begun = [None]
+    begun, has_stopped = [None], False
 
     @callback
     def called(event):
@@ -177,9 +183,15 @@ async def run(course, folder):
             hass.bus.async_fire(step["event"], step.get("data", {}))
         if "call" in step:
             await hass.services.async_call(*step["call"].split("."), step.get("data", {}))
+        if "start" in step:
+            await hass.async_start()
+        if "stop" in step:
+            has_stopped = True
+            await hass.async_stop(force=True)
         for _ in range(60):
             await asyncio.sleep(0)
-    await hass.async_stop(force=True)
+    if not has_stopped:
+        await hass.async_stop(force=True)
     return calls
 
 
@@ -212,7 +224,7 @@ def read(text):
             elif len(words) > 1 and words[1] == "remove":
                 step["set"] = {words[2]: None}
             elif len(words) > 1:
-                step[words[1]] = words[2]
+                step[words[1]] = words[2] if len(words) > 2 else None
                 step["data"] = json.loads(words[3]) if len(words) > 3 else {}
             course["course"].append(step)
         courses.append(course)

@@ -164,9 +164,15 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
                 let data = if data.is_empty() { "{}" } else { data };
                 let (domain, service) = name.split_once('.').ok_or("an action has a dot")?;
                 let data = Some(serde_json::from_str(data)?);
-                let call = home.services.call(domain, service, data, None, false);
-                call.await?;
+                // Nobody waits until a rule that is started so is done.
+                let services = home.services.clone();
+                let (domain, service) = (domain.to_owned(), service.to_owned());
+                tokio::spawn(
+                    async move { services.call(&domain, &service, data, None, false).await },
+                );
             }
+            Some(("start", ..)) => home.send("homeassistant_start", json!({})),
+            Some(("stop", ..)) => home.send("homeassistant_stop", json!({})),
             _ => {}
         }
         // Everything that comes of it has its turn before time goes on.
@@ -234,6 +240,15 @@ async fn the_steps_of_a_rule() -> TestResult {
     compare(
         include_str!("courses/steps.txt"),
         include_str!("courses/steps.json"),
+    )
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_triggers_and_conditions_of_a_rule() -> TestResult {
+    compare(
+        include_str!("courses/triggers.txt"),
+        include_str!("courses/triggers.json"),
     )
     .await
 }

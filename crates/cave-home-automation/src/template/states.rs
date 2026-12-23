@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 use minijinja::value::{Enumerator, Object, ObjectRepr, Rest, Value, ValueKind};
 use minijinja::{Environment, Error};
+use serde_json::Value as Json;
 
 use super::dates::Stamp;
 use super::python::{Given, error, is_equal, is_iterable};
@@ -57,13 +58,39 @@ pub fn as_dict(state: &State, clock: &Clock) -> Value {
     let fields = [
         ("entity_id", Value::from(state.entity_id.clone())),
         ("state", Value::from(state.state.clone())),
-        ("attributes", Value::from_serialize(&state.attributes)),
+        ("attributes", attributes(state, clock)),
         ("last_changed", moment(state.last_changed)),
         ("last_reported", moment(state.last_reported)),
         ("last_updated", moment(state.last_updated)),
         ("context", context(&state.context)),
     ];
     fields.into_iter().collect()
+}
+
+/// The attributes of `state`. When a rule or a script has begun the last time
+/// is a point in time there, not a text.
+fn attributes(state: &State, clock: &Clock) -> Value {
+    let one =
+        |(name, value): (&String, &Json)| (name.clone(), of_attribute(state, clock, name, value));
+    state.attributes.iter().map(one).collect()
+}
+
+fn of_attribute(state: &State, clock: &Clock, name: &str, value: &Json) -> Value {
+    let is_moment =
+        name == "last_triggered" && matches!(state.domain.as_str(), "automation" | "script");
+    let moment = value.as_str().filter(|_| is_moment);
+    let moment = moment.and_then(|text| super::dates::stamp_in(text, clock));
+    moment.map_or_else(|| Value::from_serialize(value), Value::from_object)
+}
+
+/// The attribute `name` of the entity `id`.
+fn attribute_of(home: &Home, id: &str, name: &str) -> Result<Option<Value>, Error> {
+    let state = state_of(home, id)?;
+    let clock = there(home)?.clock().clone();
+    Ok(state.and_then(|state| {
+        let value = state.attributes.get(name)?;
+        Some(of_attribute(&state, &clock, name, value))
+    }))
 }
 
 pub fn context(context: &Context) -> Value {
@@ -98,7 +125,7 @@ impl Object for Shown {
         Some(match key.as_str()? {
             "entity_id" => Value::from(state.entity_id.clone()),
             "state" => Value::from(state.state.clone()),
-            "attributes" => Value::from_serialize(&state.attributes),
+            "attributes" => attributes(state, &self.clock),
             "last_changed" => moment(state.last_changed),
             "last_updated" => moment(state.last_updated),
             "last_reported" => moment(state.last_reported),
@@ -235,8 +262,7 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
 
     let states = home.clone();
     let attribute = move |id: &str, name: &str| -> Result<Value, Error> {
-        let state = state_of(&states, id)?;
-        let value = state.and_then(|state| state.attributes.get(name).map(Value::from_serialize));
+        let value = attribute_of(&states, id, name)?;
         Ok(value.unwrap_or_else(|| Value::from(())))
     };
     env.add_function("state_attr", attribute.clone());
@@ -244,8 +270,7 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
 
     let states = home.clone();
     let is_attribute = move |id: &str, name: &str, wanted: Value| -> Result<bool, Error> {
-        let state = state_of(&states, id)?;
-        let value = state.and_then(|state| state.attributes.get(name).map(Value::from_serialize));
+        let value = attribute_of(&states, id, name)?;
         Ok(value.is_some_and(|value| is_equal(&value, &wanted)))
     };
     env.add_function("is_state_attr", is_attribute.clone());

@@ -47,9 +47,13 @@ const OTHER_KINDS: [&str; 10] = [
 /// listen to everything, the second is that everything itself, and nothing
 /// sends the others, which <https://www.home-assistant.io/docs/configuration/events/>
 /// describes. Whoever begins to send one of them takes it off the list.
-const SILENT_EVENTS: [&str; 22] = [
+const SILENT_EVENTS: [&str; 24] = [
     EVENT_STATE_REPORTED,
     MATCH_ALL,
+    // Rules begin to look when these have been told, there as well as here.
+    // `trigger: homeassistant` is for that moment.
+    "homeassistant_start",
+    "homeassistant_started",
     "homeassistant_final_write",
     "homeassistant_close",
     "area_registry_updated",

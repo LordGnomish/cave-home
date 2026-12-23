@@ -692,8 +692,8 @@ fn triggers_that_are_not_possible_yet() {
             "line 5, rule \"A\": reacting to the event `state_reported` is not possible yet",
         ),
         (
-            "trigger: event\nevent_type: homeassistant_close",
-            "line 5, rule \"A\": reacting to the event `homeassistant_close` is not possible yet",
+            "trigger: event\nevent_type: homeassistant_started",
+            "line 5, rule \"A\": reacting to the event `homeassistant_started` is not possible yet",
         ),
     ];
     check(&cases, told_of_trigger);
@@ -717,7 +717,7 @@ fn triggers_that_have_become_possible() {
         format!("{number}below: sensor.outside"),
         "trigger: event\nevent_type: ring\ncontext:\n  user_id: a".to_owned(),
         "trigger: event\nevent_type: ring\nevent_data:\n  button: [1, 2]".to_owned(),
-        "trigger: event\nevent_type: homeassistant_started".to_owned(),
+        "trigger: event\nevent_type: homeassistant_stop".to_owned(),
     ] {
         assert_eq!(told_of_trigger(&good), "1 rules", "{good}");
     }
@@ -735,8 +735,6 @@ fn events_that_nothing_sends() {
         "service_removed",
         "automation_triggered",
         "gate_opened",
-        "homeassistant_start",
-        "homeassistant_started",
         "homeassistant_stop",
     ] {
         let text = format!("trigger: event\nevent_type: {sent}");
@@ -754,6 +752,8 @@ fn events_that_nothing_sends() {
         "floor_registry_updated",
         "homeassistant_close",
         "homeassistant_final_write",
+        "homeassistant_start",
+        "homeassistant_started",
         "label_registry_updated",
         "logbook_entry",
         "repairs_issue_registry_updated",
