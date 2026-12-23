@@ -43,6 +43,11 @@
 //! address. Four of one address may wait, which is forty seconds for the last
 //! one, and 32 altogether. One more is told at once to try again in a moment.
 //!
+//! No page is the answer to a password, because nobody could go back to it
+//! later. After a try that did not succeed the browser is on the page for
+//! signing in again, which says why, once. Nothing that somebody has typed is
+//! on it.
+//!
 //! A browser that has signed in has a cookie with 256 random bits. It stays
 //! signed in, over every restart, until nobody has used it for 90 days: the
 //! hub keeps a hash of the cookie in `portal-sessions.json`. With a new
@@ -86,6 +91,7 @@ mod accept;
 mod action;
 mod answer;
 mod connection;
+mod cookies;
 mod error;
 mod events;
 mod form;
@@ -94,6 +100,7 @@ mod hex;
 mod kept;
 mod language;
 mod limits;
+mod message;
 mod origin;
 mod patience;
 mod portal;

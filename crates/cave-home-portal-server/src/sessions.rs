@@ -30,11 +30,10 @@
 //! yet counts as today, and by the calendar alone nobody is signed out for
 //! good before the hub has run for a while ([`Sessions::end_unused`]).
 
-use crate::hex;
 use crate::limits::{LONGEST_ABSENCE, LONGEST_COOKIE, SESSIONS};
+use crate::{cookies, hex};
 use cave_home_sign_in::random;
 use hyper::HeaderMap;
-use hyper::header::COOKIE;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -68,14 +67,9 @@ impl Cookie {
         random().map(Self)
     }
 
-    /// Those of a request. There may be more than one, because another program
-    /// on the same computer can have given the browser one of the same name.
+    /// Those of a request.
     pub fn of(headers: &HeaderMap) -> Vec<Self> {
-        let values = headers.get_all(COOKIE).iter();
-        values
-            .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
-            .filter_map(|pair| pair.trim_ascii().strip_prefix(NAME.as_bytes()))
-            .filter_map(|rest| rest.strip_prefix(b"="))
+        cookies::values(headers, NAME)
             .filter_map(|value| hex::decode(value).map(Self))
             .collect()
     }

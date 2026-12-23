@@ -627,8 +627,8 @@ async fn the_log_says_from_where_somebody_could_not_sign_in() -> TestResult {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("127.0.0.9"), "{lines:?}");
     assert!(lines[0].contains("could not sign in"), "{lines:?}");
-    let cookie = cookie(&browser)?;
-    for word in ["Großmutter", "sommer", &hub.password, &cookie, "Leselampe"] {
+    let cookie = browser.cookies.get(COOKIE).ok_or("no such cookie")?;
+    for word in ["Großmutter", "sommer", &hub.password, cookie, "Leselampe"] {
         assert!(!lines[0].contains(word), "{lines:?}");
     }
     hub.stop().await
