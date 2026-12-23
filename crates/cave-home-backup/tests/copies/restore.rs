@@ -76,6 +76,26 @@ fn an_old_home_that_an_interrupted_attempt_has_left_is_put_aside() -> TestResult
     Ok(())
 }
 
+/// Two attempts at once would put their homes together in the same place.
+#[test]
+fn one_home_is_restored_at_a_time() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let workshop = scratch.path().join(".new.restoring");
+    fs::create_dir(&workshop)?;
+    // This is all that another attempt does before it begins.
+    let other = fs::File::open(&workshop)?;
+    rustix::fs::flock(&other, rustix::fs::FlockOperation::LockExclusive)?;
+    let to = scratch.path().join("new");
+    let error = order(&to, &file, &key, false).run().err();
+    assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+    assert!(!to.exists());
+    drop(other);
+    restore_to(&to, &file, &key)?;
+    Ok(())
+}
+
 /// What an attempt has left that did not come so far is of no use.
 #[test]
 fn half_a_home_that_an_interrupted_attempt_has_left_goes() -> TestResult {
@@ -97,6 +117,8 @@ fn an_empty_folder_is_a_fresh_one_and_keeps_its_permissions() -> TestResult {
     let file = file_of(&backup.make()?);
     let to = scratch.path().join("new");
     fs::create_dir(&to)?;
+    // A new file system comes with this one.
+    fs::create_dir(to.join("lost+found"))?;
     fs::set_permissions(&to, fs::Permissions::from_mode(0o750))?;
     restore_to(&to, &file, &key)?;
     assert_eq!(tree(&to)?, home_tree(&scratch.home())?);

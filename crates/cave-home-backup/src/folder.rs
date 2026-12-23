@@ -102,8 +102,13 @@ impl Files<'_> {
                 copied.get(*path).copied().flatten() != Some(**stamp)
             };
             let other: Vec<_> = found.iter().filter(is_other).collect();
-            let only_the_last = last.len() == 1 && other.iter().all(|(path, _)| **path == last[0]);
-            if round > 0 && !has_gone && (other.is_empty() || only_the_last) {
+            let is_other = |path: &Path| other.iter().any(|(other, _)| *other == path);
+            let seen = Seen {
+                has_gone,
+                many: other.len(),
+                has_last: last.len() == 1 && is_other(&last[0]),
+            };
+            if round > 0 && seen.fits(last.len()) {
                 return Ok(());
             }
             let has_to_fit = group.has_to_fit(&found);
@@ -251,6 +256,26 @@ impl Files<'_> {
     }
 }
 
+/// What a look at a folder has found that is other than in the copy.
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    /// Something that is in the copy is not there any more.
+    has_gone: bool,
+    /// How many files are other or new.
+    many: usize,
+    /// Whether the only file that was copied since the look before is one of
+    /// them.
+    has_last: bool,
+}
+
+impl Seen {
+    /// Whether the copy is the folder at one moment, after `copied` files were
+    /// copied since the look before. The beginning of this file says why.
+    const fn fits(self, copied: usize) -> bool {
+        !self.has_gone && (self.many == 0 || (copied == 1 && self.many == 1 && self.has_last))
+    }
+}
+
 /// What has become of one file.
 enum One {
     /// It is in the copy. What it was then is not known if it may have changed
@@ -303,4 +328,35 @@ fn is_cache(path: &Path) -> bool {
         Ok(begins)
     });
     read.is_ok_and(|begins| begins == CACHE_BEGINS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Seen;
+
+    #[test]
+    fn a_folder_fits_when_nothing_or_only_the_last_file_is_other() {
+        let seen = |has_gone, many, has_last| Seen {
+            has_gone,
+            many,
+            has_last,
+        };
+        for (seen, copied, fits) in [
+            (seen(false, 0, false), 5, true),
+            (seen(false, 0, false), 0, true),
+            // A log that is written all the time.
+            (seen(false, 1, true), 1, true),
+            // It was one of two that were copied: the other one may have been
+            // copied before it, or after.
+            (seen(false, 1, false), 2, false),
+            // Something else has changed since.
+            (seen(false, 1, false), 1, false),
+            (seen(false, 2, true), 1, false),
+            // What has replaced it may have come unseen.
+            (seen(true, 0, false), 1, false),
+            (seen(true, 1, true), 1, false),
+        ] {
+            assert_eq!(seen.fits(copied), fits, "{seen:?} {copied}");
+        }
+    }
 }

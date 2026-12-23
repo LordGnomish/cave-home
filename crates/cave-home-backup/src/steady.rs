@@ -196,7 +196,7 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// A file of `size` bytes in which somebody counts: first in its first eight
-    /// bytes, then in its last eight, as fast as this computer can, with a break
+    /// bytes, then in its last eight, as fast as this computer can, with a `rest`
     /// now and then. At every moment the two are the same, or the first is one
     /// ahead.
     struct Counted {
@@ -205,7 +205,7 @@ mod tests {
     }
 
     impl Counted {
-        fn new(size: u64) -> io::Result<Self> {
+        fn new(size: u64, rest: Duration) -> io::Result<Self> {
             let name = format!("cave-home-steady-test-{}-{size}", std::process::id());
             let path = std::env::temp_dir().join(name);
             let file = File::create(&path)?;
@@ -219,7 +219,7 @@ mod tests {
                         file.write_all_at(&number.to_be_bytes(), 0)?;
                         file.write_all_at(&number.to_be_bytes(), size - 8)?;
                     }
-                    thread::sleep(Duration::from_millis(20));
+                    thread::sleep(rest);
                 }
                 Ok(())
             });
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_small_file_is_what_it_was_at_one_moment() -> TestResult {
-        let file = Counted::new(SMALL - 8)?;
+        let file = Counted::new(SMALL - 8, Duration::from_millis(20))?;
         let mut steady = 0;
         while !file.writer.is_finished() || steady == 0 {
             let mut source = Source::open(&file.path)?.ok_or("no file")?;
@@ -272,7 +272,9 @@ mod tests {
 
     #[test]
     fn a_large_file_is_what_it_was_at_one_moment() -> TestResult {
-        let file = Counted::new(SMALL + 8)?;
+        let file = Counted::new(SMALL + 8, Duration::ZERO)?;
+        // By now somebody counts.
+        thread::sleep(Duration::from_millis(100));
         loop {
             let mut source = Source::open(&file.path)?.ok_or("no file")?;
             assert!(source.is_steady()?);

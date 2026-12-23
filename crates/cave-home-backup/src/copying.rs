@@ -403,12 +403,15 @@ mod tests {
         order.write(out, parts).map(drop)
     }
 
-    /// Wherever the disk is full, also in the very last bytes.
+    /// Wherever the disk is full, also in the last piece, which is written when
+    /// everything has been said. How long a copy is differs by some hundred
+    /// bytes, because the encryption begins with something made up.
     #[test]
     fn a_disk_without_room_is_said_wherever_that_is() -> Result<(), BackupError> {
         let mut whole = Vec::new();
         write(&mut whole, io::repeat(1))?;
-        for room in (0..whole.len()).step_by(9_973).chain([whole.len() - 1]) {
+        let last = whole.len() - 5_000;
+        for room in (0..last).step_by(9_973).chain([last]) {
             let result = |then| write(&mut Disk { room, then }, io::repeat(1)).err();
             let full = result(Errno::NOSPC);
             assert!(
