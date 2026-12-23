@@ -84,8 +84,9 @@ my %reached = (
         unlink "$folder/probe";
         return $done;
     },
-    # PER_LINUX32
-    'change-personality' => sub { syscall($call{personality}, 8) != -1 },
+    # ADDR_NO_RANDOMIZE. Not every arm64 processor has the 32 bits of
+    # PER_LINUX32.
+    'change-personality' => sub { syscall($call{personality}, 0x0040000) != -1 },
     # A page that can be written and run, of its own, without a file
     'write-code-into-memory' => sub { syscall($call{mmap}, 0, 4096, 7, 0x22, -1, 0) != -1 },
     # PTRACE_ATTACH to a program that is not there: "no such process", not "not
