@@ -813,11 +813,13 @@ impl Reader {
 /// The address `text` up to the name of its server. That is enough to find it in
 /// the file.
 fn shown(text: &str) -> String {
+    const ENDS: [char; 4] = ['/', '\\', '?', '#'];
     if text.contains('@') {
         return "…".to_owned();
     }
-    let start = text.find("://").map_or(0, |at| at + 3);
-    let end = text[start..].find(['/', '?', '#']);
+    let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
+    let start = scheme.map_or(0, |at| at + 3);
+    let end = text[start..].find(ENDS);
     end.map_or_else(
         || text.to_owned(),
         |end| format!("{}/…", &text[..start + end]),
