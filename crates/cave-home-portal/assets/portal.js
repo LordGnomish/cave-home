@@ -399,8 +399,11 @@
       event.preventDefault();
       return;
     }
-    // "Off" and "stop" are not to be undone by what a slider still has to say.
+    // "Off" and "stop" are not to be undone by what a slider still has to say,
+    // and every slider shows at once what has come of them.
     chosen.clear();
+    held.forEach(clearTimeout);
+    held.clear();
     const request = send(form);
     // Not before the request: a browser that cannot make it sends the form.
     event.preventDefault();
@@ -413,21 +416,54 @@
 
   // ---- sliders, colours and lists ----
 
-  // Whether a finger is on the page, and when a key was pressed on a slider or
-  // a list.
+  // Whether a finger or the button of a mouse is down, and when a key was
+  // pressed on a slider or a list.
   let finger = false;
   let typed = 0;
-  for (const [kind, isOn] of [
-    ["mousedown", true],
-    ["touchstart", true],
-    ["mouseup", false],
-    ["touchend", false],
-    ["touchcancel", false],
-  ]) {
-    document.addEventListener(kind, () => {
-      finger = isOn;
+  document.addEventListener("mousedown", () => {
+    finger = true;
+  });
+  document.addEventListener("mouseup", () => {
+    finger = false;
+  });
+
+  // A finger that has come down on a slider, until it slides. The slider goes
+  // there at once, but the finger may only want to scroll the page, so nothing
+  // counts before that is clear.
+  let landed;
+  document.addEventListener("touchstart", ({ target, touches }) => {
+    finger = true;
+    const [{ clientX, clientY }] = touches;
+    const isOnASlider = target.closest("[type=range]");
+    landed = isOnASlider && { field: target, value: target.value, clientX, clientY };
+  });
+  document.addEventListener("touchmove", ({ touches }) => {
+    if (!landed || landed.isScrolling) return;
+    const [{ clientX, clientY }] = touches;
+    const aside = Math.abs(clientX - landed.clientX);
+    if (aside <= Math.abs(clientY - landed.clientY)) return;
+    const { field, value } = landed;
+    landed = undefined;
+    if (field.value !== value) move(field, Boolean(field.dataset.follows));
+  });
+  document.addEventListener("touchend", () => {
+    finger = false;
+    // Not before the slider has said that it was changed.
+    setTimeout(() => {
+      landed = undefined;
     });
-  }
+  });
+  document.addEventListener("touchcancel", () => {
+    finger = false;
+  });
+  // The browser says that the page scrolls. The finger still moves, and the
+  // slider will still say that it was changed. Safari before 13 does not say
+  // it, but its sliders do not go to a finger.
+  document.addEventListener("pointercancel", () => {
+    if (!landed) return;
+    landed.isScrolling = true;
+    landed.field.value = landed.value;
+  });
 
   const fieldOf = (control) => control.querySelector("[type=range], [type=color], select");
 
@@ -517,12 +553,18 @@
   };
 
   // A light follows the finger. Everything else waits until it is let go.
-  for (const kind of ["input", "change"]) {
-    document.addEventListener(kind, ({ target }) => {
-      if (!target.closest(".control")) return;
-      move(target, kind === (target.dataset.follows ? "input" : "change"));
-    });
-  }
+  document.addEventListener("input", ({ target }) => {
+    if (landed || !target.closest(".control")) return;
+    move(target, Boolean(target.dataset.follows));
+  });
+  document.addEventListener("change", ({ target }) => {
+    if (!target.closest(".control") || (landed && landed.isScrolling)) return;
+    // A list has a window of its own, and the finger went up in there.
+    finger = false;
+    // What a light has not heard yet is where a finger came down that did not
+    // move.
+    move(target, Boolean(landed) || !target.dataset.follows);
+  });
 
   // ---- the connection to the home ----
 

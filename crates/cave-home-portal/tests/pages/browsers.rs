@@ -20,14 +20,15 @@ use std::collections::BTreeSet;
 /// Whoever uses something new looks up since when browsers have it, and
 /// enters it here.
 const KNOWN: [&str; 3] = [
-    "( ) [ ] { } ; , : . ... ? = => === !== ! && || + - * / < > >=",
+    "( ) [ ] { } ; , : . ... ? = => === !== ! && || + - * / < <= > >=",
     "async await catch const continue delete else false for if in let new \
      of return true try undefined",
-    "abort AbortController activeElement add addEventListener appendChild \
-     assign body ceil childNodes clear clearTimeout cloneNode close closest \
-     contains content createElement credentials data dataset Date document \
-     DOMParser entries EventSource every fetch filter firstElementChild floor \
-     focus forEach form FormData get getAttribute getAttributeNames getDate \
+    "abort AbortController abs activeElement add addEventListener \
+     appendChild assign body Boolean ceil childNodes clear clearTimeout \
+     clientX clientY cloneNode close closest contains content createElement \
+     credentials data dataset Date document DOMParser entries EventSource \
+     every fetch filter firstElementChild floor focus forEach form FormData \
+     get getAttribute getAttributeNames getDate \
      getElementById has hasAttribute id includes indexOf innerHTML join JSON \
      key length location Map map Math max method min nodeName nodeValue now \
      Number ok onerror onmessage onopen OPEN parse parseFromString pathname \
@@ -35,15 +36,18 @@ const KNOWN: [&str; 3] = [
      querySelectorAll readyState redirected reload remove removeAttribute \
      repeat replace replaceWith Request scrollTo scrollX scrollY Set set \
      setAttribute setInterval setTimeout signal size slice status tabIndex \
-     target text textContent title URL url URLSearchParams value values \
-     visibilityState WeakMap window",
+     target text textContent title touches URL url URLSearchParams value \
+     values visibilityState WeakMap window",
 ];
 
 /// Names in the script that no browser has to know.
-const NOT_NEEDED: [&str; 3] = [
+const NOT_NEEDED: [&str; 5] = [
     // What a message has in it (src/live.rs).
     "entity",
     "html",
+    // What the script remembers of a finger.
+    "field",
+    "isScrolling",
     // Where it is not known, the script puts the page back.
     "preventScroll",
 ];

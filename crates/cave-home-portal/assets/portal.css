@@ -407,10 +407,12 @@ ul {
 
 /* ---- the page of a device ---- */
 
-/* The device itself, and a card for each thing that can be set. */
+/* The device itself, and a card for each thing that can be set: next to each
+   other as soon as each of them has the room it has on a phone. */
 .panel {
   display: grid;
-  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
   gap: 0.625rem;
   margin-top: 0.875rem;
 }
@@ -587,7 +589,7 @@ input[type="range"]::-moz-range-thumb {
 
 .colours {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr));
   gap: 0.625rem;
 }
 
@@ -830,11 +832,6 @@ html:has(.notice:not(:empty)) {
 @media (min-width: 1024px) {
   body {
     --columns: 4;
-  }
-
-  /* A slider is easier to set when it is long. */
-  .panel {
-    --columns: 2;
   }
 
   .room:has(li:nth-child(2)):not(:has(li:nth-child(3))) {
