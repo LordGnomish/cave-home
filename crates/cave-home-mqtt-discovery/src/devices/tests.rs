@@ -469,8 +469,8 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
     let device = devices.first().ok_or("no device")?;
     let lengths = [&device.name, &device.model].map(|text| text.as_ref().map(String::len));
     assert_eq!(lengths, [Some(64), Some(64)]);
-    let id = room.devices.by_entity_id.keys().next().cloned();
-    let id = id.ok_or("no entity")?;
+    let entities = room.home.entities().list();
+    let id = entities.first().ok_or("no entity")?.entity_id.clone();
     let count = |room: &Room| {
         let state = room.home.states().get(&id);
         state.map_or(0, |state| state.attributes.len())
@@ -543,6 +543,31 @@ fn a_home_has_so_many_devices() -> TestResult {
     plug(&mut room, "c", of("a"))?;
     plug(&mut room, "d", json!({}))?;
     assert_eq!(room.devices.held.len(), 3);
+    Ok(())
+}
+
+/// Somebody has removed a plug, and another device has its id now.
+#[test]
+fn a_thing_speaks_only_for_itself() -> TestResult {
+    let folder = Folder::new("removed")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({}))?;
+    room.home.remove_entity("switch.a")?;
+    let other = room.home.add(
+        NewEntity {
+            platform: "other".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "switch".to_owned(),
+            name: "a".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some("switch.a"));
+    room.say("state", "ON", false)?;
+    assert!(room.home.states().is_state("switch.a", "unknown"));
+    room.say("homeassistant/switch/a/config", "", false)?;
+    assert_eq!(other.id().as_deref(), Some("switch.a"));
     Ok(())
 }
 
