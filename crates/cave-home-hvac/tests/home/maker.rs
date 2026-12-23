@@ -474,6 +474,27 @@ async fn an_answer_that_makes_no_sense_changes_nothing() -> TestResult {
     hub.stop().await
 }
 
+/// The maker takes half a minute for an answer about the heat pump, or gives
+/// none. Whoever wants something does not wait behind that.
+#[tokio::test]
+async fn a_command_does_not_wait_behind_a_slow_answer() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| {
+        model.questions.clear();
+        model.mood = Mood::Silent;
+    });
+    portal
+        .until("a question", |model| !model.questions.is_empty())
+        .await?;
+    let began = std::time::Instant::now();
+    hub.call("number.set_value", HOT_WATER, json!({ "value": 55 }))
+        .await?;
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(portal.commands().len(), 1);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn it_can_be_stopped_while_the_maker_says_nothing() -> TestResult {
     let (hub, portal) = signed_in().await?;
