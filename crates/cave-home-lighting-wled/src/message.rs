@@ -209,7 +209,7 @@ impl Part {
             palette: value("pal", 0),
             speed: value("sx", 0),
             intensity: value("ix", 0),
-            temperature: fields.get("cct").and_then(whole),
+            temperature: fields.get("cct").and_then(number),
         };
         Some((id, part))
     }
@@ -293,6 +293,11 @@ impl Names {
         let mut seen = BTreeSet::new();
         let names = self.0.values().map(String::as_str);
         names.filter(|name| seen.insert(*name)).collect()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The same in the order of the alphabet.
@@ -390,13 +395,8 @@ fn line(value: &Value) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-/// The number in `value`, without what is behind the point, and with the
-/// limits of an `u16`.
-fn whole(value: &Value) -> Option<u16> {
-    if let Some(number) = value.as_u64() {
-        return Some(u16::try_from(number).unwrap_or(u16::MAX));
-    }
-    let number = value.as_f64()?;
+/// `number` without what is behind the point, and with the limits of an `u16`.
+pub(crate) fn whole(number: f64) -> u16 {
     // The largest one that is not beyond it.
     let (mut low, mut high) = (0, u16::MAX);
     while low < high {
@@ -407,10 +407,15 @@ fn whole(value: &Value) -> Option<u16> {
             high = middle - 1;
         }
     }
-    Some(low)
+    low
+}
+
+/// The number in `value`.
+fn number(value: &Value) -> Option<u16> {
+    value.as_f64().map(whole)
 }
 
 /// The same with the limits of a byte.
 fn byte(value: &Value) -> Option<u8> {
-    whole(value).map(|number| u8::try_from(number).unwrap_or(u8::MAX))
+    number(value).map(|number| u8::try_from(number).unwrap_or(u8::MAX))
 }

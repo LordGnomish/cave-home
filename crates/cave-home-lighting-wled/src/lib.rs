@@ -67,6 +67,8 @@ pub mod change;
 pub mod color;
 pub mod command;
 pub mod effect;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod json;
 pub mod label;
 pub mod message;
