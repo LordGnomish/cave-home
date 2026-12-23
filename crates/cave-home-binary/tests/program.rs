@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -141,85 +141,120 @@ const SAVED: &str = "what your home knows about its devices and rooms is saved";
 /// free ports in the meantime.
 const ATTEMPTS: usize = 20;
 
+/// The program, as soon as devices can connect. Its output belongs to the test.
+struct Started {
+    program: Child,
+    output: BufReader<ChildStdout>,
+    /// What it has printed so far.
+    printed: String,
+    /// Where the devices connect.
+    devices: String,
+}
+
+impl Started {
+    /// `cave-home server` with its data in `data_dir`, on 127.0.0.1.
+    fn server(data_dir: &Path) -> Result<Self, TestError> {
+        for _ in 0..ATTEMPTS {
+            let (port, device_port) = free_ports()?;
+            let mut program = server(data_dir, port, device_port)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            let mut output = BufReader::new(program.stdout.take().ok_or("no output")?);
+            let mut printed = String::new();
+            let mut line = String::new();
+            while output.read_line(&mut line)? > 0 {
+                printed.push_str(&line);
+                if line.contains("your devices can connect") {
+                    let mut words = line.split_whitespace();
+                    let devices = words.find(|word| word.starts_with("127.0.0.1:"));
+                    let devices = devices.ok_or("no address")?.to_owned();
+                    return Ok(Self {
+                        program,
+                        output,
+                        printed,
+                        devices,
+                    });
+                }
+                line.clear();
+            }
+            // It ended before that: a port was taken after all.
+            let message = refused(&program.wait_with_output()?);
+            assert!(message.contains("already in use"), "{message}");
+        }
+        Err("no two free ports".into())
+    }
+}
+
+/// Ask `program` to end, as an init system does.
+fn terminate(program: &Child) -> TestResult {
+    let killed = Command::new("kill")
+        .args(["-s", "TERM", &program.id().to_string()])
+        .status()?;
+    assert!(killed.success());
+    Ok(())
+}
+
 #[test]
 fn a_signal_stops_the_program_in_order_and_the_password_is_never_printed() -> TestResult {
     let data_dir = Scratch::new()?;
-    for _ in 0..ATTEMPTS {
-        let (port, device_port) = free_ports()?;
-        let mut child = server(data_dir.path(), port, device_port)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let stdout = child.stdout.take().ok_or("no output")?;
-        let mut stdout = BufReader::new(stdout);
-        // Up to the line that says that devices can connect.
-        let mut printed = String::new();
-        let mut ready = None;
-        while ready.is_none() {
-            let mut line = String::new();
-            if stdout.read_line(&mut line)? == 0 {
-                break;
-            }
-            if line.contains("your devices can connect") {
-                ready = line
-                    .split_whitespace()
-                    .find(|word| word.starts_with("127.0.0.1:"))
-                    .map(str::to_owned);
-            }
-            printed.push_str(&line);
+    let mut home = Started::server(data_dir.path())?;
+    // A device that has connected and not said anything yet.
+    let mut device = TcpStream::connect(&home.devices)?;
+
+    terminate(&home.program)?;
+    let mut printed = home.printed;
+    home.output.read_to_string(&mut printed)?;
+    let output = home.program.wait_with_output()?;
+    printed.push_str(&String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{:?}: {printed}", output.status);
+    let mut rest = Vec::new();
+    let _ = device.read_to_end(&mut rest);
+    assert_eq!(rest, [0_u8; 0]);
+
+    // Where the sign-in is, and not what it is.
+    let path = data_dir.path().join(FILE_NAME);
+    assert!(printed.contains(&*path.to_string_lossy()), "{printed}");
+    let sign_in = fs::read_to_string(&path)?;
+    let password = sign_in
+        .lines()
+        .find_map(|line| line.strip_prefix("password: "))
+        .ok_or("no password in the file")?;
+    assert!(!printed.contains(password));
+
+    // The devices come after the parts they rely on, and go before them. The
+    // home itself relies on the devices.
+    let position = |text: &str| {
+        printed
+            .find(text)
+            .ok_or_else(|| format!("`{text}` was not printed: {printed}"))
+    };
+    assert!(position("apiserver listening")? < position("your devices can connect")?);
+    assert!(position("your devices can connect")? < position(KEPT)?);
+    assert!(position(KEPT)? < position(SAVED)?);
+    assert!(position(SAVED)? < position("your devices are disconnected")?);
+    assert!(position("your devices are disconnected")? < position("apiserver drained")?);
+    assert!(position("apiserver drained")? < position("home stopped cleanly")?);
+    for line in printed.lines().filter(|line| line.contains("your devices")) {
+        for word in TECHNICAL {
+            assert!(!line.to_ascii_lowercase().contains(word), "{line}");
         }
-        let Some(address) = ready else {
-            // It ended before that: a port was taken after all.
-            let message = refused(&child.wait_with_output()?);
-            assert!(message.contains("already in use"), "{message}");
-            continue;
-        };
-        // A device that has connected and not said anything yet.
-        let mut device = TcpStream::connect(address)?;
-
-        let killed = Command::new("kill")
-            .args(["-s", "TERM", &child.id().to_string()])
-            .status()?;
-        assert!(killed.success());
-        stdout.read_to_string(&mut printed)?;
-        let output = child.wait_with_output()?;
-        printed.push_str(&String::from_utf8_lossy(&output.stderr));
-        assert!(output.status.success(), "{:?}: {printed}", output.status);
-        let mut rest = Vec::new();
-        let _ = device.read_to_end(&mut rest);
-        assert_eq!(rest, [0_u8; 0]);
-
-        // Where the sign-in is, and not what it is.
-        let path = data_dir.path().join(FILE_NAME);
-        assert!(printed.contains(&*path.to_string_lossy()), "{printed}");
-        let sign_in = fs::read_to_string(&path)?;
-        let password = sign_in
-            .lines()
-            .find_map(|line| line.strip_prefix("password: "))
-            .ok_or("no password in the file")?;
-        assert!(!printed.contains(password));
-
-        // The devices come after the parts they rely on, and go before them.
-        // The home itself relies on the devices.
-        let position = |text: &str| {
-            printed
-                .find(text)
-                .ok_or_else(|| format!("`{text}` was not printed: {printed}"))
-        };
-        assert!(position("apiserver listening")? < position("your devices can connect")?);
-        assert!(position("your devices can connect")? < position(KEPT)?);
-        assert!(position(KEPT)? < position(SAVED)?);
-        assert!(position(SAVED)? < position("your devices are disconnected")?);
-        assert!(position("your devices are disconnected")? < position("apiserver drained")?);
-        assert!(position("apiserver drained")? < position("home stopped cleanly")?);
-        for line in printed.lines().filter(|line| line.contains("your devices")) {
-            for word in TECHNICAL {
-                assert!(!line.to_ascii_lowercase().contains(word), "{line}");
-            }
-        }
-        return Ok(());
     }
-    Err("no two free ports".into())
+    Ok(())
+}
+
+/// As in `cave-home run | tee log.txt`, where Ctrl-C ends `tee` as well: the
+/// program has things to say, and nobody reads them.
+#[test]
+fn a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let home = Started::server(data_dir.path())?;
+    drop(home.output);
+    terminate(&home.program)?;
+    let output = home.program.wait_with_output()?;
+    assert_eq!(String::from_utf8(output.stderr)?, "");
+    assert!(output.status.success(), "{:?}", output.status);
+    Ok(())
 }
 
 // ---- a program with room for few connections --------------------------------------
@@ -449,10 +484,7 @@ impl Home {
     /// Send the program SIGTERM, and expect it to stop in order. Returns
     /// everything it has printed.
     fn stop(mut self) -> Result<Vec<String>, TestError> {
-        let killed = Command::new("kill")
-            .args(["-s", "TERM", &self.program.id().to_string()])
-            .status()?;
-        assert!(killed.success());
+        terminate(&self.program)?;
         self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
         self.wait_for("apiserver drained")?;
