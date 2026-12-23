@@ -426,6 +426,9 @@ impl Line {
 
     /// There is no connection because of `trouble`.
     fn failed(&mut self, trouble: Trouble) {
+        if let State::Open { link, .. } = &mut self.state {
+            link.say_the_rest();
+        }
         let was_open = match &self.state {
             State::Open {
                 since: Some(since), ..

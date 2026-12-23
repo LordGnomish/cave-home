@@ -260,7 +260,7 @@ fn a_frame_nobody_acknowledges_is_sent_twice_and_then_the_tunnel_ends() -> TestR
     talk.wants(1, telegram(1)?);
     talk.wants(2, telegram(2)?);
     let frame = sent(0, telegram(1)?)?;
-    assert_eq!(talk.said(), [frame.clone()]);
+    assert_eq!(talk.said(), std::slice::from_ref(&frame));
     talk.waits(999);
     assert_eq!(talk.said(), []);
     // The ack of another frame is none.

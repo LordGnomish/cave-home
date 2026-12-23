@@ -191,14 +191,14 @@ impl Tunnel {
     /// The interface has said `frame`.
     pub fn hear(&mut self, frame: Frame, now: Instant) {
         match self.state {
-            State::Asked { .. } => self.hear_answer(frame, now),
+            State::Asked { .. } => self.hear_answer(&frame, now),
             State::Open { channel, .. } => self.hear_open(channel, frame, now),
             State::Leaving { .. } => self.hear_leaving(&frame),
             State::Closed => {}
         }
     }
 
-    fn hear_answer(&mut self, frame: Frame, now: Instant) {
+    fn hear_answer(&mut self, frame: &Frame, now: Instant) {
         match frame {
             Frame::ConnectResponse {
                 channel,
@@ -207,14 +207,14 @@ impl Tunnel {
             } => {
                 self.data = (!data.is_route_back()).then_some(data.address);
                 self.state = State::Open {
-                    channel,
+                    channel: *channel,
                     heartbeat: Heartbeat::Next(now + self.times.heartbeat),
                 };
-                self.news.push_back(News::Open(address));
+                self.news.push_back(News::Open(*address));
             }
             Frame::ConnectResponse { status, .. } => self.end(match status {
                 Status::NoMoreConnections | Status::NoMoreUniqueConnections => Trouble::Full,
-                other => Trouble::Refused(other),
+                other => Trouble::Refused(*other),
             }),
             Frame::Secured => self.end(Trouble::Secured),
             _ => {}

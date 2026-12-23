@@ -175,14 +175,35 @@ impl Link {
         }
     }
 
+    /// What has happened. In routing a telegram is sent when the network has
+    /// taken it, so there is no news before that.
     pub fn news(&mut self) -> Option<News> {
-        self.talk.queues().1.pop_front()
+        match &mut self.talk {
+            Talk::Routing(routing) if !routing.out.is_empty() => None,
+            talk => talk.queues().1.pop_front(),
+        }
     }
 
     pub fn close(&mut self) {
         match &mut self.talk {
             Talk::Tunnel(tunnel) => tunnel.close(Instant::now()),
             Talk::Routing(routing) => routing.news.push_back(News::Over),
+        }
+    }
+
+    /// Send what is left without waiting: a goodbye, before the socket goes.
+    pub fn say_the_rest(&mut self) {
+        let (out, _) = self.talk.queues();
+        for Out { frame, to } in out.drain(..) {
+            let bytes = frame.encode().unwrap_or_default();
+            // If the network does not take it, nobody hears it anyway.
+            let _ = match &self.socket {
+                Socket::Udp { socket, peer, .. } => {
+                    socket.try_send_to(&bytes, to.unwrap_or(*peer).into())
+                }
+                Socket::Tcp { write, outbox, .. } if outbox.is_empty() => write.try_write(&bytes),
+                Socket::Tcp { .. } => return,
+            };
         }
     }
 
@@ -297,7 +318,7 @@ impl Socket {
                 }
                 match next_frame(inbox) {
                     Ok(None) => {}
-                    Ok(Some(frame)) => return frame.map_or(Brought::Nothing, Brought::Frame),
+                    Ok(Some(frame)) => return Brought::Frame(frame),
                     Err(trouble) => return Brought::Broken(trouble),
                 }
                 let mut buffer = [0; DATAGRAM];
@@ -323,15 +344,19 @@ impl Socket {
     }
 }
 
-/// Take the first frame out of `inbox` if it is there as a whole. One that
-/// cannot be read is `Some(None)`: what comes after it can be.
-fn next_frame(inbox: &mut Vec<u8>) -> Result<Option<Option<Frame>>, Trouble> {
-    let length = Frame::length(inbox).map_err(|_| Trouble::OutOfStep)?;
-    let Some(length) = length.filter(|length| *length <= inbox.len()) else {
-        return Ok(None);
-    };
-    let frame: Vec<u8> = inbox.drain(..length).collect();
-    Ok(Some(Frame::decode(&frame).ok()))
+/// Take the first frame out of `inbox` that is there as a whole. One that
+/// cannot be read is passed over: what comes after it can be.
+fn next_frame(inbox: &mut Vec<u8>) -> Result<Option<Frame>, Trouble> {
+    loop {
+        let length = Frame::length(inbox).map_err(|_| Trouble::OutOfStep)?;
+        let Some(length) = length.filter(|length| *length <= inbox.len()) else {
+            return Ok(None);
+        };
+        let frame: Vec<u8> = inbox.drain(..length).collect();
+        if let Ok(frame) = Frame::decode(&frame) {
+            return Ok(Some(frame));
+        }
+    }
 }
 
 /// A socket in the group of `group`, together with everybody else on this
