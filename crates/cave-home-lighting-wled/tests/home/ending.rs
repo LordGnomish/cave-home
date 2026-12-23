@@ -110,23 +110,22 @@ fn an_adapter_needs_something_to_run_on() -> TestResult {
 
 #[test]
 fn an_address_is_what_a_person_writes() -> TestResult {
-    for (text, host, port, written) in [
-        ("192.0.2.10", "192.0.2.10", 80, "192.0.2.10"),
-        (" http://192.0.2.10/ ", "192.0.2.10", 80, "192.0.2.10"),
-        (
-            "Strip.example.net:8080",
-            "strip.example.net",
-            8080,
-            "strip.example.net:8080",
-        ),
-        ("192.0.2.10:80", "192.0.2.10", 80, "192.0.2.10"),
-        ("[2001:db8::7]", "2001:db8::7", 80, "[2001:db8::7]"),
-        ("[2001:db8::7]:81", "2001:db8::7", 81, "[2001:db8::7]:81"),
+    for (text, host, port) in [
+        ("192.0.2.10", "192.0.2.10", 80),
+        ("http://192.0.2.10/", "192.0.2.10", 80),
+        ("Strip.example.net:8080", "strip.example.net", 8080),
+        ("192.0.2.10:80", "192.0.2.10", 80),
+        ("[2001:db8::7]", "2001:db8::7", 80),
+        ("[2001:db8::7]:81", "2001:db8::7", 81),
     ] {
-        let address: Address = text.parse()?;
+        let address: Address = format!(" {text}\n").parse()?;
         assert_eq!((address.host(), address.port()), (host, port), "{text}");
-        assert_eq!(address.to_string(), written);
+        assert_eq!(address.to_string(), text);
     }
+    // Two ways to write one place.
+    let written = ["192.0.2.10", "http://192.0.2.10:80/"];
+    let [one, other] = written.map(str::parse::<Address>);
+    assert_eq!(one?, other?);
     for text in [
         "",
         "http://",

@@ -3,7 +3,7 @@
 
 use crate::strip::{Says, Strip, television};
 use crate::support::{Hub, TestError, TestResult, quick, within};
-use cave_home_lighting_wled::home::Pace;
+use cave_home_lighting_wled::home::{Pace, Wled, WledConfig};
 use parking_lot::Mutex;
 use std::fmt;
 use std::sync::Arc;
@@ -147,6 +147,30 @@ async fn a_strip_that_never_has_time_is_named_as_one() -> TestResult {
     strip.is_well();
     let line = log.line(2).await?;
     assert!(line.ends_with("is there now"), "{line}");
+    hub.stop().await
+}
+
+/// Whoever reads the log looks for the address in the file they have written, and
+/// what they have there as a secret can be found in a line and taken out of it.
+#[tokio::test]
+async fn a_strip_is_named_by_its_address_as_it_is_written() -> TestResult {
+    let (log, _listening) = Log::new();
+    let strip = Strip::plug_in(television()).await?;
+    strip.says("/json/si", Says::Text(503, String::new()));
+    let mut hub = Hub::empty()?;
+    let written = format!("http://{}/", strip.address);
+    let config = WledConfig {
+        devices: vec![written.parse()?],
+        pace: quick(),
+        ..WledConfig::default()
+    };
+    hub.adapter = Some(Wled::start(config, &hub.home)?);
+    let named = format!("the light strip at {written} ");
+    let line = log.line(1).await?;
+    assert!(line.starts_with(&named), "{line}");
+    strip.is_well();
+    assert_eq!(log.line(2).await?, format!("{named}is there now"));
+    hub.until_it_is("light.television", "on").await?;
     hub.stop().await
 }
 

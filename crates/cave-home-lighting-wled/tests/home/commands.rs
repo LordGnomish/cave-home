@@ -468,7 +468,10 @@ async fn a_saved_look_is_not_chosen_twice() -> TestResult {
     let presets = "select.kitchen_preset";
     let dinner = json!({ "option": "Dinner" });
     hub.until_it_is(presets, "unknown").await?;
-    for (told, says) in [Says::Raw(Vec::new()), breaks_off()].into_iter().enumerate() {
+    for (told, says) in [Says::Raw(Vec::new()), breaks_off()]
+        .into_iter()
+        .enumerate()
+    {
         strip.says_once("/json/state", says);
         let why = hub
             .refused("select.select_option", presets, dinner.clone())

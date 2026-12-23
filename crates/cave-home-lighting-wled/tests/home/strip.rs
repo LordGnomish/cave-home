@@ -362,6 +362,10 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
     let what = format!("{method} {path}");
     shared.asked.lock().push((what.clone(), body.clone()));
     shared.asked_now.notify_waiters();
+    let own = stream.local_addr().ok()?.to_string();
+    if header(&head, "host") != Some(&*own) {
+        return write(&mut stream, 400, "somebody else").await;
+    }
     // It has room for a few connections, and the home is to leave them free.
     let is_line = path == "/ws";
     if !is_line && header(&head, "connection") != Some("close") {
