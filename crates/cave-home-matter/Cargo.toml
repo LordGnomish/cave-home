@@ -23,10 +23,18 @@ commit  = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
 subpath = "src/"
 
 [dependencies]
+# The cryptography of Matter is not written here: P-256, AES-CCM, SHA-256 and
+# what is built on it come from RustCrypto. 0.13, 0.5 and 0.8 are the last ones
+# that fit the `sha2` of the workspace and Rust 1.85.
+aes         = "0.8"
 async-trait = "0.1"
+ccm         = "0.5"
 hkdf        = "0.12"
 hmac        = "0.12"
+p256        = { version = "0.13", features = ["ecdsa", "ecdh"] }
 parking_lot = "0.12"
+# The digits on the box become a key.
+pbkdf2      = "0.12"
 rand        = "0.8"
 sha2        = "0.10"
 thiserror   = "2"
