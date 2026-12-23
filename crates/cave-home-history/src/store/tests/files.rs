@@ -20,7 +20,12 @@ fn state(entity: &str, at: i64, tenths: i64) -> Op {
 }
 
 fn new_log(disk: &TestDisk) -> Log {
-    Log::new(Arc::new(disk.clone()), Arc::new(AtomicU64::new(1)), 1)
+    Log::new(
+        Arc::new(disk.clone()),
+        Arc::new(AtomicU64::new(1)),
+        1 << 20,
+        1,
+    )
 }
 
 /// The operations in the only log on `disk`.
@@ -125,6 +130,7 @@ fn about(number: u64) -> About {
         number,
         first_day: 20_000,
         days: 1,
+        present: 1,
         level: 1,
         is_sealed: true,
         source: 7,

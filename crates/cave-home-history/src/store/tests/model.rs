@@ -57,6 +57,11 @@ impl Model {
         states.map(entry).collect()
     }
 
+    /// The state at the time `at`, if there was one.
+    fn known(&self, id: &str, at: i64) -> Option<Standing> {
+        self.standing(id, at).filter(|s| s.value != Value::Nothing)
+    }
+
     /// The state at the time `at`, and the last number up to there.
     pub fn standing(&self, id: &str, at: i64) -> Option<Standing> {
         let states = self.states(id, 0, at + 1);
@@ -68,11 +73,13 @@ impl Model {
         })
     }
 
+    /// What a number did on a day, or in an hour, or in the part of it up to
+    /// `to`.
     pub fn sum(&self, id: &str, from: i64, to: i64, meter: Meter) -> Sum {
         let before = self.standing(id, from - 1);
         let states = self.states(id, from, to);
         let mut sum = Sum::default();
-        for window in windows_of(before.as_ref(), &states, (from, to), to - from, meter) {
+        for window in windows_of(before.as_ref(), &states, (from, to), DAY, meter) {
             sum.add(&window);
         }
         sum
@@ -143,10 +150,10 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
     let detail = (today - 2) * DAY;
     for id in IDS {
         // The details of the last days.
-        let found = history.states(&[id], detail, now)?;
+        let found = history.states(&[id], detail, now);
         let expected = model.states(id, detail, now);
         assert_eq!(found[0].changes, expected, "{id} at {now}");
-        let before = model.standing(id, detail - 1);
+        let before = model.known(id, detail - 1);
         let since = |s: &Standing| Entry {
             at: s.since,
             value: s.value.clone(),
@@ -166,11 +173,11 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
                 .filter(|e| e.value.number().is_none())
                 .collect()
         };
-        let found = history.states(&[id], START, now)?.remove(0).changes;
+        let found = history.states(&[id], START, now).remove(0).changes;
         assert_eq!(words(found), words(model.states(id, START, now)), "{id}");
         for at in (START..now).step_by(29 * 3_600_000 + 1) {
-            let found = history.state_at(id, at)?;
-            let expected = model.standing(id, at);
+            let found = history.state_at(id, at);
+            let expected = model.known(id, at);
             let is_word = expected.as_ref().is_none_or(|s| s.value.number().is_none());
             if is_word || at >= detail {
                 let found = found.map(|f| (f.since, f.value, f.is_average));
@@ -184,7 +191,12 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
                 let sum = model.sum(id, hour, (hour + 3_600_000).min(now), meter(id));
                 let found = found
                     .and_then(|f| f.value.number())
-                    .ok_or("no number")?
+                    .ok_or_else(|| {
+                        format!(
+                            "no number of {id} at {at}: {:?} {expected:?}",
+                            history.state_at(id, at)
+                        )
+                    })?
                     .value();
                 assert!(
                     found >= sum.smallest - 0.01 && found <= sum.largest + 0.01,
@@ -195,7 +207,7 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
     }
     let utc = Zone::utc();
     for id in ["sensor.energy", "sensor.bath"] {
-        let days = history.statistics(&[id], START, now, Period::Day, &utc)?;
+        let days = history.statistics(&[id], START, now, Period::Day, &utc);
         let mut days = days[0].1.iter().peekable();
         for day in START / DAY..=today {
             let (from, to) = (day * DAY, ((day + 1) * DAY).min(now));
@@ -269,7 +281,7 @@ fn it_knows_what_a_simple_list_knows() -> TestResult {
             }
         }
         history.tidy(now + DAY, true)?;
-        compare(&history, &model, now)?;
+        compare(&history, &model, now + DAY)?;
         // Old days are in few files.
         assert!(disk.names().len() < 25, "{:?}", disk.names());
     }

@@ -68,7 +68,11 @@ pub struct About {
     pub number: u64,
     /// The first day in it, in days since 1970 in UTC.
     pub first_day: i64,
+    /// 64 at most.
     pub days: i64,
+    /// Of which of them there is something in it: a bit for each day, the
+    /// lowest one for the first.
+    pub present: u64,
     /// How often its content has been put together from smaller ones.
     pub level: u8,
     /// Whether the days are over, and [`Listed::opening`] and
@@ -91,6 +95,20 @@ impl About {
 
     pub const fn last_day(&self) -> i64 {
         self.first_day + self.days - 1
+    }
+
+    /// The days of which there is something in it.
+    pub fn present_days(&self) -> impl Iterator<Item = i64> {
+        let present = self.present;
+        let days = (self.first_day..).zip(0..u64::BITS);
+        days.filter(move |(_, bit)| (present >> bit) & 1 == 1)
+            .map(|(day, _)| day)
+    }
+
+    /// Say that there is something of `day` in it.
+    pub fn add_day(&mut self, day: i64) {
+        let bit = u32::try_from(day - self.first_day).unwrap_or(u32::MAX);
+        self.present |= 1_u64.checked_shl(bit).unwrap_or(0);
     }
 }
 
@@ -322,6 +340,7 @@ impl<'a> SegmentWriter<'a> {
         index.unsigned(about.number);
         index.signed(about.first_day);
         index.signed(about.days);
+        index.unsigned(about.present);
         index.0.push(about.level);
         index.0.push(u8::from(about.is_sealed));
         index.unsigned(about.source);
@@ -512,6 +531,7 @@ fn read_index(bytes: &mut ByteReader<'_>) -> Option<Index> {
         number: bytes.unsigned()?,
         first_day: bytes.signed()?,
         days: bytes.signed()?,
+        present: bytes.unsigned()?,
         level: bytes.byte()?,
         is_sealed: bytes.byte()? == 1,
         source: bytes.unsigned()?,

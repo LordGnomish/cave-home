@@ -85,13 +85,16 @@ fn power_cut(number: u64, days: &[(i64, Vec<Vec<Change>>)]) -> Result<bool, Box<
             .last()
             .map(|change| (change.entity_id.clone(), change.at));
         let (id, at) = last.ok_or("an empty part")?;
-        let found = history.states(&[&id], at, at + 1)?;
+        let found = history.states(&[&id], at, at + 1);
         if !found[0].changes.is_empty() {
             part.iter().for_each(|change| with_last.add(change));
         }
     }
     let now = with_last.0.values().filter_map(|s| s.keys().last()).max();
     let now = now.map_or(START, |last| last + 1);
+    // The days that were over were known to be over.
+    let over = place.0 + usize::from(place.1 == days[place.0].1.len());
+    let now = now.max(over.checked_sub(1).map_or(START, |day| days[day].0));
     compare(&history, &with_last, now)?;
     assert!(disk.names().iter().all(|name| !name.contains("damaged")));
     drop(history);

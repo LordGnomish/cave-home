@@ -24,10 +24,6 @@ const MARK: [u8; 2] = [0xCA, 0x5E];
 /// The mark, the length of the content, the checksum and the number.
 const RECORD: usize = 18;
 
-/// The room a log takes at once. It is written full of zeros first, so that
-/// what is added to it later needs no change in the lists of the file system:
-/// that would be several writes more, every second.
-const ROOM: usize = 1 << 20;
 /// Zeros that are written at once.
 const ZEROS: usize = 1 << 16;
 /// The most that goes into one record.
@@ -88,6 +84,10 @@ struct Current {
 #[derive(Debug)]
 pub struct Log {
     disk: Arc<dyn Disk>,
+    /// The room a log takes at once. It is written full of zeros first, so
+    /// that what is added to it later needs no change in the lists of the
+    /// file system: that would be several writes more, every second.
+    room: usize,
     /// The number for the next file of the store.
     numbers: Arc<AtomicU64>,
     current: Option<Current>,
@@ -103,10 +103,11 @@ pub struct Log {
 }
 
 impl Log {
-    pub fn new(disk: Arc<dyn Disk>, numbers: Arc<AtomicU64>, record: u64) -> Self {
+    pub fn new(disk: Arc<dyn Disk>, numbers: Arc<AtomicU64>, room: usize, record: u64) -> Self {
         let number = numbers.fetch_add(1, Ordering::Relaxed);
         Self {
             disk,
+            room,
             numbers,
             current: None,
             waiting: VecDeque::new(),
@@ -208,7 +209,7 @@ impl Log {
 
     /// The next file, with room for `len` bytes and more.
     fn create(&mut self, len: usize, keep_free: u64) -> Result<Current> {
-        let size = ROOM.max(HEADER + len);
+        let size = self.room.max(HEADER + len);
         if self.disk.free()? < keep_free.saturating_add(size as u64) {
             return Err(ErrorKind::StorageFull.into());
         }
