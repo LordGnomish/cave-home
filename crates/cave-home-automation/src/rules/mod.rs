@@ -72,6 +72,13 @@
 //! would make a number. Where such a text can really mean two things (`on`
 //! among the data of an action, `delay: 5:00`, `code: 0123`), the person is
 //! asked.
+//!
+//! # Templates
+//!
+//! They give the answers they give in Home Assistant. A state is a text there
+//! as well, so `states('sensor.cellar') > 65` is told: `| float(0)` makes a
+//! number of it. What cannot be seen without the states ends in an error when
+//! the template runs, and a condition with an error is not met.
 
 mod conditions;
 mod findings;

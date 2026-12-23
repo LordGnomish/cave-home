@@ -5,20 +5,24 @@
 //! `reqwest` + rustls.
 //!
 //! The Hue bridge exposes the v2 API at `https://<bridge>/clip/v2/...` behind a
-//! **self-signed** certificate generated on the bridge itself (no Hue cloud is
-//! involved — everything is LAN-local). Authentication is a single
-//! `hue-application-key` header carrying the key the bridge minted at pairing
-//! time. This module wires those facts into a concrete client so the
-//! controllers in [`super::controllers`] can talk to a real bridge.
+//! certificate of its own, which has to be the one it had when it was paired
+//! ([`crate::tls`]). Authentication is a single `hue-application-key` header
+//! carrying the key the bridge minted at pairing time. No request goes through
+//! a proxy or follows a redirect, and none waits without a limit.
 //!
 //! Gated behind the default-on `runtime` feature; with it off the crate is a
 //! pure, dependency-light core tested against in-process stubs.
 
 use crate::errors::{HueError, HueResult};
+use crate::tls::BridgeCertificate;
 use crate::v2::controllers::base::{V2Envelope, V2Request};
 use async_trait::async_trait;
-use reqwest::{Client, Method};
+use reqwest::{Client, Method, Url};
 use serde_json::Value;
+use std::fmt;
+use std::net::Ipv6Addr;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// CLIP-v2 path prefix shared by every resource endpoint.
 const CLIP_V2_PREFIX: &str = "clip/v2";
@@ -27,27 +31,77 @@ const CLIP_V2_PREFIX: &str = "clip/v2";
 /// Source: Hue developer-portal "Authentication" — `hue-application-key`.
 pub const APP_KEY_HEADER: &str = "hue-application-key";
 
+/// How long the bridge has to take a connection.
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long the bridge has for a whole answer. Home Assistant waits as long
+/// for the first one (`components/hue/bridge.py`, release 2026.5.2).
+pub(crate) const ANSWER_LIMIT: Duration = Duration::from_secs(10);
+
+/// After how much silence the operating system asks whether the other end is
+/// still there, and how often it does before it gives up on it.
+const KEEP_ALIVE: Duration = Duration::from_secs(10);
+const KEEP_ALIVE_TRIES: u32 = 3;
+
+/// The longest answer that is read. Everything a full bridge knows is a small
+/// part of it.
+const LONGEST_ANSWER: usize = 16 * 1024 * 1024;
+
 /// A live [`V2Request`] transport pointed at one Hue bridge.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ReqwestTransport {
     client: Client,
     base_url: String,
     app_key: String,
 }
 
+/// Without the key.
+impl fmt::Debug for ReqwestTransport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReqwestTransport")
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `https://` and `host`, which is an address or a name, with a port or not,
+/// and nothing else.
+pub(crate) fn base_url(host: &str) -> HueResult<String> {
+    let host = host.trim();
+    let host = host
+        .parse::<Ipv6Addr>()
+        .map_or_else(|_| host.to_owned(), |address| format!("[{address}]"));
+    let is_plain = !host.contains(['/', '\\', '?', '#', '@']);
+    Url::parse(&format!("https://{host}/"))
+        .ok()
+        .filter(|url| is_plain && url.has_host())
+        .map(|url| format!("https://{}", url.authority()))
+        .ok_or_else(|| HueError::Transport(format!("`{host}` is no address")))
+}
+
 impl ReqwestTransport {
-    /// Connect to a bridge over HTTPS on the LAN, accepting its self-signed
-    /// certificate. The bridge mints this cert itself; there is no public CA in
-    /// the chain, so standard verification would always fail. Traffic never
-    /// leaves the local network.
-    pub fn new(host: &str, app_key: &str) -> HueResult<Self> {
+    /// The way to the bridge at `host`, over HTTPS and only as long as the
+    /// bridge has this `certificate`. Without an `app_key` it can be paired and
+    /// nothing else.
+    pub fn new(host: &str, app_key: &str, certificate: &Arc<BridgeCertificate>) -> HueResult<Self> {
+        let base_url = base_url(host)?;
+        let tls = certificate
+            .client()
+            .map_err(|e| HueError::Transport(format!("tls: {e}")))?;
         let client = Client::builder()
-            .danger_accept_invalid_certs(true)
+            .use_preconfigured_tls(tls)
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_LIMIT)
+            .tcp_keepalive(KEEP_ALIVE)
+            .tcp_keepalive_interval(KEEP_ALIVE)
+            .tcp_keepalive_retries(KEEP_ALIVE_TRIES)
             .build()
             .map_err(|e| HueError::Transport(format!("client build: {e}")))?;
         Ok(Self {
             client,
-            base_url: format!("https://{host}"),
+            base_url,
             app_key: app_key.to_string(),
         })
     }
@@ -97,12 +151,33 @@ impl ReqwestTransport {
         &self.client
     }
 
-    fn url(&self, path: &str) -> String {
-        format!(
-            "{}/{CLIP_V2_PREFIX}/{}",
-            self.base_url,
-            path.trim_start_matches('/')
-        )
+    /// One request for `path` behind the address of the bridge, with the key
+    /// if there is one. Returns the status and the text of the answer.
+    pub(crate) async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> HueResult<(u16, String)> {
+        let url = format!("{}/{path}", self.base_url);
+        let failed = |e: reqwest::Error| HueError::Transport(format!("request {url}: {e:?}"));
+        let mut rb = self.client.request(method, &url).timeout(ANSWER_LIMIT);
+        if !self.app_key.is_empty() {
+            rb = rb.header(APP_KEY_HEADER, &self.app_key);
+        }
+        if let Some(body) = body {
+            rb = rb.json(&body);
+        }
+        let mut resp = rb.send().await.map_err(failed)?;
+        let status = resp.status().as_u16();
+        let mut text = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
+            text.extend_from_slice(&chunk);
+            if text.len() > LONGEST_ANSWER {
+                return Err(HueError::Transport(format!("answer of {url}: too long")));
+            }
+        }
+        Ok((status, String::from_utf8_lossy(&text).into_owned()))
     }
 
     async fn execute(
@@ -111,36 +186,21 @@ impl ReqwestTransport {
         path: &str,
         body: Option<Value>,
     ) -> HueResult<V2Envelope> {
-        let url = self.url(path);
-        let mut rb = self
-            .client
-            .request(method, &url)
-            .header(APP_KEY_HEADER, &self.app_key);
-        if let Some(body) = body {
-            rb = rb.json(&body);
-        }
-        let resp = rb
-            .send()
-            .await
-            .map_err(|e| HueError::Transport(format!("request {url}: {e}")))?;
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| HueError::Transport(format!("read body {url}: {e}")))?;
-        if status.is_success() {
+        let path = format!("{CLIP_V2_PREFIX}/{}", path.trim_start_matches('/'));
+        let (status, text) = self.exchange(method, &path, body).await?;
+        if (200..300).contains(&status) {
             if text.trim().is_empty() {
                 return Ok(V2Envelope::default());
             }
             serde_json::from_str(&text).map_err(|e| HueError::Generic(format!("v2 decode: {e}")))
         } else {
-            Err(map_status(status.as_u16(), &text))
+            Err(map_status(status, &text))
         }
     }
 }
 
 /// Map a non-2xx HTTP status (plus the bridge's body) onto a typed [`HueError`].
-fn map_status(status: u16, body: &str) -> HueError {
+pub(crate) fn map_status(status: u16, body: &str) -> HueError {
     let desc = serde_json::from_str::<V2Envelope>(body)
         .ok()
         .and_then(|e| e.errors.into_iter().next())
@@ -261,10 +321,29 @@ mod tests {
 
     #[test]
     fn new_targets_https_self_signed_bridge() -> TestResult {
-        let t = ReqwestTransport::new("10.0.0.5", "k")?;
+        let t = ReqwestTransport::new("10.0.0.5", "k", &BridgeCertificate::first())?;
         assert_eq!(t.base_url(), "https://10.0.0.5");
         assert_eq!(t.eventstream_url(), "https://10.0.0.5/eventstream/clip/v2");
         Ok(())
+    }
+
+    #[test]
+    fn a_host_is_an_address_or_a_name_with_a_port_or_without() {
+        for (host, url) in [
+            ("192.0.2.10", Some("https://192.0.2.10")),
+            (" 192.0.2.10 ", Some("https://192.0.2.10")),
+            ("192.0.2.10:8443", Some("https://192.0.2.10:8443")),
+            ("bridge.example.com", Some("https://bridge.example.com")),
+            ("2001:db8::10", Some("https://[2001:db8::10]")),
+            ("[2001:db8::10]:8443", Some("https://[2001:db8::10]:8443")),
+            ("", None),
+            ("https://192.0.2.10", None),
+            ("192.0.2.10/api", None),
+            ("a@192.0.2.10", None),
+            ("192.0.2.10:port", None),
+        ] {
+            assert_eq!(base_url(host).ok().as_deref(), url, "{host}");
+        }
     }
 
     #[test]
