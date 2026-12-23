@@ -14,8 +14,8 @@ use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-const ON: Command = Command::TurnOn { brightness: None };
-const OFF: Command = Command::TurnOff;
+const ON: Command = Command::ON;
+const OFF: Command = Command::OFF;
 
 const MOTION: &str = "binary_sensor.motion";
 

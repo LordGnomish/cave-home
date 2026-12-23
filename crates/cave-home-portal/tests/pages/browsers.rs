@@ -21,17 +21,17 @@ use std::collections::BTreeSet;
 /// enters it here.
 const KNOWN: [&str; 3] = [
     "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < > >=",
-    "async await catch const delete else false finally for if in let new of \
-     return true try undefined",
+    "async await catch const continue delete else false finally for if in \
+     let new of return true try undefined",
     "abort AbortController activeElement add addEventListener appendChild \
      assign body clear clearTimeout cloneNode close closest content \
      createElement credentials data dataset Date document DOMParser entries \
      EventSource every fetch filter firstElementChild focus forEach \
      FormData get getAttribute getElementById has id includes indexOf \
-     innerHTML join JSON length location Map map Math method min now Number \
-     ok onerror onmessage onopen OPEN parse parseFromString pathname \
+     innerHTML join JSON key length location Map map Math method min now \
+     Number ok onerror onmessage onopen OPEN parse parseFromString pathname \
      performance persisted preventDefault prototype querySelector \
-     querySelectorAll readyState redirected reload removeAttribute \
+     querySelectorAll readyState redirected reload removeAttribute repeat \
      replaceWith Request scrollTo scrollX scrollY Set set setAttribute \
      setInterval setTimeout signal size tabIndex target text textContent \
      URL url URLSearchParams values visibilityState WeakMap window",
@@ -245,6 +245,42 @@ fn a_browser_that_cannot_run_the_script_keeps_the_forms() -> TestResult {
         request < taken,
         "the form is taken before there is a request"
     );
+    Ok(())
+}
+
+/// The hub sends a page for 30 seconds, which is enough for a home with 200
+/// devices on a phone at the edge of its network
+/// (cave-home-portal-server, src/limits.rs). A page that gives up earlier would
+/// never be loaded there.
+#[test]
+fn a_page_is_waited_for_as_long_as_the_hub_sends_it() -> TestResult {
+    let script = script()?;
+    let (_, load) = script
+        .split_once("ask(location.pathname, ")
+        .ok_or("the page is never loaded again")?;
+    let (time, _) = load.split_once(')').ok_or("no end")?;
+    assert_eq!(time.parse::<u32>()?, 30_000);
+    Ok(())
+}
+
+/// A press is done when the home says so. The page behind that answer may take
+/// longer than anybody waits for a button, and it is not needed: what the
+/// device does comes as an event.
+#[test]
+fn a_press_does_not_wait_for_the_page_behind_its_answer() -> TestResult {
+    let script = script()?;
+    let (_, press) = script
+        .split_once("addEventListener(\"submit\"")
+        .ok_or("no form is sent")?;
+    let (press, _) = press.split_once("\n  });").ok_or("no end")?;
+    let (before, _) = press
+        .split_once("answer.text()")
+        .ok_or("nobody reads what went wrong")?;
+    let (_, done) = before
+        .split_once("if (answer.ok) {")
+        .ok_or("nobody asks whether it went well")?;
+    let (done, _) = done.split_once('}').ok_or("no end")?;
+    assert!(done.contains("return;"), "{done}");
     Ok(())
 }
 

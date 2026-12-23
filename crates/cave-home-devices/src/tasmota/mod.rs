@@ -40,10 +40,10 @@
 //! # Commands
 //!
 //! A command goes out once, at `QoS` 1 and not retained, so that no lamp is
-//! switched again whenever it connects. With a brightness there are two: how
-//! bright, then on. Whoever wants something of a device that listens to nobody
-//! is told that it cannot be reached. A command nobody waits for any more does
-//! not go out.
+//! switched again whenever it connects. A light is told how it is to be first,
+//! its brightness and its color or its white, and then to go on. Whoever wants
+//! something of a device that listens to nobody is told that it cannot be
+//! reached. A command nobody waits for any more does not go out.
 //!
 //! # What only the log says
 //!
@@ -55,8 +55,7 @@
 //! # What is not here
 //!
 //! Devices that put their topics together in another way than the default
-//! `%prefix%/%topic%/` are not heard. Colors and white can be seen and not set:
-//! the home has no such command yet. The rest is in `parity.manifest.toml`.
+//! `%prefix%/%topic%/` are not heard. The rest is in `parity.manifest.toml`.
 
 mod control;
 mod devices;
@@ -146,8 +145,8 @@ async fn run(
             _ = &mut stopped => break,
             Some(order) = orders.recv() => {
                 if !order.is_given_up() {
-                    let Order { address, output, command, .. } = order;
-                    let answer = match devices.messages(address, output, command) {
+                    let Order { address, output, command, .. } = &order;
+                    let answer = match devices.messages(*address, *output, command) {
                         Ok(messages) => tell(&publisher, messages).await,
                         Err(error) => Err(error),
                     };

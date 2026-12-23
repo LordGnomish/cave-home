@@ -11,6 +11,7 @@
 
 use crate::area::{Domain, Entity};
 use crate::label::{Lang, Phrase};
+use crate::words::{self, Words};
 
 /// A raw device reading as the rest of cave-home reports it. Deliberately
 /// loose (a string state + named numeric/string attributes) so any backend can
@@ -22,7 +23,8 @@ pub struct EntityState {
     pub state: String,
     /// Named numeric attributes (brightness 0..=255, temperature, position %, …).
     pub numbers: Vec<(String, f64)>,
-    /// Named string attributes (unit of measurement, hvac action, …).
+    /// Named string attributes (`unit`; `device_class` for what a sensor means
+    /// by on and off, …).
     pub strings: Vec<(String, String)>,
     /// Whether the device is currently reachable.
     pub available: bool,
@@ -99,12 +101,17 @@ impl EntityState {
     /// not answer.
     pub(crate) fn has_state(&self) -> bool {
         let nothing = ["", "unknown", "unavailable"];
-        !nothing.contains(&self.state.to_ascii_lowercase().as_str())
+        !nothing.contains(&self.token().as_str())
+    }
+
+    /// The state token in small letters.
+    fn token(&self) -> String {
+        self.state.to_ascii_lowercase()
     }
 
     fn is_truthy(&self) -> bool {
         matches!(
-            self.state.to_ascii_lowercase().as_str(),
+            self.token().as_str(),
             "on" | "open" | "unlocked" | "playing" | "home" | "detected" | "true"
         )
     }
@@ -237,7 +244,12 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
 fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool, Vec<Action>) {
     match domain {
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
-            let on = state.is_truthy();
+            let on = if domain == Domain::MediaPlayer {
+                // One that is paused is on (Home Assistant, state_active.ts).
+                !["off", "standby"].contains(&&*state.token())
+            } else {
+                state.is_truthy()
+            };
             let status = if on {
                 Phrase::On.text(lang).to_string()
             } else {
@@ -251,36 +263,14 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             (status, on, vec![Action { kind: action }])
         }
         Domain::Lock => {
-            let locked = state.state.eq_ignore_ascii_case("locked");
-            let status = if locked {
-                Phrase::Locked.text(lang).to_string()
-            } else {
-                Phrase::Unlocked.text(lang).to_string()
-            };
-            let action = if locked {
-                ActionKind::Unlock
-            } else {
-                ActionKind::Lock
-            };
+            let (status, offers) = lock(&state.token(), lang);
+            let actions = offers.iter().map(|&kind| Action { kind }).collect();
             // A lock counts as "active" (drawing attention) when it is *open*.
-            (status, !locked, vec![Action { kind: action }])
+            (status.to_string(), state.token() != "locked", actions)
         }
         Domain::Cover => {
-            // Prefer an explicit position attribute (0 closed .. 100 open).
-            let open = state
-                .number("position")
-                .map_or_else(|| state.is_truthy(), |p| p > 0.0);
-            let status = if open {
-                Phrase::Open.text(lang).to_string()
-            } else {
-                Phrase::Closed.text(lang).to_string()
-            };
-            let action = if open {
-                ActionKind::Close
-            } else {
-                ActionKind::Open
-            };
-            (status, open, vec![Action { kind: action }])
+            let (status, open, action) = cover(state, lang);
+            (status.to_string(), open, vec![Action { kind: action }])
         }
         Domain::Climate => {
             // Show the current room temperature, not the mode token.
@@ -295,8 +285,9 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
                 Some(v) => {
-                    let number = trim_float(v, lang);
-                    match state.text("unit") {
+                    let unit = state.text("unit");
+                    let number = trim_float(v, unit, lang);
+                    match unit {
                         Some(unit) => format!("{number} {unit}"),
                         None => number,
                     }
@@ -308,12 +299,9 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         }
         Domain::BinarySensor => {
             let detected = state.is_truthy();
-            let status = if detected {
-                Phrase::Open.text(lang).to_string()
-            } else {
-                Phrase::Closed.text(lang).to_string()
-            };
-            (status, detected, Vec::new())
+            let [on, off] = on_and_off(state.text("device_class"), lang);
+            let status = if detected { on } else { off };
+            (status.to_string(), detected, Vec::new())
         }
         Domain::Camera => {
             // Cameras render a live thumbnail; the status line is just "On".
@@ -329,6 +317,67 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
     }
 }
 
+/// What a lock in the state `token` says, and what it can be asked for.
+///
+/// As in Home Assistant (frontend, src/data/lock.ts): nothing while it is on
+/// its way, and otherwise whatever it is not already.
+fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
+    use ActionKind::{Lock, Unlock};
+    match token {
+        "locked" => (Phrase::Locked.text(lang), &[Unlock]),
+        "locking" => (words::LOCKING.text(lang), &[]),
+        "unlocking" => (words::UNLOCKING.text(lang), &[]),
+        "opening" => (words::OPENING.text(lang), &[]),
+        "open" => (Phrase::Open.text(lang), &[Lock, Unlock]),
+        "jammed" => (words::JAMMED.text(lang), &[Lock, Unlock]),
+        // A state without a word is never "Locked".
+        _ => (Phrase::Unlocked.text(lang), &[Lock]),
+    }
+}
+
+/// What a door or a blind says, whether it counts as open, and what it can be
+/// asked for.
+///
+/// The state says whether it moves, and the position (0 closed .. 100 open) how
+/// far it is open. Only `closed` is closed, as in Home Assistant (frontend,
+/// `state_active.ts`), and what moves can be sent back.
+fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, ActionKind) {
+    let token = state.token();
+    let open = state
+        .number("position")
+        .map_or(token != "closed", |position| position > 0.0);
+    match (&*token, open) {
+        ("opening", _) => (words::OPENING.text(lang), true, ActionKind::Close),
+        ("closing", _) => (words::CLOSING.text(lang), true, ActionKind::Open),
+        (_, true) => (Phrase::Open.text(lang), true, ActionKind::Close),
+        (_, false) => (Phrase::Closed.text(lang), false, ActionKind::Open),
+    }
+}
+
+/// What a sensor calls `on` and `off`, in this order.
+///
+/// That depends on its class: a window is open, a battery that is `on` is
+/// nearly empty, and safety that is `on` is danger. The classes and what they
+/// mean are those of Home Assistant 2026.5.2
+/// (`homeassistant/components/binary_sensor/strings.json`); the words are
+/// ours, and fewer.
+fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
+    let phrases = |pair: [Phrase; 2]| pair.map(|phrase| phrase.text(lang));
+    let words = |pair: [Words; 2]| pair.map(|words| words.text(lang));
+    match class.unwrap_or_default() {
+        "door" | "garage_door" | "opening" | "window" => phrases([Phrase::Open, Phrase::Closed]),
+        "lock" => phrases([Phrase::Unlocked, Phrase::Locked]),
+        "carbon_monoxide" | "cold" | "gas" | "heat" | "light" | "moisture" | "motion"
+        | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper" | "vibration" => {
+            words([words::DETECTED, words::NOTHING_DETECTED])
+        }
+        "battery" => words([words::NEARLY_EMPTY, words::GOOD]),
+        "safety" => words([words::NOT_SAFE, words::SAFE]),
+        "presence" => words([words::AT_HOME, words::AWAY]),
+        _ => phrases([Phrase::On, Phrase::Off]),
+    }
+}
+
 /// Format a temperature for a tile: rounded to the nearest degree with the
 /// degree sign, e.g. `21.4 -> "21°"`. No unit jargon, no decimal noise.
 fn format_temperature(celsius: f64) -> String {
@@ -338,16 +387,30 @@ fn format_temperature(celsius: f64) -> String {
     format!("{}°", rounded(celsius, 0))
 }
 
-/// Render a float with one decimal, or with none where that would be a zero
-/// ("62" not "62.0"): "4.2" in English, "4,2" in German and Turkish.
-fn trim_float(v: f64, lang: Lang) -> String {
+/// Render a measured value with as many decimals as say something ("62" not
+/// "62.0"): "4.2" in English, "4,2" in German and Turkish.
+fn trim_float(v: f64, unit: Option<&str>, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
-    let number = rounded(v, 1);
+    let number = rounded(v, decimals(v, unit));
     match lang {
         Lang::En => number,
         Lang::De | Lang::Tr => number.replace('.', ","),
+    }
+}
+
+/// How many decimals a measured value has at most.
+///
+/// One, but an amount below one has two digits that say something, down to a
+/// thousandth: a plug that has used 0.045 kWh has not used nothing. A
+/// temperature close to zero is no small amount.
+fn decimals(v: f64, unit: Option<&str>) -> usize {
+    let is_a_temperature = unit.is_some_and(|unit| ["°C", "°F", "K"].contains(&unit));
+    match v.abs() {
+        amount if is_a_temperature || amount >= 1.0 => 1,
+        amount if amount >= 0.1 => 2,
+        _ => 3,
     }
 }
 
@@ -357,10 +420,12 @@ fn trim_float(v: f64, lang: Lang) -> String {
 /// is just below zero is 0 and not -0.
 fn rounded(v: f64, decimals: usize) -> String {
     let number = format!("{v:.decimals$}");
-    match number.strip_suffix(".0").unwrap_or(&number) {
-        "-0" => "0".to_owned(),
-        short => short.to_owned(),
-    }
+    let short = if number.contains('.') {
+        number.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &number
+    };
+    if short == "-0" { "0" } else { short }.to_owned()
 }
 
 /// The logical icon name for a domain, as an owned string (frontend-agnostic).
@@ -485,6 +550,154 @@ mod tests {
         );
     }
 
+    /// What a device in a state says, whether it looks active, and what it
+    /// offers.
+    fn says(domain: Domain, state: &EntityState) -> (String, bool, Vec<ActionKind>) {
+        let tile = tile(&ent(domain), state, Lang::En);
+        let actions = tile.actions.iter().map(|action| action.kind).collect();
+        (tile.status, tile.active, actions)
+    }
+
+    /// Home Assistant, frontend 20260429.4: everything but `closed` is active
+    /// (`src/common/entity/state_active.ts`), and what moves can be sent back
+    /// (`src/data/cover.ts`: `canOpen`, `canClose`).
+    #[test]
+    fn a_cover_that_moves_is_not_closed() {
+        for position in [None, Some(0.0), Some(40.0), Some(100.0)] {
+            for (state, expected, back) in [
+                ("opening", "Opening", ActionKind::Close),
+                ("closing", "Closing", ActionKind::Open),
+            ] {
+                let mut cover = EntityState::on_off(state);
+                if let Some(position) = position {
+                    cover = cover.with_number("position", position);
+                }
+                let expected = (expected.to_owned(), true, vec![back]);
+                assert_eq!(says(Domain::Cover, &cover), expected, "{cover:?}");
+            }
+        }
+        // It stopped somewhere on its way.
+        let stopped = says(Domain::Cover, &EntityState::on_off("stopped"));
+        assert_eq!(stopped, ("Open".to_owned(), true, vec![ActionKind::Close]));
+    }
+
+    /// Home Assistant, frontend 20260429.4, src/data/lock.ts: nothing while it
+    /// waits, and otherwise what it is not already (`canLock`, `canUnlock`).
+    #[test]
+    fn a_lock_says_what_it_is_doing_and_that_it_is_jammed() {
+        use ActionKind::{Lock, Unlock};
+        for (state, expected, offers) in [
+            ("locked", "Locked", vec![Unlock]),
+            ("unlocked", "Unlocked", vec![Lock]),
+            ("locking", "Locking", vec![]),
+            ("unlocking", "Unlocking", vec![]),
+            ("opening", "Opening", vec![]),
+            ("open", "Open", vec![Lock, Unlock]),
+            ("jammed", "Jammed", vec![Lock, Unlock]),
+            ("Jammed", "Jammed", vec![Lock, Unlock]),
+        ] {
+            let expected = (expected.to_owned(), state != "locked", offers);
+            let lock = EntityState::on_off(state);
+            assert_eq!(says(Domain::Lock, &lock), expected, "{state}");
+        }
+    }
+
+    /// Home Assistant, frontend 20260429.4, `state_active.ts`: a player that is
+    /// paused is on.
+    #[test]
+    fn a_player_is_off_when_it_says_so() {
+        for (state, on) in [
+            ("playing", true),
+            ("paused", true),
+            ("idle", true),
+            ("buffering", true),
+            ("on", true),
+            ("off", false),
+            ("standby", false),
+        ] {
+            let (status, active, offers) = says(Domain::MediaPlayer, &EntityState::on_off(state));
+            let (word, action) = if on {
+                ("On", ActionKind::TurnOff)
+            } else {
+                ("Off", ActionKind::TurnOn)
+            };
+            assert_eq!(
+                (&*status, active, offers),
+                (word, on, vec![action]),
+                "{state}"
+            );
+        }
+    }
+
+    /// Every class of Home Assistant 2026.5.2
+    /// (`homeassistant/components/binary_sensor/__init__.py`), and what `on` and
+    /// `off` mean there (`strings.json` next to it).
+    #[test]
+    fn a_sensor_that_is_on_or_off_says_what_that_means() {
+        for (classes, on, off) in [
+            ("door garage_door opening window", "Open", "Closed"),
+            ("lock", "Unlocked", "Locked"),
+            (
+                "carbon_monoxide cold gas heat light moisture motion moving occupancy problem \
+                 smoke sound tamper vibration",
+                "Detected",
+                "Nothing detected",
+            ),
+            ("battery", "Nearly empty", "Good"),
+            ("safety", "Not safe", "Safe"),
+            ("presence", "At home", "Away"),
+            (
+                "battery_charging connectivity plug power running update something_new",
+                "On",
+                "Off",
+            ),
+        ] {
+            for class in classes.split_whitespace() {
+                for (state, expected) in [("on", on), ("off", off)] {
+                    let sensor = EntityState::on_off(state).with_string("device_class", class);
+                    let expected = (expected.to_owned(), state == "on", vec![]);
+                    assert_eq!(says(Domain::BinarySensor, &sensor), expected, "{class}");
+                }
+            }
+        }
+        // Without a class nobody knows what it is.
+        for (state, expected) in [("on", "On"), ("off", "Off")] {
+            let expected = (expected.to_owned(), state == "on", vec![]);
+            let sensor = EntityState::on_off(state);
+            assert_eq!(says(Domain::BinarySensor, &sensor), expected);
+        }
+    }
+
+    #[test]
+    fn a_state_has_its_word_in_every_language() {
+        let smoke = EntityState::on_off("on").with_string("device_class", "smoke");
+        for (domain, state, expected) in [
+            (
+                Domain::Cover,
+                EntityState::on_off("opening"),
+                ["Opening", "Öffnet sich", "Açılıyor"],
+            ),
+            (
+                Domain::Cover,
+                EntityState::on_off("closing"),
+                ["Closing", "Schließt sich", "Kapanıyor"],
+            ),
+            (
+                Domain::Lock,
+                EntityState::on_off("jammed"),
+                ["Jammed", "Klemmt", "Sıkıştı"],
+            ),
+            (
+                Domain::BinarySensor,
+                smoke,
+                ["Detected", "Erkannt", "Algılandı"],
+            ),
+        ] {
+            let shown = Lang::ALL.map(|lang| tile(&ent(domain), &state, lang).status);
+            assert_eq!(shown, expected);
+        }
+    }
+
     #[test]
     fn sensor_shows_value_with_unit() {
         let e = ent(Domain::Sensor);
@@ -590,6 +803,57 @@ mod tests {
             let shown = Lang::ALL.map(|lang| tile(&e, &state, lang).status);
             let expected = [english, others, others].map(|number| format!("{number} °C"));
             assert_eq!(shown, expected, "{measured}");
+        }
+    }
+
+    /// "1.1 Wh should be rendered as 0.0011 kWh, not 0.0 kWh" is what Home
+    /// Assistant says about it (core 2026.5.2,
+    /// `homeassistant/components/sensor/__init__.py`). Here two digits that say
+    /// something are enough, and nothing is finer than a thousandth.
+    #[test]
+    fn a_small_amount_is_not_nothing() {
+        let e = ent(Domain::Sensor);
+        let cases = [
+            (0.045, "0.045", "0,045"),
+            (0.0456, "0.046", "0,046"),
+            (0.25, "0.25", "0,25"),
+            (0.4, "0.4", "0,4"),
+            (0.0999, "0.1", "0,1"),
+            (0.999, "1", "1"),
+            (-0.045, "-0.045", "-0,045"),
+            (0.0004, "0", "0"),
+            (-0.0004, "0", "0"),
+            // From one on, one digit behind the point.
+            (1.045, "1", "1"),
+            (1.25, "1.2", "1,2"),
+        ];
+        for (used, english, others) in cases {
+            let state = EntityState::on_off("")
+                .with_number("value", used)
+                .with_string("unit", "kWh");
+            let shown = Lang::ALL.map(|lang| tile(&e, &state, lang).status);
+            let expected = [english, others, others].map(|number| format!("{number} kWh"));
+            assert_eq!(shown, expected, "{used}");
+        }
+    }
+
+    /// Zero degrees are not nothing, so a temperature close to it is no small
+    /// amount. One digit is what Home Assistant gives it (`UNITS_PRECISION` in
+    /// `homeassistant/components/sensor/const.py`).
+    #[test]
+    fn a_temperature_has_one_digit_behind_the_point() {
+        let e = ent(Domain::Sensor);
+        for (measured, unit, expected) in [
+            (0.45, "°C", "0.5 °C"),
+            (0.04, "°C", "0 °C"),
+            (-0.04, "°C", "0 °C"),
+            (-0.46, "°F", "-0.5 °F"),
+            (0.04, "K", "0 K"),
+        ] {
+            let state = EntityState::on_off("")
+                .with_number("value", measured)
+                .with_string("unit", unit);
+            assert_eq!(tile(&e, &state, Lang::En).status, expected);
         }
     }
 

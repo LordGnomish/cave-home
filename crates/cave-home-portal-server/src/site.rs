@@ -9,7 +9,7 @@ use crate::language;
 use crate::origin;
 use crate::sessions::{Cookie, Sessions};
 use crate::settings::DeviceAccess;
-use crate::sign_in::{self, SignIn};
+use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::view::View;
@@ -20,11 +20,17 @@ use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
 use cave_home_portal::serving::{self, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
+use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
 use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
 use std::net::IpAddr;
 use std::sync::Arc;
+
+/// The page for signing in with the name that everybody has.
+const FIRST: Entry<'_> = Entry::First {
+    name: People::USER_NAME,
+};
 
 /// The pages of one home.
 pub struct Site {
@@ -57,7 +63,7 @@ impl Site {
             // hyper leaves out the body of an answer to `HEAD`.
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
-                serving::SIGN_IN => reader.entrance(StatusCode::OK, Entry::First),
+                serving::SIGN_IN => reader.entrance(StatusCode::OK, FIRST),
                 serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
                 path => serving::file(path)
                     .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
@@ -161,7 +167,7 @@ impl Site {
             return if self.sessions.find(reader.cookies.clone()).is_some() {
                 answer::see_other(serving::HOME)
             } else {
-                reader.entrance(StatusCode::FORBIDDEN, Entry::First)
+                reader.entrance(StatusCode::FORBIDDEN, FIRST)
             };
         };
         let name = form.field(field::NAME).unwrap_or_default();
