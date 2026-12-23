@@ -188,6 +188,18 @@ mod tests {
     }
 
     #[test]
+    fn a_hub_in_a_house_listens_to_everybody() -> Result<(), crate::NoAddress> {
+        let device = ShellyDevice::from("192.0.2.20".parse::<Address>()?);
+        let config = ShellyConfig::at_home(vec![device.clone()]);
+        assert_eq!(config.devices, [device]);
+        let visitors = config.visitors.map(|address| address.to_string());
+        assert_eq!(visitors.as_deref(), Some("0.0.0.0:8126"));
+        let changes = config.changes.map(|changes| changes.listen.to_string());
+        assert_eq!(changes.as_deref(), Some("0.0.0.0:5683"));
+        Ok(())
+    }
+
+    #[test]
     fn a_password_is_not_written_down() {
         let shown = format!("{:?}", Password::new("open sesame"));
         assert_eq!(shown, r#"Password { user: "admin", .. }"#);

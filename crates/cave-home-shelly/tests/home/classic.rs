@@ -188,6 +188,14 @@ impl Model {
                 said[field] = value.clone();
             }
         }
+        // Its status says the same from now on.
+        let (kind, number) = block.split_once('_')?;
+        let list = &mut self.status[format!("{kind}s")];
+        if let Some(one) = list.get_mut(number.parse::<usize>().ok()?) {
+            for (field, value) in said.as_object()? {
+                one[field] = value.clone();
+            }
+        }
         Some(said)
     }
 }

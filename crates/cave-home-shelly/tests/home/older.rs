@@ -3,7 +3,9 @@
 
 use crate::classic::{Classic, Fault, Model};
 use crate::support::{Changes, Hub, TestResult, impatient, quick, settings};
-use cave_home_shelly::{Changes as Door, Pace, Setting, ShellyConfig};
+use cave_home_shelly::{
+    Changes as Door, Pace, Password, Setting, ShellyConfig, ShellyDevice, Trouble,
+};
 use serde_json::json;
 use std::time::Duration;
 
@@ -316,7 +318,7 @@ async fn a_password_goes_only_to_the_device_it_is_for() -> TestResult {
     let mut washer = Classic::plug_in(model).await?;
     let hub = Hub::set_up(ShellyConfig {
         pace: impatient(),
-        ..settings(vec![cave_home_shelly::ShellyDevice {
+        ..settings(vec![ShellyDevice {
             mac: Some("00005e005311".to_owned()),
             ..washer.told()?
         }])?
@@ -387,7 +389,7 @@ async fn a_device_that_has_moved_is_found_by_its_message() -> TestResult {
     hub.stop().await
 }
 
-fn humidity() -> Model {
+pub fn humidity() -> Model {
     let mut model = Model::new("SHHT-1", "00005E005315")
         .called("Bath")
         .having("sensor_0", "extTemp", "F", json!(73.4))
@@ -578,4 +580,264 @@ async fn sensors_for_doors_water_and_smoke_have_their_classes() -> TestResult {
         hub.stop().await?;
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn an_older_box_with_two_relays_has_two_parts() -> TestResult {
+    let mut model = Model::new("SHSW-25", "00005E005321")
+        .called("Cellar")
+        .having("relay_0", "output", "", json!(1))
+        .having("relay_0", "power", "W", json!(8.5))
+        .having("relay_1", "output", "", json!(0))
+        .having("relay_1", "power", "W", json!(0.0))
+        .having("device", "voltage", "V", json!(229.5));
+    model.shelly["num_outputs"] = json!(2);
+    model.settings["mode"] = json!("relay");
+    model.settings["relays"] = json!([
+        {"name": "Ceiling", "appliance_type": "Lights"}, {"name": null, "appliance_type": "Heating"},
+    ]);
+    model.status["relays"] = json!([{"ison": true}, {"ison": false}]);
+    model.status["meters"] = json!([{"power": 8.5}, {"power": 0.0}]);
+    let cellar = Classic::plug_in(model).await?;
+    let hub = Hub::with(vec![cellar.told()?])?;
+    hub.until_it_is("light.ceiling", "on").await?;
+    hub.until_it_is("switch.cellar_channel_2", "off").await?;
+    assert_eq!(hub.state("sensor.ceiling_power").as_deref(), Some("8.5"));
+    assert_eq!(
+        hub.attribute("light.ceiling", "supported_color_modes"),
+        json!(["onoff"])
+    );
+    let device = |id: &str| {
+        let entity = hub.home.entities().get(id)?;
+        hub.home.devices().get(&entity.device_id?)
+    };
+    let (one, two) = (device("light.ceiling"), device("switch.cellar_channel_2"));
+    let (one, two) = (one.ok_or("no light")?, two.ok_or("no switch")?);
+    assert_ne!(one.id, two.id);
+    assert!(one.via_device_id.is_some());
+    assert_eq!(one.via_device_id, two.via_device_id);
+    hub.call("switch.turn_on", "switch.cellar_channel_2", json!({}))
+        .await?;
+    hub.until_it_is("switch.cellar_channel_2", "on").await?;
+    hub.call("light.turn_off", "light.ceiling", json!({}))
+        .await?;
+    hub.until_it_is("light.ceiling", "off").await?;
+    assert_eq!(
+        cellar.asked_for("/relay"),
+        ["/relay/1?turn=on", "/relay/0?turn=off"]
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn an_older_meter_has_three_phases() -> TestResult {
+    let mut model = Model::new("SHEM-3", "00005E005322").called("Meter").having(
+        "relay_0",
+        "output",
+        "",
+        json!(0),
+    );
+    let blocks = ["emeter_0", "emeter_1", "emeter_2"];
+    for (block, power) in blocks.into_iter().zip([120.5, -1.0, 999.0]) {
+        model = model
+            .having(block, "power", "W", json!(power))
+            .having(block, "energy", "Wh", json!(1500.0))
+            .having(block, "energyReturned", "Wh", json!(20.0))
+            .having(block, "voltage", "V", json!(230.1))
+            .having(block, "current", "A", json!(-1));
+    }
+    model.shelly["num_outputs"] = json!(1);
+    model.shelly["num_emeters"] = json!(3);
+    model.settings["relays"] = json!([{"name": null, "appliance_type": "General"}]);
+    model.settings["emeters"] = json!([{"name": null}, {"name": null}, {"name": "Garage"}]);
+    model.status["relays"] = json!([{"ison": false}]);
+    let meter = Classic::plug_in(model).await?;
+    let hub = Hub::with(vec![meter.told()?])?;
+    hub.until_it_is("switch.meter", "off").await?;
+    meter.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.meter_phase_a_power", "120.5")
+        .await?;
+    for (id, state) in [
+        // It gives one watt back.
+        ("sensor.meter_phase_b_power", "-1.0"),
+        ("sensor.garage_power", "999.0"),
+        ("sensor.meter_phase_a_energy", "1.5000"),
+        ("sensor.meter_phase_a_energy_returned", "0.0200"),
+        ("sensor.meter_phase_a_voltage", "230.1"),
+        // It does not know this one.
+        ("sensor.meter_phase_a_current", "unavailable"),
+    ] {
+        assert_eq!(hub.state(id).as_deref(), Some(state), "{id}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn older_lamps_are_told_in_their_own_way() -> TestResult {
+    // A strip with four colours.
+    let mut model = Model::new("SHRGBW2", "00005E005323").called("Strip");
+    for (name, value) in [
+        ("output", json!(0)),
+        ("red", json!(10)),
+        ("green", json!(20)),
+        ("blue", json!(30)),
+        ("white", json!(40)),
+        ("gain", json!(100)),
+        ("effect", json!(0)),
+        ("mode", json!("color")),
+    ] {
+        model = model.having("light_0", name, "", value);
+    }
+    model.settings["mode"] = json!("color");
+    model.settings["lights"] = json!([{"name": null}]);
+    model.status["lights"] = json!([{"ison": false}]);
+    let strip = Classic::plug_in(model).await?;
+    // And a dimmer with a button on the wall.
+    let mut model = Model::new("SHDM-2", "00005E005324")
+        .called("Dimmer")
+        .having("light_0", "output", "", json!(1))
+        .having("light_0", "brightness", "%", json!(60))
+        .having("light_0", "power", "W", json!(12.0))
+        .having("light_0", "input", "", json!(0))
+        .having("light_0", "inputEvent", "", json!(""))
+        .having("light_0", "inputEventCnt", "", json!(0));
+    model.settings["lights"] = json!([{"name": null, "btn_type": "detached"}]);
+    model.status["lights"] = json!([{"ison": true, "brightness": 60}]);
+    let dimmer = Classic::plug_in(model).await?;
+    let hub = Hub::with(vec![strip.told()?, dimmer.told()?])?;
+    hub.until_it_is("light.strip", "off").await?;
+    hub.until_it_is("light.dimmer", "on").await?;
+    hub.until_it_is("event.dimmer_input", "unknown").await?;
+    assert_eq!(
+        hub.attribute("event.dimmer_input", "event_types"),
+        json!(["single", "long"])
+    );
+    let shown = hub.attributes("light.dimmer");
+    assert_eq!(shown["supported_color_modes"], json!(["brightness"]));
+    assert_eq!(shown["brightness"], json!(153));
+    assert_eq!(shown["supported_features"], json!(32));
+    let data = json!({"rgbw_color": [1, 2, 3, 4], "brightness_pct": 50});
+    hub.call("light.turn_on", "light.strip", data).await?;
+    hub.until_it_has("light.strip", "rgbw_color", json!([1, 2, 3, 4]))
+        .await?;
+    assert_eq!(
+        strip.asked_for("/color"),
+        ["/color/0?blue=3&gain=50&green=2&red=1&turn=on&white=4"]
+    );
+    let data = json!({"brightness_pct": 30, "transition": 2});
+    hub.call("light.turn_on", "light.dimmer", data).await?;
+    hub.until_it_has("light.dimmer", "brightness", json!(76))
+        .await?;
+    let data = json!({"transition": 0.5});
+    hub.call("light.turn_off", "light.dimmer", data).await?;
+    hub.until_it_is("light.dimmer", "off").await?;
+    assert_eq!(
+        dimmer.asked_for("/light"),
+        [
+            "/light/0?brightness=30&transition=2000&turn=on",
+            "/light/0?transition=500&turn=off",
+        ]
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_button_with_a_battery_is_heard_the_first_time() -> TestResult {
+    let mut model = Model::new("SHBTN-2", "00005E005325")
+        .called("Bedside")
+        .having("input_0", "input", "", json!(0))
+        .having("input_0", "inputEvent", "", json!("SS"))
+        .having("input_0", "inputEventCnt", "", json!(7))
+        .having("device", "battery", "%", json!(92))
+        .having("device", "wakeupEvent", "", json!(["button"]));
+    model.settings["sleep_mode"] = json!({"period": 12, "unit": "h"});
+    let button = Classic::plug_in(model).await?;
+    let hub = Hub::with(vec![button.told()?])?;
+    let mut clicks = Changes::told_by(&hub.home, "shelly.click");
+    button.is_asked("/cit/d", 1).await?;
+    button.tells(hub.changes()?).await?;
+    hub.until_it_has("event.bedside_button", "event_type", json!("double"))
+        .await?;
+    assert_eq!(
+        hub.attribute("event.bedside_button", "event_types"),
+        json!(["single", "double", "triple", "long"])
+    );
+    let data = clicks.data().ok_or("no click")?;
+    assert_eq!(data["click_type"], json!("double"));
+    // It says the same a few times before it sleeps.
+    button.tells(hub.changes()?).await?;
+    button.with(|model| model.set("device", "battery", json!(91)));
+    button.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.bedside_battery", "91").await?;
+    assert!(clicks.data().is_none());
+    hub.stop().await
+}
+
+/// What is different about a device.
+type Change = fn(&mut Model);
+
+#[tokio::test]
+async fn an_older_device_with_a_trouble_says_which() -> TestResult {
+    let long = format!("{{\"a\": \"{}\"}}", "x".repeat(300_000));
+    let locked = |model: &mut Model| {
+        model.shelly["auth"] = json!(true);
+        model.password = Some(("admin", "open sesame"));
+    };
+    let steps: [(Change, Option<Fault>, Trouble); 5] = [
+        (locked, None, Trouble::NoPassword),
+        (
+            |model| model.shelly["fw"] = json!("20200101-112003/v1.5.0-gcb84623"),
+            None,
+            Trouble::TooOld,
+        ),
+        (
+            |_| {},
+            Some(Fault::Raw("<html>printer</html>".to_owned())),
+            Trouble::Strange,
+        ),
+        (|_| {}, Some(Fault::Raw(long)), Trouble::Strange),
+        (|_| {}, Some(Fault::Never), Trouble::Silent),
+    ];
+    for (change, fault, trouble) in steps {
+        let plug = Classic::plug_in(washer()).await?;
+        let told = plug.told()?;
+        plug.with(|model| {
+            change(model);
+            model.fault = fault;
+        });
+        let hub = Hub::set_up(ShellyConfig {
+            pace: impatient(),
+            ..settings(vec![told])?
+        })?;
+        hub.until_it_has_trouble(trouble).await?;
+        assert_eq!(hub.shown(), []);
+        plug.with(|model| *model = washer());
+        hub.until_it_is("switch.washer", "off").await?;
+        assert_eq!(hub.trouble(), None);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_wrong_password_for_an_older_device_is_not_tried_over_and_over() -> TestResult {
+    let mut model = washer();
+    model.shelly["auth"] = json!(true);
+    model.password = Some(("admin", "open sesame"));
+    let washer = Classic::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            wrong_password: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![ShellyDevice {
+            password: Some(Password::new("open barley")),
+            ..washer.told()?
+        }])?
+    })?;
+    hub.until_it_has_trouble(Trouble::WrongPassword).await?;
+    let asked = washer.asked_for("/").len();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(washer.asked_for("/").len(), asked);
+    hub.stop().await
 }

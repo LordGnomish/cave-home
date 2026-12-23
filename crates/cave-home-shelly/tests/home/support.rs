@@ -3,7 +3,9 @@
 //! the devices of the test.
 
 use cave_home_hub::{Event, HassError, Home, HomeConfig, ListenerHandle};
-use cave_home_shelly::{Changes as Door, Language, Pace, Shelly, ShellyConfig, ShellyDevice};
+use cave_home_shelly::{
+    Changes as Door, Language, Pace, Shelly, ShellyConfig, ShellyDevice, Trouble,
+};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::io;
@@ -225,6 +227,30 @@ impl Hub {
         })
         .await
         .map_err(|error| format!("{error}; the home has {:?}", self.shown()).into())
+    }
+
+    /// What the matter is with the first device.
+    pub fn trouble(&self) -> Option<Trouble> {
+        self.adapter.as_ref()?.devices().first()?.trouble
+    }
+
+    pub async fn until_there_is_trouble(&self) -> TestResult {
+        within("a trouble", async {
+            while self.trouble().is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
+    pub async fn until_it_has_trouble(&self, trouble: Trouble) -> TestResult {
+        self.until_there_is_trouble().await?;
+        let has = self.trouble();
+        if has == Some(trouble) {
+            Ok(())
+        } else {
+            Err(format!("{has:?} and not {trouble:?}").into())
+        }
     }
 
     /// Wait until `entity_id` is in `state`.

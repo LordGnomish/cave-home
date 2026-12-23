@@ -287,3 +287,82 @@ impl Wish {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order(part: &str, sets: &[&'static str]) -> Order {
+        Order {
+            to: "Light.Set".to_owned(),
+            params: Fields::new(),
+            part: part.to_owned(),
+            sets: sets.to_vec(),
+        }
+    }
+
+    fn add(orders: &Orders, order: Order) -> Result<oneshot::Receiver<Answer>, NotDone> {
+        let (answer, answered) = oneshot::channel();
+        orders.add(order, answer)?;
+        Ok(answered)
+    }
+
+    #[test]
+    fn a_newer_order_stands_for_those_that_set_the_same() -> Result<(), NotDone> {
+        let orders = Orders::default();
+        orders.open();
+        let mut old = add(&orders, order("light:0", &["on"]))?;
+        let mut color = add(&orders, order("light:0", &["on", "color"]))?;
+        let mut other = add(&orders, order("light:1", &["on"]))?;
+        let mut new = add(&orders, order("light:0", &["on", "brightness"]))?;
+        // The colour is still to be set, and the other lamp as well.
+        let first = orders.next().ok_or(NotDone::Busy)?;
+        assert_eq!(first.order, order("light:0", &["on", "color"]));
+        first.hears(Ok(()));
+        assert_eq!(color.try_recv(), Ok(Ok(())));
+        assert_eq!(old.try_recv(), Ok(Ok(())), "the colour has set it too");
+        let second = orders.next().ok_or(NotDone::Busy)?;
+        assert_eq!(second.order, order("light:1", &["on"]));
+        second.hears(Err(NotDone::NotTaken));
+        assert_eq!(other.try_recv(), Ok(Err(NotDone::NotTaken)));
+        orders.next().ok_or(NotDone::Busy)?.hears(Ok(()));
+        assert_eq!(new.try_recv(), Ok(Ok(())));
+        assert!(orders.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_device_has_only_so_much_to_do() -> Result<(), NotDone> {
+        let orders = Orders::default();
+        orders.open();
+        let mut waiting = Vec::new();
+        for number in 0..MOST {
+            waiting.push(add(&orders, order(&number.to_string(), &["on"]))?);
+        }
+        let more = add(&orders, order("more", &["on"])).err();
+        assert_eq!(more, Some(NotDone::Busy));
+        // One that stands for another one has its place.
+        waiting.push(add(&orders, order("3", &["on"]))?);
+        assert_eq!(waiting.len(), MOST + 1);
+        Ok(())
+    }
+
+    #[test]
+    fn what_nobody_waits_for_is_not_done() -> Result<(), NotDone> {
+        let orders = Orders::default();
+        assert_eq!(
+            add(&orders, order("light:0", &["on"])).err(),
+            Some(NotDone::NoAnswer),
+            "nobody is there yet"
+        );
+        orders.open();
+        drop(add(&orders, order("light:0", &["on"]))?);
+        assert!(orders.next().is_none());
+        let mut waiting = add(&orders, order("light:0", &["on"]))?;
+        orders.close(NotDone::Password);
+        assert_eq!(waiting.try_recv(), Ok(Err(NotDone::Password)));
+        let late = add(&orders, order("light:0", &["on"])).err();
+        assert_eq!(late, Some(NotDone::Password));
+        Ok(())
+    }
+}

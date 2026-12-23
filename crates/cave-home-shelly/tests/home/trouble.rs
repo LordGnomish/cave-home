@@ -17,11 +17,6 @@ fn impatient_hub(devices: Vec<ShellyDevice>) -> Result<Hub, TestError> {
     })
 }
 
-fn trouble(hub: &Hub) -> Option<Trouble> {
-    let devices = hub.adapter.as_ref()?.devices();
-    devices.first()?.trouble
-}
-
 #[tokio::test]
 async fn a_device_with_a_password_wants_to_hear_it() -> TestResult {
     let boiler = Modern::plug_in(boiler().locked("open sesame")).await?;
@@ -52,10 +47,7 @@ async fn a_wrong_password_is_not_tried_over_and_over() -> TestResult {
         },
         ..settings(vec![wrong])?
     })?;
-    while trouble(&hub).is_none() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert_eq!(trouble(&hub), Some(Trouble::WrongPassword));
+    hub.until_it_has_trouble(Trouble::WrongPassword).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(boiler.lines(), 1);
     assert!(boiler.asked_for("Shelly.GetConfig").is_empty());
@@ -67,10 +59,7 @@ async fn a_wrong_password_is_not_tried_over_and_over() -> TestResult {
         ..boiler.told()?
     };
     let hub = impatient_hub(vec![nothing])?;
-    while trouble(&hub).is_none() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert_eq!(trouble(&hub), Some(Trouble::NoPassword));
+    hub.until_it_has_trouble(Trouble::NoPassword).await?;
     hub.stop().await
 }
 
@@ -144,7 +133,7 @@ async fn a_restart_of_the_device_is_no_trouble() -> TestResult {
     hub.until_it_is("switch.boiler", "on").await?;
     let version = hub.attribute("update.boiler_update", "installed_version");
     assert_eq!(version, json!("1.5.0"));
-    assert_eq!(trouble(&hub), None);
+    assert_eq!(hub.trouble(), None);
     hub.stop().await
 }
 
@@ -192,9 +181,7 @@ async fn answers_that_are_none_are_survived() -> TestResult {
         let boiler = Modern::plug_in(boiler()).await?;
         boiler.with(|model| model.answers.insert(method.to_owned(), fault));
         let hub = impatient_hub(vec![boiler.told()?])?;
-        while trouble(&hub).is_none() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        hub.until_there_is_trouble().await?;
         assert_eq!(hub.shown(), []);
         boiler.with(|model| model.answers.clear());
         hub.until_it_is("switch.boiler", "off").await?;
@@ -251,10 +238,7 @@ async fn a_device_that_was_not_meant_stays_out() -> TestResult {
         mac: Some("00005E0053EE".to_owned()),
         ..boiler.told()?
     }])?;
-    while trouble(&hub).is_none() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert_eq!(trouble(&hub), Some(Trouble::OtherDevice));
+    hub.until_it_has_trouble(Trouble::OtherDevice).await?;
     assert_eq!(hub.shown(), []);
     hub.stop().await
 }
@@ -265,10 +249,7 @@ async fn software_that_is_too_old_is_named() -> TestResult {
     model.info["ver"] = json!("0.14.1");
     let boiler = Modern::plug_in(model).await?;
     let hub = impatient_hub(vec![boiler.told()?])?;
-    while trouble(&hub).is_none() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert_eq!(trouble(&hub), Some(Trouble::TooOld));
+    hub.until_it_has_trouble(Trouble::TooOld).await?;
     boiler.with(|model| model.info["ver"] = json!("1.4.4"));
     hub.until_it_is("switch.boiler", "off").await?;
     hub.stop().await
