@@ -705,3 +705,101 @@ actions test.say
 --- course
 +1 event go
 +1 event go
+
+=== a name in both kinds of variables
+actions test.say
+--- rules
+- alias: Both
+  trigger_variables: { kind: first, only: "{{ 1 + 1 }}" }
+  variables: { more: "{{ kind }}!", kind: second }
+  triggers: { trigger: event, event_type: "go_{{ kind }}" }
+  actions:
+    - action: test.say
+      data: { kind: "{{ kind }}", more: "{{ more }}", only: "{{ only }}" }
+--- course
++1 event go_first
++1 event go_second
+
+=== a template that says something else than true
+state sensor.n 0
+actions test.say
+--- rules
+- alias: Yes
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - wait_template: "{{ states('sensor.n') }}"
+    - action: test.say
+      data: { n: "{{ states('sensor.n') }}" }
+- alias: At once
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - wait_template: "{{ 'on' }}"
+      timeout: 4
+    - action: test.say
+      data: { completed: "{{ wait.completed }}" }
+- alias: Other
+  triggers: { trigger: event, event_type: other }
+  actions:
+    - wait_template: "{{ states('sensor.n') }}"
+      timeout: 5
+    - action: test.say
+      data: { other: "{{ wait.completed }}", left: "{{ wait.remaining }}" }
+--- course
++1 event go
++1 set sensor.n 0
++1 set sensor.n 3
++1 event other
++1 set sensor.n 4
++10
+
+=== conditions without an answer in a repeat
+actions test.say
+--- rules
+- alias: Until
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - repeat:
+        until:
+          - condition: numeric_state
+            entity_id: sensor.none
+            above: 5
+        sequence:
+          - action: test.say
+            data: { until: "{{ repeat.index }}" }
+    - repeat:
+        while:
+          - condition: state
+            entity_id: light.none
+            state: "on"
+        sequence:
+          - action: test.say
+            data: { while: "{{ repeat.index }}" }
+    - action: test.say
+      data: { end: true }
+--- course
++1 event go
+
+=== a variable with the name wait
+actions test.say
+--- rules
+- alias: Named wait
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - variables: { wait: before }
+    - parallel:
+        - sequence:
+            - wait_template: "{{ true }}"
+            - action: test.say
+              data: { a: "{{ wait.completed }}" }
+            - variables: { wait: mine }
+            - action: test.say
+              data: { b: "{{ wait }}" }
+        - sequence:
+            - delay: 1
+            - action: test.say
+              data: { c: "{{ wait }}" }
+    - action: test.say
+      data: { d: "{{ wait }}" }
+--- course
++1 event go
++3

@@ -471,9 +471,6 @@ impl Run {
                 Err(Halt::Abort("wait_for_trigger timed out".to_owned()))
             }
         };
-        if wait.timeout.is_some_and(|timeout| timeout.is_zero()) {
-            return is_up();
-        }
         let clock = self.home.sm.clock();
         let until = wait.timeout.map(|timeout| clock.running() + timeout);
         let (go_on, fired) = oneshot::channel::<Firing>();

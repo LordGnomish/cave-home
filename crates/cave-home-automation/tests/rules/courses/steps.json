@@ -24,5 +24,9 @@
  "this and context": [[1.0, "test.say", {"id": "automation.this_one on 17 This one", "last": true, "mode": "single 0", "parent": "True False"}], [2.0, "test.say", {"id": "automation.this_one on 17 This one", "last": false, "mode": "single 0", "parent": "True False"}]],
  "variables of a trigger": [[1.0, "test.say", {"who": "Ada", "extra": 5, "size": 1}], [2.0, "test.say", {"who": "somebody", "extra": "no", "size": 1}]],
  "an error in a variable stops the rule": [[2.0, "test.say", {"n": 2}]],
- "a rule turns itself off": [[1.0, "test.say", {"n": 1}], [1.0, "test.say", {"n": 2}]]
+ "a rule turns itself off": [[1.0, "test.say", {"n": 1}], [1.0, "test.say", {"n": 2}]],
+ "a name in both kinds of variables": [[1.0, "test.say", {"kind": "second", "more": "second!", "only": 2}]],
+ "a template that says something else than true": [[3.0, "test.say", {"n": 3}], [5.0, "test.say", {"completed": false}], [5.0, "test.say", {"other": true, "left": 4.0}]],
+ "conditions without an answer in a repeat": [[1.0, "test.say", {"until": 1}], [1.0, "test.say", {"end": true}]],
+ "a variable with the name wait": [[1.0, "test.say", {"a": true}], [1.0, "test.say", {"b": "mine"}], [2.0, "test.say", {"c": "mine"}], [2.0, "test.say", {"d": "mine"}]]
 }

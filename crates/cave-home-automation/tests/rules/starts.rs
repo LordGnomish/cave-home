@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::automation::conditions::ConditionStateValue;
 use cave_home_automation::automation::{Action, AutomationConfig, Condition, Trigger};
-use cave_home_automation::{Event, ListenerHandle};
+use cave_home_automation::{Context, Event, ListenerHandle};
 use serde_json::{Value, json};
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
 const BUTTON: &str = "binary_sensor.button";
@@ -249,5 +250,39 @@ async fn a_listener_that_panics_stops_no_later_start() -> TestResult {
     assert_eq!(home.called().await, ["light.on"]);
     press(&home)?;
     assert_eq!(home.called().await, ["chime.ring"]);
+    Ok(())
+}
+
+/// A rule can ask who is behind an event: a person, or another rule.
+#[tokio::test]
+async fn a_rule_asks_who_is_behind_an_event() -> TestResult {
+    let mut home = Home::with(&["test.one", "test.some"])?;
+    let text = r"
+- id: one
+  triggers: { trigger: event, event_type: go, context: { user_id: ayla } }
+  actions: [{ action: test.one }]
+- id: some
+  triggers: { trigger: event, event_type: go, context: { user_id: [ayla, jon], parent_id: rule } }
+  actions: [{ action: test.some }]
+";
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    let by = |user_id: &str, parent_id: &str| {
+        let some = |id: &str| (!id.is_empty()).then(|| id.to_owned());
+        Context::with_links(some(user_id), some(parent_id))
+    };
+    for (context, expected) in [
+        (by("ayla", ""), vec!["test.one"]),
+        (by("ayla", "rule"), vec!["test.one", "test.some"]),
+        (by("jon", "rule"), vec!["test.some"]),
+        (by("jon", "other"), vec![]),
+        (by("", ""), vec![]),
+    ] {
+        home.send_as("go", context);
+        let mut called = home.called().await;
+        called.sort();
+        assert_eq!(called, expected);
+    }
     Ok(())
 }

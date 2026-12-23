@@ -15,6 +15,7 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::{DefaultGuard, set_default};
 use tracing::{Event, Metadata, Subscriber};
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
 /// The log of this thread, for as long as it is there.
@@ -220,5 +221,72 @@ async fn a_rule_that_hears_of_itself_says_nothing() -> TestResult {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("still running"), "{lines:?}");
     assert!(lines[0].contains("automation=diary"), "{lines:?}");
+    Ok(())
+}
+
+/// A rule says itself how loud it is when it cannot start once more.
+#[tokio::test(start_paused = true)]
+async fn how_loud_a_rule_is_that_is_full() -> TestResult {
+    let cases = [
+        ("mode: single", Some("WARN")),
+        ("max_exceeded: silent", None),
+        ("max_exceeded: info", Some("INFO")),
+        ("max_exceeded: debug", Some("DEBUG")),
+        (
+            "{ mode: queued, max: 2, max_exceeded: error }",
+            Some("ERROR"),
+        ),
+        ("{ mode: parallel, max: 2 }", Some("WARN")),
+    ];
+    for (fields, level) in cases {
+        let log = Log::new();
+        let mut home = Home::with(&[])?;
+        let more = fields.trim_matches(['{', '}']).trim().replace(", ", "\n  ");
+        let text = format!(
+            "- id: a\n  {more}\n  triggers: {{ trigger: event, event_type: go }}\n  actions:\n    \
+             - delay: 60\n"
+        );
+        for rule in read(&text)?.rules {
+            home.add(rule.config)?;
+        }
+        for _ in 0..if fields.contains("max: 2") { 3 } else { 2 } {
+            assert_eq!(log.lines(), NOTHING, "{fields}");
+            home.send("go", serde_json::json!({}));
+        }
+        let lines = log.lines();
+        assert_eq!(lines.len(), usize::from(level.is_some()), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with(level.unwrap_or_default()))
+        );
+    }
+    Ok(())
+}
+
+/// A rule that goes around for ever is told of, long before it is ended.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_goes_around_for_ever_is_told_of() -> TestResult {
+    let log = Log::new();
+    let mut home = Home::with(&["test.end"])?;
+    let text = r#"
+- id: around
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - repeat:
+        while: "{{ true }}"
+        sequence: []
+    - action: test.end
+"#;
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    home.send("go", serde_json::json!({}));
+    home.wait(1).await;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("5000th time"), "{lines:?}");
+    assert!(lines[1].contains("10000 times"), "{lines:?}");
+    assert_eq!(home.called().await, NOTHING);
     Ok(())
 }

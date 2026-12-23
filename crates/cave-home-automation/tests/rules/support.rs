@@ -165,6 +165,12 @@ impl Home {
             .fire_parts(event_type, data, EventOrigin::Local, Context::new());
     }
 
+    /// The same event without data, with somebody behind it.
+    pub fn send_as(&self, event_type: &str, context: Context) {
+        self.bus
+            .fire_parts(event_type, Value::Null, EventOrigin::Local, context);
+    }
+
     /// Waits for `seconds`, in a test whose time stands still: they pass at
     /// once, with everything that happens in them.
     pub async fn wait(&self, seconds: u64) {

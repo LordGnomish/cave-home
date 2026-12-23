@@ -738,10 +738,10 @@ impl Watch {
             let (wall, day) = match said {
                 Said::Daily(time) => (time + offset, None),
                 Said::Once(moment) => {
-                    let moment = moment.checked_add(offset)?;
-                    let is_to_come = moment >= clock.utc_now();
-                    let shown = clock.show(moment);
-                    is_to_come.then_some((shown.time(), Some(shown.date())))?
+                    // The alarm rings every day at that time, and only on the
+                    // day itself it means something.
+                    let shown = clock.show(moment.checked_add(offset)?);
+                    (shown.time(), Some(shown.date()))
                 }
             };
             let at = format!(
@@ -754,10 +754,7 @@ impl Watch {
             let watch = Arc::downgrade(self);
             let ring = move || {
                 let Some(watch) = watch.upgrade() else { return };
-                let today = watch.around.sm.clock().now().date();
-                if day.is_none_or(|day| day == today) {
-                    watch.around.bus.in_turn(&mut || watch.is_time(day));
-                }
+                watch.around.bus.in_turn(&mut || watch.is_time(day));
             };
             match clock.alarm(times, ring) {
                 Ok(alarm) => Some(alarm),

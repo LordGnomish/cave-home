@@ -1041,3 +1041,31 @@ actions test.quiet
 +7300 set time.quiet unavailable
 +3600 set time.quiet 23:15:00
 +50000
+
+=== a template that asks for the time later
+start 2026-01-14T11:28:00+00:00
+state input_boolean.a off
+state sensor.old 2026-01-10T00:00:00+00:00 {"device_class": "timestamp"}
+state input_datetime.day 2026-01-16 {"has_date": true, "has_time": false, "year": 2026, "month": 1, "day": 16}
+actions test.say
+--- rules
+- alias: Late
+  triggers:
+    - trigger: template
+      value_template: "{{ is_state('input_boolean.a', 'on') and now().minute >= 30 }}"
+      id: later
+    - trigger: time
+      at: sensor.old
+      id: past
+    - trigger: time
+      at: input_datetime.day
+      id: day
+    - trigger: time
+      at: { entity_id: sensor.old, offset: "145:00:00" }
+      id: past and later
+  actions:
+    - action: test.say
+      data: { id: "{{ trigger.id }}" }
+--- course
++30 set input_boolean.a on
++300000
