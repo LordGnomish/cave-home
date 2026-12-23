@@ -234,7 +234,13 @@ fn doors_and_walls() -> Vec<Value> {
             &[],
             &[(32, "0"), (33, "0")],
         )),
-        one(channel("0004", "Cellar stairs", HALL, &[], &[(2, "0")])),
+        one(channel(
+            "0004",
+            "Cellar stairs",
+            HALL,
+            &[(2, "0")],
+            &[(2, "0")],
+        )),
         one(channel(
             "007d",
             "Landing smoke detector",

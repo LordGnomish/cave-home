@@ -221,10 +221,14 @@ pub struct Changes {
 
 impl Changes {
     pub fn of(home: &Home, id: &str) -> Self {
+        Self::told_by(home, "state_changed", id)
+    }
+
+    pub fn told_by(home: &Home, event_type: &str, id: &str) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (write, id) = (seen.clone(), id.to_owned());
         let listening = home.bus().async_listen_dyn(
-            "state_changed",
+            event_type,
             Arc::new(move |event| {
                 if event.data["entity_id"] == json!(id) {
                     let state = event.data["new_state"]["state"].as_str();

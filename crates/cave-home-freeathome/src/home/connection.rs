@@ -106,7 +106,7 @@ impl FreeAtHome {
         });
         let services = Services::register(home, &ways);
         let mut connection = Connection {
-            shown: Shown::new(home.clone(), link, ways.clone(), config.pace.patience),
+            shown: Shown::new(home.clone(), link, ways, config.pace.patience),
             shared: shared.clone(),
             config: config.clone(),
             // A given one takes the place of the one that was remembered.
@@ -124,7 +124,6 @@ impl FreeAtHome {
                 _ = stopped => {}
             }
             connection.end();
-            ways.lock().clear();
         });
         Ok(Self {
             shared,

@@ -4,7 +4,8 @@
 
 use crate::house::{BATH, HALL, KITCHEN, UUID, device, dimmer, serial, switch};
 use crate::point::AccessPoint;
-use crate::support::{House, TestResult, quick};
+use crate::support::{Changes, House, TestResult, quick};
+use cave_home_freeathome::{FreeAtHomeStatus, Pace};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -55,7 +56,7 @@ async fn a_device_that_was_removed_is_gone() -> TestResult {
 /// given it. After a while it is gone.
 #[tokio::test]
 async fn a_device_that_is_missing_gets_some_time() -> TestResult {
-    let pace = cave_home_freeathome::Pace {
+    let pace = Pace {
         patience: Duration::from_millis(1500),
         ..quick()
     };
@@ -338,5 +339,104 @@ async fn many_changes_are_looked_at_once() -> TestResult {
     house.until_state("switch.last_lamp_100", "on").await?;
     let looks = house.point.looks() - before;
     assert!(looks <= 5, "{looks}");
+    house.stop().await
+}
+
+/// One change after the other: the access point is not asked for everything
+/// each time.
+#[tokio::test]
+async fn there_is_a_pause_between_two_looks() -> TestResult {
+    let pace = Pace {
+        look_gap: Duration::from_secs(2),
+        ..quick()
+    };
+    let house = House::with(AccessPoint::start().await?, pace).await?;
+    for _ in 0..15 {
+        house
+            .point
+            .changes(|house| json!({ "devices": house["devices"] }));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    assert!(house.point.looks() <= 2, "{}", house.point.looks());
+    house
+        .until("somebody looks", || house.point.looks() == 2)
+        .await?;
+    house.stop().await
+}
+
+/// Somebody looks, and nothing is new: nobody is told anything.
+#[tokio::test]
+async fn what_is_as_before_is_not_said_again() -> TestResult {
+    let house = House::start().await?;
+    let changed = Changes::told_by(&house.home, "state_changed", "light.reading_lamp");
+    let reported = Changes::told_by(&house.home, "state_reported", "light.reading_lamp");
+    house
+        .point
+        .changes(|house| json!({ "devices": house["devices"] }));
+    house
+        .until("somebody looks", || house.point.looks() == 2)
+        .await?;
+    house.point.says("Reading lamp", 256, "1")?;
+    house.until_heard().await?;
+    assert!(changed.so_far().is_empty() && reported.so_far().is_empty());
+    house.stop().await
+}
+
+/// It is missing, and then the connection is lost for a long time: what is
+/// missing afterwards gets all of its time again.
+#[tokio::test]
+async fn time_without_a_connection_does_not_count() -> TestResult {
+    let pace = Pace {
+        patience: Duration::from_millis(1500),
+        ..quick()
+    };
+    let mut house = House::with(AccessPoint::start().await?, pace).await?;
+    let id = "light.reading_lamp";
+    house.point.changes(|house| {
+        house["devices"][serial(3)].take();
+        json!({ "devices": { serial(4): {} } })
+    });
+    house.until_state(id, "unavailable").await?;
+    house.point.goes_away().await;
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    house.point.comes_back().await?;
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    house.until_heard().await?;
+    assert_eq!(house.state(id), "unavailable");
+    house
+        .until("the lamp is gone", || {
+            house.home.entities().get(id).is_none()
+        })
+        .await?;
+    house.stop().await
+}
+
+/// It is removed while the answer that still has it is on its way.
+#[tokio::test]
+async fn a_removed_device_does_not_come_back() -> TestResult {
+    let house = House::start().await?;
+    house
+        .point
+        .behave(|manners| manners.slow = Duration::from_millis(400));
+    house
+        .point
+        .changes(|house| json!({ "devices": house["devices"] }));
+    house
+        .until("somebody looks", || house.point.looks() == 2)
+        .await?;
+    let id = "light.reading_lamp";
+    let changes = Changes::of(&house.home, id);
+    house.point.changes(|house| {
+        house["devices"][serial(3)].take();
+        json!({ "devicesRemoved": [serial(3)] })
+    });
+    house
+        .until("the lamp is gone", || {
+            house.home.entities().get(id).is_none()
+        })
+        .await?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert_eq!(changes.so_far(), ["removed"]);
     house.stop().await
 }

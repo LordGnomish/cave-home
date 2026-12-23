@@ -82,7 +82,7 @@ async fn a_unit_with_several_outputs_is_one_device() -> TestResult {
     let unit = device("switch.coffee_machine").ok_or("no device")?;
     assert_eq!(
         device("switch.hall_light").map(|other| other.id),
-        Some(unit.id)
+        Some(unit.id.clone())
     );
     assert_eq!(unit.name.as_deref(), Some("Unit in the cellar"));
     assert_eq!(unit.manufacturer.as_deref(), Some("ABB Busch-Jaeger"));
@@ -90,6 +90,10 @@ async fn a_unit_with_several_outputs_is_one_device() -> TestResult {
     assert_eq!(unit.hw_version.as_deref(), Some("900A"));
     let lamp = device("light.kitchen_ceiling").ok_or("no device")?;
     assert_eq!(lamp.name.as_deref(), Some("Kitchen ceiling"));
+    // The devices are in their rooms as well, not only what they do.
+    let room = |area_id: Option<String>| house.home.areas().get(&area_id?).map(|area| area.name);
+    assert_eq!(room(lamp.area_id).as_deref(), Some("Kitchen"));
+    assert_eq!(room(unit.area_id).as_deref(), Some("Kitchen"));
     house.stop().await
 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Wall switches and the door bell: events, each of them once.
 
+use crate::house::{UUID, serial};
 use crate::point::{AccessPoint, Line};
 use crate::support::{Changes, House, TestResult, quick};
 use cave_home_freeathome::FreeAtHomeStatus;
@@ -84,6 +85,18 @@ async fn the_end_of_the_ringing_is_no_ringing() -> TestResult {
     house.point.says("Door bell", 2, "0")?;
     house.until_heard().await?;
     assert_eq!(changes.so_far().len(), 1);
+    house.stop().await
+}
+
+/// What is written to a wall switch is not said by it.
+#[tokio::test]
+async fn only_the_switch_itself_is_pressed() -> TestResult {
+    let house = House::start().await?;
+    let address = format!("{}/ch0000/idp0000", serial(21));
+    let written = json!({ UUID: { "datapoints": { address: "1" } } });
+    house.point.send(&written.to_string());
+    house.until_heard().await?;
+    assert_eq!(house.state("event.cellar_stairs_wall_switch"), "unknown");
     house.stop().await
 }
 
