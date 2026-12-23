@@ -232,9 +232,9 @@ async fn a_line_does_not_say_where_somebody_is() -> TestResult {
         "is_state(WHERE, 'on')",
         "device_attr(WHERE, 'name')",
         "'%d' % WHERE",
-        "'{:d}'.format(WHERE)",
+        "'OPEN:d}'.format(WHERE)",
     ] {
-        let asked = asked.replace("WHERE", states);
+        let asked = asked.replace("WHERE", states).replace("OPEN", "{");
         let step = format!("- {{ action: test.go, data: {{ a: \"{{{{ {asked} }}}}\" }} }}");
         steps.push(step);
     }

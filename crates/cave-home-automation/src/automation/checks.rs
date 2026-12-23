@@ -357,7 +357,7 @@ impl Measure<'_> {
                     if is_nothing(Some(&limit)) {
                         return Ok(false);
                     }
-                    number_in(&Json::String(limit.clone())).ok_or_else(|| {
+                    number_in(&Json::String(limit)).ok_or_else(|| {
                         HassError::ConditionError(format!("the state of {id} is not numeric"))
                     })?
                 }
