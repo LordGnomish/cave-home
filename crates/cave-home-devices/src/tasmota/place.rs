@@ -143,7 +143,8 @@ impl Place {
         }
         self.listens_from = None;
         let question = self.device.next_question(now);
-        let is_done = question.is_none() && self.next_moment().is_none();
+        // One that has gone is not expected to answer.
+        let is_done = self.is_there() && question.is_none() && self.next_moment().is_none();
         if is_done && self.device.address().is_none() && !self.is_said_nameless {
             self.is_said_nameless = true;
             tracing::warn!(
@@ -254,15 +255,28 @@ impl Place {
         Ok(())
     }
 
-    /// Remove what the home knows of the device and the device has not got any
-    /// more, also if that is from before the last start of the hub.
+    /// Take out of the home what it knows of the device and the device has not
+    /// got any more, also if that is from before the last start of the hub. The
+    /// log says so, because there can be rules about it.
     fn remove_others(&self, home: &Home, address: MacAddress) -> Result<(), Refused> {
+        let mut gone = Vec::new();
         for known in home.own_entities(PLATFORM) {
-            let mut shown = self.shown.values();
-            let is_shown = shown.any(|shown| shown.own.id() == known.id());
+            let id = known.id();
+            let is_shown = self.shown.values().any(|shown| shown.own.id() == id);
             if belongs_to(known.unique_id(), address) && !is_shown {
                 unless_stopped(known.remove())?;
+                gone.extend(id.map(|id| format!("`{id}`")));
             }
+        }
+        if !gone.is_empty() {
+            tracing::warn!(
+                target: "cave_home_devices",
+                "the device with the topic `{}` has no {} any more, so your home has taken it out; \
+                 if the device has it again, your home knows it again, with its name, its room and \
+                 your rules",
+                self.topic(),
+                gone.join(", ")
+            );
         }
         Ok(())
     }
