@@ -49,7 +49,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
 ## Acceptance criteria
 
 - ✅ `cargo test -p cave-home-mqtt` — **330** unit/integration tests pass.
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+203** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+214** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -63,7 +63,7 @@ delivery, persistent sessions and LWT unit-testable without sockets.
   listener, 2 over a stream in memory, 8 the period and the registry
   without sockets or a clock, 1 a wait that begins after the end of the
   period; 9 the stop of a server: 6 over sockets on every listener, 3 the
-  registry). 533 total; the
+  registry; 11 what a listener does after an error of `accept`). 544 total; the
   tests of the wait for CONNECT take about 17 seconds, those of
   `tests/runtime_backlog.rs` about 20, those of Keep Alive about 9, those
   of the stop about 1. CI's workspace build enables `runtime` since
@@ -214,6 +214,35 @@ What the listeners do with a network connection as such, the same for 5.0
 and 3.1.1 clients on TCP, TLS and WebSocket (`runtime/mod.rs`, pinned by
 `tests/runtime_connections.rs`, `tests/runtime_backlog.rs`,
 `tests/runtime_keep_alive.rs` and the `tests/runtime_memory*.rs`).
+
+**Errors of `accept`.** A `serve_*` call ends when the server is stopped, or
+with an error of `accept` that says that the listening socket itself cannot
+be used. Every other error passes, and the listener goes on
+(`runtime/accept.rs`; the sorting is after accept(2)):
+
+| the error is about | errors | the listener |
+|---|---|---|
+| one connection, and is gone together with it | ECONNABORTED, EINTR and the network errors of a new TCP/IP connection: ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, ENETUNREACH, ECONNRESET, ETIMEDOUT | accepts again at once |
+| the listening socket | EBADF, EFAULT, EINVAL, ENOTSOCK, EOPNOTSUPP; an error without a number, which is Tokio's when the runtime of the listener is gone | ends with the error |
+| something else: no file descriptor (EMFILE, ENFILE), buffer or memory (ENOBUFS, ENOMEM) at the moment, a firewall rule (EPERM), whatever is not known | accepts again after a pause |
+
+The pause is 10 ms at first, twice as long each time up to a second, and 10
+ms again after a connection. In the meantime the open connections are served
+and new ones wait in the queue of the listening socket; a stop ends the pause
+at once. What was decided:
+
+- *The closed list is that of the errors that end a listener.* accept(2)
+  leaves the list of what passes open ("Various Linux kernels can return
+  other errors"). An error that is wrongly taken to pass costs an attempt a
+  second; one that is wrongly taken to be the end costs the listener.
+- *What is not known to belong to one connection is waited out,* so that an
+  error that stays does not keep the listener busy.
+- *Nobody is told that a listener waits.* The server has no log and no
+  interface for it. The hub program has a line in its log for its own port
+  only.
+
+The pins are the tests in `runtime/accept.rs`, and
+`crates/cave-home-binary/tests/program.rs` with the hub program as a process.
 
 **One connection speaks for a client.** The broker core knows clients by
 client identifier. The runtime keeps the broker and the registry of
@@ -468,9 +497,9 @@ moment the connection is to be closed.
 **Stopping.** `Server::stop()` ends what the `serve_*` calls began. It
 closes the listeners and every connection and returns when that is done: the
 ports are free, each `serve_*` call returns `Ok(())`, and no task of the
-server is left. A stopped server stays stopped. Until now a `serve_*` call
-ran until `accept` failed, and its connections lived on after it; without a
-stop they still do.
+server is left. A stopped server stays stopped. A `serve_*` call that ends
+without a stop, because its listening socket cannot be used, leaves its
+connections open.
 
 | the connection | what it is sent |
 |---|---|
@@ -581,8 +610,8 @@ auth.add_user("admin", b"secret");
 
 let server = Server::new(Broker::new(BrokerConfig::default(), auth));
 let tcp = TcpListener::bind("0.0.0.0:1883").await?;
-// Also serve_tls / serve_ws. Runs until accept fails or server.stop() is
-// called, from another task or polled next to it.
+// Also serve_tls / serve_ws. Runs until server.stop() is called, from
+// another task or polled next to it, or the listening socket cannot be used.
 server.serve_tcp(tcp).await?;
 ```
 

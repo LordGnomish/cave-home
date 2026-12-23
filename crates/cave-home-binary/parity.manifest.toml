@@ -131,6 +131,10 @@ ours = "src/sign_in.rs::SignIn"
 spec = "A start that cannot succeed (a port that is taken, a sign-in that cannot be used, a data folder that cannot be written) ends before anything runs, with a plain message and a failing exit code"
 ours = "src/server.rs::{bind,prepare_messaging}"
 
+[[mapped]]
+spec = "A home keeps running through errors of accept(2) that pass, on both of its ports: one of a single connection, and that there is no room for another connection at the moment, which is waited out in pauses of 10 ms to a second. Only an error of the listening socket itself stops the home, with a failing exit code; the devices are disconnected first. For the home's own port the log says once that it cannot take new connections at the moment and once that it can again, in the words of the home (Charter §6.3)"
+ours = "src/accept.rs + src/server.rs::serve; the port of the devices: cave-home-mqtt, src/runtime/accept.rs"
+
 [[unmapped]]
 area     = "Device messaging connected to the rest of the hub (automations, connected devices, the Portal)"
 priority = "next"
@@ -140,6 +144,11 @@ note     = "Milestone M1: devices reach one another through the hub; nothing ins
 area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
 priority = "later"
 note     = "Every signed-in device may send and receive everything. cave-home-mqtt has topic rules and TLS / WebSocket listeners that the hub does not use yet; it keeps nothing on disk."
+
+[[unmapped]]
+area     = "A line in the log when there is no room for another device at the moment"
+priority = "later"
+note     = "The home's own port has one. For the port of the devices the server of cave-home-mqtt would have to report that a listener waits, and it has no interface for that."
 
 [[unmapped]]
 area     = "Config-file + environment loaders (parse real files/env into ConfigLayer)"
@@ -200,15 +209,23 @@ designed_for = "Milestone M1, the part there is (ROADMAP.md): a fresh box boots 
 ours         = "tests/milestone_m1.rs::*"
 
 [[spec_test]]
-designed_for = "Which nodes open the port for devices, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, a listener that fails while the home runs"
+designed_for = "Which nodes open the port for devices, and a start or a run that does not succeed: a port that is taken is named, a damaged sign-in, a listening socket of either port that turns out to be unusable while the home runs"
 ours         = "tests/milestone_m1.rs (where no device connects; a start that does not succeed)"
+
+[[spec_test]]
+designed_for = "The order of a stop: while the devices are stopped and one of them does not read, /healthz is still answered"
+ours         = "tests/milestone_m1.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
+
+[[spec_test]]
+designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection"
+ours         = "src/accept.rs::tests::*"
 
 [[spec_test]]
 designed_for = "The sign-in file: permissions from the first moment, form and strength of the password, reuse, two folders, damaged and open files refused and left alone, a missing and an unwritable data folder, eight starts at the same moment end with one sign-in"
 ours         = "tests/device_sign_in.rs::*"
 
 [[spec_test]]
-designed_for = "The program as a process: exit codes and messages, SIGTERM stops the devices first and then the control plane, the password in no output"
+designed_for = "The program as a process: exit codes and messages, SIGTERM stops the devices first and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
 ours         = "tests/program.rs::*"
 
 [[spec_test]]
