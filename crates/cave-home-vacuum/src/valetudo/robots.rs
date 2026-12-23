@@ -270,28 +270,23 @@ impl Robots {
             // It says itself by which name it is on the broker. What was heard of
             // it by another one was about another robot.
             let own = robot.ids.topic.clone().map(WayId::Broker);
-            let is_other = |id: &WayId| matches!(id, WayId::Broker(_)) && Some(id) != own.as_ref();
-            let others: Vec<WayId> = robot
-                .ways
-                .keys()
-                .filter(|id| is_other(id))
-                .cloned()
-                .collect();
-            for other in others.into_iter().filter(|_| own.is_some()) {
-                if let Some((way, facts)) = robot.ways.remove(&other) {
-                    let since = Instant::now();
-                    let is_said = false;
-                    self.unclear.insert(
-                        other,
-                        Unclear {
-                            way,
-                            facts,
-                            since,
-                            is_said,
-                        },
-                    );
-                }
-            }
+            let is_its = |id: &WayId| {
+                matches!(id, WayId::Address(_)) || own.is_none() || Some(id) == own.as_ref()
+            };
+            let ways = std::mem::take(&mut robot.ways).into_iter();
+            let (its, others): (BTreeMap<_, _>, BTreeMap<_, _>) =
+                ways.partition(|(id, _)| is_its(id));
+            robot.ways = its;
+            let others = others.into_iter().map(|(id, (way, facts))| {
+                let unclear = Unclear {
+                    way,
+                    facts,
+                    since: Instant::now(),
+                    is_said: false,
+                };
+                (id, unclear)
+            });
+            self.unclear.extend(others);
         }
         self.take_over(&now)?;
         self.show(&now)
