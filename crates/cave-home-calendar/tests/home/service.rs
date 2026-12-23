@@ -175,3 +175,41 @@ async fn nobody_answers_after_the_stop() -> TestResult {
     rig.stop().await?;
     Ok(())
 }
+
+/// Whether something is certain. What is cancelled is not there at all.
+#[tokio::test]
+async fn how_certain_an_event_is() -> TestResult {
+    let mut lines = String::new();
+    for (number, status) in ["", "STATUS:CONFIRMED", "STATUS:Tentative", "STATUS:maybe"]
+        .into_iter()
+        .chain(["STATUS:CANCELLED"])
+        .enumerate()
+    {
+        let day = 6 + number;
+        let event =
+            format!("BEGIN:VEVENT\nSUMMARY:a\nDTSTART:202701{day:02}\n{status}\nEND:VEVENT\n");
+        lines += &event;
+    }
+    let rules = "
+- triggers: { trigger: calendar, entity_id: calendar.family }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+  conditions: \"{{ trigger.calendar_event.status == 'tentative' }}\"
+";
+    let start = datetime!(2027-01-05 5:00 UTC);
+    let mut rig = Rig::with_file(start, "UTC", &text(&lines), rules).await?;
+    let events = ask(&rig, json!({ "duration": { "days": 30 } })).await?;
+    let events = events.as_array().ok_or("no events")?;
+    let status: Vec<&Value> = events.iter().map(|event| &event["status"]).collect();
+    let none = &Value::Null;
+    assert_eq!(
+        status,
+        [none, &json!("confirmed"), &json!("tentative"), none]
+    );
+    for _ in 0..5 {
+        rig.hands.pass(std::time::Duration::from_secs(24 * 3600));
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    }
+    assert_eq!(rig.asked.recv().await.ok_or("nobody")?.1.day(), 8);
+    rig.stop().await?;
+    Ok(())
+}
