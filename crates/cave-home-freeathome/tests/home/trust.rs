@@ -141,9 +141,14 @@ async fn a_damaged_file_is_said_at_the_start() -> TestResult {
             "{error}"
         );
     }
+    // It is there and cannot be read.
+    std::fs::remove_file(folder.path().join(FILE_NAME))?;
+    std::fs::create_dir(folder.path().join(FILE_NAME))?;
+    let started = FreeAtHome::start(&config(&point, folder.path(), quick()), &home);
+    assert!(started.is_err());
     assert_eq!(point.signed(), Vec::<String>::new());
     let mut settings = config(&point, folder.path(), quick());
-    std::fs::remove_file(folder.path().join(FILE_NAME))?;
+    std::fs::remove_dir(folder.path().join(FILE_NAME))?;
     settings.address = "no address".to_owned();
     assert!(FreeAtHome::start(&settings, &home).is_err());
     within(home.stop()).await??;
