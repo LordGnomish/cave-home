@@ -270,6 +270,7 @@ mod tests {
     use std::future::Future;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
     use tokio::sync::watch as flag;
@@ -307,6 +308,7 @@ mod tests {
         home: JoinHandle<()>,
         registry: SharedRegistry,
         port: Arc<Port>,
+        caller: Arc<Caller>,
         close: flag::Sender<bool>,
     }
 
@@ -344,17 +346,18 @@ mod tests {
     /// Connect to the port as somebody at the address `from`.
     fn connect_as(from: IpAddr, (port, close): OpenPort, room: usize) -> Connection {
         let (program, stream) = duplex(room);
-        let talks_to = port.clone();
+        let caller = Arc::new(Caller::new(from));
+        let (talks_to, talks_with) = (port.clone(), caller.clone());
         let home = tokio::spawn(async move {
-            let caller = Caller::new(from);
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 6443));
-            talks_to.talk_to(stream, address, &caller).await;
+            talks_to.talk_to(stream, address, &talks_with).await;
         });
         Connection {
             program,
             home,
             registry: port.registry.clone(),
             port,
+            caller,
             close,
         }
     }
@@ -699,6 +702,21 @@ mod tests {
         Ok(())
     }
 
+    /// Whoever has the answer can make way for somebody else, and whoever still
+    /// reads it cannot.
+    #[tokio::test(start_paused = true)]
+    async fn the_home_knows_when_an_answer_has_left() -> TestResult {
+        let mut connection = connect(LITTLE_ROOM)?;
+        let request = head(LONG_ANSWER, "");
+        connection.program.write_all(request.as_bytes()).await?;
+        sleep(MOMENT).await;
+        let caller = connection.caller.clone();
+        assert!(!caller.is_answered.load(Ordering::Relaxed));
+        connection.rest().await?;
+        assert!(caller.is_answered.load(Ordering::Relaxed));
+        Ok(())
+    }
+
     /// A client that closes the connection as soon as it has its answer, which
     /// is what they do, is out at once.
     #[tokio::test(start_paused = true)]
@@ -921,6 +939,27 @@ mod tests {
             let status = status_with(&request, 0, ANSWERS - 1).await?;
             let is_read = line.starts_with("GET") && without_room == "429";
             assert_eq!(status == "429", is_read, "{line}: {status}");
+        }
+        Ok(())
+    }
+
+    /// Some letters take six in the answer and one in memory.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_became_large_needs_room_as_well() -> TestResult {
+        for (taken, status) in [(0, 200), (ANSWERS, 429)] {
+            let mut connection = connect(8 * 1024 * 1024)?;
+            let nodes = GroupVersionResource::new("", "v1", "nodes");
+            let note = Value::from("\u{1}".repeat(SMALL / 2));
+            let note = cave_home_apiserver_rs::json::obj([("note", note)]);
+            let mut registry = connection.registry.lock().await;
+            registry.patch_merge(&nodes, "", "hub-01", &note)?;
+            assert!(registry.weight_of_kind(&nodes) <= SMALL);
+            drop(registry);
+            let _taken = connection.port.answers.take(HERE, taken);
+            let request = head("GET /api/v1/nodes/hub-01", "");
+            connection.program.write_all(request.as_bytes()).await?;
+            let (heard, _) = connection.rest().await?;
+            assert!(is_answer(&heard, status), "{taken}");
         }
         Ok(())
     }

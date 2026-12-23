@@ -210,10 +210,38 @@ mod tests {
         });
         let first = somebody(&crowd, |_| vec![]);
         let second = somebody(&crowd, |_| vec![]);
-        for present in [first, second, end, body] {
+        let mut stay = vec![body, end, second, first];
+        while let Some(present) = stay.pop() {
             assert!(goes_after(&crowd, &present, true).await.is_some());
+            let is_told = |other: &Present| other.caller.makes_way.load(Ordering::Relaxed);
+            assert!(!stay.iter().any(is_told), "{} were left", stay.len());
         }
         assert!(crowd.callers().there.is_empty());
+    }
+
+    /// Nobody is waited for who takes a while to go.
+    #[tokio::test(start_paused = true)]
+    async fn if_one_does_not_go_the_next_one_does() {
+        let crowd = Crowd::default();
+        let slow = somebody(&crowd, |_| vec![]);
+        let next = somebody(&crowd, |_| vec![]);
+        let took = goes_after(&crowd, &next, true).await;
+        assert!(took.is_some_and(|took| took <= TIME_IN_A_CROWD + 3 * EVERY));
+        assert!(slow.caller.makes_way.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_crowd_is_known_when_somebody_has_to_go() {
+        let crowd = Crowd::default();
+        let _present = somebody(&crowd, |_| vec![]);
+        let is_known = AtomicBool::new(false);
+        for (time, expected) in [(TIME_WHEN_OTHERS_WAIT / 2, false), (2 * EVERY, true)] {
+            if expected {
+                sleep(TIME_WHEN_OTHERS_WAIT / 2).await;
+            }
+            assert!(timeout(time, crowd.makes_way(&is_known)).await.is_err());
+            assert_eq!(is_known.load(Ordering::Relaxed), expected);
+        }
     }
 
     #[tokio::test(start_paused = true)]
