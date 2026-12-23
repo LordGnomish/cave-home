@@ -187,6 +187,28 @@ async fn each_event_starts_the_rule_once() -> TestResult {
     Ok(())
 }
 
+/// The one that has begun first does not always end first.
+#[tokio::test(start_paused = true)]
+async fn ends_in_their_own_order() -> TestResult {
+    let (mut home, family, _) = home(&format!("{START}\nevent: end"))?;
+    let later = ELEVEN + Duration::from_secs(30);
+    family.has(&[
+        ("long", TEN - Duration::from_secs(60), later),
+        ("short", TEN, ELEVEN),
+    ]);
+    home.wait(7201).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["short end calendar.family calendar 0:00:00"]
+    );
+    home.wait(30).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["long end calendar.family calendar 0:00:00"]
+    );
+    Ok(())
+}
+
 /// Somebody changes the calendar while the rule waits. It is seen within a
 /// minute, and nothing of that minute is lost.
 #[tokio::test(start_paused = true)]

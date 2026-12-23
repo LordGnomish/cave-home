@@ -3,7 +3,7 @@
 
 use crate::support::{Rig, TestResult, minutes, text, whole_day};
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use time::macros::datetime;
 
 const FAMILY: &str = "calendar.family";
@@ -102,7 +102,10 @@ async fn the_nights_in_which_clocks_are_turned() -> TestResult {
         let rig = Rig::with_file(before, "Europe/Berlin", &calendar, "[]").await?;
         assert_eq!(rig.state(FAMILY), "off");
         rig.hands.pass(Duration::from_secs(5));
+        // At midnight, and not when it looks at the clock the next time.
+        let begun = Instant::now();
         rig.until(FAMILY, "on", "Sunday").await?;
+        assert!(begun.elapsed() < Duration::from_secs(40), "a minute later");
         rig.hands.pass(minutes(hours * 60 - 1));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(rig.state(FAMILY), "on", "{day}");
