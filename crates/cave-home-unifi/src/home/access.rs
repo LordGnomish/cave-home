@@ -28,7 +28,7 @@ use cave_home_hub::{
 use cave_home_unifi_access::{DoorPosition, LockState};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -52,8 +52,16 @@ pub struct AccessWire {
     client: AccessClient<ReqwestTransport>,
     connector: TungsteniteConnector,
     pub gate: Gate,
-    /// The doors that have a hub, by id. Only they can be opened from afar.
-    with_hub: Mutex<BTreeSet<String>>,
+    /// What matters about each door when somebody wants something of it, by id.
+    reach: Mutex<BTreeMap<String, Reach>>,
+}
+
+/// What can be done about a door from afar.
+#[derive(Clone, Copy, Default)]
+struct Reach {
+    /// Only one with a hub can be opened.
+    has_hub: bool,
+    is_locked: bool,
 }
 
 /// Everything Access knows that the home wants to know.
@@ -69,7 +77,7 @@ impl AccessWire {
             client,
             connector: gate.connector(),
             gate,
-            with_hub: Mutex::default(),
+            reach: Mutex::default(),
         }
     }
 
@@ -179,11 +187,11 @@ impl AccessSide {
         });
         self.shown
             .add(thing(LOCK, &lock, door.name.clone()), || Some(handle))?;
-        if door.has_hub {
-            self.wire.with_hub.lock().insert(id.to_owned());
-        } else {
-            self.wire.with_hub.lock().remove(id);
-        }
+        let reach = Reach {
+            has_hub: door.has_hub,
+            is_locked: door.lock == LockState::Locked,
+        };
+        self.wire.reach.lock().insert(id.to_owned(), reach);
         let state = match door.lock {
             LockState::Locked => "locked",
             LockState::Unlocked => "unlocked",
@@ -449,7 +457,8 @@ fn position(state: &Value) -> Option<DoorPosition> {
 }
 
 /// The way from the home to a door. It locks by itself a moment after it was
-/// opened, and `lock.unlock` and `lock.open` are the same for it.
+/// opened, so `lock.unlock` and `lock.open` are the same for it, and nobody has
+/// to lock it.
 struct Handle {
     door: String,
     wire: Arc<AccessWire>,
@@ -462,9 +471,13 @@ impl Control for Handle {
             let Command::Lock(wanted, _) = command else {
                 return Err(ControlError::NotSupported);
             };
+            let reach = self.wire.reach.lock().get(&self.door).copied();
+            let reach = reach.unwrap_or_default();
             match wanted {
-                Lock::Unlock | Lock::Open if self.wire.with_hub.lock().contains(&self.door) => {}
+                Lock::Unlock | Lock::Open if reach.has_hub => {}
                 Lock::Unlock | Lock::Open => return Err(ControlError::NotSupported),
+                // It is as it was wanted.
+                Lock::Lock if reach.is_locked => return Ok(()),
                 Lock::Lock => {
                     let why = "the door locks by itself a moment after it was opened";
                     return Err(ControlError::Unsuitable(why.to_owned()));
