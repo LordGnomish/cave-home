@@ -215,6 +215,8 @@ impl Connection {
     async fn run(&mut self) {
         let pace = self.config.pace;
         let mut pauses = Backoff::new(pace.first_pause, pace.longest_pause);
+        // Since when the box refuses a token that it took before.
+        let mut refused: Option<Instant> = None;
         loop {
             self.was_there = false;
             let end = match self.connected().await {
@@ -227,7 +229,16 @@ impl Connection {
             let status = match &end {
                 End::Stopped => return,
                 End::Other => SomfyStatus::OtherBox,
-                End::Lost(Failed::NotSignedIn) => SomfyStatus::NotSignedIn,
+                End::Lost(Failed::NotSignedIn) => {
+                    let since = refused.filter(|_| !self.was_there);
+                    let since = *refused.insert(since.unwrap_or_else(Instant::now));
+                    // Whoever has a remembered certificate has taken it.
+                    if self.known.is_some() && since.elapsed() < pace.refused_patience {
+                        SomfyStatus::NotYet
+                    } else {
+                        SomfyStatus::NotSignedIn
+                    }
+                }
                 End::Lost(Failed::Strange(_)) if !self.was_there => SomfyStatus::NoBox,
                 End::Lost(_) => SomfyStatus::Away,
             };
@@ -238,12 +249,15 @@ impl Connection {
                 return;
             }
             let pause = pauses.next_delay();
-            sleep(if status == SomfyStatus::NotSignedIn {
-                pace.refused_pause
-            } else {
-                pause
-            })
-            .await;
+            let pause = match status {
+                SomfyStatus::NotYet => pace.refused_soon,
+                SomfyStatus::NotSignedIn => pace.refused_pause,
+                _ => {
+                    refused = None;
+                    pause
+                }
+            };
+            sleep(pause).await;
         }
     }
 

@@ -191,7 +191,11 @@ note = "What a sensor measures is not available while the box calls it dead. In 
 
 [[deviation]]
 area = "OpenGarage"
-note = "Home Assistant presses the button (`click`). Here the device is told `open` or `close`, and no order is given twice."
+note = "Home Assistant presses the button (`click`). Here the device is told `open` or `close`, in the body of a POST from 1.2.7 on, and no order is given twice."
+
+[[deviation]]
+area = "Names and tokens after a start of the box"
+note = "What the settings say of a motor is kept by its address while the box has another name for it. A token that the box took before is tried again every half minute for ten minutes, before anybody is asked for a new one."
 
 # ---- spec_test (designed from spec / HA cover domain semantics) ------------
 

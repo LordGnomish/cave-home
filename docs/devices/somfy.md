@@ -115,6 +115,16 @@ way, there is a problem in your home that you can use in a rule.
 rule, `overkiz.set_cover_position_and_tilt` with a `position` and a
 `tilt_position` moves both together, if the blind can do that.
 
+**"Stop" on an older motor.** On the remote control of a motor with RTS, "stop" and
+"my" are the same button: while the motor runs it stops, and while it stands still it
+goes to the position you have saved with "my". "Stop" in your home can do the same.
+Use it only while something moves.
+
+**All at once.** The button for all blinds leaves gates and garage doors alone. A rule
+of your own does not: `cover.close_cover` for `all`, or for a room, closes everything
+that opens and closes there, a gate and a garage door as well. Write the names of the
+blinds into such a rule.
+
 ## Bring the awning in when the wind rises
 
 The wind sensor of Somfy brings an awning in by itself, without your home, and
@@ -188,9 +198,11 @@ why it looks at the wind again as soon as the box is back.
 `sudo cave-home check-config` says what is wrong in your settings. Everything else
 is in the log:
 
-- **The box does not take the token.** Make a new one in the app. Your home tries
-  it again every five minutes and not more often, because the box listens to nobody
-  for a while when it has seen a wrong token too often.
+- **The box does not take the token.** After a start, a box can refuse a good token
+  for a while. If it has taken yours before, your home tries it again every half
+  minute, and says after ten minutes that you need another one. Make a new one in the
+  app then. From there on it is tried every five minutes and not more often, because
+  the box listens to nobody for a while when it has seen a wrong token too often.
 - **This is not the box your home knows.** Your home remembers the box it has met
   first and gives the token to no other. If you have replaced or reset the box,
   delete the file `somfy.json` in the data folder and start your home again.

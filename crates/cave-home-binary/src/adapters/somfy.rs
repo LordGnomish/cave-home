@@ -8,7 +8,9 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Findings, Node, Value};
 use cave_home_cover::DeviceClass;
-use cave_home_cover::somfy::{self, PORT, SomfyConfig, SomfyStatus, Token, Wish, is_a_host};
+use cave_home_cover::somfy::{
+    self, PORT, SomfyConfig, SomfyError, SomfyStatus, Token, Wish, is_a_host,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -30,7 +32,11 @@ impl Adapter for Somfy {
         let line = format!("your home connects to your Somfy box at {}", settings.host);
         log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings, &with.home);
-        let somfy = started.map_err(|error| NotNow::Never(error.to_string()))?;
+        let somfy = started.map_err(|error| match error {
+            // Somebody can put the file right while the home runs.
+            SomfyError::Stored { .. } => NotNow::Later(Some(error.to_string())),
+            error => NotNow::Never(error.to_string()),
+        })?;
         first_word(|| somfy.status() != SomfyStatus::Connecting).await;
         Ok(somfy)
     }
