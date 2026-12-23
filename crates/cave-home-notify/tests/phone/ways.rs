@@ -316,18 +316,20 @@ async fn a_message_that_a_server_chokes_on_goes_behind_the_others() -> TestResul
 /// A server that says how long it needs is given that time.
 #[tokio::test]
 async fn a_server_says_when_to_come_again() -> TestResult {
-    let mut web = Web::new(&["429 Slowly\r\nRetry-After: 2"]).await?;
-    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
-    let hub = hub(Scratch::new()?, "slowly", &fields).await?;
-    tell(&hub, "ben", json!({ "message": "a" })).await?;
-    web.next().await?;
-    let began = Instant::now();
-    web.next().await?;
-    assert!(
-        began.elapsed() > Duration::from_millis(1900),
-        "{:?}",
-        began.elapsed()
-    );
+    for status in ["429 Slowly", "503 Later"] {
+        let mut web = Web::new(&[&format!("{status}\r\nRetry-After: 2")]).await?;
+        let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+        let hub = hub(Scratch::new()?, "slowly", &fields).await?;
+        tell(&hub, "ben", json!({ "message": "a" })).await?;
+        web.next().await?;
+        let began = Instant::now();
+        // It means all of them.
+        tell(&hub, "ben", json!({ "message": "b" })).await?;
+        let again = web.next().await?;
+        let waited = began.elapsed();
+        assert!(waited > Duration::from_millis(1900), "{status}: {waited:?}");
+        assert!(again.body.contains("\"a\""), "{}", again.body);
+    }
     Ok(())
 }
 
@@ -403,8 +405,15 @@ async fn an_email_is_tried_again() -> TestResult {
         mail.address.port(),
         scratch.path().join("certificate.pem").display(),
     );
-    let hub = hub(scratch, "greylist", &fields).await?;
+    let limits = Limits {
+        first_pause: Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::start(scratch, &with_way("greylist", &fields), limits).await?;
     tell(&hub, "ben", json!({ "message": "patience" })).await?;
+    // The mail server may take another one, so that goes first.
+    tell(&hub, "ben", json!({ "message": "quick" })).await?;
+    assert!(mail.next().await?.text.contains("quick"));
     assert!(mail.next().await?.text.contains("patience"));
     Ok(())
 }

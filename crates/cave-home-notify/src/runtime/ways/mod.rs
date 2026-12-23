@@ -446,6 +446,83 @@ fn remove(waiting: &mut VecDeque<Parcel>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::settings::{Kind, Way};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A folder for one test.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A lane in which nothing is sent, with the messages `ids` in it.
+    fn lane(name: &str, ids: &[String]) -> Result<(Lane, Scratch), Box<dyn std::error::Error>> {
+        let folder = format!("cave-home-lane-{}-{name}", std::process::id());
+        let scratch = Scratch(std::env::temp_dir().join(folder));
+        std::fs::create_dir_all(&scratch.0)?;
+        let way = Way {
+            name: name.to_owned(),
+            kind: Kind::Webhook {
+                address: "http://127.0.0.1:9/".to_owned(),
+            },
+            certificate: None,
+            secret: None,
+        };
+        let limits = Limits::default();
+        let sender = Sender::new(&way, limits.delivery_patience)?;
+        let lane = Lane::open(&scratch.0, name, sender, &limits)?;
+        for id in ids {
+            lane.add(parcel(id)?);
+        }
+        Ok((lane, scratch))
+    }
+
+    fn parcel(id: &str) -> serde_json::Result<Parcel> {
+        let message = json!({ "id": id, "time": 1, "event": "message", "topic": "ben" });
+        serde_json::from_value(json!({ "until": u32::MAX, "message": message }))
+    }
+
+    fn next(lane: &Lane, again: Instant) -> Option<String> {
+        lane.next(again).0.map(|parcel| parcel.message.id.clone())
+    }
+
+    /// Those a server has trouble with take turns, after all others.
+    #[tokio::test]
+    async fn messages_that_a_server_chokes_on_take_turns() -> TestResult {
+        let ids = ["a", "b", "c"].map(str::to_owned);
+        let (lane, _scratch) = lane("turns", &ids)?;
+        let now = Instant::now();
+        for expected in ["a", "b", "c", "a", "b"] {
+            assert_eq!(next(&lane, now).as_deref(), Some(expected));
+            lane.put_behind(&parcel(expected)?);
+        }
+        // They have to wait for their turn, and one that is new has not.
+        let later = now + Duration::from_secs(3600);
+        assert_eq!(next(&lane, later), None);
+        lane.add(parcel("d")?);
+        assert_eq!(next(&lane, later).as_deref(), Some("d"));
+        Ok(())
+    }
+
+    /// With too many of them, one that has been tried goes, and else the oldest.
+    #[tokio::test]
+    async fn one_that_has_been_tried_is_given_up_first() -> TestResult {
+        let ids: Vec<String> = (0..MOST).map(|number| number.to_string()).collect();
+        let (lane, _scratch) = lane("many", &ids)?;
+        lane.put_behind(&parcel("7")?);
+        lane.add(parcel("new")?);
+        let is_there = |id: &str| lane.waiting.lock().iter().any(|it| it.message.id == id);
+        assert!(is_there("0") && !is_there("7") && is_there("new"));
+        lane.add(parcel("newer")?);
+        assert!(!is_there("0") && is_there("1") && is_there("newer"));
+        Ok(())
+    }
 
     /// A server can ask for more time than usual, and not for a day.
     #[test]

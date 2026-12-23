@@ -570,6 +570,7 @@ async fn somebody_who_is_named_twice_gets_it_once() -> TestResult {
 /// A phone can be given a room, that of whoever sleeps there say.
 #[tokio::test]
 async fn a_room_gets_a_message() -> TestResult {
+    log();
     let hub = Hub::new().await?;
     let room = hub.home.areas().create("Upstairs")?.id;
     hub.home.entities().set_area("notify.ben", Some(&room))?;
@@ -583,6 +584,16 @@ async fn a_room_gets_a_message() -> TestResult {
     assert_eq!(texts(&hub.all("anna").await?), ["b"]);
     // A room nobody has is left out, like an entity.
     hub.call("send_message", to("cellar")).await?;
+    log().line("`cellar`", "a message was for the room").await?;
+    hub.call("send_message", to("none")).await?;
+    assert!(log().about("the room `none`").is_empty());
+    assert_eq!(hub.all("ben").await?.len(), 2);
+    let nobody = json!({ "message": "a", "entity_id": null, "area_id": null });
+    let wrong = hub.wrong("send_message", nobody).await;
+    assert!(
+        wrong.contains("needs an `entity_id` or an `area_id`"),
+        "{wrong}"
+    );
     let wrong = hub
         .wrong("send_message", json!({ "message": "a", "device_id": "x" }))
         .await;
