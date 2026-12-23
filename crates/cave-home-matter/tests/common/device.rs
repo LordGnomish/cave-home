@@ -62,6 +62,8 @@ pub struct Memory {
     events: Vec<Value>,
     /// How many seconds it is silent at most.
     latest: u16,
+    /// Whether it answers with a request it has made for somebody else.
+    pub has_old_request: bool,
     /// How long whoever talks to it has to wait before he says it again.
     pause_ms: u32,
 }
@@ -80,6 +82,8 @@ struct State {
     new_root: Option<Vec<u8>>,
     new_member: Option<Membership>,
     challenge: [u8; 16],
+    asked: usize,
+    given_up: usize,
     full: usize,
     resumed: usize,
 }
@@ -130,6 +134,7 @@ impl Memory {
             next_event: 1,
             events: Vec::new(),
             latest: 60,
+            has_old_request: false,
             pause_ms: 100,
         })
     }
@@ -200,6 +205,7 @@ impl Memory {
 
 impl State {
     fn give_up(&mut self) {
+        self.given_up += 1;
         self.new_member = None;
         self.new_root = None;
         self.new_key = None;
@@ -227,6 +233,8 @@ impl Device {
             new_root: None,
             new_member: None,
             challenge: [0; 16],
+            asked: 0,
+            given_up: 0,
             full: 0,
             resumed: 0,
         };
@@ -293,6 +301,13 @@ impl Device {
     /// Whether it belongs to a home.
     pub fn is_member(&self) -> bool {
         self.shared.state.lock().memory.member.is_some()
+    }
+
+    /// How often somebody has said that he knows the code, and how often
+    /// whoever did has given up.
+    pub fn tries(&self) -> (usize, usize) {
+        let state = self.shared.state.lock();
+        (state.asked, state.given_up)
     }
 
     /// How many sessions were made with certificates, and how many went on from
@@ -443,6 +458,7 @@ impl Shared {
 
     /// Somebody says that he knows the code.
     async fn let_in(&self, mut call: Exchange, request: Payload) -> TestResult {
+        self.state.lock().asked += 1;
         if !self.state.lock().is_waiting {
             return Err("it does not wait for anybody".into());
         }
@@ -812,11 +828,14 @@ impl Shared {
             }
             (0x3E, 4) => {
                 let key = KeyPair::generate();
-                let elements = named([
-                    (1, Value::Bytes(request(&key)?)),
-                    (2, Value::from(bytes(0).ok_or("no nonce")?)),
-                ])
-                .to_bytes();
+                let old = self.state.lock().memory.has_old_request;
+                let nonce = if old {
+                    &[0; 32]
+                } else {
+                    bytes(0).ok_or("no nonce")?
+                };
+                let elements =
+                    named([(1, Value::Bytes(request(&key)?)), (2, Value::from(nonce))]).to_bytes();
                 self.state.lock().new_key = Some(key);
                 let signature = product.sign(&elements, &challenge)?;
                 let signature = Value::from(&signature[..]);

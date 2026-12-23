@@ -5,8 +5,10 @@
 
 use crate::{TestError, TestResult};
 use cave_home_matter::error::MatterError;
+use cave_home_matter::im::{AttributePath, opcode};
 use cave_home_matter::link::{Exchange, Link, NewSession, Session};
 use cave_home_matter::session::{SessionKeys, Timing};
+use cave_home_matter::tlv::Value;
 use parking_lot::Mutex;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -104,6 +106,10 @@ struct Pair {
 }
 
 async fn pair(rule: Rule) -> TestResult<Pair> {
+    pair_with(rule, quick()).await
+}
+
+async fn pair_with(rule: Rule, timing: Timing) -> TestResult<Pair> {
     let (hub, reports) = Link::open(LOCAL.parse()?).await?;
     let (device, calls) = Link::open(LOCAL.parse()?).await?;
     let network = Network::between(hub.address()?, device.address()?, rule).await?;
@@ -115,7 +121,7 @@ async fn pair(rule: Rule) -> TestResult<Pair> {
         own_node,
         peer_node,
         address,
-        timing: quick(),
+        timing,
     };
     let (one_id, other_id) = (one.id(), other.id());
     Ok(Pair {
@@ -323,4 +329,112 @@ async fn what_is_no_message_is_not_heard() -> TestResult {
     assert_eq!(ask(&pair.hub, "still there?").await?, b"still there?!");
     device.abort();
     Ok::<(), TestError>(())
+}
+
+/// What has come before is said to have arrived, and nobody sees it again.
+#[tokio::test]
+async fn a_message_that_comes_again_is_not_read_again() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::ArrivesTwice)).await?;
+    let hub = pair.hub.clone();
+    let sent = tokio::spawn(async move { hub.exchange()?.send(PROTOCOL, 1, b"on".to_vec()).await });
+    let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
+    assert_eq!(call.receive(SOON).await?.body, b"on");
+    let again = call.receive(Duration::from_millis(400)).await;
+    assert!(matches!(again, Err(MatterError::Timeout)), "{again:?}");
+    sent.await??;
+    Ok(())
+}
+
+/// 4.12.2.1: a device that has just said something is awake, and one that has
+/// been silent may sleep. Each has a time of its own.
+#[tokio::test]
+async fn a_message_is_sent_again_when_the_device_can_hear_it() -> TestResult {
+    let is_lost = Arc::new(Mutex::new(false));
+    let rule = is_lost.clone();
+    let next = move |_: usize, _: &[u8]| {
+        if std::mem::take(&mut *rule.lock()) {
+            Fate::IsLost
+        } else {
+            Fate::Arrives
+        }
+    };
+    let slow = 20_000;
+    let awake = Timing {
+        idle_ms: slow,
+        ..quick()
+    };
+    let pair = pair_with(Box::new(next.clone()), awake).await?;
+    let _device = answers(pair.calls);
+    ask(&pair.hub, "one").await?;
+    *is_lost.lock() = true;
+    timeout(SOON, ask(&pair.hub, "two")).await??;
+
+    let asleep = Timing {
+        active_ms: slow,
+        ..quick()
+    };
+    let pair = pair_with(Box::new(next), asleep).await?;
+    let _device = answers(pair.calls);
+    *is_lost.lock() = true;
+    timeout(SOON, ask(&pair.hub, "one")).await??;
+    Ok(())
+}
+
+/// An answer that comes when nobody waits for it any more is no new call.
+#[tokio::test]
+async fn a_late_answer_is_not_a_question() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let question = pair.hub.exchange()?;
+    question.send(PROTOCOL, 1, b"anybody?".to_vec()).await?;
+    drop(question);
+    let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
+    call.receive(SOON).await?;
+    call.send(PROTOCOL, 2, b"yes".to_vec()).await?;
+    assert!(pair.reports.try_recv().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_does_not_fit_in_a_message_is_not_sent() -> TestResult {
+    let pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let sent = pair.hub.exchange()?.send(PROTOCOL, 1, vec![0; 1280]).await;
+    assert!(
+        matches!(sent, Err(MatterError::InvalidMessageLength)),
+        "{sent:?}"
+    );
+    assert_eq!(*pair.passed.lock(), 0);
+    Ok(())
+}
+
+/// Everybody in the network can begin a conversation, so there is an end to how
+/// many are remembered.
+#[tokio::test]
+async fn there_is_room_for_so_many_strangers() -> TestResult {
+    let (hub, _reports) = Link::open(LOCAL.parse()?).await?;
+    let (device, _calls) = Link::open(LOCAL.parse()?).await?;
+    let mut all = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        let exchange = hub.call(device.address()?, quick());
+        all.spawn(async move { exchange.send(PROTOCOL, 1, b"hello".to_vec()).await });
+    }
+    let heard = all.join_all().await;
+    assert_eq!(heard.iter().filter(|sent| sent.is_ok()).count(), 32);
+    Ok(())
+}
+
+/// Whoever reports something can want to hear that it was understood.
+#[tokio::test]
+async fn an_answer_is_confirmed_if_the_device_wants_that() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let hub = pair.hub.clone();
+    let asked = tokio::spawn(async move { hub.read(&[AttributePath::ALL]).await });
+    let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
+    let question = call.receive(SOON).await?;
+    let report = Value::structure([(1, Some(Value::Array(vec![])))]);
+    call.send(question.protocol, opcode::REPORT_DATA, report.to_bytes())
+        .await?;
+    let answer = call.receive(SOON).await?;
+    assert_eq!(answer.opcode, opcode::STATUS_RESPONSE);
+    asked.await??;
+    Ok(())
 }

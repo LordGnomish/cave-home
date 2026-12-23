@@ -414,3 +414,78 @@ impl Responder {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// A member of a home of the owner of `home`.
+    fn member(home: &KeyPair, root: &Certificate, fabric: u64, node: u64) -> Result<Membership> {
+        let own = KeyPair::generate();
+        let certificate = Certificate::of_member(home, root, fabric, node, own.public())?;
+        Membership::new(
+            &root.to_bytes(),
+            certificate.to_bytes(),
+            None,
+            own,
+            &[4; 16],
+        )
+    }
+
+    /// Somebody can have two homes with one key.
+    #[test]
+    fn a_member_of_another_home_with_the_same_root_is_refused() -> TestResult {
+        let (home, one, other) = (
+            KeyPair::generate(),
+            KeyPair::generate(),
+            KeyPair::generate(),
+        );
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        let sealing = ([7; 16], SECOND);
+        for (fabric, is_one_of_us) in [(1, true), (2, false)] {
+            let they = member(&home, &root, fabric, 2)?;
+            let way = (&sealing.0, sealing.1);
+            let shown = show(&they, other.public(), one.public(), None, way)?;
+            let checked = check(&us, one.public(), other.public(), &shown, way);
+            assert_eq!(checked.is_ok(), is_one_of_us, "{fabric}");
+        }
+        Ok(())
+    }
+
+    /// Another member knows the key of the group as well, and can answer a call
+    /// that is not for it. It cannot say that it is the one that was called.
+    #[test]
+    fn a_member_that_was_not_called_is_refused() -> TestResult {
+        let home = KeyPair::generate();
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        for (node, was_called) in [(2, true), (3, false)] {
+            let they = member(&home, &root, 1, node)?;
+            let (call, sigma1) = Initiator::begin(&us, 2, 1, None)?;
+            let key = KeyPair::generate();
+            let caller = call.key.public();
+            let shared = key.agree(caller)?;
+            let random = [5; 32];
+            let sealing = second_key(&they, &shared, &random, key.public(), &sigma1)?;
+            let sealed = show(
+                &they,
+                key.public(),
+                caller,
+                Some(&[6; 16]),
+                (&sealing, SECOND),
+            )?;
+            let sigma2 = Value::structure([
+                (1, Some(Value::from(&random[..]))),
+                (2, Some(Value::from(2_u16))),
+                (3, Some(Value::from(&key.public().as_bytes()[..]))),
+                (4, Some(Value::Bytes(sealed))),
+            ]);
+            let answered = call.on_sigma2(&us, &sigma2.to_bytes());
+            assert_eq!(answered.is_ok(), was_called, "{node}");
+        }
+        Ok(())
+    }
+}

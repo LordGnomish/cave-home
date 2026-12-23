@@ -172,7 +172,7 @@ fn a_device_that_contradicts_itself_is_refused() -> TestResult {
         Err(NotGenuine::Certificates)
     );
     // The certificate of the maker says another product than the device.
-    let other = Product::with_middle_for(0x1234, 0x8000, Some(0x8001))?;
+    let other = Product::with_middle(0x1234, 0x8000, Some(0x8001), true)?;
     assert_eq!(
         proof(&other)?.check(&trusted),
         Err(NotGenuine::OtherProduct)
@@ -185,5 +185,50 @@ fn a_device_that_contradicts_itself_is_refused() -> TestResult {
         check(&|proof| proof.elements.truncate(9))?,
         Err(NotGenuine::Signature)
     );
+    Ok(())
+}
+
+/// The declaration, the certificate and the device itself each say what it is.
+#[test]
+fn the_papers_of_another_product_are_refused() -> TestResult {
+    let one = Product::new(0x1234, 0x8000)?;
+    let other = Product::new(0x1234, 0x8001)?;
+    let check = |product: &Product| -> TestResult<Result<(), NotGenuine>> {
+        Ok(proof(product)?.check(&Trusted::default()).map(|_| ()))
+    };
+    let mut other_declaration = Product::new(0x1234, 0x8000)?;
+    other_declaration.declaration.clone_from(&other.declaration);
+    assert_eq!(check(&other_declaration)?, Err(NotGenuine::OtherProduct));
+    let mut other_certificate = other;
+    other_certificate.model = 0x8000;
+    other_certificate.declaration.clone_from(&one.declaration);
+    assert_eq!(check(&other_certificate)?, Err(NotGenuine::OtherProduct));
+    assert_eq!(check(&one)?, Ok(()));
+    Ok(())
+}
+
+#[test]
+fn a_maker_that_may_not_sign_makes_no_devices() -> TestResult {
+    let product = Product::with_middle(0x1234, 0x8000, None, false)?;
+    assert_eq!(
+        proof(&product)?.check(&Trusted::default()),
+        Err(NotGenuine::Certificates)
+    );
+    Ok(())
+}
+
+/// A certificate says in two places how it is signed.
+#[test]
+fn a_certificate_that_is_signed_in_two_ways_is_none() -> TestResult {
+    let bytes = vector(PUBLISHED, "PAA-FFF1")?;
+    let way = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 4, 3, 2];
+    let is_way = |at: &usize| bytes.get(*at..at + way.len()) == Some(&way);
+    let places: Vec<_> = (0..bytes.len()).filter(is_way).collect();
+    assert_eq!(places.len(), 2);
+    for at in places {
+        let mut changed = bytes.clone();
+        changed[at + way.len() - 1] = 3;
+        assert!(X509::from_der(&changed).is_err());
+    }
     Ok(())
 }

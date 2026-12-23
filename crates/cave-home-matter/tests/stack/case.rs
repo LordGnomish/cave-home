@@ -115,6 +115,8 @@ fn a_device_that_has_forgotten_the_last_session_makes_a_new_one() -> TestResult 
 fn a_device_answers_only_when_it_is_meant() -> TestResult {
     let home = Home::new()?;
     let (hub, device) = (home.member(1)?, home.member(2)?);
+    let (_, for_other) = Initiator::begin(&hub, 3, 0x1111, None)?;
+    assert!(Responder::on_sigma1(&device, 9, &for_other, |_| None).is_err());
     assert!(meet(&hub, &device, 3, None, None).is_err());
     let neighbour = Home::new()?.member(2)?;
     assert!(meet(&hub, &neighbour, 2, None, None).is_err());

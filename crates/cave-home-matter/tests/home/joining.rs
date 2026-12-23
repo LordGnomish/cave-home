@@ -4,9 +4,9 @@
 use crate::TestResult;
 use crate::device::{DIGITS, Device, Memory, at};
 use crate::support::Folder;
-use cave_home_matter::attestation::{Maker, Trusted, WhoSigned};
+use cave_home_matter::attestation::{Maker, NotGenuine, Trusted, WhoSigned};
 use cave_home_matter::commissioner::{Added, Hub, JoinError};
-use cave_home_matter::discovery::Network;
+use cave_home_matter::discovery::{Announcement, Kind, Network};
 use cave_home_matter::im::Attribute;
 use cave_home_matter::link::Link;
 use cave_home_matter::store::Store;
@@ -128,6 +128,7 @@ async fn the_code_of_another_device_does_not_open_this_one() -> TestResult {
 async fn a_device_that_is_not_added_can_be_added_again() -> TestResult {
     let home = Home::new(Trusted::default()).await?;
     let lamp = Device::start(Memory::lamp()?, &home.network).await?;
+    let mut count = 0;
     for (cluster, command) in [
         (0x30, 0),
         (0x3E, 0),
@@ -141,6 +142,9 @@ async fn a_device_that_is_not_added_can_be_added_again() -> TestResult {
         assert!(added.is_err(), "{cluster:#x} {command}");
         assert!(!lamp.is_member(), "{cluster:#x} {command}");
         lamp.refuse(cluster, command, 0);
+        count += 1;
+        // The first one is the command that would tell it.
+        assert_eq!(lamp.tries(), (count, count - 1));
     }
     Ok(())
 }
@@ -163,7 +167,6 @@ async fn a_device_that_contradicts_itself_is_not_added() -> TestResult {
 /// What a household reads has no word of the protocol in it (ADR-007).
 #[test]
 fn the_sentences_are_for_a_household() {
-    use cave_home_matter::attestation::NotGenuine;
     for error in [
         JoinError::NotFound,
         JoinError::OtherCode,
@@ -188,4 +191,49 @@ fn the_sentences_are_for_a_household() {
         }
         assert!(text.contains(" — "), "it says what to do: {text}");
     }
+}
+
+/// A device that hears too many wrong codes stops listening.
+#[tokio::test]
+async fn a_wrong_code_is_tried_once() -> TestResult {
+    let home = Home::new(Trusted::default()).await?;
+    let lamp = Device::start(Memory::lamp()?, &home.network).await?;
+    let network = home.network.clone();
+    // Something else goes on in the network meanwhile.
+    let others = tokio::spawn(async move {
+        for number in 0..9 {
+            network.announce(
+                Kind::Member,
+                Announcement {
+                    instance: number.to_string(),
+                    addresses: vec!["192.0.2.1:5540".parse()?],
+                    text: [].into(),
+                },
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok::<_, std::net::AddrParseError>(())
+    });
+    let check = cave_home_matter::setup_payload::verhoeff_compute_check("3497561233");
+    let added = home.add(&format!("3497561233{check}")).await;
+    assert!(matches!(added, Err(JoinError::OtherCode)), "{added:?}");
+    assert_eq!(lamp.tries().0, 1);
+    others.await??;
+    Ok(())
+}
+
+/// What a device has once signed for somebody else could be played back.
+#[tokio::test]
+async fn a_request_from_before_is_not_taken() -> TestResult {
+    let home = Home::new(Trusted::default()).await?;
+    let mut memory = Memory::lamp()?;
+    memory.has_old_request = true;
+    let lamp = Device::start(memory, &home.network).await?;
+    let added = home.add(DIGITS).await;
+    assert!(
+        matches!(added, Err(JoinError::NotGenuine(NotGenuine::OldAnswer))),
+        "{added:?}"
+    );
+    assert!(!lamp.is_member());
+    Ok(())
 }

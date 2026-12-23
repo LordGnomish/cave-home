@@ -5,6 +5,7 @@
 use crate::{TestResult, hex, vector};
 use cave_home_matter::cert::{Certificate, Extension, check_chain, request_key};
 use cave_home_matter::crypto::KeyPair;
+use cave_home_matter::tlv::{Tag, Value};
 
 const PUBLISHED: &str = include_str!("../vectors/certificates.txt");
 
@@ -146,5 +147,35 @@ fn a_device_asks_for_a_certificate_with_its_own_key() -> TestResult {
         *byte ^= 1;
     }
     assert!(request_key(&request).is_err());
+    Ok(())
+}
+
+/// A device can sign something, but no certificates.
+#[test]
+fn a_device_makes_no_members() -> TestResult {
+    let (home, device) = (KeyPair::generate(), KeyPair::generate());
+    let root = Certificate::of_home(&home, 1)?;
+    let member = Certificate::of_member(&home, &root, 5, 2, device.public())?;
+    let other = Certificate::of_member(&device, &member, 5, 3, home.public())?;
+    assert!(check_chain(&other, Some(&member), &root).is_err());
+    Ok(())
+}
+
+/// The form has room for other kinds of keys, which nobody has defined.
+#[test]
+fn another_kind_of_key_is_refused() -> TestResult {
+    let bytes = Certificate::of_home(&KeyPair::generate(), 1)?.to_bytes();
+    for kind in [2, 7, 8] {
+        let Value::Struct(mut fields) = Value::from_bytes(&bytes)? else {
+            return Err("it is no structure".into());
+        };
+        for (name, value) in &mut fields {
+            if *name == Tag::Context(kind) {
+                *value = Value::from(2_u8);
+            }
+        }
+        let changed = Value::Struct(fields).to_bytes();
+        assert!(Certificate::from_bytes(&changed).is_err(), "{kind}");
+    }
     Ok(())
 }

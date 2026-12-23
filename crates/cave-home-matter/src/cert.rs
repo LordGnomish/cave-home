@@ -581,3 +581,39 @@ fn time(seconds: u32) -> Result<Vec<u8>, MatterError> {
         _ => Err(wrong("a time")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// A certificate can say to which home it belongs, and then so do those it
+    /// has signed.
+    #[test]
+    fn all_in_a_chain_belong_to_the_same_home() -> TestResult {
+        let home = KeyPair::generate();
+        for (fabric, is_the_same) in [(5, true), (6, false)] {
+            let mut root = Certificate::of_home(&home, 1)?;
+            root.subject.0.push(Part::Number(FABRIC, fabric));
+            root.issuer = root.subject.clone();
+            root.signature = home.sign(&root.signed_part()?)?;
+            let node = Certificate::of_member(&home, &root, 5, 2, home.public())?;
+            assert_eq!(check_chain(&node, None, &root).is_ok(), is_the_same);
+        }
+        Ok(())
+    }
+
+    /// Whoever may sign certificates is no device, whatever its name says.
+    #[test]
+    fn an_authority_with_the_name_of_a_device_is_none() -> TestResult {
+        let home = KeyPair::generate();
+        let root = Certificate::of_home(&home, 1)?;
+        let mut node = Certificate::of_member(&home, &root, 5, 2, home.public())?;
+        check_chain(&node, None, &root)?;
+        node.extensions = root.extensions.clone();
+        node.signature = home.sign(&node.signed_part()?)?;
+        assert!(check_chain(&node, None, &root).is_err());
+        Ok(())
+    }
+}

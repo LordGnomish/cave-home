@@ -898,3 +898,37 @@ impl State {
         Ok(place)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+    /// The other side may ask again for a while whether its last message has
+    /// arrived. After that there is room for somebody else.
+    #[tokio::test]
+    async fn a_conversation_that_is_over_is_forgotten_after_a_while() -> TestResult {
+        let (link, _calls) = Link::open("127.0.0.1:0".parse()?).await?;
+        let address = link.address()?;
+        let long_ago = Instant::now().checked_sub(REMEMBERED + Duration::from_secs(1));
+        let long_ago = long_ago.ok_or("this computer has only just started")?;
+        let place = |caller| Place::Open {
+            is_ours: false,
+            caller,
+        };
+        let mut state = link.inner.state.lock();
+        for (caller, ended) in [(1, Some(long_ago)), (2, Some(Instant::now())), (3, None)] {
+            let side = Side {
+                ended,
+                ..Side::open(address, Timing::default())
+            };
+            state.sides.insert(place(caller), side);
+        }
+        state.tidy();
+        let is_there = [1, 2, 3].map(|caller| state.sides.contains_key(&place(caller)));
+        drop(state);
+        assert_eq!(is_there, [false, true, true]);
+        Ok(())
+    }
+}

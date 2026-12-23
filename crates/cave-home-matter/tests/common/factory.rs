@@ -138,11 +138,17 @@ fn declaration(maker: u16, product: u16, key: &KeyPair) -> TestResult<Vec<u8>> {
 
 impl Product {
     pub fn new(maker: u16, product: u16) -> TestResult<Self> {
-        Self::with_middle_for(maker, product, None)
+        Self::with_middle(maker, product, None, true)
     }
 
-    /// One whose maker's certificate is only for the product `middle_for`.
-    pub fn with_middle_for(maker: u16, product: u16, middle_for: Option<u16>) -> TestResult<Self> {
+    /// One whose maker's certificate is only for the product `middle_for`, if
+    /// there is one, and says whether the maker may sign others.
+    pub fn with_middle(
+        maker: u16,
+        product: u16,
+        middle_for: Option<u16>,
+        is_authority: bool,
+    ) -> TestResult<Self> {
         let [root, middle, signer, key] = std::array::from_fn(|_| KeyPair::generate());
         let root_name = name("Test Authority", None, None);
         let middle_name = name("Test Maker", Some(maker), middle_for);
@@ -152,7 +158,12 @@ impl Product {
             maker,
             model: product,
             authority: certificate((&root_name, &root), &root_name, root.public(), true)?,
-            middle: certificate((&root_name, &root), &middle_name, middle.public(), true)?,
+            middle: certificate(
+                (&root_name, &root),
+                &middle_name,
+                middle.public(),
+                is_authority,
+            )?,
             device: certificate((&middle_name, &middle), &own_name, key.public(), false)?,
             signer: certificate((&signer_name, &signer), &signer_name, signer.public(), true)?,
             declaration: declaration(maker, product, &signer)?,

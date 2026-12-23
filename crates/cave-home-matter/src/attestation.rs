@@ -104,7 +104,6 @@ pub struct Declaration {
     pub device_from: Option<(u16, u16)>,
     kind: u8,
     text: Vec<u8>,
-    signer: Vec<u8>,
     signature: [u8; 64],
 }
 
@@ -129,7 +128,7 @@ impl Declaration {
             .expect(der::SEQUENCE)?
             .inside();
         signer.expect(der::INTEGER)?;
-        let name = signer.expect(0x80)?.content;
+        signer.expect(0x80)?;
         signer.expect(der::SEQUENCE)?;
         signer.expect(der::SEQUENCE)?;
         let signature = der::read_signature(signer.expect(der::BYTES)?.content)?;
@@ -144,7 +143,6 @@ impl Declaration {
             device_from: number(9).zip(number(10)),
             kind: value.get(8).and_then(Value::number).ok_or_else(wrong)?,
             text: text.to_vec(),
-            signer: name.to_vec(),
             signature,
         })
     }
@@ -166,9 +164,6 @@ impl Declaration {
     /// # Errors
     /// It has not.
     pub fn is_signed_by(&self, signer: &X509) -> Result<(), MatterError> {
-        if signer.key_name() != Some(&self.signer) {
-            return Err(MatterError::Crypto("somebody else has signed it".into()));
-        }
         signer.key().verify(&self.text, &self.signature)
     }
 }
