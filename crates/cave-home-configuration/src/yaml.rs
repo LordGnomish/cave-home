@@ -587,7 +587,6 @@ impl Builder<'_, '_> {
             None => Some(Vec::new()),
             Some(Node {
                 value: Value::List(items),
-                origin: None,
                 ..
             }) => items.into_iter().map(fields).collect(),
             Some(node) => fields(node).map(|fields| vec![fields]),
