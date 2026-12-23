@@ -281,6 +281,17 @@ mod tests {
         Ok(())
     }
 
+    /// Whoever has the code of a device can listen when it joins.
+    #[test]
+    fn an_install_code_is_in_no_debug_output() -> TestResult {
+        let code = InstallCode::from_bytes(vec![0xa5; 18])?;
+        let mut steering = NetworkSteering::new();
+        steering.install_code = Some(code.clone());
+        let shown = format!("{code:?} {code:#?} {steering:?} {steering:#?}").to_lowercase();
+        assert!(!shown.contains("a5") && !shown.contains("165"), "{shown}");
+        Ok(())
+    }
+
     #[test]
     fn install_code_rejects_odd_length() {
         assert!(InstallCode::from_hex("aaa").is_err());

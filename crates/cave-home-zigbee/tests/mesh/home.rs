@@ -7,7 +7,7 @@ use crate::stick::Stick;
 use crate::support::{Scratch, TestError, TestResult, add, is_so, start, until, waiting};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
-use cave_home_hub::{Home, HomeConfig, State, color};
+use cave_home_hub::{Home, HomeConfig, NewEntity, State, color};
 use cave_home_zigbee::home::Zigbee;
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshEvent};
 use serde_json::{Value, json};
@@ -618,6 +618,40 @@ async fn a_plug_that_does_not_report_is_asked() -> TestResult {
         .call("switch", "turn_on", json!({ "entity_id": "switch.plug" }))
         .await?;
     house.until_it_is("switch.plug", "on").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// Somebody has removed the plug from the home, and its id belongs to a thing of
+/// another family now. What the plug says is nothing to that one.
+#[tokio::test]
+async fn a_removed_entity_speaks_for_nobody_else() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::plug(PLUG), Device::lamp(LAMP)]).await?;
+    house.until_it_is("switch.plug", "off").await?;
+    house.home.remove_entity("switch.plug")?;
+    let other = house.home.add(
+        NewEntity {
+            platform: "example".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "switch".to_owned(),
+            name: "Plug".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some("switch.plug"));
+    other.report("off", cave_home_hub::Attributes::new())?;
+    house.act(PLUG, |device| device.set(1, 6, 0, &[1]));
+    house.stick.with(|world| world.leave(PLUG));
+    // And the others go on.
+    let on = json!({ "entity_id": "light.colour_lamp" });
+    house.call("light", "turn_on", on).await?;
+    house.until_it_is("light.colour_lamp", "on").await?;
+    house.until_it_is("switch.plug", "off").await?;
+    house.mesh.remove(Eui64(PLUG)).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    house.until_it_is("switch.plug", "off").await?;
     house.stop().await?;
     Ok(())
 }

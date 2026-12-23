@@ -500,3 +500,36 @@ fn readable(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Known, Mesh, MeshConfig, Port};
+    use super::*;
+
+    /// It has left between its last answer and the moment that is written down.
+    #[tokio::test]
+    async fn a_device_that_leaves_while_it_is_set_up_has_left()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-left-{}", std::process::id()));
+        let port = Port::Network {
+            // Nobody listens there.
+            address: "127.0.0.1:1".to_owned(),
+        };
+        let mesh = Mesh::start(MeshConfig::new(port, &folder))?;
+        let address = Eui64(7);
+        let mut found = Device::new(address, 0x1234);
+        found.stage = Stage::Described;
+        let mut known = Known::new(found.clone());
+        known.device.left = true;
+        known.device.short = 0x4321;
+        mesh.inner
+            .with(|state| state.devices.insert(address, known));
+        mesh.inner.set_device(&found, 0);
+        let (device, available) = mesh.devices().pop().ok_or("it is not known")?;
+        assert!(device.left && !available);
+        assert_eq!(device.short, 0x4321);
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+}

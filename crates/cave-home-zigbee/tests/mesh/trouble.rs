@@ -790,3 +790,250 @@ async fn what_a_device_says_is_confirmed() -> TestResult {
     mesh.stop().await?;
     Ok(())
 }
+
+fn is_on(stick: &Stick, address: u64) -> bool {
+    stick.with(|world| world.device(address).value(1, 6, 0) == Some(&[1]))
+}
+
+/// Somebody presses "on" and then "off". The first one has to be repeated, and
+/// must not arrive after the second.
+#[tokio::test]
+async fn the_last_command_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    stick.with(|world| world.device(PLUG).listens = false);
+    let first = tokio::spawn({
+        let mesh = mesh.clone();
+        async move { mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await }
+    });
+    is_so("the first one is lost", || {
+        stick.with(|world| world.lost) == 1
+    })
+    .await?;
+    // The stick gives it up after 40 ms, and the hub waits for half a second
+    // then.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    stick.with(|world| world.device(PLUG).listens = true);
+    mesh.command(Eui64(PLUG), 1, 6, 0, &[]).await?;
+    first.await??;
+    let commands: Vec<u8> = stick.with(|world| {
+        let commands = &world.device(PLUG).commands;
+        commands.iter().map(|(_, command, _)| *command).collect()
+    });
+    assert_eq!(commands, [1, 0]);
+    assert!(!is_on(&stick, PLUG));
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Thirty lamps are switched off at the wall, and it takes the stick two seconds
+/// to give up on each message to one of them.
+#[tokio::test]
+async fn those_without_power_hold_up_nobody() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let dark = (0..30).map(|number| 0x0300 + number);
+    let plugs = dark.clone().chain([PLUG]).map(Device::plug).collect();
+    add(&stick, &mesh, plugs).await?;
+    mesh.stop().await?;
+    stick.with(|world| {
+        for address in dark.clone() {
+            world.device(address).listens = false;
+        }
+        world.patience = Duration::from_secs(2);
+        world.lost = 0;
+    });
+    let mesh = start(&stick, &scratch).await?;
+    is_so("some are being asked", || {
+        stick.with(|world| world.lost) > 0
+    })
+    .await?;
+    let begin = Instant::now();
+    mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await?;
+    assert!(begin.elapsed() < Duration::from_millis(1500));
+    assert!(is_on(&stick, PLUG));
+    // Nor do commands to them.
+    for address in dark {
+        let mesh = mesh.clone();
+        tokio::spawn(async move { mesh.command(Eui64(address), 1, 6, 1, &[]).await });
+    }
+    is_so("the first are on their way", || {
+        stick.with(|world| world.lost) > 5
+    })
+    .await?;
+    let begin = Instant::now();
+    mesh.command(Eui64(PLUG), 1, 6, 0, &[]).await?;
+    assert!(begin.elapsed() < Duration::from_millis(1500));
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// It is asked once at a time, and less and less often.
+#[tokio::test]
+async fn one_without_power_is_not_asked_all_the_time() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    mesh.stop().await?;
+    let mut settings = config(&stick, &scratch);
+    settings.timing.silence = Duration::ZERO;
+    settings.timing.look = Duration::from_millis(20);
+    for (patience, most) in [(Duration::from_secs(20), 1), (Duration::ZERO, 8)] {
+        stick.with(|world| {
+            world.device(PLUG).listens = false;
+            world.patience = patience;
+            world.lost = 0;
+        });
+        let mesh = Mesh::start(settings.clone())?;
+        running(&mesh).await?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // 50 looks in this time.
+        let asked = stick.with(|world| world.lost);
+        assert!((1..=most).contains(&asked), "{asked} questions");
+        if patience.is_zero() {
+            // It is asked again some time, without having said a word.
+            assert!(asked > 2, "{asked} questions");
+            stick.with(|world| world.device(PLUG).listens = true);
+            is_so("it is found", || is_available(&mesh, PLUG)).await?;
+        }
+        mesh.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn devices_removed_at_the_same_time_are_all_gone() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let plugs: Vec<u64> = (0..40).map(|number| 0x0300 + number).collect();
+    add(
+        &stick,
+        &mesh,
+        plugs.iter().copied().map(Device::plug).collect(),
+    )
+    .await?;
+    let file = scratch.path().join("zigbee-devices.json");
+    for pair in plugs.chunks_exact(2) {
+        let [first, second] = [pair[0], pair[1]].map(Eui64);
+        let (one, other) = tokio::join!(mesh.remove(first), mesh.remove(second));
+        assert!(one? && other?);
+        let kept = std::fs::read_to_string(&file)?;
+        for address in [first, second] {
+            assert!(!kept.contains(&address.to_string()), "{address} is kept");
+        }
+    }
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// It has confirmed that it leaves, and has something to say all the same.
+#[tokio::test]
+async fn a_removed_device_does_not_come_back_by_talking() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    let short = stick.with(|world| world.device(PLUG).short);
+    assert!(mesh.remove(Eui64(PLUG)).await?);
+    let (_, mut events) = mesh.subscribe();
+    let asked = stick.with(|world| {
+        world.device(PLUG).short = short;
+        world.act(PLUG, |device| device.set(1, 6, 0, &[1]));
+        world.device(PLUG).asked
+    });
+    // It is asked who it is, which nobody wants to know then.
+    is_so("it has answered", || {
+        stick.with(|world| world.device(PLUG).asked) > asked
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    stick.with(|world| world.rejoin(PLUG));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(mesh.devices().is_empty());
+    assert!(events.try_recv().is_err());
+
+    // When somebody adds it again it is welcome at once.
+    mesh.permit_join(Duration::from_secs(100)).await?;
+    let is_in = stick.with(|world| {
+        world.device(PLUG).reset();
+        let device = world.device(PLUG).clone();
+        world.join(device)
+    });
+    assert!(is_in);
+    is_so("it is set up", || is_set_up(&mesh, PLUG)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// A plug without power has lost its short address to a lamp, which does not
+/// get what is meant for the plug.
+#[tokio::test]
+async fn a_command_goes_to_nobody_else() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let other = PLUG + 0x100;
+    add(&stick, &mesh, vec![Device::plug(PLUG), Device::plug(other)]).await?;
+    let short = stick.with(|world| {
+        world.device(PLUG).listens = false;
+        world.rejoin_as(other, PLUG);
+        world.device(other).short
+    });
+    let has = |address: u64| {
+        let devices = mesh.devices();
+        let device = devices
+            .iter()
+            .find(|(device, _)| device.address.0 == address);
+        device.map(|(device, _)| device.short)
+    };
+    is_so("it is known", || has(other) == Some(short)).await?;
+    assert!(!is_available(&mesh, PLUG));
+    let told = mesh.command(Eui64(PLUG), 1, 6, 1, &[]).await;
+    assert!(matches!(told, Err(MeshError::NoAnswer)));
+    assert!(!mesh.remove(Eui64(PLUG)).await?);
+    assert!(!is_on(&stick, other));
+    // The removed one has taken nothing with it.
+    mesh.command(Eui64(other), 1, 6, 1, &[]).await?;
+    assert!(is_on(&stick, other));
+    // And a device without an address is found when it has one again.
+    mesh.stop().await?;
+    let mesh = start(&stick, &scratch).await?;
+    is_so("it is there", || is_available(&mesh, other)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// The first eight things are kept that somebody says who is being asked who it
+/// is.
+#[tokio::test]
+async fn one_who_talks_a_lot_is_not_listened_to_for_ever() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::button(BUTTON)]).await?;
+    let (_, mut events) = mesh.subscribe();
+    stick.with(|world| {
+        let device = world.device(BUTTON);
+        device.short = 0x7777;
+        for number in 0..12 {
+            world.act(BUTTON, |device| device.press(6, number % 2, &[]));
+        }
+        // It takes its time to say who it is.
+        world.device(BUTTON).delay = Duration::from_millis(300);
+    });
+    for number in 0..8 {
+        assert_eq!(command(&mut events).await?, (Eui64(BUTTON), number % 2));
+    }
+    stick.with(|world| {
+        world.device(BUTTON).delay = Duration::ZERO;
+        world.act(BUTTON, |device| device.press(6, 2, &[]));
+    });
+    assert_eq!(command(&mut events).await?, (Eui64(BUTTON), 2));
+    mesh.stop().await?;
+    Ok(())
+}

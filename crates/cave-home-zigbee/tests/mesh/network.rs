@@ -6,7 +6,7 @@ use crate::devices::Device;
 use crate::stick::{Stick, WELL_KNOWN};
 use crate::support::{Scratch, TestResult, add, config, is_set_up, is_so, start, waiting};
 use cave_home_zigbee::mesh::{
-    DEVICES_FILE, Eui64, Kind, Mesh, MeshError, MeshStatus, NETWORK_FILE, Port,
+    DEVICES_FILE, Eui64, Kind, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE, Port,
 };
 use cave_home_zigbee::pairing::InstallCode;
 use std::os::unix::fs::PermissionsExt;
@@ -344,6 +344,74 @@ async fn the_network_of_somebody_else_is_not_thrown_away() -> TestResult {
     let mesh = Mesh::start(config)?;
     crate::support::running(&mesh).await?;
     assert_ne!(stick.with(|world| world.network.clone()), before);
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// A stick may tell a lower number than before. Devices take no message with one
+/// they have seen, so the highest is kept.
+#[tokio::test]
+async fn the_counter_never_goes_back() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let kept = |number: u32| {
+        std::fs::read_to_string(scratch.path().join(NETWORK_FILE))
+            .is_ok_and(|text| text.contains(&format!("\"frame_counter\": {number}")))
+    };
+    let mesh = start(&stick, &scratch).await?;
+    is_so("the counter is kept", || kept(4096)).await?;
+    mesh.stop().await?;
+    stick.with(|world| {
+        world.frame_counter = 10;
+        world.counted = 0;
+    });
+    let mesh = start(&stick, &scratch).await?;
+    is_so("it is asked", || stick.with(|world| world.counted) > 0).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(kept(4096));
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// The devices are there and the key of their network is not. Starting anew
+/// would lose them.
+#[tokio::test]
+async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    mesh.stop().await?;
+    std::fs::remove_file(scratch.path().join(NETWORK_FILE))?;
+    let formed = stick.with(|world| world.formed);
+    // Also when the stick has forgotten it as well.
+    for has_forgotten in [false, true] {
+        if has_forgotten {
+            stick.with(|world| world.network = None);
+        }
+        let mesh = Mesh::start(config(&stick, &scratch))?;
+        let why = waiting(&mesh).await?;
+        assert!(
+            why.contains(NETWORK_FILE) && why.contains("saved copy"),
+            "{why}"
+        );
+        assert!(!why.contains("another"), "{why}");
+        mesh.stop().await?;
+        assert_eq!(stick.with(|world| world.formed), formed);
+    }
+
+    // Unless somebody says so, and then the devices are not in the new one.
+    let mut config = config(&stick, &scratch);
+    config.replace_other_network = true;
+    let mesh = Mesh::start(config)?;
+    let (known, mut events) = mesh.subscribe();
+    assert_eq!(known.len(), 1);
+    crate::support::running(&mesh).await?;
+    assert!(mesh.devices().is_empty());
+    assert_eq!(events.recv().await, Some(MeshEvent::Removed(Eui64(PLUG))));
+    mesh.stop().await?;
+    let mesh = start(&stick, &scratch).await?;
+    assert!(mesh.devices().is_empty());
     mesh.stop().await?;
     Ok(())
 }

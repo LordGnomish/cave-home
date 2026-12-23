@@ -56,6 +56,10 @@ pub struct World {
     /// Those keys.
     pub keys: HashMap<u64, Vec<u8>>,
     pub announcements_are_lost: bool,
+    /// How many messages went to somebody who does not hear them.
+    pub lost: u32,
+    /// How often the hub has asked for the frame counter.
+    pub counted: u32,
     pub open_until: Option<Instant>,
     /// For how long routers were told to let devices join.
     pub told_routers: Vec<u8>,
@@ -258,6 +262,14 @@ impl World {
         self.announce(address, 0);
     }
 
+    /// Have a device come back with the short address of another one, which is
+    /// without power and does not know.
+    pub fn rejoin_as(&mut self, address: u64, earlier: u64) {
+        let short = std::mem::replace(&mut self.device(earlier).short, NOWHERE);
+        self.device(address).short = short;
+        self.announce(address, 0);
+    }
+
     pub fn leave(&mut self, address: u64) {
         self.device(address).short = NOWHERE;
         self.at(
@@ -443,6 +455,7 @@ impl World {
                 }
             }
             0x00aa => {
+                self.counted += 1;
                 answer.push(4);
                 answer.extend(self.frame_counter.to_le_bytes());
             }
@@ -562,6 +575,7 @@ impl World {
                 self.leave(address);
             }
         } else {
+            self.lost += 1;
             self.at(self.patience, sent(false));
         }
         Some([self.ok(), vec![0]].concat())
@@ -684,6 +698,8 @@ impl Stick {
             room_for_keys: 1,
             keys: HashMap::new(),
             announcements_are_lost: false,
+            lost: 0,
+            counted: 0,
             open_until: None,
             told_routers: Vec::new(),
             devices: Vec::new(),

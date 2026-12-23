@@ -272,6 +272,26 @@ fn a_quick_line_is_waited_for_less_long() -> TestResult {
     Ok(())
 }
 
+/// Nobody knows to which of the two the acknowledgement belongs, so it does not
+/// say how long the line takes.
+#[test]
+fn a_repeated_frame_does_not_change_the_timeout() -> TestResult {
+    let mut bench = Bench::connected()?;
+    bench.link.send(vec![1; 5], bench.now);
+    bench.wait(Duration::from_millis(1600));
+    bench.wait(Duration::from_millis(10));
+    bench.hear(&ack(1));
+    bench.written()?;
+    // It is 3.2 s after the miss, and 2.8 s if those 10 ms counted.
+    bench.link.send(vec![2; 5], bench.now);
+    bench.written()?;
+    bench.wait(Duration::from_millis(3199));
+    assert_eq!(bench.written()?, []);
+    bench.wait(Duration::from_millis(1));
+    assert_eq!(bench.written()?, [data(1, 0, true, 2)]);
+    Ok(())
+}
+
 #[test]
 fn a_stick_that_has_started_afresh_or_failed_ends_the_link() -> TestResult {
     let mut bench = Bench::connected()?;
