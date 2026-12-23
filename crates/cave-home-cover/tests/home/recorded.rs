@@ -8,24 +8,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Kinds that are shown in another way, and what is different.
-const DIFFERENT: [(&str, &str); 16] = [
-    ("PositionableDualRollerShutter", "nothing yet"),
-    ("TiltOnlyVenetianBlind", "nothing yet"),
-    ("UpDownSheerScreen", "nothing yet"),
+const DIFFERENT: [(&str, &str); 5] = [
     ("RTSGeneric", "it is a gate until somebody says what it is"),
-    ("OpenCloseGate4T", "nothing yet"),
-    ("UpDownGarageDoor4T", "nothing yet"),
-    ("CyclicGarageDoor", "nothing yet"),
-    ("CyclicSwingingGateOpener", "nothing yet"),
-    ("SlidingDiscreteGateWithPedestrianPosition", "nothing yet"),
-    ("DynamicPergola", "nothing yet"),
-    ("DynamicVenetianBlind", "nothing yet"),
-    ("DiscretePositionableGarageDoor", "nothing yet"),
-    ("BioclimaticPergola", "nothing yet"),
-    ("PositionableScreenUno", "nothing yet"),
-    ("PositionableVenetianBlind", "nothing yet"),
-    ("UpDownBioclimaticPergola", "nothing yet"),
+    ("OpenCloseGate4T", ONE_BUTTON),
+    ("UpDownGarageDoor4T", ONE_BUTTON),
+    ("CyclicGarageDoor", ONE_BUTTON),
+    ("CyclicSwingingGateOpener", ONE_BUTTON),
 ];
+
+const ONE_BUTTON: &str = "nobody moves it until the household has said that it wants that";
 
 /// A speed can be chosen: the home has no word for that yet.
 const SPEED: u64 = 256;
@@ -81,6 +72,6 @@ async fn real_devices_look_as_in_home_assistant() -> TestResult {
         house.stop().await?;
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    assert!(seen > 20, "{seen}");
+    assert!(seen > 30, "{seen}");
     Ok(())
 }

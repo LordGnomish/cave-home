@@ -111,10 +111,17 @@ async fn the_door_the_car_and_the_air_are_in_the_home() -> TestResult {
     assert_eq!(attribute(&house.home, ID, "supported_features"), json!(3));
     let devices = house.home.devices().list();
     assert_eq!(devices[0].sw_version, Some("1.2.7".to_owned()));
+    let position = || attribute(&house.home, ID, "current_position");
+    assert_eq!(position(), json!(0));
     // Somebody drives away and leaves the door open.
     house.device.is("vehicle", 0);
     house.device.is("door", 1);
     house.until_state(ID, "open").await?;
+    assert_eq!(position(), json!(100));
+    // It has stopped somewhere, and nobody knows where.
+    house.device.is("door", 2);
+    until(&house.home, "nobody knows where", || position().is_null()).await?;
+    assert_eq!(state(&house.home, ID), "open");
     house
         .until_state("binary_sensor.garage_door_vehicle", "off")
         .await?;

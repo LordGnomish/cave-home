@@ -266,6 +266,7 @@ async fn a_gate_is_one_until_the_household_says_something_else() -> TestResult {
     let wish = |name: Option<&str>, class| Wish {
         name: name.map(str::to_owned),
         class: Some(class),
+        ..Wish::default()
     };
     let devices = vec![motor(1, "Motor"), motor(2, "Store"), garage_door()];
     let house = House::set_up(devices, |config| {
@@ -293,6 +294,7 @@ pub fn as_awning(config: &mut SomfyConfig, label: &str) {
     let wish = Wish {
         name: None,
         class: Some(DeviceClass::Awning),
+        ..Wish::default()
     };
     config.wishes.insert(label.to_owned(), wish);
 }
@@ -589,7 +591,7 @@ async fn a_device_has_the_name_the_household_wants() -> TestResult {
     let house = House::set_up(vec![awning()], |config| {
         let wish = Wish {
             name: Some("Big awning".to_owned()),
-            class: None,
+            ..Wish::default()
         };
         config.wishes = [("Terrace awning".to_owned(), wish)].into();
     })

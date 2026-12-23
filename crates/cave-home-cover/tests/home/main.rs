@@ -8,6 +8,7 @@ mod away;
 mod devices;
 mod garage;
 mod log;
+mod newer;
 mod opengarage;
 mod orders;
 mod recorded;
