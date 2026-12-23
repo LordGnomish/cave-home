@@ -264,6 +264,14 @@
   const touch = (place) => touched.set(place, performance.now());
   const rests = (place) => !touched.has(place) || performance.now() - touched.get(place) >= 500;
 
+  // A key that is held down is one press, however late it begins to repeat.
+  document.addEventListener("keydown", (event) => {
+    const { target } = event;
+    if (event.repeat && event.key === "Enter" && target.closest("[data-entity]")) {
+      event.preventDefault();
+    }
+  });
+
   document.addEventListener("submit", async (event) => {
     const form = event.target;
     const place = form.closest("[data-entity]");

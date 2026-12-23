@@ -28,10 +28,10 @@ const KNOWN: [&str; 3] = [
      createElement credentials data dataset Date document DOMParser entries \
      EventSource every fetch filter firstElementChild focus forEach \
      FormData get getAttribute getElementById has id includes indexOf \
-     innerHTML join JSON length location Map map Math method min now Number \
-     ok onerror onmessage onopen OPEN parse parseFromString pathname \
+     innerHTML join JSON key length location Map map Math method min now \
+     Number ok onerror onmessage onopen OPEN parse parseFromString pathname \
      performance persisted preventDefault prototype querySelector \
-     querySelectorAll readyState redirected reload removeAttribute \
+     querySelectorAll readyState redirected reload removeAttribute repeat \
      replaceWith Request scrollTo scrollX scrollY Set set setAttribute \
      setInterval setTimeout signal size tabIndex target text textContent \
      URL url URLSearchParams values visibilityState WeakMap window",
