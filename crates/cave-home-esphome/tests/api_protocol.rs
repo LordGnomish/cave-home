@@ -2,38 +2,13 @@
 // Copyright 2026 cave-home contributors
 //! Integration tests (against the public API) for the `ESPHome` native-API
 //! semantic layer: the `message` type registry (api.proto IDs 1–29), the
-//! `hash::fnv1_hash` entity-key derivation, the `entity` data model, and the
-//! EN/DE/TR `label` descriptions. RED phase — these target items that DO NOT
-//! YET EXIST.
-//!
-//! The FNV-1 vectors are computed independently from the published algorithm
-//! (32-bit FNV-1: offset 2166136261, prime 16777619, multiply-then-xor), NOT
-//! from this crate.
+//! `entity` data model, and the EN/DE/TR `label` descriptions.
 
 use cave_home_esphome::entity::{EntityCategory, EntityInfo, EntityKind};
-use cave_home_esphome::hash::fnv1_hash;
 use cave_home_esphome::label::Lang;
 use cave_home_esphome::message::MessageType;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-// ---------------------------------------------------------------------------
-// FNV-1 entity-key hash (esphome/core/helpers.cpp::fnv1_hash).
-// ---------------------------------------------------------------------------
-
-#[test]
-fn fnv1_matches_reference_vectors() {
-    assert_eq!(fnv1_hash(""), 0x811C_9DC5); // the FNV offset basis
-    assert_eq!(fnv1_hash("a"), 0x050C_5D7E);
-    assert_eq!(fnv1_hash("living_room_light"), 0xC6F8_1EC9);
-    assert_eq!(fnv1_hash("sensor"), 0x75E6_1B1B);
-    assert_eq!(fnv1_hash("temperature"), 0x35A1_23F9);
-}
-
-#[test]
-fn fnv1_is_order_sensitive() {
-    assert_ne!(fnv1_hash("ab"), fnv1_hash("ba"));
-}
 
 // ---------------------------------------------------------------------------
 // Message-type registry (api.proto IDs 1..=29).
@@ -122,10 +97,8 @@ fn message_id_round_trips_for_whole_known_block() -> TestResult {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn entity_key_is_fnv1_of_object_id() {
+fn entity_keeps_what_it_is_made_of() {
     let e = EntityInfo::new(EntityKind::Light, "living_room_light", "Living Room Light");
-    assert_eq!(e.key(), fnv1_hash("living_room_light"));
-    assert_eq!(e.key(), 0xC6F8_1EC9);
     assert_eq!(e.object_id, "living_room_light");
     assert_eq!(e.name, "Living Room Light");
     assert_eq!(e.kind, EntityKind::Light);

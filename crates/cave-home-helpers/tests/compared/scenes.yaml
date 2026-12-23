@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+# What a scene asks of the entities in it. `there` is how they are, `scene` how
+# they should be; `tools/compare.py` writes down the services Home Assistant
+# calls.
+
+- name: lamps that are as they should be are left alone
+  there:
+    light.a: {state: "on", attributes: {brightness: 128, color_mode: xy, xy_color: [0.3, 0.4], hs_color: [10, 20]}}
+    light.b: {state: "off"}
+    light.c: {state: "on", attributes: {brightness: 128}}
+  scene:
+    light.a: {state: "on", brightness: 128, color_mode: xy, xy_color: [0.3, 0.4], hs_color: [10, 20]}
+    light.b: "off"
+    light.c: {state: on, brightness: 128}
+- name: lamps
+  there:
+    light.a: {state: "off"}
+    light.b: {state: "on", attributes: {brightness: 10}}
+    light.c: {state: "on", attributes: {brightness: 10, effect: rainbow}}
+    light.d: {state: "off"}
+    light.e: {state: "off"}
+    light.f: {state: "on", attributes: {color_mode: hs, hs_color: [1, 2]}}
+    light.g: {state: "off"}
+    light.h: {state: "off"}
+    light.i: {state: unavailable}
+    light.j: {state: "off"}
+    light.k: {state: "off"}
+  transition: 3
+  scene:
+    light.a: "on"
+    light.b: {state: "on", brightness: 200, rgb_color: [1, 2, 3], xy_color: [0.1, 0.2]}
+    light.c: "off"
+    light.d: {state: "on", color_mode: color_temp, color_temp_kelvin: 2700, hs_color: [30, 40], brightness: 9}
+    light.e: {state: "on", color_mode: white, brightness: 77}
+    light.f: {state: "on", color_mode: rgbw, rgbw_color: [1, 2, 3, 4], hs_color: [1, 2]}
+    light.g: {state: "on", color_mode: hs}
+    light.h: dimmed
+    light.i: {state: "on", effect: rainbow}
+    light.j: {state: "on", color_mode: brightness, brightness: 5}
+    light.k: {state: "on", color_mode: unknown, hs_color: [5, 6]}
+    light.none: "on"
+- name: switches and what is like them
+  there:
+    switch.a: {state: "off"}
+    switch.b: {state: "on"}
+    switch.c: {state: "on"}
+    switch.d: {state: "on"}
+    input_boolean.a: {state: "on"}
+    lock.a: {state: unlocked}
+    lock.b: {state: locked}
+    lock.c: {state: locked}
+    lock.d: {state: locked}
+  scene:
+    switch.a: "on"
+    switch.b: "off"
+    switch.c: "on"
+    switch.d: half
+    input_boolean.a: "off"
+    lock.a: locked
+    lock.b: unlocked
+    lock.c: open
+    lock.d: jammed
+- name: covers
+  there:
+    cover.whole: {state: closed, attributes: {current_position: 0, supported_features: 15}}
+    cover.same: {state: open, attributes: {current_position: 40, supported_features: 15}}
+    cover.other: {state: open, attributes: {current_position: 40, supported_features: 15}}
+    cover.simple: {state: closed, attributes: {supported_features: 3}}
+    cover.simple_down: {state: open, attributes: {supported_features: 3}}
+    cover.simple_half: {state: closed, attributes: {supported_features: 3}}
+    cover.slats: {state: closed, attributes: {current_position: 0, current_tilt_position: 0, supported_features: 255}}
+    cover.slats_down: {state: open, attributes: {current_position: 100, current_tilt_position: 50, supported_features: 255}}
+    cover.only_position: {state: closed, attributes: {current_position: 0, supported_features: 4}}
+    cover.old: {state: closed, attributes: {current_position: 0}}
+    cover.old_simple: {state: open}
+    cover.wrong: {state: open}
+  scene:
+    cover.whole: {state: open, current_position: 30}
+    cover.same: {state: open, current_position: 40}
+    cover.other: open
+    cover.simple: {state: open, current_position: 100}
+    cover.simple_down: {state: closed, current_position: 0}
+    cover.simple_half: {state: open, current_position: 50}
+    cover.slats: {state: open, current_position: 100, current_tilt_position: 30}
+    cover.slats_down: closed
+    cover.only_position: open
+    cover.old: {state: open, current_position: 60}
+    cover.old_simple: closed
+    cover.wrong: half
+- name: fans and heating
+  there:
+    fan.a: {state: "off"}
+    fan.b: {state: "on", attributes: {percentage: 20, preset_mode: null}}
+    fan.c: {state: "on", attributes: {percentage: 20}}
+    fan.d: {state: "on"}
+    fan.e: {state: "on", attributes: {oscillating: false, direction: forward}}
+    climate.a: {state: "off"}
+    climate.b: {state: heat, attributes: {temperature: 20}}
+  scene:
+    fan.a: {state: "on", percentage: 60, preset_mode: null, oscillating: true}
+    fan.b: {state: "on", percentage: 50}
+    fan.c: {state: "on", preset_mode: sleep}
+    fan.d: "off"
+    fan.e: {state: "on", oscillating: true, direction: reverse}
+    climate.a: {state: heat, temperature: 21.5, preset_mode: eco, fan_mode: low, swing_mode: null}
+    climate.b: {state: heat_cool, target_temp_low: 19, target_temp_high: 23, humidity: 50}
+- name: the helpers and what is like them
+  there:
+    input_number.a: {state: "3.0"}
+    input_number.b: {state: "3.0"}
+    input_number.c: {state: "3.0"}
+    number.a: {state: "3"}
+    input_text.a: {state: milk}
+    text.a: {state: milk}
+    input_select.a: {state: x, attributes: {options: [x, y]}}
+    input_select.b: {state: x, attributes: {options: [x, y]}}
+    input_select.c: {state: x, attributes: {options: [x, y]}}
+    select.a: {state: x, attributes: {options: [x, y]}}
+    select.b: {state: x, attributes: {options: [x, y]}}
+    input_datetime.time: {state: "07:00:00", attributes: {has_time: true, has_date: false}}
+    input_datetime.date: {state: "2026-01-01", attributes: {has_time: false, has_date: true}}
+    input_datetime.both: {state: "2026-01-01 07:00:00", attributes: {has_time: true, has_date: true}}
+    input_datetime.other: {state: "2026-01-01", attributes: {has_time: false, has_date: true}}
+    counter.a: {state: "3", attributes: {step: 1}}
+    counter.b: {state: "3", attributes: {step: 1}}
+    timer.a: {state: idle, attributes: {duration: "0:01:00"}}
+    timer.b: {state: active, attributes: {duration: "0:01:00"}}
+    timer.c: {state: active, attributes: {duration: "0:01:00"}}
+    timer.d: {state: active, attributes: {duration: "0:01:00"}}
+    sensor.a: {state: "3"}
+  scene:
+    input_number.a: "4"
+    input_number.b: "3.0"
+    input_number.c: many
+    number.a: "4.5"
+    input_text.a: bread
+    text.a: bread
+    input_select.a: y
+    input_select.b: {state: z, options: [y, z]}
+    input_select.c: {state: x, options: [x, y]}
+    select.a: y
+    select.b: z
+    input_datetime.time: "08:00:00"
+    input_datetime.date: "2026-01-02"
+    input_datetime.both: "2026-01-02 08:00:00"
+    input_datetime.other: "08:00:00"
+    counter.a: "4"
+    counter.b: some
+    timer.a: {state: active, duration: "0:02:00"}
+    timer.b: paused
+    timer.c: idle
+    timer.d: {state: active, duration: "0:01:00"}
+    sensor.a: "4"

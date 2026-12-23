@@ -129,6 +129,9 @@ pub struct Adapter {
     /// Whether it was closing when it last moved. A toggle moves it the other
     /// way then.
     pub was_closing: bool,
+    /// Whether its adapter can reach it. This is not read in its state, which
+    /// can be any word that a device reports or a person writes.
+    pub is_available: bool,
 }
 
 impl Home {
@@ -202,10 +205,11 @@ impl Home {
         // Dropped at the end and not under the lock: it is code of the adapter.
         let before = {
             let mut adapters = home.adapters.lock();
-            let was_closing = adapters.get(&id).is_some_and(|before| before.was_closing);
+            let before = adapters.get(&id);
             let adapter = Adapter {
                 control,
-                was_closing,
+                was_closing: before.is_some_and(|before| before.was_closing),
+                is_available: before.is_none_or(|before| before.is_available),
             };
             adapters.insert(id.clone(), adapter)
         };
@@ -230,9 +234,9 @@ impl Home {
     ) -> Result<(), Refused> {
         let _turn = self.inner.turn()?;
         self.inner.added(entity_id)?;
-        if let "opening" | "closing" = state {
-            let mut adapters = self.inner.adapters.lock();
-            if let Some(adapter) = adapters.get_mut(entity_id) {
+        if let Some(adapter) = self.inner.adapters.lock().get_mut(entity_id) {
+            adapter.is_available = true;
+            if let "opening" | "closing" = state {
                 adapter.was_closing = state == "closing";
             }
         }
@@ -249,6 +253,9 @@ impl Home {
         let _turn = self.inner.turn()?;
         self.inner.added(entity_id)?;
         if self.inner.is_available(entity_id) != available {
+            if let Some(adapter) = self.inner.adapters.lock().get_mut(entity_id) {
+                adapter.is_available = available;
+            }
             let state = if available {
                 STATE_UNKNOWN
             } else {
@@ -297,7 +304,8 @@ impl Inner {
     }
 
     pub fn is_available(&self, entity_id: &str) -> bool {
-        !self.states.is_state(entity_id, STATE_UNAVAILABLE)
+        let adapters = self.adapters.lock();
+        adapters.get(entity_id).is_some_and(|one| one.is_available)
     }
 
     /// Have the name of `entity_id` in its state, and the rest of it as it is.
