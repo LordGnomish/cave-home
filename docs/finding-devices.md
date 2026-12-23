@@ -29,24 +29,8 @@ sudo cave-home found --notice printer:laser
 Your home need not be started again for that. `sudo cave-home found --json` has
 everything that was found, for programs.
 
-### Settings
-
-Your hub looks around without a line in `configuration.yaml`. If it is to look in
-one network only, write the name the system has for it (`ip link` shows them):
-
-```yaml
-finder:
-  interfaces: [eth0]
-```
-
-To end the looking around altogether:
-
-```yaml
-finder: false
-```
-
-A home whose page only opens on the hub itself (`--portal-bind 127.0.0.1`) looks
-nowhere, unless `interfaces` says where.
+How to have it look in one network only, or not at all, stands in
+[a page of its own](devices/finding.md).
 
 ## What it can find
 

@@ -18,7 +18,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,6 +30,9 @@ type TestResult = Result<(), TestError>;
 const WAIT: Duration = Duration::from_secs(60);
 
 const EVERYBODY: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353);
+
+/// Tells the bridges of one test process apart.
+static NUMBER: AtomicU8 = AtomicU8::new(0);
 
 /// A Hue bridge that introduces itself twice a second until it is dropped.
 struct Bridge {
@@ -44,7 +47,10 @@ impl Bridge {
         let Ok(socket) = mouth() else {
             return Ok(None);
         };
-        let id = format!("02005efffe{:06x}", std::process::id() & 0x00ff_ffff);
+        // Two tests of this program are two bridges as well.
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let process = std::process::id() & 0xffff;
+        let id = format!("02005efffe{process:04x}{number:02x}");
         let message = introduction(&id, at);
         socket.set_read_timeout(Some(Duration::from_secs(1)))?;
         if socket.send_to(&message, EVERYBODY).is_err() || !hears(&socket, &message) {
@@ -299,7 +305,17 @@ fn a_bridge_that_introduces_itself_is_named_once_with_what_to_do() -> TestResult
     until("it is new again", || {
         Ok(standing(folder, &bridge.id)?.as_deref() == Some("new"))
     })?;
-    thread::sleep(Duration::from_secs(5));
+    // Somebody pairs it, which leaves this file, while the home runs.
+    let certificate = "ab".repeat(32);
+    let paired = format!(
+        r#"{{"version": 1, "host": "{at}", "bridge_id": "{}", "application_key": "example",
+        "certificate": "{certificate}"}}"#,
+        bridge.id.replace("fffe", "")
+    );
+    std::fs::write(folder.join("hue-bridge.json"), paired)?;
+    until("it is at home", || {
+        Ok(standing(folder, &bridge.id)?.as_deref() == Some("at_home"))
+    })?;
     let printed = program.stop()?;
     assert!(
         !printed.iter().any(|line| line.contains(&name)),

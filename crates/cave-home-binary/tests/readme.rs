@@ -75,6 +75,43 @@ fn the_settings_of_the_readme_are_all_right() -> TestResult {
     Ok(())
 }
 
+/// Every example of the pages about what can be in a home is a whole
+/// `configuration.yaml` without a mistake. A block that begins with
+/// `# secrets.yaml` is that file, for each example of its page.
+#[test]
+fn the_examples_of_the_pages_are_all_right() -> TestResult {
+    let pages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/devices");
+    let mut examples = 0;
+    for page in std::fs::read_dir(pages)? {
+        let page = page?.path();
+        let text = std::fs::read_to_string(&page)?;
+        let blocks = text.split("```yaml\n").skip(1);
+        let blocks = blocks.filter_map(|rest| rest.split("```\n").next());
+        let is_secrets = |block: &&str| block.starts_with("# secrets.yaml\n");
+        let (secrets, settings): (Vec<_>, Vec<_>) = blocks.partition(is_secrets);
+        for example in settings {
+            let folder = Scratch::new()?;
+            let path = folder.path().join("configuration.yaml");
+            std::fs::write(&path, example)?;
+            let for_whom = path.with_file_name("secrets.yaml");
+            std::fs::write(&for_whom, secrets.concat())?;
+            // Whoever writes them has the folder for themselves.
+            for path in [folder.path(), &path, &for_whom] {
+                let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+                std::fs::set_permissions(path, mode)?;
+            }
+            let said = cave_home_binary::configuration::check(folder.path())?;
+            let expected = format!("{} is all right", path.display());
+            let place = page.display();
+            assert!(said.starts_with(&expected), "{place}: {said}\n{example}");
+            assert_eq!(said.lines().count(), 1, "{place}: {said}\n{example}");
+            examples += 1;
+        }
+    }
+    assert!(examples > 0, "there is no example");
+    Ok(())
+}
+
 /// A lamp that cannot be dimmed is a `switch`. The person puts the name of their
 /// lamp into the rule and leaves the rest as it is.
 #[test]

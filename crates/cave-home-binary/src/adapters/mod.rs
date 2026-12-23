@@ -4,7 +4,8 @@
 //! which order.
 //!
 //! **An adapter is entered here**, with an [`Adapter`] in a file of its own and a
-//! line in [`ALL`]. Everything else is the same for all of them:
+//! line in [`ALL`]. What a person writes for it stands in a page of its own below
+//! `docs/devices/`. Everything else is the same for all of them:
 //!
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
@@ -40,7 +41,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 7] = [
+const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
@@ -210,7 +211,7 @@ pub fn read(
     is_there: impl Fn(Component) -> bool,
 ) -> Vec<Box<dyn Part>> {
     let mut parts = Vec::new();
-    for entry in &ALL {
+    for entry in ALL {
         let part = (entry.read)(reading, home);
         parts.extend(part.filter(|_| is_there(entry.component)));
     }
@@ -374,6 +375,8 @@ mod tests {
         starts: Vec<NotNow>,
         /// How long a start and a stop take.
         slow: Duration,
+        /// How many devices it has.
+        has: usize,
         runs: bool,
     }
 
@@ -382,9 +385,13 @@ mod tests {
             self.name
         }
 
-        fn start<'p>(&'p mut self, _: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
+        fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
             Box::pin(async {
                 self.diary.note(&format!("{} tries", self.name));
+                let all = with.at_home.now(&with.folder).len();
+                if all > 0 {
+                    self.diary.note(&format!("{} sees {all}", self.name));
+                }
                 sleep(self.slow).await;
                 self.starts.pop().map_or(Ok(()), Err)?;
                 self.diary.note(&format!("{} runs", self.name));
@@ -403,7 +410,8 @@ mod tests {
         }
 
         fn known(&self) -> Has {
-            Box::new(|_| Vec::new())
+            let has = self.has;
+            Box::new(move |_| vec![Known::default(); has])
         }
     }
 
@@ -453,6 +461,7 @@ mod tests {
             diary: diary.clone(),
             starts: Vec::new(),
             slow: Duration::ZERO,
+            has: 0,
             runs: false,
         }
     }
@@ -579,6 +588,28 @@ mod tests {
                 "later has stopped"
             ]
         );
+        Ok(())
+    }
+
+    /// The search for new devices is one of them, and asks what the others have.
+    #[tokio::test(start_paused = true)]
+    async fn each_of_them_can_see_what_all_of_them_have() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                has: 2,
+                ..actor("a", &diary)
+            }),
+            Box::new(Actor {
+                has: 1,
+                ..actor("b", &diary)
+            }),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        let lines = diary.take();
+        let seen = lines.iter().filter(|(_, line)| line.ends_with("sees 3"));
+        assert_eq!(seen.count(), 2, "{lines:?}");
+        adapters.stop().await;
         Ok(())
     }
 

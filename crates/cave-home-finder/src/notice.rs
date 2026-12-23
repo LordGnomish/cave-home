@@ -9,7 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 
 /// Where it says what a home can take in. Not every version can do the same.
 pub const WHAT_IT_CAN: &str =
-    "https://github.com/LordGnomish/cave-home/blob/main/docs/finding-devices.md";
+    "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/README.md";
 
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
@@ -294,6 +294,9 @@ mod tests {
         ];
         let troubles = [
             Trouble::NoNetwork,
+            Trouble::NetworksUnknown {
+                reason: reason.clone(),
+            },
             Trouble::CannotListen {
                 network: VALUE.to_owned(),
                 reason,

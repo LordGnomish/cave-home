@@ -68,6 +68,7 @@ pub mod messaging;
 pub mod names;
 mod network;
 pub mod node;
+pub mod options;
 mod own_port;
 pub mod pairing;
 pub mod server;
