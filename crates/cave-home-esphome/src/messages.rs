@@ -19,7 +19,9 @@
 //! # Ok::<(), prost::DecodeError>(())
 //! ```
 
-use prost::{DecodeError, Message};
+use prost::DecodeError;
+
+pub use prost::Message;
 
 /// A message that has a number of its own in the protocol.
 pub trait Numbered: Message + Default {
@@ -586,6 +588,64 @@ pub enum State {
     Sensor(SensorStateResponse),
     Switch(SwitchStateResponse),
     TextSensor(TextSensorStateResponse),
+}
+
+/// The same of every kind of thing: `$from` with the message in it as `$one`.
+macro_rules! each_listed {
+    ($from:expr, $one:ident => $value:expr) => {
+        match $from {
+            Listed::BinarySensor($one) => $value,
+            Listed::Button($one) => $value,
+            Listed::Climate($one) => $value,
+            Listed::Cover($one) => $value,
+            Listed::Fan($one) => $value,
+            Listed::Light($one) => $value,
+            Listed::Lock($one) => $value,
+            Listed::Number($one) => $value,
+            Listed::Select($one) => $value,
+            Listed::Sensor($one) => $value,
+            Listed::Switch($one) => $value,
+            Listed::TextSensor($one) => $value,
+        }
+    };
+}
+
+impl Listed {
+    /// What its messages call it. Other kinds, and other devices behind this
+    /// one, may have the same key.
+    #[must_use]
+    pub const fn key(&self) -> u32 {
+        each_listed!(self, one => one.key)
+    }
+
+    /// The device behind this one that it belongs to, 0 for this one.
+    #[must_use]
+    pub const fn device_id(&self) -> u32 {
+        each_listed!(self, one => one.device_id)
+    }
+
+    /// Its name in small letters from a to z. Newer devices leave it out.
+    #[must_use]
+    pub fn object_id(&self) -> &str {
+        each_listed!(self, one => &one.object_id)
+    }
+
+    /// Its name, empty if it is called like the device.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        each_listed!(self, one => &one.name)
+    }
+
+    #[must_use]
+    pub fn icon(&self) -> &str {
+        each_listed!(self, one => &one.icon)
+    }
+
+    /// Whoever set up the device does not want it to be shown.
+    #[must_use]
+    pub const fn is_disabled_by_default(&self) -> bool {
+        each_listed!(self, one => one.disabled_by_default)
+    }
 }
 
 /// A message from a device.

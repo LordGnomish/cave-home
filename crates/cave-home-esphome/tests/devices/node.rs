@@ -57,7 +57,7 @@ impl Setup {
         self
     }
 
-    pub fn with_key(mut self, key: [u8; 32]) -> Self {
+    pub const fn with_key(mut self, key: [u8; 32]) -> Self {
         self.key = Some(key);
         self
     }
@@ -139,6 +139,8 @@ impl Inside {
         states.insert(about(&state), state.clone());
         // Nobody may be connected.
         let _ = self.news.send(News::State(state));
+        // Who subscribes gets this one either with the states or as news.
+        drop(states);
     }
 }
 

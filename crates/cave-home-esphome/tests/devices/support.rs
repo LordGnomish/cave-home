@@ -88,7 +88,7 @@ impl Hub {
         let home = Home::start(HomeConfig {
             data_dir: scratch.0.clone(),
         })?;
-        let adapter = Esphome::start(devices, home.clone())?;
+        let adapter = Esphome::start(devices, &home)?;
         Ok(Self {
             home,
             adapter: Some(adapter),
@@ -274,8 +274,10 @@ impl Subscriber for Log {
     fn event(&self, event: &tracing::Event<'_>) {
         let mut sentence = Sentence::default();
         event.record(&mut sentence);
-        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(sentence.0);
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sentence.0);
         self.news.notify_one();
     }
 

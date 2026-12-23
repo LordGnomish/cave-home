@@ -43,7 +43,7 @@ async fn a_device_that_needs_a_key_or_has_another_one() -> TestResult {
     let config = with_key(&node, KEY);
     assert_eq!(config.key, Some(KEY_AS_TEXT.parse()?));
     let shown = format!("{config:?}");
-    assert!(!shown.contains("QUFB") && !shown.contains("65"), "{shown}");
+    assert!(shown.contains("key: Some(Key(..))"), "{shown}");
     Ok(())
 }
 

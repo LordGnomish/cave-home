@@ -191,9 +191,9 @@ async fn a_blind_has_slats() -> TestResult {
         hub.call(service, DOOR, data).await?;
         let command = node.is_told::<CoverCommandRequest>().await?;
         assert_eq!(command, expected, "{service}");
-        let shown = json!((command.tilt * 100.0).round() as i32);
+        let shown = f64::from((command.tilt * 100.0).round());
         hub.until("the slats", |hub| {
-            hub.attributes(DOOR)["current_tilt_position"] == shown
+            hub.attributes(DOOR)["current_tilt_position"].as_f64() == Some(shown)
         })
         .await?;
     }
@@ -420,14 +420,14 @@ async fn heating_is_set() -> TestResult {
     let scratch = Scratch::new()?;
     let (hub, mut node) = started(&scratch, setup().with(&heating()).being(&warm())).await?;
     hub.until_it_is(HEATING, "heat").await?;
-    let none = || ClimateCommandRequest {
+    let empty = || ClimateCommandRequest {
         key: 1,
         ..Default::default()
     };
     let mode = |mode| ClimateCommandRequest {
         has_mode: true,
         mode,
-        ..none()
+        ..empty()
     };
     let set = "climate.set_temperature";
     for (service, data, expected) in [
@@ -446,7 +446,7 @@ async fn heating_is_set() -> TestResult {
             ClimateCommandRequest {
                 has_target_temperature: true,
                 target_temperature: 22.5,
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -458,13 +458,31 @@ async fn heating_is_set() -> TestResult {
                 ..mode(3)
             },
         ),
+    ] {
+        hub.call(service, HEATING, data).await?;
+        let told = node.is_told::<ClimateCommandRequest>().await?;
+        assert_eq!(told, expected, "{service}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn heating_has_more_to_set_than_the_temperature() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (hub, mut node) = started(&scratch, setup().with(&heating()).being(&warm())).await?;
+    hub.until_it_is(HEATING, "heat").await?;
+    let empty = || ClimateCommandRequest {
+        key: 1,
+        ..Default::default()
+    };
+    for (service, data, expected) in [
         (
             "climate.set_humidity",
             json!({ "humidity": 55 }),
             ClimateCommandRequest {
                 has_target_humidity: true,
                 target_humidity: 55.0,
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -473,7 +491,7 @@ async fn heating_is_set() -> TestResult {
             ClimateCommandRequest {
                 has_fan_mode: true,
                 fan_mode: 3,
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -482,7 +500,7 @@ async fn heating_is_set() -> TestResult {
             ClimateCommandRequest {
                 has_custom_fan_mode: true,
                 custom_fan_mode: "Whisper".into(),
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -491,7 +509,7 @@ async fn heating_is_set() -> TestResult {
             ClimateCommandRequest {
                 has_preset: true,
                 preset: 2,
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -500,7 +518,7 @@ async fn heating_is_set() -> TestResult {
             ClimateCommandRequest {
                 has_custom_preset: true,
                 custom_preset: "Guests".into(),
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -508,7 +526,7 @@ async fn heating_is_set() -> TestResult {
             json!({ "swing_mode": "off" }),
             ClimateCommandRequest {
                 has_swing_mode: true,
-                ..none()
+                ..empty()
             },
         ),
     ] {
@@ -516,6 +534,7 @@ async fn heating_is_set() -> TestResult {
         let told = node.is_told::<ClimateCommandRequest>().await?;
         assert_eq!(told, expected, "{service}");
     }
+    let set = "climate.set_temperature";
     for (service, data, why) in [
         (
             set,
@@ -612,10 +631,10 @@ async fn heating_and_cooling_have_two_temperatures() -> TestResult {
     hub.stop().await
 }
 
-#[tokio::test]
-async fn a_fan() -> TestResult {
-    let scratch = Scratch::new()?;
-    let id = "fan.garage_fan";
+const FAN: &str = "fan.garage_fan";
+
+/// The device with a fan that is on.
+fn with_a_fan() -> Setup {
     let fan = ListEntitiesFanResponse {
         key: 1,
         object_id: "fan".into(),
@@ -635,28 +654,42 @@ async fn a_fan() -> TestResult {
         speed_level: 2,
         ..FanStateResponse::default()
     };
-    let (hub, mut node) = started(&scratch, setup().with(&fan).being(&state)).await?;
-    hub.until_it_is(id, "on").await?;
+    setup().with(&fan).being(&state)
+}
+
+#[tokio::test]
+async fn a_fan_shows_what_it_does() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (hub, _node) = started(&scratch, with_a_fan()).await?;
+    hub.until_it_is(FAN, "on").await?;
     assert_eq!(
-        hub.attributes(id),
+        hub.attributes(FAN),
         json!({
             "direction": "reverse", "oscillating": true, "percentage": 66,
             "percentage_step": 100.0 / 3.0, "preset_mode": "", "preset_modes": ["Night"],
             "supported_features": 63,
         })
     );
-    let none = || FanCommandRequest {
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_fan_is_set() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (hub, mut node) = started(&scratch, with_a_fan()).await?;
+    hub.until_it_is(FAN, "on").await?;
+    let empty = || FanCommandRequest {
         key: 1,
         ..Default::default()
     };
     let on = || FanCommandRequest {
         has_state: true,
         state: true,
-        ..none()
+        ..empty()
     };
     let off = || FanCommandRequest {
         has_state: true,
-        ..none()
+        ..empty()
     };
     let speed = |speed_level| FanCommandRequest {
         has_speed_level: true,
@@ -694,7 +727,7 @@ async fn a_fan() -> TestResult {
             json!({ "oscillating": "off" }),
             FanCommandRequest {
                 has_oscillating: true,
-                ..none()
+                ..empty()
             },
         ),
         (
@@ -703,16 +736,16 @@ async fn a_fan() -> TestResult {
             FanCommandRequest {
                 has_direction: true,
                 direction: 1,
-                ..none()
+                ..empty()
             },
         ),
         (
             "fan.set_preset_mode",
             json!({ "preset_mode": "Night" }),
-            night(none()),
+            night(empty()),
         ),
     ] {
-        hub.call(service, id, data).await?;
+        hub.call(service, FAN, data).await?;
         assert_eq!(
             node.is_told::<FanCommandRequest>().await?,
             expected,
@@ -720,7 +753,7 @@ async fn a_fan() -> TestResult {
         );
     }
     let loud = json!({ "preset_mode": "Loud" });
-    let refused = hub.refused("fan.set_preset_mode", id, loud).await?;
+    let refused = hub.refused("fan.set_preset_mode", FAN, loud).await?;
     assert!(refused.contains("`Loud` is none of: Night"), "{refused}");
     hub.stop().await
 }

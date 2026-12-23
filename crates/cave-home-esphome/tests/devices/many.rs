@@ -2,7 +2,7 @@
 //! A house full of devices.
 
 use crate::node::{Node, Setup};
-use crate::support::{Hub, Scratch, TestError, TestResult, with_key};
+use crate::support::{Hub, Scratch, TestResult, with_key};
 use cave_home_esphome::messages::*;
 use futures::future::try_join_all;
 use serde_json::json;
@@ -59,5 +59,5 @@ async fn forty_devices_restart_at_once() -> TestResult {
         assert!(!command.state);
     }
     hub.until("all are off", |hub| all_are(hub, "off")).await?;
-    Ok::<(), TestError>(hub.stop().await?)
+    hub.stop().await
 }

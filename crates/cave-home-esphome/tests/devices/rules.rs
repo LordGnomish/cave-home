@@ -83,9 +83,25 @@ async fn a_rule_from_a_file_opens_the_garage() -> TestResult {
 
     drive.says(&car(true));
     let door = garage.is_told::<CoverCommandRequest>().await?;
-    assert!(door.has_position && door.position == 1.0, "{door:?}");
+    let open = CoverCommandRequest {
+        key: 1,
+        has_position: true,
+        position: 1.0,
+        ..CoverCommandRequest::default()
+    };
+    assert_eq!(door, open);
     let lamp = garage.is_told::<LightCommandRequest>().await?;
-    assert!(lamp.state && lamp.brightness == 1.0, "{lamp:?}");
+    let bright = LightCommandRequest {
+        key: 2,
+        has_state: true,
+        state: true,
+        has_brightness: true,
+        brightness: 1.0,
+        has_color_mode: true,
+        color_mode: 3,
+        ..LightCommandRequest::default()
+    };
+    assert_eq!(lamp, bright);
     hub.until_it_is("light.garage_lamp", "on").await?;
     assert_eq!(changes.so_far("cover.garage_door"), ["open"]);
 

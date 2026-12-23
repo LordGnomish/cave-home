@@ -150,9 +150,9 @@ async fn points_in_time_are_written_as_the_home_writes_them() -> TestResult {
         .await?;
     hub.until_it_is("sensor.weather_station_start", "1970-01-01T00:17:04+00:00")
         .await?;
-    let note = hub.home.entities().get("sensor.weather_station_note");
-    let note = note.ok_or("no entity")?.unique_id;
-    assert_eq!(note, "00:00:5E:00:53:21-text_sensor-note");
+    let text = hub.home.entities().get("sensor.weather_station_note");
+    let text = text.ok_or("no entity")?.unique_id;
+    assert_eq!(text, "00:00:5E:00:53:21-text_sensor-note");
     for key in [2, 3] {
         node.says(&said(key, "soon"));
     }

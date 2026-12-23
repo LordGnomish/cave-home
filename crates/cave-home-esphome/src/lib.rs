@@ -56,6 +56,8 @@
 // and cannot truncate for any real frame.
 #![allow(clippy::cast_possible_truncation)]
 
+#[cfg(feature = "home")]
+pub mod adapter;
 pub mod entity;
 pub mod error;
 pub mod frame;

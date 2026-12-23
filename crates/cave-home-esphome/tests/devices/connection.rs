@@ -22,7 +22,7 @@ fn plug() -> Setup {
         .being(&is(true))
 }
 
-fn is(state: bool) -> SwitchStateResponse {
+const fn is(state: bool) -> SwitchStateResponse {
     SwitchStateResponse {
         key: 1,
         state,
@@ -331,7 +331,7 @@ fn settings_that_cannot_be_right() -> TestResult {
     })?;
     let start = |devices: &[&str]| {
         let devices = devices.iter().copied().map(DeviceConfig::new).collect();
-        Esphome::start(devices, home.clone()).err()
+        Esphome::start(devices, &home).err()
     };
     assert_eq!(start(&["garage.example.com"]), Some(StartError::NoRuntime));
     let runtime = tokio::runtime::Builder::new_current_thread()
