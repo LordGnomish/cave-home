@@ -117,6 +117,55 @@ async fn another_time_to_sleep() -> TestResult {
     rig.stop().await
 }
 
+/// Whoever is gone stays gone, however long their phone may sleep from now on:
+/// that counts from the next time it is seen.
+#[tokio::test]
+async fn nobody_comes_back_with_another_time_to_sleep() -> TestResult {
+    let rig = Rig::new(ISTANBUL, settings()?, "")?;
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    rig.hands.pass(crate::support::minutes(30));
+    rig.until("person.ayse", "not_home").await?;
+    let mut config = settings()?;
+    config.phones[0].consider_home = crate::support::minutes(60);
+    rig.presence.change(config)?;
+    assert_eq!(rig.state("person.ayse"), "not_home");
+    assert_eq!(rig.state("zone.home"), "0");
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    rig.presence.report("person.deniz", Seen::OnNetwork)?;
+    rig.hands.pass(crate::support::minutes(50));
+    rig.until("person.deniz", "not_home").await?;
+    assert_eq!(rig.state("person.ayse"), "home");
+    rig.stop().await
+}
+
+/// Another name for a phone that is there, and nothing else about it changes.
+#[tokio::test]
+async fn another_name_for_a_phone() -> TestResult {
+    let rig = Rig::new(ISTANBUL, settings()?, "")?;
+    rig.presence.report(PHONE, TOWER)?;
+    let mut config = settings()?;
+    config.phones[0].name = "The new phone".to_owned();
+    rig.presence.change(config)?;
+    assert_eq!(rig.attribute(PHONE, "friendly_name"), "The new phone");
+    assert_eq!(rig.state(PHONE), "Tower");
+    assert_eq!(rig.attribute(PHONE, "latitude"), 41.0256);
+    rig.stop().await
+}
+
+/// Somebody has taken the sun out of the home. The settings change all the same.
+#[tokio::test]
+async fn a_home_without_its_sun() -> TestResult {
+    let rig = Rig::new(ISTANBUL, settings()?, "")?;
+    rig.home.remove_entity("sun.sun")?;
+    let mut config = settings()?;
+    config.place = None;
+    config.people.pop();
+    rig.presence.change(config)?;
+    assert_eq!(rig.state("person.deniz"), "none");
+    assert_eq!(rig.attribute("zone.home", "latitude"), Value::Null);
+    rig.stop().await
+}
+
 /// Settings that make no sense change nothing, and after a stop none do.
 #[tokio::test]
 async fn settings_that_are_not_taken() -> TestResult {

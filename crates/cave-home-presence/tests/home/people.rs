@@ -474,6 +474,90 @@ async fn nobody_is_followed_without_being_asked() -> TestResult {
     rig.stop().await
 }
 
+/// A switch that is off is off for all devices, also when somebody has taken one
+/// of them out of the home.
+#[tokio::test]
+async fn a_switch_is_off_for_all_devices() -> TestResult {
+    for by_settings in [false, true] {
+        let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+        rig.presence.report(PHONE, TOWER)?;
+        rig.presence.report(WATCH, TOWER)?;
+        rig.home.remove_entity(PHONE)?;
+        if by_settings {
+            let mut config = at_the_square()?;
+            config.people[0].is_followed = false;
+            rig.presence.change(config)?;
+        } else {
+            rig.presence.follow(AYSE, false)?;
+        }
+        assert_eq!(rig.state(WATCH), "unavailable");
+        assert_eq!(rig.attribute(WATCH, "latitude"), Value::Null);
+        assert_eq!(rig.state(AYSE), "unknown");
+        assert_eq!(rig.state("zone.tower"), "0");
+        rig.presence.follow(AYSE, true)?;
+        assert_eq!(rig.state(PHONE), "unknown", "it is back");
+        rig.stop().await?;
+    }
+    Ok(())
+}
+
+/// Two devices of other adapters are there before anybody asks for them. The one
+/// that has changed last counts, whenever the home begins to look at them.
+#[tokio::test]
+async fn devices_that_were_there_before() -> TestResult {
+    let mut config = at_the_square()?;
+    let (car, bike) = ("device_tracker.car", "device_tracker.bike");
+    config.people.pop();
+    let rig = Rig::new(ISTANBUL, config.clone(), "")?;
+    add_device(&rig, "car")?;
+    add_device(&rig, "bike")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    rig.hands.pass(minutes(1));
+    rig.home.report(bike, "School", gps("9:01"))?;
+    rig.hands.pass(minutes(1));
+
+    config.people[0].devices = vec![car.to_owned(), bike.to_owned()];
+    rig.presence.change(config.clone())?;
+    assert_eq!(rig.state(AYSE), "School", "after a change");
+    rig.presence.follow(AYSE, false)?;
+    rig.presence.follow(AYSE, true)?;
+    assert_eq!(rig.state(AYSE), "School", "after the switch");
+    rig.presence.stop().await;
+    let presence = Presence::start(config.clone(), rig.home.clone())?;
+    assert_eq!(rig.state(AYSE), "School", "after a start");
+
+    // Somebody sets the clock back. What was before is before all the same.
+    rig.hands.set(datetime!(2021-06-01 8:05 +3));
+    presence.follow(AYSE, false)?;
+    presence.follow(AYSE, true)?;
+    rig.hands.pass(minutes(1));
+    presence.report(AYSE, TOWER)?;
+    assert_eq!(rig.state(AYSE), "Tower");
+    presence.stop().await;
+    rig.stop().await
+}
+
+/// A device that was taken out of the home and comes back has news, whatever it
+/// says.
+#[tokio::test]
+async fn a_device_that_comes_back() -> TestResult {
+    let mut config = at_the_square()?;
+    let (car, bike) = ("device_tracker.car", "device_tracker.bike");
+    config.people[1].devices = vec![car.to_owned(), bike.to_owned()];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    add_device(&rig, "car")?;
+    add_device(&rig, "bike")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    rig.hands.pass(minutes(1));
+    rig.home.report(bike, "School", gps("9:01"))?;
+    rig.home.remove_entity(car)?;
+    rig.hands.pass(minutes(1));
+    add_device(&rig, "car")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    assert_eq!(rig.state(DENIZ), "Work");
+    rig.stop().await
+}
+
 /// A device that two people share is followed for the one who has agreed, and
 /// says nothing about the other.
 #[tokio::test]
