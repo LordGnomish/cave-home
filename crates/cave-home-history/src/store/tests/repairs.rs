@@ -12,6 +12,7 @@ use crate::store::page::Span;
 use crate::store::segment::{DAY, HOUR};
 use crate::store::value::{Change, Description, Entry, Number, Value};
 use crate::store::window::{Meter, Rule, Sum, Window, windows_of};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -445,6 +446,150 @@ fn a_move_does_not_change_until_when_the_home_was_there() -> TestResult {
     assert!(disk.names().iter().any(|name| name.starts_with("damaged-")));
     drop(history);
     assert_eq!(open(&disk)?.known_until(), end);
+    Ok(())
+}
+
+/// What every entity has said, with nothing but its ids changed.
+#[derive(Default)]
+struct Names(BTreeMap<String, BTreeMap<i64, String>>);
+
+impl Names {
+    fn say(&mut self, id: &str, at: i64, state: &str) {
+        let states = self.0.entry(id.to_owned()).or_default();
+        states.insert(at, state.to_owned());
+    }
+
+    fn change(&mut self, from: &str, to: Option<&str>) {
+        let states = self.0.remove(from);
+        if let (Some(states), Some(to)) = (states, to) {
+            self.0.entry(to.to_owned()).or_default().extend(states);
+        }
+    }
+
+    fn compare(&self, history: &History, case: &str) {
+        for id in LETTERS {
+            let expected = self.0.get(id).cloned().unwrap_or_default();
+            let expected: Vec<String> = expected.into_values().collect();
+            assert_eq!(told(history, id), expected, "{case}, {id}");
+        }
+    }
+}
+
+const LETTERS: [&str; 4] = ["light.a", "light.b", "light.c", "light.p"];
+
+/// Homes in which moves wait for a file that cannot be written or read, and
+/// that start again meanwhile.
+#[test]
+fn moves_wait_in_their_order_over_many_starts() -> TestResult {
+    for seed in 0..400 {
+        let mut dice = Dice::new(5_000 + seed);
+        let mut disk = TestDisk::default();
+        let mut history = open(&disk)?;
+        let mut names = Names::default();
+        let mut at = START;
+        for step in 0..40 {
+            let id = LETTERS[dice.index(LETTERS.len())];
+            match dice.below(9) {
+                0..=2 => {
+                    at += 1 + dice.below(DAY / 3);
+                    let state = format!("s{step}");
+                    history.record(&[change(id, at, &state)]);
+                    history.save()?;
+                    names.say(id, at, &state);
+                }
+                3 | 4 => {
+                    let to = LETTERS[dice.index(LETTERS.len())];
+                    if to != id {
+                        let _ = history.rename(id, to);
+                        names.change(id, Some(to));
+                    }
+                }
+                5 => {
+                    let _ = history.remove(id);
+                    names.change(id, None);
+                }
+                6 => {
+                    let _ = history.tidy(at + HOUR, false);
+                }
+                7 => {
+                    // Some file cannot be written from now on, or all can.
+                    let day = at.div_euclid(DAY) - dice.below(4);
+                    let day = format!("detail-{day}-");
+                    // Tries that fail use up numbers.
+                    let which = if dice.once_in(3) { "detail-" } else { &*day };
+                    disk.refuse((!dice.once_in(3)).then_some(which));
+                }
+                _ => {
+                    drop(history);
+                    disk = disk.after_power_cut(&mut dice);
+                    let day = at.div_euclid(DAY) - dice.below(4);
+                    disk.refuse(Some(&format!("detail-{day}-")));
+                    if dice.once_in(2) {
+                        disk.set_broken(Some(&format!("detail-{day}-")));
+                    }
+                    history = open(&disk)?;
+                    disk.set_broken(None);
+                }
+            }
+        }
+        disk.refuse(None);
+        drop(history);
+        let history = open(&disk)?;
+        history.tidy(at + 2 * DAY, false)?;
+        names.compare(&history, &format!("home {seed}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn what_is_said_after_a_start_is_not_from_before_a_move() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    history.record(&[change("light.hall", START + 4 * DAY, "on")]);
+    history.save()?;
+    disk.refuse(Some("detail-"));
+    // Each try to close the day uses up a number.
+    for _ in 0..9 {
+        assert!(history.tidy(START + 5 * DAY + HOUR, false).is_err());
+    }
+    assert!(history.remove("sensor.first").is_err());
+    drop(history);
+    // One file still waits, and the others can be written.
+    disk.refuse(Some(&format!("detail-{}-", START.div_euclid(DAY) + 1)));
+    let history = open(&disk)?;
+    history.record(&[change("sensor.first", START + 5 * DAY, "7")]);
+    history.save()?;
+    assert!(history.tidy(START + 6 * DAY + HOUR, false).is_err());
+    disk.refuse(None);
+    history.tidy(START + 6 * DAY + HOUR, false)?;
+    assert_eq!(told(&history, "sensor.first"), ["7"]);
+    Ok(())
+}
+
+#[test]
+fn a_move_is_told_twice_if_the_other_way_was_in_between() -> TestResult {
+    let disk = TestDisk::default();
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    // One that is only in files that cannot be read at the next start.
+    let (guest, other) = ("light.guest", "light.other");
+    let at = START + DAY + HOUR;
+    history.record(&[change(guest, at, "on"), change(guest, at + HOUR, "")]);
+    history.tidy(START + 4 * DAY + HOUR, false)?;
+    drop(history);
+    let unread = format!("-{}-", START.div_euclid(DAY) + 1);
+    disk.set_broken(Some(&unread));
+    let history = open(&disk)?;
+    for (from, to) in [(guest, other), (other, guest), (guest, other)] {
+        assert!(history.rename(from, to).is_err());
+    }
+    drop(history);
+    disk.set_broken(None);
+    let history = open(&disk)?;
+    history.tidy(START + 5 * DAY, false)?;
+    assert_eq!(told(&history, other), ["on", ""]);
+    assert_eq!(told(&history, guest), [""; 0]);
     Ok(())
 }
 
