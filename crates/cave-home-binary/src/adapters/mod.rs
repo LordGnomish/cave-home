@@ -36,6 +36,7 @@ mod presence;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod zigbee;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -61,6 +62,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<matter::MatterDevices>(),
+    entry::<zigbee::ZigbeeStick>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),

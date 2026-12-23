@@ -34,3 +34,4 @@ mod stop;
 mod support;
 mod tasmota;
 mod wire;
+mod zigbee;

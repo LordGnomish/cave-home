@@ -89,6 +89,7 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
 
 # The robot vacuums of the household.
@@ -135,6 +136,8 @@ tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 [dev-dependencies]
 # A lamp with Matter that tells everybody on this computer that it is there.
 cave-home-matter = { path = "../cave-home-matter", features = ["testing"] }
+# The Zigbee stick of the family in the tests.
+cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"
