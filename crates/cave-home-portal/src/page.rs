@@ -312,7 +312,7 @@ impl Pages<'_> {
                     for section in &sections {
                         self.section(main, section, view.states, &address);
                     }
-                    self.empty_rooms(main, view.home);
+                    self.other_rooms(main, view.home);
                 }
             });
             self.below(body, &address);

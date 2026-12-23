@@ -111,7 +111,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Room: heading of its devices, for a screen reader | Cihazlar | Devices | Geräte |
 | Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
-| Home: above the names of the rooms without a device | Boş odalar | Empty rooms | Leere Räume |
+| Page of a room with something that has no tile yet | Bu odada burada henüz sayfası olmayan bir şey var. | There is something in this room that has no page here yet. | In diesem Raum ist etwas, das hier noch keine Seite hat. |
+| Home: above the names of the rooms without a tile | Diğer odalar | Other rooms | Weitere Räume |
 | Room without a device: button | Bu odayı kaldır | Remove this room | Diesen Raum entfernen |
 | Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
 | Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |

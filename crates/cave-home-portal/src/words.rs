@@ -195,11 +195,18 @@ pub const EMPTY_ROOM: Words = Words {
     tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
 };
 
-/// At the end of the home, above the names of the rooms without a device.
-pub const EMPTY_ROOMS: Words = Words {
-    en: "Empty rooms",
-    de: "Leere Räume",
-    tr: "Boş odalar",
+/// The same for a room with a robot, say, which has no tile yet.
+pub const UNSHOWN_HERE: Words = Words {
+    en: "There is something in this room that has no page here yet.",
+    de: "In diesem Raum ist etwas, das hier noch keine Seite hat.",
+    tr: "Bu odada burada henüz sayfası olmayan bir şey var.",
+};
+
+/// At the end of the home, above the names of the rooms without a tile.
+pub const OTHER_ROOMS: Words = Words {
+    en: "Other rooms",
+    de: "Weitere Räume",
+    tr: "Diğer odalar",
 };
 
 /// The button on the page of such a room.
@@ -1249,7 +1256,8 @@ pub const ALL: &[Words] = &[
     CHECK_BATTERY,
     DEVICES,
     EMPTY_ROOM,
-    EMPTY_ROOMS,
+    UNSHOWN_HERE,
+    OTHER_ROOMS,
     REMOVE_ROOM,
     LIGHTS_OFF,
     BLINDS_DOWN,
