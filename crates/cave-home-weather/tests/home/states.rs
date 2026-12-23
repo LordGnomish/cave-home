@@ -19,6 +19,11 @@ async fn the_weather_at_home() -> TestResult {
     rig.until("rainy").await?;
     let state = rig.home.states().get(HOME).ok_or("no weather")?;
     let attributes: Value = state.attributes.into_iter().collect();
+    // In the first minute of the test, which has a clock that goes on.
+    let last_answer = attributes["last_answer"].clone();
+    let text = last_answer.as_str().unwrap_or_default();
+    assert!(text.starts_with("2027-01-05T06:0"), "{text}");
+    assert!(ATTRIBUTION.contains("https://creativecommons.org/licenses/by/4.0/"));
     assert_eq!(
         attributes,
         json!({
@@ -31,6 +36,7 @@ async fn the_weather_at_home() -> TestResult {
             "visibility_unit": "km",
             "precipitation_unit": "mm",
             "attribution": ATTRIBUTION,
+            "last_answer": last_answer,
             "supported_features": 3,
             "friendly_name": "Home",
         })

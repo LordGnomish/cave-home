@@ -30,7 +30,8 @@ sunspec:
 | `scan_interval` | how many seconds are between two questions, `10` if you leave it out |
 
 An inverter with one address needs no list: `sunspec:` with `host:` below it is
-enough. An address stands there once, with all its `units`. At night many inverters are gone from the network. They are `sleeping`
+enough. An address stands there once, with all its `units`. Whoever has no
+inverter any more takes the line `sunspec:` out as well. At night many inverters are gone from the network. They are `sleeping`
 then, with 0 W, and that is no fault. Your home knows when it is night if
 `latitude` and `longitude` stand in the section `homeassistant`.
 

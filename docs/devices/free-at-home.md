@@ -70,11 +70,15 @@ says so in the log, with the line to write below `freeathome:`. It begins with
 | Triggers, the light of the stairs for example | `button` |
 | Wall switches and the door bell | `event` |
 
-What is in no room in the app is left out. The names and rooms follow the app;
+Valves, triggers, wall switches and the door bell are for your rules: the page
+of your home does not show them yet.
+
+What is in no room in the app is left out, and the log says how many things that
+are. The names and rooms follow the app;
 a name or a room that you have chosen in your home stays.
 
 ## What is not possible yet
 
 - Start a scene: the local API of free@home cannot do that.
 - Colours, fans, music, energy.
-- More than one free@home system in a home, and finding it by itself.
+- More than one free@home system in a home.
