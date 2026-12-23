@@ -147,11 +147,14 @@ fn every_button_is_a_form_of_its_own() -> TestResult {
     let (home, states) = furnished();
     for lang in Lang::ALL {
         let page = page_of(&home, &states, lang)?;
-        let forms = page.all("form");
+        let places = page.all("li").into_iter();
+        let forms: Vec<&Element> = places.flat_map(|place| place.all("form")).collect();
         // Nine devices, one of them among the favourites as well, and the
         // scene in the strip above the rooms.
         assert_eq!(forms.len(), 11);
-        assert_eq!(page.all("button").len(), forms.len());
+        // And the button for all lights.
+        assert_eq!(page.all("form").len(), 12);
+        assert_eq!(page.all("button").len(), 12);
         for form in forms {
             assert_eq!(form.get("method"), Some("post"));
             let (address, _) = form

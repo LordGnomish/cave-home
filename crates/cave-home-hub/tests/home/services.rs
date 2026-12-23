@@ -395,6 +395,37 @@ async fn the_error_names_all_devices_that_could_not_be_asked() -> TestResult {
     Ok(())
 }
 
+/// The general services as well, whatever kinds of devices those are.
+#[tokio::test]
+async fn a_general_service_names_all_devices_that_could_not_be_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for (domain, name) in [("light", "b"), ("switch", "plug"), ("light", "a")] {
+        home.add_entity(entity(domain, name, name), Some(Arc::new(Broken)))?;
+    }
+    let away = |id: &str| format!("{id}: the device cannot be reached: its cable is out");
+    for (ids, expected) in [
+        (vec!["switch.plug"], vec!["switch.plug"]),
+        (
+            vec!["switch.plug", "light.b", "light.a"],
+            vec!["light.a", "light.b", "switch.plug"],
+        ),
+    ] {
+        let data = json!({ "entity_id": ids });
+        let failed = call(&home, "homeassistant.turn_off", data).await;
+        let said = failed.err().map(|error| error.to_string());
+        let expected: Vec<String> = expected.into_iter().map(away).collect();
+        assert_eq!(said, Some(expected.join("; ")));
+    }
+    // One is out of reach, and the other one takes no colour.
+    let data = json!({ "entity_id": ["light.a", "switch.plug"], "color_name": "red" });
+    let failed = call(&home, "homeassistant.turn_on", data).await;
+    let said = failed.err().map(|error| error.to_string());
+    let expected = away("light.a") + "; switch.turn_on does not take `color_name`";
+    assert_eq!(said, Some(expected));
+    Ok(())
+}
+
 /// A device that has been asked when another one has been too.
 struct Together(Arc<Barrier>);
 

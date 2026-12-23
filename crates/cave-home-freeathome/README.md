@@ -50,7 +50,7 @@ it, and what becomes of it in [`cave-home-hub`](../cave-home-hub).
   stays, and so does what a person has chosen in the home until it changes in
   the app.
 - **A device that is removed** in the app is removed from the home. One that is
-  only missing in an answer is unavailable first and removed after a minute.
+  only missing in the answers is unavailable first and removed after an hour.
 - **A device that does not answer** is unavailable.
 - **A thing that a person removes** from the home stays away until the hub starts
   again. To keep it out for good, take it out of its room in the app.
@@ -65,8 +65,9 @@ state of a button is when it was pressed last from here.
 A command changes the state when the access point says so, and not before. A
 command that fails is the error of the call. For each thing one command is on
 its way at a time, and only the newest one waits behind it. One that has no
-answer after ten seconds has failed. A blind is stopped once for each time it
-moves, because to one that stands still a stop is one step of the slats.
+answer after ten seconds has failed. Several stops of a blind within three
+seconds are one, because to a blind that stands still a stop is one step of the
+slats.
 
 ## The connection
 

@@ -3,7 +3,7 @@
 //! itself.
 
 use crate::thing::{mac, version};
-use crate::value::{Fields, at, is_yes, overlay, text};
+use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, overlay, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -22,7 +22,8 @@ pub struct Info {
     pub generation: u64,
     /// `1.4.4`
     pub version: String,
-    /// What it wants a password for, `None` if it has none.
+    /// What it wants a password for, which is what it calls itself. `None` if
+    /// it has none.
     pub realm: Option<String>,
     /// The name on the box, of a device that carries it with it.
     pub product: Option<String>,
@@ -31,14 +32,13 @@ pub struct Info {
 impl Info {
     pub fn read(said: &Value) -> Option<Self> {
         let id = text(said, &["id"])?;
-        let realm = text(said, &["auth_domain"]).unwrap_or(id);
         Some(Self {
             id: id.to_owned(),
             mac: mac(text(said, &["mac"])?)?,
             model: text(said, &["model"]).unwrap_or_default().to_owned(),
             generation: at(said, &["gen"])?.as_u64()?,
             version: text(said, &["ver"]).unwrap_or_default().to_owned(),
-            realm: is_yes(said, &["auth_en"]).then(|| realm.to_owned()),
+            realm: is_yes(said, &["auth_en"]).then(|| id.to_owned()),
             product: text(said, &["jwt", "n"]).map(str::to_owned),
         })
     }
@@ -80,15 +80,30 @@ impl Known {
 
     /// The same with nothing in it that the home does not show.
     pub fn for_file(&self) -> Self {
-        let shown = |all: &Value| {
-            let all = all.as_object().into_iter().flatten();
-            let shown = all.filter(|(key, _)| *key == "sys" || key.contains(':'));
-            let shown = shown.map(|(key, value)| (key.clone(), value.clone()));
-            Value::Object(shown.collect())
+        let shown = |all: &Value, of_all: &[&str]| {
+            let named = all.as_object().into_iter().flatten();
+            let named = named.filter(|(key, _)| key.contains(':'));
+            let mut shown: Fields = named
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let sys = of_all.iter().filter_map(|name| {
+                let value = at(all, &["sys", name])?;
+                Some(((*name).to_owned(), value.clone()))
+            });
+            shown.insert("sys".to_owned(), Value::Object(sys.collect()));
+            Value::Object(shown)
         };
+        // Where the house is, is not in there.
+        let settings = ["device", "ui_data", "cfg_rev"];
+        let status = [
+            "wakeup_period",
+            "cfg_rev",
+            "available_updates",
+            "relay_in_thermostat",
+        ];
         Self {
-            config: shown(&self.config),
-            status: shown(&self.status),
+            config: shown(&self.config, &settings),
+            status: shown(&self.status, &status),
             ..self.clone()
         }
     }
@@ -101,7 +116,7 @@ impl Known {
     /// How often it wakes up, `None` if it does not sleep.
     pub fn sleeps(&self) -> Option<Duration> {
         let seconds = at(&self.status, &["sys", "wakeup_period"])?.as_u64()?;
-        (seconds > 0).then(|| Duration::from_secs(seconds))
+        (seconds > 0).then(|| Duration::from_secs(seconds).min(LONGEST_SLEEP))
     }
 
     /// The number of its settings, which is another one after each change: of
@@ -115,10 +130,44 @@ impl Known {
     /// not taken, and neither is a part that says nothing.
     pub fn is_now(&mut self, mut news: Fields) {
         news.retain(|_, part| part.is_object());
-        if let Value::Object(status) = &mut self.status {
-            let is_new = |name: &&String| !status.contains_key(*name);
-            if status.len() + news.keys().filter(is_new).count() <= PARTS {
-                overlay(status, news);
+        if let Some(status) = self.room_for(&news) {
+            overlay(status, news);
+        }
+    }
+
+    /// The status, if it does not get too many parts with `news`.
+    fn room_for(&mut self, news: &Fields) -> Option<&mut Fields> {
+        let status = self.status.as_object_mut()?;
+        let is_new = |name: &&String| !status.contains_key(*name);
+        let count = status.len() + news.keys().filter(is_new).count();
+        (count <= PARTS).then_some(status)
+    }
+
+    /// Take the whole status of some parts: what one of them does not name any
+    /// more is over. An error is named only while there is one.
+    pub fn is_wholly(&mut self, mut news: Fields) {
+        news.retain(|_, part| part.is_object());
+        if let Some(status) = self.room_for(&news) {
+            status.extend(news);
+        }
+    }
+
+    /// Know the components that `before` had, where the device has not said
+    /// anything else about them.
+    pub fn keep_extra(&mut self, before: &Self) {
+        for key in &before.extra {
+            if self.extra.len() >= PARTS {
+                return;
+            }
+            if self.extra.contains(key) {
+                continue;
+            }
+            self.extra.push(key.clone());
+            for (all, known) in [
+                (&mut self.config, &before.config),
+                (&mut self.status, &before.status),
+            ] {
+                all[key.as_str()] = known[key.as_str()].clone();
             }
         }
     }
@@ -139,12 +188,13 @@ impl Known {
                 }
                 self.extra.push(key.to_owned());
             }
-            let status = part("status").unwrap_or_default();
-            for (all, news) in [(&mut self.config, config), (&mut self.status, status)] {
-                if let Value::Object(all) = all {
-                    let news = Fields::from_iter([(key.to_owned(), Value::Object(news))]);
-                    overlay(all, news);
-                }
+            if let Value::Object(all) = &mut self.config {
+                let news = Fields::from_iter([(key.to_owned(), Value::Object(config))]);
+                overlay(all, news);
+            }
+            if let Value::Object(all) = &mut self.status {
+                let status = part("status").unwrap_or_default();
+                all.insert(key.to_owned(), Value::Object(status));
             }
         }
     }
@@ -220,7 +270,7 @@ mod tests {
         assert_eq!((read.mac.as_str(), read.realm), ("00005E005302", None));
         let mut locked = info();
         locked["auth_en"] = json!(true);
-        locked["auth_domain"] = json!("shellyplus2pm-00005e005302");
+        locked["auth_domain"] = json!("something else");
         let read = Info::read(&locked).ok_or("nothing is read")?;
         assert_eq!(read.realm.as_deref(), Some("shellyplus2pm-00005e005302"));
         for (name, value) in [
@@ -330,6 +380,30 @@ mod tests {
             known.config = json!({"ws": ws});
             assert_eq!(known.has_no_hub(), has_none, "{ws}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_kept_has_a_limit_as_well() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let page = |from: usize| -> Vec<Value> {
+            let ids = from..from + PARTS - 10;
+            ids.map(|id| json!({"key": format!("number:{id}"), "status": {"value": id}}))
+                .collect()
+        };
+        let mut before = Known::new(info.clone(), Fields::new(), Fields::new());
+        before.learn(&page(0));
+        let mut now = Known::new(info, Fields::new(), Fields::new());
+        now.learn(&page(1000));
+        now.keep_extra(&before);
+        assert_eq!(now.extra.len(), PARTS);
+        assert_eq!(now.parts("number").count(), PARTS);
+        // Too much at once changes nothing.
+        let known = now.clone();
+        let mut more = Fields::from_iter([("number:1000".to_owned(), json!({}))]);
+        more.insert("one:more".to_owned(), json!({}));
+        now.is_wholly(more);
+        assert_eq!(now, known);
         Ok(())
     }
 }

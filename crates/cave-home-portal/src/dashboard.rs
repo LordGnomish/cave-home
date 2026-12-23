@@ -22,6 +22,8 @@ pub struct View {
     pub cards: Vec<Card>,
     /// Whether the whole tab is a power-user page (Charter §6.3).
     pub developer_only: bool,
+    /// The id of the room this tab is, `None` for any other tab.
+    pub room: Option<String>,
 }
 
 impl View {
@@ -33,6 +35,16 @@ impl View {
             icon: icon.into(),
             cards,
             developer_only: false,
+            room: None,
+        }
+    }
+
+    /// The same view as the tab of the room `id`.
+    #[must_use]
+    pub fn of_room(self, id: impl Into<String>) -> Self {
+        Self {
+            room: Some(id.into()),
+            ..self
         }
     }
 
@@ -44,6 +56,7 @@ impl View {
             icon: icon.into(),
             cards,
             developer_only: true,
+            room: None,
         }
     }
 }
@@ -125,6 +138,7 @@ impl Dashboard {
                     .cloned()
                     .collect(),
                 developer_only: false,
+                room: v.room.clone(),
             })
             .collect();
         Self {

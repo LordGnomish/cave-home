@@ -3,7 +3,10 @@
 //! whether page, style sheet and script fit together.
 
 use crate::html::{self, Element};
-use crate::{States, TestResult, furnished, page_of, pages};
+use crate::{
+    States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
+    page_with_a_question, pages,
+};
 use cave_home_portal::area::{Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
@@ -16,6 +19,9 @@ use std::time::Duration;
 
 type Pages = Vec<(&'static str, Element)>;
 
+/// The pages with devices on them.
+const LIVE: [&str; 4] = ["home", "start", "device", "room"];
+
 fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let theme = Theme::cave_home_default();
@@ -24,7 +30,7 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let wrong = Entry::Wrong { name: "x" };
     let later = Entry::Later { name: "x" };
     let no_cookie = Entry::NoCookie { name: "x" };
-    Ok(vec![
+    let mut pages = vec![
         ("home", page_of(&home, &states, Lang::En)?),
         ("start", page_of(&Home::new(), &States::new(), Lang::En)?),
         ("sign-in", html::document(&pages.sign_in(first))?),
@@ -32,7 +38,15 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
         ("later entry", html::document(&pages.sign_in(later))?),
         ("no cookie", html::document(&pages.sign_in(no_cookie))?),
         ("problem", html::document(&pages.problem(Problem::Hub))?),
-    ])
+        ("sign-out", html::document(&pages.sign_out())?),
+        ("room", page_of_a_room(&home, &states, "living", Lang::En)?),
+        ("room", page_of_a_room(&home, &states, "spare", Lang::En)?),
+        ("room", page_with_a_question(Lang::En)?),
+    ];
+    for (domain, state) in devices_with_a_page() {
+        pages.push(("device", page_of_a_device(domain, state, Lang::En)?));
+    }
+    Ok(pages)
 }
 
 /// The files a page asks for: where, and as what.
@@ -96,7 +110,7 @@ fn every_file_a_page_asks_for_is_there() -> TestResult {
     for (name, page) in every_page()? {
         let files = files_of(&page);
         let kinds: Vec<&str> = files.iter().map(|(_, kind)| *kind).collect();
-        if name == "home" || name == "start" {
+        if LIVE.contains(&name) {
             assert_eq!(kinds, ["icon", "stylesheet", "stylesheet", "script"]);
         } else {
             // Nothing changes on these pages.
@@ -258,7 +272,8 @@ fn a_page_has_nothing_in_it_that_its_policy_forbids() -> TestResult {
             for (attribute, value) in &element.attributes {
                 assert_ne!(attribute, "style", "{name}");
                 assert!(!attribute.starts_with("on"), "{name}: {attribute}");
-                if ["action", "data-events", "href", "src"].contains(&attribute.as_str()) {
+                let leads = ["action", "data-events", "data-forms", "href", "src"];
+                if leads.contains(&attribute.as_str()) {
                     let own = value.starts_with('/') && !value.starts_with("//");
                     assert!(own || value.starts_with('#'), "{name}: {value}");
                 }
@@ -334,25 +349,44 @@ fn the_style_sheet_has_no_colour_of_its_own() -> TestResult {
     Ok(())
 }
 
+/// The widths are in `em`: whoever has set a larger text in the browser has
+/// fewer tiles side by side, and the words still fit on their buttons.
 #[test]
 fn the_columns_are_those_of_the_theme() -> TestResult {
     let sheet = style_sheet()?;
-    let mut widths = Vec::new();
-    for rule in sheet.split("@media (min-width: ").skip(1) {
-        let (width, rest) = rule.split_once("px)").ok_or("not in px")?;
-        let width: u32 = width.parse()?;
-        let columns = rest
-            .split_once("--columns: ")
-            .and_then(|(_, rest)| rest.split_once(';'))
-            .ok_or("no columns")?
-            .0;
+    let rules: Vec<&str> = sheet.split("@media (min-width: ").skip(1).collect();
+    let widths = [600, 1024];
+    assert_eq!(rules.len(), widths.len());
+    for (rule, width) in rules.into_iter().zip(widths) {
         let here = Breakpoint::from_width(width);
         assert_ne!(here, Breakpoint::from_width(width - 1), "{width}");
+        let columns = rule
+            .strip_prefix(&format!("{}em) {{", f64::from(width) / 16.0))
+            .and_then(|rest| rest.split_once("--columns: "))
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .ok_or_else(|| format!("no columns from {width} px"))?
+            .0;
         assert_eq!(columns.parse::<u8>()?, here.columns());
-        widths.push(width);
     }
-    assert_eq!(widths.len(), 2, "{widths:?}");
     assert_eq!(Breakpoint::Mobile.columns(), 1);
+    Ok(())
+}
+
+/// With a large text there is no room for a slider between its buttons, none
+/// for a button next to another, and none for a field next to its words.
+#[test]
+fn a_large_text_has_one_thing_in_a_row() -> TestResult {
+    let sheet = style_sheet()?;
+    let (_, narrow) = sheet
+        .split_once("@media (max-width: 19em) {")
+        .ok_or("nothing for a large text")?;
+    let (narrow, _) = narrow.split_once("\n}").ok_or("no end")?;
+    for rule in [
+        "\n  .slide {\n    grid-row: 1;\n    grid-column: 1 / -1;\n  }",
+        "\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
+    ] {
+        assert!(narrow.contains(rule), "no {rule}");
+    }
     Ok(())
 }
 
@@ -361,11 +395,17 @@ fn the_columns_are_those_of_the_theme() -> TestResult {
 #[test]
 fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     let sheet = style_sheet()?;
-    for control in ["\nnav a {", "\nbutton,\n.main {", "\n.card input {"] {
+    for (control, height) in [
+        ("\nnav a {", "min-height: "),
+        ("\nbutton,\n.main,\nsummary {", "min-height: "),
+        ("\n.card input,\n.names [type=\"text\"] {", "min-height: "),
+        ("\ninput[type=\"range\"] {", " height: "),
+        ("\nselect,\ninput[type=\"color\"] {", " height: "),
+    ] {
         let height: f64 = sheet
             .split_once(control)
             .and_then(|(_, rest)| rest.split_once('}'))
-            .and_then(|(rule, _)| rule.split_once("min-height: "))
+            .and_then(|(rule, _)| rule.split_once(height))
             .and_then(|(_, value)| value.split_once("rem;"))
             .ok_or_else(|| format!("no smallest height for {control:?}"))?
             .0
@@ -373,6 +413,18 @@ fn a_control_is_large_enough_for_a_thumb() -> TestResult {
         // A rem is 16 px, or more for somebody who wants larger text.
         assert!(height * 16.0 >= 44.0, "{control:?}: {height}rem");
     }
+    Ok(())
+}
+
+/// Safari counts all of the name a list shows, also what is behind the edge of
+/// the list. A page that is wider than the phone moves to the side under the
+/// finger, so a card keeps what is in it.
+#[test]
+fn a_long_name_in_a_list_does_not_widen_the_page() -> TestResult {
+    let sheet = style_sheet()?;
+    let (_, rule) = sheet.split_once("\n.control {").ok_or("no rule")?;
+    let (rule, _) = rule.split_once('}').ok_or("no end")?;
+    assert!(rule.contains("\n  overflow: hidden;"), "{rule}");
     Ok(())
 }
 
@@ -426,7 +478,7 @@ fn the_script_finds_on_the_page_what_it_looks_for() -> TestResult {
 }
 
 /// Whether one of the simple selectors the script uses fits: `h3`, `.next`,
-/// `[data-entity]`, `link[href], script[src]`.
+/// `[data-entity]`, `[type=range]`, `link[href], script[src]`, `*`.
 fn fits(element: &Element, selector: &str) -> bool {
     selector.split(", ").any(|one| {
         let (rest, attribute) = one
@@ -434,9 +486,13 @@ fn fits(element: &Element, selector: &str) -> bool {
             .and_then(|one| one.split_once('['))
             .map_or((one, None), |(rest, attribute)| (rest, Some(attribute)));
         let (name, class) = rest.split_once('.').unwrap_or((rest, ""));
-        (name.is_empty() || element.name == name)
+        let has = |attribute: &str| match attribute.split_once('=') {
+            Some((attribute, value)) => element.get(attribute) == Some(value),
+            None => element.get(attribute).is_some(),
+        };
+        (["", "*"].contains(&name) || element.name == name)
             && (class.is_empty() || element.has_class(class))
-            && attribute.is_none_or(|attribute| element.get(attribute).is_some())
+            && attribute.is_none_or(has)
     })
 }
 
@@ -461,21 +517,24 @@ fn what_the_script_selects_is_on_a_page() -> TestResult {
     Ok(())
 }
 
-/// The mark of a button on its way is on the place of the tile. The tile may
-/// be replaced meanwhile, and a mark on it would go with it.
+/// The mark of a button on its way is on the place of the tile, or on a form or
+/// a question that stays. The tile may be replaced meanwhile, and a mark on it
+/// would go with it.
 #[test]
 fn a_button_on_its_way_looks_like_it() -> TestResult {
     let script = script()?;
-    let marks = names_after(&script, "place.setAttribute(\"");
+    let marks = names_after(&script, "spot.setAttribute(\"");
     assert_eq!(marks, BTreeSet::from(["aria-busy"]));
     assert!(style_sheet()?.contains("\n[aria-busy=\"true\"] button {"));
-    // It is no difference between two pages. Otherwise all of the page would
-    // be replaced while somebody presses a button.
+    // It is no difference between two pages, and neither is what somebody has
+    // opened. Otherwise all of the page would be replaced while somebody
+    // presses a button or reads a question.
     let (_, compared) = script
         .split_once("const frame = ")
         .ok_or("no page is compared with another")?;
     let (without, _) = compared.split_once("return copy").ok_or("no end")?;
-    assert!(without.contains("place.removeAttribute(\"aria-busy\");"));
+    let left_out = "[\"aria-busy\", \"open\", \"tabindex\"]) one.removeAttribute(name);";
+    assert!(without.contains(left_out));
     Ok(())
 }
 

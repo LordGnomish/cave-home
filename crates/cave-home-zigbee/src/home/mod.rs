@@ -157,6 +157,18 @@ impl Adapter {
             self.device(device)?;
             self.available(address, available)?;
         }
+        self.clear()
+    }
+
+    /// Remove what the home knows of devices that are not in the network any
+    /// more, also if that is from before the last start.
+    fn clear(&self) -> Result<(), Refused> {
+        for own in self.home.own_entities(PLATFORM) {
+            let address = own.unique_id().get(..16).and_then(|text| text.parse().ok());
+            if address.is_some_and(|address| self.mesh.is_gone(address)) {
+                ended(own.remove())?;
+            }
+        }
         Ok(())
     }
 
@@ -169,6 +181,7 @@ impl Adapter {
                     self.available(address, available)?;
                 }
                 MeshEvent::Removed(address) => self.removed(address)?,
+                MeshEvent::NewNetwork => self.clear()?,
                 MeshEvent::Value {
                     address,
                     endpoint,
@@ -254,6 +267,14 @@ impl Adapter {
         value: AttributeValue,
     ) -> Result<(), Refused> {
         let told = self.devices.entry(address).or_default();
+        let concerned = |added: &&Added| {
+            let thing = &added.thing;
+            thing.endpoint == place.0 && thing.what.shows(place.1, place.2)
+        };
+        // Only values that are shown are kept.
+        if !entities::is_battery(place) && !told.entities.iter().any(|added| concerned(&added)) {
+            return Ok(());
+        }
         let is_first = told.values.insert(place, value).is_none();
         if is_first && entities::is_battery(place) {
             if let Some(device) = told.device.clone() {
@@ -265,10 +286,6 @@ impl Adapter {
         if !told.available {
             return Ok(());
         }
-        let concerned = |added: &&Added| {
-            let thing = &added.thing;
-            thing.endpoint == place.0 && thing.what.shows(place.1, place.2)
-        };
         for added in told.entities.iter().filter(concerned) {
             show(&self.home, told, added)?;
         }
@@ -354,4 +371,59 @@ fn now() -> String {
     );
     // The parts of the time that are asked for are always there.
     OffsetDateTime::now_utc().format(format).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::{Endpoint, MeshConfig, Port, Stage};
+    use cave_home_hub::HomeConfig;
+
+    /// Only values that are shown are kept, whatever a device reports besides.
+    #[tokio::test]
+    async fn what_nobody_sees_is_not_kept() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-kept-{}", std::process::id()));
+        let home = Home::start(HomeConfig {
+            data_dir: folder.clone(),
+        })?;
+        let port = Port::Network {
+            // Nobody listens there.
+            address: "127.0.0.1:1".to_owned(),
+        };
+        let mesh = Mesh::start(MeshConfig::new(port, &folder))?;
+        let mut adapter = Adapter {
+            home: home.clone(),
+            mesh: mesh.clone(),
+            devices: HashMap::new(),
+        };
+        let address = Eui64(7);
+        let mut lamp = Device::new(address, 1);
+        lamp.stage = Stage::Configured;
+        lamp.endpoints = vec![Endpoint {
+            id: 1,
+            profile: 0x0104,
+            device_type: 0x0102,
+            inputs: vec![1, 6, 8, 0x300, 0x402, 0x500],
+            outputs: Vec::new(),
+            zone: None,
+            colour: None,
+        }];
+        adapter.device(lamp)?;
+        for cluster in [0, 1, 6, 8, 0x300, 0x402, 0x500] {
+            for attribute in 0..0x5000 {
+                let place = (1, cluster, attribute);
+                adapter.value(address, place, AttributeValue::Uint8(1))?;
+            }
+        }
+        let kept = adapter.devices.get(&address).ok_or("it is not known")?;
+        let kept: Vec<_> = kept.values.keys().map(|(_, c, a)| (*c, *a)).collect();
+        let colour = [0, 1, 3, 4, 7, 8, 0x4002].map(|attribute| (0x300, attribute));
+        let others = [(1, 0x21), (6, 0), (8, 0)];
+        let shown = [&others[..], &colour, &[(0x402, 0)]].concat();
+        assert_eq!(kept, shown);
+        mesh.stop().await?;
+        home.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
 }

@@ -240,3 +240,15 @@ fn a_certificate_that_is_signed_in_two_ways_is_none() -> TestResult {
     }
     Ok(())
 }
+
+/// The certificate of an authority can say that it is only for one maker
+/// (6.2.3.1).
+#[test]
+fn an_authority_for_one_maker_vouches_for_no_other() -> TestResult {
+    for (maker, found) in [(0x1234, Maker::Known), (0x1235, Maker::Unknown)] {
+        let product = Product::made((0x1234, 0x8000), Some(maker), None, (true, false))?;
+        let trusted = Trusted::new([X509::from_der(&product.authority)?]);
+        assert_eq!(proof(&product)?.check(&trusted)?.maker, found);
+    }
+    Ok(())
+}

@@ -2,6 +2,11 @@
 //! Reading and laying over what a device says.
 
 use serde_json::{Map, Value};
+use std::time::Duration;
+
+/// No device sleeps longer than a month. One that says so is waited for as if
+/// it were one.
+pub const LONGEST_SLEEP: Duration = Duration::from_secs(31 * 24 * 60 * 60);
 
 /// The names and values a device says.
 pub type Fields = Map<String, Value>;

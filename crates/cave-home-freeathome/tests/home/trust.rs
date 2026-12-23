@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Signing in, and the certificate of the access point.
 
-use crate::point::{AccessPoint, PASSWORD, USER};
+use crate::point::{AccessPoint, Line, PASSWORD, USER};
 use crate::support::{House, Scratch, TestResult, config, quick, within};
 use cave_home_freeathome::home::FILE_NAME;
 use cave_home_freeathome::{Credentials, FreeAtHome, FreeAtHomeStatus, Pace};
@@ -163,6 +163,15 @@ async fn nobody_reads_the_password_in_the_settings() -> TestResult {
     let settings = config(&house.point, house.folder.path(), quick());
     let text = format!("{settings:?} {:?}", house.free_at_home);
     assert!(text.contains(USER) && !text.contains(PASSWORD), "{text}");
+    // Also if somebody has typed it in front of the address.
+    let mut settings = settings;
+    settings.address = format!("https://{USER}:{PASSWORD}@192.0.2.10");
+    let refused = FreeAtHome::start(&settings, &house.home);
+    let refused = refused.err().ok_or("it has started")?;
+    let text = format!("{refused} {refused:?} {settings:?}");
+    assert!(text.contains("192.0.2.10"), "{text}");
+    assert!(text.contains("settings of their own"), "{text}");
+    assert!(!text.contains(PASSWORD), "{text}");
     house.stop().await
 }
 
@@ -243,4 +252,74 @@ async fn nobody_reads_the_password_in_the_log() -> TestResult {
     assert!(READER.lines.load(Ordering::Relaxed) > 0);
     assert_eq!(*READER.found.lock(), None);
     Ok(())
+}
+
+/// Whichever attempt it was that succeeded: every connection shows its
+/// certificate, and the access point is remembered.
+#[tokio::test]
+async fn every_connection_shows_its_certificate() -> TestResult {
+    for (line, is_refused) in [
+        (Line::Usual, true),
+        (Line::Usual, false),
+        (Line::HangsUp, true),
+        (Line::HangsUp, false),
+    ] {
+        let point = AccessPoint::start().await?;
+        point.behave(|manners| {
+            manners.line = line;
+            manners.forgets_users = is_refused;
+            manners.configuration = Some((503, String::new()));
+        });
+        let folder = Scratch::new()?;
+        let data_dir = folder.path().to_owned();
+        let home = Home::start(HomeConfig { data_dir })?;
+        let free_at_home = FreeAtHome::start(&config(&point, folder.path(), quick()), &home)?;
+        let mut house = House {
+            point,
+            home,
+            free_at_home,
+            folder,
+        };
+        let status = if is_refused {
+            FreeAtHomeStatus::NotSignedIn
+        } else {
+            FreeAtHomeStatus::Away
+        };
+        house.until_it_is(status).await?;
+        house.point.behave(|manners| {
+            manners.forgets_users = false;
+            manners.configuration = None;
+        });
+        house.until_it_is(FreeAtHomeStatus::Connected).await?;
+        let stored = std::fs::read(house.folder.path().join(FILE_NAME))?;
+        let stored: Value = serde_json::from_slice(&stored)?;
+        let found = house.free_at_home.certificate().ok_or("no certificate")?;
+        assert_eq!(stored, json!({ "certificate": found.to_string() }));
+        house.point.goes_away().await;
+        let signed = house.point.signed().len();
+        house.point.is_replaced().await?;
+        house
+            .until_it_is(FreeAtHomeStatus::OtherAccessPoint)
+            .await?;
+        assert_eq!(house.point.signed().len(), signed);
+        house.stop().await?;
+    }
+    Ok(())
+}
+
+/// Somebody has changed the password in the app. The connection that is open stays
+/// open, and the next question is not answered any more.
+#[tokio::test]
+async fn a_password_that_was_changed_is_said_at_once() -> TestResult {
+    let pace = Pace {
+        longest_pause: Duration::from_secs(120),
+        ..quick()
+    };
+    let house = House::with(AccessPoint::start().await?, pace).await?;
+    house.point.behave(|manners| manners.forgets_users = true);
+    let lamp = "light.kitchen_ceiling";
+    house.refused("light.turn_off", lamp, Value::Null).await?;
+    house.until_it_is(FreeAtHomeStatus::NotSignedIn).await?;
+    assert_eq!(house.state(lamp), "unavailable");
+    house.stop().await
 }

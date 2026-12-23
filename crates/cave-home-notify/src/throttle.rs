@@ -47,18 +47,26 @@ impl DedupCache {
     /// if it is a duplicate within the window — in which case nothing is
     /// recorded and the original window is preserved.
     pub fn admit(&mut self, n: &Notification) -> bool {
-        let now = n.created_at();
-        let key = n.dedup_key();
-        if let Some(&prev) = self.last_seen.get(&key) {
-            // Saturating: a clock that went backwards never under-flows; such a
-            // notification is treated as within-window (suppressed).
-            let elapsed = now.saturating_sub(prev);
-            if elapsed < self.window {
-                return false;
-            }
+        if self.is_repeat(n) {
+            return false;
         }
-        self.last_seen.insert(key, now);
+        self.last_seen.insert(n.dedup_key(), n.created_at());
         true
+    }
+
+    /// Whether [`admit`](Self::admit) would hold this notification back.
+    /// Nothing is recorded.
+    #[must_use]
+    pub fn is_repeat(&self, n: &Notification) -> bool {
+        // Saturating: a clock that went backwards never under-flows; such a
+        // notification is treated as within-window (suppressed).
+        let is_near = |&prev: &Tick| n.created_at().saturating_sub(prev) < self.window;
+        self.last_seen.get(&n.dedup_key()).is_some_and(is_near)
+    }
+
+    /// Forget what `is_gone`: it is not there any more, and can be said again.
+    pub fn forget(&mut self, is_gone: impl Fn(&DedupKey) -> bool) {
+        self.last_seen.retain(|key, _| !is_gone(key));
     }
 
     /// Drop entries last seen more than `window` ticks before `now`, freeing
@@ -217,6 +225,28 @@ mod tests {
     }
 
     // ---- dedup ----
+
+    /// Whoever looks first leaves nothing behind.
+    #[test]
+    fn dedup_can_be_asked_without_recording() -> TestResult {
+        let mut cache = DedupCache::new(60);
+        assert!(!cache.is_repeat(&note_at("leak", 0)?));
+        assert!(!cache.is_repeat(&note_at("leak", 1)?));
+        assert!(cache.admit(&note_at("leak", 2)?));
+        assert!(cache.is_repeat(&note_at("leak", 61)?));
+        assert!(!cache.is_repeat(&note_at("leak", 62)?));
+        Ok(())
+    }
+
+    #[test]
+    fn dedup_forgets_what_is_gone() -> TestResult {
+        let mut cache = DedupCache::new(60);
+        assert!(cache.admit(&note_at("leak", 0)?) && cache.admit(&note_at("door", 0)?));
+        cache.forget(|key| key.topic() == "leak" && key.body() == "Kitchen");
+        assert!(cache.admit(&note_at("leak", 1)?));
+        assert!(!cache.admit(&note_at("door", 1)?));
+        Ok(())
+    }
 
     #[test]
     fn dedup_suppresses_identical_within_window() -> TestResult {

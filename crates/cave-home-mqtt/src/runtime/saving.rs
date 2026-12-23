@@ -16,7 +16,9 @@ use super::{Deadline, Hub, Server, in_time, log};
 use crate::broker::kept::Clock;
 use crate::storage::{Disk, Schedule, Storage, StorageError};
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use tokio::sync::oneshot;
@@ -40,7 +42,12 @@ impl Saving {
     /// The storage, once nobody else uses it. After a panic everything is
     /// written anew, as after any other error.
     fn storage(&self) -> MutexGuard<'_, Storage> {
-        self.storage.lock().unwrap_or_else(PoisonError::into_inner)
+        self.storage.lock().unwrap_or_else(|poisoned| {
+            let mut storage = poisoned.into_inner();
+            storage.is_lost();
+            self.storage.clear_poison();
+            storage
+        })
     }
 }
 
@@ -71,14 +78,18 @@ impl Hub {
         let hub = self.clone();
         let thread = thread::Builder::new().name("messages on disk".to_owned());
         let thread = thread.spawn(move || {
-            hub.save(stopped);
+            // What the broker has handed out is not on disk. Nobody would try
+            // again before something else changes.
+            if catch_unwind(AssertUnwindSafe(|| hub.save(stopped))).is_err() {
+                hub.has_saved(Err(&io::Error::other("the program has made a mistake")));
+            }
             let _ = done.send(());
         });
         if let Err(error) = &thread {
             self.has_saved(Err(error));
         }
         async move {
-            // Nobody will say so if there is no thread, or if it has panicked.
+            // Nobody will say so if there is no thread.
             let _ = is_done.await;
         }
     }
@@ -102,7 +113,7 @@ impl Hub {
     }
 
     /// Saving has ended, and how.
-    fn has_saved(&self, result: Result<(), &std::io::Error>) {
+    fn has_saved(&self, result: Result<(), &io::Error>) {
         let is_news = self.enter(|state| {
             let now = Instant::now().into_std();
             let schedule = state.schedule.as_mut();
