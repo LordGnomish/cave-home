@@ -44,6 +44,11 @@ async fn a_device_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
         json!({ "name": "A", "connections": [["mac", "00-00-5E-00-53-01"]] }),
         json!({ "name": "B", "identifiers": "00005E005301" }),
         json!({ "name": "C", "identifiers": ["005301"] }),
+        // A part of it that is a device, too.
+        json!({
+            "name": "D", "identifiers": "00005E005301",
+            "child_device": { "name": "Socket", "identifiers": "socket" },
+        }),
     ];
     for (number, device_info) in known.iter().enumerate() {
         let topic = format!("homeassistant/switch/{number}/config");

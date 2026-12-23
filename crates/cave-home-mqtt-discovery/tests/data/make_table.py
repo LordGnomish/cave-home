@@ -524,6 +524,129 @@ CASES.append({"name": "device with one part that is wrong", "component": "device
 CASES.append({"name": "device with a node", "component": "device", "topic": "homeassistant/device/node/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "~": "x", "cmps": {"a": {"p": "switch", "uniq_id": "h1", "cmd_t": "~/set", "~": "own", "name": "A"}}}, "steps": [say("homeassistant/device/node/hall/config", "")]})
 CASES.append({"name": "device without a device", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"o": ORIGIN, "cmps": {}}, "steps": []})
 
+# ---- what came with the releases up to 2026.12 -------------------------------
+P1 = {"cmd_t": "a", "uniq_id": "1", "name": "Plug"}
+for at, value in enumerate([60, 0, -1, True, "60", 1.5, {"minutes": 5}, {"days": 1, "seconds": 0.5}, {"hours": "2"}, {"weeks": 1}, {}, {"seconds": -1}, None]):
+    case(f"message that ends, {at}", "switch", P1 | {"msg_exp_int": value}, call("switch.turn_on", "switch.plug"))
+case("not seen at first", "switch", P1 | {"vis": False}, call("switch.turn_on", "switch.plug"))
+case("not seen, in a word that is none", "switch", P1 | {"vis": "maybe"})
+for at, encoding in enumerate(["UTF-8", "utf8", "x-none", "u8"]):
+    case(f"encoding, {at}", "switch", P1 | {"stat_t": "b", "e": encoding}, say("b", "ON"))
+for kind, config in {"sensor": {"stat_t": "a"}, "binary_sensor": {"stat_t": "a"}, "button": {"cmd_t": "a"}}.items():
+    for category in ("config", "diagnostic"):
+        case(f"category {category}, {kind}", kind, config | {"uniq_id": "1", "name": "Plug", "ent_cat": category})
+case("device that is reached through itself", "switch", P1 | {"dev": DEVICE | {"via_device": "0815"}})
+case("device with a hub", "switch", P1 | {"dev": DEVICE | {"via_hub": "hub"}})
+for at, room in enumerate(["Living Room", "", "Hall"]):
+    case(f"device with a room, {at}", "switch", P1 | {"dev": DEVICE | {"sa": room}})
+case("device with a room and an id", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen"}, "def_ent_id": "switch.own"})
+case("device with a room and no id of its own", "switch", {"cmd_t": "a", "name": "Plug", "dev": DEVICE | {"sa": "Kitchen"}})
+case("device with a room, once more", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen"}}, say("homeassistant/sensor/other/config", {"stat_t": "b", "uniq_id": "2", "name": "Power", "dev": DEVICE}))
+CHILD = {"ids": "child", "name": "Socket"}
+case("device in a device", "switch", P1 | {"stat_t": "b", "dev": DEVICE | {"mf": "Example", "cdev": CHILD}}, say("b", "ON"), call("switch.turn_off", "switch.hall_socket_plug"))
+case("device in a device in a room", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen", "cdev": CHILD}})
+case("device in a device, by long names", "switch", P1 | {"dev": DEVICE | {"child_device": {"identifiers": ["child", 2], "name": "Socket"}}})
+case("device in a device without a name", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": "child"}}})
+case("device in a device and a thing without a name", "switch", P1 | {"name": None, "dev": DEVICE | {"cdev": CHILD}})
+case("device in a device without an id", "switch", {"cmd_t": "a", "name": "Plug", "dev": DEVICE | {"cdev": CHILD}})
+case("device in a device without identifiers", "switch", P1 | {"dev": DEVICE | {"cdev": {"name": "Socket"}}})
+case("device in a device with no identifiers", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": [], "name": "Socket"}}})
+case("device in a device with more", "switch", P1 | {"dev": DEVICE | {"cdev": CHILD | {"mf": "Example"}}})
+case("device in a device that comes later", "switch", P1 | {"dev": DEVICE}, say("homeassistant/switch/thing/config", P1 | {"dev": DEVICE | {"cdev": CHILD}}), say("homeassistant/switch/thing/config", P1 | {"dev": DEVICE}))
+case("two devices in a device", "switch", P1 | {"dev": DEVICE | {"cdev": CHILD}}, say("homeassistant/switch/other/config", P1 | {"uniq_id": "2", "dev": DEVICE | {"cdev": {"ids": "other", "name": "Lamp"}}}))
+case("device in itself", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": "0815", "name": "Socket"}}})
+
+
+def device(name, says, *steps):
+    CASES.append({"name": name, "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN} | says, "steps": list(steps)})
+
+
+OWN = {"plug": {"p": "switch", "cmd_t": "plug/set", "stat_t": "plug", "uniq_id": "h1", "name": "Plug"}}
+IN = {"lamp": {"p": "switch", "cmd_t": "lamp/set", "uniq_id": "h2", "name": "Lamp"}}
+device("devices in a device", {"cmps": OWN, "avty_t": "there", "msg_exp_int": 60, "cdevs": [{"ids": "one", "name": "One", "cmps": IN}, {"ids": ["two"], "name": "Two", "components": {"fan": {"platform": "switch", "command_topic": "fan/set", "unique_id": "h3", "name": "Fan"}}}]}, say("there", "online"), say("plug", "ON"), call("switch.turn_on", "switch.hall_one_lamp"))
+device("devices in a device that has nothing else", {"cdevs": [{"ids": "one", "name": "One", "cmps": IN}]}, say("homeassistant/device/hall/config", ""))
+device("devices in a device, one of them gone", {"cmps": OWN, "cdevs": [{"ids": "one", "name": "One", "cmps": IN}]}, say("homeassistant/device/hall/config", {"dev": DEVICE, "o": ORIGIN, "cmps": OWN, "cdevs": [{"ids": "one", "name": "One", "cmps": {"lamp": {"p": "switch"}}}]}))
+device("devices in a device, not in a list", {"cmps": OWN, "cdevs": {"ids": "one", "name": "One", "cmps": IN}})
+device("devices in a device, none", {"cdevs": []})
+device("devices in a device without parts", {"cmps": OWN, "cdevs": [{"ids": "one", "name": "One"}]})
+device("devices in a device with a part that is there already", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": OWN}]})
+device("devices in a device with one name", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": IN}, {"ids": ["two", "one"], "cmps": {}}]})
+device("devices in a device with the name of the device", {"cmps": OWN, "cdevs": [{"ids": "0815", "cmps": IN}]})
+device("devices in a device with a trigger", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": {"button": {"p": "device_automation", "atype": "trigger", "t": "b", "type": "press", "stype": "one"}}}]})
+device("devices in a device with an unknown field", {"cmps": OWN, "cdevs": [{"ids": "one", "mf": "Example", "cmps": IN}]})
+device("devices in a device that says one itself", {"cmps": OWN, "dev": DEVICE | {"cdev": CHILD}})
+device("device with nothing in it", {})
+device("device with messages that end never", {"cmps": OWN, "msg_exp_int": "never"})
+device("device with an encoding that is none", {"cmps": OWN, "e": "x-none"})
+
+TILT = C | {"stat_t": "c", "tilt_cmd_t": "t/set", "tilt_status_t": "t"}
+MOVES = [call("cover.open_cover_tilt", EC), call("cover.close_cover_tilt", EC), say("t", "20"), call("cover.close_cover_tilt", EC), say("t", "50"), call("cover.close_cover_tilt", EC), say("t", "80"), call("cover.close_cover_tilt", EC), say("t", "0"), call("cover.toggle_cover_tilt", EC), say("t", "100"), call("cover.toggle_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70)]
+for at, how in enumerate([
+    {"open_tilt_pos": 50, "clsd_tilt_pos": [0, 100]},
+    {"open_tilt_pos": 50, "clsd_tilt_pos": [100, 0]},
+    {"open_tilt_pos": 0},
+    {"open_tilt_pos": 30},
+    {"clsd_tilt_pos": 100, "open_tilt_pos": 0},
+    {"clsd_tilt_pos": 0},
+    {"tilt_strt_ang": -90, "tilt_end_ang": 90},
+    {"tilt_strt_ang": 0, "tilt_end_ang": 90},
+    {"tilt_strt_ang": 90, "tilt_end_ang": 0},
+    {"tilt_strt_ang": -45, "tilt_end_ang": 75},
+    {"tilt_strt_ang": -75, "tilt_end_ang": 45},
+    {"tilt_strt_ang": 30, "tilt_end_ang": 80},
+    {"tilt_strt_ang": -30, "tilt_end_ang": 50, "clsd_tilt_pos": [0, 100]},
+    {"tilt_strt_ang": -30, "tilt_end_ang": 50, "open_tilt_pos": 10},
+]):
+    case(f"tilt that is open somewhere, {at}", "cover", TILT | how, *MOVES)
+for at, how in enumerate([
+    {"tilt_strt_ang": -90}, {"tilt_end_ang": 90}, {"tilt_strt_ang": 5, "tilt_end_ang": 5}, {"tilt_strt_ang": -91, "tilt_end_ang": 90}, {"tilt_strt_ang": "0", "tilt_end_ang": 90}, {"tilt_strt_ang": 0.5, "tilt_end_ang": 90},
+    {"open_tilt_pos": 0, "clsd_tilt_pos": 0}, {"open_tilt_pos": 101}, {"open_tilt_pos": -1}, {"open_tilt_pos": "50"}, {"clsd_tilt_pos": 50}, {"clsd_tilt_pos": []}, {"clsd_tilt_pos": [0, 0]}, {"clsd_tilt_pos": None}, {"open_tilt_pos": None},
+    {"open_tilt_pos": 50, "tilt_clsd_val": 0}, {"open_tilt_pos": 50, "tilt_opnd_val": 100}, {"clsd_tilt_pos": 100}, {"tilt_strt_ang": 0, "tilt_end_ang": 90, "clsd_tilt_pos": 0},
+]):
+    case(f"tilt that cannot be, {at}", "cover", TILT | how, *MOVES[:2])
+case("tilt that is open somewhere, on a scale", "cover", TILT | {"open_tilt_pos": 50, "clsd_tilt_pos": [0, 100], "tilt_min": 0, "tilt_max": 180, "tilt_cmd_tpl": "{{ tilt_position }}:{{ value }}"}, *MOVES)
+case("tilt that is open somewhere, assumed", "cover", C | {"tilt_cmd_t": "t/set", "open_tilt_pos": 50, "clsd_tilt_pos": [0, 100]}, *MOVES[:2])
+case("tilt that is open somewhere, only seen", "cover", C | {"stat_t": "c", "tilt_status_t": "t", "open_tilt_pos": 50}, say("t", "50"))
+for at, how in enumerate([{"tilt_clsd_val": 100, "tilt_opnd_val": 0}, {"tilt_clsd_val": 100}, {"tilt_opnd_val": 0}, {"tilt_clsd_val": 50, "tilt_opnd_val": 0}, {"tilt_opnd_val": 150}, {"tilt_clsd_val": -20}, {"tilt_min": 100, "tilt_max": 0}, {"tilt_min": 0, "tilt_max": 255}]):
+    case(f"tilt with values, {at}", "cover", TILT | how, *MOVES[:2])
+
+BOTH = {"name": "Room", "mode_cmd_t": "m/set", "temp_cmd_t": "t/set", "temp_lo_cmd_t": "l/set", "temp_hi_cmd_t": "h/set", "modes": ["off", "heat", "cool", "heat_cool", "dry"]}
+SET = [call("climate.set_temperature", EH, temperature=19), call("climate.set_hvac_mode", EH, hvac_mode="heat_cool"), call("climate.set_temperature", EH, target_temp_low=18, target_temp_high=24), call("climate.set_hvac_mode", EH, hvac_mode="cool"), call("climate.set_hvac_mode", EH, hvac_mode="dry"), call("climate.set_hvac_mode", EH, hvac_mode="heat_cool"), call("climate.set_temperature", EH, temperature=20), call("climate.set_temperature", EH, target_temp_low=17, target_temp_high=23, hvac_mode="heat_cool"), call("climate.turn_off", EH), call("climate.turn_on", EH), call("climate.set_temperature", EH, temperature=22, hvac_mode="heat")]
+STATES = {"temp_stat_t": "t", "temp_lo_stat_t": "l", "temp_hi_stat_t": "h"}
+SAID = [say("t", "20"), say("l", "18"), say("h", "24"), say("t", "None"), say("l", "None"), say("h", "23"), say("t", "21"), say("t", "x"), say("l", "17")]
+case("climate with one temperature or two, assumed", "climate", BOTH, *SET)
+case("climate with one temperature or two, as it says", "climate", BOTH | STATES | {"mode_stat_t": "m"}, *SAID, say("m", "heat_cool"), say("m", "heat"), *SET[:4])
+case("climate with one temperature or two, as it says, not waited for", "climate", BOTH | STATES | {"opt": True}, *SAID, *SET)
+case("climate with one temperature or two, the one is said", "climate", BOTH | {"temp_stat_t": "t"}, say("t", "20"), *SET)
+case("climate with one temperature or two, the two are said", "climate", BOTH | {"temp_lo_stat_t": "l", "temp_hi_stat_t": "h"}, say("l", "18"), say("h", "24"), *SET)
+case("climate with one temperature or two, half of the two is said", "climate", BOTH | {"temp_lo_stat_t": "l"}, say("l", "18"), *SET)
+case("climate with one temperature or two and one way", "climate", BOTH | {"modes": ["off", "heat_cool"]}, *SET[:3])
+case("climate with one temperature or two and no heat_cool", "climate", BOTH | {"modes": ["off", "heat"]}, call("climate.set_temperature", EH, temperature=19), call("climate.set_temperature", EH, target_temp_low=18, target_temp_high=24))
+case("climate with one temperature or two, once more", "climate", BOTH | STATES | {"mode_stat_t": "m"}, say("t", "20"), say("l", "18"), say("homeassistant/climate/thing/config", BOTH | STATES | {"mode_stat_t": "m", "temp_step": 0.5}), say("t", "20"))
+for at, modes in enumerate([["heat", "cool"], ["dry", "off"], ["cool"], [], "heat", ["Heat"], ["heat", None]]):
+    case(f"climate that begins, {at}", "climate", {"name": "Room", "mode_cmd_t": "m/set", "modes": modes}, call("climate.turn_on", EH))
+for unit in ("F", "C"):
+    case(f"climate at its limits, {unit}", "climate", H | {"temp_unit": unit, "min_temp": 40.99 if unit == "F" else 5.04, "max_temp": 88.03 if unit == "F" else 30.96}, *[call("climate.set_temperature", EH, temperature=value) for value in (4.9, 4.95, 5, 5.02, 5.04, 30.96, 31, 31.1, 31.2)])
+case("water heater at its limits", "water_heater", {"name": "Boiler", "temp_cmd_t": "t/set", "temp_stat_t": "t", "min_temp": 45.04, "max_temp": 60}, call("water_heater.set_temperature", "water_heater.boiler", temperature=45), call("water_heater.set_temperature", "water_heater.boiler", temperature=60.02))
+
+case("valve that stops on its way", "valve", V | {"reports_position": True, "pl_stop": "S"}, say("v", {"position": 40, "state": "opening"}), say("v", {"position": 45}), say("v", {"position": 40, "state": "closing"}), say("v", "30"), say("v", {"position": 25, "state": "stopped"}), say("v", "opening"), say("v", {"position": 25, "state": "closing"}), say("v", {"position": "x"}), say("v", "None"))
+case("a kind of the newest release", "infrared", {"cmd_t": "a", "name": "Remote", "uniq_id": "1"})
+for name, component, config, words in [
+    ("sensor of radon", "sensor", {"dev_cla": "radon", "unit_of_meas": "Bq/m³", "stat_cla": "measurement"}, ["40"]),
+    ("sensor of radon in another unit", "sensor", {"dev_cla": "radon", "unit_of_meas": "pCi/L"}, ["1.1"]),
+    ("sensor of radon in no unit", "sensor", {"dev_cla": "radon", "unit_of_meas": "%"}, ["40"]),
+    ("sensor of radon that adds up", "sensor", {"dev_cla": "radon", "unit_of_meas": "Bq/m³", "stat_cla": "total"}, ["40"]),
+    ("sensor in atmospheres", "sensor", {"dev_cla": "pressure", "unit_of_meas": "atm"}, ["1"]),
+    ("sensor in atmospheres of the weather", "sensor", {"dev_cla": "atmospheric_pressure", "unit_of_meas": "atm"}, ["1"]),
+    ("sensor in therms", "sensor", {"dev_cla": "energy", "unit_of_meas": "thm", "stat_cla": "total"}, ["3"]),
+    ("sensor in therms that are kept", "sensor", {"dev_cla": "energy_storage", "unit_of_meas": "thm"}, ["3"]),
+    ("a window that breaks", "binary_sensor", {"dev_cla": "glass_break"}, ["ON"]),
+]:
+    config = {"stat_t": "s", "uniq_id": "1"} | config
+    case(name, component, config, *[say("s", word) for word in words])
+    if component == "sensor":
+        case(name.replace("sensor", "number"), "number", {name: value for name, value in config.items() if name != "stat_cla"} | {"cmd_t": "c"}, *[say("s", word) for word in words])
+
 # ---- an announcement that changes -------------------------------------------
 T = "homeassistant/switch/thing/config"
 case("another name and topic", "switch", PLUG | {"uniq_id": "1"}, say("state", "ON"), say(T, PLUG | {"uniq_id": "1", "name": "Pump", "stat_t": "new", "ic": "mdi:pump"}), say("state", "OFF"), say("new", "OFF"), say(T, ""), say("new", "ON"))

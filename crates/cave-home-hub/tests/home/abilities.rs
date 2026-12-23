@@ -57,6 +57,7 @@ fn in_a_room() -> Vec<Thing> {
                 "max_temp": 28, "target_temp_step": 0.5, "min_humidity": 35, "max_humidity": 60,
                 "target_humidity_step": 5, "fan_modes": ["low"], "preset_modes": ["away"],
                 "swing_modes": ["on"], "swing_horizontal_modes": ["left"],
+                "temperature_unit": "°C",
             }),
             json!({
                 "temperature": 21, "current_temperature": 19.5, "hvac_action": "heating",
@@ -72,7 +73,10 @@ fn in_a_room() -> Vec<Thing> {
         (
             "cover",
             "open",
-            json!({ "supported_features": 15, "device_class": "blind" }),
+            json!({
+                "supported_features": 255, "device_class": "blind", "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100], "tilt_start_angle": -90, "tilt_end_angle": 90,
+            }),
             json!({ "current_position": 40, "current_tilt_position": 10 }),
         ),
         (
@@ -131,7 +135,7 @@ fn around_the_house() -> Vec<Thing> {
             "eco",
             json!({
                 "supported_features": 7, "min_temp": 40, "max_temp": 65, "target_temp_step": 1,
-                "operation_list": ["eco", "boost"],
+                "operation_list": ["eco", "boost"], "temperature_unit": "°C",
             }),
             json!({ "temperature": 55, "current_temperature": 48, "operation_mode": "eco" }),
         ),

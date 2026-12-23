@@ -2,8 +2,8 @@
 //! The table of announcements, against what Home Assistant makes of them.
 //!
 //! `tests/data/announcements.json` has the announcements and what is said and
-//! asked afterwards, `home_assistant.json` how Home Assistant 2026.5.2 shows
-//! each thing after every step, and what it tells the device
+//! asked afterwards, `home_assistant.json` how Home Assistant shows each
+//! thing after every step, and what it tells the device
 //! (`ask_home_assistant.py`). Here the same goes through [`Devices`] and a real
 //! home, without a broker.
 
@@ -66,6 +66,8 @@ struct Known {
     serial_number: Option<String>,
     /// Whether it is in a room.
     area: bool,
+    /// What the device is known by that this one is a part of.
+    within: Option<Vec<String>>,
 }
 
 /// A folder of its own for a home, removed when the test is over.
@@ -175,6 +177,16 @@ impl Room {
             sw_version: device.sw_version,
             serial_number: device.serial_number,
             area: device.area_id.is_some(),
+            within: device.via_device_id.and_then(|via| {
+                let parent = self.home.devices().get(&via)?;
+                Some(
+                    parent
+                        .identifiers
+                        .into_iter()
+                        .map(|(_, name)| name)
+                        .collect(),
+                )
+            }),
         })
     }
 
@@ -258,11 +270,12 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 21] = [
+const OTHERWISE: [(&str, usize, &str); 26] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
     ("again, template", 4, OLD_SCHEMA),
+    ("device without a name", 0, NAMELESS),
     ("device with a page, 0", 0, NAMELESS),
     ("device with a page, 4", 0, NAMELESS),
     ("again, siren", 5, SILENT_SIREN),
@@ -280,7 +293,14 @@ const OTHERWISE: [(&str, usize, &str); 21] = [
     ("water heater", 13, TOO_HOT),
     ("water heater with limits", 3, TOO_HOT),
     ("water heater with limits", 4, TOO_HOT),
+    ("sensor of radon in another unit", 0, OWN_UNIT),
+    ("sensor of radon in another unit", 1, OWN_UNIT),
+    ("sensor in atmospheres of the weather", 0, OWN_UNIT),
+    ("sensor in atmospheres of the weather", 1, OWN_UNIT),
 ];
+
+/// The household has not chosen another one, and the home knows none.
+const OWN_UNIT: &str = "a sensor is shown in the unit of the region, and not in that of its device";
 
 /// It has not stopped because it was announced again.
 const SILENT_SIREN: &str = "a siren that is announced once more forgets whether it sounds";
@@ -301,7 +321,7 @@ const COLORLESS: &str = "a light that is announced once more forgets which color
 const OLD_SCHEMA: &str = "a light that changes its schema keeps the old one until the next start";
 
 /// A name nobody in the household has given it, and nobody understands.
-const NAMELESS: &str = "a device that says more than who it is, and not its name, is called `MQTT`";
+const NAMELESS: &str = "a device that does not say its name is called `MQTT`";
 
 fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String>, TestError> {
     let mut wrong = Vec::new();
@@ -358,7 +378,11 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
         // An error in a message is the device's; here it is only not used.
         let is_message = step > 0 && case.steps[step - 1].say.is_some();
         let expected = Answer {
-            entities: expected.entities.iter().map(copy).collect(),
+            entities: expected
+                .entities
+                .iter()
+                .map(|shown| copy(shown, &expected.entities))
+                .collect(),
             told: expected.told.clone(),
             error: expected.error.clone().filter(|_| !is_message),
         };
@@ -377,13 +401,20 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
     Ok(wrong)
 }
 
-fn copy(shown: &Shown) -> Shown {
+/// `shown` as this home can have it: it knows no device that has no things.
+fn copy(shown: &Shown, all: &[Shown]) -> Shown {
+    let mut device = shown.device.clone();
+    if let Some(device) = &mut device {
+        let of_all = || all.iter().filter_map(|shown| shown.device.as_ref());
+        let is_known = |within: &Vec<String>| of_all().any(|known| known.identifiers == *within);
+        device.within = device.within.take().filter(is_known);
+    }
     Shown {
         id: shown.id.clone(),
         name: shown.name.clone(),
         state: shown.state.clone(),
         attributes: shown.attributes.clone(),
-        device: shown.device.clone(),
+        device,
     }
 }
 
@@ -1028,6 +1059,26 @@ fn a_thing_that_changes_its_device_is_counted_there() -> TestResult {
     plug(&mut room, "p1", of("other"))?;
     assert_eq!(count(&room, "full"), Some(MAX_ENTITIES_OF_A_DEVICE - 1));
     assert_eq!(count(&room, "other"), Some(2));
+    Ok(())
+}
+
+/// A device does not get more room for its things by being many devices.
+#[test]
+fn a_device_in_a_device_is_counted_with_it() -> TestResult {
+    let folder = Folder::new("within")?;
+    let mut room = Room::new(folder.home()?)?;
+    let within = |id: &str| json!({ "device": { "identifiers": "full", "child_device": { "identifiers": id } } });
+    for number in 0..MAX_ENTITIES_OF_A_DEVICE {
+        plug(
+            &mut room,
+            &format!("p{number}"),
+            within(&number.to_string()),
+        )?;
+    }
+    assert_eq!(room.shown().len(), MAX_ENTITIES_OF_A_DEVICE);
+    plug(&mut room, "other", within("other"))?;
+    assert_eq!(room.shown().len(), MAX_ENTITIES_OF_A_DEVICE);
+    assert_eq!(room.devices.families.len(), 1);
     Ok(())
 }
 

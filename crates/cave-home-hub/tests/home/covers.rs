@@ -230,6 +230,35 @@ async fn the_slats_are_toggled_by_their_position() -> TestResult {
     Ok(())
 }
 
+/// Slats that let the light in halfway are closed at both ends.
+#[tokio::test]
+async fn the_slats_are_closed_where_the_cover_says() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = blind(&home)?;
+    for (closed, tilt, expected) in [
+        (json!([0, 100]), 0, Cover::OpenTilt),
+        (json!([0, 100]), 50, Cover::CloseTilt),
+        (json!([0, 100]), 100, Cover::OpenTilt),
+        (json!([100]), 100, Cover::OpenTilt),
+        (json!([100]), 0, Cover::CloseTilt),
+        (json!([0]), 0, Cover::OpenTilt),
+        // As if it had not said it.
+        (json!(null), 0, Cover::OpenTilt),
+        (json!("both"), 100, Cover::CloseTilt),
+    ] {
+        let said = attributes([
+            ("supported_features", json!(OPEN_TILT | CLOSE_TILT)),
+            ("closed_tilt_positions", closed.clone()),
+            ("current_tilt_position", json!(tilt)),
+        ]);
+        home.report(BLIND, "open", said)?;
+        call(&home, "toggle_cover_tilt", json!({})).await?;
+        assert_eq!(one(&mut asked)?, expected, "{closed} {tilt}");
+    }
+    Ok(())
+}
+
 /// A cover is asked for nothing else than it can do. One that does not say so
 /// can move, and to a position if it reports one.
 #[tokio::test]
