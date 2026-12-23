@@ -279,7 +279,8 @@ fn extra_heat(block: &Block<'_>, section: &Section<'_>) -> ExtraHeat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::configuration::testing::{home_with, told};
+    use crate::configuration::COPY_NAME;
+    use crate::configuration::testing::{home_of, home_with, told};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -321,16 +322,49 @@ mod tests {
         Ok(())
     }
 
+    const NOBODY: &str = "line 1: nobody has agreed yet that data of your heat pump goes to its \
+                          maker — set `data_goes_to_the_maker` if that is all right";
+
+    /// What the file says now counts, and not what somebody has agreed to before.
+    #[test]
+    fn a_no_counts_at_the_next_start() -> TestResult {
+        let before = format!("vicare: {{{FINE}}}\n");
+        let read = |now: &str| -> std::io::Result<_> {
+            let now = format!("vicare: {now}\n");
+            let files = [("configuration.yaml", &*now), (COPY_NAME, &*before)];
+            let mut reading = home_of(&files)?;
+            let settings = HeatPump::read(&mut reading, &HomeSettings::default());
+            Ok((settings, told(reading)))
+        };
+        for now in [
+            "{client_id: an-id, data_goes_to_the_maker: false}",
+            "{client_id: an-id}",
+            "{client_id: an-id, data_goes_to_the_maker: false, scan_interval: 5}",
+            "{client_id: an-id, data_goes_to_the_maker: perhaps}",
+            "{client_id: !secret not-there, data_goes_to_the_maker: false}",
+        ] {
+            let (settings, told) = read(now)?;
+            assert_eq!(settings, None, "{now}");
+            assert!(!told.is_empty(), "{now}");
+        }
+        // Any other mistake is as everywhere else.
+        let (settings, told) = read(&format!("{{{FINE}, scan_interval: 5}}"))?;
+        assert!(settings.is_some());
+        assert_eq!(told.len(), 1, "{told:?}");
+        // If nobody can read the file at all, what was before counts.
+        let (settings, _) = read("{client_id: [")?;
+        assert!(settings.is_some());
+        Ok(())
+    }
+
     #[test]
     fn a_mistake_is_said_in_its_line() -> TestResult {
         for (section, expected) in [
-            ("", &["line 1: your heat pump needs `client_id`"][..]),
+            ("", &[NOBODY][..]),
+            ("{client_id: an-id}", &[NOBODY]),
             (
-                "{client_id: an-id}",
-                &[
-                    "line 1: nobody has agreed yet that data of your heat pump goes to its maker — \
-                     set `data_goes_to_the_maker` if that is all right",
-                ],
+                "{data_goes_to_the_maker: true}",
+                &["line 1: your heat pump needs `client_id`"],
             ),
             (
                 &*format!("{{{FINE}, scan_interval: 5}}"),
@@ -346,6 +380,10 @@ mod tests {
             (
                 &*format!("{{{FINE}, servers: {{api: \"http://api.example.com\"}}}}"),
                 &["line 1: `http://api.example.com` is no safe address"],
+            ),
+            (
+                &*format!("{{{FINE}, extra_heat: {{rooms_by: 21}}}}"),
+                &["line 1: `rooms_by` needs a number of degrees from 0 to 5, not `21`"],
             ),
             (
                 &*format!("{{{FINE}, scan_intervall: 90}}"),

@@ -1112,3 +1112,88 @@ async fn the_way_back_does_not_go_by_an_old_answer() -> TestResult {
     assert_eq!(portal.commands().len(), 1);
     hub.stop().await
 }
+
+/// Something is wrong at the maker, and nobody has ended the sign-in.
+#[tokio::test]
+async fn a_fault_of_the_maker_does_not_end_the_sign_in() -> TestResult {
+    let (mut hub, portal) = signed_in().await?;
+    let (settings, folder) = (portal.settings(), hub.scratch.path().to_owned());
+    hub.until_it_is(HOT_WATER, "50").await?;
+    // It does not take what it has handed out just before.
+    let refused = json!({ "statusCode": 401, "error": "UNAUTHORIZED" });
+    portal.with(|model| model.mood = Mood::Says(401, refused.to_string()));
+    portal
+        .until("new tokens, twice", |model| model.token_requests >= 3)
+        .await?;
+    assert_eq!(settings.signed_in(&folder), SignedIn::Yes);
+    portal.with(|model| {
+        model.mood = Mood::Willing;
+        model.set("heating.dhw.temperature.main", "value", json!(51));
+    });
+    hub.until_it_is(HOT_WATER, "51").await?;
+    // Or it hands out none, and does not say that this one is of no use.
+    hub.stop_adapter().await?;
+    let path = folder.join(TOKENS);
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["until"] = json!(0);
+    std::fs::write(&path, tokens.to_string())?;
+    let asked = portal.with(|model| {
+        model.token_error = Some("invalid_request");
+        model.set("heating.dhw.temperature.main", "value", json!(52));
+        model.token_requests
+    });
+    hub.start(config(&hub, &portal)).await?;
+    portal
+        .until("two tries", |model| model.token_requests >= asked + 2)
+        .await?;
+    assert_eq!(settings.signed_in(&folder), SignedIn::Yes);
+    portal.with(|model| model.token_error = None);
+    hub.until_it_is(HOT_WATER, "52").await?;
+    hub.stop().await
+}
+
+/// The first account was the wrong one.
+#[tokio::test]
+async fn whoever_signs_in_again_counts_at_once() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.has_many_accounts = true);
+    let access = |model: &crate::portal::Model| model.last_access.clone();
+    assert_eq!(portal.with(|model| access(model)), "access-1");
+    sign_in(&hub, &portal).await?;
+    portal
+        .until("the new account", |model| model.last_access == "access-2")
+        .await?;
+    // And out and in again, faster than the home looks.
+    portal.settings().sign_out(hub.scratch.path())?;
+    sign_in(&hub, &portal).await?;
+    portal
+        .until("the last account", |model| model.last_access == "access-3")
+        .await?;
+    portal.with(|model| {
+        model.questions.clear();
+        model.set("heating.dhw.temperature.main", "value", json!(51));
+    });
+    hub.until_it_is(HOT_WATER, "51").await?;
+    assert_eq!(portal.with(|model| access(model)), "access-3");
+    hub.stop().await
+}
+
+/// 21 is how warm it is to be, and not how much warmer.
+#[tokio::test]
+async fn the_rooms_get_a_few_degrees_warmer_at_most() -> TestResult {
+    let hub = Hub::empty().await?;
+    for (degrees, is_fine) in [(5.0, true), (5.5, false), (21.0, false)] {
+        let mut config = HeatPumpConfig::new(hub.scratch.path());
+        config.extra_heat.rooms_by = degrees;
+        match HeatPumps::start(config, &hub.home).await {
+            Ok(running) => {
+                assert!(is_fine, "{degrees}");
+                running.stop().await;
+            }
+            Err(NotStarted::ExtraHeat) => assert!(!is_fine, "{degrees}"),
+            Err(other) => return Err(other.into()),
+        }
+    }
+    hub.stop().await
+}

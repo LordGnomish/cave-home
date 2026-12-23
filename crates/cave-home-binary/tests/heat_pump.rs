@@ -470,3 +470,54 @@ async fn whoever_has_not_written_anything_yet_is_told_what() -> TestResult {
     assert!(told.contains("check-config"), "{told}");
     Ok(())
 }
+
+/// Somebody has agreed, and does not any more.
+#[tokio::test]
+async fn a_no_ends_the_questions_at_the_next_start() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    signed_in(&folder, false)?;
+    let home = Program::run(folder.path()).await?;
+    maker.is_asked().await?;
+    home.stop().await?;
+    let path = folder.path().join("configuration.yaml");
+    let text = fs::read_to_string(&path)?;
+    let line = "  data_goes_to_the_maker: true\n";
+    for no in ["  data_goes_to_the_maker: false\n", ""] {
+        fs::write(&path, text.replace(line, no))?;
+        maker.with(|inner| inner.questions.clear());
+        let mut home = Program::run(folder.path()).await?;
+        home.says("nobody has agreed yet").await?;
+        sleep(Duration::from_secs(1)).await;
+        let printed = home.stop().await?;
+        let asks = |line: &String| line.contains("asks the maker");
+        assert!(!printed.iter().any(asks), "{printed:#?}");
+        assert_eq!(maker.with(|inner| inner.questions.len()), 0);
+        let (told, is_done) = said(&["vicare", "sign-in"], folder.path()).await?;
+        assert!(!is_done && told.contains("nobody has agreed"), "{told}");
+    }
+    Ok(())
+}
+
+/// Somebody has taken it out of the settings first, or there is a mistake.
+#[tokio::test]
+async fn signing_out_works_whatever_the_settings_say() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    let path = folder.path().join("configuration.yaml");
+    let other = "vicare:\n  client_id: a\n  token_file: maker.json\n  scan_interval: 1\n";
+    for (settings, name) in [("", TOKENS), ("vicare:\n", TOKENS), (other, "maker.json")] {
+        let tokens = signed_in(&folder, false)?;
+        fs::rename(&tokens, folder.path().join(name))?;
+        fs::write(&path, settings)?;
+        let (told, is_done) = said(&["vicare", "sign-out"], folder.path()).await?;
+        assert!(is_done && told.contains("nothing any more"), "{told}");
+        assert!(!folder.path().join(name).exists(), "{name}");
+    }
+    // What is no sign-in stays, whatever its name.
+    fs::write(folder.path().join("maker.json"), "a letter")?;
+    let (told, is_done) = said(&["vicare", "sign-out"], folder.path()).await?;
+    assert!(!is_done, "{told}");
+    assert!(folder.path().join("maker.json").exists());
+    Ok(())
+}
