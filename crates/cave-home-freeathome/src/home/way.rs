@@ -16,7 +16,7 @@ use crate::error::FreeAtHomeError;
 use cave_home_free_home::{
     Channel, ChannelId, DatapointId, DeviceSerial, Function, Pairing, Value,
 };
-use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn};
+use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Lock, Temperature, TurnOn, Valve};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -100,9 +100,15 @@ impl Link {
             answer = write().await;
         }
         answer.map_err(|error| match error {
-            FreeAtHomeError::Refused(_) | FreeAtHomeError::Decode(_) => {
+            FreeAtHomeError::Refused(_) => {
                 tracing::debug!(target: super::LOG, "a command was refused: {error}");
                 refused()
+            }
+            // Nobody knows what it has done.
+            FreeAtHomeError::Failed(_) | FreeAtHomeError::Decode(_) => {
+                tracing::debug!(target: super::LOG, "a command has failed: {error}");
+                self.troubled.notify_one();
+                ControlError::Unreachable("free@home could not carry out the command".to_owned())
             }
             error => {
                 tracing::debug!(target: super::LOG, "a command has had no answer: {error}");
@@ -130,6 +136,8 @@ pub struct Target {
     inputs: Vec<(Pairing, DatapointId)>,
     /// The warmest and the coldest white of a lamp, in kelvin.
     whites: Option<(f64, f64)>,
+    /// Where a valve is set. A channel can have two of them.
+    valve: Option<Pairing>,
 }
 
 impl Target {
@@ -144,7 +152,14 @@ impl Target {
                 .filter_map(|point| Some((point.pairing?, point.id)))
                 .collect(),
             whites: whites(channel),
+            valve: None,
         }
+    }
+
+    /// The valve of the channel that is set at `pairing`.
+    pub const fn valve(mut self, pairing: Pairing) -> Self {
+        self.valve = Some(pairing);
+        self
     }
 }
 
@@ -168,6 +183,8 @@ pub enum Wish {
     Lock,
     Unlock,
     Press,
+    /// How far a valve is to be open, in percent.
+    Valve(u8),
 }
 
 /// The commands for a thing that take the place of each other.
@@ -181,46 +198,97 @@ struct Lane {
 }
 
 /// What is known about how a blind moves.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Motion {
     /// The access point says that it does.
     is_shown: bool,
-    /// When somebody asked it to, unless it has been there since.
-    asked_at: Option<Instant>,
+    /// How often somebody has asked it to.
+    count: u64,
+    /// The times it was asked that may still move it, the last one at the end.
+    asks: Vec<Ask>,
+    /// How often the access point has said that it stands still.
+    stands: u64,
+    /// The last stop, until the access point says that it stands still.
+    stopped: Option<Stopped>,
+}
+
+/// The access point has taken a stop.
+struct Stopped {
+    /// How often somebody had asked the blind to move when it was sent.
+    count: u64,
+    at: Instant,
+}
+
+/// Somebody has asked a blind to move.
+struct Ask {
+    number: u64,
+    at: Instant,
     /// Whether the access point has said since that it moves.
     has_started: bool,
-    /// When it was stopped last.
-    stopped_at: Option<Instant>,
 }
 
 impl Motion {
-    fn is_asked(&mut self) {
-        self.asked_at = Some(Instant::now());
-        self.has_started = false;
-        self.stopped_at = None;
+    /// Somebody asks it to move. Returns the number of that.
+    fn ask(&mut self) -> u64 {
+        self.count += 1;
+        self.asks.retain(|ask| ask.at.elapsed() < LONGEST_WAY);
+        self.asks.push(Ask {
+            number: self.count,
+            at: Instant::now(),
+            has_started: false,
+        });
+        self.count
+    }
+
+    /// The access point has done what was asked with this `number`.
+    fn is_taken(&mut self, number: u64) {
+        self.asks.retain(|ask| ask.number >= number);
+    }
+
+    /// It has not, and everything is as if nobody had asked.
+    fn is_refused(&mut self, number: u64) {
+        self.asks.retain(|ask| ask.number != number);
+    }
+
+    /// The access point has taken a stop that was sent when these were the
+    /// numbers of `count` and `stands`. Somebody may have it move again already.
+    fn is_stopped(&mut self, count: u64, stands: u64) {
+        if self.stands == stands {
+            let at = Instant::now();
+            self.stopped = Some(Stopped { count, at });
+        } else {
+            // It has said so before the answer was there.
+            self.asks.retain(|ask| ask.number > count);
+        }
     }
 
     /// The access point has said how it is.
     fn is_told(&mut self, moves: bool) {
-        let is_long_ago = |at: Instant| at.elapsed() >= SETTLES_WITHIN;
         self.is_shown = moves;
         if moves {
-            self.has_started = true;
-        } else {
-            let is_over = |at| self.has_started || is_long_ago(at);
-            self.asked_at = self.asked_at.filter(|at| !is_over(*at));
-            self.stopped_at = None;
+            for ask in &mut self.asks {
+                ask.has_started = true;
+            }
+            return;
         }
+        self.stands += 1;
+        let stopped = self.stopped.take().map_or(0, |stopped| stopped.count);
+        self.asks.retain(|ask| {
+            let is_over = ask.has_started || ask.at.elapsed() >= SETTLES_WITHIN;
+            ask.number > stopped && !is_over
+        });
     }
 
     /// Whether it may move, so that a stop is no step of the slats. Whoever
     /// stops it again after a while may see that it goes on.
     fn may_move(&self) -> bool {
-        let is_on_its_way = |at: Instant| at.elapsed() < LONGEST_WAY;
-        let is_stopped = self
-            .stopped_at
-            .is_some_and(|at| at.elapsed() < SETTLES_WITHIN);
-        !is_stopped && (self.is_shown || self.asked_at.is_some_and(is_on_its_way))
+        let is_stopped = self.stopped.as_ref().is_some_and(|stopped| {
+            let is_asked_since = self.asks.iter().any(|ask| ask.number > stopped.count);
+            !is_asked_since && stopped.at.elapsed() < SETTLES_WITHIN
+        });
+        let mut asks = self.asks.iter();
+        let is_on_its_way = asks.any(|ask| ask.at.elapsed() < LONGEST_WAY);
+        !is_stopped && (self.is_shown || is_on_its_way)
     }
 }
 
@@ -272,25 +340,19 @@ impl Way {
     }
 
     /// Stop the blind. Several stops within a moment are one: to a blind that
-    /// stands still it
-    /// would be one step of the slats.
+    /// stands still it would be one step of the slats.
     async fn stop(&self) -> Result<(), ControlError> {
         // Whoever comes second learns first what has become of the first one.
         let _turn = self.stopping.lock().await;
-        let asked_at = {
+        let (count, stands) = {
             let motion = self.motion.lock();
             if !motion.may_move() {
                 return Ok(());
             }
-            motion.asked_at
+            (motion.count, motion.stands)
         };
         self.ask(&Wish::Stop).await?;
-        let mut motion = self.motion.lock();
-        // Somebody may have it move again already.
-        if motion.asked_at == asked_at {
-            motion.stopped_at = Some(Instant::now());
-        }
-        drop(motion);
+        self.motion.lock().is_stopped(count, stands);
         Ok(())
     }
 
@@ -381,19 +443,13 @@ impl Way {
 
     /// Have the blind move. If the access point refuses, it goes on as before.
     async fn move_to(&self, pairing: Pairing, value: Value) -> Result<(), ControlError> {
-        let (before, asked) = {
-            let mut motion = self.motion.lock();
-            let before = *motion;
-            motion.is_asked();
-            (before, motion.asked_at)
-        };
+        let number = self.motion.lock().ask();
         let answer = self.in_turn(&self.main, pairing, value).await;
-        if answer == Err(refused()) {
-            let mut motion = self.motion.lock();
-            if motion.asked_at == asked {
-                motion.asked_at = before.asked_at;
-                motion.stopped_at = before.stopped_at;
-            }
+        // Without an answer nobody knows whether it moves.
+        if answer.is_ok() {
+            self.motion.lock().is_taken(number);
+        } else if answer == Err(refused()) {
+            self.motion.lock().is_refused(number);
         }
         answer
     }
@@ -511,6 +567,10 @@ impl Target {
             (F::DoorOpener, Wish::Lock | Wish::Unlock) => {
                 (Pairing::TimedStartStop, Value::Bool(*wish == Wish::Unlock))
             }
+            (
+                F::HeatingActuator | F::CoolingActuator | F::HeatingCoolingActuator,
+                Wish::Valve(open),
+            ) => (self.valve.ok_or(ControlError::NotSupported)?, part(*open)),
             (F::Trigger, Wish::Press) => (Pairing::TimedStartStop, Value::Bool(true)),
             _ => return Err(ControlError::NotSupported),
         };
@@ -529,6 +589,7 @@ impl Control for Way {
                 Command::Lock(Lock::Lock, _) => self.ask(&Wish::Lock).await,
                 Command::Lock(Lock::Unlock, _) => self.ask(&Wish::Unlock).await,
                 Command::Press => self.press().await,
+                Command::Valve(Valve::Position(open)) => self.ask(&Wish::Valve(open.get())).await,
                 _ => Err(ControlError::NotSupported),
             }
         };
@@ -557,9 +618,36 @@ mod tests {
     fn no_blind_moves_for_ever() {
         let mut motion = Motion::default();
         assert!(!motion.may_move());
-        motion.is_asked();
+        motion.ask();
         assert!(motion.may_move());
-        motion.asked_at = Instant::now().checked_sub(LONGEST_WAY);
-        assert!(motion.asked_at.is_some() && !motion.may_move());
+        let long_ago = Instant::now().checked_sub(LONGEST_WAY);
+        let long_ago = long_ago.unwrap_or_else(Instant::now);
+        motion.asks.iter_mut().for_each(|ask| ask.at = long_ago);
+        assert!(!motion.may_move());
+    }
+
+    #[test]
+    fn what_was_asked_before_is_not_kept() {
+        let mut motion = Motion::default();
+        for _ in 0..3 {
+            let number = motion.ask();
+            motion.is_taken(number);
+        }
+        let kept: Vec<_> = motion.asks.iter().map(|ask| ask.number).collect();
+        assert_eq!(kept, [3]);
+    }
+
+    #[test]
+    fn what_was_asked_long_ago_is_forgotten() {
+        let mut motion = Motion::default();
+        for _ in 0..3 {
+            motion.ask();
+        }
+        let long_ago = Instant::now().checked_sub(LONGEST_WAY);
+        let long_ago = long_ago.unwrap_or_else(Instant::now);
+        motion.asks.iter_mut().for_each(|ask| ask.at = long_ago);
+        let number = motion.ask();
+        let kept: Vec<_> = motion.asks.iter().map(|ask| ask.number).collect();
+        assert_eq!(kept, [number]);
     }
 }

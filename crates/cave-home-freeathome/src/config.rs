@@ -16,6 +16,7 @@
 //! `ws`, `https` → `wss`.
 
 use crate::auth::Credentials;
+use reqwest::Url;
 use std::fmt;
 
 /// Everything needed to reach one SysAP.
@@ -36,6 +37,14 @@ impl fmt::Debug for ClientConfig {
             .field("sysap_uuid", &self.sysap_uuid)
             .finish()
     }
+}
+
+/// Whether `address` can be the one of an access point: an address or a name in
+/// the network, with a port or without. Nobody has to sign in there for that,
+/// and a name and a password have no place in it.
+#[must_use]
+pub fn is_address(address: &str) -> bool {
+    ClientConfig::new(address, Credentials::new("", "")).has_address()
 }
 
 /// `address` without what somebody has typed in front of an `@`.
@@ -85,6 +94,11 @@ impl ClientConfig {
     /// The normalised host (no scheme, no trailing slash).
     pub fn host(&self) -> &str {
         &self.host
+    }
+
+    pub(crate) fn has_address(&self) -> bool {
+        let is_plain = !self.host.is_empty() && !self.host.contains(['/', '\\', '?', '#', '@']);
+        is_plain && Url::parse(&self.rest_base_url()).is_ok_and(|url| url.has_host())
     }
 
     /// The name and the password.

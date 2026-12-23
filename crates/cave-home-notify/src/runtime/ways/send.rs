@@ -6,19 +6,34 @@ use crate::runtime::now;
 use crate::runtime::settings::{Kind, Way};
 use lettre::message::header::ContentType;
 use lettre::message::{Mailbox, MessageBuilder};
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Certificate as MailCertificate, Tls, TlsParameters};
-use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
+use lettre::transport::smtp;
+use lettre::transport::smtp::authentication::{Credentials, DEFAULT_MECHANISMS};
+use lettre::transport::smtp::client::{
+    AsyncSmtpConnection, Certificate as MailCertificate, TlsParameters,
+};
+use lettre::transport::smtp::extension::ClientId;
 use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Certificate, Client, RequestBuilder, Response, StatusCode};
 use serde_json::json;
 use std::error::Error;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
-use tokio::net::TcpStream;
+
 use tokio::time::timeout;
+
+/// Why a message that a server has got has to wait: also whoever takes it twice is
+/// to know.
+const NO_ANSWER: &str = "it does not answer, and may have the message already";
+const HANGS_UP: &str = "it hangs up without an answer, and may have the message already";
+
+/// What helps against a certificate that is not accepted.
+const NO_TRUST: &str = "its certificate is not one to trust — `certificate` can name a file with \
+                        the right one";
+
+/// How long a mail server has to say goodbye. Nothing depends on it.
+const GOODBYE: Duration = Duration::from_secs(1);
 
 /// Why a message was not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +89,7 @@ pub enum Sender {
 /// How a message is handed to a web server.
 pub struct Web {
     client: Client,
+    patience: Duration,
     address: String,
     token: Option<String>,
     form: Form,
@@ -87,10 +103,13 @@ enum Form {
     WakeUp,
 }
 
+/// How a letter is handed to a mail server.
 pub struct Mail {
-    server: AsyncSmtpTransport<Tokio1Executor>,
-    /// Where it is, once more.
-    place: (String, u16),
+    server: String,
+    port: u16,
+    starttls: bool,
+    tls: TlsParameters,
+    sign_in: Option<Credentials>,
     patience: Duration,
     from: Mailbox,
     to: Mailbox,
@@ -112,6 +131,7 @@ impl Sender {
         let web = |address: &str, form| {
             Ok(Self::Web(Web {
                 client: client(patience, certificate.as_deref())?,
+                patience,
                 address: address.to_owned(),
                 token: way.secret.clone(),
                 form,
@@ -134,26 +154,17 @@ impl Sender {
                     tls = tls.add_root_certificate(certificate.map_err(no_certificate)?);
                 }
                 let tls = tls.build().map_err(|error| error.to_string())?;
-                let mut transport =
-                    AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(server.clone())
-                        .port(*port)
-                        .timeout(Some(patience))
-                        .tls(if *starttls {
-                            Tls::Required(tls)
-                        } else {
-                            Tls::Wrapper(tls)
-                        });
-                if let (Some(user), Some(password)) = (user, &way.secret) {
-                    let sign_in = Credentials::new(user.clone(), password.clone());
-                    transport = transport.credentials(sign_in);
-                }
+                let sign_in = user.clone().zip(way.secret.clone());
                 let mailbox = |text: &str| {
                     text.parse::<Mailbox>()
                         .map_err(|_| format!("`{text}` is no e-mail address"))
                 };
                 Ok(Self::Mail(Box::new(Mail {
-                    server: transport.build(),
-                    place: (server.clone(), *port),
+                    server: server.clone(),
+                    port: *port,
+                    starttls: *starttls,
+                    tls,
+                    sign_in: sign_in.map(Credentials::from),
                     patience,
                     from: mailbox(from)?,
                     to: mailbox(to)?,
@@ -166,18 +177,31 @@ impl Sender {
     pub fn for_iphones(address: &str, patience: Duration) -> Result<Self, String> {
         Ok(Self::Web(Web {
             client: client(patience, None)?,
+            patience,
             address: address.to_owned(),
             token: None,
             form: Form::WakeUp,
         }))
     }
 
-    /// Hand `message` over. It has been taken when this returns.
-    pub async fn send(&self, message: &Message) -> Result<(), Failure> {
+    /// Hand `message` over, with which the server has had trouble `tries` times.
+    /// It has been taken when this returns.
+    pub async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
         match self {
-            Self::Web(web) => web.send(message).await,
-            Self::Mail(mail) => mail.send(message).await,
+            Self::Web(web) => web.send(message, tries).await,
+            Self::Mail(mail) => mail.send(message, tries).await,
         }
+    }
+
+    /// Whether a message takes the place of older ones with the same name there.
+    pub const fn replaces(&self) -> bool {
+        matches!(
+            self,
+            Self::Web(Web {
+                form: Form::Ntfy(_),
+                ..
+            })
+        )
     }
 }
 
@@ -188,7 +212,6 @@ fn no_certificate(error: impl std::fmt::Display) -> String {
 fn client(patience: Duration, certificate: Option<&[u8]>) -> Result<Client, String> {
     let mut client = Client::builder()
         .user_agent("cave-home")
-        .timeout(patience)
         // Whoever has taken longer than this to connect is not there, and
         // whoever has a message and does not answer is. For the same reason each
         // message has a connection of its own: an old one may lead nowhere.
@@ -249,28 +272,34 @@ impl Web {
         }
     }
 
-    async fn send(&self, message: &Message) -> Result<(), Failure> {
-        match self.request(message).send().await {
+    async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
+        let request = self.request(message);
+        let request = request.timeout(patience_with(self.patience, tries));
+        match request.send().await {
             Ok(answer) => verdict(&answer),
-            Err(error) if is_about_certificate(&error) => Err(Failure::later(
-                "its certificate is not one to trust — `certificate` can name a file with the \
-                 right one",
-            )),
+            Err(error) if is_about_certificate(&error) => Err(Failure::later(NO_TRUST)),
 
             Err(error) if error.is_builder() => {
                 Err(Failure::never("its password or its address cannot be sent"))
             }
             Err(error) if error.is_connect() => Err(Failure::later("it cannot be reached")),
             // It has the message, and this may be about the message.
-            Err(error) if error.is_timeout() => Err(Failure::others_first("it does not answer")),
-            Err(_) => Err(Failure::others_first("it hangs up without an answer")),
+            Err(error) if error.is_timeout() => Err(Failure::others_first(NO_ANSWER)),
+            Err(_) => Err(Failure::others_first(HANGS_UP)),
         }
     }
 }
 
+/// How long a server has for a message with which it has had trouble `tries`
+/// times. One that needs longer than usual to say that it has it is not to get
+/// it for hours, and one that never says so is not to hold up the others.
+fn patience_with(usual: Duration, tries: u32) -> Duration {
+    usual * 2_u32.pow(tries.min(2))
+}
+
 /// Whether the certificate of the server was not accepted. The error that says
 /// so is somewhere below the one that is seen.
-fn is_about_certificate(error: &reqwest::Error) -> bool {
+fn is_about_certificate(error: &dyn Error) -> bool {
     let mut below = error.source();
     while let Some(error) = below {
         if error.to_string().contains("certificate") {
@@ -349,43 +378,114 @@ impl Mail {
             .message_id(Some(id))
             .from(self.from.clone())
             .to(self.to.clone())
+            // When it was written, which can be a while ago.
+            .date(UNIX_EPOCH + Duration::from_secs(message.time.min(now())))
             .subject(subject)
             .header(ContentType::TEXT_PLAIN)
             .body(body)
     }
 
-    /// Whether somebody takes connections there. The error of a letter does not
-    /// say whether there was one.
-    async fn is_there(&self) -> bool {
-        let connection = TcpStream::connect((self.place.0.as_str(), self.place.1));
-        let connection = timeout(self.patience / 2, connection).await;
-        connection.is_ok_and(|connection| connection.is_ok())
+    /// A connection on which a letter can be sent: encrypted, and signed in.
+    async fn connect(&self) -> Result<AsyncSmtpConnection, Failure> {
+        let place = (self.server.as_str(), self.port);
+        let hello = ClientId::default();
+        let tls = (!self.starttls).then(|| self.tls.clone());
+        // This limit is for each of its addresses.
+        let limit = Some(self.patience / 2);
+        let connection = AsyncSmtpConnection::connect_tokio1(place, limit, &hello, tls, None);
+        let mut connection = connection.await.map_err(|error| no_connection(&error))?;
+        if self.starttls {
+            if !connection.can_starttls() {
+                return Err(Failure::later(
+                    "the mail server does not offer encryption here — `encryption: tls` or \
+                     another `port` may be right",
+                ));
+            }
+            let encrypted = connection.starttls(self.tls.clone(), &hello).await;
+            encrypted.map_err(|error| no_connection(&error))?;
+        }
+        if let Some(sign_in) = &self.sign_in {
+            let signed_in = connection.auth(DEFAULT_MECHANISMS, sign_in).await;
+            signed_in.map_err(|error| {
+                if error.is_client() {
+                    Failure::later(
+                        "the mail server knows no sign-in with a password here — another `port` \
+                         may be right",
+                    )
+                } else {
+                    no_connection(&error)
+                }
+            })?;
+        }
+        Ok(connection)
     }
 
-    async fn send(&self, message: &Message) -> Result<(), Failure> {
+    async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
         let letter = self
             .letter(message)
             .map_err(|_| Failure::never("no letter can be made of it"))?;
-        let Err(error) = self.server.send(letter).await else {
-            return Ok(());
-        };
-        let answer = error.status().map(|code| format!(" (answer {code})"));
-        let answer = answer.unwrap_or_default();
-        Err(if error.is_permanent() {
-            Failure::never(format!(
-                "the mail server does not take it{answer} — check the password and the addresses"
-            ))
-        } else if error.is_transient() {
-            Failure::others_first(format!(
-                "the mail server cannot take it at the moment{answer}"
-            ))
-        } else if error.is_tls() {
-            Failure::later("the certificate of the mail server is not one to trust")
-        } else if self.is_there().await {
-            Failure::others_first("the mail server does not answer")
-        } else {
-            Failure::later("the mail server cannot be reached")
-        })
+        // Until here the server has not seen the letter, so nothing is about it.
+        let connection = timeout(self.patience, self.connect()).await;
+        let connection =
+            connection.unwrap_or_else(|_| Err(Failure::later("the mail server does not answer")));
+        let mut connection = connection?;
+        let (envelope, text) = (letter.envelope(), letter.formatted());
+        let sent = connection.send(envelope, &text);
+        match timeout(patience_with(self.patience, tries), sent).await {
+            Ok(Ok(_)) => {
+                // It has the letter, whatever it says now.
+                let _ = timeout(GOODBYE, connection.abort()).await;
+                Ok(())
+            }
+            Ok(Err(error)) => Err(no_letter(&error)),
+            Err(_) => Err(Failure::others_first(NO_ANSWER)),
+        }
+    }
+}
+
+/// `error` with the number the mail server has answered, if it has.
+fn answer(error: &smtp::Error) -> String {
+    let answer = error.status().map(|code| format!(" (answer {code})"));
+    answer.unwrap_or_default()
+}
+
+/// The mail server will not take it: a password or an address is wrong.
+fn refused(error: &smtp::Error) -> Failure {
+    let answer = answer(error);
+    Failure::never(format!(
+        "the mail server does not take it{answer} — check the password and the addresses"
+    ))
+}
+
+/// Why no letter can be sent at the moment.
+fn no_connection(error: &smtp::Error) -> Failure {
+    if error.is_permanent() {
+        refused(error)
+    } else if error.is_transient() {
+        let answer = answer(error);
+        Failure::later(format!(
+            "the mail server takes nothing at the moment{answer}"
+        ))
+    } else if is_about_certificate(error) {
+        Failure::later(NO_TRUST)
+    } else {
+        Failure::later("the mail server cannot be reached")
+    }
+}
+
+/// Why this letter was not taken.
+fn no_letter(error: &smtp::Error) -> Failure {
+    if error.is_permanent() {
+        refused(error)
+    } else if error.is_transient() {
+        let answer = answer(error);
+        Failure::others_first(format!(
+            "the mail server cannot take it at the moment{answer}"
+        ))
+    } else if error.is_client() {
+        Failure::later("the mail server cannot write to such addresses — check `from` and `to`")
+    } else {
+        Failure::others_first(HANGS_UP)
     }
 }
 
@@ -407,5 +507,12 @@ mod tests {
             let expected = Duration::from_secs(expected);
             assert_eq!(asked_for(text, now), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_server_has_more_time_each_time() {
+        let seconds = Duration::from_secs;
+        let given = [0, 1, 2, 3, 1000].map(|tries| patience_with(seconds(20), tries));
+        assert_eq!(given, [20, 40, 80, 80, 80].map(seconds));
     }
 }

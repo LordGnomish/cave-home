@@ -196,7 +196,7 @@ fn address(update: &DatapointUpdate) -> Address {
 #[derive(Default)]
 struct Since {
     values: HashMap<Address, DatapointUpdate>,
-    removed: HashSet<String>,
+    removed: HashMap<String, DeviceSerial>,
 }
 
 impl Since {
@@ -207,7 +207,7 @@ impl Since {
                     self.values.insert(address(update), update.clone());
                 }
                 FreeAtHomeEvent::DeviceRemoved(serial) => {
-                    self.removed.insert(serial.to_string());
+                    self.removed.insert(serial.to_string(), serial.clone());
                 }
                 FreeAtHomeEvent::DeviceAdded(serial) | FreeAtHomeEvent::DeviceChanged(serial) => {
                     self.removed.remove(serial.as_str());
@@ -221,12 +221,24 @@ impl Since {
     fn onto(self, house: &mut SysAp) {
         house
             .devices
-            .retain(|device| !self.removed.contains(device.serial.as_str()));
+            .retain(|device| !self.removed.contains_key(device.serial.as_str()));
         for update in self.values.into_values() {
             let (channel, point) = (update.channel(), update.datapoint());
             house.set_value(update.serial(), channel, point, update.value());
         }
     }
+}
+
+/// Everything the access point knows at the start of a connection, and what it
+/// has said in the meantime.
+struct First {
+    house: SysAp,
+    /// What has changed since the answer was made: somebody may have rung.
+    presses: Vec<DatapointUpdate>,
+    /// The devices that somebody has removed.
+    removed: Vec<DeviceSerial>,
+    /// Whether a device was announced that may not be in the answer.
+    is_news: bool,
 }
 
 /// Tells what somebody does from what the access point repeats: after a
@@ -264,20 +276,18 @@ impl Connection {
             if self.has_looked && started.elapsed() > pace.longest_pause {
                 pauses.reset();
             }
-            let pause = pauses.next_delay();
+            let mut pause = pauses.next_delay();
+            if matches!(error, FreeAtHomeError::Auth(_)) {
+                // A password does not become right by trying it often.
+                pause = pace.longest_pause.max(pause);
+            }
             if self.has_looked && pause <= UNSEEN {
                 // It was there a moment ago, and may be there again in the next.
                 tracing::debug!(target: LOG, "the connection is lost: {error}");
             } else if self.lost(&error).is_err() {
                 return;
             }
-            sleep(if matches!(error, FreeAtHomeError::Auth(_)) {
-                // A password does not become right by trying it often.
-                pace.longest_pause.max(pause)
-            } else {
-                pause
-            })
-            .await;
+            sleep(pause).await;
         }
     }
 
@@ -292,13 +302,15 @@ impl Connection {
             until: Instant::now() + pace.repeats,
             heard: HashSet::new(),
         };
-        let (house, presses, is_news) =
-            Self::first_look(&client, &mut events, &mut repeats).await?;
+        let first = Self::first_look(&client, &mut events, &mut repeats).await?;
         let mut looked_at = Instant::now();
-        let mut look_at = looked_at + self.take(house).await?;
+        let mut look_at = looked_at + self.take(first.house).await?;
         self.has_looked = true;
-        self.press(&presses)?;
-        if is_news {
+        for serial in &first.removed {
+            self.shown.remove(serial)?;
+        }
+        self.press(&first.presses)?;
+        if first.is_news {
             look_at = look_at.min(soon(looked_at, &pace));
         }
 
@@ -338,14 +350,12 @@ impl Connection {
         }
     }
 
-    /// Ask for everything, and listen in the meantime. Returns as well what
-    /// has changed since the answer was made, because somebody may have rung,
-    /// and whether a device was announced that may not be in the answer.
+    /// Ask for everything, and listen in the meantime.
     async fn first_look(
         client: &FreeAtHomeClient,
         events: &mut Events,
         repeats: &mut Repeats,
-    ) -> Result<(SysAp, Vec<DatapointUpdate>, bool), End> {
+    ) -> Result<First, End> {
         let mut since = Since::default();
         let mut said_so_far = Vec::new();
         let mut is_news = false;
@@ -360,8 +370,14 @@ impl Connection {
                             house.set_value(update.serial(), channel, point, update.value());
                         before.is_some_and(|before| before.as_deref() != Some(update.value()))
                     });
+                    let removed = since.removed.values().cloned().collect();
                     since.onto(&mut house);
-                    return Ok((house, said_so_far, is_news));
+                    return Ok(First {
+                        house,
+                        presses: said_so_far,
+                        removed,
+                        is_news,
+                    });
                 }
                 said = events.next() => {
                     let Some(said) = said? else {

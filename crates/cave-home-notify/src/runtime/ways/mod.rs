@@ -7,7 +7,8 @@
 //! server that does not answer holds up no other. The messages of one way go
 //! out one after the other, in their order while the server cannot be reached.
 //! One that the server has trouble with goes behind the others, and is tried
-//! again after pauses of its own. A message that was on its way when the hub was
+//! again after pauses of its own. If a newer one has taken its place meanwhile it
+//! does not go out any more. A message that was on its way when the hub was
 //! stopped goes out again: it may arrive twice, and does not get lost.
 
 mod send;
@@ -29,7 +30,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::time::{Instant, sleep, sleep_until};
 
 /// The names of the files with what waits begin with this.
 const FILES: &str = "notifications-outbox-";
@@ -81,7 +82,6 @@ struct Lane {
     added: Notify,
     /// The messages for several people that have come last. Each is there once.
     shared: Mutex<VecDeque<u64>>,
-    patience: Duration,
     first_pause: Duration,
 }
 
@@ -262,7 +262,7 @@ impl Lane {
             journal: Journal::begin(path, "the messages that are to go out", contents)?,
             added: Notify::new(),
             shared: Mutex::default(),
-            patience: limits.delivery_patience,
+
             first_pause: limits.first_pause,
         })
     }
@@ -316,6 +316,22 @@ impl Lane {
         let mut waiting = self.waiting.lock();
         remove(&mut waiting, &parcel.message.id);
         self.write(&Line::Done(parcel.message.id.clone()));
+        drop(waiting);
+    }
+
+    /// The server has taken `parcel`: what came before it and has the same name
+    /// would take its place, and does not go out any more.
+    fn replaced(&self, parcel: &Parcel) {
+        let mut waiting = self.waiting.lock();
+        let (id, name) = (&parcel.message.id, parcel.message.sequence());
+        let at = waiting.iter().position(|it| it.message.id == *id);
+        let older = waiting.iter().take(at.unwrap_or(0));
+        let older = older.filter(|it| it.message.sequence() == name);
+        let older: Vec<String> = older.map(|it| it.message.id.clone()).collect();
+        for id in older {
+            remove(&mut waiting, &id);
+            self.write(&Line::Done(id));
+        }
         drop(waiting);
     }
 
@@ -395,12 +411,12 @@ impl Lane {
                 self.give_up(&parcel, "it has waited for too long");
                 continue;
             }
-            // A server has its time for all of it together.
-            let sent = timeout(2 * self.patience, self.sender.send(&parcel.message)).await;
-            // Whoever is not there is found out sooner.
-            let sent = sent.unwrap_or_else(|_| Err(Failure::others_first("it does not answer")));
+            let sent = self.sender.send(&parcel.message, parcel.tries).await;
             let Err(Failure { why, then }) = sent else {
                 in_vain = 0;
+                if self.sender.replaces() {
+                    self.replaced(&parcel);
+                }
                 self.done(&parcel);
                 said.goes(&self.name, self.is_smooth());
                 continue;
@@ -593,6 +609,38 @@ mod tests {
             lane.done(&parcel(id)?);
         }
         assert!(lane.is_smooth());
+        Ok(())
+    }
+
+    /// Only what is older and has the same name goes, also in the file.
+    #[tokio::test]
+    async fn a_newer_message_takes_the_place_of_older_ones() -> TestResult {
+        let named = |id: &str, name: &str| {
+            let message = json!({
+                "id": id, "time": 1, "event": "message", "topic": "ben", "sequence_id": name,
+            });
+            serde_json::from_value::<Parcel>(json!({ "until": u32::MAX, "message": message }))
+        };
+        let (lane, scratch) = lane("names", &["a".to_owned()])?;
+        for (id, name) in [
+            ("b", "door"),
+            ("c", "gate"),
+            ("d", "door"),
+            ("e", "door"),
+            ("f", "door"),
+        ] {
+            lane.add(named(id, name)?);
+        }
+        lane.replaced(&named("e", "door")?);
+        let left = |lane: &Lane| -> Vec<String> {
+            let waiting = lane.waiting.lock();
+            waiting.iter().map(|it| it.message.id.clone()).collect()
+        };
+        assert_eq!(left(&lane), ["a", "c", "e", "f"]);
+        lane.journal.close();
+        let lines = journal::read(&scratch.0.join(format!("{FILES}names.jsonl")))?;
+        let done = lines.iter().filter(|line| line.contains("done")).count();
+        assert_eq!(done, 2);
         Ok(())
     }
 

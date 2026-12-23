@@ -171,6 +171,11 @@ impl DedupKey {
     pub fn topic(&self) -> &str {
         &self.topic
     }
+
+    #[must_use]
+    pub fn body(&self) -> &str {
+        &self.body
+    }
 }
 
 #[cfg(test)]

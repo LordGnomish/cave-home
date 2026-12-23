@@ -241,7 +241,9 @@ async fn a_rule_waits_for_the_doorbell() -> TestResult {
     home.send("gate_opened", json!({"side": "street", "by": "wind"}));
     assert_eq!(home.called().await, NOTHING, "nobody rang yet");
     home.send("doorbell", json!({}));
-    assert_eq!(home.called().await, ["light.toggle", "light.toggle"]);
+    // The home has its turn between the two.
+    assert_eq!(home.called().await, ["light.toggle"]);
+    assert_eq!(home.called().await, ["light.toggle"]);
     // Nobody rings: the rule stops, and is free for the next time.
     home.send("gate_opened", json!({"side": "street"}));
     assert_eq!(home.called().await, NOTHING);
@@ -250,7 +252,8 @@ async fn a_rule_waits_for_the_doorbell() -> TestResult {
     home.send("gate_opened", json!({"side": "street"}));
     assert_eq!(home.called().await, NOTHING);
     home.send("doorbell", json!({}));
-    assert_eq!(home.called().await.len(), 2);
+    assert_eq!(home.called().await.len(), 1);
+    assert_eq!(home.called().await.len(), 1);
     Ok(())
 }
 

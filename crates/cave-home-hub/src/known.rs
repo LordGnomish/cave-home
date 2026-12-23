@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home knows whether a device is there or not: its rooms, devices and
-//! entities. It is what [`crate::storage`] keeps.
+//! entities. It is what [`crate::storage`] keeps, and what the entities can do,
+//! which [`crate::abilities`] keeps.
 //!
 //! The registries are those of cave-home-core. They know nothing of each
 //! other, so what concerns more than one of them is here: the device of an
@@ -8,9 +9,10 @@
 //! things without one. What an adapter has taken out is remembered
 //! ([`crate::removed`]).
 
+use crate::abilities::{self, Able};
 use crate::removed::{Removed, RemovedEntity};
 use crate::storage::{Identity, Stored, StoredDevice, StoredEntity, StoredRoom};
-use crate::{NewEntity, Refused};
+use crate::{Attributes, NewEntity, Refused};
 use cave_home_automation::state::{split_entity_id, valid_domain};
 use cave_home_core::area_registry::{AreaError, AreaUpdate};
 use cave_home_core::device_registry::DeviceUpdate;
@@ -30,6 +32,8 @@ pub struct Known {
     /// What its adapter calls each entity, by entity id. The registry has the
     /// name a person gives and no other.
     names: HashMap<String, String>,
+    /// What each entity can do, by entity id, if it has said anything.
+    abilities: HashMap<String, Attributes>,
     /// What is not here at the moment, and what it is when it is back.
     removed: Removed,
 }
@@ -255,6 +259,7 @@ impl Known {
             .remove(entity_id)
             .ok_or_else(|| Refused::NoEntity(entity_id.to_owned()))?;
         self.names.remove(entity_id);
+        self.abilities.remove(entity_id);
         let device = entity.device_id.as_deref();
         let device = device.and_then(|device| self.remove_device_if_empty(device));
         Ok((entity, device))
@@ -275,6 +280,20 @@ impl Known {
                 .filter(|name| !name.is_empty())
                 .cloned()
         })
+    }
+
+    /// What the entity `entity_id` can do, as it has said last.
+    pub fn abilities(&self, entity_id: &str) -> Attributes {
+        self.abilities.get(entity_id).cloned().unwrap_or_default()
+    }
+
+    /// Have `abilities` as what the entity `entity_id` can do.
+    pub fn set_abilities(&mut self, entity_id: &str, abilities: Attributes) {
+        if abilities.is_empty() {
+            self.abilities.remove(entity_id);
+        } else {
+            self.abilities.insert(entity_id.to_owned(), abilities);
+        }
     }
 
     /// Have a person's `name` for the entity `entity_id`, or none.
@@ -483,6 +502,33 @@ impl Known {
         });
         let entities = entities.remove(&None).unwrap_or_default();
         Stored::new(rooms, devices, entities, self.removed.clone())
+    }
+
+    /// What the entities can do, for the file.
+    pub fn able(&self) -> Vec<Able> {
+        let entities = self.entities.list().into_iter();
+        let able = entities.filter_map(|entity| {
+            let can = self.abilities.get(&entity.entity_id)?.clone();
+            Some(Able {
+                platform: entity.platform,
+                domain: entity.domain,
+                unique_id: entity.unique_id,
+                can,
+            })
+        });
+        able.collect()
+    }
+
+    /// Take up what the file says about the entities there are.
+    pub fn take_up(&mut self, able: &[Able]) {
+        for one in able {
+            let id = self
+                .entities
+                .get_entity_id(&one.domain, &one.platform, &one.unique_id);
+            if let Some(id) = id {
+                self.set_abilities(&id, abilities::of(&one.domain, &one.can));
+            }
+        }
     }
 
     /// What `stored` says, `None` if it says something a home does not know:

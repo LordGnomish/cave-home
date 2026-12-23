@@ -5,6 +5,7 @@ use crate::house::{KITCHEN, UUID, device, dimmer, serial};
 use crate::point::{AccessPoint, Line};
 use crate::support::{Changes, House, TestResult, quick, within};
 use cave_home_freeathome::{FreeAtHomeStatus, Pace};
+use cave_home_hub::NewEntity;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -158,7 +159,26 @@ async fn what_is_announced_at_the_start_is_looked_at() -> TestResult {
     let folder = crate::support::Scratch::new()?;
     let data_dir = folder.path().to_owned();
     let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig { data_dir })?;
-    let config = crate::support::config(&point, folder.path(), quick());
+    let config = crate::support::config(
+        &point,
+        folder.path(),
+        Pace {
+            patience: Duration::from_secs(3600),
+            ..quick()
+        },
+    );
+    let unique_id = format!("{}_ch0000", serial(8));
+    let known_before = home.add(
+        NewEntity {
+            platform: "freeathome".to_owned(),
+            unique_id,
+            domain: "climate".to_owned(),
+            name: "Known before".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    let known_before = known_before.id().ok_or("no id")?;
     let free_at_home = cave_home_freeathome::FreeAtHome::start(&config, &home)?;
     let house = House {
         point,
@@ -176,11 +196,19 @@ async fn what_is_announced_at_the_start_is_looked_at() -> TestResult {
     house.point.changes(|house| {
         house["devices"][serial(40)] = lamp;
         house["devices"][serial(3)]["unresponsive"] = json!(false);
-        json!({ "devicesAdded": [serial(40)], "devices": { serial(3): {} } })
+        if let Some(devices) = house["devices"].as_object_mut() {
+            devices.remove(&serial(8));
+        }
+        json!({
+            "devicesAdded": [serial(40)], "devicesRemoved": [serial(8)],
+            "devices": { serial(3): {} },
+        })
     });
     house.until_it_is(FreeAtHomeStatus::Connected).await?;
     house.until_state("light.pantry_lamp", "on").await?;
     house.until_state("light.reading_lamp", "on").await?;
+    // What the home knew from before and is gone, is gone.
+    assert!(house.home.entities().get(&known_before).is_none());
     house.stop().await
 }
 
