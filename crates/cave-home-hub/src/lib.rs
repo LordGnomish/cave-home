@@ -9,9 +9,11 @@
 //!
 //! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`], and
 //!   [`DataFolder`] if it has files of its own in the folder of the home.
-//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands
-//!   ([`command`]), [`Home::report`] for the state and for what the device can
-//!   do ([`feature`]), [`Home::set_available`], [`Home::remove_entity`].
+//! - An adapter: [`Home::add`] with a [`Control`] for the commands
+//!   ([`command`]), and with the [`OwnEntity`] it gets for that
+//!   [`report`](OwnEntity::report) for the state and for what the device can do
+//!   ([`feature`]), [`set_available`](OwnEntity::set_available) and
+//!   [`remove`](OwnEntity::remove).
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
 //!   [`Home::devices`], [`Home::areas`] and the events of [`Home::bus`]. What
 //!   a person wants of a device is a call of [`Home::services`].
@@ -60,13 +62,13 @@
 //!     name: "Reading lamp".to_owned(),
 //!     device: None,
 //! };
-//! let id = home.add_entity(lamp, Some(Arc::new(Lamp)))?;
+//! let lamp = home.add(lamp, Some(Arc::new(Lamp)))?;
 //! // Whenever the lamp says something about itself:
 //! let looks = [("supported_color_modes", vec!["brightness"].into()), ("brightness", 128.into())];
 //! let looks = looks.map(|(name, value)| (name.to_owned(), value));
-//! home.report(&id, "on", Attributes::from(looks))?;
+//! lamp.report("on", Attributes::from(looks))?;
 //! // When it does not answer any more:
-//! home.set_available(&id, false)?;
+//! lamp.set_available(false)?;
 //! home.stop().await?;
 //! # Ok(())
 //! # }
@@ -110,7 +112,7 @@ use std::collections::BTreeMap;
 pub use automations::Automations;
 pub use command::Command;
 pub use control::{Control, ControlError};
-pub use entity::NewEntity;
+pub use entity::{NewEntity, OwnEntity};
 pub use error::{HomeError, Refused};
 pub use folder::DataFolder;
 pub use home::{Home, HomeConfig, PreparedHome};

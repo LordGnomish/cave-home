@@ -34,6 +34,93 @@ pub struct NewEntity {
     pub device: Option<DeviceInfo>,
 }
 
+/// An entity that an adapter has added ([`Home::add`]), and the way to say what
+/// its device says.
+///
+/// It stands for the thing with its platform, domain and unique id, and not for
+/// an entity id. A person can remove the entity from the home, and the id can
+/// then be given to something else, of another adapter or of the same one. This
+/// one does not speak for that: everything is refused with
+/// [`Refused::Removed`] until the thing itself is added again.
+///
+/// Dropping it changes nothing in the home.
+#[derive(Debug, Clone)]
+pub struct OwnEntity {
+    home: Home,
+    platform: String,
+    domain: String,
+    unique_id: String,
+    /// The entity id it had when it was added, for whoever reads that it is
+    /// gone.
+    id_then: String,
+}
+
+impl OwnEntity {
+    /// Its entity id, `light.reading_lamp` say, `None` if somebody has removed
+    /// it.
+    #[must_use]
+    pub fn id(&self) -> Option<String> {
+        let known = self.home.inner.known.read();
+        let (domain, platform) = (&self.domain, &self.platform);
+        known
+            .entities
+            .get_entity_id(domain, platform, &self.unique_id)
+    }
+
+    #[must_use]
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
+    #[must_use]
+    pub fn unique_id(&self) -> &str {
+        &self.unique_id
+    }
+
+    /// Write down what the device has reported: `state`, `on` say, and all of
+    /// its `attributes`. Those that are left out are gone.
+    ///
+    /// Only a device says what its state is. An adapter does not report what
+    /// it has just asked the device for. As a report comes from the device,
+    /// the entity is available from then on.
+    ///
+    /// # Errors
+    /// [`Refused::Removed`], or [`Refused::NotAdded`] for one from before the
+    /// last start.
+    pub fn report(&self, state: &str, attributes: Attributes) -> Result<(), Refused> {
+        self.with_id(|id| self.home.report(id, state, attributes))
+    }
+
+    /// Say whether the device can be reached.
+    ///
+    /// One that cannot is `unavailable`, and no service asks it for anything.
+    /// When it is back it is `unknown` until it reports: it may have been
+    /// switched at the wall in the meantime.
+    ///
+    /// # Errors
+    /// As for [`report`](Self::report).
+    pub fn set_available(&self, available: bool) -> Result<(), Refused> {
+        self.with_id(|id| self.home.set_available(id, available))
+    }
+
+    /// Remove it from the home for good: its state, its id, its name and its
+    /// room, and its device if that has no other. This is for a device that has
+    /// left the home, not for one that cannot be reached.
+    ///
+    /// # Errors
+    /// [`Refused::Removed`]: somebody has done that already.
+    pub fn remove(&self) -> Result<(), Refused> {
+        self.with_id(|id| self.home.remove_entity(id))
+    }
+
+    /// Do `what` with its entity id, which nobody changes meanwhile.
+    fn with_id(&self, what: impl FnOnce(&str) -> Result<(), Refused>) -> Result<(), Refused> {
+        let _turn = self.home.inner.turn()?;
+        let id = self.id();
+        what(&id.ok_or_else(|| Refused::Removed(self.id_then.clone()))?)
+    }
+}
+
 /// The way to an entity, and what is remembered of it.
 #[derive(Clone)]
 pub struct Adapter {
@@ -45,13 +132,14 @@ pub struct Adapter {
 }
 
 impl Home {
-    /// Add `entity`. Returns its entity id, `light.reading_lamp` say: from now
-    /// on, and after every restart, the same for this platform, domain and
-    /// unique id.
+    /// Add `entity`, and have the way to report what its device says.
     ///
-    /// The state of the entity is `unknown` until the first
-    /// [`report`](Self::report). `control` is the way to its device; without
-    /// one, for a sensor say, no service can ask it for anything.
+    /// Its entity id, `light.reading_lamp` say, is the same for this platform,
+    /// domain and unique id from now on, and after every restart.
+    ///
+    /// Its state is `unknown` until the first [`report`](OwnEntity::report).
+    /// `control` is the way to its device; without one, for a sensor say, no
+    /// service can ask it for anything.
     ///
     /// Adding it again brings what has changed about it, a new name or
     /// `control`, and leaves its state as it is.
@@ -59,6 +147,49 @@ impl Home {
     /// # Errors
     /// There is no telling this entity from others, or its device from other
     /// devices, or its domain is none.
+    pub fn add(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<OwnEntity, Refused> {
+        let platform = entity.platform.clone();
+        let (domain, unique_id) = (entity.domain.clone(), entity.unique_id.clone());
+        Ok(OwnEntity {
+            id_then: self.add_entity(entity, control)?,
+            home: self.clone(),
+            platform,
+            domain,
+            unique_id,
+        })
+    }
+
+    /// The entities of `platform` that the home knows, in the order of their
+    /// entity ids: those that have been added, and those from before the last
+    /// start that have not been added again. An adapter removes the ones its
+    /// devices do not have any more.
+    #[must_use]
+    pub fn own_entities(&self, platform: &str) -> Vec<OwnEntity> {
+        let known = self.inner.known.read().entities.list();
+        let own = known.into_iter().filter(|one| one.platform == platform);
+        own.map(|entity| OwnEntity {
+            home: self.clone(),
+            platform: entity.platform,
+            domain: entity.domain,
+            unique_id: entity.unique_id,
+            id_then: entity.entity_id,
+        })
+        .collect()
+    }
+
+    /// Add `entity`, and have its entity id.
+    ///
+    /// An adapter uses [`add`](Self::add) instead. What it says by an entity id
+    /// ([`report`](Self::report), [`set_available`](Self::set_available),
+    /// [`remove_entity`](Self::remove_entity)) goes to whatever has that id at
+    /// the moment, and that can be the lamp of somebody else.
+    ///
+    /// # Errors
+    /// As for [`add`](Self::add).
     pub fn add_entity(
         &self,
         entity: NewEntity,
@@ -86,12 +217,8 @@ impl Home {
         Ok(id)
     }
 
-    /// Write down what the device has reported: `state`, `on` say, and all of
-    /// its `attributes`. Those that are left out are gone.
-    ///
-    /// Only a device says what its state is. An adapter does not report what
-    /// it has just asked the device for. As a report comes from the device,
-    /// the entity is available from then on.
+    /// Write down what the device of `entity_id` has reported. An adapter uses
+    /// [`OwnEntity::report`] instead.
     ///
     /// # Errors
     /// [`Refused::NotAdded`]
@@ -113,11 +240,8 @@ impl Home {
         Ok(())
     }
 
-    /// Say whether the device can be reached.
-    ///
-    /// One that cannot is `unavailable`, and no service asks it for anything.
-    /// When it is back it is `unknown` until it reports: it may have been
-    /// switched at the wall in the meantime.
+    /// Say whether the device of `entity_id` can be reached. An adapter uses
+    /// [`OwnEntity::set_available`] instead.
     ///
     /// # Errors
     /// [`Refused::NotAdded`]
@@ -136,8 +260,8 @@ impl Home {
     }
 
     /// Remove an entity for good: its state, its id, its name and its room,
-    /// and its device if that has no other. This is for a device that has left
-    /// the home, not for one that cannot be reached.
+    /// and its device if that has no other. This is for a person who wants it
+    /// out of the home; an adapter uses [`OwnEntity::remove`].
     ///
     /// # Errors
     /// [`Refused::NoEntity`]
