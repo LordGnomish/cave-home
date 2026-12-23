@@ -1,0 +1,890 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The table of announcements, against what Home Assistant makes of them.
+//!
+//! `tests/data/announcements.json` has the announcements and what is said and
+//! asked afterwards, `home_assistant.json` how Home Assistant 2026.5.2 shows
+//! each thing after every step, and what it tells the device
+//! (`ask_home_assistant.py`). Here the same goes through [`Devices`] and a real
+//! home, without a broker.
+
+use super::*;
+use crate::entity::Message;
+use cave_home_hub::HomeConfig;
+use cave_home_mqtt::broker::topic::topic_matches;
+use cave_home_mqtt::packet::QoS;
+use serde::Deserialize;
+use serde_json::json;
+use std::path::PathBuf;
+
+type TestError = Box<dyn std::error::Error>;
+type TestResult = Result<(), TestError>;
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    component: String,
+    topic: Option<String>,
+    config: Option<Value>,
+    payload: Option<String>,
+    steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    say: Option<(String, String, bool)>,
+    call: Option<(String, Value)>,
+    wait: Option<u64>,
+}
+
+/// How everything is after a step.
+#[derive(Debug, Deserialize, PartialEq)]
+struct Answer {
+    entities: Vec<Shown>,
+    told: Vec<(String, String, u8, bool)>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Shown {
+    id: String,
+    name: Option<String>,
+    state: String,
+    attributes: Value,
+    /// The device it belongs to, as the home knows it.
+    device: Option<Known>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+struct Known {
+    identifiers: Vec<String>,
+    connections: Vec<(String, String)>,
+    name: Option<String>,
+    manufacturer: Option<String>,
+    model: Option<String>,
+    hw_version: Option<String>,
+    sw_version: Option<String>,
+    serial_number: Option<String>,
+    /// Whether it is in a room.
+    area: bool,
+}
+
+/// A folder of its own for a home, removed when the test is over.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Result<Self, TestError> {
+        let name = format!("cave-home-mqtt-discovery-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    fn home(&self) -> Result<Home, TestError> {
+        Ok(Home::start(HomeConfig {
+            data_dir: self.0.clone(),
+        })?)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The devices of a home, and a clock.
+struct Room {
+    home: Home,
+    devices: Devices,
+    now: Now,
+    orders: mpsc::Receiver<Order>,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Room {
+    fn new(home: Home) -> Result<Self, TestError> {
+        let (sender, orders) = mpsc::channel(1);
+        Ok(Self {
+            orders,
+            runtime: tokio::runtime::Builder::new_current_thread().build()?,
+            devices: Devices::new(home.clone(), "homeassistant".to_owned(), sender),
+            home,
+            now: (Instant::now(), OffsetDateTime::now_utc()),
+        })
+    }
+
+    fn say(&mut self, topic: &str, payload: &str, is_kept: bool) -> TestResult {
+        self.devices
+            .hear(topic, payload.as_bytes(), is_kept, self.now)?;
+        Ok(())
+    }
+
+    fn wait(&mut self, time: Duration) -> TestResult {
+        self.now.0 += time;
+        self.now.1 += time;
+        self.devices.pass(self.now)?;
+        Ok(())
+    }
+
+    /// Call a service of the home.
+    fn call(&mut self, service: &str, data: &Value) -> Result<Vec<Message>, String> {
+        let Self {
+            home,
+            devices,
+            now,
+            orders,
+            runtime,
+        } = self;
+        let (domain, service) = service.split_once('.').unwrap_or_default();
+        let services = home.services();
+        let mut messages = Vec::new();
+        runtime.block_on(async {
+            let call = services.call(domain, service, Some(data.clone()), None, false);
+            tokio::pin!(call);
+            loop {
+                let order = tokio::select! {
+                    biased;
+                    done = &mut call => {
+                        return done.map(|_| messages).map_err(|error| error.to_string());
+                    }
+                    Some(order) = orders.recv() => order,
+                };
+                let asked = devices.ask(order.number, &order.wish, *now);
+                order.answer(asked.and_then(|asked| {
+                    messages.extend(asked.messages);
+                    devices
+                        .was_told(asked.number, asked.then, now.0)
+                        .map_err(|_| AskError::NotSupported)
+                }));
+            }
+        })
+    }
+
+    fn device(&self, entity_id: &str) -> Option<Known> {
+        let id = self.home.entities().get(entity_id)?.device_id?;
+        let device = self.home.devices().get(&id)?;
+        let identifiers = device.identifiers.into_iter().map(|(_, name)| name);
+        Some(Known {
+            identifiers: identifiers.collect(),
+            connections: device.connections.into_iter().collect(),
+            name: device.name,
+            manufacturer: device.manufacturer,
+            model: device.model,
+            hw_version: device.hw_version,
+            sw_version: device.sw_version,
+            serial_number: device.serial_number,
+            area: device.area_id.is_some(),
+        })
+    }
+
+    /// Everything in the home, in the form of Home Assistant.
+    fn shown(&self) -> Vec<Shown> {
+        let states = self.home.states().all(None);
+        let today = self.now.1.to_string();
+        let today = today.split(' ').next().unwrap_or_default();
+        states
+            .into_iter()
+            .map(|state| {
+                let mut attributes = state.attributes;
+                let name = attributes.remove("friendly_name");
+                let is_now = state.state.starts_with(today) && state.state.contains('.');
+                Shown {
+                    device: self.device(&state.entity_id),
+                    id: state.entity_id,
+                    name: name.and_then(|name| name.as_str().map(str::to_owned)),
+                    state: if is_now {
+                        "NOW".to_owned()
+                    } else {
+                        state.state
+                    },
+                    attributes: json!(attributes),
+                }
+            })
+            .collect()
+    }
+}
+
+/// `value` with every number as a floating-point one: 21 and 21.0 are the same
+/// in JSON.
+fn even(value: &Value) -> Value {
+    match value {
+        Value::Number(number) => json!(number.as_f64()),
+        Value::Array(list) => list.iter().map(even).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(name, value)| (name.clone(), even(value)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
+/// The parts of `given` that are not as `expected`, in words.
+fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
+    let mut found = Vec::new();
+    if given.told != expected.told {
+        found.push(format!("told {:?} and not {:?}", given.told, expected.told));
+    }
+    if given.error.is_some() != expected.error.is_some() {
+        found.push(format!(
+            "error {:?} and not {:?}",
+            given.error, expected.error
+        ));
+    }
+    let ids = |answer: &Answer| {
+        let entities = answer.entities.iter();
+        let ids =
+            entities.map(|entity| format!("{} {:?} {}", entity.id, entity.name, entity.state));
+        ids.collect::<Vec<_>>()
+    };
+    if ids(given) != ids(expected) {
+        found.push(format!("{:?} and not {:?}", ids(given), ids(expected)));
+        return found;
+    }
+    for (given, expected) in given.entities.iter().zip(&expected.entities) {
+        if given.device != expected.device {
+            found.push(format!("{:?} and not {:?}", given.device, expected.device));
+        }
+        // A home shows nothing more of what it cannot reach.
+        if given.state != "unavailable" && even(&given.attributes) != even(&expected.attributes) {
+            found.push(format!(
+                "{} and not {}",
+                given.attributes, expected.attributes
+            ));
+        }
+    }
+    found
+}
+
+/// What Home Assistant does otherwise, by the name of the case and the number
+/// of the step, and why.
+const OTHERWISE: [(&str, usize, &str); 6] = [
+    ("again, json", 2, COLORLESS),
+    ("again, json", 3, COLORLESS),
+    ("again, json", 4, OLD_SCHEMA),
+    ("again, template", 4, OLD_SCHEMA),
+    ("device with a page, 0", 0, NAMELESS),
+    ("device with a page, 4", 0, NAMELESS),
+];
+
+/// The lamp has said its color, and has not changed.
+const COLORLESS: &str = "a light that is announced once more forgets which color it shows";
+
+/// Here it speaks the new one at once.
+const OLD_SCHEMA: &str = "a light that changes its schema keeps the old one until the next start";
+
+/// A name nobody in the household has given it, and nobody understands.
+const NAMELESS: &str = "a device that says more than who it is, and not its name, is called `MQTT`";
+
+fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String>, TestError> {
+    let mut wrong = Vec::new();
+    let default = format!("homeassistant/{}/thing/config", case.component);
+    let topic = case.topic.clone().unwrap_or(default);
+    let config = case.config.as_ref().map(Value::to_string);
+    let payload = case.payload.clone().or(config).unwrap_or_default();
+    room.say(&topic, &payload, false)?;
+    let mut given = vec![Answer {
+        entities: room.shown(),
+        told: Vec::new(),
+        error: None,
+    }];
+    for step in &case.steps {
+        // The home is told slower than a table is read.
+        room.wait(Duration::ZERO)?;
+        let mut told = Vec::new();
+        let mut error = None;
+        if let Some((topic, payload, is_kept)) = &step.say {
+            if *is_kept {
+                room.devices.routes.ask_again();
+            }
+            room.say(topic, payload, *is_kept)?;
+        }
+        if let Some((service, data)) = &step.call {
+            match room.call(service, data) {
+                Ok(messages) => told = messages,
+                Err(problem) => error = Some(problem),
+            }
+        }
+        if let Some(seconds) = step.wait {
+            room.wait(Duration::from_secs(seconds))?;
+        }
+        let qos = |qos| match qos {
+            QoS::AtMostOnce => 0,
+            QoS::AtLeastOnce => 1,
+            QoS::ExactlyOnce => 2,
+        };
+        let told = told.into_iter().map(|message| {
+            (
+                message.topic,
+                message.payload,
+                qos(message.qos),
+                message.retain,
+            )
+        });
+        given.push(Answer {
+            entities: room.shown(),
+            told: told.collect(),
+            error,
+        });
+    }
+    for (step, (given, expected)) in given.iter().zip(answers).enumerate() {
+        // An error in a message is the device's; here it is only not used.
+        let is_message = step > 0 && case.steps[step - 1].say.is_some();
+        let expected = Answer {
+            entities: expected.entities.iter().map(copy).collect(),
+            told: expected.told.clone(),
+            error: expected.error.clone().filter(|_| !is_message),
+        };
+        let known = OTHERWISE
+            .iter()
+            .any(|(name, number, _)| (*name, *number) == (&*case.name, step));
+        let differences = differences(given, &expected);
+        if differences.is_empty() == known {
+            wrong.push(format!(
+                "{} [{step}]: {}",
+                case.name,
+                differences.join("; ")
+            ));
+        }
+    }
+    Ok(wrong)
+}
+
+fn copy(shown: &Shown) -> Shown {
+    Shown {
+        id: shown.id.clone(),
+        name: shown.name.clone(),
+        state: shown.state.clone(),
+        attributes: shown.attributes.clone(),
+        device: shown.device.clone(),
+    }
+}
+
+#[test]
+fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../tests/data/announcements.json"))?;
+    let answers: Vec<Vec<Answer>> =
+        serde_json::from_str(include_str!("../../tests/data/home_assistant.json"))?;
+    assert_eq!(cases.len(), answers.len());
+    let folder = Folder::new("table")?;
+    let mut wrong = Vec::new();
+    for (case, answers) in cases.iter().zip(&answers) {
+        assert_eq!(case.steps.len() + 1, answers.len(), "{}", case.name);
+        let _ = std::fs::remove_file(folder.0.join(cave_home_hub::FILE_NAME));
+        let mut room = Room::new(folder.home()?)?;
+        wrong.extend(differ(case, answers, &mut room)?);
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\n{} are wrong",
+        wrong.join("\n"),
+        wrong.len()
+    );
+    assert!(topic_matches("a/+", "a/b") && cases.len() > 200);
+    Ok(())
+}
+
+/// An announcement of a plug at `topic`, with more in it.
+fn plug(room: &mut Room, name: &str, more: Value) -> TestResult {
+    let mut says = json!({
+        "command_topic": "set", "state_topic": "state", "name": name, "unique_id": name,
+    });
+    if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+        says.extend(more);
+    }
+    let topic = format!("homeassistant/switch/{name}/config");
+    room.say(&topic, &says.to_string(), false)
+}
+
+#[test]
+fn nothing_is_due_while_there_is_nothing_to_do() -> TestResult {
+    let folder = Folder::new("quiet")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({}))?;
+    room.say("state", "ON", false)?;
+    assert_eq!(room.devices.next_moment(), None);
+    // More than the home is told at once: the rest is due later, once.
+    for _ in 0..100 {
+        room.say("state", "OFF", false)?;
+        room.say("state", "ON", false)?;
+    }
+    room.say("state", "OFF", false)?;
+    assert!(room.home.states().is_state("switch.a", "on"));
+    assert_eq!(room.devices.next_moment(), Some(room.now.0 + EACH));
+    room.wait(EACH)?;
+    assert_eq!(room.devices.next_moment(), None);
+    assert!(room.home.states().is_state("switch.a", "off"));
+    // Something was added to the home. That is looked at once.
+    room.devices.has_changed(room.now.0);
+    room.devices.has_changed(room.now.0);
+    assert_eq!(room.devices.next_moment(), Some(room.now.0 + SOON));
+    room.wait(SOON)?;
+    assert_eq!(room.devices.next_moment(), None);
+    // It says something that ends, and is gone before.
+    let topic = "homeassistant/binary_sensor/b/config";
+    let motion = r#"{"state_topic": "b", "off_delay": 5, "expire_after": 9}"#;
+    room.say(topic, motion, false)?;
+    room.say("b", "ON", false)?;
+    let five = Some(room.now.0 + Duration::from_secs(5));
+    assert_eq!(room.devices.next_moment(), five);
+    room.say(topic, "", false)?;
+    assert_eq!(room.devices.next_moment(), None);
+    Ok(())
+}
+
+#[test]
+fn the_home_is_told_twenty_times_at_once_and_then_five_times_a_second() -> TestResult {
+    let folder = Folder::new("often")?;
+    let mut room = Room::new(folder.home()?)?;
+    let sensor = r#"{"state_topic": "state", "name": "Loud"}"#;
+    room.say("homeassistant/sensor/loud/config", sensor, false)?;
+    room.wait(Duration::from_secs(60))?;
+    for number in 1..=30 {
+        room.say("state", &number.to_string(), false)?;
+    }
+    let shown = |room: &Room| Some(room.home.states().get("sensor.loud")?.state);
+    assert_eq!(shown(&room).as_deref(), Some("20"));
+    room.wait(EACH)?;
+    assert_eq!(shown(&room).as_deref(), Some("30"));
+    room.say("state", "31", false)?;
+    assert_eq!(shown(&room).as_deref(), Some("30"));
+    room.wait(EACH)?;
+    assert_eq!(shown(&room).as_deref(), Some("31"));
+    Ok(())
+}
+
+#[test]
+fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
+    let folder = Folder::new("attributes")?;
+    let mut room = Room::new(folder.home()?)?;
+    let long = "x".repeat(500);
+    let device = json!({ "identifiers": "1", "name": format!("a\n{long}"), "model": long });
+    plug(
+        &mut room,
+        "a",
+        json!({ "json_attributes_topic": "more", "device": device }),
+    )?;
+    let devices = room.home.devices().list();
+    let device = devices.first().ok_or("no device")?;
+    let lengths = [&device.name, &device.model].map(|text| text.as_ref().map(String::len));
+    assert_eq!(lengths, [Some(64), Some(64)]);
+    let entities = room.home.entities().list();
+    let id = entities.first().ok_or("no entity")?.entity_id.clone();
+    let count = |room: &Room| {
+        let state = room.home.states().get(&id);
+        state.map_or(0, |state| state.attributes.len())
+    };
+    let own = count(&room);
+    let many: Map<String, Value> = (0..1000).map(|n| (format!("a{n}"), json!(n))).collect();
+    room.say("more", &json!(many).to_string(), false)?;
+    assert_eq!(count(&room), own + 128);
+    let large = json!({ "a": "x".repeat(10_000), "b": "x".repeat(10_000) });
+    room.say("more", &large.to_string(), false)?;
+    assert_eq!(count(&room), own + 1);
+    // What counts is everything in them, also in a list and in a map.
+    let long = "x".repeat(5000);
+    let list = json!([long, long]);
+    let map = json!({ long.clone(): long });
+    let large = json!({ "a": list, "b": map, "c": 1 });
+    room.say("more", &large.to_string(), false)?;
+    assert_eq!(count(&room), own + 1);
+    // A message that is too long is not looked at.
+    room.say("state", "ON", false)?;
+    room.say("state", &format!("OFF{}", " ".repeat(MAX_MESSAGE)), false)?;
+    room.devices.hear("state", &[0xff, 0xfe], false, room.now)?;
+    let long = format!(r#"{{"a": 1, "b": 2}}{}"#, " ".repeat(MAX_MESSAGE));
+    room.say("more", &long, false)?;
+    assert_eq!(count(&room), own + 1);
+    room.say("more", &long[..MAX_MESSAGE], false)?;
+    assert_eq!(count(&room), own + 2);
+    assert!(room.home.states().is_state(&id, "on"));
+    Ok(())
+}
+
+/// What the home knows from before has its place, also if nobody has announced
+/// it again yet.
+#[test]
+fn a_home_has_so_many_things() -> TestResult {
+    let folder = Folder::new("full")?;
+    let mut room = Room::new(folder.home()?)?;
+    let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
+    room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
+    let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
+    // There is room for two.
+    for number in [MAX_ENTITIES, MAX_ENTITIES + 1, MAX_ENTITIES + 2] {
+        add(&mut room, number)?;
+    }
+    assert_eq!(room.devices.held.len(), 2);
+    // One that is known takes no more of it.
+    add(&mut room, 2)?;
+    add(&mut room, 0)?;
+    assert_eq!(room.devices.held.len(), 3);
+    // One goes, and there is room for one.
+    room.say("homeassistant/switch/p2/config", "", false)?;
+    add(&mut room, 0)?;
+    add(&mut room, 1)?;
+    assert_eq!(room.devices.held.len(), 3);
+    Ok(())
+}
+
+/// Only a thing with a device of its own needs room for one.
+#[test]
+fn a_home_has_so_many_devices() -> TestResult {
+    let folder = Folder::new("devices")?;
+    let mut room = Room::new(folder.home()?)?;
+    let of = |id: &str| json!({ "device": { "identifiers": id } });
+    plug(&mut room, "a", of("a"))?;
+    for number in 1..MAX_DEVICES {
+        let info = DeviceInfo::default();
+        room.devices.count(Some(&number.to_string()), Some(&info));
+    }
+    plug(&mut room, "b", of("b"))?;
+    assert_eq!(room.devices.held.len(), 1);
+    plug(&mut room, "c", of("a"))?;
+    plug(&mut room, "d", json!({}))?;
+    assert_eq!(room.devices.held.len(), 3);
+    Ok(())
+}
+
+/// Somebody has removed a plug, and another device has its id now.
+#[test]
+fn a_thing_speaks_only_for_itself() -> TestResult {
+    let folder = Folder::new("removed")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({}))?;
+    room.home.remove_entity("switch.a")?;
+    let other = room.home.add(
+        NewEntity {
+            platform: "other".to_owned(),
+            unique_id: "1".to_owned(),
+            domain: "switch".to_owned(),
+            name: "a".to_owned(),
+            device: None,
+        },
+        None,
+    )?;
+    assert_eq!(other.id().as_deref(), Some("switch.a"));
+    room.say("state", "ON", false)?;
+    assert!(room.home.states().is_state("switch.a", "unknown"));
+    room.say("homeassistant/switch/a/config", "", false)?;
+    assert_eq!(other.id().as_deref(), Some("switch.a"));
+    Ok(())
+}
+
+/// A bridge that is known, and one that is not.
+#[test]
+fn a_device_is_reached_through_another_one() -> TestResult {
+    let folder = Folder::new("bridge")?;
+    let mut room = Room::new(folder.home()?)?;
+    let device = |id: &str, via: &str| json!({ "device": { "identifiers": id, "name": id, "via_device": via } });
+    plug(
+        &mut room,
+        "a",
+        json!({ "device": { "identifiers": "bridge" } }),
+    )?;
+    plug(&mut room, "b", device("lamp", "bridge"))?;
+    plug(&mut room, "c", device("other", "nobody"))?;
+    let devices = room.home.devices().list();
+    let find = |id: &str| {
+        let is_it = |(_, name): &(String, String)| name == id;
+        devices
+            .iter()
+            .find(|device| device.identifiers.iter().any(is_it))
+    };
+    let bridge = find("bridge").ok_or("no bridge")?;
+    let lamp = find("lamp").ok_or("no lamp")?;
+    assert_eq!(lamp.via_device_id.as_ref(), Some(&bridge.id));
+    let other = find("other").ok_or("no other")?;
+    assert_eq!(other.via_device_id, None);
+    Ok(())
+}
+
+/// What an event has with it is kept in the home, so it has an end.
+#[test]
+fn an_event_has_a_size() -> TestResult {
+    let folder = Folder::new("event")?;
+    let mut room = Room::new(folder.home()?)?;
+    let button = r#"{"state_topic": "state", "event_types": ["press"], "name": "Button"}"#;
+    room.say("homeassistant/event/button/config", button, false)?;
+    let press = |text: &str| json!({ "event_type": "press", "text": text }).to_string();
+    room.say("state", &press(&"x".repeat(17 * 1024)), false)?;
+    assert!(room.home.states().is_state("event.button", "unknown"));
+    room.say("state", &press("x"), false)?;
+    assert!(!room.home.states().is_state("event.button", "unknown"));
+    Ok(())
+}
+
+/// A program that speaks for many devices says for all of them on one topic
+/// that it is there.
+#[test]
+fn any_number_of_things_listens_to_one_topic() -> TestResult {
+    let folder = Folder::new("listeners")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..360 {
+        let device = json!({ "identifiers": (number / 6).to_string() });
+        let more = json!({ "device": device, "availability_topic": "bridge" });
+        plug(&mut room, &format!("p{number}"), more)?;
+    }
+    room.say("bridge", "online", false)?;
+    let states = room.home.states().all(None);
+    assert_eq!(states.len(), 360);
+    assert!(states.iter().all(|state| state.state == "unknown"));
+    Ok(())
+}
+
+/// Every message is looked at for each wildcard.
+#[test]
+fn a_device_has_so_many_wildcards() -> TestResult {
+    let folder = Folder::new("wildcards")?;
+    let mut room = Room::new(folder.home()?)?;
+    let with = |device: &str, topic: String| json!({ "device": { "identifiers": device }, "state_topic": topic });
+    for number in 0..10 {
+        let more = with("loud", format!("w{number}/+"));
+        plug(&mut room, &format!("w{number}"), more)?;
+    }
+    assert_eq!(room.devices.held.len(), 8);
+    plug(&mut room, "other", with("other", "x/+".to_owned()))?;
+    plug(
+        &mut room,
+        "gateway",
+        json!({ "state_topic": "+/+/gateway/sensor/+" }),
+    )?;
+    plug(&mut room, "all", json!({ "state_topic": "+/state" }))?;
+    assert_eq!(room.devices.held.len(), 10);
+    room.say("home/first/gateway/sensor/1", "ON", false)?;
+    assert!(room.home.states().is_state("switch.gateway", "on"));
+    Ok(())
+}
+
+/// Things that do not say which device they belong to leave room for others.
+#[test]
+fn a_home_has_so_many_things_without_a_device() -> TestResult {
+    let folder = Folder::new("alone")?;
+    let mut room = Room::new(folder.home()?)?;
+    room.devices.alone = MAX_ENTITIES_WITHOUT_DEVICE - 1;
+    plug(&mut room, "a", json!({}))?;
+    plug(&mut room, "b", json!({}))?;
+    plug(&mut room, "c", json!({ "device": { "identifiers": "c" } }))?;
+    assert_eq!(room.devices.held.len(), 2);
+    // It has a device from now on, and there is room for one.
+    plug(&mut room, "a", json!({ "device": { "identifiers": "a" } }))?;
+    plug(&mut room, "b", json!({}))?;
+    assert_eq!(room.devices.held.len(), 3);
+    assert_eq!(room.devices.families.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_thing_that_changes_its_device_is_counted_there() -> TestResult {
+    let folder = Folder::new("moves")?;
+    let mut room = Room::new(folder.home()?)?;
+    let of = |id: &str| json!({ "device": { "identifiers": id } });
+    for number in 0..MAX_ENTITIES_OF_A_DEVICE {
+        plug(&mut room, &format!("p{number}"), of("full"))?;
+    }
+    plug(&mut room, "other", of("other"))?;
+    plug(&mut room, "other", of("full"))?;
+    let count = |room: &Room, id: &str| {
+        room.devices
+            .families
+            .get(&format!("mqtt {id}"))
+            .map(|f| f.count)
+    };
+    assert_eq!(count(&room, "full"), Some(MAX_ENTITIES_OF_A_DEVICE));
+    assert_eq!(count(&room, "other"), Some(1));
+    plug(&mut room, "p1", of("other"))?;
+    assert_eq!(count(&room, "full"), Some(MAX_ENTITIES_OF_A_DEVICE - 1));
+    assert_eq!(count(&room, "other"), Some(2));
+    Ok(())
+}
+
+/// The home keeps every name it has heard for a device, and every room.
+#[test]
+fn names_and_rooms_have_an_end() -> TestResult {
+    let folder = Folder::new("names")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..100 {
+        let device = json!({ "identifiers": ["a", format!("a{number}")], "connections": [["x", format!("{number}")]] });
+        plug(&mut room, "a", json!({ "device": device }))?;
+        room.wait(EACH)?;
+        let topic = format!("homeassistant/switch/b{number}/config");
+        let id = format!("b{number}");
+        let device = json!({ "identifiers": id, "suggested_area": format!("Room {number}") });
+        plug(&mut room, &id, json!({ "device": device }))?;
+        room.say(&topic, "", false)?;
+    }
+    let devices = room.home.devices().list();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].identifiers.len(), 8);
+    assert_eq!(devices[0].connections.len(), 8);
+    assert_eq!(room.home.areas().list().len(), MAX_ROOMS);
+    // Also if several come at once.
+    for names in [
+        vec!["d", "d1"],
+        vec!["d", "2", "3", "4", "5", "6", "7", "8"],
+    ] {
+        let device = json!({ "identifiers": names });
+        plug(&mut room, "d", json!({ "device": device }))?;
+    }
+    let devices = room.home.devices().list();
+    assert!(devices.iter().all(|device| device.identifiers.len() == 8));
+    // One that is there can be suggested.
+    let device = json!({ "identifiers": "c", "suggested_area": "room 5" });
+    plug(&mut room, "c", json!({ "device": device }))?;
+    assert!(room.device("switch.c").ok_or("no device")?.area);
+    let long = "x".repeat(300);
+    plug(&mut room, "long", json!({ "unique_id": long }))?;
+    plug(
+        &mut room,
+        "long",
+        json!({ "device": { "identifiers": long } }),
+    )?;
+    assert!(room.home.entities().get("switch.long").is_none());
+    Ok(())
+}
+
+#[test]
+fn a_thing_that_changes_all_the_time_does_so_five_times_a_second() -> TestResult {
+    let folder = Folder::new("changes")?;
+    let mut room = Room::new(folder.home()?)?;
+    let called = |room: &Room| {
+        let state = room.home.states().get("switch.a");
+        state.and_then(|state| state.attributes.get("friendly_name").cloned())
+    };
+    plug(&mut room, "a", json!({}))?;
+    for number in 1..=30 {
+        plug(&mut room, "a", json!({ "name": format!("n{number}") }))?;
+    }
+    assert_eq!(called(&room), Some(json!("n20")));
+    room.wait(EACH)?;
+    assert_eq!(called(&room), Some(json!("n30")));
+    assert_eq!(room.devices.next_moment(), None);
+    // What it is already is not brought again.
+    plug(&mut room, "a", json!({ "name": "other" }))?;
+    plug(&mut room, "a", json!({ "name": "n30" }))?;
+    room.wait(Duration::from_secs(1))?;
+    assert_eq!(called(&room), Some(json!("n30")));
+    // It goes while something waits.
+    for number in 1..=30 {
+        plug(&mut room, "a", json!({ "name": format!("n{number}") }))?;
+    }
+    room.say("homeassistant/switch/a/config", "", false)?;
+    assert_eq!(room.devices.next_moment(), None);
+    room.wait(Duration::from_secs(1))?;
+    assert_eq!(called(&room), None);
+    Ok(())
+}
+
+/// A part is taken back only by the device that has announced it.
+#[test]
+fn nobody_takes_back_what_another_one_has_announced() -> TestResult {
+    let folder = Folder::new("back")?;
+    let mut room = Room::new(folder.home()?)?;
+    let says = |part: Value| json!({ "device": { "identifiers": "hall" }, "origin": { "name": "o" }, "components": { "a": part } });
+    let part = json!({ "platform": "switch", "command_topic": "a", "unique_id": "a", "name": "A" });
+    room.say(
+        "homeassistant/device/x/config",
+        &says(part).to_string(),
+        false,
+    )?;
+    assert_eq!(room.home.entities().list().len(), 1);
+    // The place of the part is `x a`, whoever names it.
+    let gone = says(json!({ "platform": "switch" })).to_string();
+    room.say("homeassistant/switch/x/a/config", "{\"~\": \"\"}", false)?;
+    assert_eq!(room.home.entities().list().len(), 1);
+    room.say("homeassistant/device/x/config", &gone, false)?;
+    assert_eq!(room.home.entities().list().len(), 0);
+    Ok(())
+}
+
+/// Something nobody has thought of is the matter of one thing.
+#[test]
+fn a_message_the_hub_fails_at_concerns_one_thing() -> TestResult {
+    let folder = Folder::new("fails")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({}))?;
+    plug(&mut room, "b", json!({ "state_topic": "other" }))?;
+    room.say("state", "ON", false)?;
+    room.devices.fails_at = Some("strange");
+    room.say("state", "strange", false)?;
+    room.say("other", "ON", false)?;
+    let is = |room: &Room, id: &str, state: &str| room.home.states().is_state(id, state);
+    assert!(is(&room, "switch.a", "unavailable"));
+    assert!(is(&room, "switch.b", "on"));
+    room.say("state", "ON", false)?;
+    assert!(is(&room, "switch.a", "unavailable"));
+    // It introduces itself again.
+    plug(&mut room, "a", json!({}))?;
+    room.say("state", "ON", false)?;
+    assert!(is(&room, "switch.a", "on"));
+    Ok(())
+}
+
+/// Pieces of announcements, messages and templates, put together by chance.
+#[test]
+fn whatever_devices_say_the_hub_goes_on() -> TestResult {
+    let folder = Folder::new("chance")?;
+    let mut room = Room::new(folder.home()?)?;
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../tests/data/announcements.json"))?;
+    let words = [
+        "",
+        "None",
+        "null",
+        "[]",
+        "{}",
+        "ON",
+        "-1",
+        "1e999",
+        "ä",
+        "\u{0}",
+        "255,0",
+        "[[[",
+        "\"",
+        "2026-12-23T10:20:30+1ä2",
+        "9999-12-31T23:59:59-01:00",
+        "{\"state\":\"ON\",\"color\":{}}",
+    ];
+    let mut dice = 1_u64;
+    let mut roll = |sides: usize| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        usize::try_from(dice >> 40).unwrap_or(0) % sides
+    };
+    for round in 0..3000 {
+        let case = &cases[roll(cases.len())];
+        let Some(mut config) = case.config.clone() else {
+            continue;
+        };
+        if let Some(fields) = config.as_object_mut() {
+            let names: Vec<String> = fields.keys().cloned().collect();
+            if let Some(name) = names.get(roll(names.len() + 2)) {
+                fields.insert(name.clone(), json!(words[roll(words.len())]));
+            }
+        }
+        let topic = format!("homeassistant/{}/thing/config", case.component);
+        room.say(&topic, &config.to_string(), false)?;
+        for step in &case.steps {
+            if let Some((topic, _, _)) = &step.say {
+                room.say(topic, words[roll(words.len())], round % 2 == 0)?;
+            }
+        }
+        room.wait(Duration::from_secs(1))?;
+    }
+    assert!(
+        room.devices
+            .notes
+            .said
+            .values()
+            .all(|why| *why != Problem::Failed.to_string())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_part_is_named_in_the_log_only_by_a_plain_name() {
+    assert_eq!(named("t", "a-1_b.c"), "t a-1_b.c");
+    assert_eq!(named("t", "a b"), "t");
+    assert_eq!(named("t", "a\nb"), "t");
+    assert_eq!(named("t", &"x".repeat(65)), "t");
+}

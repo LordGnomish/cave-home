@@ -104,7 +104,7 @@ fn a_device_says_whether_it_answers() -> TestResult {
     assert!(!device(&house, "ABB7F5000001")?.is_unresponsive);
     let sleeping = device(&house, "ABB7F5000002")?;
     assert!(sleeping.is_unresponsive);
-    assert!(sleeping.channels.is_empty());
+    assert_eq!(sleeping.channels.len(), 0);
     // A device that is no device is left out, and the others are not.
     assert_eq!(house.devices.len(), 2);
     assert_eq!(

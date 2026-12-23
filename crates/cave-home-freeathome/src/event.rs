@@ -84,6 +84,15 @@ pub enum FreeAtHomeEvent {
 }
 
 impl FreeAtHomeEvent {
+    /// Whether something is new that is only known after a look at everything.
+    #[must_use]
+    pub const fn asks_for_a_look(&self) -> bool {
+        matches!(
+            self,
+            Self::DeviceAdded(_) | Self::DeviceChanged(_) | Self::Unreadable
+        )
+    }
+
     /// Borrow the inner [`DatapointUpdate`] if this is one.
     pub const fn as_datapoint_update(&self) -> Option<&DatapointUpdate> {
         match self {

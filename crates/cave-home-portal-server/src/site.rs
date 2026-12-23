@@ -16,7 +16,7 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn};
-use crate::settings::DeviceAccess;
+use crate::settings::HubAddress;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
@@ -41,7 +41,11 @@ pub struct Site {
     /// What the home is called, if it has a name.
     pub name: Option<String>,
     pub sign_in: SignIn,
-    pub device_sign_in: DeviceAccess,
+    /// What a person enters in a device: the address of the hub, which can
+    /// change, the name, and the name of the file with the password.
+    pub hub_address: HubAddress,
+    pub device_name: String,
+    pub password_file: String,
     pub home: Home,
     pub changes: Arc<Changes>,
     pub sessions: Arc<Sessions>,
@@ -151,6 +155,7 @@ impl Site {
             return answer::see_other(serving::SIGN_IN);
         };
         let view = View::of(&self.home);
+        let hub_address = self.hub_address.get();
         let token = signed_in.cookie.form_token();
         let html = reader.pages(&token).home(&HomeView {
             home: &view.home,
@@ -158,9 +163,9 @@ impl Site {
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
             device_sign_in: DeviceSignIn {
-                address: &found_at(host, &self.device_sign_in.address),
-                name: &self.device_sign_in.name,
-                password_file: &self.device_sign_in.password_file,
+                address: &found_at(host, &hub_address),
+                name: &self.device_name,
+                password_file: &self.password_file,
             },
         });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)

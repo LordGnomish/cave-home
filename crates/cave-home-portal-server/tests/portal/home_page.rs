@@ -434,6 +434,19 @@ async fn a_home_without_a_device_says_how_the_first_one_gets_in() -> TestResult 
     hub.stop().await
 }
 
+/// The router came later than the hub, or has given it another address.
+#[tokio::test]
+async fn a_home_that_has_moved_says_where_the_first_device_finds_it() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.signed_in("en").await?;
+    hub.portal.hub_address().is_now("192.0.2.20".to_owned());
+    let page = browser.get("/").await?.body;
+    assert!(page.contains("<bdi>192.0.2.20</bdi>"), "{page}");
+    assert!(!page.contains("192.0.2.7"), "{page}");
+    hub.stop().await
+}
+
 /// A hub can have several addresses, one of a tunnel for example, and knows
 /// which one it goes out with. Whoever has the page open knows one that is in
 /// use in the home, and the lamp is there as well.

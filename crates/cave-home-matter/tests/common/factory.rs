@@ -150,8 +150,19 @@ impl Product {
         middle_for: Option<u16>,
         may_sign: (bool, bool),
     ) -> TestResult<Self> {
+        Self::made((maker, product), None, middle_for, may_sign)
+    }
+
+    /// The same. If there is `root_for`, the authority says that it is only for
+    /// that maker.
+    pub fn made(
+        (maker, product): (u16, u16),
+        root_for: Option<u16>,
+        middle_for: Option<u16>,
+        may_sign: (bool, bool),
+    ) -> TestResult<Self> {
         let [root, middle, signer, key] = std::array::from_fn(|_| KeyPair::generate());
-        let root_name = name("Test Authority", None, None);
+        let root_name = name("Test Authority", root_for, None);
         let middle_name = name("Test Maker", Some(maker), middle_for);
         let signer_name = name("Test Laboratory", None, None);
         let own_name = name("Test Device", Some(maker), Some(product));

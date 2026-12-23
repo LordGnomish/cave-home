@@ -132,5 +132,5 @@ mod words;
 
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};
-pub use settings::{DeviceAccess, Log, PortalConfig};
+pub use settings::{DeviceAccess, HubAddress, Log, PortalConfig};
 pub use sign_in::{People, SignIn};

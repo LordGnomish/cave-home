@@ -80,7 +80,7 @@ async fn a_person_gets_a_message() -> TestResult {
     assert_eq!(message["priority"], 4);
     assert_eq!(message["tags"], json!(["tshirt"]));
     assert_eq!(message["click"], "https://example.org");
-    assert!(hub.all("ben").await?.is_empty());
+    assert_eq!(hub.all("ben").await?.len(), 0);
     // A number is a text as well.
     hub.call("anna", json!({ "message": 21.5, "title": "" }))
         .await?;
@@ -186,7 +186,7 @@ async fn what_is_no_call_is_said() -> TestResult {
         let wrong = hub.wrong(service, data.clone()).await;
         assert!(wrong.contains(expected), "{data}: {wrong}");
     }
-    assert!(hub.all("anna").await?.is_empty());
+    assert_eq!(hub.all("anna").await?.len(), 0);
     Ok(())
 }
 
@@ -567,6 +567,74 @@ async fn somebody_who_is_named_twice_gets_it_once() -> TestResult {
     Ok(())
 }
 
+/// What is not said does not count, and what is refused has not been said.
+#[tokio::test]
+async fn what_is_held_back_costs_nothing() -> TestResult {
+    let hub = Hub::with(&format!("no_repeats_within: 1h\n{HOUSEHOLD}"), wide()).await?;
+    for _ in 0..80 {
+        hub.call("anna", json!({ "message": "The door is open" }))
+            .await?;
+    }
+    for number in 0..59 {
+        hub.call("anna", json!({ "message": number.to_string() }))
+            .await?;
+    }
+    let smoke = json!({ "message": "Smoke", "data": { "priority": 5 } });
+    let refused = hub.wrong("anna", smoke.clone()).await;
+    assert!(refused.contains("too many messages"), "{refused}");
+    // There is a new one every five seconds.
+    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
+    hub.call("anna", smoke).await?;
+    let all = hub.all("anna").await?;
+    assert_eq!(all.len(), 61);
+    assert_eq!(all[60]["message"], "Smoke");
+    Ok(())
+}
+
+/// The door is open, is closed, and is open again: the phone shows that.
+#[tokio::test]
+async fn what_was_taken_away_can_be_said_again() -> TestResult {
+    let hub = Hub::with(&format!("no_repeats_within: 1h\n{HOUSEHOLD}"), wide()).await?;
+    let door = |text: &str| json!({ "message": text, "data": { "tag": "door" } });
+    hub.call("ben", door("The door is open")).await?;
+    for text in ["The door is open", "clear_notification", "The door is open"] {
+        hub.call("anna", door(text)).await?;
+    }
+    let all = hub.all("anna").await?;
+    let events: Vec<&Value> = all.iter().map(|it| &it["event"]).collect();
+    assert_eq!(events, ["message", "message_clear", "message"]);
+    // That was Anna's phone.
+    hub.call("ben", door("The door is open")).await?;
+    assert_eq!(hub.all("ben").await?.len(), 1);
+    Ok(())
+}
+
+/// The file says in which room somebody is, by its name or its id.
+#[tokio::test]
+async fn a_room_from_the_file_gets_a_message() -> TestResult {
+    log();
+    let people = "people:\n  - name: Anna\n    room: The Attic\n  - name: Ben\n    room: \
+                  the_attic\n";
+    let hub = Hub::with(people, wide()).await?;
+    let to = json!({ "area_id": "the_attic", "message": "a" });
+    // The home has no such room yet, and the log says so.
+    log().line("`The Attic`", "no room").await?;
+    hub.call("send_message", to.clone()).await?;
+    assert_eq!(hub.all("anna").await?.len(), 0);
+    assert_eq!(hub.home.areas().create("The Attic")?.id, "the_attic");
+    hub.call("send_message", to.clone()).await?;
+    for person in ["anna", "ben"] {
+        assert_eq!(hub.all(person).await?.len(), 1, "{person}");
+    }
+    // What the home knows about somebody comes first.
+    let cellar = hub.home.areas().create("Cellar")?.id;
+    hub.home.entities().set_area("notify.ben", Some(&cellar))?;
+    hub.call("send_message", to).await?;
+    assert_eq!(hub.all("anna").await?.len(), 2);
+    assert_eq!(hub.all("ben").await?.len(), 1);
+    Ok(())
+}
+
 /// A phone can be given a room, that of whoever sleeps there say.
 #[tokio::test]
 async fn a_room_gets_a_message() -> TestResult {
@@ -586,7 +654,7 @@ async fn a_room_gets_a_message() -> TestResult {
     hub.call("send_message", to("cellar")).await?;
     log().line("`cellar`", "a message was for the room").await?;
     hub.call("send_message", to("none")).await?;
-    assert!(log().about("the room `none`").is_empty());
+    assert_eq!(log().about("the room `none`").len(), 0);
     assert_eq!(hub.all("ben").await?.len(), 2);
     let nobody = json!({ "message": "a", "entity_id": null, "area_id": null });
     let wrong = hub.wrong("send_message", nobody).await;

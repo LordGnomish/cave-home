@@ -343,7 +343,7 @@ mod tests {
         drop(journal);
         assert_eq!(read(&scratch.path())?, ["a", "b", "c"]);
         assert!(!is_open_to_others(&scratch.path())?);
-        assert!(read(&scratch.folder.join("none"))?.is_empty());
+        assert_eq!(read(&scratch.folder.join("none"))?.len(), 0);
         Ok(())
     }
 

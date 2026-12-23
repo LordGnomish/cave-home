@@ -20,10 +20,10 @@ spec_sources     = [
 ported_at        = "2026-12-23"
 
 [ratios]
-# Counted, not estimated: 20 entries under [[spec_section]], 16 under
+# Counted, not estimated: 20 entries under [[spec_section]], 15 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio          = 0.56
-fill_ratio_basis    = "20 [[spec_section]] of 36 [[spec_section]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.57
+fill_ratio_basis    = "20 [[spec_section]] of 35 [[spec_section]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are our own, against devices written for them
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 
@@ -87,7 +87,7 @@ ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
 
 [[spec_section]]
 spec = "Values of the household and of the maker: boolean, number, text, enum; a button of the household"
-ours = "src/gen2/things.rs, src/gen2/target.rs, src/adapter.rs::Shelly::set_text"
+ours = "src/gen2/things.rs, src/gen2/target.rs"
 
 [[spec_section]]
 spec = "An update that is there"
@@ -120,11 +120,6 @@ note     = "A later item. Until then the household names the address of a device
 area     = "Starting it in `cave-home run`, with its settings"
 priority = "P1"
 note     = "A later item."
-
-[[unmapped]]
-area     = "A service of the home for a text"
-priority = "P2"
-note     = "It belongs into the hub. `Shelly::set_text` does it until then."
 
 [[unmapped]]
 area     = "`button` entities of the device itself: restart, calibrate, mute an alarm"
