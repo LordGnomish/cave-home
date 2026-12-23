@@ -1,0 +1,48 @@
+# What can be in your home, and what to write for it
+
+Each part of the home has a section in `configuration.yaml`, in the data folder
+`/var/lib/cave-home`. The sections have the names and the fields that they have
+in Home Assistant, wherever Home Assistant has them. A part that is not there is
+not missed, and the order does not matter. Where a part has a page of its own,
+its name leads there.
+
+| In your home | What to write |
+| ------------ | ------------- |
+| Lamps, plugs and blinds with Tasmota | nothing: they [sign in](../../README.md#from-a-fresh-box-to-the-first-lamp) at your home |
+| Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
+| KNX | `knx:` |
+| [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
+| Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
+| What has happened | `recorder:` |
+| Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
+
+## Passwords
+
+A password, a key or a code can stand in a file next to it, `secrets.yaml`, so
+that you can show somebody your settings without them:
+
+```yaml
+# secrets.yaml
+address_of_the_interface: 192.0.2.20
+```
+
+```yaml
+knx:
+  tunneling:
+    host: !secret address_of_the_interface
+  light:
+    - name: Hall
+      address: 1/0/1
+```
+
+What stands in `secrets.yaml` is in no line of the log and in no message.
+
+## After a change
+
+The first command says what to correct, with the file and the line, and what
+your home does not know yet. The second one starts your home again.
+
+```sh
+sudo cave-home check-config
+sudo systemctl restart cave-home
+```
