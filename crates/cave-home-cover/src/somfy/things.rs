@@ -586,8 +586,7 @@ fn features(device: &Device, kind: &Kind) -> u32 {
         | has(opens, can::OPEN_TILT)
         | has(closes, can::CLOSE_TILT)
         | has(turns, can::SET_TILT_POSITION);
-    // One with a single button is stopped by the next press.
-    if features & can::OPEN != 0 && kind.open != ONE_BUTTON {
+    if features & can::OPEN != 0 {
         features |= has(Some("stop"), can::STOP);
     }
     if features & can::OPEN_TILT != 0 {
