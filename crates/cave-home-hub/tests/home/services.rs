@@ -514,6 +514,7 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
 
 const SERVICES: &[&str] = &[
     "alarm_control_panel.alarm_arm_away",
+    "alarm_control_panel.alarm_arm_custom_bypass",
     "alarm_control_panel.alarm_arm_home",
     "alarm_control_panel.alarm_arm_night",
     "alarm_control_panel.alarm_arm_vacation",

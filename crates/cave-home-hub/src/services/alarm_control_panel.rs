@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `alarm_control_panel`: `alarm_disarm`, `alarm_arm_home`, `alarm_arm_away`,
-//! `alarm_arm_night`, `alarm_arm_vacation` and `alarm_trigger`, each with the
-//! `code` that somebody has typed
+//! `alarm_arm_night`, `alarm_arm_vacation`, `alarm_arm_custom_bypass` and
+//! `alarm_trigger`, each with the `code` that somebody has typed
 //! (`components/alarm_control_panel/__init__.py`).
 //!
 //! An alarm is only armed with a code, unless it says that it wants none
@@ -10,7 +10,9 @@
 
 use super::{Choose, Kind, Service};
 use crate::command::{Alarm, Code};
-use crate::feature::alarm_control_panel::{ARM_AWAY, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER};
+use crate::feature::alarm_control_panel::{
+    ARM_AWAY, ARM_CUSTOM, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
+};
 use crate::service::{Field, Fields};
 use crate::{Command, ControlError};
 use serde_json::Value;
@@ -31,6 +33,9 @@ pub const ALARM: Kind = Kind {
         }),
         with_code("alarm_arm_vacation", &[ARM_VACATION], |fields| {
             read(Alarm::ArmVacation, fields)
+        }),
+        with_code("alarm_arm_custom_bypass", &[ARM_CUSTOM], |fields| {
+            read(Alarm::ArmCustom, fields)
         }),
         with_code("alarm_trigger", &[TRIGGER], |fields| {
             read(Alarm::Trigger, fields)

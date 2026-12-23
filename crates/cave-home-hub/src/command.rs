@@ -576,6 +576,9 @@ pub enum Alarm {
     ArmAway,
     ArmNight,
     ArmVacation,
+    /// Without some of its sensors. Which ones, somebody has told the alarm
+    /// itself.
+    ArmCustom,
     /// Sound it.
     Trigger,
 }

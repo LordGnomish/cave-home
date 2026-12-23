@@ -149,7 +149,7 @@ upstream = "homeassistant/components/siren/__init__.py::{async_setup,process_tur
 ours     = "src/services/siren.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/alarm_control_panel/__init__.py::{async_setup,AlarmControlPanelEntity.check_code_arm_required} — arm for four occasions, disarm, sound it, each with the code that somebody has typed"
+upstream = "homeassistant/components/alarm_control_panel/__init__.py::{async_setup,AlarmControlPanelEntity.check_code_arm_required} — arm for four occasions or without some of the sensors, disarm, sound it, each with the code that somebody has typed"
 ours     = "src/services/alarm_control_panel.rs. The code is left out of the event of the call, as that for a lock"
 
 [[mapped]]
@@ -243,7 +243,7 @@ priority = "phase-1b"
 note     = "Entities of any domain can be added and report. A kind that is added is a new kind of Command, which changes nothing for the adapters there are."
 
 [[unmapped]]
-area     = "What some of the kinds can do besides: lists of media (media_player.browse_media, search_media) and `extra` for the program of one maker; a robot that is sent to a room or gets a command of its maker (vacuum.clean_area, send_command); an alarm that is armed without some of its sensors; a version of the software that nobody wants (update.skip, clear_skipped)"
+area     = "What some of the kinds can do besides: lists of media (media_player.browse_media, search_media) and `extra` for the program of one maker; a robot that is sent to a room or gets a command of its maker (vacuum.clean_area, send_command); a version of the software that nobody wants (update.skip, clear_skipped)"
 priority = "phase-2"
 note     = "Refused by name. The last one asks nothing of a device: the home would have to remember it."
 

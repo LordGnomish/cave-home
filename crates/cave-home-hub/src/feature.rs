@@ -187,6 +187,8 @@ pub mod alarm_control_panel {
     pub const ARM_AWAY: u32 = 2;
     pub const ARM_NIGHT: u32 = 4;
     pub const TRIGGER: u32 = 8;
+    /// Without some of its sensors, for `alarm_arm_custom_bypass`.
+    pub const ARM_CUSTOM: u32 = 16;
     pub const ARM_VACATION: u32 = 32;
 }
 
