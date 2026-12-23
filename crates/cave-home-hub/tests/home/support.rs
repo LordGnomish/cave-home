@@ -4,7 +4,7 @@
 
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Context, Control, ControlError, DeviceInfo, Event, EventOrigin,
-    Home, HomeConfig, NewEntity,
+    HassError, Home, HomeConfig, NewEntity,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -112,6 +112,68 @@ impl Control for Notes {
 pub fn notes() -> (Option<Arc<dyn Control>>, UnboundedReceiver<Command>) {
     let (sender, asked) = unbounded_channel();
     (Some(Arc::new(Notes(sender))), asked)
+}
+
+/// A home with one device in it.
+pub struct OneDevice {
+    pub home: Home,
+    pub id: String,
+    /// What it is asked for.
+    pub asked: UnboundedReceiver<Command>,
+    _scratch: Scratch,
+}
+
+impl OneDevice {
+    /// The device is a `domain`.
+    pub fn new(domain: &str) -> Result<Self, TestError> {
+        let scratch = Scratch::new()?;
+        let home = scratch.home()?;
+        let (control, asked) = notes();
+        let id = home.add_entity(entity(domain, "1", "Thing"), control)?;
+        Ok(Self {
+            home,
+            id,
+            asked,
+            _scratch: scratch,
+        })
+    }
+
+    /// The device says that it is `state`, and what is in `looks`.
+    pub fn says(&self, state: &str, looks: &Value) -> TestResult {
+        let looks = looks.as_object().into_iter().flatten();
+        let looks = looks.map(|(name, value)| (name.clone(), value.clone()));
+        Ok(self.home.report(&self.id, state, looks.collect())?)
+    }
+
+    /// Call `service` of its domain with `data` for it.
+    pub async fn call(&self, service: &str, data: &Value) -> Result<(), HassError> {
+        let domain = self.id.split_once('.').map_or("", |(domain, _)| domain);
+        let mut data = data.clone();
+        data["entity_id"] = self.id.as_str().into();
+        let services = self.home.services();
+        let answer = services.call(domain, service, Some(data), None, false);
+        answer.await.map(drop)
+    }
+
+    /// The same. Returns the one thing the device was asked for.
+    pub async fn asks(&mut self, service: &str, data: &Value) -> Result<Command, TestError> {
+        self.call(service, data).await?;
+        let command = self.asked.try_recv()?;
+        assert!(self.asked.is_empty(), "{service} {data}: there is more");
+        Ok(command)
+    }
+
+    /// The same for a call that is refused, without the device being asked.
+    /// Returns why.
+    pub async fn refuses(&self, service: &str, data: &Value) -> Result<String, TestError> {
+        let answer = self.call(service, data).await;
+        assert!(self.asked.is_empty(), "{service} {data}: it was asked");
+        match answer {
+            Ok(()) => Err(format!("{service} {data} was not refused").into()),
+            Err(HassError::ServiceValidationError(why) | HassError::Other(why)) => Ok(why),
+            Err(other) => Err(format!("{service} {data}: {other}").into()),
+        }
+    }
 }
 
 /// Wait until the automation `id` has run `times` times and can run again.
