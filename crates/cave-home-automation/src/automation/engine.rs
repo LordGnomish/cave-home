@@ -7,9 +7,14 @@
 //! - condition list evaluated in declaration order,
 //! - action sequence executed via [`crate::script::Script`].
 //!
+//! A rule runs once at a time (`mode: single`, the default of Home Assistant
+//! and the only mode there is here): a trigger that reacts while the rule is
+//! still running, in a delay for instance, does not start it again.
+//!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -61,6 +66,24 @@ pub struct Automation {
     pub last_triggered: Option<time::OffsetDateTime>,
     pub run_count: u64,
     pub error_count: u64,
+}
+
+/// The one run a rule has at a time. It ends when this is dropped, however
+/// the run ends.
+struct Run(Arc<AtomicBool>);
+
+impl Run {
+    /// A run of the rule `running` belongs to, or `None` while there is one.
+    fn start(running: &Arc<AtomicBool>) -> Option<Self> {
+        let busy = running.swap(true, Ordering::SeqCst);
+        (!busy).then(|| Self(running.clone()))
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Handle returned from [`AutomationEngine::register`]. Dropping it
@@ -126,6 +149,7 @@ impl AutomationEngine {
             .write()
             .insert(config.id.clone(), automation);
 
+        let running = Arc::new(AtomicBool::new(false));
         let mut handles = Vec::new();
         for trigger in config.triggers {
             let event_type = trigger
@@ -133,6 +157,7 @@ impl AutomationEngine {
                 .unwrap_or(MATCH_ALL)
                 .to_owned();
             let watch = Watch::new(trigger, &self.sm);
+            let running = running.clone();
             let id = config.id.clone();
             let automations = self.automations.clone();
             let sm = self.sm.clone();
@@ -153,6 +178,14 @@ impl AutomationEngine {
                 if !conditions.iter().all(|c| c.evaluate(&sm).unwrap_or(false)) {
                     return;
                 }
+                let Some(run) = Run::start(&running) else {
+                    tracing::warn!(
+                        target: "cave_home_automation::engine",
+                        automation = %id,
+                        "the automation is still running and is not started again"
+                    );
+                    return;
+                };
                 let rctx =
                     ScriptContext::new(sm.clone(), services.clone(), bus.clone(), scenes.clone());
                 let script = Script::new(alias.clone(), actions.clone());
@@ -160,6 +193,7 @@ impl AutomationEngine {
                 let automations_for_count = automations.clone();
                 let id_for_count = id.clone();
                 tokio::spawn(async move {
+                    let _run = run;
                     match script.run(&rctx, Some(context)).await {
                         Ok(()) => {
                             if let Some(a) = automations_for_count.write().get_mut(&id_for_count) {
