@@ -31,6 +31,8 @@ pub struct Files {
 pub struct Pair {
     pub(crate) shown: Arc<CertifiedKey>,
     names: Vec<Name>,
+    /// Who has signed it, as it stands there, in DER.
+    issuer: Vec<u8>,
     begins: OffsetDateTime,
     ends: OffsetDateTime,
 }
@@ -92,6 +94,7 @@ impl Pair {
             validity.not_after.to_datetime(),
         );
         let names = names_in(&read);
+        let issuer = read.issuer().as_raw().to_vec();
         let shown = CertifiedKey::from_der(chain.to_vec(), key, &provider());
         let shown = shown.map_err(|error| match error {
             rustls::Error::InconsistentKeys(_) => Trouble::Different {
@@ -103,6 +106,7 @@ impl Pair {
         Ok(Self {
             shown: Arc::new(shown),
             names,
+            issuer,
             begins,
             ends,
         })
@@ -118,6 +122,10 @@ impl Pair {
     #[must_use]
     pub fn certificate(&self) -> &[u8] {
         self.shown.cert.first().map_or(&[], |first| first.as_ref())
+    }
+
+    pub(crate) fn issuer(&self) -> &[u8] {
+        &self.issuer
     }
 
     pub(crate) const fn begins(&self) -> OffsetDateTime {

@@ -25,9 +25,13 @@ const BEFORE_THE_END: Duration = Duration::days(30);
 /// It begins this long ago, for phones whose clock is behind.
 const BEFORE_NOW: Duration = Duration::days(1);
 
-/// The year in which the first hub had this program. One without a battery for its
-/// clock starts in 1970, and has the right date when it has asked in the network.
-const FIRST_YEAR: i32 = 2026;
+/// So long lasts one that a hub makes before it knows the date: as long as Apple
+/// allows, less a day. A hub without the internet may never know it.
+const LASTS_WITHOUT_A_DATE: Duration = Duration::days(824);
+
+/// No hub has had this program before this day. One without a battery for its clock
+/// starts in 1970, and has the right date when it has asked in the network.
+const FIRST_DAY: (i32, u8, u8) = (2026, 12, 1);
 
 /// The authority of the home, and the certificate that the hub has from it.
 pub struct Own {
@@ -62,10 +66,13 @@ impl Own {
             certificate: folder.join(CERTIFICATE),
             key: path,
         };
+        // One from an authority that the household has replaced is known to no phone.
+        let current = Pair::read(&files).ok();
+        let current = current.filter(|current| authority.has_signed(current));
         Ok(Self {
             authority,
             key,
-            current: Pair::read(&files).ok(),
+            current,
             folder: Some(folder),
             left_out: Vec::new(),
         })
@@ -109,21 +116,28 @@ impl Own {
             ));
         }
         self.left_out = left_out;
-        let first = date_time_ymd(FIRST_YEAR, 1, 1);
+        let (year, month, day) = FIRST_DAY;
+        let first = date_time_ymd(year, month, day);
         let has_no_date = first > now;
         let now = OffsetDateTime::from(now).max(first);
         if let Some(current) = &self.current {
-            let mut has = current.names().to_vec();
-            has.sort();
+            // It may have more: after a power cut the hub is often there before its
+            // router, and has no address for a while.
+            let has_all = names.iter().all(|name| current.names().contains(name));
             let is_in_time = current.begins() <= now && now < current.ends() - BEFORE_THE_END;
-            if has == names && (is_in_time || has_no_date) {
+            if has_all && (is_in_time || has_no_date) {
                 return Ok(current.clone());
             }
         }
         let begins = now - BEFORE_NOW;
+        let lasts = if has_no_date {
+            LASTS_WITHOUT_A_DATE
+        } else {
+            LASTS
+        };
         let made = self
             .authority
-            .sign(&self.key, &names, [begins, begins + LASTS])?;
+            .sign(&self.key, &names, [begins, begins + lasts])?;
         let folder = self.folder.clone().unwrap_or_default();
         let files = Files {
             certificate: folder.join(CERTIFICATE),

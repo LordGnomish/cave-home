@@ -102,7 +102,8 @@ makes it smaller.
 8. **Under which name.** The hub knows its addresses, its name, the names in the
    certificate, and those in `internal_url` and `external_url`. A page of somebody
    else can have its own name lead to the hub; it is a name the hub does not know.
-   As soon as the household has written one of its names down, a request for an
+   As soon as the household has written down a name in the internet, or brought a
+   certificate, a request for an
    unknown one is refused, with a page that says what to do. Until then it is
    answered, and the log says it: a home behind a proxy would be locked out by the
    update otherwise. An address of numbers is always fine, because no page can have

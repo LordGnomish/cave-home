@@ -110,8 +110,8 @@ homeassistant:
 
 Your home knows its addresses, its name, names that only exist inside a home such as
 `raspberrypi.local`, those in your certificate, and what you write after
-`internal_url` and `external_url`. As soon as you have written one, or brought a
-certificate, it shows its page under no other name in the internet. Its address always
+`internal_url` and `external_url`. As soon as you have written one from the internet,
+such as `home.example.org`, or brought a certificate, it shows its page under no other name in the internet. Its address always
 works. Before that it answers, and the log says under which name.
 
 ## Another port

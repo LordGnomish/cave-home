@@ -8,6 +8,7 @@ use crate::constraints::{Constraints, OID};
 use crate::files::{self, FOLDER};
 use crate::fingerprint;
 use crate::name::Name;
+use crate::pair::Pair;
 use crate::trouble::Trouble;
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, CustomExtension, DnType,
@@ -192,6 +193,12 @@ impl Authority {
         title_of(&self.key)
     }
 
+    /// Whether it has signed `pair`, as far as that one says.
+    pub(crate) fn has_signed(&self, pair: &Pair) -> bool {
+        let read = X509Certificate::from_der(&self.certificate);
+        read.is_ok_and(|(_, own)| own.subject().as_raw() == pair.issuer())
+    }
+
     /// By which a person can tell that it is the right one.
     #[must_use]
     pub fn fingerprint(&self) -> String {
@@ -215,6 +222,8 @@ fn params_of(key: &KeyPair) -> CertificateParams {
         .push(DnType::CommonName, title_of(key));
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    // Without this it would be one for everything a certificate can be for.
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let [begins, ends] = YEARS.map(|year| date_time_ymd(year, 1, 1));
     params.not_before = begins;
     params.not_after = ends;

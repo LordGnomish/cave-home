@@ -101,8 +101,10 @@ impl Encryption {
     fn tell_the_page(&self, place: &Place) {
         let mut names = names_of_the_home(&self.written, &self.bound);
         let of_the_certificate = self.certificates.names_of_the_household();
-        // Whoever has written one name down has written them all.
-        let are_all = !self.written.is_empty() || !of_the_certificate.is_empty();
+        // Whoever has written down one name of the internet has written them all. One
+        // that is only for the home says nothing about how it is called outside.
+        let is_for_all = |name: &Name| !name.is_only_in_a_home();
+        let are_all = self.written.iter().any(is_for_all) || !of_the_certificate.is_empty();
         names.extend(of_the_certificate);
         self.known.are_now(Known {
             names,
