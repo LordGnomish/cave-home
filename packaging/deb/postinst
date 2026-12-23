@@ -18,13 +18,17 @@ systemd-sysusers cave-home.conf
 
 # The settings belong to the household. They are no "conffile": an update
 # would stop with a question whenever both sides have changed it.
-if [ "$1" = configure ] && [ ! -e /etc/default/cave-home ]; then
+# An empty file is one for which there was no room on the disk.
+if [ "$1" = configure ] && [ ! -s /etc/default/cave-home ]; then
     install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home
 fi
 
 # Start with the computer. An update changes nothing here: this does not bring
-# back what somebody has switched off.
-deb-systemd-helper enable cave-home.service >/dev/null
+# back what somebody has switched off. A unit that is masked cannot be enabled.
+is_enabled=$(systemctl is-enabled cave-home.service 2>/dev/null || true)
+if [ "$is_enabled" != masked ]; then
+    deb-systemd-helper enable cave-home.service >/dev/null
+fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
@@ -33,7 +37,12 @@ if [ -d /run/systemd/system ]; then
     deb-systemd-invoke restart cave-home.service >/dev/null || true
 fi
 
-if [ "$1" = configure ] && [ -z "$2" ]; then
+if [ "$is_enabled" = masked ]; then
+    echo "Your home is installed and does not start, because somebody has locked it on"
+    echo "this computer before. These lines unlock and start it:"
+    echo "  sudo systemctl unmask cave-home"
+    echo "  sudo systemctl enable --now cave-home"
+elif [ "$1" = configure ] && [ -z "$2" ]; then
     echo "Your home is installed. It starts now, and whenever this computer starts."
 fi
 
