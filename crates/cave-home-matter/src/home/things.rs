@@ -213,7 +213,8 @@ impl Things {
         let gone: Vec<Key> = self.entities.keys().copied().collect();
         for key in gone.into_iter().filter(|key| !there.contains(key)) {
             if let Some(entity) = self.entities.remove(&key) {
-                unless_stopped(&entity.own.remove())?;
+                // A bridge may give its number to another one later.
+                unless_stopped(&entity.own.forget())?;
             }
         }
         if !self.is_tidy {
@@ -355,7 +356,7 @@ impl Things {
         let name = |one: &OwnEntity| (one.domain().to_owned(), one.unique_id().to_owned());
         let own: BTreeSet<_> = self.entities.values().map(|one| name(&one.own)).collect();
         for known in self.known().filter(|one| !own.contains(&name(one))) {
-            unless_stopped(&known.remove())?;
+            unless_stopped(&known.forget())?;
         }
         Ok(())
     }
@@ -367,7 +368,7 @@ impl Things {
     pub fn remove(&mut self) -> Result<(), Refused> {
         self.entities.clear();
         for known in self.known() {
-            unless_stopped(&known.remove())?;
+            unless_stopped(&known.forget())?;
         }
         Ok(())
     }

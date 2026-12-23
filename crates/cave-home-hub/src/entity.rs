@@ -121,6 +121,18 @@ impl OwnEntity {
         self.with_id(|id| self.home.take_out(id, Known::set_aside))
     }
 
+    /// Take it out of the home for good, with nothing of it remembered.
+    ///
+    /// This is for something whose unique id another thing may get: a bridge can
+    /// give the number of a lamp that has left it to the next one, and that is
+    /// not to have the name, the room and the rules of the first.
+    ///
+    /// # Errors
+    /// As for [`remove`](Self::remove).
+    pub fn forget(&self) -> Result<(), Refused> {
+        self.with_id(|id| self.home.remove_entity(id))
+    }
+
     /// Do `what` with its entity id, which nobody changes meanwhile.
     fn with_id(&self, what: impl FnOnce(&str) -> Result<(), Refused>) -> Result<(), Refused> {
         let _turn = self.home.inner.turn()?;
@@ -277,7 +289,8 @@ impl Home {
     /// Remove an entity for good: its state, its id, its name and its room,
     /// and its device if that has no other. This is for a person who wants it
     /// out of the home, so nothing of it is remembered, and if it is added
-    /// again it is a new one. An adapter uses [`OwnEntity::remove`].
+    /// again it is a new one. An adapter uses [`OwnEntity::remove`], or
+    /// [`OwnEntity::forget`].
     ///
     /// # Errors
     /// [`Refused::NoEntity`]
