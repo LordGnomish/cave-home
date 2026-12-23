@@ -215,6 +215,16 @@ impl NetworkWire {
         }
     }
 
+    /// The devices on the Wi-Fi at this moment without those of the guests: what
+    /// somebody of the family may carry.
+    pub async fn on_the_wifi(&self) -> Result<Vec<Device>> {
+        self.station.client.ensure_session().await?;
+        match self.list("stat/sta").await {
+            Err(refused) => Err(self.why(refused).await),
+            Ok((active, _)) => Ok(active.iter().filter_map(carried).collect()),
+        }
+    }
+
     async fn everything(&self) -> Result<NetworkAll> {
         let (active, known, wifi) = tokio::join!(
             self.list_if(self.has_devices, "stat/sta"),
@@ -730,6 +740,22 @@ fn seconds() -> i64 {
 /// The MAC address in `value`.
 fn address(value: &Value) -> Option<MacAddress> {
     value.as_str()?.parse().ok()
+}
+
+/// A device in the list of those that are connected, `None` if it has a cable or is
+/// that of a guest.
+fn carried(active: &Value) -> Option<Device> {
+    if active["is_wired"] != json!(false) || active["is_guest"] == json!(true) {
+        return None;
+    }
+    let address = address(&active["mac"])?;
+    let fields = active.as_object()?;
+    let mut names = ["name", "hostname"].into_iter();
+    let name = names.find_map(|name| one_line(text(fields, name)?));
+    Some(Device {
+        name: name.unwrap_or_else(|| nameless(address, Language::English)),
+        address,
+    })
 }
 
 /// A Wi-Fi the console tells about, with its id. Its password is left out.

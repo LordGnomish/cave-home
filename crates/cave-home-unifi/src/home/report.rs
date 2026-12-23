@@ -125,7 +125,7 @@ impl Report {
         self.status.send_replace(LineStatus::Away(trouble));
         if self.said != Some(trouble) {
             self.said = Some(trouble);
-            tracing::warn!(target: "cave_home_unifi", "{}", self.sentence(trouble));
+            tracing::warn!(target: "cave_home_unifi", "{}", self.sentence(trouble, false));
         }
     }
 
@@ -159,29 +159,51 @@ impl Report {
         }
     }
 
-    fn sentence(&self, trouble: Trouble) -> String {
-        let address = &self.address;
-        let (name, missing) = (self.application.name(), self.application.missing());
+    /// What is the matter with the console, for somebody who has asked it once and
+    /// waits for the answer: nobody goes on trying, and the home knows what it knew
+    /// before.
+    pub fn answer(&self, error: &UnifiError) -> String {
+        self.sentence(self.kind(error), true)
+    }
+
+    /// `is_answer`: it is not for the log ([`answer`](Self::answer)).
+    fn sentence(&self, trouble: Trouble, is_answer: bool) -> String {
+        let console = format!("your UniFi console at `{}`", self.address);
+        let name = self.application.name();
+        let (lost, again) = if is_answer {
+            (String::new(), "try it again in a few minutes")
+        } else {
+            let missing = self.application.missing();
+            let lost = format!(", so your home does not know {missing}");
+            (lost, "your home tries it again after a few minutes")
+        };
         match trouble {
-            Trouble::NoAnswer => format!(
-                "your UniFi console at `{address}` does not answer, so your home does not know \
-                 {missing}; it goes on trying"
+            Trouble::NoAnswer if is_answer => format!(
+                "{console} does not answer; is that its address, and is it switched on? It needs \
+                 a few minutes to start"
             ),
+            Trouble::NoAnswer => format!("{console} does not answer{lost}; it goes on trying"),
             Trouble::NotSignedIn => format!(
-                "your UniFi console at `{address}` does not accept the name and the password, or \
-                 the key, that your home has for {name}, so it does not know {missing}; check them \
-                 in the settings of your home. If they are right, the console was only starting: \
-                 your home tries again after a few minutes"
+                "{console} does not accept the name and the password, or the key, that your home \
+                 has for {name}{lost}; check them in the settings of your home. If they are \
+                 right, the console was only starting: {again}"
             ),
             Trouble::SecondFactor => format!(
-                "the account that your home has for your UniFi console at `{address}` asks for a \
-                 second factor, and your home cannot give one, so it does not know {missing}; make \
-                 an account for your home there that can only be used in your house and has none"
+                "the account that your home has for {console} asks for a second factor, and your \
+                 home cannot give one{lost}; make an account for your home there that can only \
+                 be used in your house and has none"
             ),
-            Trouble::TooManyAttempts => format!(
-                "your UniFi console at `{address}` wants to be left alone for a while, because \
-                 there were too many attempts to sign in; your home tries again later"
-            ),
+            Trouble::TooManyAttempts => {
+                let again = if is_answer {
+                    "try it again in a quarter of an hour"
+                } else {
+                    "your home tries again later"
+                };
+                format!(
+                    "{console} wants to be left alone for a while, because there were too many \
+                     attempts to sign in; {again}"
+                )
+            }
             Trouble::OtherCertificate(found) => {
                 let (than, then) = self.file.as_ref().map_or_else(
                     || {
@@ -191,26 +213,29 @@ impl Report {
                     |file| ("before", format!("delete the file `{}`", file.display())),
                 );
                 format!(
-                    "the console at `{address}` cannot show that it is your UniFi console: its \
+                    "the console at `{}` cannot show that it is your UniFi console: its \
                      certificate is another one than {than}, so your home does not talk to it. If \
                      you have replaced it or set it up anew, {then} and start your home again. The \
-                     new certificate has the fingerprint {found}"
+                     new certificate has the fingerprint {found}",
+                    self.address
                 )
             }
             Trouble::NotAllowed => format!(
-                "the name or the key that your home has for your UniFi console at `{address}` may \
-                 not use {name}, so your home does not know {missing}; allow it in the settings of \
-                 the console"
+                "the name or the key that your home has for {console} may not use {name}{lost}; \
+                 allow it in the settings of the console"
             ),
             Trouble::NoSuchSite => format!(
-                "your UniFi console at `{address}` does not have the site that the settings of your \
-                 home name, so your home does not know {missing}; leave `site` out if you have \
-                 only one"
+                "{console} does not have the site that the settings of your home name{lost}; \
+                 leave `site` out if you have only one"
             ),
-            Trouble::NotThere => format!(
-                "your UniFi console at `{address}` does not have {name}, or {name} is starting; \
-                 your home goes on trying"
-            ),
+            Trouble::NotThere => {
+                let again = if is_answer {
+                    again
+                } else {
+                    "your home goes on trying"
+                };
+                format!("{console} does not have {name}, or {name} is starting; {again}")
+            }
         }
     }
 }

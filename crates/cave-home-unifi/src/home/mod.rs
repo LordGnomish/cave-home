@@ -47,7 +47,8 @@
 //! # Who is followed
 //!
 //! Nobody, until the settings name a phone ([`NetworkSettings::follow`]). To be
-//! on the Wi-Fi is not to agree to that. Of every other device the home keeps
+//! on the Wi-Fi is not to agree to that. [`on_the_wifi`] shows a person whom there
+//! is to choose from. Of every other device the home keeps
 //! nothing: it is not in its states, nor in [`FILE_NAME`], nor in the log.
 //! Whoever is taken out of the settings is gone with the next start. A home that
 //! wants no more than the switch for the guests does not even ask who is there.
@@ -74,6 +75,7 @@
 
 mod access;
 mod address;
+mod choosing;
 mod console;
 mod hands;
 mod line;
@@ -87,6 +89,7 @@ mod words;
 
 pub use access::MAX_DOORS;
 pub use address::{MacAddress, NoMacAddress};
+pub use choosing::on_the_wifi;
 pub use memory::{FILE_NAME, remembered_certificate};
 pub use network::LONGEST_AWAY_AFTER;
 pub use pictures::{Picture, PictureError, Pictures};
