@@ -234,14 +234,15 @@ async fn a_position_that_is_none_is_not_shown() -> TestResult {
 #[tokio::test]
 async fn a_blind_that_never_answers_is_unknown() -> TestResult {
     let url = "rts://1234-1234-1234/1";
-    let house = House::with(vec![device(
+    let mut kitchen = device(
         url,
         "Kitchen",
         ["RollerShutter", "UpDownRollerShutter"],
         &["open", "close", "stop", "my"],
         &[],
-    )])
-    .await?;
+    );
+    kitchen["definition"]["commands"][0]["nparams"] = json!(1);
+    let house = House::with(vec![kitchen]).await?;
     let id = "cover.kitchen";
     assert_eq!(house.state(id), "unknown");
     assert_eq!(house.attribute(id, "assumed_state"), json!(true));
@@ -296,10 +297,68 @@ pub fn as_awning(config: &mut SomfyConfig, label: &str) {
     config.wishes.insert(label.to_owned(), wish);
 }
 
-/// A motor that knows only up and down, and may move anything.
+/// A motor that knows only up and down, and may move anything. These are the
+/// commands of a real one, in the recordings of Home Assistant 2026.12.3
+/// (`tests/components/overkiz/fixtures/setup`).
 pub fn motor(url: &str, label: &str) -> Value {
-    let commands = ["open", "close", "stop", "my"];
+    let commands = ["up", "down", "stop"];
     device(url, label, ["Generic", "RTSGeneric"], &commands, &[])
+}
+
+/// The box says how many parameters a command takes. The last one of a motor
+/// with RTS is how long the box waits, and some have none.
+#[tokio::test]
+async fn a_motor_gets_no_parameter_that_it_does_not_take() -> TestResult {
+    let mut takes = motor("rts://1234-1234-1234/1", "One");
+    for command in takes["definition"]["commands"]
+        .as_array_mut()
+        .ok_or("no commands")?
+    {
+        command["nparams"] = json!(1);
+    }
+    let house = House::with(vec![takes, motor("rts://1234-1234-1234/2", "Two")]).await?;
+    house
+        .call("cover.open_cover", "cover.one", Value::Null)
+        .await?;
+    house
+        .call("cover.open_cover", "cover.two", Value::Null)
+        .await?;
+    let orders = house.tahoma.orders();
+    let orders: Vec<_> = orders.iter().map(|one| (&*one.1, one.2.clone())).collect();
+    assert_eq!(orders, [("up", json!([0])), ("up", json!([]))]);
+    house.stop().await
+}
+
+/// Two kinds of motors say "open" when they are closed. Their position is right.
+#[tokio::test]
+async fn an_awning_that_is_in_is_closed_whatever_else_it_says() -> TestResult {
+    let states = [
+        ("core:DeploymentState", json!(0)),
+        ("core:OpenClosedState", json!("open")),
+    ];
+    let house = House::with(vec![
+        device(
+            AWNING,
+            "Terrace awning",
+            ["Awning", "PositionableHorizontalAwningUno"],
+            &["deploy", "undeploy", "stop", "setDeployment"],
+            &states,
+        ),
+        device(
+            "io://1234-1234-1234/5",
+            "Hall",
+            ["RollerShutter", "PositionableRollerShutterUno"],
+            &MOVES,
+            &[
+                ("core:ClosureState", json!(100)),
+                ("core:OpenClosedState", json!("open")),
+            ],
+        ),
+    ])
+    .await?;
+    assert_eq!(house.state("cover.terrace_awning"), "closed");
+    assert_eq!(house.state("cover.hall"), "closed");
+    house.stop().await
 }
 
 /// "Down" lets an awning out, and "up" brings it in.
@@ -321,7 +380,7 @@ async fn an_awning_on_a_motor_nobody_knows_comes_in_when_it_closes() -> TestResu
         house.call(service, id, Value::Null).await?;
     }
     let commands = house.tahoma.commands();
-    assert_eq!(commands, ["open", "close", "stop", "close", "open"]);
+    assert_eq!(commands, ["up", "down", "stop", "down", "up"]);
     house.stop().await
 }
 

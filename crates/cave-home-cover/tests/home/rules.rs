@@ -124,7 +124,7 @@ async fn an_awning_on_a_motor_nobody_knows_comes_in_as_well() -> TestResult {
         .until("it comes in", || !house.tahoma.orders().is_empty())
         .await?;
     // "Up" is the way in.
-    assert_eq!(house.tahoma.commands(), ["open"]);
+    assert_eq!(house.tahoma.commands(), ["up"]);
     house.stop().await
 }
 
