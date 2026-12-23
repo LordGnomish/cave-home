@@ -4,7 +4,7 @@
 use cave_home_energy::testing::{TestHome, TestResult};
 use cave_home_energy::{Board, Kind, Thing};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Event, NewEntity,
+    Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Event, NewEntity, Refused,
 };
 use parking_lot::Mutex;
 use serde_json::json;
@@ -66,6 +66,11 @@ async fn only_what_has_changed_is_reported() -> TestResult {
     assert_eq!(home.state(id).as_deref(), Some("5"));
     let name = home.attribute(id, "friendly_name");
     assert_eq!(name, "Garage power");
+
+    // An adapter ends when the home has.
+    home.home.stop().await?;
+    assert_eq!(board.take_away("1_"), Err(Refused::Stopped));
+    assert_eq!(show(&mut board, &device, Some("6")), Err(Refused::Stopped));
     home.stop().await
 }
 
