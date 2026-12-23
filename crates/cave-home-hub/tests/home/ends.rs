@@ -45,7 +45,7 @@ fn home_with(
     scratch: &Scratch,
     actions: &Value,
 ) -> Result<(Home, TestClock, UnboundedReceiver<Command>), TestError> {
-    let hands = TestClock::at(datetime!(2027-06-01 21:00 UTC));
+    let hands = TestClock::at(datetime!(2021-06-01 21:00 UTC));
     let home = Home::prepare(scratch.config())?
         .with_clock(hands.clock())
         .start();

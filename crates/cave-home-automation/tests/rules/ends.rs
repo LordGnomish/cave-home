@@ -31,7 +31,7 @@ fn hall(minutes: u64) -> AutomationConfig {
 }
 
 fn home() -> Result<Home, Box<dyn std::error::Error>> {
-    let evening = datetime!(2026-12-24 20:00:00 +3);
+    let evening = datetime!(2021-12-24 20:00:00 +3);
     Home::at(evening, "Europe/Istanbul", &["light.on", "light.off"])
 }
 
@@ -121,7 +121,7 @@ async fn a_rule_that_is_replaced_ends() -> TestResult {
     pass(&home)?;
     assert_eq!(home.called().await, ["light.on"]);
     assert_eq!(home.moments(30 * MINUTE - 1).await, NOTHING);
-    assert_eq!(home.moments(1).await, ["2026-12-24 20:33:00 +03:00"]);
+    assert_eq!(home.moments(1).await, ["2021-12-24 20:33:00 +03:00"]);
     let hall = home.engine.get("hall").ok_or("the rule is there")?;
     assert_eq!(
         (hall.run_count, hall.error_count),

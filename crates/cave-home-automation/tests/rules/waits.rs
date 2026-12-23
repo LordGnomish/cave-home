@@ -215,7 +215,7 @@ async fn a_repetition_decides_again_each_time() -> TestResult {
 /// been busy in the meantime.
 #[tokio::test(start_paused = true)]
 async fn the_time_of_the_first_wait_counts_from_the_start() -> TestResult {
-    let hands = TestClock::at(datetime!(2026-12-24 18:00:00 +3));
+    let hands = TestClock::at(datetime!(2021-12-24 18:00:00 +3));
     let mut home = Home::by(hands.clock(), &["light.toggle"])?;
     let steps = vec![let_go(), call("light", "toggle")];
     home.add(rule("press", vec![becomes_on(BUTTON)], vec![], steps))?;
