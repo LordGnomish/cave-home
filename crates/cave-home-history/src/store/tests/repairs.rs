@@ -731,7 +731,8 @@ fn moves_late_states_and_power_cuts_together_leave_every_day_right() -> TestResu
                     2 => {
                         // One waits behind the other.
                         let one = history.rename(id, &away);
-                        one.and(history.rename(&away, id))
+                        let other = history.rename(&away, id);
+                        one.and(other)
                     }
                     _ => history.tidy(now, true),
                 };
