@@ -64,6 +64,14 @@ pub enum Function {
     Trigger = 0x0045,
     /// A scene — a saved set of device states activated as one.
     Scene = 0x4800,
+    /// The valve of a floor heating or a radiator.
+    HeatingActuator = 0x0027,
+    /// The valve of a cooling.
+    CoolingActuator = 0x0024,
+    /// One valve for heating and one for cooling.
+    HeatingCoolingActuator = 0x0029,
+    /// Measures how good the air is.
+    AirQualitySensor = 0x00bd,
     /// A wall switch for on and off.
     SwitchSensor = 0x0000,
     /// A wall switch that dims while it is held.
@@ -108,6 +116,10 @@ impl Function {
             0x001e | 0x001f | 0x0072 => Some(Self::DoorRinging),
             0x0045 => Some(Self::Trigger),
             0x4800..=0x4804 => Some(Self::Scene),
+            0x0027 => Some(Self::HeatingActuator),
+            0x0024 | 0x00e8 => Some(Self::CoolingActuator),
+            0x0029 | 0x00ea => Some(Self::HeatingCoolingActuator),
+            0x00bd | 0x00f3 | 0x0110 => Some(Self::AirQualitySensor),
             0x0000 | 0x005c | 0x1000..=0x1002 | 0x1008..=0x100c | 0x100f => {
                 Some(Self::SwitchSensor)
             }
@@ -135,6 +147,9 @@ impl Function {
             Self::DoorOpener => DeviceKind::Lock,
             Self::Trigger => DeviceKind::Button,
             Self::Scene => DeviceKind::Scene,
+            Self::HeatingActuator | Self::CoolingActuator | Self::HeatingCoolingActuator => {
+                DeviceKind::Valve
+            }
             Self::MovementDetector
             | Self::WindowDoorSensor
             | Self::BrightnessSensor
@@ -143,6 +158,7 @@ impl Function {
             | Self::WindSensor
             | Self::SmokeDetector
             | Self::CarbonMonoxideSensor
+            | Self::AirQualitySensor
             | Self::DoorRinging
             | Self::SwitchSensor
             | Self::DimmingSensor

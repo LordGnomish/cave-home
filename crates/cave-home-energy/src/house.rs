@@ -6,6 +6,7 @@ use crate::balance::{Answer, BatteryReading, House, Reading, Span};
 use crate::day::{Calendar, Day, DaySums};
 use crate::kept::Kept;
 use crate::shown::{Board, Kind, Lang, Name, Thing, number, read_number};
+use crate::slips::{PATIENCE, Slips};
 use cave_home_hub::{Attributes, DeviceInfo, Event, Home, Refused};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,10 +23,6 @@ use tokio::time::sleep;
 
 const LOG: &str = "cave_home_energy";
 const PLATFORM: &str = "energy";
-
-/// How long a part may be missing before the log says so. After a start the
-/// devices come one after the other.
-const PATIENCE: time::Duration = time::Duration::minutes(10);
 
 /// How long the powers may not add up before they are not known: when the sun
 /// comes out, one meter says so a few seconds before the other.
@@ -176,6 +173,8 @@ impl EnergyConfig {
 pub struct Energy {
     stop: oneshot::Sender<()>,
     running: JoinHandle<()>,
+    /// It ends when the sensors are in the home.
+    looked: Option<oneshot::Receiver<()>>,
 }
 
 impl Energy {
@@ -189,8 +188,22 @@ impl Energy {
         config.check()?;
         let runtime = Handle::try_current().map_err(|_| EnergyError::NoRuntime)?;
         let (stop, stopped) = oneshot::channel();
-        let running = runtime.spawn(run(config, home.clone(), stopped));
-        Ok(Self { stop, running })
+        let (look, looked) = oneshot::channel();
+        let running = runtime.spawn(run(config, home.clone(), stopped, look));
+        Ok(Self {
+            stop,
+            running,
+            looked: Some(looked),
+        })
+    }
+
+    /// Wait until its sensors are in the home. Rules that are read afterwards find
+    /// them.
+    pub async fn first_look(&mut self) {
+        if let Some(looked) = self.looked.take() {
+            // Without a word it has ended, and there is nothing to wait for.
+            let _ = looked.await;
+        }
     }
 
     /// Stop, and wait until nothing of it runs any more. Its sensors stay in
@@ -204,7 +217,13 @@ impl Energy {
     }
 }
 
-async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()>) {
+async fn run(
+    config: EnergyConfig,
+    home: Home,
+    mut stopped: oneshot::Receiver<()>,
+    looked: oneshot::Sender<()>,
+) {
+    let mut looked = Some(looked);
     let changed = Arc::new(Notify::new());
     let entities: BTreeSet<String> = config.entities().into_iter().cloned().collect();
     let teller = changed.clone();
@@ -221,6 +240,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
     let (mut kept, sums) = Kept::new(config.file.clone()).loaded().await;
     let mut keeper = Keeper {
         calendar: Calendar::of(home.clock()),
+        slips: Slips::since(home.clock().now()),
         board: Board::new(home, PLATFORM),
         config,
         sums,
@@ -231,6 +251,10 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
         if keeper.look().is_err() {
             // The home has stopped.
             break;
+        }
+        if let Some(looked) = looked.take() {
+            // Nobody may wait for it.
+            let _ = looked.send(());
         }
         kept = kept.saved_now_and_then(keeper.sums.clone()).await;
         tokio::select! {
@@ -258,6 +282,7 @@ struct Keeper {
     calendar: Calendar,
     board: Board,
     sums: Sums,
+    slips: Slips,
     /// Since when something is wrong, and whether the log says so.
     trouble: Option<(OffsetDateTime, bool)>,
     /// When the powers did add up last, by the unique id of their sensor.
@@ -278,6 +303,16 @@ impl Keeper {
     /// Look at the sensors, and show what follows from them.
     fn look(&mut self) -> Result<(), Refused> {
         let now = self.board.home().clock().now();
+        for slip in self
+            .slips
+            .find(self.board.home(), now, self.config.entities())
+        {
+            tracing::warn!(
+                target: LOG,
+                "your home has no `{slip}`, which you have named for its energy — `cave-home devices` \
+                 shows what your sensors are called"
+            );
+        }
         self.look_at_power(now)?;
         if let Some(day) = self.calendar.day(now, 0) {
             self.look_at_day(now, &day)?;

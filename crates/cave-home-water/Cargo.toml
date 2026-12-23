@@ -6,12 +6,41 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-water — irrigation + leak detection + smart water-meter; upstream: HA OpenSprinkler integration + HA M-Bus/Modbus water-meter integrations; port method: spec-based (decision engine) + first-party (leak/flow detection) (ADR-013)"
+description = "cave-home-water — the garden is watered: OpenSprinkler controllers in the home, and plain logic for watering and leaks (ADR-013)"
 
 [package.metadata.cave-home]
-upstream    = "home-assistant/core (opensprinkler, mbus, modbus integrations)"
-port-method = "spec-based (decision engine) + first-party (leak/flow detection)"
+# Home Assistant itself has no OpenSprinkler: how a valve, a number or a sensor
+# looks in a home is from its domains. What a controller says is from the public
+# documentation of its API; its firmware (GPL) was not read. See SOURCES.md.
+upstream    = "the API documentation of OpenSprinkler + home-assistant/core (valve, number, sensor)"
+port-method = "clean-room (OpenSprinkler) + first-party (decisions, flow)"
 adr         = "ADR-013"
+
+[dependencies]
+# The running home.
+cave-home-hub   = { path = "../cave-home-hub" }
+# The file with the durations belongs to whoever the data folder belongs to.
+cave-home-files = { path = "../cave-home-files" }
+parking_lot     = "0.12"
+serde           = { version = "1", features = ["derive"] }
+serde_json      = "1"
+thiserror       = "2"
+time            = { version = "0.3", features = ["formatting", "macros"] }
+tokio           = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing         = "0.1"
+# HTTP to one address in the house, as for the other devices there: no TLS, no
+# proxy of the system and no redirects.
+http-body-util  = "0.1"
+hyper           = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util      = { version = "0.1", default-features = false, features = ["tokio"] }
+# A controller takes the MD5 of its password and nothing else. It is of the same
+# project as the `sha2` that is in the program already.
+md-5            = "0.10"
+
+[dev-dependencies]
+# Rules from the text of a file.
+cave-home-automation = { path = "../cave-home-automation" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

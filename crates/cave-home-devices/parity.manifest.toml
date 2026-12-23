@@ -52,11 +52,11 @@ ours     = "src/tasmota/entities.rs::entities. The device has an identifier as w
 
 [[mapped]]
 upstream = "homeassistant/components/tasmota/discovery.py::_discover_entity — an entity for each output: a new one, one that has changed, one that is gone from the device and is removed"
-ours     = "src/tasmota/place.rs::Place::{introduce,remove_others}. What a device has comes from its answers and not from a message about its settings; the unique ids are this project's own"
+ours     = "src/tasmota/place.rs::Place::{introduce,remove_others}. What a device has comes from its answers and not from a message about its settings; the unique ids are this project's own. What is removed is a line in the log, and comes back as it was (cave-home-hub, src/removed.rs)"
 
 [[mapped]]
 upstream = "homeassistant/components/tasmota/entity.py::TasmotaAvailability — available as the last will says, and asked for its state when it is back"
-ours     = "src/tasmota/devices.rs::Devices::hear, src/tasmota/place.rs::Place::{leaves,show}. Other than there, the last state does not come back with the device"
+ours     = "src/tasmota/devices.rs::Devices::hear, src/tasmota/place.rs::Place::{leaves,hears,ask,show}. Other than there, the last state does not come back with the device, and after a last will whoever may still be there is asked"
 
 [[mapped]]
 upstream = "homeassistant/components/tasmota/entity.py::TasmotaOnOffEntity.state_updated — the state is what the device says"
@@ -167,6 +167,14 @@ designed_for = "Another topic, another device at the same topic, a device that w
 ours         = "tests/tasmota/places.rs"
 
 [[spec_test]]
+designed_for = "Two devices at one topic, one of which gets another one in every way the documentation allows, is cut off or has no power; three of them; two that swap their topics; a last will that somebody has cleared: whoever is still there is in the home and is heard"
+ours         = "tests/tasmota/shared.rs"
+
+[[spec_test]]
+designed_for = "A lamp that says for one connection that it has no light: its rules find it again, with its name and its room"
+ours         = "tests/tasmota/removed.rs"
+
+[[spec_test]]
 designed_for = "Commands: topic, payload, QoS and order; the right output; no brightness for what cannot be dimmed; a device nobody reaches; an order nobody waits for; a device that has just come back"
 ours         = "tests/tasmota/commands.rs"
 
@@ -175,7 +183,7 @@ designed_for = "Milestone M1: a switch at the wall toggles a lamp through an aut
 ours         = "tests/tasmota/rules.rs"
 
 [[spec_test]]
-designed_for = "The number of devices, and the sentences in the log: which, how often, and with nothing a device has said"
+designed_for = "The number of devices, and the sentences in the log: which, how often, and with nothing a device has said; a command that went nowhere; none about a device that is only switched off"
 ours         = "tests/tasmota/limits.rs, tests/tasmota/log.rs"
 
 [[spec_test]]
@@ -183,5 +191,5 @@ designed_for = "The end in every order: adapter, broker, home, dropped, in the m
 ours         = "tests/tasmota/ending.rs"
 
 [[spec_test]]
-designed_for = "With a clock that the test moves: when a device is asked again, and that nothing runs while there is nothing to ask"
+designed_for = "With a clock that the test moves: when a device is asked again, how long after a last will, and that nothing runs while there is nothing to ask"
 ours         = "tests/tasmota/quiet.rs"
