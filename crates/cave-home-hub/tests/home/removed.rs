@@ -131,6 +131,34 @@ fn what_an_adapter_has_the_home_forget_is_gone_for_good() -> TestResult {
     Ok(())
 }
 
+/// An adapter that has rooms of its own for its things asks for that: where a
+/// person has put something in the home, it stays.
+#[tokio::test]
+async fn an_adapter_can_ask_what_is_remembered() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut home = scratch.home()?;
+    let is_remembered = |home: &Home| {
+        let of = |platform, domain, unique_id| home.remembers(platform, domain, unique_id);
+        assert!(!of("other", "light", "lamp-1"));
+        assert!(!of("test", "switch", "lamp-1"));
+        assert!(!of("test", "light", "lamp-2"));
+        of("test", "light", "lamp-1")
+    };
+    assert!(!is_remembered(&home));
+    let light = home.add(lamp("Lamp"), None)?;
+    assert!(!is_remembered(&home), "it is there");
+    light.remove()?;
+    assert!(is_remembered(&home));
+    home.stop().await?;
+    home = scratch.home()?;
+    assert!(is_remembered(&home));
+    let light = home.add(lamp("Lamp"), None)?;
+    assert!(!is_remembered(&home), "it is there again");
+    light.forget()?;
+    assert!(!is_remembered(&home));
+    Ok(())
+}
+
 /// Something else has its entity id by then, and keeps it.
 #[test]
 fn an_id_that_is_taken_is_not_given_back() -> TestResult {
