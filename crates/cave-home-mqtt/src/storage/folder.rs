@@ -2,7 +2,7 @@
 //! A [`Disk`] with real files.
 
 use super::{Disk, InUse};
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::{FlockOperation, flock, statvfs};
 use rustix::io::Errno;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -13,6 +13,8 @@ const FILE: &str = "messages";
 const NEW: &str = "messages.new";
 const ASIDE: &str = "messages.unreadable";
 const LOCK: &str = "messages.lock";
+/// The second name of the file, before that takes the place of an older one.
+const KEPT: &str = "messages.kept";
 
 /// A folder with the file in it. It is made if it is not there.
 ///
@@ -60,6 +62,15 @@ impl Folder {
         File::open(&self.path)?.sync_all()
     }
 
+    /// Take the lock away. That the file is closed is not enough: where the program
+    /// is starting another one at this moment, that has a copy of it for a while,
+    /// and with it the lock.
+    fn let_go(&mut self) {
+        if let Some(file) = self.lock.take() {
+            let _ = flock(&file, FlockOperation::Unlock);
+        }
+    }
+
     /// If `result` is an error, the new file is of no use. It goes, so that it
     /// does not take the last room on a disk that is full.
     fn or_give_up<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
@@ -87,6 +98,12 @@ fn options() -> OpenOptions {
 
 fn written(path: &Path) -> String {
     path.display().to_string()
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        self.let_go();
+    }
 }
 
 impl Disk for Folder {
@@ -121,7 +138,7 @@ impl Disk for Folder {
     }
 
     fn release(&mut self) {
-        self.lock = None;
+        self.let_go();
     }
 
     fn folder(&self) -> String {
@@ -130,6 +147,31 @@ impl Disk for Folder {
 
     fn name(&self) -> String {
         written(&self.path.join(FILE))
+    }
+
+    fn room(&self) -> Option<u64> {
+        // The folder may not have been made yet.
+        let there = self.path.ancestors().find_map(|path| statvfs(path).ok())?;
+        there.f_bavail.checked_mul(there.f_frsize)
+    }
+
+    fn keep(&mut self) -> io::Result<String> {
+        let (file, kept, aside) = (
+            self.path.join(FILE),
+            self.path.join(KEPT),
+            self.path.join(ASIDE),
+        );
+        let _ = fs::remove_file(&kept);
+        if fs::hard_link(&file, &kept).is_err() {
+            // There are file systems on which a file has one name.
+            fs::copy(&file, &kept)?;
+            File::open(&kept)?.sync_all()?;
+        }
+        fs::rename(&kept, &aside)?;
+        // It is still there if both were names of the same file already.
+        let _ = fs::remove_file(&kept);
+        self.sync_names()?;
+        Ok(written(&aside))
     }
 
     fn read(&mut self) -> io::Result<Option<Box<dyn Read + '_>>> {
@@ -146,6 +188,7 @@ impl Disk for Folder {
             None => options().append(true).open(self.path.join(FILE))?,
         };
         file.write_all(bytes)?;
+        // No test notices when this is not here: that takes a power cut.
         file.sync_data()?;
         self.file = Some(file);
         Ok(())
@@ -173,7 +216,9 @@ impl Disk for Folder {
         self.or_give_up(result)?;
         // What is written from now on goes behind what has been written to it.
         self.file = self.new.take();
-        self.sync_names()
+        // The old one is gone, whatever has gone wrong here. No test notices when
+        // this is not here either.
+        self.sync_names().map_err(io::Error::other)
     }
 
     fn set_aside(&mut self) -> io::Result<String> {
