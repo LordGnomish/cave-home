@@ -7,6 +7,7 @@ mod files;
 mod model;
 mod more;
 mod moved;
+mod page;
 mod power;
 mod questions;
 mod scale;
