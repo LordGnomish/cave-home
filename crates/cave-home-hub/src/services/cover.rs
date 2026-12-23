@@ -4,12 +4,13 @@
 //! (`components/cover/__init__.py`).
 
 use super::{Kind, Service, always, is_closed, plain};
-use crate::Command;
 use crate::command::Cover;
 use crate::feature::cover::{
     CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
 };
 use crate::service::Entity;
+use crate::{Attributes, Command};
+use serde_json::Value;
 
 pub const COVER: Kind = Kind {
     domain: "cover",
@@ -68,12 +69,13 @@ pub const COVER: Kind = Kind {
 };
 
 /// `CoverEntity.supported_features` of a cover that does not say.
-fn features(cover: &Entity) -> u32 {
+fn features(said: &Attributes) -> u32 {
+    let has_said = |name: &str| said.get(name).is_some_and(Value::is_number);
     let mut features = OPEN | CLOSE | STOP;
-    if cover.number("current_position").is_some() {
+    if has_said("current_position") {
         features |= SET_POSITION;
     }
-    if cover.number("current_tilt_position").is_some() {
+    if has_said("current_tilt_position") {
         features |= OPEN_TILT | CLOSE_TILT | STOP_TILT | SET_TILT_POSITION;
     }
     features
@@ -84,7 +86,8 @@ fn features(cover: &Entity) -> u32 {
 fn toggled(cover: &Entity) -> Cover {
     let (opens, closes) = (cover.is("opening"), cover.is("closing"));
     let is_open = cover.number("current_position") == Some(100.0);
-    let can = cover.features().unwrap_or_else(|| features(cover));
+    let can = cover.features();
+    let can = can.unwrap_or_else(|| features(&cover.state.attributes));
     if can & STOP != 0 && (opens || closes) {
         Cover::Stop
     } else if is_closed(cover) || closes || (cover.was_closing && !is_open) {

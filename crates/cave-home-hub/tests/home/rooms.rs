@@ -40,6 +40,29 @@ fn the_name_a_person_gives_wins_over_the_one_of_the_device() -> TestResult {
     Ok(())
 }
 
+/// By the name it is shown by, however somebody has written it. The id is what
+/// a rule names a room by, and is another one as soon as the room is renamed.
+#[test]
+fn a_room_is_found_by_its_name() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let id_of = |name: &str| home.areas().by_name(name).map(|room| room.id);
+    assert_eq!(id_of("Living room"), None);
+    let living_room = home.areas().create("Living room")?;
+    home.areas().create("Büro")?;
+    for name in ["Living room", "living ROOM", " Living room ", "Livingroom"] {
+        assert_eq!(id_of(name).as_deref(), Some("living_room"), "{name}");
+    }
+    assert_eq!(id_of("BÜRO").as_deref(), Some("buro"));
+    for other in ["", "Buro", "Living_room", "Kitchen"] {
+        assert_eq!(id_of(other), None, "{other}");
+    }
+    home.areas().rename(&living_room.id, "Library")?;
+    assert_eq!(id_of("Living room"), None);
+    assert_eq!(id_of("library"), Some(living_room.id));
+    Ok(())
+}
+
 #[test]
 fn a_device_has_a_name_and_a_room() -> TestResult {
     let scratch = Scratch::new()?;

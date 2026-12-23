@@ -400,10 +400,7 @@ impl Inner {
                 self.changes(&key, Value::Object(news));
                 Ok(json!({"was_on": false}))
             }
-            _ => Err((
-                -114,
-                format!("Method {method} failed: No handler for {method}"),
-            )),
+            _ => Err((404, format!("No handler for {method}"))),
         }
     }
 

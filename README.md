@@ -226,22 +226,6 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
-- **A robot vacuum** with [Valetudo](https://valetudo.cloud), which frees it
-  from the cloud of its maker, needs no line either if you have set up MQTT on
-  its page with the sign-in for your devices. Otherwise write down its address,
-  and the name and the password of its page if it has them:
-
-  ```yaml
-  valetudo:
-    robots:
-      - host: 192.0.2.30
-        username: robbie
-        password: !secret robbie
-  ```
-
-  `vacuum.clean_area` in a rule cleans the rooms of your home that have the same
-  name on the map of the robot. Where they are called something else there,
-  `rooms` in the same section says so, as in `rooms: {kitchen: Küche}`.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
@@ -260,8 +244,9 @@ which address of the computer:
 
 - **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
-  sign-in. Devices without Tasmota can use it to reach one another; the home
-  does not know them yet.
+  sign-in. [Which devices](docs/devices/README.md) the home knows there, and
+  what to write for the others, is on a page of its own. Any other device can
+  use it to reach its own kind.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the

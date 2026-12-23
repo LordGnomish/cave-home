@@ -286,17 +286,20 @@ impl Place {
     /// The state of `output`, `None` while it is not known.
     fn state(&self, output: Output) -> Option<State> {
         let shown = self.shown.get(&output)?;
+        let attributes = |is_on: bool| {
+            if shown.entity.domain == LIGHT {
+                attributes(self.light(output), self.device.light(), is_on)
+            } else {
+                Attributes::new()
+            }
+        };
         let Some(is_on) = self.device.is_on(output) else {
-            // It has said a word nobody understands: what was known is over.
+            // It has said a word nobody understands: how it was is over, and
+            // what it can do is not.
             let was_known = shown.state.is_some();
-            return was_known.then(|| (UNKNOWN, Attributes::new()));
+            return was_known.then(|| (UNKNOWN, attributes(false)));
         };
-        let attributes = if shown.entity.domain == LIGHT {
-            attributes(self.light(output), self.device.light(), is_on)
-        } else {
-            Attributes::new()
-        };
-        Some((if is_on { "on" } else { "off" }, attributes))
+        Some((if is_on { "on" } else { "off" }, attributes(is_on)))
     }
 
     /// `tell` the home about every entity of the device. One that somebody has
