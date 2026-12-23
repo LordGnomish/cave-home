@@ -2,12 +2,13 @@
 //! The log of the home: the standard output of the program, a line for each
 //! thing there is to say.
 //!
-//! What the program says itself, about the start, the stop and the rules, is
-//! always there. What does not go as it should in the parts it is made of, the
-//! home core and the engine for the rules, these say through [`tracing`]: a
-//! condition without an answer, a device that is not there, a rule that has
-//! failed. [`open`] puts that into the log as well, in the same form, from the
-//! level on that `--log-level` names.
+//! What the program says to the person at the hub, about the start, the stop and
+//! the rules, is always there. What does not go as it should in the parts it is
+//! made of, the home core and the engine for the rules, these say through
+//! [`tracing`]: a condition without an answer, a device that is not there, a
+//! rule that has failed. [`open`] puts that into the log as well, in the same
+//! form, from the level on that `--log-level` names. What the control plane does
+//! under the hood is there from `info` on ([`detail`]).
 //!
 //! - Only crates of this program are heard. A library below them has words of
 //!   its own, and may repeat what it has received.
@@ -70,6 +71,12 @@ pub(crate) fn log_line(line: &str) {
     } else {
         println!("cave-home: {line}");
     }
+}
+
+/// Write `line` to the log if it has details: it is about a part under the
+/// hood, whose name says nothing to a household (Charter §6.3).
+pub(crate) fn detail(line: &str) {
+    tracing::info!("{line}");
 }
 
 /// `text` in one line, and no longer than `longest` characters.

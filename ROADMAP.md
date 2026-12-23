@@ -57,6 +57,18 @@ sequentially; we don't start M(N+1) until M(N) is at parity.
 - **Done when:** a fresh box boots, a Tasmota lamp pairs over MQTT,
   the Portal shows it, and an automation can toggle it from a
   state-change event.
+- **Where it stands (2026-12-23):** the criterion is met, with
+  simulated devices. `cave-home run` is broker, home core, Tasmota
+  devices, rules from `automations.yaml` and Portal in one process, and
+  `crates/cave-home-binary/tests/milestone_m1` tests the criterion on
+  that process, over the network. What M1 still lacks:
+  - A real device. No lamp, plug or bridge has been connected yet, only
+    simulated ones made from the public documentation.
+  - Generic MQTT devices. They reach one another through the broker, and
+    the home does not know them.
+  - HTTPS for the Portal, and an encrypted connection for the devices.
+  - `cargo clippy` for the whole workspace is red in CI. The reason is
+    in crates from before (TLS set-up, with rustls 0.23.49).
 
 ## M2 — Zigbee + Orchestration Phase 1 (months 3–4)
 

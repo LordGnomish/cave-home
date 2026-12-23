@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+//! cave-home-portal-server — sends the pages of the home to its people.
+//!
+//! cave-home-portal makes the pages and cave-home-hub has the home; this crate
+//! is what a browser talks to. The program that starts the home does it in two
+//! steps, so that whatever can go wrong is known before anything runs:
+//! [`PreparedPortal::prepare`] sees to the files, [`PreparedPortal::start`]
+//! takes the open port and the running home.
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_portal_server::{DeviceAccess, Log, PortalConfig, PreparedPortal};
+//! use tokio::net::TcpListener;
+//!
+//! # async fn run(end: impl Future<Output = ()>) -> Result<(), Box<dyn std::error::Error>> {
+//! let prepared = PreparedPortal::prepare(PortalConfig {
+//!     data_dir: "/var/lib/cave-home".into(),
+//!     device_sign_in: DeviceAccess {
+//!         address: "192.0.2.10".to_owned(),
+//!         name: "home".to_owned(),
+//!         password_file: "device-sign-in.txt".to_owned(),
+//!     },
+//!     log: Log::new(|line| println!("cave-home: {line}")),
+//! })?;
+//! let listener = TcpListener::bind("0.0.0.0:8123").await?;
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//!
+//! println!("sign in with {}", prepared.sign_in().path().display());
+//! let portal = prepared.start(listener, home.clone());
+//! // Until the program has to `end`, or the port cannot be used any more.
+//! portal.run_until(end).await?;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Signing in
+//!
+//! Everybody in the home signs in with the same name and password ([`People`]).
+//! The hub makes them up at its first start, in `portal-sign-in.txt` in the
+//! data folder. After some wrong tries the next ones wait for each other, up to
+//! ten seconds for each of the same address and half a second for each other
+//! address. Four of one address may wait, which is forty seconds for the last
+//! one, and 32 altogether. One more is told at once to try again in a moment.
+//!
+//! A browser that has signed in has a cookie with 256 random bits. It stays
+//! signed in, over every restart, until nobody has used it for 90 days: the
+//! hub keeps a hash of the cookie in `portal-sessions.json`. With a new
+//! `portal-sign-in.txt` everybody signs in again.
+//!
+//! The cookie has no `Secure`, because there is no HTTPS yet. It belongs to the
+//! name of the hub and not to the port of the Portal (RFC 6265, section 8.5):
+//! a browser sends it to every program that has pages at the same name. A
+//! program that is not part of the home needs a name of its own.
+//!
+//! A form counts only with the token of its session, and only from a page of
+//! the home. That is one with the name that the browser asks the home for. A
+//! name in the web passes for it when its owner has it lead to the hub; nobody
+//! is signed in there, because the browser has the cookie for another name.
+//!
+//! # Limits
+//!
+//! Whatever a browser can take has an end: connections, the size and the time
+//! of a request, the time for an answer, open pages, sessions. Every number is
+//! in `src/limits.rs`, with its reason.
+//!
+//! The listener has to be one for IPv4 for now. With IPv6 a computer has as
+//! many addresses as it likes, and what is counted for each address does not
+//! go together there: connections count for the whole network, and tries for
+//! the single address.
+//!
+//! # Behind a proxy
+//!
+//! It has to pass on `Host` as the browser has sent it, because the page that
+//! a form comes from is compared with it, and every event at once. Everybody
+//! who comes through it has one address here (`X-Forwarded-For` is not read),
+//! and shares what is counted for each address: the connections, and the
+//! pauses after a wrong password.
+//!
+//! # The log
+//!
+//! [`Log`] gets a sentence for the person at the hub now and then, with
+//! nothing of the household's in it. docs/ui-language.md has all of them.
+
+mod accept;
+mod action;
+mod answer;
+mod connection;
+mod error;
+mod events;
+mod form;
+mod guests;
+mod hex;
+mod kept;
+mod language;
+mod limits;
+mod origin;
+mod patience;
+mod portal;
+mod sessions;
+mod settings;
+mod sign_in;
+mod site;
+mod socket;
+mod streams;
+#[cfg(test)]
+mod testing;
+mod tries;
+mod view;
+mod words;
+
+pub use error::PortalError;
+pub use portal::{Portal, PreparedPortal};
+pub use settings::{DeviceAccess, Log, PortalConfig};
+pub use sign_in::{People, SignIn};

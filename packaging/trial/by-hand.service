@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The unit of the README before there was a package: somebody has copied it by
+# hand, and systemd makes up the user. The trial goes from it to the package.
+
+[Unit]
+Description=cave-home, your home in one program
+Documentation=https://github.com/LordGnomish/cave-home
+# At the start it says which address this computer has in the network.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/cave-home run
+
+# A user of its own, which systemd makes up: there is none to create, and
+# nothing else on the computer belongs to it. The folder is /var/lib/cave-home,
+# where `run` keeps its data, and is for this user only.
+DynamicUser=yes
+StateDirectory=cave-home
+StateDirectoryMode=0700
+UMask=0077
+
+Restart=on-failure
+RestartSec=5
+
+# It needs its folder and the network, and nothing else of the computer. Its
+# ports are above 1024, so it needs no rights for them.
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

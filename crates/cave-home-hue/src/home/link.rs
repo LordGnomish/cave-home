@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Commands to the bridge: one after the other, and not more of them than it
+//! can pass on to the lamps.
+//!
+//! The bridge talks to the lamps by radio, and the documentation of Hue
+//! advises ten commands a second for lamps and one for groups
+//! (<https://developers.meethue.com/develop/application-design-guidance/hue-system-performance/>).
+
+use super::light::Abilities;
+use crate::errors::HueError;
+use crate::v2::controllers::base::V2Request;
+use crate::v2::transport::{ANSWER_LIMIT, ReqwestTransport};
+use cave_home_hub::{BoxFuture, Command, Control, ControlError};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::sync::{Mutex, Notify};
+use tokio::time::{Instant, sleep, sleep_until};
+
+/// What a bridge that has too much to do is given before the next attempt,
+/// and as much more before each one after it. aiohue does the same.
+const BUSY_PAUSE: Duration = Duration::from_millis(250);
+
+/// An attempt that fails sooner than this was on a connection that the bridge
+/// had closed, so it is made once more.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
+/// The way of all commands to one bridge.
+pub struct Link {
+    transport: ReqwestTransport,
+    /// Whether the bridge was there when somebody looked last.
+    is_up: AtomicBool,
+    /// How many commands have found no bridge.
+    failures: AtomicU64,
+    /// Told when a command has found no bridge.
+    pub troubled: Notify,
+    lamps: Lane,
+    groups: Lane,
+    /// Held while a command is on its way.
+    wire: Mutex<()>,
+}
+
+/// Commands of one kind, in the order in which they were asked for.
+struct Lane {
+    /// When the next one may go.
+    next: Mutex<Instant>,
+    gap: Duration,
+}
+
+impl Lane {
+    fn new(gap: Duration) -> Self {
+        Self {
+            next: Mutex::new(Instant::now()),
+            gap,
+        }
+    }
+}
+
+impl Link {
+    pub fn new(transport: ReqwestTransport, light_gap: Duration, group_gap: Duration) -> Self {
+        Self {
+            transport,
+            is_up: AtomicBool::new(false),
+            failures: AtomicU64::new(0),
+            troubled: Notify::new(),
+            lamps: Lane::new(light_gap),
+            groups: Lane::new(group_gap),
+            wire: Mutex::new(()),
+        }
+    }
+
+    pub const fn transport(&self) -> &ReqwestTransport {
+        &self.transport
+    }
+
+    /// Say whether the bridge is there. While it is not, no command waits for
+    /// it.
+    pub fn is_up(&self, is_up: bool) {
+        self.is_up.store(is_up, Ordering::SeqCst);
+    }
+
+    /// Ask for `body` at `target`. It is done when the bridge has taken it.
+    async fn send(&self, target: &Target, body: Value) -> Result<(), ControlError> {
+        let failures = self.failures.load(Ordering::SeqCst);
+        let lane = if target.is_group {
+            &self.groups
+        } else {
+            &self.lamps
+        };
+        let mut next = lane.next.lock().await;
+        sleep_until(*next).await;
+        let _on_the_way = self.wire.lock().await;
+        // Somebody has waited in vain in the meantime. The others need not.
+        let is_there =
+            self.is_up.load(Ordering::SeqCst) && self.failures.load(Ordering::SeqCst) == failures;
+        if !is_there {
+            return Err(gone());
+        }
+        *next = Instant::now() + lane.gap;
+        drop(next);
+
+        let kind = if target.is_group {
+            "grouped_light"
+        } else {
+            "light"
+        };
+        let path = format!("resource/{kind}/{}", target.id);
+        let started = Instant::now();
+        let mut pause = BUSY_PAUSE;
+        let mut again = true;
+        loop {
+            match self.transport.put(&path, body.clone()).await {
+                Ok(answer) => {
+                    let mut errors = answer.errors.into_iter().map(|error| error.description);
+                    // The lamp may be off at the wall. Home Assistant takes
+                    // that for done as well (`async_request_call`).
+                    let refused = errors.find(|error| !error.contains("may not have effect"));
+                    return refused.map_or(Ok(()), |error| Err(refusal(&error)));
+                }
+                Err(HueError::BridgeBusy(_)) if started.elapsed() + pause < ANSWER_LIMIT => {
+                    sleep(pause).await;
+                    pause += BUSY_PAUSE;
+                }
+                Err(HueError::Transport(_)) if again && started.elapsed() < AT_ONCE => {
+                    again = false;
+                }
+                Err(HueError::Transport(error)) => {
+                    tracing::warn!(target: "cave_home_hue", "a command did not arrive: {error}");
+                    self.failures.fetch_add(1, Ordering::SeqCst);
+                    self.troubled.notify_one();
+                    return Err(gone());
+                }
+                Err(error) => {
+                    if matches!(error, HueError::Unauthorized(_)) {
+                        self.troubled.notify_one();
+                    }
+                    return Err(refusal(&error.to_string()));
+                }
+            }
+        }
+    }
+}
+
+fn gone() -> ControlError {
+    ControlError::Unreachable("the Hue bridge does not answer".to_owned())
+}
+
+fn refusal(error: &str) -> ControlError {
+    ControlError::Unreachable(format!("the Hue bridge has refused: {error}"))
+}
+
+/// What a command goes to: a lamp, or the lamps of a room or a zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub is_group: bool,
+    /// The id of the `light` or the `grouped_light`.
+    pub id: String,
+    pub can: Abilities,
+}
+
+/// The way from the home to a [`Target`].
+pub struct Way {
+    pub link: Arc<Link>,
+    pub target: Target,
+}
+
+impl Control for Way {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let body = match command {
+                Command::TurnOn(wanted) => self.target.can.turn_on(&wanted)?,
+                Command::TurnOff(_) => json!({"on": {"on": false}}),
+                _ => return Err(ControlError::NotSupported),
+            };
+            self.link.send(&self.target, body).await
+        })
+    }
+}

@@ -17,7 +17,10 @@
 # production Python (excluding tests + JSON strings). Phase 1 MVP ports
 # the headline resource surface (lights, groups, scenes, sensors, motion,
 # buttons, devices, rooms/zones, grouped_light, v2 events) and the
-# bridge initialisation flow. Entertainment (DTLS streaming), HomeKit /
+# bridge initialisation flow. Since 2026-12-23 the module `src/home` (feature
+# `runtime`) connects a paired v2 bridge with the home of cave-home-hub: that
+# part is a reimplementation of what Home Assistant shows and asks for, file by
+# file but not line by line. Entertainment (DTLS streaming), HomeKit /
 # Matter bridge mirroring, full ConfigFlow re-auth, advanced v1 rule
 # engine and the long tail of v2 feature variants are tracked as
 # `[[unmapped]]` for Phase 1b / 2.
@@ -46,6 +49,8 @@ license = "Apache-2.0"
 # Combined upstream production LOC: ~5.4 kLOC (aiohue main + HA hue
 # integration glue excluding test_*.py and string assets). fill_ratio is
 # the headline production-port ratio.
+# It is the estimate of phase 1 and has not been measured again: `src/home`,
+# `src/tls.rs` and `src/v2/state.rs` are not in it.
 fill_ratio              = 0.53
 fill_ratio_basis        = "phase-1 MVP: v1 lights/groups/scenes/sensors/config + v2 models (lights/scenes/devices/motion/buttons/rooms/zones/grouped_light) + EventStream parser + bridge lifecycle + v2 controllers (lights, scenes, grouped_light, motion, button)"
 adr_justified_ratio = 1.00  # measured: every [[unmapped]]/[[scope_cut]] entry carries both priority and note
@@ -218,6 +223,50 @@ ours     = "src/v2/bridge.rs::HueBridgeV2"
 upstream = "home-assistant/core/homeassistant/components/hue/bridge.py::HueBridge + HUB_BUSY_SLEEP"
 ours     = "src/bridge.rs::HueBridge + HUB_BUSY_SLEEP"
 
+[[mapped]]
+upstream = "home-assistant-libs/aiohue/aiohue/util.py::create_app_key"
+ours     = "src/home/pairing.rs::PairedBridge::pair — over HTTPS only (upstream tries HTTP as well); the key is kept in a file for its owner"
+
+[[mapped]]
+upstream = "home-assistant-libs/aiohue/aiohue/util.py::update_dataclass + aiohue/v2/controllers/base.py::{_handle_event,__handle_reconnect}"
+ours     = "src/v2/state.rs::Resources — all resources in one store that partial events are merged into; `src/home/view.rs` reads devices, rooms, zones, lights, grouped lights, scenes and sensors from it"
+
+[[mapped]]
+upstream = "home-assistant-libs/aiohue/aiohue/v2/__init__.py::{request,_handle_connect_event} + controllers/events.py::__event_reader"
+ours     = "src/home/devices.rs, src/home/link.rs — retries when the bridge is busy, the stream opened again with growing pauses. Other than there, everything is asked for after each opening and the bridge does not repeat old events, so a press of a button while the stream was down is not delivered late"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/light.py::HueLight + components/light/__init__.py::{capability_attributes,state_attributes}"
+ours     = "src/home/light.rs, src/home/view.rs::Index::lamp — on, brightness, white in Kelvin, colour; colours as util/color.py gives them (src/v2/color.rs). In which of these ways a lamp is asked for a colour, the home decides (cave-home-hub, src/services/light.rs)"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/group.py::GroupedHueLight"
+ours     = "src/home/view.rs::Index::group, src/home/light.rs::Look::together"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/entity.py::HueBaseEntity.available"
+ours     = "src/home/view.rs::Index::part. Other than there, everything is unavailable while the bridge does not answer"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/device.py — devices, rooms and zones, the room as the suggested area, removal"
+ours     = "src/home/view.rs, src/home/shown.rs. Other than there, a lamp that changes its Hue room while the hub runs changes its area, and an area is renamed with its Hue room"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/sensor.py::{HueTemperatureSensor,HueLightLevelSensor,HueBatterySensor}"
+ours     = "src/home/view.rs::Index::sensor"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/binary_sensor.py::{HueMotionSensor,HueContactSensor}"
+ours     = "src/home/view.rs::Index::sensor"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/hue_event.py + event.py::{HueButtonEventEntity,HueRotaryEventEntity}"
+ours     = "src/home/view.rs::presses, src/home/shown.rs::Shown::press — the event `hue_event` and an entity of the domain `event`. The `device_id` in it is another one after each start of the hub; a rule goes by `unique_id`"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/bridge.py::async_request_call"
+ours     = "src/home/link.rs::Link::send"
+
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
@@ -226,9 +275,54 @@ priority = "phase-2"
 note     = "v2 entertainment_configuration + the realtime DTLS stream is a separate sub-protocol; ADR-010 §Open questions §1."
 
 [[unmapped]]
-area     = "v2 controllers: devices, rooms/zones, config; central EventStream dispatch router"
+area     = "v2 controllers for devices, rooms, zones and config; partial events in the controllers there are"
+priority = "phase-2"
+note     = "The home does not use the controllers: `src/v2/state.rs` keeps everything. `apply_event` of the controllers still takes whole resources only."
+
+[[unmapped]]
+area     = "Transitions, effects, timed effects and flash of a lamp"
 priority = "phase-1b"
-note     = "grouped_light + motion + button controllers now landed (room/zone-level grouped on/off/brightness, motion set_enabled, and apply_event ingest of live SSE state on all three). Remaining: Device/Room/Zone/Config controllers and the central EventStream->controller dispatch that routes each HueEvent to the owning controller's apply_event/remove."
+note     = "The attribute `supported_features` is 0 and there is no `effect_list`, so the home does not ask for them. It can since 2026-12-23."
+
+[[unmapped]]
+area     = "The colour mode of lamps that are not certified (HueLight._color_temp_active)"
+priority = "phase-2"
+note     = "Such a lamp does not say whether it is in a white. One with colours is always shown in its colour."
+
+[[unmapped]]
+area     = "Scenes as entities, hue.activate_scene"
+priority = "phase-1b"
+note     = "The names of the scenes of a room are in the attribute `hue_scenes`. cave-home-hub has no scenes yet."
+
+[[unmapped]]
+area     = "Tamper, camera_motion, grouped_motion, security_area_motion, grouped_light_level, bell_button, zigbee_connectivity as entities; switches that turn a sensor off"
+priority = "phase-1b"
+note     = "The bridge may have them; nothing appears in the home."
+
+[[unmapped]]
+area     = "Long presses of the friends-of-Hue switch (FOHSWITCH, _handle_longpress_workaround)"
+priority = "phase-2"
+note     = "It tells the first press and the short release only."
+
+[[unmapped]]
+area     = "A bridge that is found by itself, or again after its address has changed"
+priority = "phase-1b"
+note     = "Pairing needs the address. `src/discovery.rs` has the requests and no client that makes them. After a new address the bridge has to be paired again."
+
+[[unmapped]]
+area     = "More than one bridge"
+priority = "phase-2"
+note     = "The data folder has a file for one; pairing with another takes its place."
+
+[[unmapped]]
+area     = "Availability that is ignored for single devices (CONF_IGNORE_AVAILABILITY)"
+priority = "phase-2"
+note     = "There is no such option."
+
+[[unmapped]]
+area     = "A room that changed in the Hue app while the hub did not run"
+priority = "phase-2"
+note     = "What Hue said before is not kept, so nobody can tell it from what a person decided in the home. The lamp stays in its area."
 
 [[unmapped]]
 area     = "v1 rule engine + schedules + resourcelinks"
@@ -248,7 +342,7 @@ note     = "Bridge can expose itself as a HomeKit / Matter accessory; cave-home 
 [[unmapped]]
 area     = "ConfigFlow re-auth UI"
 priority = "phase-1b"
-note     = "The bridge.rs surfaces LinkButtonNotPressed/Unauthorized as Ok(false); wiring the Portal re-pair flow is Phase 1b."
+note     = "`HueStatus::PairAgain` says so, in three languages; the page of the Portal that pairs again is missing."
 
 [[unmapped]]
 area     = "Migration of v1 -> v2 entries (HA's migration.py)"
@@ -291,3 +385,9 @@ ours     = "src/v2/events.rs::tests"
 [[mapped_test]]
 upstream = "tests/test_v2.py (aiohue) — light/scene/motion/button/device/room/zone/grouped_light"
 ours     = "src/v2/{models,controllers}/*.rs::tests"
+
+# ---- tests of this project ---------------------------------------------------
+
+[[spec_test]]
+designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, is slow, says nonsense or is another one"
+ours         = "src/home/tests/*.rs"

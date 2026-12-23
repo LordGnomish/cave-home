@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{OffsetDateTime, Time};
 
+use crate::automation::places;
 use crate::automation::triggers::is_within;
 use crate::clock::{Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
-use crate::state::StateMachine;
+use crate::state::{State, StateMachine};
 use crate::template::Template;
 
 /// AST of a condition expression.
@@ -22,7 +23,8 @@ use crate::template::Template;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "condition", rename_all = "snake_case")]
 pub enum Condition {
-    /// Entity is in one of the given states.
+    /// Entity is in one of the given states. For one that does not exist there
+    /// is no answer, here and in the conditions below.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_state`
     State {
@@ -69,6 +71,10 @@ pub enum Condition {
     /// `before: "05:40"` goes on into the next morning. So does everything
     /// between two equal bounds, which is the whole day.
     ///
+    /// Both can be events of the sun instead, as in a trigger
+    /// ([`Trigger::Time`](crate::automation::Trigger::Time)): what holds then
+    /// is told in `places.rs`.
+    ///
     /// The time is what the clock of the home shows
     /// ([`StateMachine::clock`]). On a day on which it is turned back an hour
     /// comes twice, and it belongs to the window both times.
@@ -88,17 +94,19 @@ pub enum Condition {
     /// # Upstream: `homeassistant/helpers/condition.py::time`
     Weekday { weekday: Vec<Weekday> },
 
-    /// All children must evaluate true.
+    /// All children must evaluate true. One without an answer counts only if
+    /// no other one is false.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_and_from_config`
     And { conditions: Vec<Self> },
 
-    /// Any child evaluating true is enough.
+    /// Any child evaluating true is enough, also next to one without an answer.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_or_from_config`
     Or { conditions: Vec<Self> },
 
-    /// Negate the inner condition.
+    /// None of the children may evaluate true. One without an answer counts
+    /// only if no other one is.
     ///
     /// # Upstream: `homeassistant/helpers/condition.py::async_not_from_config`
     Not { conditions: Vec<Self> },
@@ -110,6 +118,14 @@ pub enum Condition {
 pub enum ConditionStateValue {
     Single(String),
     Many(Vec<String>),
+    /// Inside one of these zones, whatever the state is: `condition: zone` of
+    /// Home Assistant. Nobody knows since when, so it cannot be asked for how
+    /// long.
+    ///
+    /// # Upstream: `homeassistant/components/zone/condition.py`
+    Inside {
+        inside: Vec<String>,
+    },
 }
 
 impl ConditionStateValue {
@@ -117,6 +133,7 @@ impl ConditionStateValue {
         match self {
             Self::Single(s) => s == value,
             Self::Many(v) => v.iter().any(|s| s == value),
+            Self::Inside { .. } => false,
         }
     }
 }
@@ -132,66 +149,73 @@ impl Condition {
     /// of the week behind it.
     fn evaluate_at(&self, sm: &Arc<StateMachine>, now: OffsetDateTime) -> HassResult<bool> {
         match self {
-            Self::State { entity_id, state } => {
-                Ok(sm.get(entity_id).is_some_and(|s| state.matches(&s.state)))
-            }
+            Self::State {
+                entity_id,
+                state: ConditionStateValue::Inside { inside },
+            } => places::is_inside(entity_id, inside, sm),
+            Self::State { entity_id, state } => Ok(state.matches(&known(sm, entity_id)?.state)),
             Self::Lasting {
                 entity_id,
                 state,
                 milliseconds,
-            } => Ok(sm.get(entity_id).is_some_and(|s| {
+            } => {
+                let s = known(sm, entity_id)?;
                 let lasted = now - s.last_changed;
-                state.matches(&s.state) && lasted > Duration::from_millis(*milliseconds)
-            })),
+                Ok(state.matches(&s.state) && lasted > Duration::from_millis(*milliseconds))
+            }
             Self::NumericState {
                 entity_id,
                 above,
                 below,
-            } => {
-                let Some(s) = sm.get(entity_id) else {
-                    return Ok(false);
-                };
-                is_within(&s.state, *above, *below).ok_or_else(|| {
-                    HassError::ConditionError(format!(
-                        "entity {entity_id} state '{}' is not numeric",
-                        s.state
-                    ))
-                })
-            }
+            } => is_within(entity_id, &known(sm, entity_id)?.state, *above, *below),
             Self::Template { value_template } => {
                 let rendered = Template::new(value_template, sm.clone()).render(&Value::Null)?;
                 Ok(rendered.trim().eq_ignore_ascii_case("true"))
             }
             Self::Time { after, before } => {
-                time_window_contains(seconds_of_day(now), after.as_deref(), before.as_deref())
+                let (after, before) = (after.as_deref(), before.as_deref());
+                places::is_met_by_the_sun(sm.clock(), now, after, before)?.map_or_else(
+                    || time_window_contains(seconds_of_day(now), after, before),
+                    Ok,
+                )
             }
             Self::Weekday { weekday } => Ok(weekday.contains(&now.weekday().into())),
-            Self::And { conditions } => {
-                for c in conditions {
-                    if !c.evaluate_at(sm, now)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            Self::Or { conditions } => {
-                for c in conditions {
-                    if c.evaluate_at(sm, now)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            }
-            Self::Not { conditions } => {
-                for c in conditions {
-                    if c.evaluate_at(sm, now)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
+            Self::And { conditions } => Ok(!any_is(conditions, false, sm, now)?),
+            Self::Or { conditions } => any_is(conditions, true, sm, now),
+            Self::Not { conditions } => Ok(!any_is(conditions, true, sm, now)?),
         }
     }
+}
+
+/// Whether the answer of one of `conditions` is `wanted`. One that has no
+/// answer hides nothing: the others are asked as well, and the first error is
+/// that of the whole only if none of them says it.
+///
+/// # Upstream: `homeassistant/helpers/condition.py::{And,Or,Not}ConditionChecker`
+fn any_is(
+    conditions: &[Condition],
+    wanted: bool,
+    sm: &Arc<StateMachine>,
+    now: OffsetDateTime,
+) -> HassResult<bool> {
+    let mut first = None;
+    for condition in conditions {
+        match condition.evaluate_at(sm, now) {
+            Ok(answer) if answer == wanted => return Ok(true),
+            Ok(_) => {}
+            Err(error) => first = first.or(Some(error)),
+        }
+    }
+    first.map_or(Ok(false), Err)
+}
+
+/// The state of `entity_id`. Without one there is nothing to say, not even
+/// that it is not in a certain state: a mistyped id must not meet a `not`.
+///
+/// # Upstream: `homeassistant/helpers/condition.py::state`
+fn known(sm: &StateMachine, entity_id: &str) -> HassResult<State> {
+    sm.get(entity_id)
+        .ok_or_else(|| HassError::ConditionError(format!("unknown entity {entity_id}")))
 }
 
 /// Whether every one of `conditions` is met. One that cannot be answered (a
