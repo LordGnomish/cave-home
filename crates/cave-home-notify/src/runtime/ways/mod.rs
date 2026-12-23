@@ -356,11 +356,10 @@ impl Lane {
         }
     }
 
-    /// Wait until there is one that the server has not seen yet, besides
-    /// `parcel`.
-    async fn others_come(&self, parcel: &Parcel) {
-        let is_other = |it: &Parcel| it.tries == 0 && it.message.id != parcel.message.id;
-        while !self.waiting.lock().iter().any(is_other) {
+    /// Wait until there is one that the server has not seen yet. For the first try
+    /// with a message that makes no difference: it has the usual time only.
+    async fn others_come(&self) {
+        while !self.waiting.lock().iter().any(|it| it.tries == 0) {
             self.added.notified().await;
         }
     }
@@ -441,7 +440,7 @@ impl Lane {
                 self.give_up(&parcel, "it has waited for too long");
                 continue;
             }
-            let others_come = self.others_come(&parcel);
+            let others_come = self.others_come();
             let sent = self.sender.send(&parcel.message, parcel.tries, others_come);
             let Err(Failure { why, then }) = sent.await else {
                 in_vain = 0;

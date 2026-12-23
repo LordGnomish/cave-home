@@ -755,6 +755,7 @@ async fn a_mail_server_that_does_not_greet_is_away() -> TestResult {
     tell(&hub, "ben", json!({ "message": "a" })).await?;
     let line = log().line("`mute`", "does not answer").await?;
     assert!(line.contains("messages by"), "{line}");
+    assert!(!line.contains("encryption"), "{line}");
     Ok(())
 }
 
@@ -771,15 +772,21 @@ async fn a_slow_receiver_has_more_time_each_time() -> TestResult {
     let mut web = Web::slow().await?;
     let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
     let hub = Hub::with(&with_way("worker", &fields), limits.clone()).await?;
-    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    // One that is tried again as well does not take that time away.
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
     log().line("`worker`", "takes every message again").await?;
     let line = log().line("`worker`", "does not answer").await?;
     assert!(line.contains("may have the message already"), "{line}");
-    let mut copies = 0;
-    while web.requests.try_recv().is_ok() {
-        copies += 1;
+    let mut said = Vec::new();
+    while let Ok(request) = web.requests.try_recv() {
+        said.push(request.body);
     }
-    assert!((2..=3).contains(&copies), "{copies}");
+    for text in ["one", "two"] {
+        let copies = said.iter().filter(|body| body.contains(text)).count();
+        assert!((2..=3).contains(&copies), "{text}: {copies}");
+    }
 
     let scratch = Scratch::new()?;
     let mut mail = Mail::new(&scratch, false, &[WORKS; 50]).await?;
