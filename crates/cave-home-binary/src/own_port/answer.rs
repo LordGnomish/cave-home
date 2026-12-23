@@ -2,6 +2,7 @@
 //! What the port answers with.
 
 use super::watch::Watch;
+use super::who::Refusal;
 use crate::apirest;
 use crate::http::HttpResponse;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
@@ -66,7 +67,8 @@ pub fn answer(response: HttpResponse) -> Answer {
     answer
 }
 
-/// The answer to a request that is not carried out, and in one sentence why.
-pub fn refusal(status: StatusCode, why: &str) -> Answer {
-    answer(apirest::refusal(status.as_u16(), why))
+impl From<Refusal> for Answer {
+    fn from(refusal: Refusal) -> Self {
+        answer(apirest::refusal(refusal.status.as_u16(), &refusal.why))
+    }
 }

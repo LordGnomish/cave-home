@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The home's own port: where programs on this computer, `cavehomectl` and
-//! `kubectl` among them, ask for what [`crate::apirest`] has.
+//! `kubectl` among them, ask for what [`crate::apirest`] has. It is for them and
+//! for nothing else ([`who`]).
 
 mod answer;
 mod connection;
 mod watch;
+mod who;
 
+use self::who::Names;
 use crate::accept::Arrivals;
 use crate::log::log_line;
+use crate::network::name_of_this_computer;
 use crate::server::{SharedRegistry, TlsListener};
 use std::io;
 use std::sync::Arc;
@@ -17,6 +21,7 @@ use tokio::sync::watch as flag;
 /// What every connection needs.
 struct Port {
     registry: SharedRegistry,
+    names: Names,
     /// What encrypts the connections, if they are.
     tls: Option<TlsListener>,
     /// Flips when the home stops.
@@ -29,15 +34,19 @@ struct Port {
 /// there is no room for another connection and once when there is again.
 ///
 /// With `tls` every connection is encrypted, and whoever has no certificate is
-/// turned away if one is asked for.
+/// turned away if one is asked for. `chosen` is what a person has opened the
+/// port on, an address or a name.
 pub async fn serve(
     listener: TcpListener,
     registry: SharedRegistry,
     mut shutdown: flag::Receiver<bool>,
     tls: Option<TlsListener>,
+    chosen: &str,
 ) -> io::Result<()> {
+    let address = listener.local_addr()?.ip();
     let port = Arc::new(Port {
         registry,
+        names: Names::new(chosen, address, name_of_this_computer),
         tls,
         shutdown: shutdown.clone(),
     });

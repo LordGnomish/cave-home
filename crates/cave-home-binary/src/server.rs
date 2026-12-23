@@ -457,7 +457,14 @@ where
 
     // Serve until the top-level shutdown flag flips — the listener drains first,
     // so no new requests are accepted while components wind down.
-    let served = serve(listener, registry.clone(), rx.clone(), tls_listener).await;
+    let served = serve(
+        listener,
+        registry.clone(),
+        rx.clone(),
+        tls_listener,
+        &cfg.bind_addr,
+    )
+    .await;
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
     served?;
@@ -1051,7 +1058,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (_tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry, rx, None));
+        let server = tokio::spawn(serve(listener, registry, rx, None, "127.0.0.1"));
 
         let nodes_body = http_get(addr, "/api/v1/nodes").await?;
         assert!(nodes_body.contains("\"kind\":\"NodeList\""), "{nodes_body}");
@@ -1272,7 +1279,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
 
         // Open a watch on pods starting from the current (empty) history.
         let mut stream = TcpStream::connect(addr).await?;
@@ -1347,7 +1354,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
         let pods = GroupVersionResource::new("", "v1", "pods");
 
         let mut stream = TcpStream::connect(addr).await?;
