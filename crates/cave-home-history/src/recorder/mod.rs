@@ -36,9 +36,10 @@ pub use choice::Choice;
 
 use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
-use choice::wants;
+use choice::{kind, wants};
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -64,6 +65,9 @@ pub struct RecorderSettings {
     /// pattern before a kind.
     pub include: Choice,
     pub exclude: Choice,
+    /// The kinds of entities that are never recorded, whatever is included:
+    /// `person`, say.
+    pub never: BTreeSet<String>,
     /// How often what has happened is brought to the disk: a power cut costs
     /// so much at most. It is not written when nothing has happened.
     ///
@@ -82,6 +86,7 @@ impl Default for RecorderSettings {
             history: Settings::default(),
             include: Choice::default(),
             exclude: Choice::default(),
+            never: BTreeSet::new(),
             save_every: Duration::from_secs(1),
             queue: 20_000,
         }
@@ -153,8 +158,9 @@ impl Recorder {
         let mut writer = Writer::new(history.clone(), inbox.clone(), numbers.clone());
         writer.begin();
 
-        let (include, exclude) = (settings.include, settings.exclude);
-        let is_wanted = Arc::new(move |id: &str| wants(&include, &exclude, id));
+        let (include, exclude, never) = (settings.include, settings.exclude, settings.never);
+        let is_wanted =
+            Arc::new(move |id: &str| !never.contains(kind(id)) && wants(&include, &exclude, id));
         let listening = (inbox.clone(), is_wanted.clone());
         let listener = home.bus().async_listen_dyn(
             "state_changed",

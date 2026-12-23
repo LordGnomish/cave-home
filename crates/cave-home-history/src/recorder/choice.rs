@@ -21,12 +21,17 @@ impl Choice {
     }
 
     fn has_kind(&self, id: &str) -> bool {
-        self.kinds.contains(id.split('.').next().unwrap_or(id))
+        self.kinds.contains(kind(id))
     }
 
     fn has_glob(&self, id: &str) -> bool {
         self.globs.iter().any(|glob| fits(glob, id))
     }
+}
+
+/// What the entity `id` is: the part before the point.
+pub fn kind(id: &str) -> &str {
+    id.split('.').next().unwrap_or(id)
 }
 
 /// Whether the entity `id` is to be recorded, as the recorder of Home
