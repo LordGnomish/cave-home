@@ -6,6 +6,7 @@ use crate::relays::boiler;
 use crate::support::{Hub, TestError, TestResult, impatient, settings, within};
 use cave_home_shelly::{Password, ShellyConfig, ShellyDevice};
 use parking_lot::Mutex;
+use serde_json::json;
 use std::fmt;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -214,5 +215,31 @@ async fn only_a_file_that_is_damaged_is_named() -> TestResult {
     hub.stop_adapter().await?;
     let line = log.line(before + 2).await?;
     assert!(line.contains("could not be saved in"), "{line}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_guest_that_is_too_old_is_named_once() -> TestResult {
+    let (log, _listening) = Log::new();
+    let hub = Hub::with(Vec::new())?;
+    let mut model = crate::sleepers::bath();
+    model.info["ver"] = json!("0.14.1");
+    let bath = Modern::plug_in(model).await?;
+    for _ in 0..5 {
+        let answer = bath
+            .wakes_up(hub.visitors()?, std::future::pending::<TestResult>())
+            .await;
+        assert!(answer.is_err(), "the hub hangs up");
+    }
+    let line = log.line(1).await?;
+    assert!(
+        line.starts_with("the Shelly device `00005E005371` is not in your home"),
+        "{line}"
+    );
+    assert!(line.contains("software is too old"), "{line}");
+    // It has new software, and is there.
+    bath.with(|model| model.info["ver"] = json!("1.4.4"));
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
     hub.stop().await
 }

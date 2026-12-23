@@ -14,7 +14,7 @@ use std::time::Duration;
 #[tokio::test]
 async fn a_robot_that_does_not_answer_well_is_not_there_yet() -> TestResult {
     for (path, wrong, status) in [
-        ("valetudo", Wrong::Refuses(500, "starting"), Status::Away),
+        ("valetudo", Wrong::Refuses(500, "starting"), Status::Unclear),
         (
             "valetudo",
             Wrong::Says("{\"systemId\": \"a/b\"}"),
@@ -26,10 +26,10 @@ async fn a_robot_that_does_not_answer_well_is_not_there_yet() -> TestResult {
             Status::SomethingElse,
         ),
         ("valetudo", Wrong::IsNoRobot, Status::SomethingElse),
-        ("robot", Wrong::Says("<html>"), Status::Away),
+        ("robot", Wrong::Says("<html>"), Status::Unclear),
         ("robot/capabilities", Wrong::BreaksOff, Status::Away),
-        ("robot/capabilities", Wrong::Says("{}"), Status::Away),
-        ("robot/state/attributes", Wrong::IsEndless, Status::Away),
+        ("robot/capabilities", Wrong::Says("{}"), Status::Unclear),
+        ("robot/state/attributes", Wrong::IsEndless, Status::Unclear),
         ("robot/state/attributes", Wrong::IsSilent, Status::Away),
         (
             "robot/state/attributes/sse",
@@ -39,7 +39,7 @@ async fn a_robot_that_does_not_answer_well_is_not_there_yet() -> TestResult {
         (
             "robot/state/attributes/sse",
             Wrong::Refuses(404, "?"),
-            Status::Away,
+            Status::Unclear,
         ),
     ] {
         let robot = TestRobot::start(robbie()).await?;

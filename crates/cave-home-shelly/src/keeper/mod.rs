@@ -31,6 +31,9 @@ use tokio::time::{Instant, sleep_until};
 /// taken for gone (`UPDATE_PERIOD_MULTIPLIER`, `components/shelly/const.py`).
 const PERIODS: f64 = 2.2;
 
+/// How many guests that do not get in are named in the log.
+const REFUSED: usize = 64;
+
 /// Everything the hub knows about the device.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Known {
@@ -126,6 +129,8 @@ pub struct Keeper {
     told: Option<Trouble>,
     /// A call that is to be taken.
     call: Option<(Box<Line>, Said)>,
+    /// The device that is at the address and has found the hub by itself.
+    guest: Option<String>,
     /// The number of the device in the list of those the hub was told about.
     place: Option<usize>,
 }
@@ -196,6 +201,7 @@ impl Keeper {
             is_up: false,
             told: None,
             call: None,
+            guest: None,
             place: None,
             shared,
         }
@@ -221,6 +227,10 @@ impl Keeper {
 
     async fn go_on(&mut self) -> Result<(), Refused> {
         self.recall()?;
+        if self.address.is_none() && self.known.is_none() && self.call.is_none() {
+            // The file has it, and its time is over.
+            return Ok(());
+        }
         loop {
             if let Some((line, said)) = self.call.take() {
                 let end = self.later(*line, Some(said)).await;
@@ -240,6 +250,10 @@ impl Keeper {
                 if self.address.is_none() {
                     return Ok(());
                 }
+                if let Some(Known::Later(known)) = &self.known {
+                    // It calls when it has a new battery, and is this one then.
+                    let _ = self.shared.places.take(&known.info.mac, &self.seat);
+                }
             }
             if self.try_at.is_some_and(|at| at <= now) {
                 self.try_at = None;
@@ -254,6 +268,9 @@ impl Keeper {
                     News::Called(line, said) => self.call = Some((line, said)),
                     News::Told(said) => {
                         self.has_told(&said)?;
+                        if self.known.is_some() {
+                            self.is_fine();
+                        }
                         // It is awake.
                         self.try_at = self.address.is_some().then(Instant::now);
                     }
@@ -380,16 +397,15 @@ impl Keeper {
             self.known = None;
             self.shown.clear()?;
         }
-        self.shared
-            .places
-            .take(mac, &self.seat)
-            .map_err(|is_visitor| {
-                if is_visitor {
-                    End::Visits
-                } else {
-                    End::Trouble(Trouble::Twice)
-                }
-            })
+        let taken = self.shared.places.take(mac, &self.seat);
+        self.guest = (taken == Err(true)).then(|| mac.to_owned());
+        taken.map_err(|is_visitor| {
+            if is_visitor {
+                End::Visits
+            } else {
+                End::Trouble(Trouble::Twice)
+            }
+        })
     }
 
     /// The device has said something.
@@ -406,13 +422,29 @@ impl Keeper {
     fn is_here(&mut self) {
         self.is_up = true;
         self.has_spoken();
+        if let (None, Some(mac)) = (&self.address, &self.expected) {
+            self.shared.refused.lock().remove(mac);
+        }
+        self.is_fine();
+        self.orders.open();
+    }
+
+    /// Nothing is the matter with it any more.
+    fn is_fine(&mut self) {
         if self.told.take().is_some() {
             if let Some(address) = &self.address {
                 tracing::info!(target: LOG, "the Shelly device at {address} is there now");
             }
         }
         self.says(None);
-        self.orders.open();
+    }
+
+    /// Whether the device that is meant, or that was here last, has found the
+    /// hub by itself.
+    fn is_visitor(&self) -> bool {
+        let known = self.known.as_ref().map(Known::mac);
+        let mac = known.or(self.expected.as_deref()).or(self.guest.as_deref());
+        mac.is_some_and(|mac| self.shared.places.is_visitor(mac))
     }
 
     fn says(&self, trouble: Option<Trouble>) {
@@ -426,6 +458,8 @@ impl Keeper {
             if let Some(known) = &self.known {
                 status.name = Some(known.name());
                 status.mac = Some(known.mac().to_owned());
+            } else if let Some(guest) = &self.guest {
+                status.mac = Some(guest.clone());
             }
         }
     }
@@ -441,6 +475,13 @@ impl Keeper {
                 self.call = Some((line, said));
                 return Ok(());
             }
+            End::Trouble(Trouble::Silent) if self.address.is_some() && self.is_visitor() => {
+                // It sleeps, and it is in the home all the same.
+                self.is_fine();
+                self.orders.close(NotDone::NoAnswer);
+                self.try_at = Some(now + pace.longest_pause);
+                return Ok(());
+            }
             End::Trouble(trouble) => trouble,
             End::Again => {
                 self.orders.close(NotDone::NoAnswer);
@@ -448,6 +489,7 @@ impl Keeper {
                 return Ok(());
             }
             End::Visits => {
+                self.is_fine();
                 self.try_at = Some(now + pace.longest_pause);
                 return Ok(());
             }
@@ -492,9 +534,13 @@ impl Keeper {
         if let (Some(memory), Some(known)) = (&self.shared.memory, &self.known) {
             memory.forget(known.mac());
         }
-        if self.told != Some(trouble) {
-            self.told = Some(trouble);
+        if self.told != Some(trouble) && self.is_to_be_named() {
             let name = self.known.as_ref().map(Known::name);
+            // One that has only called has no other name.
+            let name = name.or_else(|| {
+                let mac = self.expected.as_ref().filter(|_| self.address.is_none());
+                mac.cloned()
+            });
             let place = self.address.as_ref().map(|at| format!(" at {at}"));
             let (name, place) = (
                 name.map(|name| format!(" `{name}`")).unwrap_or_default(),
@@ -503,11 +549,24 @@ impl Keeper {
             let message = trouble.message(crate::Language::English);
             tracing::warn!(target: LOG, "the Shelly device{name}{place} is not in your home: {message}");
         }
+        self.told = Some(trouble);
         // They are added again when it is back: it can be in the home by
         // another address in the meantime.
         let hidden = self.shown.clear();
         self.shared.places.give_up(&self.seat);
         hidden
+    }
+}
+
+impl Keeper {
+    /// Whether the log has to say what is the matter. A guest that does not get
+    /// in calls again and again, and is named once.
+    fn is_to_be_named(&self) -> bool {
+        let (None, None, Some(mac)) = (&self.address, &self.known, &self.expected) else {
+            return true;
+        };
+        let mut refused = self.shared.refused.lock();
+        refused.len() < REFUSED && refused.insert(mac.clone())
     }
 }
 

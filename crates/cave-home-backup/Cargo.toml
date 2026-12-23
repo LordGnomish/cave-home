@@ -1,0 +1,47 @@
+[package]
+name              = "cave-home-backup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-backup — an encrypted copy of the home every night, and the way back from it onto a new disk (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+# The lock on the data folder, and the running home that the nightly copy
+# belongs to.
+cave-home-hub = { path = "../cave-home-hub" }
+# The encryption of a copy, in the format of the `age` tool, so that a copy can
+# be opened without this program. 0.12 has a pre-release of `kem` that cannot be
+# in one program with the `ml-kem` of cave-home-orchestration, and 0.13 needs a
+# newer Rust than 1.85. All of them write the same format.
+age         = { version = "0.11", default-features = false }
+# When the night is in the time zone of the home.
+jiff        = { version = "1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+# What the standard library has no safe way for: files by an open folder, two
+# folders that change places in one step, and a disk that is really read.
+rustix      = { version = "1", features = ["fs", "process"] }
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+sha2        = "0.10"
+# The archive inside, which every computer can unpack.
+tar         = { version = "0.4", default-features = false }
+thiserror   = "2"
+tokio       = { version = "1", features = ["rt", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+# The history of a home, which is written all the time while it is copied.
+cave-home-history = { path = "../cave-home-history", features = ["recorder"] }
+# A database that is copied while it is written.
+rusqlite    = { version = "0.32", features = ["bundled"] }
+time        = { version = "0.3", features = ["macros"] }
+tokio       = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

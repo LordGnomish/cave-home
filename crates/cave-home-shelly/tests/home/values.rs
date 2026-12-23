@@ -177,13 +177,20 @@ async fn a_value_that_changes_in_silence_is_noticed() -> TestResult {
 
 #[tokio::test]
 async fn a_device_that_is_busy_for_a_moment_keeps_its_values() -> TestResult {
+    for code in [-103, -108, -114] {
+        keeps_its_values(code).await?;
+    }
+    Ok(())
+}
+
+async fn keeps_its_values(code: i64) -> TestResult {
     let mut garden = Modern::plug_in(watering()).await?;
     let mut config = settings(vec![garden.told()?])?;
     config.pace = impatient();
     let hub = Hub::set_up(config)?;
     hub.until_it_is("text.garden_note", "roses").await?;
-    let busy = |model: &mut Model| {
-        let fault = Fault::Error(-103, "Resource unavailable");
+    let busy = move |model: &mut Model| {
+        let fault = Fault::Error(code, "Resource unavailable");
         model
             .answers
             .insert("Shelly.GetComponents".to_owned(), fault);
@@ -212,4 +219,33 @@ async fn a_device_that_is_busy_for_a_moment_keeps_its_values() -> TestResult {
     garden.with(|model| model.answers.clear());
     hub.until_it_is("text.garden_note", "tulips").await?;
     hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_knows_no_such_values_has_none() -> TestResult {
+    for (code, message) in [
+        (404, "No handler for Shelly.GetComponents"),
+        (
+            -114,
+            "Method Shelly.GetComponents failed: Method not found!",
+        ),
+    ] {
+        let garden = Modern::plug_in(watering()).await?;
+        let mut hub = Hub::with(vec![garden.told()?])?;
+        hub.until_it_is("text.garden_note", "roses").await?;
+        hub.stop_adapter().await?;
+        garden.with(|model| {
+            let fault = Fault::Error(code, message);
+            model
+                .answers
+                .insert("Shelly.GetComponents".to_owned(), fault);
+        });
+        hub.look_after(settings(vec![garden.told()?])?)?;
+        hub.until("the note is gone", |hub| {
+            hub.home.entities().get("text.garden_note").is_none()
+        })
+        .await?;
+        hub.stop().await?;
+    }
+    Ok(())
 }

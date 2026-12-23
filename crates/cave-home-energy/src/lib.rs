@@ -74,6 +74,7 @@ pub mod http;
 mod kept;
 mod pace;
 mod shown;
+mod slips;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -82,3 +83,4 @@ pub use house::{Battery, Car, Energy, EnergyConfig, EnergyError, Flow, Grid, Roo
 pub use kept::Kept;
 pub use pace::{Pace, Pauses};
 pub use shown::{Board, Kind, Lang, Name, Thing, moment, number, on_off, read_number, tidy};
+pub use slips::Slips;
