@@ -189,7 +189,7 @@ pub fn state(home: &Home, entity_id: &str) -> String {
 }
 
 /// Waits until `holds` does.
-pub async fn until(holds: impl Fn() -> bool + Send) -> TestResult {
+pub async fn until(holds: impl Fn() -> bool + Send + Sync) -> TestResult {
     within(async {
         while !holds() {
             sleep(Duration::from_millis(1)).await;

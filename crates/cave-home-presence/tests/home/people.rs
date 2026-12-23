@@ -125,6 +125,36 @@ async fn two_people_with_three_devices() -> TestResult {
     rig.stop().await
 }
 
+/// A rule looks at more than what has started it: whoever hears that a phone is
+/// away finds its owner away as well, and the house empty.
+#[tokio::test]
+async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
+    let text = r#"
+- id: empty
+  triggers: { trigger: state, entity_id: person.deniz, to: not_home }
+  conditions: { condition: numeric_state, entity_id: zone.home, below: 1 }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: owner
+  triggers: { trigger: state, entity_id: device_tracker.deniz_phone, to: home }
+  conditions:
+    - { condition: state, entity_id: person.deniz, state: home }
+    - { condition: state, entity_id: zone.home, state: "1" }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+"#;
+    let mut rig = Rig::new(ISTANBUL, at_the_square()?, text)?;
+    rig.presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }));
+    rig.hands.pass(minutes(4));
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert_eq!(command, Command::TurnOff);
+    rig.stop().await
+}
+
 /// A phone sleeps and is not in the network for four minutes. One that may
 /// sleep for five has not been away, one that may for three has.
 #[tokio::test]
