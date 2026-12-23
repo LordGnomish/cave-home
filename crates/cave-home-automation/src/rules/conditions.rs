@@ -141,30 +141,43 @@ impl Reader<'_> {
         Ok(Condition::Template { value_template })
     }
 
+    /// The fields of a condition in its short form, of which `first` says what
+    /// it is. Another such field in the same block is a second condition, for
+    /// which a dash is missing: it is told, and what is wrong in it as well.
+    fn brief(&mut self, node: &Node, first: &'static str) {
+        self.given(node, &BRIEF);
+        for second in SHORT {
+            if let Some(field) = node.field(second).filter(|_| second != first) {
+                self.tell(field.at, ProblemKind::SecondCondition { first, second });
+                self.some_conditions(field.into());
+            }
+        }
+    }
+
     /// A condition that is a block of fields.
     fn block(&mut self, node: &Node) -> Read<Option<Condition>> {
         let Some(field) = node.field("condition") else {
-            let short = SHORT.iter().find_map(|short| {
-                let field = node.field(short)?;
-                Some((*short, field))
-            });
+            let short = SHORT
+                .into_iter()
+                .filter_map(|short| Some((short, node.field(short)?)))
+                .min_by_key(|(_, field)| field.at);
             let Some((short, field)) = short else {
                 let names: &[&str] = &["condition", "and", "or", "not"];
                 self.no_kind(node, Part::Condition(None), "condition", names);
                 return Ok(None);
             };
-            self.given(node, &BRIEF);
+            self.brief(node, short);
             let conditions = self.some_conditions(field.into());
             return Ok(Some(combined(short, conditions)));
         };
         let spot = Spot::from(field);
         match &spot.node.value {
             Value::List(_) | Value::Fields(_) => {
-                self.given(node, &BRIEF);
+                self.brief(node, "condition");
                 return Ok(Some(all_of(self.some_conditions(spot))));
             }
             Value::Text { text, .. } if is_template(text) => {
-                self.given(node, &BRIEF);
+                self.brief(node, "condition");
                 return self.template_condition(spot).map(Some);
             }
             _ => {}
