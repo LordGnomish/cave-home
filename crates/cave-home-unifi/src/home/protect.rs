@@ -883,7 +883,7 @@ fn updates(message: &WsMessage) -> Vec<Update> {
 }
 
 /// The updates in a message of the documented interface: about one thing, or
-/// the same about several.
+/// the same about several, whose ids stand in a list then.
 fn documented(text: &str) -> Vec<Update> {
     let Ok(mut message) = serde_json::from_str::<Value>(text) else {
         tracing::debug!(target: "cave_home_unifi", "a message of Protect that is none");
@@ -897,15 +897,22 @@ fn documented(text: &str) -> Vec<Update> {
     };
     let item = message.get_mut("item").map(Value::take).unwrap_or_default();
     let model = item["modelKey"].as_str().unwrap_or_default().to_owned();
-    let several = item["ids"].as_array().into_iter().flatten();
-    let ids = item["id"].as_str().into_iter();
-    ids.chain(several.filter_map(Value::as_str))
+    let ids = match &item["id"] {
+        Value::Array(several) => several.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    ids.iter()
         .take(MAX_CAMERAS)
-        .map(|id| Update {
-            action,
-            model: model.clone(),
-            id: id.to_owned(),
-            data: item.clone(),
+        .filter_map(Value::as_str)
+        .map(|id| {
+            let mut data = item.clone();
+            data["id"] = json!(id);
+            Update {
+                action,
+                model: model.clone(),
+                id: id.to_owned(),
+                data,
+            }
         })
         .collect()
 }
