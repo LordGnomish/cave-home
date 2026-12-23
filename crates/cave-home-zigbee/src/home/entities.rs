@@ -89,6 +89,13 @@ pub fn is_battery((_, cluster, attribute): (u8, u16, u16)) -> bool {
     (cluster, attribute) == (POWER, BATTERY)
 }
 
+/// Whether a value counts also before there is an entity for it: whether there is
+/// a battery to show is only known by it, and an alarm is told once.
+pub fn comes_early(place: (u8, u16, u16)) -> bool {
+    let (_, cluster, attribute) = place;
+    is_battery(place) || (cluster, attribute) == (IAS_ZONE, zone_attribute::ZONE_STATUS)
+}
+
 /// Whether what an endpoint switches is a lamp, by its device id: those of
 /// Home Automation and Zigbee Lighting & Occupancy, and those Light Link had
 /// (Zigbee Lighting & Occupancy Device Specification 1.0, Table 1).

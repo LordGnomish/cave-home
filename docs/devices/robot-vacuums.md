@@ -50,6 +50,15 @@ no encryption. Take a password that you use nowhere else.
 
 Have your router always give the robot the same address.
 
+## Two robots that have had the same name
+
+If a robot has got the name that another one had on its MQTT page before, your
+home does not guess which of the two it is after a start: an order could go to
+the wrong one. It is clear again as soon as one of them answers at its address.
+So write down the addresses of both, with the name and the password of the page
+if it asks for them. If your home cannot find out by itself, it says so in its
+log.
+
 ## Rooms
 
 This rule cleans the kitchen every evening. `kitchen` is the room of your home,

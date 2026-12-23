@@ -39,7 +39,7 @@ How to have it look in one network only, or not at all, stands in
 | Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home | They introduce themselves in the network. |
 | Tasmota | Only if this is switched on in the device. |
 | KNX and free@home, UniFi consoles, cameras and doorbells | They answer when your hub asks who is there. |
-| Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. |
+| Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. [Zigbee](devices/zigbee.md) says what to do with one. |
 | Sonos, Chromecast, AirPlay, printers, the router | They are noticed, and your hub does nothing with them. |
 
 A device that is switched on introduces itself, and is in the list a few
