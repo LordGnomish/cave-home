@@ -20,8 +20,9 @@ use crate::v5::packet::{
 };
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use thiserror::Error;
+use tokio::task::coop::consume_budget;
 
 /// The largest packet the protocol has: one header byte, four bytes of
 /// Remaining Length and 268 435 455 bytes of body (5.0 §2.1.4, 3.1.1
@@ -246,7 +247,8 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter(|state| state.disconnect(registration)).await;
+        consume_budget().await;
+        hub.enter(|state| state.disconnect(registration));
     }
 
     /// Bring a packet with one topic filter to the broker, and return the
@@ -255,7 +257,8 @@ impl LocalClient {
         let Publisher {
             hub, registration, ..
         } = &self.publisher;
-        hub.enter(|state| state.request(registration, packet)).await
+        consume_budget().await;
+        hub.enter(|state| state.request(registration, packet))
     }
 }
 
@@ -354,8 +357,9 @@ impl Publisher {
             properties: vec![],
             payload,
         };
-        let publish = |state: &mut State| state.publish_local(&self.registration, &message);
-        self.hub.enter(publish).await
+        consume_budget().await;
+        self.hub
+            .enter(|state| state.publish_local(&self.registration, &message))
     }
 }
 
@@ -451,18 +455,17 @@ impl State {
 
 impl Hub {
     /// [`Server::local_client`](super::Server::local_client).
-    pub(super) async fn connect_local(
+    pub(super) fn connect_local(
         self: &Arc<Self>,
         name: &str,
         limits: Limits,
     ) -> Result<LocalClient, LocalClientError> {
-        let connect = |state: &mut State| {
+        let (registration, mailbox) = self.enter(|state| {
             if *self.stopping.borrow() {
                 return Err(LocalClientError::Closed);
             }
             state.connect_local(name, limits.max_queued_bytes)
-        };
-        let (registration, mailbox) = self.enter(connect).await?;
+        })?;
         Ok(LocalClient {
             publisher: Publisher {
                 hub: self.clone(),
@@ -476,13 +479,15 @@ impl Hub {
     /// The client inside the process with this registration is being
     /// dropped: end its session.
     ///
-    /// A `drop` cannot wait for the lock of the state. If somebody else has
-    /// it, whoever takes it next ends the session before doing anything
-    /// else ([`Self::enter`]), so that nobody sees a difference.
+    /// A `drop` does not wait for the lock of the state: it can happen
+    /// anywhere, also in a hook of the broker, which is called under this very
+    /// lock. If somebody has it, whoever takes it next ends the session before
+    /// doing anything else ([`Self::enter`]), so that nobody sees a difference.
     fn leave(&self, registration: &Arc<Registration>) {
         match self.state.try_lock() {
             Ok(mut state) => state.disconnect(registration),
-            Err(_) => self.departed.add(registration.clone()),
+            Err(TryLockError::Poisoned(state)) => state.into_inner().disconnect(registration),
+            Err(TryLockError::WouldBlock) => self.departed.add(registration.clone()),
         }
     }
 }
@@ -571,34 +576,24 @@ mod tests {
         hub.subscribe("t").await?;
 
         // Somebody has the lock while the client is dropped.
-        let busy = server.hub.state.lock().await;
-        drop(hub);
-        assert!(busy.conns.contains_key("$local/hub"));
-        drop(busy);
+        server.hub.enter(|busy| {
+            drop(hub);
+            assert!(busy.conns.contains_key("$local/hub"));
+        });
         // Nobody finds it afterwards.
         let published = other.publisher().publish("t", "1", QoS::AtMostOnce).await;
         assert_eq!(published, Ok(Accepted::NoSubscribers));
-        assert!(
-            !server
-                .hub
-                .state
-                .lock()
-                .await
-                .conns
-                .contains_key("$local/hub")
-        );
+        assert!(!server.hub.state().conns.contains_key("$local/hub"));
 
         // The same for its name.
         let hub = server.local_client("hub").await?;
-        let busy = server.hub.state.lock().await;
-        drop(hub);
-        drop(busy);
+        server.hub.enter(|_| drop(hub));
         assert!(server.local_client("hub").await.is_ok());
         Ok(())
     }
 
-    /// An open lock may belong already to the one that has waited for it
-    /// longest, although that one has not had its turn yet.
+    /// Another thread waits for the lock while the client is dropped, or comes a
+    /// moment later: it does not find the client either way.
     #[tokio::test]
     async fn a_client_dropped_while_others_wait_for_the_broker_is_gone_before_their_turn()
     -> TestResult {
@@ -608,13 +603,17 @@ mod tests {
         let hub = server.local_client("hub").await?;
         hub.subscribe("t").await?;
 
-        let busy = server.hub.state.lock().await;
-        let mut waiting = Box::pin(publisher.publish("t", "1", QoS::AtMostOnce));
-        assert!(waiting.as_mut().now_or_never().is_none());
-        drop(busy);
-        drop(hub);
-        assert!(server.hub.state.try_lock().is_err());
-        assert_eq!(waiting.await, Ok(Accepted::NoSubscribers));
+        let waiting = server.hub.enter(|busy| {
+            let waiting = std::thread::spawn(move || {
+                let publish = publisher.publish("t", "1", QoS::AtMostOnce);
+                publish.now_or_never()
+            });
+            drop(hub);
+            assert!(busy.conns.contains_key("$local/hub"));
+            waiting
+        });
+        let answer = waiting.join().map_err(|_| "the thread has panicked")?;
+        assert_eq!(answer, Some(Ok(Accepted::NoSubscribers)));
         Ok(())
     }
 }

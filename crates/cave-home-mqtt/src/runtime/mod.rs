@@ -19,7 +19,9 @@
 //! an identifier right now, and only that connection speaks for the client.
 //!
 //! What the broker sends to a client waits for the connection's writer in a
-//! queue with a limit ([`outbox`]); the hub never waits for a connection.
+//! queue with a limit ([`outbox`]); the hub never waits for a connection. The
+//! lock of the broker is held for one piece of work at a time and never while
+//! something is awaited, so nobody waits for a task that does not get its turn.
 //! A connection that is to be closed is given up after a limited time,
 //! whatever its writer is doing ([`Server::with_close_timeout`]).
 //!
@@ -76,12 +78,13 @@ use outbox::{Full, Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 
@@ -519,7 +522,12 @@ const fn comes_again(packet: &PacketV5) -> bool {
 /// The [`State`] shared by every connection of a [`Server`], and what the
 /// server needs to stop.
 struct Hub {
-    /// To be locked with [`Self::enter`].
+    /// To be used with [`Self::enter`].
+    ///
+    /// The lock is one that is not awaited. A lock that is belongs to whoever
+    /// has waited for it longest, also when that is a future nobody polls any
+    /// more: a program that has begun a `publish` and turned to something else
+    /// would hold up every device.
     state: Mutex<State>,
     /// The clients inside the process that have been dropped and could not
     /// be taken out of `state` at that moment ([`Self::leave`]).
@@ -536,7 +544,7 @@ struct Hub {
     /// done with it.
     due: watch::Sender<Option<Instant>>,
     /// Locked by the one that waits for that moment ([`Self::keep_time`]).
-    timekeeper: Mutex<()>,
+    timekeeper: tokio::sync::Mutex<()>,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -569,12 +577,24 @@ impl Hub {
             stopping: watch::Sender::new(false),
             running: watch::Sender::new(0),
             due: watch::Sender::new(None),
-            timekeeper: Mutex::new(()),
+            timekeeper: tokio::sync::Mutex::new(()),
         })
     }
 
+    /// The state, once nobody else has it. A hook of the broker that panics
+    /// leaves the lock poisoned; what it was asked about is not done then, and
+    /// the home goes on.
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Do `work` under the lock of the state. Everything that is done with the
-    /// broker and the registry is done here.
+    /// broker and the registry is done here, at once and without waiting for
+    /// anything in between.
+    ///
+    /// Whoever can be here again and again, a connection or a program that
+    /// publishes, first lets other tasks have their turn (`consume_budget`),
+    /// the writers of the connections above all.
     ///
     /// The broker is told the time first ([`State::advance`]): a session whose
     /// end has come is not there any more, although the [`timer`] may not have
@@ -587,8 +607,8 @@ impl Hub {
     ///
     /// What there is for the log is written once the lock is open again: a log
     /// can take its time.
-    async fn enter<R>(&self, work: impl FnOnce(&mut State) -> R + Send) -> R {
-        let mut state = self.state.lock().await;
+    fn enter<R>(&self, work: impl FnOnce(&mut State) -> R) -> R {
+        let mut state = self.state();
         state.advance(Instant::now());
         for registration in self.departed.take() {
             state.disconnect(&registration);
@@ -608,12 +628,11 @@ impl Hub {
     /// Tell the listeners and the connections to end: the registered
     /// connections first ([`State::stop`]), then everything else, which
     /// waits for [`Self::stopping`].
-    async fn stop(&self) {
+    fn stop(&self) {
         self.enter(|state| {
             state.stop();
             self.stopping.send_replace(true);
-        })
-        .await;
+        });
     }
 
     /// Wait until the server has been told to stop.
@@ -634,30 +653,25 @@ impl Hub {
     /// [`State::connect`]. A CONNECT that arrives once the server has been
     /// told to stop does not reach the broker and is not answered; `None`
     /// has the connection closed.
-    async fn connect(
-        &self,
-        connect: ConnectV5,
-        outbox: &Outbox,
-        limits: Limits,
-    ) -> Option<Registration> {
+    fn connect(&self, connect: ConnectV5, outbox: &Outbox, limits: Limits) -> Option<Registration> {
         self.enter(|state| {
             if *self.stopping.borrow() {
                 return None;
             }
             state.connect(connect, outbox, limits)
         })
-        .await
     }
 
-    /// [`State::handle`].
+    /// [`State::handle`]. A WebSocket message can hold a great many packets, and
+    /// the answers to them are written in between.
     async fn handle(&self, registration: &Registration, packet: PacketV5) -> bool {
-        self.enter(|state| state.handle(registration, packet)).await
+        consume_budget().await;
+        self.enter(|state| state.handle(registration, packet))
     }
 
     /// [`State::keep_alive_timeout`].
-    async fn keep_alive_timeout(&self, registration: &Registration) {
-        self.enter(|state| state.keep_alive_timeout(registration))
-            .await;
+    fn keep_alive_timeout(&self, registration: &Registration) {
+        self.enter(|state| state.keep_alive_timeout(registration));
     }
 
     /// The end of a network connection, whichever side ended it: the broker
@@ -678,7 +692,7 @@ impl Hub {
         close_timeout: Duration,
     ) {
         if let Some(registration) = registration {
-            self.enter(|state| state.disconnect(&registration)).await;
+            self.enter(|state| state.disconnect(&registration));
         }
         if !writer_ended {
             outbox.close();
@@ -887,7 +901,7 @@ async fn read_stream<R>(
         }
         Ok(_) | Err(_) => return,
     };
-    let Some(admitted) = hub.connect(connect, tx, limits).await else {
+    let Some(admitted) = hub.connect(connect, tx, limits) else {
         return;
     };
     let registration = registration.insert(admitted);
@@ -897,7 +911,7 @@ async fn read_stream<R>(
 
     loop {
         let Some(read) = before(due, read_frame_within(rd, max)).await else {
-            hub.keep_alive_timeout(registration).await;
+            hub.keep_alive_timeout(registration);
             return;
         };
         let frame = match read {
@@ -1561,7 +1575,8 @@ impl Server {
     /// name; [`LocalClientError::Closed`] when the server has been
     /// [stopped](Self::stop).
     pub async fn local_client(&self, name: &str) -> Result<LocalClient, LocalClientError> {
-        self.hub.connect_local(name, self.limits).await
+        consume_budget().await;
+        self.hub.connect_local(name, self.limits)
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
@@ -1703,11 +1718,14 @@ impl Server {
     /// The `serve_*` calls have to be able to finish: this waits for each
     /// of them that has not been dropped. Run them in tasks of their own,
     /// or poll them together with the stop. The stop can be called more
-    /// than once, also at the same time. If the future is dropped before it
-    /// is done, the server is stopped all the same, without anyone waiting
-    /// for it.
+    /// than once, also at the same time.
+    ///
+    /// The server is stopped when the future is polled for the first time.
+    /// From then on it only waits until everything has ended. If it is dropped
+    /// meanwhile, the server is stopped all the same, without anyone waiting for
+    /// it.
     pub async fn stop(&self) {
-        self.hub.stop().await;
+        self.hub.stop();
         self.hub.ended().await;
     }
 }
@@ -2539,7 +2557,7 @@ mod tests {
     #[tokio::test]
     async fn a_stop_closes_every_connection_and_publishes_the_wills_after_that() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, watching) = watcher(&mut hub.state())?;
         // Two lamps with a Will that is to be retained.
         let mut lamps = Vec::new();
         for client_id in ["lamp-1", "lamp-2"] {
@@ -2551,12 +2569,11 @@ mod tests {
             });
             let registration = hub
                 .connect(hello, &lamp.outbox, LIMITS)
-                .await
                 .ok_or("a lamp was refused")?;
             lamps.push((lamp, registration));
         }
 
-        hub.stop().await;
+        hub.stop();
 
         // Every connection is handed the DISCONNECT and the end. The
         // watcher, which is subscribed to everything, is not handed a Will:
@@ -2573,16 +2590,14 @@ mod tests {
             );
         }
         // The Wills have been published: the broker has stored both.
-        let state = hub.state.lock().await;
-        assert_eq!(state.broker.retained_count(), 2);
-        assert!(state.conns.is_empty());
-        drop(state);
+        assert_eq!(hub.state().broker.retained_count(), 2);
+        assert!(hub.state().conns.is_empty());
 
         // Nothing the connections still send reaches the broker, and their
         // end has no consequences.
         assert!(!hub.handle(&watching, PacketV5::PingReq).await);
         for (lamp, registration) in &mut lamps {
-            hub.state.lock().await.disconnect(registration);
+            hub.state().disconnect(registration);
             assert_eq!(lamp.handed(), []);
         }
         Ok(())
@@ -2599,7 +2614,6 @@ mod tests {
         });
         let registration = hub
             .connect(hello, &lamp.outbox, LIMITS)
-            .await
             .ok_or("the lamp was refused")?;
         // 5.0 [MQTT-3.14.4-3]: Reason Code 0x00 discards the Will.
         let goodbye = PacketV5::Disconnect(DisconnectV5 {
@@ -2608,22 +2622,22 @@ mod tests {
         });
         assert!(hub.handle(&registration, goodbye).await);
 
-        hub.stop().await;
-        assert_eq!(hub.state.lock().await.broker.retained_count(), 0);
+        hub.stop();
+        assert_eq!(hub.state().broker.retained_count(), 0);
         Ok(())
     }
 
     #[tokio::test]
     async fn a_connect_that_arrives_after_the_stop_is_not_answered() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        hub.stop().await;
+        hub.stop();
         // 5.0 [MQTT-3.14.0-1]: no DISCONNECT before a CONNACK that accepts.
         let mut lamp = Connection::new();
         let refused = hub.connect(connect("lamp", None, None), &lamp.outbox, LIMITS);
-        assert!(refused.await.is_none());
+        assert!(refused.is_none());
         assert_eq!(lamp.handed(), []);
         // The broker has not seen it.
-        assert_eq!(hub.state.lock().await.broker.session_count(), 0);
+        assert_eq!(hub.state().broker.session_count(), 0);
         Ok(())
     }
 
@@ -2643,8 +2657,8 @@ mod tests {
     }
 
     /// The client identifiers the registry holds a connection for, sorted.
-    async fn registered(hub: &Hub) -> Vec<String> {
-        let mut client_ids: Vec<String> = hub.state.lock().await.conns.keys().cloned().collect();
+    fn registered(hub: &Hub) -> Vec<String> {
+        let mut client_ids: Vec<String> = hub.state().conns.keys().cloned().collect();
         client_ids.sort();
         client_ids
     }
@@ -2652,7 +2666,7 @@ mod tests {
     #[tokio::test]
     async fn a_v5_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, _watching) = watcher(&mut hub.state())?;
         let mut client = served(&hub);
         let hello = ConnectV5 {
             keep_alive_secs: 1,
@@ -2665,7 +2679,7 @@ mod tests {
             connack,
             Some(PacketV5::ConnAck(ack)) if ack.reason_code == ReasonCode::Success
         ));
-        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+        assert_eq!(registered(&hub), ["lamp", "watcher"]);
 
         // The client sends nothing more. One and a half seconds after its
         // CONNECT, not earlier, it is sent DISCONNECT with Reason Code 0x8D
@@ -2682,7 +2696,7 @@ mod tests {
 
         // The registry holds the connection no more, and the broker has
         // heard of a connection that is lost: the Will, once (5.0 §3.1.2.5).
-        assert_eq!(registered(&hub).await, ["watcher"]);
+        assert_eq!(registered(&hub), ["watcher"]);
         let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
         assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())
@@ -2691,7 +2705,7 @@ mod tests {
     #[tokio::test]
     async fn a_v311_connection_whose_keep_alive_runs_out_leaves_the_registry() -> TestResult {
         let hub = Hub::new(Broker::new(BrokerConfig::default(), open()));
-        let (mut watcher, _watching) = watcher(&mut *hub.state.lock().await)?;
+        let (mut watcher, _watching) = watcher(&mut hub.state())?;
         let mut client = served(&hub);
         // 3.1.1 §3.1, byte by byte.
         let hello = [
@@ -2710,7 +2724,7 @@ mod tests {
         let mut connack = [0_u8; 4];
         timeout(WAIT, client.read_exact(&mut connack)).await??;
         assert_eq!(connack, [0x20, 0x02, 0x00, 0x00]);
-        assert_eq!(registered(&hub).await, ["lamp", "watcher"]);
+        assert_eq!(registered(&hub), ["lamp", "watcher"]);
 
         // The client sends nothing more. One and a half seconds after its
         // CONNECT, not earlier, the connection ends, and not a byte comes
@@ -2723,7 +2737,7 @@ mod tests {
 
         // 3.1.1 §3.1.2.5: the Will, once, and the registry holds the
         // connection no more.
-        assert_eq!(registered(&hub).await, ["watcher"]);
+        assert_eq!(registered(&hub), ["watcher"]);
         let will = publish("gone/lamp", b"lost", QoS::AtMostOnce, None);
         assert_eq!(watcher.handed(), [Handed::Packet(will)]);
         Ok(())
