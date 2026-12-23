@@ -261,7 +261,8 @@ impl NetworkSide {
         Ok(())
     }
 
-    /// Have the home show the Wi-Fi `id` if it is one for guests.
+    /// Have the home show the Wi-Fi `id` if it is one for guests, and no switch
+    /// for it if it is not, or is not any more.
     fn show_wifi(&mut self, id: &str) -> std::result::Result<(), Refused> {
         let Some(fields) = self.wifi.get(id) else {
             return Ok(());
@@ -270,10 +271,10 @@ impl NetworkSide {
         let is_marked = fields.get("is_guest").and_then(Value::as_bool) == Some(true);
         let is_named = self.settings.guest_wifi.contains(&name);
         let is_on = fields.get("enabled").and_then(Value::as_bool);
-        let (Some(name), true) = (one_line(&name), is_marked || is_named) else {
-            return Ok(());
-        };
         let unique_id = format!("wlan-{id}");
+        let (Some(name), true) = (one_line(&name), is_marked || is_named) else {
+            return self.shown.remove(SWITCH, &unique_id);
+        };
         let thing = Thing {
             domain: SWITCH,
             unique_id: unique_id.clone(),

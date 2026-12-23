@@ -198,13 +198,15 @@ impl Shown {
         Ok(())
     }
 
-    /// The console has said that a thing is gone for good.
+    /// A thing is gone for good. The home may know it from before this start.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn remove(&mut self, domain: &'static str, unique_id: &str) -> Result<(), Refused> {
-        let removed = self.entities.remove(&(domain, unique_id.to_owned()));
-        match removed.map(|entity| entity.own.remove()) {
+        self.entities.remove(&(domain, unique_id.to_owned()));
+        let mut own = self.home.own_entities(self.platform).into_iter();
+        let own = own.find(|own| own.domain() == domain && own.unique_id() == unique_id);
+        match own.map(|own| own.remove()) {
             Some(Err(Refused::Stopped)) => Err(Refused::Stopped),
             _ => Ok(()),
         }
