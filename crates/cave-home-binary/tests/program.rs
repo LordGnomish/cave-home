@@ -1819,6 +1819,61 @@ fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestRes
     Ok(())
 }
 
+// ---- a Hue bridge ------------------------------------------------------------------------
+
+/// The file about the bridge that somebody has paired with the home.
+const BRIDGE: &str = "hue-bridge.json";
+
+/// What `cave-home run` says about a Hue bridge, from its start to its stop.
+fn about_the_bridge(data_dir: &Path, wait_for: &str) -> Result<Vec<String>, TestError> {
+    let here = Ipv4Addr::LOCALHOST;
+    let mut home = Home::start_at("run", data_dir, here, here)?;
+    home.wait_for(wait_for)?;
+    home.expect_healthy()?;
+    let printed = home.stop()?;
+    let about = printed.into_iter().filter(|line| line.contains("bridge"));
+    Ok(about.collect())
+}
+
+/// The home starts at once and goes on without it: a bridge can have no power,
+/// or start later.
+#[test]
+fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> TestResult {
+    let data_dir = Scratch::new()?;
+    // Nobody listens there. No other test uses this address, so it stays so.
+    let address = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 8), 0))?.local_addr()?;
+    let certificate = "00".repeat(32);
+    let bridge = format!(
+        r#"{{ "version": 1, "host": "{address}", "bridge_id": "00005e005308",
+              "application_key": "a-key-of-this-test", "certificate": "{certificate}" }}"#
+    );
+    let path = data_dir.path().join(BRIDGE);
+    fs::write(&path, bridge)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let said = about_the_bridge(data_dir.path(), "the bridge is not there")?;
+    assert_eq!(said.len(), 2, "{said:#?}");
+    assert_eq!(said[0], "cave-home: your home connects to your Hue bridge");
+    assert!(said[1].contains("the bridge is not there"), "{said:#?}");
+    assert!(!said[1].contains("a-key-of-this-test"), "{said:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_hue_bridge_that_cannot_be_used_is_a_line_and_stops_no_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(BRIDGE);
+    fs::write(&path, "{}")?;
+    let said = about_the_bridge(data_dir.path(), "without your Hue bridge")?;
+    let line = format!(
+        "cave-home: your home starts without your Hue bridge: the Hue bridge in `{}` is damaged \
+         — pair the bridge again",
+        path.display()
+    );
+    assert_eq!(said, [line]);
+    assert_eq!(fs::read_to_string(&path)?, "{}");
+    Ok(())
+}
+
 // ---- what a home says about other computers ----------------------------------------------
 
 #[test]
