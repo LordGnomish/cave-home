@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The file with the key of the home.
+
+use crate::TestResult;
+use crate::support::Folder;
+use cave_home_matter::store::{FILE_NAME, Known, Remembered, Store, StoreError};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+fn device(node: u64) -> Known {
+    Known {
+        node,
+        maker: 0xFFF1,
+        product: 0x8000,
+        address: Some(([127, 0, 0, 1], 5540).into()),
+        last_event: Some(7),
+        last_session: Some(Remembered {
+            id: [1; 16],
+            secret: [2; 32],
+        }),
+    }
+}
+
+#[test]
+fn a_home_is_the_same_after_a_restart() -> TestResult {
+    let folder = Folder::new()?;
+    let (home, name) = {
+        let mut store = Store::open(folder.path())?;
+        store.put(device(5))?;
+        store.put(device(6))?;
+        store.put(Known {
+            last_event: Some(8),
+            ..device(5)
+        })?;
+        store.forget(6)?;
+        (store.authority().fabric(), store.authority().home_name()?)
+    };
+    let store = Store::open(folder.path())?;
+    assert_eq!(store.authority().fabric(), home);
+    assert_eq!(store.authority().home_name()?, name);
+    let expected = Known {
+        last_event: Some(8),
+        ..device(5)
+    };
+    assert_eq!(store.devices(), [expected]);
+    // The hub is the same member as before, so the devices let it in.
+    let us = store.authority().hub()?;
+    assert_eq!(
+        us.node(),
+        Store::open(folder.path())?.authority().hub()?.node()
+    );
+    Ok(())
+}
+
+#[test]
+fn two_homes_have_nothing_in_common() -> TestResult {
+    let (one, other) = (Folder::new()?, Folder::new()?);
+    let one = Store::open(one.path())?;
+    let other = Store::open(other.path())?;
+    assert_ne!(one.authority().home_name()?, other.authority().home_name()?);
+    assert_ne!(one.authority().fabric(), other.authority().fabric());
+    Ok(())
+}
+
+#[test]
+fn only_the_user_of_the_hub_reads_the_key() -> TestResult {
+    let folder = Folder::new()?;
+    Store::open(folder.path())?;
+    let path = folder.path().join(FILE_NAME);
+    let mode = |path: &std::path::Path| fs::metadata(path).map(|it| it.permissions().mode());
+    assert_eq!(mode(&path)? & 0o777, 0o600);
+    // Somebody has copied it with other rights.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    Store::open(folder.path())?;
+    assert_eq!(mode(&path)? & 0o777, 0o600);
+    // Nothing is left lying around.
+    assert_eq!(fs::read_dir(folder.path())?.count(), 1);
+    Ok(())
+}
+
+/// A new key instead of one that cannot be read would lose every device.
+#[test]
+fn a_damaged_file_stays_as_it_is() -> TestResult {
+    let folder = Folder::new()?;
+    Store::open(folder.path())?;
+    let path = folder.path().join(FILE_NAME);
+    let whole = fs::read(&path)?;
+    let half = &whole[..whole.len() / 2];
+    for content in [half, b"", b"{}", b"{\"version\": 1}"] {
+        fs::write(&path, content)?;
+        let opened = Store::open(folder.path());
+        assert!(
+            matches!(opened, Err(StoreError::Damaged { .. })),
+            "{opened:?}"
+        );
+        assert_eq!(fs::read(&path)?, content);
+    }
+    fs::write(&path, b"{\"version\": 2, \"more\": true}")?;
+    let opened = Store::open(folder.path());
+    assert!(
+        matches!(opened, Err(StoreError::Newer { .. })),
+        "{opened:?}"
+    );
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    assert!(Store::open(folder.path()).is_err());
+    Ok(())
+}
+
+#[test]
+fn what_is_printed_has_no_key_in_it() -> TestResult {
+    let folder = Folder::new()?;
+    let mut store = Store::open(folder.path())?;
+    store.put(device(5))?;
+    let printed = format!("{store:?} {:?}", store.devices());
+    let file = fs::read_to_string(folder.path().join(FILE_NAME))?;
+    let secrets = file.split('"').filter(|part| part.len() >= 32);
+    for secret in secrets {
+        assert!(!printed.contains(secret));
+    }
+    assert!(!printed.contains("2, 2, 2, 2"), "{printed}");
+    Ok(())
+}
+
+/// A key that cannot be read is not replaced by a new one: the devices would be
+/// lost, and nobody would know why.
+#[test]
+fn a_key_that_cannot_be_read_stays() -> TestResult {
+    let folder = Folder::new()?;
+    let path = folder.path().join(FILE_NAME);
+    std::os::unix::fs::symlink(&path, &path)?;
+    assert!(Store::open(folder.path()).is_err());
+    assert!(path.is_symlink());
+    Ok(())
+}
