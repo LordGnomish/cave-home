@@ -167,8 +167,7 @@ impl Broker {
 
         // §3.1.3.1 — assign a client id when the payload one is empty.
         let (client_id, assigned) = if c.client_id.is_empty() {
-            self.next_auto += 1;
-            (format!("auto-{}", self.next_auto), true)
+            (self.assign_client_id(), true)
         } else {
             (c.client_id.clone(), false)
         };
@@ -240,6 +239,21 @@ impl Broker {
             }
         }
         actions
+    }
+
+    /// A client identifier for a client that has none (§3.1.3.1
+    /// `[MQTT-3.1.3-6]`): a number the broker has not given out yet, and "not
+    /// used by any other Session currently in the Server" (§3.2.2.3.7
+    /// `[MQTT-3.2.2-16]`). A client may have chosen such an identifier
+    /// itself, whether it is connected or its session is stored.
+    fn assign_client_id(&mut self) -> String {
+        loop {
+            self.next_auto += 1;
+            let client_id = format!("auto-{}", self.next_auto);
+            if !self.sessions.contains_key(&client_id) {
+                return client_id;
+            }
+        }
     }
 
     /// §3.1.4 `[MQTT-3.1.4-3]` — a CONNECT for the client identifier of a
