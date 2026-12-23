@@ -388,6 +388,18 @@ fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     Ok(())
 }
 
+/// Safari counts all of the name a list shows, also what is behind the edge of
+/// the list. A page that is wider than the phone moves to the side under the
+/// finger, so a card keeps what is in it.
+#[test]
+fn a_long_name_in_a_list_does_not_widen_the_page() -> TestResult {
+    let sheet = style_sheet()?;
+    let (_, rule) = sheet.split_once("\n.control {").ok_or("no rule")?;
+    let (rule, _) = rule.split_once('}').ok_or("no end")?;
+    assert!(rule.contains("\n  overflow: hidden;"), "{rule}");
+    Ok(())
+}
+
 #[test]
 fn the_style_sheet_minds_motion_and_focus() -> TestResult {
     let sheet = style_sheet()?;

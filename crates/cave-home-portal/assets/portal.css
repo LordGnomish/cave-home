@@ -447,6 +447,8 @@ ul {
   vertical-align: middle;
 }
 
+/* Nothing goes over the edge of a card. Safari counts all of the name a list
+   shows, and a long one would make the page wider than the phone. */
 .control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -455,6 +457,7 @@ ul {
   gap: 0.625rem;
   padding: 0.875rem 1rem;
   padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 1.25rem;
   background: var(--tile);
@@ -616,6 +619,12 @@ input[type="color"] {
   color: var(--ink);
   font: inherit;
   cursor: pointer;
+}
+
+/* Three dots where a name is too long. */
+.control select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 input[type="color"] {
