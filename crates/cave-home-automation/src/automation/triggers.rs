@@ -212,6 +212,9 @@ fn payload_state<'a>(event: &'a Event, key: &str) -> Option<&'a str> {
 
 /// `state` platform: `event` is a state change of `entity_id` whose old
 /// and new state strings satisfy the optional `from` / `to` filters.
+///
+/// With one of the filters it has to be the state that changed. Without
+/// them a change of an attribute counts as well.
 fn state_trigger_matches(
     event: &Event,
     entity_id: &str,
@@ -223,6 +226,9 @@ fn state_trigger_matches(
     }
     let old = payload_state(event, "old_state");
     let new = payload_state(event, "new_state");
+    if old == new && (from.is_some() || to.is_some()) {
+        return false;
+    }
     from.is_none_or(|want| old == Some(want)) && to.is_none_or(|want| new == Some(want))
 }
 
