@@ -64,7 +64,7 @@ pub trait Thing: Send {
     /// The groups it wants to be asked, and when.
     fn questions(&self) -> Vec<(GroupAddress, Sync)>;
 
-    /// Somebody has said `telegram`; `is_own` if it was the hub.
+    /// Somebody has said `telegram`; `is_own` if it was the hub for this thing.
     fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, now: Instant) -> Heard;
 
     /// Its state and its attributes. `None` for the state is one nobody knows.
@@ -86,6 +86,25 @@ pub trait Thing: Send {
     /// It is `now`: do what is due. Returns what is to be sent.
     fn due(&mut self, _now: Instant) -> Vec<Say> {
         Vec::new()
+    }
+
+    /// What it wanted to say to `group` was on the bus, or will not be.
+    fn is_over(&mut self, _group: GroupAddress) {}
+
+    /// What it has said by itself is not on the bus yet: what of it is still to be
+    /// said.
+    fn once_more(&self) -> Vec<Say> {
+        Vec::new()
+    }
+
+    /// What is to be said when the hub ends, because nobody will say it later.
+    fn last_words(&self) -> Vec<Say> {
+        Vec::new()
+    }
+
+    /// And that did not help. Returns whether anybody has to know.
+    fn gives_up(&mut self, _now: Instant) -> bool {
+        false
     }
 
     /// The bus is gone: whatever was known may be another way now.

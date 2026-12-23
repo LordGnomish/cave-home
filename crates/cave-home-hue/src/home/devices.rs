@@ -462,8 +462,7 @@ impl Connection {
             HueStatus::Away
         };
         self.shared.link.is_up(false);
-        // Whoever follows the status has something to say about it as well, and that
-        // comes behind the reason.
+        // The line comes first: whoever sees the status may say something about it.
         let before = *self.shared.status.lock();
         if before != status {
             tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error}");

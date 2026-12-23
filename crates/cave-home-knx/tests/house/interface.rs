@@ -50,6 +50,8 @@ pub struct Conduct {
     pub wants_key: bool,
     /// Nothing on the bus takes what the hub says.
     pub nobody_takes_it: bool,
+    /// The same for so many telegrams to a group.
+    pub refuses_group: HashMap<String, usize>,
 }
 
 /// What is known about the bus, for the interface and for the test.
@@ -221,8 +223,13 @@ impl Interface {
 
     /// A device writes `value` to the group `address`.
     pub fn says(&self, address: &str, value: Payload) -> Result<(), TestError> {
+        self.says_as(DEVICE, address, value)
+    }
+
+    /// The same for whoever has the address `source`.
+    pub fn says_as(&self, source: &str, address: &str, value: Payload) -> Result<(), TestError> {
         let telegram = GroupTelegram {
-            source: IndividualAddress::parse(DEVICE)?,
+            source: IndividualAddress::parse(source)?,
             destination: group(address)?,
             service: GroupService::Write,
             payload: value,
@@ -547,7 +554,14 @@ async fn work(
         let mut confirmation = Cemi::new(Message::Confirmation, telegram.clone());
         {
             let mut bus = shared.bus();
-            confirmation.failed = bus.conduct.nobody_takes_it;
+            let refused = &mut bus.conduct.refuses_group;
+            let refused = refused.get_mut(&telegram.destination.to_string());
+            let is_refused = refused.is_some_and(|count| {
+                let is_refused = *count > 0;
+                *count = count.saturating_sub(1);
+                is_refused
+            });
+            confirmation.failed = bus.conduct.nobody_takes_it || is_refused;
             if !confirmation.failed {
                 bus.take(telegram);
             }

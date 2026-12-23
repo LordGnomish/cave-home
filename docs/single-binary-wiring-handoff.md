@@ -72,8 +72,8 @@ otherwise, so `cavehomectl get nodes` finds the home without `--server`. The
 port for the devices has an address of its own, `--device-bind`, by default
 0.0.0.0. When other computers can reach the home's own port, the log says at
 the start what that means: the port asks nobody for a sign-in. `status`, `node
-list`, `node join`, `backup` and `restore` say that they are not ready yet and
-end with exit code 1.)
+list` and `node join` say that they are not ready yet and end with exit code 1.
+`backup` and `restore` do their work: docs/backup.md.)
 
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.
@@ -103,9 +103,10 @@ These were **not** faked; each is a real next increment:
    layer, which the apiserver JSON parser above unblocks).
 7. **`etcd` role** currently maps to `PrimaryHub`; a datastore-only topology is
    a follow-up.
-8. **Portal HTTP serving.** `cluster::operator_dashboard()` composes the pages
-   at the view-model layer; the Portal is not yet served over a socket by this
-   binary.
+8. **The pages of the cluster.** This binary serves the page of the home since
+   milestone M1 (`cave-home-portal-server`). `cluster::operator_dashboard()`
+   composes the pages of the cluster at the view-model layer, and nothing serves
+   those yet.
 
 ## Where to continue
 

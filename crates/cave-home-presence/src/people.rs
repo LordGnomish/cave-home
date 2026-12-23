@@ -24,29 +24,22 @@ struct Word {
     heard: Heard,
 }
 
-/// The reports about a phone or about a person themselves.
-pub struct Reports {
-    pub sightings: Sightings,
-    /// When a position was reported last, or something has changed.
-    pub heard: Heard,
-}
-
-impl Reports {
-    /// The state of a device with these reports.
-    pub fn view(&self, now: Duration, zones: &[KnownZone]) -> View {
-        match self.sightings.at(now) {
-            Now::Unknown => View::new(UNKNOWN),
-            Now::OnNetwork => View::new(HOME).with(SOURCE_TYPE, ROUTER),
-            Now::Gone => View::new(NOT_HOME).with(SOURCE_TYPE, ROUTER),
-            Now::At(position) => {
-                let (state, in_zones) = locate(zones, &position);
-                View::new(&state)
-                    .with(SOURCE_TYPE, GPS)
-                    .with(IN_ZONES, in_zones)
-                    .with(LATITUDE, position.point.0)
-                    .with(LONGITUDE, position.point.1)
-                    .with(GPS_ACCURACY, position.accuracy)
-            }
+/// The state of a device with the reports `sightings`, and when that was heard;
+/// `now` is how long the clock has been running.
+pub fn view(sightings: &Sightings, now: Duration, zones: &[KnownZone]) -> (View, Heard) {
+    match sightings.at(now) {
+        Now::Unknown => (View::new(UNKNOWN), Heard::ZERO),
+        Now::OnNetwork(since) => (View::new(HOME).with(SOURCE_TYPE, ROUTER), since),
+        Now::Gone(since) => (View::new(NOT_HOME).with(SOURCE_TYPE, ROUTER), since),
+        Now::At(position) => {
+            let (state, in_zones) = locate(zones, &position);
+            let view = View::new(&state)
+                .with(SOURCE_TYPE, GPS)
+                .with(IN_ZONES, in_zones)
+                .with(LATITUDE, position.point.0)
+                .with(LONGITUDE, position.point.1)
+                .with(GPS_ACCURACY, position.accuracy);
+            (view, position.heard)
         }
     }
 }
@@ -84,20 +77,12 @@ impl Words {
             .extend(Word::new(device.map(str::to_owned), view, heard));
     }
 
-    /// A device that another adapter shows in the home.
-    pub fn hear_state(&mut self, state: State) {
+    /// A device that another adapter shows in the home, with when its last news
+    /// was heard.
+    pub fn hear_state(&mut self, state: State, heard: Heard) {
         let view = View {
             state: state.state,
             attributes: state.attributes,
-        };
-        // Of a position that is reported again the time of the report counts,
-        // of anything else that of the change. That is what the two are in Home
-        // Assistant, where every position is a change.
-        let is_position = view.attributes.get(SOURCE_TYPE).and_then(Value::as_str) == Some(GPS);
-        let heard = if is_position {
-            state.last_reported
-        } else {
-            state.last_updated
         };
         self.hear(Some(&state.entity_id), &view, heard);
     }
@@ -143,7 +128,6 @@ impl Words {
 mod tests {
     use super::*;
     use cave_home_automation::place::Circle;
-    use time::macros::datetime;
 
     /// `people.txt` has 250 people with up to four devices. Each device is its
     /// state, its source, whether it knows where it is, and when it was heard of
@@ -181,8 +165,7 @@ mod tests {
                         .with(LONGITUDE, 20.0 + number)
                         .with(GPS_ACCURACY, number);
                 }
-                let heard =
-                    datetime!(2021-06-01 0:00 UTC) + time::Duration::minutes(heard.parse()?);
+                let heard = Heard::minutes(heard.parse()?);
                 words.hear(Some(&format!("device_tracker.d{index}")), &view, heard);
             }
             let view = words.person(&zones);

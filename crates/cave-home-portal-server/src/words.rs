@@ -23,6 +23,12 @@ pub fn could_not_sign_in(address: impl Display, times: u32) -> String {
     format!("somebody at {address} could not sign in to your home: the password was wrong{times}")
 }
 
+/// Somebody has pressed a button, and it did not do what it should, for this
+/// `reason`.
+pub fn button_did_not_work(reason: &str) -> String {
+    format!("a button on the page of your home did not work: {reason}")
+}
+
 /// What the file at `path` holds is no list of who is signed in.
 pub fn list_is_damaged(path: &Path) -> String {
     format!(
@@ -37,6 +43,16 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
     format!(
         "the list of who is signed in to your home, `{}`, cannot be saved ({reason}): after the \
          next start everybody may have to sign in once more",
+        path.display()
+    )
+}
+
+/// The file at `path` still has somebody in it who wants to sign out.
+pub fn list_cannot_be_changed(path: &Path, reason: impl Display) -> String {
+    format!(
+        "the list of who is signed in to your home, `{}`, can neither be saved nor removed \
+         ({reason}): nobody can sign out, because the next start would sign them in again — make \
+         the file writable for cave-home, or delete it",
         path.display()
     )
 }
@@ -93,8 +109,9 @@ pub fn page_is_gone(reason: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_ROOM, could_not_sign_in, does_not_know, has_two_names, list_cannot_be_saved,
-        list_is_damaged, nobody_came_for, page_is_gone, unknown_proxy, was_not_shown,
+        NO_ROOM, button_did_not_work, could_not_sign_in, does_not_know, has_two_names,
+        list_cannot_be_changed, list_cannot_be_saved, list_is_damaged, nobody_came_for,
+        page_is_gone, unknown_proxy, was_not_shown,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -143,8 +160,10 @@ mod tests {
         let while_running = [
             list_is_damaged(&path()),
             list_cannot_be_saved(&path(), VALUE),
+            list_cannot_be_changed(&path(), VALUE),
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
+            button_did_not_work(VALUE),
             NO_ROOM.to_owned(),
             has_two_names(VALUE, VALUE),
             does_not_know(VALUE),

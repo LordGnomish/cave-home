@@ -24,6 +24,18 @@ const BRIDGED_NODE: u32 = 0x13;
 const MOST_ATTRIBUTES: usize = 50_000;
 const LONGEST_LIST: usize = 5_000;
 
+/// What a device answers when it does not have something, or does not show it to
+/// us: the access, the endpoint, the attribute or the cluster (8.10).
+const IS_NOT_THERE: [u8; 4] = [0x7E, 0x7F, 0x86, 0xC3];
+
+/// Whether `reports` leaves open what the device is made of. Whoever took it for
+/// an answer would remove everything the device has.
+pub fn is_incomplete(reports: &[AttributeReport]) -> bool {
+    let is_about_parts = |at: Attribute| at.cluster == DESCRIPTOR && [0, 3].contains(&at.attribute);
+    let mut reports = reports.iter();
+    reports.any(|report| is_about_parts(report.at) && report.value.is_err())
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Picture {
     all: BTreeMap<Attribute, Value>,
@@ -54,9 +66,14 @@ impl Picture {
     pub fn take(&mut self, reports: Vec<AttributeReport>) -> Changes {
         let mut changes = Changes::Of(BTreeSet::new());
         for report in reports {
-            // A device may not want to tell something. What it has told before
-            // stays.
-            let Ok(value) = report.value else { continue };
+            let value = match report.value {
+                Ok(value) => value,
+                // It does not have it. What it has told before stays.
+                Err(status) if IS_NOT_THERE.contains(&status) => continue,
+                // It has it, and cannot say at the moment how it is.
+                Err(_) if self.all.contains_key(&report.at) => continue,
+                Err(_) => Value::Null,
+            };
             if report.is_added {
                 if let Some(Value::Array(items)) = self.all.get_mut(&report.at) {
                     if items.len() < LONGEST_LIST {

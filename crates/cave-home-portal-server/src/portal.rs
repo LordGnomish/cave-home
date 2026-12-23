@@ -2,6 +2,7 @@
 //! The Portal from its start to its stop.
 
 use crate::accept::Arrivals;
+use crate::changes::Changes;
 use crate::connection;
 use crate::door::{Door, Peer};
 use crate::entrance::Entrance;
@@ -11,6 +12,8 @@ use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
 use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
 use crate::origin::Origins;
+use crate::refusal::Refusals;
+use crate::register::Register;
 use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, HubAddress, Log, PortalConfig};
 use crate::sign_in::SignIn;
@@ -20,7 +23,6 @@ use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::words;
 use cave_home_hub::{Event, Home, ListenerHandle};
-use parking_lot::Mutex;
 use std::fmt;
 use std::future::{Future, ready};
 use std::io;
@@ -28,7 +30,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, interval_at, timeout};
 
 /// How often the Portal looks whether a session has come to its end, and
@@ -136,24 +138,35 @@ impl PreparedPortal {
             entrance,
         } = self;
         let streams = Arc::new(Streams::default());
-        let told = streams.clone();
-        let hear = Arc::new(move |event: &Event| told.hear(event));
+        let changes = Arc::new(Changes::default());
+        let told = (changes.clone(), streams.clone());
+        let hear = Arc::new(move |event: &Event| {
+            // In this order: a page that is told looks up since when it is so.
+            told.0.hear(event);
+            told.1.hear(event);
+        });
+        let listening = home.bus().async_listen_dyn(STATE_CHANGED, hear);
+        changes.begin(&home.states().all(None));
+        let sessions = Arc::new(Sessions::new(sign_in.password(), &kept));
+        let register = Register::new(sessions.clone(), streams.clone(), file);
         Show {
-            _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
+            _listening: listening,
             site: Arc::new(Site {
                 name,
-                sessions: Sessions::new(sign_in.password(), &kept),
+                sessions,
                 tries: Tries::new(log.clone()),
                 origins: Origins::new(log.clone()),
+                refusals: Refusals::new(log.clone()),
                 sign_in,
                 hub_address: HubAddress::new(device_sign_in.address),
                 device_name: device_sign_in.name,
                 password_file: device_sign_in.password_file,
                 home,
+                changes,
                 streams,
+                register: Arc::new(register),
             }),
             entrance,
-            file,
             log,
             today: Box::new(SystemTime::now),
         }
@@ -243,7 +256,6 @@ pub struct Show {
     /// Tells the open pages what happens in the home, until this is dropped.
     _listening: ListenerHandle,
     entrance: Entrance,
-    file: KeptFile,
     log: Log,
     today: Calendar,
 }
@@ -265,7 +277,6 @@ impl Show {
         let (finish, finishing) = Ending::new();
         let keeper = Keeper {
             site: self.site.clone(),
-            file: Arc::new(Mutex::new(self.file)),
             log: self.log.clone(),
             today: self.today,
         };
@@ -335,7 +346,6 @@ impl Show {
 /// Keeps the file with who is signed in.
 struct Keeper {
     site: Arc<Site>,
-    file: Arc<Mutex<KeptFile>>,
     log: Log,
     today: Calendar,
 }
@@ -368,13 +378,8 @@ impl Keeper {
         }
     }
 
-    /// A session with an open page is used all the time.
     async fn save(&self) {
-        let in_use = self.site.streams.sessions();
-        let kept = self.site.sessions.to_keep(&in_use, (self.today)());
-        let file = self.file.clone();
-        // It waits for the disk.
-        let _ = spawn_blocking(move || file.lock().save(kept)).await;
+        self.site.register.save((self.today)()).await;
     }
 }
 
@@ -385,10 +390,8 @@ mod tests {
     use crate::sessions::{Cookie, Id};
     use crate::streams::Stream;
     use crate::testing::{Folder, Hub, TestError, TestResult};
-    use parking_lot::Mutex;
     use serde_json::Value;
     use std::future::Future;
-    use std::sync::Arc;
     use std::task::{Context, Waker};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::net::TcpListener;
@@ -461,22 +464,16 @@ mod tests {
         let hub = Hub::new()?;
         hub.signed_in()?;
         let Show {
-            site,
-            file,
-            log,
-            today,
-            ..
+            site, log, today, ..
         } = hub.show;
-        let file = Arc::new(Mutex::new(file));
         let (finish, finishing) = Ending::new();
         let keeper = Keeper {
             site: site.clone(),
-            file: file.clone(),
             log,
             today,
         };
         let mut keeping = Box::pin(keeper.keep(finishing));
-        let disk = file.lock();
+        let disk = site.register.hold();
         let mut context = Context::from_waker(Waker::noop());
         assert!(keeping.as_mut().poll(&mut context).is_pending());
         finish.send(true)?;

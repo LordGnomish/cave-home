@@ -142,6 +142,8 @@ impl Encryption {
         let at = self
             .name_of_the_household()
             .map_or_else(|| at.to_owned(), |name| format!("{name}:{port}"));
+        // Where it was before can stand there as well.
+        let after = after.replace("http://", "https://");
         format!("{before}https://{at} {after}")
     }
 

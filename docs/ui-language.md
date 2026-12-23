@@ -93,6 +93,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Lamp, lock or door that has not said how it is since the home was started | Bilinmiyor | Unknown | Unbekannt |
 | Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
 | … it is closing | Kapanıyor | Closing | Schließt sich |
 | Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |
@@ -110,6 +111,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Room: heading of its devices, for a screen reader | Cihazlar | Devices | Geräte |
 | Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
+| Home: above the names of the rooms without a device | Boş odalar | Empty rooms | Leere Räume |
+| Room without a device: button | Bu odayı kaldır | Remove this room | Diesen Raum entfernen |
 | Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
 | Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |
 | … behind it, before the names of doors, windows and what has not said what it is | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
@@ -171,6 +174,33 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button at its right end | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
+| Thermostat: how warm it is | Şimdi | Now | Jetzt |
+| … how warm it is to be | İstenen | Wanted | Gewünscht |
+| … the lower one of two temperatures | En az | Not colder than | Nicht kälter als |
+| … the upper one | En çok | Not warmer than | Nicht wärmer als |
+| … what it does at this moment | Şu an ısıtıyor | Heating now | Heizt gerade |
+| … | Şu an soğutuyor | Cooling now | Kühlt gerade |
+| … | Şu an nem alıyor | Drying now | Entfeuchtet gerade |
+| … above the list of what it can do | Çalışma şekli | Mode | Betriebsart |
+| … in that list, and in the one of its fan | Otomatik | Automatic | Automatisch |
+| … | Isıtma ve soğutma | Heating and cooling | Heizen und kühlen |
+| … | Isıtma | Heating | Heizen |
+| … | Soğutma | Cooling | Kühlen |
+| … | Nem alma | Drying | Entfeuchten |
+| … | Yalnızca fan | Fan only | Nur Lüfter |
+| … above the list of its programmes | Program | Programme | Programm |
+| … in that list | Yok | None | Keines |
+| … | Enerji tasarrufu | Saving energy | Energie sparen |
+| … | Tam güç | Full power | Volle Leistung |
+| … | Konfor | Comfort | Komfort |
+| … | Uyku | Sleep | Schlafen |
+| … | Harekete göre | By movement | Nach Bewegung |
+| … above the list for its fan | Fan hızı | Fan speed | Lüfterstufe |
+| … in that list | Düşük | Low | Niedrig |
+| … | Orta | Medium | Mittel |
+| … | Yüksek | High | Hoch |
+| Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
+| Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
@@ -202,6 +232,10 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
 | All lights or blinds: one of them did not take the command | Bazı cihazlar yanıt vermedi | Not everything has responded | Nicht alles hat geantwortet |
 | … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
+| Device cannot do what it was asked for | Cihaz bunu yapamıyor | The device cannot do that | Das kann das Gerät nicht |
+| … what to do | Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene. | Nothing was changed. Look at the device itself, or try something else. | Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes. |
+| Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
+| … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
 | … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
 | Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
@@ -274,8 +308,10 @@ because the log puts `cave-home:` in front of it.
 | List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
 | … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
 | … the file cannot be saved | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra herkesin bir kez daha giriş yapması gerekebilir | the list of who is signed in to your home, `{}`, cannot be saved ({}): after the next start everybody may have to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start müssen sich vielleicht alle noch einmal anmelden |
+| … somebody signs out, and the file can neither be saved nor removed | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, ne kaydedilebiliyor ne de silinebiliyor ({}): kimse çıkış yapamıyor, çünkü bir sonraki açılış herkesi yeniden içeri alırdı — dosyayı cave-home'un yazabileceği hâle getir ya da sil | the list of who is signed in to your home, `{}`, can neither be saved nor removed ({}): nobody can sign out, because the next start would sign them in again — make the file writable for cave-home, or delete it | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann weder gespeichert noch gelöscht werden ({}): Niemand kann sich abmelden, weil der nächste Start alle wieder anmelden würde — mach die Datei für cave-home beschreibbar oder lösche sie |
 | Wrong password | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı | somebody at {} could not sign in to your home: the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch |
 | … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch ({}-mal) |
+| A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
 | The page was opened under a name the home does not know | birisi evinin sayfasını {} adıyla açtı, evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz, değilse başka biri bu adı evine yönlendiriyor | somebody has opened the page of your home as {}, a name your home does not know; if it is yours, write it after `external_url` in configuration.yaml, and if not, somebody else has it lead to your home | jemand hat die Seite deines Zuhauses als {} geöffnet, und diesen Namen kennt dein Zuhause nicht; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein, und wenn nicht, lässt ihn jemand anderes zu deinem Zuhause führen |

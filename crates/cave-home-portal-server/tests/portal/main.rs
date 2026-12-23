@@ -10,6 +10,7 @@ mod device_page;
 mod encrypted;
 mod events;
 mod home_page;
+mod locks;
 mod names;
 mod names_of_the_home;
 mod proxies;

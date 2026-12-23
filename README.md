@@ -101,6 +101,12 @@ log, with the first command of step 3:
 - It signs in and does not appear all the same: *Full Topic*, below *Topic*,
   has to be `%prefix%/%topic%/`, as it is in a new lamp.
 
+**5. Give it a name and a room.** A tap on the lamp opens a page of its own.
+Under *Name and room* it gets both, and a new room is made there as well. If the
+lamp can be dimmed or has colours, that is on this page too. The name of a room
+leads to everything in it, with one button for all lights. *Sign out*, for this
+phone or for all of them, is at the end of the page of your home.
+
 The page and the port for the devices are there **with and without
 encryption**. Without it, which is how they start, anybody in your network can
 read along, so keep the ports 8123 and 1883 inside the network of your home.
@@ -148,7 +154,7 @@ power cut. A lamp that cannot be dimmed is a `switch` for your home, and
 
 A rule can be for a whole room: with `light.toggle` and `area_id: kitchen` in
 the place of `entity_id: light.porch` it is for every light in the kitchen. The
-rooms stand in `names-and-rooms.json` in the data folder, each with its `id`.
+address of the page of a room ends in its id: `/room/kitchen`.
 
 The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:
@@ -205,12 +211,16 @@ knx:
   cover:
     - name: Kitchen
       move_long_address: 2/0/1
+      device_class: shutter
 
 recorder:
   purge_keep_days: 10
 ```
 
 Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
+`device_class` says what the kitchen has: `shutter` and `blind` go down with *All
+blinds down*. Before anything else closes, a `garage` or something that does not
+say what it is, the page asks.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -226,6 +236,9 @@ corrected, that part of the file is as it was before.
 
 - **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
   with its address, and a press on its button when the command asks for it.
+- **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
+  join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
+  real stick yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
@@ -255,7 +268,7 @@ which address of the computer:
   home. Think of that before you open it to other computers.
 
 There are no cameras and no voice control yet, and some commands are not
-ready, `status` and `backup` among them: `cargo run --bin cave-home -- help`
+ready, `status` and `node list` among them: `cargo run --bin cave-home -- help`
 marks them.
 
 ---

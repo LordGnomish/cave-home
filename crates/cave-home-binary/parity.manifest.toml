@@ -36,12 +36,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # First-party crate: there is no upstream to count against. Counted, not
-# estimated: 45 entries under [[mapped]], 14 under [[unmapped]].
-fill_ratio              = 0.76
-fill_ratio_basis        = "45 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
+# estimated: 51 entries under [[mapped]], 14 under [[unmapped]].
+fill_ratio              = 0.78
+fill_ratio_basis        = "51 [[mapped]] of 65 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.76 / (0.76 + (1-0.76)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.78 / (0.78 + (1-0.78)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -74,8 +74,12 @@ spec = "`run --plan` prints the bring-up plan, marks the parts a home does not s
 ours = "src/main.rs::show_plan, src/server.rs::starts, src/cli.rs::Command::Plan"
 
 [[mapped]]
-spec = "A command that is not ready yet (status, node list, node join, backup, restore) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
+spec = "A command that is not ready yet (status, node list, node join) says so in one sentence on the error output, names what has not happened, and ends with exit code 1; the help marks it"
 ours = "src/main.rs::not_ready, src/cli.rs::help_text"
+
+[[mapped]]
+spec = "`backup` makes a locked copy of the home in the folder that was named once, shows a new key once, and looks at a copy; `restore` puts the home back from one, all of it or nothing (cave-home-backup). `run` does not make copies by itself yet"
+ours = "src/copies.rs, src/main.rs::about_copies"
 
 [[mapped]]
 spec = "Arg-parse error cases → typed errors, no panic"
@@ -160,8 +164,8 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,vacuums,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,freeathome,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
 spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
@@ -186,6 +190,14 @@ ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 [[mapped]]
 spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
+
+[[mapped]]
+spec = "A way from a command to the home that runs, for every adapter that wants one: a socket in the data folder, <data folder>/orders.sock, which only the user of the home and root can open, and which is there as long as the home runs. An order is a few words for an adapter, which tells what happens until it is done; what nobody waits for any more is dropped"
+ours = "src/orders.rs::{Orders,Counter,give}"
+
+[[mapped]]
+spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code <code> --address <address>]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
+ours = "src/adapters/zigbee.rs, src/cli.rs::parse_zigbee"
 
 [[mapped]]
 spec = "The page of the home (Component::Portal): the server of cave-home-portal-server on an address and a port of its own, 0.0.0.0 and 8123 by default, --portal-bind, --portal-port, no two of the three ports the same; on a hub with a home core. Its sign-in for the family and who is signed in are in the data folder"
@@ -300,9 +312,9 @@ priority = "phase-1b"
 note     = "ADR-005: the binary is the unit of install/upgrade/rollback. The atomic-swap + health-gated rollback mechanics are filesystem/OS-bound and land with the deployment-bootstrap work; the health verdict they gate on is implemented here."
 
 [[unmapped]]
-area     = "Live `status` / `node list` / `node join` / `backup` / `restore` execution"
+area     = "Live `status` / `node list` / `node join` execution"
 priority = "phase-1b"
-note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate, snapshots to take). Until then each of them says that it is not ready yet and ends with exit code 1."
+note     = "These verbs parse to typed Commands today; their action needs a client to the running home (state to read, nodes to enumerate). Until then each of them says that it is not ready yet and ends with exit code 1."
 
 [[unmapped]]
 area     = "Pre-7.1-kernel / 32-bit / legacy compatibility shims"
@@ -376,6 +388,10 @@ designed_for = "A robot vacuum in the program as a process: it stands in configu
 ours         = "tests/milestone_m1/robots.rs::*, src/adapters/vacuums.rs::tests::*"
 
 [[spec_test]]
+designed_for = "An OpenSprinkler in the program as a process: it stands in configuration.yaml with a secret password, rules open and close a station, a wrong password and mistakes are sentences without it. What else a garden does is tested in cave-home-water"
+ours         = "tests/garden/main.rs::*, src/adapters/opensprinkler.rs::tests::*"
+
+[[spec_test]]
 designed_for = "The service for systemd, the steps in the README and the program agree on where the program and its data are, and it starts `run` with the default settings"
 ours         = "tests/readme.rs::the_service_is_the_program_with_its_default_settings"
 
@@ -422,6 +438,10 @@ ours         = "tests/milestone_m1/configuration.rs, tests/readme.rs::the_settin
 [[spec_test]]
 designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a bridge that is not there"
 ours         = "src/adapters/mod.rs::tests::*, tests/milestone_m1/configuration.rs"
+
+[[spec_test]]
+designed_for = "Zigbee in the program as a process, with an imitated stick on a socket: a lamp and a plug join, are in `devices`, a rule has one follow the other, both are there after a restart, one is removed; a code on a label; a damaged file; a stick with the network of another home. Orders over the socket: who is heard, what is no order, somebody who does not wait for the end"
+ours         = "tests/milestone_m1/zigbee.rs, src/orders.rs::tests::*, src/adapters/zigbee.rs::tests::*"
 
 [[spec_test]]
 designed_for = "A log whose output takes nothing: the home answers, and what is missing is counted; the end waits for the last line"

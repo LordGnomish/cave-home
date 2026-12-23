@@ -5,7 +5,7 @@
 use crate::support::{
     Rig, Scratch, TOWER, TestResult, add_rules, family, has_run, minutes, square, state, within,
 };
-use cave_home_hub::{Attributes, Command, NewEntity, TestClock};
+use cave_home_hub::{Attributes, Command, NewEntity, Refused, TestClock};
 use cave_home_presence::{Phone, Presence, PresenceConfig, PresenceError, Seen, Zone};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -291,31 +291,124 @@ async fn a_device_of_another_adapter() -> TestResult {
     rig.stop().await
 }
 
-/// Two devices of other adapters that say where they are. The one that has said
-/// it last counts, also when it says the same again.
+/// Adds `device_tracker.<id>`, which another adapter shows.
+fn add_device(rig: &Rig, id: &str) -> Result<String, Refused> {
+    let device = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: id.to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: id.to_owned(),
+        device: None,
+    };
+    rig.home.add_entity(device, None)
+}
+
+/// What an adapter says about a device with a position. `fix` is when that
+/// position was found.
+fn gps(fix: &str) -> Attributes {
+    Attributes::from([
+        ("source_type".to_owned(), "gps".into()),
+        ("fix".to_owned(), fix.into()),
+    ])
+}
+
+/// Two devices of other adapters that say where they are. The one with the
+/// latest news counts. An adapter that asks its device every minute and gets
+/// the same answer has none.
 #[tokio::test]
-async fn the_latest_position_of_other_adapters() -> TestResult {
+async fn the_latest_news_of_other_adapters() -> TestResult {
     let mut config = at_the_square()?;
     let (car, bike) = ("device_tracker.car", "device_tracker.bike");
     config.people[1].devices = vec![car.to_owned(), bike.to_owned()];
     let rig = Rig::new(ISTANBUL, config, "")?;
-    for name in ["Car", "Bike"] {
-        let device = NewEntity {
-            platform: "test".to_owned(),
-            unique_id: name.to_owned(),
-            domain: "device_tracker".to_owned(),
-            name: name.to_owned(),
-            device: None,
-        };
-        rig.home.add_entity(device, None)?;
-    }
-    let gps = Attributes::from([("source_type".to_owned(), "gps".into())]);
-    for (device, state) in [(car, "Work"), (bike, "School"), (car, "Work")] {
+    add_device(&rig, "car")?;
+    add_device(&rig, "bike")?;
+    for (device, state, fix, expected) in [
+        (car, "Work", "8:00", "Work"),
+        (bike, "School", "9:01", "School"),
+        // Asked again, and it still stands where it stood.
+        (car, "Work", "8:00", "School"),
+        // The same place, and it has found out anew.
+        (car, "Work", "9:03", "Work"),
+    ] {
         rig.hands.pass(minutes(1));
-        rig.home.report(device, state, gps.clone())?;
-        assert_eq!(rig.state(DENIZ), state);
-        assert_eq!(rig.attribute(DENIZ, "source"), device);
+        rig.home.report(device, state, gps(fix))?;
+        assert_eq!(rig.state(DENIZ), expected, "{device} {fix}");
     }
+    // It was out of reach, and says again what it has said before.
+    rig.home.report(bike, "School", gps("9:04"))?;
+    rig.home.set_available(car, false)?;
+    rig.home.set_available(car, true)?;
+    rig.home.report(car, "Work", gps("9:03"))?;
+    assert_eq!(rig.state(DENIZ), "School", "it has been away");
+    // Another name is no news.
+    rig.home.report(bike, "School", gps("9:05"))?;
+    rig.home.entities().rename(car, Some("Old car"))?;
+    rig.home.report(bike, "School", gps("9:05"))?;
+    assert_eq!(rig.state(DENIZ), "School");
+    rig.stop().await
+}
+
+/// A position from before the phone came into the network does not become the
+/// latest one when the phone leaves it.
+#[tokio::test]
+async fn an_old_position_stays_old() -> TestResult {
+    let mut config = at_the_square()?;
+    config.zones.push(Zone::new("Office", 41.1, 29.0, 100.0)?);
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    let office = Seen::At {
+        latitude: 41.1,
+        longitude: 29.0,
+        accuracy: 5.0,
+    };
+    for person in [false, true] {
+        // The same for what is said about a person without a device.
+        let who = if person { AYSE } else { PHONE };
+        rig.presence.report(who, TOWER)?;
+        rig.hands.pass(minutes(60));
+        rig.presence.report(who, Seen::OnNetwork)?;
+        assert_eq!(rig.state(AYSE), "home");
+        rig.hands.pass(minutes(2));
+        rig.presence.report(WATCH, office)?;
+        assert_eq!(rig.state(AYSE), "home");
+        rig.hands.pass(minutes(2));
+        rig.until(AYSE, "Office").await?;
+    }
+    rig.stop().await
+}
+
+/// Somebody sets the clock back by an hour between two reports. The later one
+/// is the later one all the same.
+#[tokio::test]
+async fn reports_around_a_clock_that_is_set_back() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[0]
+        .devices
+        .push("device_tracker.car".to_owned());
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    add_device(&rig, "car")?;
+    rig.presence.report(PHONE, TOWER)?;
+    rig.hands.set(datetime!(2021-06-01 8:00 +3));
+    rig.presence.report(WATCH, HERE)?;
+    assert_eq!(rig.state(AYSE), "home");
+    rig.hands.set(datetime!(2021-06-01 7:00 +3));
+    rig.home
+        .report("device_tracker.car", "Garage", gps("7:00"))?;
+    assert_eq!(rig.state(AYSE), "Garage");
+    rig.stop().await
+}
+
+/// A phone can sleep for as long as anybody likes.
+#[tokio::test]
+async fn a_phone_that_may_sleep_for_ever() -> TestResult {
+    let mut config = at_the_square()?;
+    config.phones[0].consider_home = std::time::Duration::MAX;
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    rig.presence.report(PHONE, Seen::OnNetwork)?;
+    rig.presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    rig.hands.pass(minutes(60 * 24 * 365));
+    rig.until(DENIZ, "not_home").await?;
+    assert_eq!(rig.state(AYSE), "home");
     rig.stop().await
 }
 
@@ -378,6 +471,90 @@ async fn nobody_is_followed_without_being_asked() -> TestResult {
     presence.follow(AYSE, false)?;
     presence.follow(AYSE, true)?;
     assert_eq!(rig.state(AYSE), "unknown");
+    rig.stop().await
+}
+
+/// A switch that is off is off for all devices, also when somebody has taken one
+/// of them out of the home.
+#[tokio::test]
+async fn a_switch_is_off_for_all_devices() -> TestResult {
+    for by_settings in [false, true] {
+        let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;
+        rig.presence.report(PHONE, TOWER)?;
+        rig.presence.report(WATCH, TOWER)?;
+        rig.home.remove_entity(PHONE)?;
+        if by_settings {
+            let mut config = at_the_square()?;
+            config.people[0].is_followed = false;
+            rig.presence.change(config)?;
+        } else {
+            rig.presence.follow(AYSE, false)?;
+        }
+        assert_eq!(rig.state(WATCH), "unavailable");
+        assert_eq!(rig.attribute(WATCH, "latitude"), Value::Null);
+        assert_eq!(rig.state(AYSE), "unknown");
+        assert_eq!(rig.state("zone.tower"), "0");
+        rig.presence.follow(AYSE, true)?;
+        assert_eq!(rig.state(PHONE), "unknown", "it is back");
+        rig.stop().await?;
+    }
+    Ok(())
+}
+
+/// Two devices of other adapters are there before anybody asks for them. The one
+/// that has changed last counts, whenever the home begins to look at them.
+#[tokio::test]
+async fn devices_that_were_there_before() -> TestResult {
+    let mut config = at_the_square()?;
+    let (car, bike) = ("device_tracker.car", "device_tracker.bike");
+    config.people.pop();
+    let rig = Rig::new(ISTANBUL, config.clone(), "")?;
+    add_device(&rig, "car")?;
+    add_device(&rig, "bike")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    rig.hands.pass(minutes(1));
+    rig.home.report(bike, "School", gps("9:01"))?;
+    rig.hands.pass(minutes(1));
+
+    config.people[0].devices = vec![car.to_owned(), bike.to_owned()];
+    rig.presence.change(config.clone())?;
+    assert_eq!(rig.state(AYSE), "School", "after a change");
+    rig.presence.follow(AYSE, false)?;
+    rig.presence.follow(AYSE, true)?;
+    assert_eq!(rig.state(AYSE), "School", "after the switch");
+    rig.presence.stop().await;
+    let presence = Presence::start(config.clone(), rig.home.clone())?;
+    assert_eq!(rig.state(AYSE), "School", "after a start");
+
+    // Somebody sets the clock back. What was before is before all the same.
+    rig.hands.set(datetime!(2021-06-01 8:05 +3));
+    presence.follow(AYSE, false)?;
+    presence.follow(AYSE, true)?;
+    rig.hands.pass(minutes(1));
+    presence.report(AYSE, TOWER)?;
+    assert_eq!(rig.state(AYSE), "Tower");
+    presence.stop().await;
+    rig.stop().await
+}
+
+/// A device that was taken out of the home and comes back has news, whatever it
+/// says.
+#[tokio::test]
+async fn a_device_that_comes_back() -> TestResult {
+    let mut config = at_the_square()?;
+    let (car, bike) = ("device_tracker.car", "device_tracker.bike");
+    config.people[1].devices = vec![car.to_owned(), bike.to_owned()];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    add_device(&rig, "car")?;
+    add_device(&rig, "bike")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    rig.hands.pass(minutes(1));
+    rig.home.report(bike, "School", gps("9:01"))?;
+    rig.home.remove_entity(car)?;
+    rig.hands.pass(minutes(1));
+    add_device(&rig, "car")?;
+    rig.home.report(car, "Work", gps("9:00"))?;
+    assert_eq!(rig.state(DENIZ), "Work");
     rig.stop().await
 }
 

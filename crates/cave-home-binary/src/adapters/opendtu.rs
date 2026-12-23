@@ -2,7 +2,8 @@
 //! `opendtu:`: microinverters behind an `OpenDTU`. It is no part of Home
 //! Assistant 2026.5.2; the fields are named as in its other parts.
 
-use super::{Adapter, NotNow, With, house};
+use super::house::{self, Addresses};
+use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_solar_hoymiles::home::{OpenDtu, OpenDtuConfig};
@@ -47,8 +48,9 @@ impl Adapter for Microinverters {
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
     let mut configs = Vec::new();
-    for node in section.items() {
-        let Some(block) = node.block("an OpenDTU", section.found) else {
+    let mut addresses = Addresses::default();
+    for node in house::devices(section) {
+        let Some(block) = house::block(node, "an OpenDTU", section.found) else {
             continue;
         };
         let address = house::address(&block, PORT, section.found);
@@ -63,6 +65,9 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
         let pace = house::pace(&block);
         block.finish();
         let Some(address) = address else { continue };
+        if addresses.has(&address, pace, &node.place, false, section.found) {
+            continue;
+        }
         configs.push(OpenDtuConfig {
             password,
             site: house::site(home),
@@ -122,6 +127,27 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn an_address_that_stands_there_twice_is_told() -> TestResult {
+        let (settings, told) = read(
+            "\n  - host: 192.0.2.12\n  - host: 192.0.2.13\n  - host: 192.0.2.12\n    port: 80",
+        )?;
+        assert!(settings.is_none());
+        let expected = "line 4: this address stands in configuration.yaml, line 2 already";
+        assert_eq!(told, [expected]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_section_that_says_nothing_misses_the_address() -> TestResult {
+        let (settings, told) = read("")?;
+        assert!(settings.is_none());
+        let expected = "line 1: `host` is missing: the address of the device";
+        assert_eq!(told, [expected]);
+        assert_eq!(read("[]")?.1, [""; 0]);
+        Ok(())
+    }
+
     /// Whatever is wrong, nobody reads the password.
     #[test]
     fn a_password_is_in_no_message() -> TestResult {
@@ -131,11 +157,17 @@ mod tests {
             "{host: 192.0.2.10, password: [hunter-2]}",
             "{host: 192.0.2.10, password: {hunter-2: 1}}",
             "{host: 192.0.2.10, password: }",
+            "{host: 192.0.2.10, password:hunter-2}",
+            // Without the space it is one text for all of it.
+            "\n  host:192.0.2.12\n  password:hunter-2",
+            "\n  - host:192.0.2.12\n    password:hunter-2",
+            "\n  host: 192.0.2.12\n  password:hunter-2",
+            "\n  password:hunter-2",
         ] {
             let (settings, told) = read(section)?;
             assert!(settings.is_none(), "{section}");
             assert_eq!(told.len(), 1, "{told:?}");
-            assert!(told[0].starts_with("line 1: `"), "{told:?}");
+            assert!(told[0].starts_with("line "), "{told:?}");
             assert!(!told.concat().contains("hunter"), "{told:?}");
         }
         Ok(())

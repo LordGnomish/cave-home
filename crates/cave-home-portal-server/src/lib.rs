@@ -91,17 +91,20 @@
 //! `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. From anybody else
 //! nobody reads these headers. Behind a proxy that is not named there everybody has
 //! one address and shares what is counted for each, and it has to pass on `Host` as
-//! the browser has sent it.
+//! the browser has sent it. nginx sends events at once by itself, because the stream
+//! asks it to (`X-Accel-Buffering`).
 //!
 //! # The log
 //!
 //! [`Log`] gets a sentence for the person at the hub now and then, with
-//! nothing of the household's in it. docs/ui-language.md has all of them.
+//! nothing of the household's in it but the id of a device that could not do
+//! what somebody has asked it for. docs/ui-language.md has all of them.
 
 mod accept;
 mod action;
 mod answer;
 mod asked;
+mod changes;
 mod connection;
 mod cookies;
 mod device;
@@ -122,6 +125,8 @@ mod names;
 mod origin;
 mod patience;
 mod portal;
+mod refusal;
+mod register;
 mod sessions;
 mod settings;
 mod sign_in;

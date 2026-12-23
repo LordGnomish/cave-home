@@ -3,6 +3,7 @@
 
 use super::{Reader, Site};
 use crate::answer::{self, Answer};
+use crate::names;
 use crate::view::View;
 use cave_home_portal::page::{Problem, RoomView};
 use cave_home_portal::serving;
@@ -23,6 +24,7 @@ impl Site {
             room,
             devices: &view.home.entities_in(id),
             states: &view.states,
+            is_empty: names::is_empty(&self.home, id),
         });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }
