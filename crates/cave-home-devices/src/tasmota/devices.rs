@@ -148,8 +148,9 @@ impl Devices {
                 self.forget(&topic)?;
                 return Ok(None);
             }
-            // What was kept for later can be older than the last change, and
-            // does not say so. The device is asked instead.
+            // What was kept for later can be older than the last change, or
+            // from another device, and it comes in any order. The device is
+            // asked instead.
             About::Other if is_kept => return Ok(None),
             _ => {}
         }
@@ -350,17 +351,56 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     //! What cannot be seen from outside: an order that was given when the
-    //! device was there and arrives when it has gone.
+    //! device was there and arrives when it has gone, and the order in which
+    //! the broker hands out what it has kept.
 
-    use super::{Devices, MacAddress};
+    use super::{Devices, MacAddress, Order};
     use cave_home_hub::{Command, ControlError, Home, HomeConfig};
     use cave_home_mqtt::packet::QoS;
     use cave_home_mqtt::runtime::Message;
     use cave_home_tasmota::{FullTopic, Outgoing, Output};
+    use std::path::PathBuf;
     use std::time::Instant;
     use tokio::sync::mpsc;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestError = Box<dyn std::error::Error>;
+    type TestResult = Result<(), TestError>;
+
+    const ADDRESS: &str = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#;
+
+    /// The adapter without its task, and a home that has no devices yet.
+    struct Adapter {
+        devices: Devices,
+        home: Home,
+        folder: PathBuf,
+        _waiting: mpsc::Receiver<Order>,
+    }
+
+    impl Adapter {
+        /// The home has a folder of its own, named after the test.
+        fn new(name: &str) -> Result<Self, TestError> {
+            let folder = format!("cave-home-devices-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(folder);
+            // Left over from an earlier process with the same number, if at all.
+            let _ = std::fs::remove_dir_all(&folder);
+            let home = Home::start(HomeConfig {
+                data_dir: folder.clone(),
+            })?;
+            let (orders, waiting) = mpsc::channel(1);
+            Ok(Self {
+                devices: Devices::new(FullTopic::default(), home.clone(), orders),
+                home,
+                folder,
+                _waiting: waiting,
+            })
+        }
+    }
+
+    impl Drop for Adapter {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
 
     fn says(topic: &str, payload: &'static str) -> Message {
         Message {
@@ -374,40 +414,68 @@ mod tests {
 
     #[test]
     fn an_order_for_a_device_that_has_just_gone_is_refused() -> TestResult {
-        let folder = std::env::temp_dir();
-        let folder = folder.join(format!("cave-home-devices-order-{}", std::process::id()));
-        let home = Home::start(HomeConfig {
-            data_dir: folder.clone(),
-        })?;
-        let (orders, _waiting) = mpsc::channel(1);
-        let mut devices = Devices::new(FullTopic::default(), home, orders);
+        let mut adapter = Adapter::new("order")?;
+        let devices = &mut adapter.devices;
         let address: MacAddress = "00:00:5E:00:53:01".parse()?;
         let on = Command::TurnOn { brightness: None };
         let messages = |devices: &Devices| devices.messages(address, Output::FIRST, on);
         let not_there = "it is not connected to your home".to_owned();
         let not_there = Err(ControlError::Unreachable(not_there));
-        assert_eq!(messages(&devices), not_there, "nobody has heard of it");
+        assert_eq!(messages(devices), not_there, "nobody has heard of it");
 
         for message in [
             says("tele/lamp/LWT", "Online"),
-            says(
-                "stat/lamp/STATUS5",
-                r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#,
-            ),
+            says("stat/lamp/STATUS5", ADDRESS),
         ] {
             devices.hear(&message, Instant::now())?;
         }
         // It has not said yet that it has an output.
-        assert_eq!(messages(&devices), Err(ControlError::NotSupported));
+        assert_eq!(messages(devices), Err(ControlError::NotSupported));
         devices.hear(&says("stat/lamp/POWER", "OFF"), Instant::now())?;
         let expected = Outgoing {
             topic: "cmnd/lamp/POWER1".to_owned(),
             payload: "1".to_owned(),
         };
-        assert_eq!(messages(&devices), Ok(vec![expected]));
+        assert_eq!(messages(devices), Ok(vec![expected]));
         devices.hear(&says("tele/lamp/LWT", "Offline"), Instant::now())?;
-        assert_eq!(messages(&devices), not_there);
-        let _ = std::fs::remove_dir_all(folder);
+        assert_eq!(messages(devices), not_there);
+        Ok(())
+    }
+
+    /// It can be from the device that had this topic before, and must not be
+    /// taken for this one's when it happens to come behind the last will.
+    #[test]
+    fn what_was_kept_says_no_more_than_that_a_device_is_there() -> TestResult {
+        let online = says("tele/lamp/LWT", "Online");
+        let start = r#"{"Info1":{"Module":"Desk lamp","Version":"9.1.0"}}"#;
+        let start = says("tele/lamp/INFO1", start);
+        for (name, kept) in [("before", [&online, &start]), ("behind", [&start, &online])] {
+            let mut adapter = Adapter::new(name)?;
+            for message in kept {
+                let kept = Message {
+                    retained: true,
+                    ..message.clone()
+                };
+                adapter.devices.hear(&kept, Instant::now())?;
+            }
+            for (topic, payload) in [
+                ("stat/lamp/STATUS5", ADDRESS),
+                ("stat/lamp/RESULT", r#"{"DeviceName":"Reading lamp"}"#),
+                ("stat/lamp/STATUS", r#"{"Status":{"Module":1}}"#),
+                ("stat/lamp/STATUS11", r#"{"StatusSTS":{"POWER":"OFF"}}"#),
+            ] {
+                let message = says(topic, payload);
+                adapter.devices.hear(&message, Instant::now())?;
+            }
+            let is_off = adapter.home.states().is_state("switch.reading_lamp", "off");
+            assert!(is_off, "`Online` {name} the rest");
+            let known = adapter.home.devices().list();
+            let known: Vec<_> = known
+                .iter()
+                .map(|device| (&device.model, &device.sw_version))
+                .collect();
+            assert_eq!(known, [(&None, &None)], "`Online` {name} the rest");
+        }
         Ok(())
     }
 }
