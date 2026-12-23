@@ -12,6 +12,7 @@ use cave_home_portal::page::{DeviceView, HomeView, Pages, Problem, RoomView};
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::ViewMode;
+use cave_home_portal::words;
 
 /// Every page with a form that can lead to nothing, for somebody whose form has
 /// been `refused`: two homes, a room, a device and signing out.
@@ -73,16 +74,20 @@ fn a_page_says_why_a_form_has_led_to_nothing() -> TestResult {
                 continue;
             }
             let about = html::document(&pages(&theme, lang).problem(problem))?;
-            let what = format!("{}. ", about.only("h1")?.words());
+            let what = about.only("h1")?.words();
+            let usual = about.all_with_class("next");
+            let usual = usual.first().ok_or("no next step")?.words();
+            let next = match problem {
+                Problem::OldPage => words::OLD_PAGE_AGAIN.text(lang),
+                Problem::NoDevice => words::NO_DEVICE_AGAIN.text(lang),
+                Problem::NoRoom => words::OTHER_ROOM_NEXT.text(lang),
+                _ => &usual,
+            };
+            for words in leads_away {
+                assert!(!next.contains(words), "{next:?}");
+            }
             for page in pages_after(Some(problem), lang)? {
-                let messages = messages(&page);
-                assert_eq!(messages.len(), 1, "{problem:?}: {messages:?}");
-                let next = messages[0].strip_prefix(&what);
-                let next = next.ok_or_else(|| format!("{problem:?}: {messages:?}"))?;
-                assert!(next.ends_with('.'), "{next:?}");
-                for words in leads_away {
-                    assert!(!next.contains(words), "{next:?}");
-                }
+                assert_eq!(messages(&page), [format!("{what}. {next}")]);
             }
         }
         for page in pages_after(None, lang)? {
