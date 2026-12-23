@@ -100,10 +100,10 @@ impl Pages<'_> {
         let title = format!("{} – {}", says(TITLE), self.theme.brand);
         self.card(&title, |main| {
             main.text_in("h1", &[], says(TITLE));
-            main.text_in("p", &[], says(WHY));
+            main.text_in("p", &[("class", "next")], says(WHY));
             let file = [("class", "main"), ("href", TRUST_FILE)];
             main.text_in("a", &file, says(LOAD));
-            main.text_in("p", &[], says(COMPARE));
+            main.text_in("p", &[("class", "next")], says(COMPARE));
             main.element("p", &[], |line| line.text_in("code", &[], view.fingerprint));
             for system in System::ALL {
                 let is_open = [("open", "")];
@@ -117,7 +117,7 @@ impl Pages<'_> {
                     });
                 });
             }
-            main.text_in("p", &[], says(THEN));
+            main.text_in("p", &[("class", "next")], says(THEN));
             main.text_in("a", &[("href", view.address)], view.address);
         })
     }
@@ -132,7 +132,7 @@ impl Pages<'_> {
             main.text_in("h1", &[], says(UNKNOWN_NAME));
             main.text_in("p", &[("class", "next")], says(KNOWN_NAME));
             main.text_in("a", &[("class", "main"), ("href", address)], address);
-            main.text_in("p", &[], says(NEW_NAME));
+            main.text_in("p", &[("class", "next")], says(NEW_NAME));
         })
     }
 }

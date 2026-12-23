@@ -1135,12 +1135,6 @@ code {
   margin: 0.75rem 0;
 }
 
-.card summary {
-  cursor: pointer;
-  font-weight: 600;
-  padding: 0.5rem 0;
-}
-
 .card li {
   margin: 0.5rem 0;
 }
