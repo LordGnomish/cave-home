@@ -118,6 +118,16 @@ def pypi(**releases):
     return Reply({"info": {"version": "9.9.9"}, "releases": answer})
 
 
+def index(name, **versions):
+    """The lines of a library in the index of crates.io, in the same way."""
+    lines = []
+    for version, said in versions.items():
+        day, _, yanked = said.partition(" ")
+        lines.append(json.dumps({"name": name, "vers": version.replace("_", ".").removeprefix("v"),
+                                 "yanked": bool(yanked), "pubtime": f"{day}T08:00:00Z"}))
+    return Reply("\n".join(lines) + "\n")
+
+
 def github(*releases):
     """GitHub's list of releases: the tag, the day, and what else is marked."""
     return Reply([{"tag_name": tag, "published_at": f"{day}T09:30:00Z",
@@ -200,6 +210,7 @@ class Case(unittest.TestCase):
         self.text, self.red = self.versions.check(
             self.home.root, before=before and before.root, today=today, token=token)
         self.rows = table(self.text, "Other projects")
+        self.libraries = table(self.text, "Rust libraries")
         return self.rows
 
     def row(self, crate, upstream):
@@ -372,11 +383,8 @@ class Newest(Case):
 
     def test_of_crates_io(self):
         """Its index has a line for each version."""
-        lines = [{"name": "doors", "vers": "1.0.0", "yanked": False, "pubtime": "2026-01-01T08:00:00Z"},
-                 {"name": "doors", "vers": "1.1.0", "yanked": False, "pubtime": "2026-05-01T08:00:00Z"},
-                 {"name": "doors", "vers": "1.2.0", "yanked": True, "pubtime": "2026-06-01T08:00:00Z"},
-                 {"name": "doors", "vers": "2.0.0-beta.1", "yanked": False, "pubtime": "2026-07-01T08:00:00Z"}]
-        self.sources.replies["/crates.io/do/or/doors"] = Reply("\n".join(map(json.dumps, lines)) + "\n")
+        self.sources.replies["/crates.io/do/or/doors"] = index("doors", **{
+            "1.0.0": "2026-01-01", "1.1.0": "2026-05-01", "1.2.0": "2026-06-01 yanked", "2.0.0-beta.1": "2026-07-01"})
         row = self.newest("crates.io doors")
         self.assertEqual((row["newest"], row["behind since"]), ("1.1.0", "2026-05-01"))
 
@@ -724,6 +732,160 @@ class PullRequests(Case):
         self.assertIn("1 of 1", self.text)
 
 
+class Libraries(Case):
+    """The second table: what the Cargo.toml files ask for, and crates.io has."""
+
+    def setUp(self):
+        super().setUp()
+        self.sources.replies["/crates.io/sp/ro/sprocket"] = index(
+            "sprocket", v0_12_0="2026-01-01", v0_12_9="2026-12-01", v0_13_0="2026-05-01", v0_14_1="2026-06-01",
+            v0_15_0="2026-07-01 yanked", **{"0.16.0-rc.1": "2026-08-01"})
+        self.sources.replies["/crates.io/3/c/cog"] = index(
+            "cog", v1_0_0="2026-01-01", v1_9_0="2026-02-01", v2_0_0="2026-12-03", v2_1_0="2026-12-20")
+
+    def asks(self, cargo, crate="porch", program=True, home=None):
+        (home or self.home).crate(crate, 'upstream_repo = "none"', program=program, cargo=cargo)
+
+    def library(self, name, asked):
+        found = [row for row in self.libraries if (row["library"], row["asked for"]) == (name, asked)]
+        self.assertEqual(len(found), 1, f"{name} {asked}:\n{self.text}")
+        return found[0]
+
+    def test_before_1_0_the_second_number_is_a_step(self):
+        """cargo takes 0.12.9 for `0.12` by itself, and no 0.13."""
+        self.asks('[dependencies]\nsprocket = "0.12"\n')
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.12"), {
+            "library": "sprocket", "program": "yes", "asked for": "0.12", "newest": "0.14.1",
+            "behind since": "2026-05-01", "how far behind": "2 releases, 237 days", "by": "porch"})
+        self.assertEqual(len(self.red), 1)
+        self.assertIn("sprocket 0.12", self.red[0])
+
+    def test_from_1_0_on_the_first_number_is_a_step(self):
+        self.asks('[dependencies]\ncog = "2.0"\n')
+        self.look()
+        self.assertEqual(self.libraries, [])
+        self.assertIn("1 library is asked for in its newest version", self.text)
+        self.asks('[dependencies]\ncog = "1"\n')
+        self.look()
+        self.assertEqual(self.library("cog", "1")["how far behind"], "1 release, 21 days: late from 2026-12-25")
+        self.assertEqual(self.red, [])
+        self.look(TODAY + datetime.timedelta(days=1))
+        self.assertEqual(len(self.red), 1)
+
+    def test_before_0_1_the_third_number_is_a_step(self):
+        self.sources.replies["/crates.io/2/ax"] = index("ax", v0_0_3="2026-01-01", v0_0_4="2026-02-01")
+        self.asks('[dependencies]\nax = "0.0.3"\n')
+        self.look()
+        self.assertEqual(self.library("ax", "0.0.3")["newest"], "0.0.4")
+
+    def test_each_form_of_a_dependency(self):
+        self.home.write("Cargo.toml", '[workspace.dependencies]\nsprocket = "0.12"\ncog = { version = "1" }\n')
+        self.asks('[dependencies]\nsprocket = { workspace = true, features = ["teeth"] }\n', "attic")
+        self.asks('[target."cfg(unix)".dependencies]\nsprocket = "=0.12.3"\n', "cellar")
+        self.asks('[dev-dependencies]\nwheel = { package = "sprocket", version = "^0.12.1", optional = true }\n', "garden")
+        self.asks('[build-dependencies]\nsprocket = { version = "~0.12" }\n', "shed")
+        self.asks('[dependencies]\ncave-home-shed = { path = "../cave-home-shed", version = "0.1" }\n', "porch")
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.12, =0.12.3, ^0.12.1, ~0.12")["by"],
+                         "attic, cellar, garden (tests), shed (build)")
+        self.assertEqual(len(self.libraries), 1)
+
+    def test_a_dependency_of_the_workspace_that_no_crate_takes(self):
+        self.home.write("Cargo.toml", '[workspace.dependencies]\nsprocket = "0.12"\n')
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.12")["by"], "the workspace")
+        self.assertEqual(self.red, [])
+
+    def test_a_version_that_cannot_be_read_is_shown(self):
+        self.asks('[dependencies]\nsprocket = ">=0.12, <0.14"\n')
+        self.look()
+        self.assertEqual(self.library("sprocket", ">=0.12, &lt;0.14")["how far behind"], "cannot be read")
+
+    def test_two_crates_that_ask_for_different_versions(self):
+        self.asks('[dependencies]\nsprocket = "0.14"\n', "attic")
+        self.asks('[dependencies]\nsprocket = "0.13.1"\n', "porch")
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.13.1")["how far behind"], "1 release, 206 days; others ask for 0.14")
+        self.assertEqual(self.library("sprocket", "0.14")["how far behind"], "others ask for 0.13.1")
+        self.assertEqual(len(self.red), 1)
+
+    def test_a_crate_that_the_program_does_not_use(self):
+        self.asks('[dependencies]\nsprocket = "0.12"\n', "shed", program=False)
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.12")["program"], "no")
+        self.assertEqual(self.red, [])
+
+    def test_an_exception(self):
+        self.asks('[dependencies]\nsprocket = "0.12"\n')
+        for until, red in (("2026-12-24", 0), ("2026-12-23", 1)):
+            with self.subTest(until=until):
+                self.home.write("docs/upstream/newest.toml", (
+                    f'{LIST}\n[[exception]]\nlibrary = "sprocket"\nreason = "0.13 has no teeth."\nuntil = {until}\n'))
+                self.look()
+                self.assertEqual(len(self.red), red)
+                self.assertIn(until, self.library("sprocket", "0.12")["how far behind"])
+
+    def test_more_than_a_quarter_that_was_not_asked_is_red(self):
+        names = ["ab", "abc", "abcd", "Abcde"]
+        paths = ["2/ab", "3/a/abc", "ab/cd/abcd", "ab/cd/abcde"]
+        for name, path in zip(names, paths, strict=True):
+            self.sources.replies[f"/crates.io/{path}"] = index(name, v1_0_0="2026-01-01")
+        self.asks("[dependencies]\n" + "".join(f'{name} = "1"\n' for name in names))
+        self.look()
+        self.assertEqual((self.red, self.libraries), ([], []))
+        del self.sources.replies["/crates.io/2/ab"]
+        self.look()
+        self.assertEqual(self.red, [])
+        self.assertIn("404", self.library("ab", "1")["how far behind"])
+        del self.sources.replies["/crates.io/3/a/abc"]
+        self.look()
+        self.assertEqual(len(self.red), 1)
+        self.assertIn("2 of 4", self.red[0])
+
+    def test_what_most_crates_ask_for_comes_first(self):
+        for crate in ("attic", "cellar", "garden", "porch", "shed", "well", "yard"):
+            self.asks('[dependencies]\nsprocket = "0.13"\n', crate)
+        self.sources.replies["/crates.io/ge/ar/gear"] = index("gear", v1_0_0="2024-01-01", v2_0_0="2024-06-01")
+        self.asks('[dependencies]\ngear = "1"\nsprocket = "0.13"\n', "attic")
+        self.look()
+        self.assertEqual([row["library"] for row in self.libraries], ["sprocket", "gear"])
+        self.assertEqual(self.libraries[0]["by"], "attic, cellar, garden, porch, shed and 2 more")
+        self.assertEqual(len(self.red), 1, "all libraries together")
+
+    def test_a_pull_request(self):
+        """As with the projects: only what it makes older itself is red."""
+        for what, main, change, red in (
+            ("old before", 'sprocket = "0.12"', 'sprocket = "0.12"', 0),
+            ("a step that is not the last one", 'sprocket = "0.12"', 'sprocket = "0.13"', 0),
+            ("a step back", 'sprocket = "0.13"', 'sprocket = "0.12"', 1),
+            ("a new library in an old version", "", 'sprocket = "0.12"', 1),
+            ("a new library in its newest version", "", 'sprocket = "0.14"', 0),
+        ):
+            with self.subTest(what=what), tempfile.TemporaryDirectory() as folder:
+                before = Repository(folder)
+                self.asks(f"[dependencies]\n{main}\n", home=before)
+                self.asks(f"[dependencies]\n{change}\n")
+                self.look(before=before)
+                self.assertEqual(len(self.red), red, self.text)
+
+    def test_a_new_crate_in_a_pull_request(self):
+        """It can take the version that the others have. It cannot bring an older
+        one."""
+        with tempfile.TemporaryDirectory() as folder:
+            before = Repository(folder)
+            for home in (before, self.home):
+                self.asks('[dependencies]\nsprocket = "0.13"\n', home=home)
+            self.asks('[dependencies]\nsprocket = "0.13"\n', "attic")
+            self.look(before=before)
+            self.assertEqual(self.red, [])
+            self.asks('[dependencies]\nsprocket = "0.12"\n', "attic")
+            self.look(before=before)
+            self.assertEqual(len(self.red), 1)
+            for word in ("cave-home-attic", "sprocket", "0.12"):
+                self.assertIn(word, self.red[0])
+
+
 # ---- the table --------------------------------------------------------------
 
 
@@ -796,6 +958,7 @@ class Report(Case):
                       '"example/doors" = { ask = "github", also = ["doors"] }',
                       '[editions]\n"Door phones" = { edition = "2", looked = 2026-12-01 }',
                       '[[exception]]\nupstream = "example/nobody"\nreason = "Because."\nuntil = 2027-01-01',
+                      '[[exception]]\nreason = "Because."\nuntil = 2027-01-01',
                       '[release]\n', "releases = 7", "["):
             with self.subTest(wrong=wrong), self.assertRaises(self.versions.Unclear):
                 self.home.write("docs/upstream/newest.toml", wrong)
