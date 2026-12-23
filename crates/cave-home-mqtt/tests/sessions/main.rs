@@ -17,6 +17,7 @@ mod repeated;
 mod resume;
 mod together;
 mod waiting;
+mod will_checked;
 mod will_delay;
 
 use bytes::Bytes;

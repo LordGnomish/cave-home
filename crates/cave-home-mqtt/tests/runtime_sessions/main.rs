@@ -14,6 +14,7 @@ mod log;
 mod message_expiry;
 mod under_way;
 mod waiting;
+mod will_checked;
 mod will_delay;
 
 use cave_home_mqtt::broker::auth::Authenticator;
