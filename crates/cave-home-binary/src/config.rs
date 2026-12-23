@@ -713,7 +713,7 @@ mod tests {
         }
     }
 
-    // ---- the port for the household's devices ------------------------------
+    // ---- the address and the port for the household's devices --------------
 
     /// The configuration of these flags and the defaults.
     fn with_flags(flags: &ConfigLayer) -> Result<Config, ConfigError> {
@@ -795,20 +795,104 @@ mod tests {
     }
 
     #[test]
+    fn devices_connect_to_every_address_of_the_computer_by_default() -> TestResult {
+        assert_eq!(with_flags(&flags_layer())?.device_addr, "0.0.0.0");
+        Ok(())
+    }
+
+    #[test]
+    fn the_address_of_the_home_and_the_one_for_the_devices_do_not_move_each_other() -> TestResult {
+        let defaults = with_flags(&flags_layer())?;
+
+        let mut home = flags_layer();
+        home.bind_addr = Some("127.0.0.2".to_string());
+        let cfg = with_flags(&home)?;
+        assert_eq!(cfg.bind_addr, "127.0.0.2");
+        assert_eq!(cfg.device_addr, defaults.device_addr);
+
+        let mut devices = flags_layer();
+        devices.device_addr = Some("127.0.0.3".to_string());
+        let cfg = with_flags(&devices)?;
+        assert_eq!(cfg.bind_addr, defaults.bind_addr);
+        assert_eq!(cfg.device_addr, "127.0.0.3");
+        Ok(())
+    }
+
+    #[test]
+    fn the_address_for_the_devices_follows_the_order_of_the_layers() -> TestResult {
+        let layer = |origin, address: Option<&str>| ConfigLayer {
+            device_addr: address.map(str::to_string),
+            ..ConfigLayer::empty(origin)
+        };
+        // File, environment, flags, and the address that counts.
+        let cases = [
+            (Some("127.0.0.4"), None, None, "127.0.0.4"),
+            (Some("127.0.0.4"), Some("127.0.0.5"), None, "127.0.0.5"),
+            (
+                Some("127.0.0.4"),
+                Some("127.0.0.5"),
+                Some("127.0.0.6"),
+                "127.0.0.6",
+            ),
+            (None, None, Some("127.0.0.6"), "127.0.0.6"),
+            (Some("127.0.0.4"), None, Some("127.0.0.6"), "127.0.0.6"),
+        ];
+        for (file, env, flags, expected) in cases {
+            let cfg = Config::resolve_standard(
+                &layer(Layer::File, file),
+                &layer(Layer::Env, env),
+                &layer(Layer::Flags, flags),
+            )?;
+            assert_eq!(cfg.device_addr, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_address_is_rejected_and_the_message_says_which_one_it_is() {
+        for empty in ["", "   "] {
+            let mut devices = flags_layer();
+            devices.device_addr = Some(empty.to_string());
+            assert_eq!(with_flags(&devices).err(), Some(ConfigError::BadDeviceAddr));
+            let mut home = flags_layer();
+            home.bind_addr = Some(empty.to_string());
+            assert_eq!(
+                with_flags(&home).err(),
+                Some(ConfigError::BadBindAddr(empty.to_string()))
+            );
+        }
+        let message = ConfigError::BadDeviceAddr.to_string();
+        assert!(message.contains("your devices"), "{message}");
+        assert!(message.contains("`--device-bind`"), "{message}");
+    }
+
+    #[test]
+    fn a_config_without_an_address_for_the_devices_is_missing_a_value() {
+        let mut defaults = ConfigLayer::defaults();
+        defaults.device_addr = None;
+        assert_eq!(
+            Config::from_layers(&[defaults]).err(),
+            Some(ConfigError::Missing("device_addr"))
+        );
+    }
+
+    #[test]
     fn the_summary_says_where_devices_connect_and_where_their_sign_in_is() -> TestResult {
         let mut flags = flags_layer();
         flags.bind_addr = Some("192.168.1.2".to_string());
+        flags.device_addr = Some("192.0.2.7".to_string());
         flags.device_port = Some(2883);
         flags.data_dir = Some("/data".to_string());
         let summary = with_flags(&flags)?.summary();
         assert!(summary.contains("192.168.1.2:8123"), "{summary}");
-        assert!(summary.contains("192.168.1.2:2883"), "{summary}");
+        assert!(summary.contains("192.0.2.7:2883"), "{summary}");
         let file = format!("/data/{}", crate::sign_in::FILE_NAME);
         assert!(summary.contains(&file), "{summary}");
 
         // Nothing about devices for a node they do not connect to.
         flags.role = Some(NodeRole::Ml);
         let summary = with_flags(&flags)?.summary();
+        assert!(!summary.contains("192.0.2.7"), "{summary}");
         assert!(!summary.contains("2883"), "{summary}");
         assert!(!summary.contains(&file), "{summary}");
         Ok(())
@@ -817,6 +901,7 @@ mod tests {
     #[test]
     fn what_a_person_reads_about_the_devices_is_free_of_technical_words() -> TestResult {
         let texts = [
+            ConfigError::BadDeviceAddr.to_string(),
             ConfigError::BadDevicePort.to_string(),
             ConfigError::SamePort(1883).to_string(),
             with_flags(&flags_layer())?.summary(),

@@ -761,6 +761,42 @@ mod tests {
         );
     }
 
+    /// The settings on the command line of a command that starts something.
+    fn flags_of(parts: &[&str]) -> Result<ConfigLayer, Box<dyn std::error::Error>> {
+        match parse(&argv(parts))? {
+            Command::Run { flags } | Command::Serve { flags, .. } => Ok(*flags),
+            other => Err(format!("{parts:?}: got {other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn the_address_for_the_devices_is_an_option_of_every_start() -> TestResult {
+        for command in ["run", "server", "serve", "agent", "etcd"] {
+            let flags = flags_of(&[command, "--device-bind", "127.0.0.3"])?;
+            assert_eq!(flags.device_addr.as_deref(), Some("127.0.0.3"), "{command}");
+            assert_eq!(flags.bind_addr, None, "{command}");
+            // The address of the home itself is another option.
+            let flags = flags_of(&[command, "--bind", "127.0.0.2"])?;
+            assert_eq!(flags.device_addr, None, "{command}");
+            assert_eq!(flags.bind_addr.as_deref(), Some("127.0.0.2"), "{command}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_address_for_the_devices_that_is_missing_errors() {
+        assert_eq!(
+            parse(&argv(&["server", "--device-bind"])).err(),
+            Some(ParseError::MissingValue("--device-bind".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_help_explains_the_address_for_the_devices() {
+        let help = help_text(Some("run"));
+        assert!(help.contains("--device-bind <address>"), "{help}");
+    }
+
     #[test]
     fn the_help_explains_the_device_port_in_the_words_of_the_home() {
         let help = help_text(Some("run"));

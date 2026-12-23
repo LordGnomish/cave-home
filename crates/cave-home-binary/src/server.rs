@@ -1013,12 +1013,36 @@ fn log_line(msg: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ConfigLayer, Layer};
     use cave_home_apiserver_rs::registry::ListOptions;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn node() -> LocalNode {
         LocalNode::new("hub-01", "10.0.0.5")
+    }
+
+    #[test]
+    fn a_server_opens_each_of_its_ports_on_the_address_that_belongs_to_it() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        flags.bind_addr = Some("127.0.0.2".to_string());
+        flags.bind_port = Some(4001);
+        flags.device_addr = Some("127.0.0.3".to_string());
+        flags.device_port = Some(4002);
+        flags.data_dir = Some("/data".to_string());
+        let cfg = Config::from_layers(&[ConfigLayer::defaults(), flags])?;
+        let runtime = RuntimeConfig::for_role(ServeRole::Server, &cfg);
+        assert_eq!(runtime.bind_addr, "127.0.0.2");
+        assert_eq!(runtime.bind_port, 4001);
+        assert_eq!(
+            runtime.device_messaging,
+            Some(MessagingConfig {
+                bind_addr: "127.0.0.3".to_string(),
+                bind_port: 4002,
+                data_dir: PathBuf::from("/data"),
+            })
+        );
+        Ok(())
     }
 
     #[test]

@@ -60,6 +60,7 @@ fn settings(role: NodeRole, data_dir: &Path) -> ConfigLayer {
     flags.role = Some(role);
     flags.data_dir = Some(data_dir.to_string_lossy().into_owned());
     flags.bind_addr = Some("127.0.0.1".to_owned());
+    flags.device_addr = Some("127.0.0.1".to_owned());
     flags
 }
 

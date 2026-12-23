@@ -25,11 +25,22 @@ const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential",
 
 /// `cave-home server` on 127.0.0.1 with its data in `data_dir`.
 fn server(data_dir: &Path, port: u16, device_port: u16) -> Command {
+    server_at(
+        data_dir,
+        (Ipv4Addr::LOCALHOST, port).into(),
+        (Ipv4Addr::LOCALHOST, device_port).into(),
+    )
+}
+
+/// `cave-home server` with its own port at `api`, the one for the devices at
+/// `devices` and its data in `data_dir`.
+fn server_at(data_dir: &Path, api: SocketAddr, devices: SocketAddr) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cave-home"));
     command
-        .args(["server", "--bind", "127.0.0.1"])
-        .args(["--port", &port.to_string()])
-        .args(["--device-port", &device_port.to_string()])
+        .args(["server", "--bind", &api.ip().to_string()])
+        .args(["--port", &api.port().to_string()])
+        .args(["--device-bind", &devices.ip().to_string()])
+        .args(["--device-port", &devices.port().to_string()])
         .arg("--data-dir")
         .arg(data_dir);
     command
@@ -236,11 +247,18 @@ impl Drop for Home {
 
 impl Home {
     /// Start the program with its data in `data_dir`, and wait until devices
-    /// can connect.
+    /// can connect. Both ports are on 127.0.0.1.
     fn start(data_dir: &Path) -> Result<Self, TestError> {
+        Self::start_at(data_dir, Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST)
+    }
+
+    /// [`Self::start`] with the home's own port on the address `api` and the
+    /// one for the devices on `devices`.
+    fn start_at(data_dir: &Path, api: Ipv4Addr, devices: Ipv4Addr) -> Result<Self, TestError> {
         for _ in 0..ATTEMPTS {
             let (port, device_port) = free_ports()?;
-            let mut program = with_open_files(FILES, &server(data_dir, port, device_port))
+            let (api, devices) = ((api, port).into(), (devices, device_port).into());
+            let mut program = with_open_files(FILES, &server_at(data_dir, api, devices))
                 .stdout(Stdio::piped())
                 .spawn()?;
             let stdout = program.stdout.take().ok_or("no output")?;
@@ -254,8 +272,8 @@ impl Home {
             });
             let mut home = Self {
                 program,
-                api: (Ipv4Addr::LOCALHOST, port).into(),
-                devices: (Ipv4Addr::LOCALHOST, device_port).into(),
+                api,
+                devices,
                 login: (String::new(), String::new()),
                 lines,
                 printed: Vec::new(),
@@ -471,6 +489,23 @@ fn a_signal_stops_the_program_in_order_while_it_has_no_room_for_connections() ->
     let _to_the_home = home.fill(home.api)?;
     home.wait_for(CANNOT)?;
     let _to_the_devices = connect(home.devices)?;
+    home.stop()?;
+    Ok(())
+}
+
+// ---- the addresses of the two ports ------------------------------------------------------
+
+#[test]
+fn each_of_the_two_ports_is_on_an_address_of_its_own() -> TestResult {
+    let (api, devices) = (Ipv4Addr::new(127, 0, 0, 2), Ipv4Addr::new(127, 0, 0, 3));
+    let data_dir = Scratch::new()?;
+    let home = Home::start_at(data_dir.path(), api, devices)?;
+    home.expect_healthy()?;
+    home.lamp("lamp")?.expect_served()?;
+    // Neither port is open on the address of the other one, nor on all of
+    // them: there would be no room for these two.
+    TcpListener::bind((devices, home.api.port()))?;
+    TcpListener::bind((api, home.devices.port()))?;
     home.stop()?;
     Ok(())
 }
