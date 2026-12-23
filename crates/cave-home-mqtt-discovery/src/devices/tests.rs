@@ -258,14 +258,43 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 6] = [
+const OTHERWISE: [(&str, usize, &str); 23] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
     ("again, template", 4, OLD_SCHEMA),
     ("device with a page, 0", 0, NAMELESS),
     ("device with a page, 4", 0, NAMELESS),
+    ("again, siren", 5, SILENT_SIREN),
+    ("again, siren", 6, SILENT_SIREN),
+    ("again, siren", 7, SILENT_SIREN),
+    ("fan with a speed", 10, NO_SPEED),
+    ("vacuum that can do everything", 7, NOTHING_DONE),
+    ("vacuum that is told nothing", 1, NOTHING_DONE),
+    ("humidifier with modes", 6, NOTHING_DONE),
+    ("water heater with a mode and a switch", 3, NOTHING_DONE),
+    ("alarm with a code", 7, NOTHING_DONE),
+    ("alarm with a code", 8, NOTHING_DONE),
+    ("alarm with a word", 3, NOTHING_DONE),
+    ("alarm with a code the device looks at", 2, NOTHING_DONE),
+    ("alarm with codes for some", 1, NOTHING_DONE),
+    ("alarm with codes for some", 2, NOTHING_DONE),
+    ("water heater", 13, TOO_HOT),
+    ("water heater with limits", 3, TOO_HOT),
+    ("water heater with limits", 4, TOO_HOT),
 ];
+
+/// It has not stopped because it was announced again.
+const SILENT_SIREN: &str = "a siren that is announced once more forgets whether it sounds";
+
+/// The services of this home switch a fan off for that.
+const NO_SPEED: &str = "a fan with a speed of 0 is told its speed";
+
+/// Whoever asked for it is told that nothing happened, and why.
+const NOTHING_DONE: &str = "a device is not asked for what it cannot do, and nobody is told";
+
+/// The services of this home look at the limits of the device.
+const TOO_HOT: &str = "water can be heated to more than the device takes";
 
 /// The lamp has said its color, and has not changed.
 const COLORLESS: &str = "a light that is announced once more forgets which color it shows";
@@ -381,7 +410,7 @@ fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
         wrong.join("\n"),
         wrong.len()
     );
-    assert!(topic_matches("a/+", "a/b") && cases.len() > 200);
+    assert!(topic_matches("a/+", "a/b") && cases.len() > 400);
     Ok(())
 }
 
@@ -395,6 +424,76 @@ fn plug(room: &mut Room, name: &str, more: Value) -> TestResult {
     }
     let topic = format!("homeassistant/switch/{name}/config");
     room.say(&topic, &says.to_string(), false)
+}
+
+#[test]
+fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
+    let folder = Folder::new("errors")?;
+    let mut room = Room::new(folder.home()?)?;
+    for (kind, says) in [
+        (
+            "alarm_control_panel",
+            json!({"code": "1234", "state_topic": "s"}),
+        ),
+        (
+            "humidifier",
+            json!({"target_humidity_command_topic": "h", "modes": ["eco"], "mode_command_topic": "m"}),
+        ),
+        (
+            "vacuum",
+            json!({"supported_features": ["fan_speed", "start"], "set_fan_speed_topic": "v", "fan_speed_list": ["low"]}),
+        ),
+    ] {
+        let mut says = says;
+        says["name"] = json!("a");
+        says["command_topic"] = json!("c");
+        let topic = format!("homeassistant/{kind}/a/config");
+        room.say(&topic, &says.to_string(), false)?;
+    }
+    let vacuum = json!({"name": "b", "state_topic": "s"}).to_string();
+    room.say("homeassistant/vacuum/b/config", &vacuum, false)?;
+    let mut asked = |service: &str, entity: &str, name: &str, value: &str| {
+        let mut data = json!({ "entity_id": entity });
+        if !name.is_empty() {
+            data[name] = json!(value);
+        }
+        room.call(service, &data)
+            .map(|told| told.len())
+            .map_err(|why| why.rsplit(": ").next().unwrap_or_default().to_owned())
+    };
+    let alarm = "alarm_control_panel.a";
+    let disarm = "alarm_control_panel.alarm_disarm";
+    let wrong = Err("the code is not right".to_owned());
+    assert_eq!(asked(disarm, alarm, "code", "4321"), wrong);
+    assert_eq!(asked(disarm, alarm, "code", ""), wrong);
+    assert_eq!(asked(disarm, alarm, "", ""), wrong);
+    assert_eq!(asked(disarm, alarm, "code", "1234"), Ok(1));
+    let other = Err("the device does not have this value".to_owned());
+    let mode = "humidifier.set_mode";
+    assert_eq!(asked(mode, "humidifier.a", "mode", "party"), other);
+    assert_eq!(asked(mode, "humidifier.a", "mode", "eco"), Ok(1));
+    let speed = "vacuum.set_fan_speed";
+    assert_eq!(asked(speed, "vacuum.a", "fan_speed", "storm"), other);
+    assert_eq!(asked(speed, "vacuum.a", "fan_speed", "low"), Ok(1));
+    let deaf = Err("the device cannot do that".to_owned());
+    assert_eq!(asked("vacuum.start", "vacuum.b", "", ""), deaf);
+    Ok(())
+}
+
+#[test]
+fn a_siren_sounds_on_when_it_is_announced_again() -> TestResult {
+    let folder = Folder::new("siren")?;
+    let mut room = Room::new(folder.home()?)?;
+    let topic = "homeassistant/siren/a/config";
+    let mut says = json!({"name": "a", "command_topic": "c", "state_topic": "s"});
+    room.say(topic, &says.to_string(), false)?;
+    room.say("s", r#"{"state": "ON", "duration": 9}"#, false)?;
+    says["icon"] = json!("mdi:bell");
+    room.say(topic, &says.to_string(), false)?;
+    let siren = room.home.states().get("siren.a").ok_or("no siren")?;
+    assert_eq!(siren.state, "on");
+    assert_eq!(siren.attributes.get("duration"), Some(&json!(9)));
+    Ok(())
 }
 
 #[test]

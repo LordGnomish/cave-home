@@ -330,7 +330,10 @@ impl Entity {
             .collect();
         for (name, value) in [("icon", &self.icon), ("entity_picture", &self.picture)] {
             if let Some(value) = value {
-                attributes.insert(name.to_owned(), value.clone().into());
+                // An update can have said another picture since.
+                attributes
+                    .entry(name.to_owned())
+                    .or_insert_with(|| value.clone().into());
             }
         }
         View::There(state.unwrap_or_else(|| "unknown".to_owned()), attributes)
@@ -422,7 +425,15 @@ fn own_name(domain: &str, fields: Fields<'_>) -> Result<Option<String>, Problem>
     }
     let class = fields.get("device_class").and_then(Value::as_str);
     let class = class.map(str::to_lowercase).filter(|class| {
-        ["sensor", "binary_sensor", "button", "number", "event"].contains(&domain)
+        [
+            "sensor",
+            "binary_sensor",
+            "button",
+            "number",
+            "event",
+            "update",
+        ]
+        .contains(&domain)
             && class != "enum"
     });
     Ok(Some(class.map_or_else(
@@ -573,7 +584,7 @@ fn mac(address: &str) -> String {
 }
 
 /// The address of a page or a picture.
-fn page(fields: Fields<'_>, name: &'static str) -> Result<Option<String>, Problem> {
+pub fn page(fields: Fields<'_>, name: &'static str) -> Result<Option<String>, Problem> {
     let Some(address) = fields.text(name)? else {
         return Ok(None);
     };

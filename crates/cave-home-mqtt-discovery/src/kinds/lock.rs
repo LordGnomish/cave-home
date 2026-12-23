@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A lock (`components/mqtt/lock.py`, `components/lock/__init__.py`).
 
-use super::{Around, Kind, Look, Told, heard, is_assumed, worded};
+use super::{Around, Kind, Look, Told, form, heard, is_assumed, worded};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
 use minijinja::Value;
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 
 /// It can be asked to pull its latch.
 const OPEN: u32 = 1;
-
-/// The most bytes the search for a code takes, whatever the device wants its
-/// codes to look like.
-const MAX_PATTERN: usize = 64 * 1024;
 
 /// How a lock can be, in the order in which a word is looked up: two states
 /// can have the same one.
@@ -60,11 +56,7 @@ impl Kind for Lock {
             .get("code_format")
             .map(|pattern| {
                 let pattern = pattern.as_str()?;
-                // From the beginning of the code, as Python's `match`.
-                let code = RegexBuilder::new(&format!("^(?:{pattern})"))
-                    .size_limit(MAX_PATTERN)
-                    .build();
-                Some((pattern.to_owned(), code.ok()?))
+                Some((pattern.to_owned(), form(pattern)?))
             })
             .map(|code| code.ok_or(Problem::Value("code_format")))
             .transpose()?;

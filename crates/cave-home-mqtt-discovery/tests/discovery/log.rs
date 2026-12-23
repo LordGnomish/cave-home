@@ -100,7 +100,7 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
     let wrong = [
         ("switch", "{".to_owned(), "what it says about itself cannot be read"),
         ("switch", format!("{{\"a\": \"{}\"}}", "x".repeat(40_000)), "it says more about itself than the hub reads"),
-        ("fan", with("name", json!("x")), "your home has nothing of this kind yet"),
+        ("camera", with("name", json!("x")), "your home has nothing of this kind yet"),
         ("switch", json!({ "name": secret }).to_string(), "it does not say its `command_topic`"),
         ("switch", with("qos", json!(secret)), "nobody can use what it says for `qos`"),
         ("switch", with("command_template", json!("{{ value")), "there is a mistake in its template `command_template`"),
@@ -178,7 +178,7 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
     part["platform"] = json!("light");
     let whole = json!({
         "device": part["device"].clone(), "origin": { "name": "tool" },
-        "components": { "reading": part.clone(), "second": { "platform": "fan", "unique_id": "f" } },
+        "components": { "reading": part.clone(), "second": { "platform": "camera", "unique_id": "f" } },
     });
     let whole_topic = "homeassistant/device/hall/config";
     device.say(whole_topic, &whole).await?;

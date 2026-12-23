@@ -164,6 +164,7 @@ mod notes;
 mod routes;
 mod template;
 mod text;
+mod version;
 mod wish;
 
 pub use adapter::{MqttDiscovery, Settings};

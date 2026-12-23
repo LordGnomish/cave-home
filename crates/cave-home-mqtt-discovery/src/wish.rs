@@ -2,6 +2,7 @@
 //! What somebody can want of a thing.
 
 use crate::colors::{HueSaturation, Rgb, Xy};
+use cave_home_hub::command::{Alarm, Fan, Humidifier, Siren, Vacuum, Valve, WaterHeater};
 use thiserror::Error;
 
 /// What somebody wants of a thing.
@@ -48,7 +49,7 @@ pub enum Wish {
     Humidity(u8),
     Mode(String),
     Preset(String),
-    Fan(String),
+    FanMode(String),
     Swing(String),
     SwingHorizontal(String),
     Press,
@@ -56,6 +57,20 @@ pub enum Wish {
     Value(f64),
     /// One of the options of a choice.
     Choose(String),
+    Fan(Fan),
+    Valve(Valve),
+    Siren(Siren),
+    Vacuum(Vacuum),
+    Humidifier(Humidifier),
+    WaterHeater(WaterHeater),
+    Alarm {
+        alarm: Alarm,
+        code: Option<String>,
+    },
+    /// What is to stand on it.
+    Text(String),
+    /// Begin with the latest version of its program.
+    Install,
 }
 
 /// How a light is to be when it is on. What is left out stays as it is.
@@ -100,7 +115,7 @@ pub enum AskError {
     /// It has the function, and not this value for it.
     #[error("the device does not have this value")]
     Value,
-    /// A door is opened with a code, and it is another one.
+    /// It wants a code, and it is another one.
     #[error("the code is not right")]
     Code,
     /// The device wants its commands put together in a way that is not
