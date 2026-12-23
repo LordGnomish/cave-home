@@ -40,6 +40,8 @@ pub struct Link {
     failures: AtomicU64,
     /// Told when a command has found no bridge.
     pub troubled: Notify,
+    /// Told when somebody has chosen a scene.
+    pub chosen: Notify,
     lamps: Lane,
     groups: Lane,
     /// Held while a command is on its way.
@@ -69,6 +71,7 @@ impl Link {
             is_up: AtomicBool::new(false),
             failures: AtomicU64::new(0),
             troubled: Notify::new(),
+            chosen: Notify::new(),
             lamps: Lane::new(light_gap),
             groups: Lane::new(group_gap),
             wire: Mutex::new(()),
@@ -87,9 +90,12 @@ impl Link {
 
     /// Ask for `body` at the resource `id` of the type `kind`. It is done when
     /// the bridge has taken it.
-    async fn send(&self, kind: &str, id: &str, body: Value) -> Result<(), ControlError> {
+    pub async fn send(&self, kind: &str, id: &str, body: Value) -> Result<(), ControlError> {
         let failures = self.failures.load(Ordering::SeqCst);
-        let lane = if kind == GROUP {
+        // A scene is for several lamps at once as well. To change something
+        // about it is for none.
+        let is_scene = ["scene", "smart_scene"].contains(&kind) && body.get("recall").is_some();
+        let lane = if kind == GROUP || is_scene {
             &self.groups
         } else {
             &self.lamps

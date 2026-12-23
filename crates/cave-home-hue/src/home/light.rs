@@ -31,7 +31,7 @@ const OFF_BEFORE: &str = "None";
 /// and the longest the bridge takes for one and for a transition.
 const TIMED: u64 = 600_000;
 const LONGEST_TIMED: u64 = 21_600_000;
-const LONGEST_TRANSITION: u64 = 6_000_000;
+pub const LONGEST_TRANSITION: u64 = 6_000_000;
 
 /// What a lamp, or several together, can do.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -40,16 +40,16 @@ pub struct Abilities {
     /// The coldest and the warmest white, in mirek.
     pub whites: Option<(u16, u16)>,
     pub has_colors: bool,
-    /// Whether it can take its time, and whether it can flash.
-    pub has_transitions: bool,
-    pub can_flash: bool,
+    /// `supported_features`: whether it can take its time, whether it can
+    /// flash and whether it has effects ([`cave_home_hub::feature::light`]).
+    pub features: u32,
     /// The names of its effects: those that go on until somebody ends them,
     /// and those that end by themselves, a sunrise for example.
     pub effects: Vec<String>,
     pub timed_effects: Vec<String>,
 }
 
-/// How a lamp was last, as far as a command goes by it.
+/// How a lamp or a scene was last, as far as a command goes by it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Now {
     is_on: bool,
@@ -57,6 +57,8 @@ pub struct Now {
     effect: Option<String>,
     /// How bright it was before it went off slowly.
     before: Option<f64>,
+    /// When the home chose it last, for a scene.
+    pub chosen: Option<String>,
 }
 
 impl Now {
@@ -180,25 +182,6 @@ impl Abilities {
         }
         Ok(())
     }
-
-    /// `supported_features`.
-    const fn features(&self) -> u32 {
-        let mut features = 0;
-        if self.has_effects() {
-            features |= EFFECT;
-        }
-        if self.can_flash {
-            features |= FLASH;
-        }
-        if self.has_transitions {
-            features |= TRANSITION;
-        }
-        features
-    }
-
-    const fn has_effects(&self) -> bool {
-        !(self.effects.is_empty() && self.timed_effects.is_empty())
-    }
 }
 
 /// What the bridge is asked for so that a lamp goes off.
@@ -212,7 +195,7 @@ pub fn turn_off(transition: Option<Duration>) -> Value {
 }
 
 /// `time` in milliseconds, in the steps of 100 that the bridge knows.
-fn milliseconds(time: Duration) -> u64 {
+pub fn milliseconds(time: Duration) -> u64 {
     let steps = whole(time.as_secs_f64() * 10.0);
     u64::try_from(steps).unwrap_or_default().saturating_mul(100)
 }
@@ -245,18 +228,25 @@ impl Look {
             (coldest, warmest)
         });
         let xy = &light["color"]["xy"];
+        let is_dimmable = light["dimming"].is_object();
+        let alerts = light["alert"]["action_values"].as_array();
+        let (effects, timed_effects) =
+            (effects(&light["effects"]), effects(&light["timed_effects"]));
+        let features = [
+            (is_dimmable, TRANSITION),
+            (alerts.is_some_and(|ways| !ways.is_empty()), FLASH),
+            (!(effects.is_empty() && timed_effects.is_empty()), EFFECT),
+        ];
+        let features = features.into_iter().filter(|(can, _)| *can);
         Some(Self {
             is_on: light["on"]["on"].as_bool()?,
             can: Abilities {
-                is_dimmable: light["dimming"].is_object(),
+                is_dimmable,
                 whites,
                 has_colors: light["color"].is_object(),
-                has_transitions: light["dimming"].is_object(),
-                can_flash: light["alert"]["action_values"]
-                    .as_array()
-                    .is_some_and(|ways| !ways.is_empty()),
-                effects: effects(&light["effects"]),
-                timed_effects: effects(&light["timed_effects"]),
+                features: features.map(|(_, feature)| feature).sum(),
+                effects,
+                timed_effects,
             },
             brightness: light["dimming"]["brightness"].as_f64(),
             kelvin: mirek(&white["mirek"]).map(mirek_to_kelvin),
@@ -280,8 +270,7 @@ impl Look {
             is_on,
             is_dynamic: lamps.iter().any(|lamp| lamp.is_dynamic),
             can: Abilities {
-                has_transitions: true,
-                can_flash: true,
+                features: TRANSITION | FLASH,
                 ..Abilities::default()
             },
             ..Self::default()
@@ -356,9 +345,9 @@ impl Look {
             modes.push(mode);
         }
         has("supported_color_modes", json!(modes));
-        has("supported_features", json!(self.can.features()));
-        if self.can.has_effects() {
-            let names = [OFF].into_iter();
+        has("supported_features", json!(self.can.features));
+        if self.can.features & EFFECT != 0 {
+            let names = std::iter::once(OFF);
             let names = names.chain(self.can.effects.iter().map(String::as_str));
             let names = names.chain(self.can.timed_effects.iter().map(String::as_str));
             has("effect_list", json!(names.collect::<Vec<_>>()));

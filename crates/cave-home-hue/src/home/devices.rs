@@ -8,6 +8,7 @@
 
 use super::link::Link;
 use super::pairing::{PairedBridge, StoredError};
+use super::scenes::{Scenes, Services};
 use super::shown::Shown;
 use super::view::{View, presses};
 use super::words::Language;
@@ -197,8 +198,10 @@ impl HueDevices {
             status: Mutex::new(HueStatus::Connecting),
             link: link.clone(),
         });
+        let scenes = Scenes::default();
         let mut connection = Connection {
-            shown: Shown::new(home.clone(), link, pace.look_again),
+            services: Some(Services::add_to(home, &scenes)),
+            shown: Shown::new(home.clone(), link, scenes, pace.look_again),
             shared: shared.clone(),
             certificate,
             known: Resources::default(),
@@ -249,6 +252,8 @@ impl Drop for HueDevices {
 
 /// What the task has.
 struct Connection {
+    /// Those for scenes, until the end.
+    services: Option<Services>,
     shown: Shown,
     shared: Arc<Shared>,
     certificate: Arc<BridgeCertificate>,
@@ -322,6 +327,9 @@ impl Connection {
                         quiet_until = Instant::now() + self.pace.quiet;
                     }
                 }
+                () = link.chosen.notified() => {
+                    self.show(&HashSet::new())?;
+                }
                 () = link.troubled.notified() => {
                     self.look().await?;
                 }
@@ -388,6 +396,7 @@ impl Connection {
 
     fn end(&mut self) {
         self.shared.link.is_up(false);
+        self.services = None;
         // A home that has stopped says so, and shows nothing any more.
         let _ = self.shown.nothing_is_known();
         *self.shared.status.lock() = HueStatus::Stopped;

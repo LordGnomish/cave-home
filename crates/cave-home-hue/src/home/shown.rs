@@ -3,6 +3,7 @@
 
 use super::light::Now;
 use super::link::{Link, Target, Way};
+use super::scenes::{SceneWay, Scenes};
 use super::view::{PLATFORM, Press, Thing, View};
 use cave_home_core::AreaRegistry;
 use cave_home_hub::{
@@ -30,6 +31,7 @@ type Key = (String, String);
 pub struct Shown {
     home: Home,
     link: Arc<Link>,
+    scenes: Scenes,
     /// How long something may be missing before it is taken for gone.
     patience: Duration,
     entities: BTreeMap<Key, Entity>,
@@ -67,10 +69,11 @@ pub struct Outcome {
 }
 
 impl Shown {
-    pub fn new(home: Home, link: Arc<Link>, patience: Duration) -> Self {
+    pub fn new(home: Home, link: Arc<Link>, scenes: Scenes, patience: Duration) -> Self {
         Self {
             home,
             link,
+            scenes,
             patience,
             entities: BTreeMap::new(),
             places: HashMap::new(),
@@ -117,13 +120,14 @@ impl Shown {
         let Some(entity) = self.entities.get_mut(&key) else {
             return Ok(());
         };
-        let known = entity.known(&self.home);
-        let mut data = press.data.clone();
-        data["device_id"] = json!(known.and_then(|entity| entity.device_id));
-        let (origin, context) = (EventOrigin::Local, Context::new());
-        self.home
-            .bus()
-            .fire(Event::new(HUE_EVENT.to_owned(), data, origin, context));
+        if let Some(mut data) = press.data.clone() {
+            let known = entity.known(&self.home);
+            data["device_id"] = json!(known.and_then(|entity| entity.device_id));
+            let (origin, context) = (EventOrigin::Local, Context::new());
+            self.home
+                .bus()
+                .fire(Event::new(HUE_EVENT.to_owned(), data, origin, context));
+        }
 
         let mut details = press.details.clone();
         details.insert("event_type".to_owned(), json!(press.event_type));
@@ -228,7 +232,15 @@ impl Shown {
                 entity.now.lock().see(look);
             }
             has_changed |= if thing.is_available {
-                let (state, attributes) = entity.state(thing.state.as_deref(), &attributes);
+                let (state, attributes) = if thing.is_scene() {
+                    // In the Hue app or by the home, whatever was later. Both
+                    // are written so that the later one is the greater.
+                    let chosen = entity.now.lock().chosen.clone();
+                    let state = thing.state.clone().max(chosen);
+                    (state.unwrap_or_else(|| "unknown".to_owned()), attributes)
+                } else {
+                    entity.state(thing.state.as_deref(), &attributes)
+                };
                 entity.report(&self.home, state, attributes)?
             } else {
                 entity.unavailable(&self.home)?
@@ -257,6 +269,15 @@ impl Shown {
         let (reported, pressed) = before
             .map(|entity| (entity.reported, entity.pressed))
             .unwrap_or_default();
+        if thing.is_scene() {
+            let way = SceneWay {
+                link: self.link.clone(),
+                id: thing.id.clone(),
+                is_smart: thing.is_smart,
+                now: now.clone(),
+            };
+            self.scenes.lock().insert(id.clone(), way);
+        }
         let entity = Entity {
             id,
             unique_id: thing.id.clone(),
@@ -320,6 +341,7 @@ impl Shown {
                 deleted.contains(&key.1) || owner.is_some_and(|owner| deleted.contains(owner));
             if is_deleted || since.elapsed() >= self.patience {
                 unless_stopped(self.home.remove_entity(&entry.entity_id))?;
+                self.scenes.lock().remove(&entry.entity_id);
                 self.entities.remove(&key);
                 self.missing.remove(&key);
             } else {
@@ -398,7 +420,7 @@ fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
 }
 
 /// The time, as Home Assistant writes it in the state of an event.
-fn now() -> String {
+pub fn now() -> String {
     let form = format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]+00:00"
     );
