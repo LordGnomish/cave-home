@@ -575,3 +575,32 @@ pub fn unknown_wishes(wishes: &BTreeMap<String, Wish>, devices: &[Device]) -> Ve
     let names = wishes.keys().filter(|name| !is_there(name));
     names.cloned().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::somfy::said::Setup;
+
+    #[test]
+    fn a_device_is_asked_for_nothing_it_does_not_know() -> Result<(), &'static str> {
+        let said = json!({ "devices": [{
+            "deviceURL": "io://1234-1234-1234/1", "label": "Gate",
+            "definition": { "uiClass": "Gate", "commands": [{ "commandName": "open" }] },
+        }]});
+        let setup = Setup::read(&said).ok_or("no setup")?;
+        let gate = setup.devices.first().ok_or("no gate")?;
+        let opens = order(gate, &Command::Cover(Cover::Open)).map(|order| order.command);
+        assert_eq!(opens, Ok("open"));
+        for command in [
+            Command::Cover(Cover::Close),
+            Command::Cover(Cover::Stop),
+            Command::Cover(Cover::OpenTilt),
+            Command::Press,
+            Command::ON,
+        ] {
+            let refused = order(gate, &command);
+            assert_eq!(refused, Err(ControlError::NotSupported), "{command:?}");
+        }
+        Ok(())
+    }
+}

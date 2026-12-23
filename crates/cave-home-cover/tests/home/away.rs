@@ -76,7 +76,8 @@ async fn too_many_questions_do_not_end_the_connection_at_once() -> TestResult {
 
 #[tokio::test]
 async fn an_answer_that_nobody_can_read_is_no_devices() -> TestResult {
-    let long = format!("\"{}\"", "x".repeat(9 * 1024 * 1024));
+    let long = "x".repeat(9 * 1024 * 1024);
+    let long = format!("{{\"devices\": [], \"more\": \"{long}\"}}");
     for odd in [
         "",
         "[]",
