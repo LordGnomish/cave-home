@@ -460,15 +460,18 @@ impl Reader<'_> {
                 self.has_one_meaning(spot, text, *plain)?;
                 seconds(text)
             }
-            Value::Fields(fields) if !fields.is_empty() => Some(self.seconds(spot)?),
+            Value::Fields(fields) if !fields.is_empty() => {
+                Some(self.seconds(spot, Expected::Duration)?)
+            }
             _ => None,
         };
         let seconds = seconds.ok_or_else(|| self.wrong(spot, Expected::Duration))?;
         milliseconds(seconds).ok_or_else(|| self.tell(spot.at, ProblemKind::WaitTooLong))
     }
 
-    /// The seconds of a duration that is a block of fields.
-    fn seconds(&mut self, spot: Spot<'_>) -> Read<f64> {
+    /// The seconds of a duration that is a block of fields. Only an
+    /// [`Expected::Offset`] can have a minus.
+    pub(super) fn seconds(&mut self, spot: Spot<'_>, expected: Expected) -> Read<f64> {
         let given = self.given(spot.node, &DURATION);
         let mut seconds = 0.0;
         let mut told = None;
@@ -483,8 +486,10 @@ impl Reader<'_> {
                 continue;
             };
             match self.number(spot) {
-                Ok(count) if count >= 0.0 => seconds = count.mul_add(length, seconds),
-                Ok(_) => told = Some(self.wrong(spot, Expected::Duration)),
+                Ok(count) if count >= 0.0 || expected == Expected::Offset => {
+                    seconds = count.mul_add(length, seconds);
+                }
+                Ok(_) => told = Some(self.wrong(spot, expected)),
                 Err(before) => told = Some(before),
             }
         }
