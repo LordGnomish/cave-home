@@ -7,6 +7,7 @@ use super::robot::TestRobot;
 use super::support::{House, TestError, TestResult, pace, robot_at, with_robot, within};
 use crate::valetudo::VacuumConfig;
 use crate::valetudo::link::Pace;
+use cave_home_hub::{DeviceInfo, NewEntity};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
@@ -682,6 +683,7 @@ async fn a_name_that_nobody_has_chosen() -> TestResult {
         ("Valetudo X1 vac", "vacuum.x1"),
         // A person has written these.
         ("Valetudo Upstairs", "vacuum.valetudo_upstairs"),
+        ("Valetudo Upper Floor", "vacuum.valetudo_upper_floor"),
         ("Robbie QuietRedOtter", "vacuum.robbie_quietredotter"),
     ] {
         let server = server();
@@ -752,7 +754,9 @@ async fn what_a_robot_says_has_a_limit_together() -> TestResult {
         let below = format!("StatusStateAttribute/more{number}");
         talker.says(&below, "x".repeat(60_000)).await?;
     }
-    // There is no room for something new, and what is known still changes.
+    // There is no room for something this long, and what is short still changes.
+    let long = format!("9{}", " ".repeat(60_000));
+    talker.says("BatteryStateAttribute/level", long).await?;
     talker
         .says("CurrentStatisticsCapability/time", "60")
         .await?;
@@ -766,5 +770,52 @@ async fn what_a_robot_says_has_a_limit_together() -> TestResult {
     let robot = Speaker::start(&server, &robbies_topic()).await?;
     robot.says_everything().await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
+    house.stop().await
+}
+
+/// In a home from before, two robots that had one name are one device. One of
+/// them was on the broker first and is called after its name there.
+#[tokio::test]
+async fn two_robots_that_are_one_device_already() -> TestResult {
+    let server = server();
+    let house = House::empty()?;
+    let identifiers = [
+        ("mqtt", "upstairs"),
+        ("valetudo", "PlainBlueFox"),
+        ("valetudo", ROBBIE),
+    ];
+    let identifiers = identifiers.map(|(kind, id)| (kind.to_owned(), id.to_owned()));
+    for (id, name) in [("upstairs", "Alfa"), ("PlainBlueFox", "Zeta")] {
+        let robot = NewEntity {
+            platform: "valetudo".to_owned(),
+            unique_id: id.to_owned(),
+            domain: "vacuum".to_owned(),
+            name: name.to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: identifiers.to_vec(),
+                ..DeviceInfo::default()
+            }),
+        };
+        house.home.add(robot, None)?;
+    }
+    let mut house = house.restart().await?;
+    let mut alfa = TestRobot::start(robbie()).await?;
+    let mut answers = robbie();
+    answers.insert("valetudo".to_owned(), json!({"systemId": "PlainBlueFox"}));
+    let mut zeta = TestRobot::start(answers).await?;
+    let config = VacuumConfig {
+        robots: vec![robot_at(&alfa)?, robot_at(&zeta)?],
+        ..VacuumConfig::default()
+    };
+    house.listen(config, &server, pace()).await?;
+    for (id, robot) in [("vacuum.alfa", &mut alfa), ("vacuum.zeta", &mut zeta)] {
+        house.until_it_is(id, "docked").await?;
+        house.call("vacuum.start", id, json!({})).await?;
+        robot.order().await?;
+    }
+    assert_eq!(
+        (alfa.orders_so_far(), zeta.orders_so_far()),
+        (vec![], vec![])
+    );
     house.stop().await
 }

@@ -252,11 +252,12 @@ impl Robots {
             known.map(|(_, id)| id.clone()).collect()
         };
         if let Some(system) = &ids.system {
+            // Its own name comes first: in a home from before, its device can be
+            // that of another robot as well.
             if robots.contains_key(system.as_str()) {
                 return BTreeSet::from([system.clone()]);
             }
-            // It was on the broker first, and has a name from there. In a home
-            // from before, its device can be that of another robot as well.
+            // It was on the broker first, and has a name from there.
             let known = robots.iter().find(|(robot, device)| {
                 let systems = of(device, PLATFORM);
                 systems.contains(system) && !systems.iter().any(|other| other == *robot)

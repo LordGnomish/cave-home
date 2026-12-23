@@ -483,3 +483,20 @@ async fn until(moment: Option<Instant>) {
         None => std::future::pending().await,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_takes_the_room_of_the_one_before() {
+        let mut robot = Heard::default();
+        let half = "x".repeat(ROOM / 2);
+        assert!(robot.has_room("a", &half));
+        robot.values.insert("a".to_owned(), half.clone());
+        // The names of the topics count as well.
+        assert!(!robot.has_room("b", &half));
+        assert!(robot.has_room("b", "short"));
+        assert!(robot.has_room("a", &half));
+    }
+}

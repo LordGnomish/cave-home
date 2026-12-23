@@ -356,12 +356,13 @@ async fn a_bin_that_was_emptied_is_seen_at_once() -> TestResult {
     house.until_it_is(bin, "on").await?;
     robot.answers("events", json!([]));
     let out = json!({"__class": "AttachmentStateAttribute", "type": "dustbin", "attached": false});
-    robot.becomes(with(&attributes(), out)).await?;
+    let out = with(&attributes(), out);
+    robot.becomes(out.clone()).await?;
     house.until_it_is(bin, "off").await?;
     let full = json!([{"__class": "DustBinFullValetudoEvent", "id": "c", "processed": false}]);
     robot.answers("events", full);
     let bag = json!({"__class": "DockComponentStateAttribute", "type": "dustbag", "value": "full"});
-    robot.becomes(with(&attributes(), bag)).await?;
+    robot.becomes(with(&out, bag)).await?;
     house.until_it_is(bin, "on").await?;
     house.stop().await
 }
