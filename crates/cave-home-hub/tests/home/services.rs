@@ -567,6 +567,7 @@ const SERVICES: &[&str] = &[
     "lawn_mower.dock",
     "lawn_mower.pause",
     "lawn_mower.start_mowing",
+    "lawn_mower.stop",
     "light.toggle",
     "light.turn_off",
     "light.turn_on",

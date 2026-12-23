@@ -108,11 +108,12 @@ async fn a_mower_is_sent_off_and_called_back() -> TestResult {
         ("start_mowing", lawn_mower::START_MOWING, LawnMower::Start),
         ("pause", lawn_mower::PAUSE, LawnMower::Pause),
         ("dock", lawn_mower::DOCK, LawnMower::Dock),
+        ("stop", lawn_mower::STOP, LawnMower::Stop),
     ] {
         mower.says("docked", &json!({ "supported_features": needs }))?;
         let command = mower.asks(service, &nothing).await?;
         assert_eq!(command, Command::LawnMower(expected), "{service}");
-        for looks in [json!({ "supported_features": 7 & !needs }), json!({})] {
+        for looks in [json!({ "supported_features": 15 & !needs }), json!({})] {
             mower.says("docked", &looks)?;
             let said = mower.refuses(service, &nothing).await?;
             assert!(

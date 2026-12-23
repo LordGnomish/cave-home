@@ -483,6 +483,8 @@ pub enum LawnMower {
     Pause,
     /// Go home.
     Dock,
+    /// Stay where it is, and give up mowing.
+    Stop,
 }
 
 /// What a television, a radio or a loudspeaker can be asked for.

@@ -75,6 +75,8 @@ async fn a_toggle_turns_a_valve_the_other_way() -> TestResult {
         (both, &["closing"], Valve::Open),
         // It has stopped half way.
         (all, &["closing", "open"], Valve::Open),
+        // Also if it was closed in between, other than a cover.
+        (all, &["closing", "closed", "open"], Valve::Open),
         (all, &["opening", "open"], Valve::Close),
         (both | SET_POSITION, &["closed"], position(100)?),
         (both | SET_POSITION, &["open"], position(0)?),

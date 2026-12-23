@@ -55,8 +55,7 @@ pub const COVER: Kind = Kind {
         }),
         plain("toggle_cover_tilt", &[OPEN_TILT | CLOSE_TILT], |_| {
             Ok(Box::new(|cover| {
-                let is_closed = cover.number("current_tilt_position") == Some(0.0);
-                Ok(Command::Cover(if is_closed {
+                Ok(Command::Cover(if is_tilt_closed(cover) {
                     Cover::OpenTilt
                 } else {
                     Cover::CloseTilt
@@ -101,6 +100,20 @@ fn features(said: &Attributes) -> u32 {
         features |= OPEN_TILT | CLOSE_TILT | STOP_TILT | SET_TILT_POSITION;
     }
     features
+}
+
+/// Whether the slats let in as little light as they can
+/// (`CoverEntity._resolved_closed_tilt_positions`): at one of the
+/// `closed_tilt_positions`, or at 0 if the cover does not say, and at the other
+/// end if they are open there.
+fn is_tilt_closed(cover: &Entity) -> bool {
+    let tilt = cover.number("current_tilt_position");
+    let closed = cover.state.attributes.get("closed_tilt_positions");
+    if let Some(closed) = closed.and_then(Value::as_array) {
+        return closed.iter().any(|position| position.as_f64() == tilt);
+    }
+    let is_open_at_0 = cover.number("open_tilt_position") == Some(0.0);
+    tilt == Some(if is_open_at_0 { 100.0 } else { 0.0 })
 }
 
 /// `CoverEntity._get_toggle_function`: one that moves stops if it can, and the
