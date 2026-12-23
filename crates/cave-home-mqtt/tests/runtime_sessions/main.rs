@@ -10,6 +10,7 @@
 //! packet layouts. What the broker decides, without sockets, is in `sessions`.
 #![cfg(feature = "runtime")]
 
+mod connections;
 mod ending;
 mod log;
 mod message_expiry;

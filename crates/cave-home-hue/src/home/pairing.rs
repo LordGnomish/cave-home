@@ -14,7 +14,7 @@ use super::words::Language;
 use crate::discovery::BridgeConfig;
 use crate::errors::{HueError, HueResult, from_hue_error};
 use crate::tls::{BridgeCertificate, Fingerprint};
-use crate::util::normalize_bridge_id;
+use crate::util::bridge_id;
 use crate::v2::transport::{ReqwestTransport, base_url};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,46 @@ pub enum StoredError {
     Newer { path: PathBuf },
 }
 
+impl StoredError {
+    /// What is the matter and what to do about it.
+    #[must_use]
+    pub const fn message(&self, language: Language) -> &'static str {
+        language.of(match self {
+            Self::NotPaired => [
+                "There is no Hue bridge in your home yet. Add it and press its button when you \
+                 are asked to.",
+                "In deinem Zuhause gibt es noch keine Hue Bridge. Füge sie hinzu und drücke ihren \
+                 Knopf, wenn du darum gebeten wirst.",
+                "Evinde henüz bir Hue Bridge yok. Onu ekle ve istendiğinde düğmesine bas.",
+            ],
+            Self::Unreadable { .. } => [
+                "Your hub cannot look up which Hue bridge you added. Restart the hub. If that \
+                 does not help, add the bridge again.",
+                "Dein Hub kann nicht nachsehen, welche Hue Bridge du hinzugefügt hast. Starte den \
+                 Hub neu. Hilft das nicht, füge die Bridge neu hinzu.",
+                "Hub'ın hangi Hue Bridge'i eklediğine bakamıyor. Hub'ı yeniden başlat. İşe \
+                 yaramazsa Bridge'i yeniden ekle.",
+            ],
+            Self::Damaged { .. } => [
+                "Your hub has lost what it knew about your Hue bridge. Add the bridge again; the \
+                 names of your lamps stay.",
+                "Dein Hub hat vergessen, was er über deine Hue Bridge wusste. Füge die Bridge neu \
+                 hinzu; die Namen deiner Lampen bleiben.",
+                "Hub'ın Hue Bridge hakkında bildiklerini kaybetti. Bridge'i yeniden ekle; \
+                 lambalarının adları kalır.",
+            ],
+            Self::Newer { .. } => [
+                "Your Hue bridge was added by a newer version of your hub. Update the hub, or add \
+                 the bridge again.",
+                "Deine Hue Bridge wurde mit einer neueren Version deines Hubs hinzugefügt. \
+                 Aktualisiere den Hub oder füge die Bridge neu hinzu.",
+                "Hue Bridge, hub'ının daha yeni bir sürümüyle eklendi. Hub'ı güncelle ya da \
+                 Bridge'i yeniden ekle.",
+            ],
+        })
+    }
+}
+
 /// What is in the file.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,7 +210,10 @@ impl PairedBridge {
         let certificate = BridgeCertificate::first();
         let bridge =
             ReqwestTransport::new(host, "", &certificate).map_err(|_| PairingError::NotFound)?;
-        let bridge_id = identify(&bridge).await?;
+        let About { bridge_id, is_new } = about(&bridge).await?;
+        if !is_new {
+            return Err(PairingError::TooOld);
+        }
 
         // Before the key is asked for: one that cannot be kept is lost.
         let folder = data_dir.to_owned();
@@ -189,8 +232,7 @@ impl PairedBridge {
             application_key,
             certificate,
         };
-        let (folder, content) = (data_dir.to_owned(), paired.to_stored());
-        in_background(move || save(&folder, &content)).await?;
+        paired.keep(data_dir).await?;
         Ok(paired)
     }
 
@@ -263,6 +305,33 @@ impl PairedBridge {
         &self.bridge_id
     }
 
+    /// The same bridge at the address `host`.
+    pub(super) fn at(&self, host: String) -> Self {
+        Self {
+            host,
+            ..self.clone()
+        }
+    }
+
+    /// Keep its address in the folder `data_dir`, if this is still the bridge
+    /// that was paired last. Another one stays there.
+    pub(super) async fn keep_address(&self, data_dir: &Path) -> Result<(), PairingError> {
+        let (folder, bridge) = (data_dir.to_owned(), self.clone());
+        in_background(move || match Self::load(&folder) {
+            Ok(there) if there.at(bridge.host.clone()) == bridge => {
+                save(&folder, &bridge.to_stored())
+            }
+            _ => Ok(()),
+        })
+        .await
+    }
+
+    /// Keep it in the folder `data_dir`, in the place of the one before.
+    async fn keep(&self, data_dir: &Path) -> Result<(), PairingError> {
+        let (folder, content) = (data_dir.to_owned(), self.to_stored());
+        in_background(move || save(&folder, &content)).await
+    }
+
     /// The way to the bridge, and what says whether it is still the same one.
     pub(super) fn transport(&self) -> HueResult<(ReqwestTransport, Arc<BridgeCertificate>)> {
         let certificate = BridgeCertificate::known(self.certificate);
@@ -271,19 +340,34 @@ impl PairedBridge {
     }
 }
 
-/// The id of the bridge, if it is one that can be used.
-async fn identify(bridge: &ReqwestTransport) -> Result<String, PairingError> {
+/// What a bridge says about itself to everybody.
+pub struct About {
+    pub bridge_id: String,
+    /// Whether it has the second version of the interface.
+    pub is_new: bool,
+}
+
+/// What is at the address `host`, if it is a bridge.
+pub async fn look_at(host: &str) -> Result<About, PairingError> {
+    let certificate = BridgeCertificate::first();
+    let bridge = ReqwestTransport::new(host, "", &certificate);
+    about(&bridge.map_err(|_| PairingError::NotFound)?).await
+}
+
+async fn about(bridge: &ReqwestTransport) -> Result<About, PairingError> {
     let (_, text) = bridge
         .exchange(Method::GET, "api/config", None)
         .await
         .map_err(|_| PairingError::NotFound)?;
     let config: BridgeConfig = serde_json::from_str(&text).map_err(|_| PairingError::NotABridge)?;
+    let bridge_id = bridge_id(&config.bridge_id).ok_or(PairingError::NotABridge)?;
     // One that has the second version of the interface wants a key for it.
-    match bridge.exchange(Method::GET, "clip/v2/resource", None).await {
-        Ok((403, _)) => Ok(normalize_bridge_id(&config.bridge_id)),
-        Ok((429 | 500.., _)) | Err(_) => Err(PairingError::NoAnswer),
-        Ok(_) => Err(PairingError::TooOld),
-    }
+    let is_new = match bridge.status(Method::GET, "clip/v2/resource").await {
+        Ok(403) => true,
+        Ok(429 | 500..) | Err(_) => return Err(PairingError::NoAnswer),
+        Ok(_) => false,
+    };
+    Ok(About { bridge_id, is_new })
 }
 
 async fn ask_for_key(bridge: &ReqwestTransport) -> Result<String, PairingError> {

@@ -138,3 +138,100 @@ async fn the_limits_hold_where_there_are_only_devices() -> TestResult {
     }
     Ok(())
 }
+
+/// Filters that overlap bring every message once each (5.0 §3.8.4), which can
+/// be more than fits into the queue of a connection. What is kept is sent all the
+/// same, and a copy that does not fit is left out.
+#[tokio::test]
+async fn filters_that_overlap_do_not_cost_a_device_its_connection() -> TestResult {
+    const KEPT: usize = 1000;
+    for version in VERSIONS {
+        for is_one_packet in [true, false] {
+            // A message counts as about 360 bytes in the queue. All of them fit
+            // once, and not twice.
+            let server = Server::new(open_broker()).with_max_queued_bytes(400_000);
+            let home = Home::of(server).await?;
+            let publisher = home.hub.publisher();
+            for number in 0..KEPT {
+                publisher
+                    .publish_retained(&format!("a/{number}"), "21.5", QoS::AtLeastOnce)
+                    .await?;
+            }
+            let (mut panel, _) = home.accepted(&version.connect("panel")).await?;
+            let filters = &["#", "a/#", "a/+", "+/#", "+/+"][..];
+            // §3.8.3: any number of filters in one packet.
+            let body = |filters: &[&str]| {
+                let head = [&[0x00, 0x01], version.no_properties()].concat();
+                let filters = filters.iter();
+                let filters: Vec<u8> = filters
+                    .flat_map(|filter| [super::field(filter.as_bytes()), vec![0]].concat())
+                    .collect();
+                super::packet(0x82, &[head, filters].concat())
+            };
+            if is_one_packet {
+                panel.send(&body(filters)).await?;
+            } else {
+                for filter in filters {
+                    panel.send(&body(&[filter])).await?;
+                }
+            }
+            // Others go on, and the panel is still to hear them.
+            publisher.publish("a/now", "1", QoS::AtLeastOnce).await?;
+            panel.send(&PINGREQ).await?;
+            let mut topics = BTreeSet::new();
+            let mut messages = 0;
+            loop {
+                let packet = panel.next().await?.ok_or("the connection is closed")?;
+                if packet == PINGRESP {
+                    break;
+                }
+                if packet[0] == RETAINED {
+                    messages += 1;
+                    topics.insert(packet);
+                }
+            }
+            assert_eq!(topics.len(), KEPT, "{version:?} {is_one_packet}");
+            assert!((KEPT..=5 * KEPT).contains(&messages), "{messages}");
+        }
+    }
+    Ok(())
+}
+
+/// Where there is room for every message and not for all copies, no message is
+/// missing, whatever the order of the filters; and the room is free again when
+/// the client has read them.
+#[tokio::test]
+async fn the_copies_are_what_is_left_out() -> TestResult {
+    for version in VERSIONS {
+        // Room for about 1100 of these messages.
+        let server = Server::new(open_broker()).with_max_queued_bytes(400_000);
+        let home = Home::of(server).await?;
+        let publisher = home.hub.publisher();
+        for number in 0..1000 {
+            let topic = format!("{}/{number}", ["a", "b"][number % 2]);
+            publisher
+                .publish_retained(&topic, "21.5", QoS::AtLeastOnce)
+                .await?;
+        }
+        let (mut panel, _) = home.accepted(&version.connect("panel")).await?;
+        let head = [&[0x00, 0x01], version.no_properties()].concat();
+        let filters = [super::field(b"a/#"), vec![0], super::field(b"#"), vec![0]].concat();
+        let subscribe = super::packet(0x82, &[head, filters].concat());
+        for _ in 0..3 {
+            panel.send(&subscribe).await?;
+            panel.send(&PINGREQ).await?;
+            let mut topics = BTreeSet::new();
+            loop {
+                let packet = panel.next().await?.ok_or("the connection is closed")?;
+                if packet == PINGRESP {
+                    break;
+                }
+                if packet[0] == RETAINED {
+                    topics.insert(packet);
+                }
+            }
+            assert_eq!(topics.len(), 1000, "{version:?}");
+        }
+    }
+    Ok(())
+}
