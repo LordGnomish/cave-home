@@ -106,6 +106,8 @@ async fn a_timer_that_is_started_in_its_last_moment_goes_on() -> TestResult {
     let called = called.map_err(|_| "the call has failed")?;
     called.ok_or("the home has stopped")??;
     lived.becomes("timer.lost", "idle").await?;
+    // The state is written a moment before the home is told.
+    until("the end is heard", || lived.heard.has("timer.finished")).await?;
     assert_eq!(lived.state("timer.kept").as_deref(), Some("active"));
     let over = lived.heard.take().into_iter();
     let over = over.filter(|(event, _)| event == "timer.finished");
