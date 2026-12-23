@@ -445,12 +445,15 @@ impl ProtectSide {
 
         let features = &camera["featureFlags"];
         // A camera can go by the settings for all of them.
-        let shared = &self.console["globalCameraSettings"]["recordingSettings"];
-        let recording = if is("useGlobal") && shared.is_object() {
-            shared
-        } else {
-            &camera["recordingSettings"]
+        let settings = |name: &str| {
+            let shared = &self.console["globalCameraSettings"][name];
+            if is("useGlobal") && shared.is_object() {
+                shared
+            } else {
+                &camera[name]
+            }
         };
+        let recording = settings("recordingSettings");
         let mode = recording["mode"].as_str();
         // One that never records does not say what it sees either.
         let is_awake = mode != Some(NEVER);
@@ -459,7 +462,7 @@ impl ProtectSide {
             list.filter_map(|name| SmartDetectType::parse(name.as_str()?))
                 .collect()
         };
-        let enabled = types(&camera["smartDetectSettings"]["objectTypes"]);
+        let enabled = types(&settings("smartDetectSettings")["objectTypes"]);
         let recognises = types(&features["smartDetectTypes"])
             .into_iter()
             .map(|kind| (kind, is_awake && enabled.contains(&kind)))
