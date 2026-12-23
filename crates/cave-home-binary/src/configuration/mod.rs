@@ -38,6 +38,7 @@ mod home;
 pub use home::HomeSettings;
 
 use crate::automations::{self, Before, Rules, Source, by_hand, typed};
+use crate::config::ConfigLayer;
 use crate::kept;
 use cave_home_configuration::{
     Configuration, FILE_NAME, Findings, HomeFile, Node, Place, Problem, Secrets, Value, Written,
@@ -93,13 +94,25 @@ const HOLDERS: [&str; 19] = [
     "timer",
 ];
 
-/// Sections whose settings stand in a file of their own: the name, the file and
-/// what is in it.
-const ELSEWHERE: [(&str, &str, &str); 1] = [(
-    "notify",
-    "notifications.yaml",
-    "what your home writes to the phones",
-)];
+/// Sections of parts that this home has and that need none, and what to do
+/// instead.
+const ELSEWHERE: [(&str, &str); 3] = [
+    (
+        "hue",
+        "a Hue bridge needs nothing here: `cave-home hue pair` with its address makes it a part \
+         of your home",
+    ),
+    (
+        "notify",
+        "what your home writes to the phones stands in a file of its own, `notifications.yaml`, \
+         and not in `notify`",
+    ),
+    (
+        "tasmota",
+        "devices with Tasmota need nothing here: they are in your home as soon as they connect \
+         to it",
+    ),
+];
 
 /// The file of a home while its parts read their sections.
 pub struct Reading {
@@ -344,7 +357,7 @@ impl Reading {
 
     /// The sections that nobody has read.
     fn tell_the_others(&mut self) {
-        let elsewhere = ELSEWHERE.iter().map(|(name, ..)| *name);
+        let elsewhere = ELSEWHERE.iter().map(|(name, _)| *name);
         let known: Vec<&str> = self.known.iter().copied().chain(elsewhere).collect();
         for section in &self.now.sections {
             let name = section.name.as_str();
@@ -361,10 +374,8 @@ impl Reading {
                 continue;
             }
             let mut tell = |what: String| self.said.push(Problem::new(&section.place, what));
-            if let Some((_, file, what)) = ELSEWHERE.iter().find(|(known, ..)| *known == name) {
-                tell(format!(
-                    "{what} stands in a file of its own, `{file}`, and not in `{name}`"
-                ));
+            if let Some((_, instead)) = ELSEWHERE.iter().find(|(known, _)| *known == name) {
+                tell((*instead).to_owned());
                 continue;
             }
             if let Some(near) = cave_home_configuration::nearest(name, known.iter().copied()) {
@@ -435,11 +446,21 @@ impl Reading {
 
     /// What a person does who has read what is wrong.
     fn what_to_do(&self) -> String {
-        let command = format!("cave-home check-config --data-dir {}", typed(&self.folder));
         format!(
             "correct it, check it with {}, and start your home again",
-            by_hand(&command)
+            by_hand(&check_of(&self.folder))
         )
+    }
+}
+
+/// The command that looks for mistakes in the settings in `folder`.
+fn check_of(folder: &Path) -> String {
+    let usual = ConfigLayer::defaults().data_dir;
+    let command = "cave-home check-config";
+    if usual.is_some_and(|usual| Path::new(&usual) == folder) {
+        command.to_owned()
+    } else {
+        format!("{command} --data-dir {}", typed(folder))
     }
 }
 
@@ -725,4 +746,35 @@ pub fn check(folder: &Path) -> Result<String, String> {
     checked
         .map(|lines| lines.join("\n"))
         .map_err(|lines| lines.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_names_the_folder_unless_it_is_the_usual_one() {
+        for (folder, expected) in [
+            ("/var/lib/cave-home", "cave-home check-config"),
+            ("/srv/home", "cave-home check-config --data-dir /srv/home"),
+            (
+                "/srv/my home",
+                "cave-home check-config --data-dir '/srv/my home'",
+            ),
+        ] {
+            assert_eq!(check_of(Path::new(folder)), expected);
+        }
+    }
+
+    #[test]
+    fn names_stand_in_a_sentence() {
+        let names = ["zone", "knx", "person"].map(str::to_owned);
+        for (count, expected) in [
+            (1, "`zone`"),
+            (2, "`zone` and `knx`"),
+            (3, "`zone`, `knx` and `person`"),
+        ] {
+            assert_eq!(all_of(&names[..count]), expected);
+        }
+    }
 }
