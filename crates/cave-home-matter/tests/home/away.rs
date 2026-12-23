@@ -512,3 +512,60 @@ async fn a_device_that_is_back_is_told_that_it_is_removed() -> TestResult {
     assert!(!lamp.is_member());
     Ok(())
 }
+
+/// A subscription only tells what changes. What was not said is asked for.
+#[tokio::test]
+async fn what_a_device_was_too_busy_to_say_is_asked_for_again() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm);
+    let (house, device) = House::with(sensor.talkative()).await?;
+    device.hide(at(1, 0x402, 0));
+    device.forget_sessions();
+    house.is(id, "unknown").await?;
+    let sessions = device.sessions();
+    // It is still busy when it is asked for the first time.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(house.state(id).as_deref(), Some("unknown"));
+    device.hide_nothing();
+    house.is(id, "21.0").await?;
+    assert_eq!(device.sessions(), sessions);
+    Ok(())
+}
+
+/// The features of a lock say whether there is a contact at its door.
+#[tokio::test]
+async fn a_busy_lock_keeps_the_contact_of_its_door() -> TestResult {
+    let id = "binary_sensor.example_lamp_door";
+    let lock = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(1_u8)),
+            (0x101, 3, Value::from(1_u8)),
+            (0x101, 0xFFFC, Value::from(0x20_u32)),
+        ],
+    );
+    let (house, device) = House::with(lock.talkative()).await?;
+    house.home.entities().rename(id, Some("Front door"))?;
+    device.hide(at(1, 0x101, 0xFFFC));
+    let (full, _) = device.sessions();
+    device.forget_sessions();
+    until(|| device.sessions().0 > full).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(house.entities().iter().any(|one| one == id));
+    device.hide_nothing();
+    house.is(id, "off").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Front door"));
+    Ok(())
+}
+
+/// Nobody has noticed that the lamp has started again when somebody removes it.
+#[tokio::test]
+async fn a_lamp_that_has_started_again_hears_that_it_is_removed() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let lamp = Device::start(lamp.stop().await?, &house.network).await?;
+    assert_eq!(house.matter.remove(LAMP).await?, Removed::Everywhere);
+    assert!(!lamp.is_member());
+    Ok(())
+}

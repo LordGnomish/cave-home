@@ -70,6 +70,8 @@ pub enum Habit {
     Slow,
     /// It belongs to the home, and its first word about that gets lost.
     LosesLastAnswer,
+    /// When it is asked for that word once more, it has no time.
+    BusyAfterThat,
 }
 
 /// What a device keeps when it is without power.
@@ -101,6 +103,8 @@ struct State {
     /// Whether it waits for somebody who knows its code.
     is_waiting: bool,
     sessions: HashMap<u16, Session>,
+    /// The one that was opened with the code.
+    opened: Option<Session>,
     subscriptions: HashMap<u32, Session>,
     heard: Vec<(Command, Value)>,
     written: Vec<(Attribute, Value)>,
@@ -274,6 +278,7 @@ impl Device {
             is_waiting: memory.member.is_none(),
             memory,
             sessions: HashMap::new(),
+            opened: None,
             subscriptions: HashMap::new(),
             heard: Vec::new(),
             written: Vec::new(),
@@ -310,6 +315,7 @@ impl Device {
         for _ in 0..500 {
             // Nobody who still waits for the hub holds it for ever.
             shared.state.lock().sessions.clear();
+            shared.state.lock().opened = None;
             shared.state.lock().subscriptions.clear();
             match Arc::try_unwrap(shared) {
                 Ok(shared) => return Ok(shared.state.into_inner().memory),
@@ -643,6 +649,7 @@ impl Shared {
             address,
             timing: QUICK,
         });
+        self.state.lock().opened = Some(session.clone());
         self.state.lock().sessions.insert(session.id(), session);
         call.send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec())
             .await?;
@@ -879,6 +886,9 @@ impl Shared {
         let refused = self.state.lock().refuses.get(&name).copied();
         // A door is opened only by a command that was announced.
         let too_slow = command.cluster == 0x101 && !is_timed;
+        let has_lost = !self.has(Habit::LosesLastAnswer);
+        let is_busy = name == (0x30, 4) && has_lost && self.has(Habit::BusyAfterThat);
+        let refused = refused.or_else(|| is_busy.then_some(0x9C));
         let refused = refused.or_else(|| too_slow.then_some(0xC6));
         if name == (0x3E, 4) && self.has(Habit::Slow) {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -986,6 +996,11 @@ impl Shared {
             }
             (0x30, 4) => {
                 self.state.lock().stay();
+                // The code opens nothing any more.
+                let opened = self.state.lock().opened.take();
+                if let Some(session) = opened {
+                    tokio::spawn(async move { session.close().await });
+                }
                 self.announce()?;
                 self.network.is_gone(Kind::Waiting, &self.waits_as()?);
                 (5, fine())
