@@ -151,7 +151,8 @@ pub struct HomeFile {
     path: PathBuf,
     /// What the file says, as far as this program knows.
     says: Stored,
-    /// Whether it has to be written whatever it says: other users may read it.
+    /// Whether it has to be written whatever it says: other users may read it,
+    /// or a write has ended in an error and may have changed it all the same.
     is_due: bool,
 }
 
@@ -196,7 +197,7 @@ impl HomeFile {
         &self.path
     }
 
-    /// Whether the file has to be written although nothing has changed.
+    /// Whether the file has to be written although nothing is new.
     pub const fn is_due(&self) -> bool {
         self.is_due
     }
@@ -208,6 +209,7 @@ impl HomeFile {
     /// of before in most cases.
     pub fn save(&mut self, stored: Stored) -> io::Result<()> {
         if self.is_due || self.says != stored {
+            self.is_due = true;
             self.write(&stored)?;
             self.says = stored;
             self.is_due = false;
