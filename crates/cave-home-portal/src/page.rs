@@ -260,6 +260,10 @@ impl Problem {
     }
 }
 
+/// For the script: the answer to this form may come when a motor is there. It
+/// waits for that, and says meanwhile that something is moving.
+const MOVES: Attribute<'static> = ("data-moves", "yes");
+
 /// The class of a section with a room.
 const ROOM: Option<&str> = Some("room");
 
@@ -475,6 +479,7 @@ impl Pages<'_> {
                 ("data-lost", says(words::LOST)),
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
+                ("data-moving", says(words::MOVING)),
             ];
             html.element("body", &connection, content);
         });
@@ -635,7 +640,10 @@ impl Pages<'_> {
             });
             let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
             for one in tile.actions.iter().filter(|one| !asks(one.kind)) {
-                let attributes = [("method", "post"), ("action", action)];
+                let mut attributes = vec![("method", "post"), ("action", action)];
+                if entity.domain.has_a_motor() {
+                    attributes.push(MOVES);
+                }
                 div.element("form", &attributes, |form| {
                     hidden_fields(form, one.kind.word());
                     form.element("button", &[("type", "submit")], |button| {

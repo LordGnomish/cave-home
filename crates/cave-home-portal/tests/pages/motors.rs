@@ -8,6 +8,7 @@ use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::viewmodel::EntityState;
+use std::iter;
 
 /// Whether the script is told that this form is for something that moves.
 fn moves(form: &Element) -> bool {
@@ -24,7 +25,7 @@ fn a_form_for_something_with_a_motor_says_so() -> TestResult {
             .with_number("supported_features", 1.0)
             .with_list("supported_color_modes", ["color_temp", "xy"])
     };
-    let all = state("unknown").with_number("supported_features", 384.0);
+    let player = EntityState::on_off("unknown").with_number("supported_features", 384.0);
     let cover = EntityState::on_off("unknown")
         .with_number("position", 40.0)
         .with_number("tilt_position", 40.0);
@@ -45,7 +46,7 @@ fn a_form_for_something_with_a_motor_says_so() -> TestResult {
         (Domain::Light, state("unknown"), false),
         (Domain::Switch, state("unknown"), false),
         (Domain::Climate, state("heat"), false),
-        (Domain::MediaPlayer, all, false),
+        (Domain::MediaPlayer, player, false),
         (Domain::Scene, state("unknown"), false),
     ] {
         let device = Entity::new("a.b", "Ding", domain, None::<String>);
@@ -53,7 +54,7 @@ fn a_form_for_something_with_a_motor_says_so() -> TestResult {
         let tile = html::fragment(&pages.tile(&device, Some(&state)))?;
         let panel = html::fragment(&pages.panel(&device, Some(&state), None))?;
         // A scene is a form itself.
-        let forms = [&tile].into_iter().filter(|one| one.name == "form");
+        let forms = iter::once(&tile).filter(|one| one.name == "form");
         let forms = forms.chain(tile.all("form")).chain(panel.all("form"));
         let forms: Vec<bool> = forms.map(moves).collect();
         assert!(!forms.is_empty(), "{domain:?}");

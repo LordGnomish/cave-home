@@ -129,6 +129,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
 | Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
 | Page hears from the hub again | Evinle yeniden bağlantı kuruldu. | Connected to your home again. | Wieder mit deinem Zuhause verbunden. |
+| A lock, a blind or a door is on its way | Hareket ediyor. Yarım dakika sürebilir. | It is moving. That can take half a minute. | Es bewegt sich. Das kann eine halbe Minute dauern. |
 | Button or sign-in did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
 | Links at the top of a page: to the home and to the room | Geri | Back | Zurück |

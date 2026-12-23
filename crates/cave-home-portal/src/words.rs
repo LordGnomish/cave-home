@@ -328,6 +328,13 @@ pub const BACK: Words = Words {
     tr: "Evinle yeniden bağlantı kuruldu.",
 };
 
+/// While a lock or a blind has not said that it is there.
+pub const MOVING: Words = Words {
+    en: "It is moving. That can take half a minute.",
+    de: "Es bewegt sich. Das kann eine halbe Minute dauern.",
+    tr: "Hareket ediyor. Yarım dakika sürebilir.",
+};
+
 /// A button or a sign-in did nothing, and the home did not say why.
 pub const FAILED: Words = Words {
     en: "That did not work. Wait a moment and try again.",
@@ -1252,6 +1259,7 @@ pub const ALL: &[Words] = &[
     PASSWORD_FILE,
     LOST,
     BACK,
+    MOVING,
     FAILED,
     STANDS_STILL,
     WAY_BACK,

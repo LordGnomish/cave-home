@@ -123,7 +123,7 @@ spec = "The page of a room: everything in it, with events of its own. One button
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
-spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute"
+spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute. While a lock or a cover has not answered the page says that it is moving"
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
 
 [[mapped]]

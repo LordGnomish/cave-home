@@ -2,7 +2,7 @@
 //! The page of one room, and the buttons for everything of one kind at once,
 //! which the home has as well.
 
-use super::{ANY_DIRECTION, Pages, Section, hidden, name_in, shown};
+use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, name_in, shown};
 use crate::area::{Area, Entity, Home};
 use crate::html::Markup;
 use crate::icon;
@@ -91,7 +91,10 @@ impl Pages<'_> {
         }
         let action = format!("{}#{TOGETHER}", address.forms());
         let form = |markup: &mut Markup, what: Together, icon: Option<&str>, says: Words| {
-            let attributes = [("method", "post"), ("action", &*action)];
+            let mut attributes = vec![("method", "post"), ("action", &*action)];
+            if what != Together::LightsOff {
+                attributes.push(MOVES);
+            }
             markup.element("form", &attributes, |form| {
                 hidden(form, field::ACTION, what.word());
                 if what == Together::EverythingClosed {

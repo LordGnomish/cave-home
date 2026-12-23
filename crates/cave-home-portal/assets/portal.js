@@ -29,6 +29,8 @@
   // take to be answered.
   const patience = Number(body.dataset.patience) * 1000;
   const inTime = 10000;
+  // The same for what has a motor: a lock answers when its bolt has moved.
+  const onTheWay = 45000;
 
   // Asks the home for something, and waits so long at most. Returns the request,
   // and what ends it before that. Chrome before 72 and Firefox before 61 leave
@@ -357,16 +359,33 @@
 
   // ---- buttons ----
 
+  // What is waited for until a motor is there. The page says so meanwhile. Most
+  // of them answer at once, and nobody has to read that.
+  const moving = new Set();
+  const waitFor = async (done) => {
+    moving.add(done);
+    const soon = setTimeout(() => {
+      if (body.dataset.connection !== "lost") show(body.dataset.moving, 45);
+    }, 1000);
+    await done;
+    clearTimeout(soon);
+    moving.delete(done);
+    if (moving.size === 0 && notice.textContent === body.dataset.moving) tell("");
+  };
+
   // Sends a form. The promise is for the moment at which that has worked, or
   // the page says why it has not.
   const send = (form) => {
+    const time = form.dataset.moves ? onTheWay : inTime;
     // Not `form.action`: that is the field with this name.
-    const [request, end] = ask(form.getAttribute("action"), inTime, {
+    const [request, end] = ask(form.getAttribute("action"), time, {
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
     tell("");
-    return outcome(request, end);
+    const done = outcome(request, end);
+    if (form.dataset.moves) waitFor(done);
+    return done;
   };
 
   const outcome = async (request, end) => {
@@ -623,7 +642,9 @@
     if (field && held.has(field.closest(".control"))) other.value = field.value;
     sending = true;
     sent = performance.now();
-    await send(form);
+    const request = send(form);
+    // Whoever sends a blind somewhere else does not wait until it is there.
+    if (!form.dataset.moves) await request;
     sending = false;
     askNext();
   };

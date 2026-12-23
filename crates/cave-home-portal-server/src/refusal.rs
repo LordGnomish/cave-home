@@ -5,7 +5,6 @@
 //! device or the home has said about it is for whoever looks after the hub, and
 //! goes to the log ([`Refusals`]).
 
-use crate::limits::TIME_FOR_A_DEVICE;
 use crate::settings::Log;
 use crate::words;
 use cave_home_hub::command::Code;
@@ -48,9 +47,9 @@ impl Refusal {
         Self { problem, reason }
     }
 
-    /// Nobody has heard anything from `what` for as long as a device may take.
-    pub fn no_answer(problem: Problem, what: &str) -> Self {
-        let seconds = TIME_FOR_A_DEVICE.as_secs();
+    /// Nobody has heard anything from `what` for this `time`.
+    pub fn no_answer(problem: Problem, what: &str, time: Duration) -> Self {
+        let seconds = time.as_secs();
         let reason = Some(format!("{what}: no answer within {seconds} seconds"));
         Self { problem, reason }
     }
