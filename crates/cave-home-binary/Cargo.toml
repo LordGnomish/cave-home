@@ -77,6 +77,10 @@ cave-home-portal-server       = { path = "../cave-home-portal-server" }
 # and the clock of tokio.
 hyper      = { version = "1.12", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# Has the system notice that the other side of a connection is gone without a
+# word: neither the standard library nor tokio has a call for that. tokio
+# brings it along anyway.
+socket2    = { version = "0.6", features = ["all"] }
 
 # TLS for the apiserver listener (off by default; the plain-HTTP path is the
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —

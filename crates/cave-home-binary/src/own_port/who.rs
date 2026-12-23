@@ -88,10 +88,8 @@ impl Here<'_> {
         })?;
         let scheme = if self.is_encrypted { "https" } else { "http" };
         if !self.is_asked(&asked, &head.uri) {
-            let why = format!(
-                "your home does not know this address: use {scheme}://{} instead",
-                self.address
-            );
+            let own = SocketAddr::new(self.address.ip().to_canonical(), self.address.port());
+            let why = format!("your home does not know this address: use {scheme}://{own} instead");
             return Err(Refusal::new(StatusCode::MISDIRECTED_REQUEST, why));
         }
         if !is_of_a_program(&head.headers, &format!("{scheme}://{}", asked.authority)) {
@@ -216,7 +214,7 @@ mod tests {
     //! What the tests over a real socket cannot show (tests/own_port/who.rs):
     //! a port that other computers reach, and one that is encrypted.
 
-    use super::{Here, Names};
+    use super::{Here, Names, Refusal};
     use hyper::Request;
     use std::net::SocketAddr;
 
@@ -234,6 +232,11 @@ mod tests {
 
     impl Port {
         fn refuses(&self, host: &str, origin: Option<&str>) -> Result<Option<u16>, TestError> {
+            let refusal = self.refusal(host, origin)?;
+            Ok(refusal.map(|refusal| refusal.status.as_u16()))
+        }
+
+        fn refusal(&self, host: &str, origin: Option<&str>) -> Result<Option<Refusal>, TestError> {
             let address: SocketAddr = self.address.parse()?;
             let own = || "hub".to_owned();
             let names = Names::new(self.chosen, self.listens_at.parse()?, own);
@@ -247,8 +250,7 @@ mod tests {
                 request = request.header("Origin", origin);
             }
             let (head, ()) = request.body(())?.into_parts();
-            let refusal = here.check(&head, false).err();
-            Ok(refusal.map(|refusal| refusal.status.as_u16()))
+            Ok(here.check(&head, false).err())
         }
     }
 
@@ -307,6 +309,28 @@ mod tests {
             ("[2001:db8::7]", Some(421)),
         ] {
             assert_eq!(port.refuses(host, None)?, expected, "{host}");
+        }
+        Ok(())
+    }
+
+    /// Whoever has asked for something else has reached this address.
+    #[test]
+    fn a_refusal_says_which_address_to_use() -> TestResult {
+        for (address, is_encrypted, expected) in [
+            ("192.0.2.7:6443", false, "http://192.0.2.7:6443"),
+            ("192.0.2.7:6443", true, "https://192.0.2.7:6443"),
+            ("[::ffff:192.0.2.7]:6443", false, "http://192.0.2.7:6443"),
+            ("[2001:db8::7]:6443", false, "http://[2001:db8::7]:6443"),
+        ] {
+            let port = Port {
+                chosen: "::",
+                listens_at: "::",
+                address,
+                is_encrypted,
+            };
+            let refusal = port.refusal("example.net:6443", None)?;
+            let why = refusal.ok_or("it is not refused")?.why;
+            assert!(why.contains(&format!("use {expected} instead")), "{why}");
         }
         Ok(())
     }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the port answers with.
 
+use super::limits::TIME_TO_COME_AGAIN;
 use super::watch::Watch;
 use super::who::Refusal;
 use crate::apirest;
 use crate::http::HttpResponse;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::{HeaderName, HeaderValue};
+use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderName, HeaderValue, RETRY_AFTER};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -53,6 +54,15 @@ impl Body for Content {
     }
 }
 
+/// An answer that goes on with the events of `watch`.
+pub fn goes_on(watch: Watch) -> Answer {
+    let mut answer = Response::new(Content::Watch(watch));
+    let headers = answer.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    answer
+}
+
 /// `response` as an answer.
 pub fn answer(response: HttpResponse) -> Answer {
     let mut answer = Response::new(Content::Whole(response.body.into()));
@@ -69,6 +79,11 @@ pub fn answer(response: HttpResponse) -> Answer {
 
 impl From<Refusal> for Answer {
     fn from(refusal: Refusal) -> Self {
-        answer(apirest::refusal(refusal.status.as_u16(), &refusal.why))
+        let mut answer = answer(apirest::refusal(refusal.status.as_u16(), &refusal.why));
+        if refusal.status == StatusCode::TOO_MANY_REQUESTS {
+            let seconds = HeaderValue::from(TIME_TO_COME_AGAIN.as_secs());
+            answer.headers_mut().insert(RETRY_AFTER, seconds);
+        }
+        answer
     }
 }

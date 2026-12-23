@@ -7,20 +7,18 @@
 //! keeps what has happened, and what comes after the `resourceVersion` of the
 //! request is told.
 
-use super::answer::{Answer, Content};
+use super::{flips, has_flipped};
 use crate::http::HttpRequest;
 use crate::server::SharedRegistry;
 use cave_home_apiserver_rs::json::{Value, obj};
 use cave_home_apiserver_rs::path::{self, ResourcePath};
 use cave_home_apiserver_rs::registry::{WatchEvent, WatchEventKind};
-use hyper::Response;
 use hyper::body::Bytes;
-use hyper::header::{CACHE_CONTROL, CONTENT_TYPE, HeaderValue};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
-use tokio::sync::watch as flag;
+use tokio::sync::{OwnedSemaphorePermit, watch as flag};
 use tokio::time::sleep;
 
 /// How often a watch looks for changes.
@@ -30,7 +28,11 @@ const EVERY: Duration = Duration::from_millis(250);
 type Next = Pin<Box<dyn Future<Output = Option<(Bytes, Changes)>> + Send>>;
 
 /// An open watch.
-pub struct Watch(Option<Next>);
+pub struct Watch {
+    next: Option<Next>,
+    /// It is free for somebody else when this is dropped.
+    place: Option<OwnedSemaphorePermit>,
+}
 
 impl Watch {
     /// The watch `request` asks for, `None` if it asks for something else. It
@@ -38,7 +40,7 @@ impl Watch {
     pub fn asked_for(
         request: &HttpRequest,
         registry: &SharedRegistry,
-        shutdown: &flag::Receiver<bool>,
+        closing: &flag::Receiver<bool>,
     ) -> Option<Self> {
         let is_one = matches!(request.query_value("watch"), Some("true" | "1"));
         if !is_one || request.method != "GET" {
@@ -50,30 +52,34 @@ impl Watch {
             of: path::parse(&request.path).ok()?,
             after: after.and_then(|after| after.parse().ok()).unwrap_or(0),
             known: Vec::new().into_iter(),
-            shutdown: shutdown.clone(),
+            closing: closing.clone(),
         };
-        Some(Self(Some(Box::pin(changes.next()))))
+        Some(Self {
+            next: Some(Box::pin(changes.next())),
+            place: None,
+        })
     }
 
-    /// The next event, `None` when the home stops.
+    /// The same watch, which has `place` until it ends.
+    pub fn at(self, place: OwnedSemaphorePermit) -> Self {
+        Self {
+            place: Some(place),
+            ..self
+        }
+    }
+
+    /// The next event, `None` when the port closes.
     pub fn poll_next(&mut self, context: &mut Context<'_>) -> Poll<Option<Bytes>> {
-        let Some(next) = &mut self.0 else {
+        let Some(next) = &mut self.next else {
             return Poll::Ready(None);
         };
         let next = ready!(next.as_mut().poll(context));
         let (event, rest) = next.unzip();
-        self.0 = rest.map(|rest| Box::pin(rest.next()) as Next);
+        self.next = rest.map(|rest| Box::pin(rest.next()) as Next);
+        if self.next.is_none() {
+            self.place = None;
+        }
         Poll::Ready(event)
-    }
-}
-
-impl From<Watch> for Answer {
-    fn from(watch: Watch) -> Self {
-        let mut answer = Response::new(Content::Watch(watch));
-        let headers = answer.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-        answer
     }
 }
 
@@ -86,14 +92,13 @@ struct Changes {
     after: u64,
     /// Changes nobody has been told of yet.
     known: std::vec::IntoIter<WatchEvent>,
-    shutdown: flag::Receiver<bool>,
+    closing: flag::Receiver<bool>,
 }
 
 impl Changes {
     async fn next(mut self) -> Option<(Bytes, Self)> {
         loop {
-            // The flag has flipped, or nobody is left who could flip it.
-            if *self.shutdown.borrow() || self.shutdown.has_changed().is_err() {
+            if has_flipped(&self.closing) {
                 return None;
             }
             while let Some(event) = self.known.next() {
@@ -108,7 +113,7 @@ impl Changes {
             let changes = changes.unwrap_or_default();
             if changes.is_empty() {
                 tokio::select! {
-                    _ = self.shutdown.wait_for(|stop| *stop) => {}
+                    () = flips(&self.closing) => {}
                     () = sleep(EVERY) => {}
                 }
             }
@@ -154,8 +159,8 @@ mod tests {
         let request = Request::builder().method(method).uri(target).body(())?;
         let request = HttpRequest::new(&request.into_parts().0, Vec::new()).ok_or("no path")?;
         let registry = seeded_registry(&LocalNode::new("hub-01", "127.0.0.1"));
-        let (_stop, shutdown) = flag::channel(false);
-        Ok(Watch::asked_for(&request, &registry, &shutdown).is_some())
+        let (_close, closing) = flag::channel(false);
+        Ok(Watch::asked_for(&request, &registry, &closing).is_some())
     }
 
     #[test]
