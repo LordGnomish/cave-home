@@ -65,6 +65,14 @@ pub enum Command {
         words: Vec<String>,
         flags: Box<ConfigLayer>,
     },
+    /// The same, for an order that ends with something nobody else is to see:
+    /// `what` it is, for the question to whoever types it.
+    OrderAfterTyping {
+        to: &'static str,
+        words: Vec<String>,
+        what: &'static str,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -425,19 +433,25 @@ fn parse_matter(rest: &[String]) -> Result<Command, ParseError> {
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    let missing = match sub {
-        "add" => "code of the device: the digits on its box, or the text of the square code",
-        _ => "device: `cave-home matter devices` shows them",
-    };
-    if names.is_empty() && sub != "devices" {
-        return Err(ParseError::MissingArgument(missing));
+    if names.is_empty() && sub == "remove" {
+        return Err(ParseError::MissingArgument(
+            "device: `cave-home matter devices` shows them",
+        ));
     }
+    let is_to_be_typed = names.is_empty() && sub == "add";
     let name = Some(names.join(" ")).filter(|name| !name.is_empty());
     let agreed = has_agreed.then(|| AGREED.to_string());
     let words = [Some(sub.to_string()), name, agreed];
     let words = words.into_iter().flatten().collect();
     let (to, flags) = ("matter", Box::new(flags));
-    Ok(if sub == "remove" && !has_agreed {
+    Ok(if is_to_be_typed {
+        Command::OrderAfterTyping {
+            to,
+            words,
+            what: "the code of the device",
+            flags,
+        }
+    } else if sub == "remove" && !has_agreed {
         Command::OrderAfterAsking { to, words, flags }
     } else {
         Command::Order { to, words, flags }
@@ -827,10 +841,12 @@ cave-home matter — add Matter devices to your home, or remove them
   these commands, and they are for the user it runs as: if the system started
   your home, put `sudo` in front.
 
-  matter add <code>        add the device with this code: the digits on its box
-                           or in its app, 3497-011-2332 for example. The text
-                           of the square code, which begins with MT:, works as
-                           well. Once begun, it goes on if you press Ctrl-C
+  matter add               add a device. It asks for the code: the digits on
+                           the box or in the app of the device, or the text of
+                           the square code, which begins with MT:. Once begun,
+                           it goes on if you press Ctrl-C
+  matter add <code>        the same without a question. Others who use this
+                           computer can see the code while it runs
   matter devices           show your Matter devices, and which of them cannot
                            be reached
   matter remove <device>   remove a device and everything that belongs to it.

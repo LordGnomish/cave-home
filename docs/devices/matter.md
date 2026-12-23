@@ -42,11 +42,13 @@ command.
 ## Add a device
 
 ```sh
-sudo cave-home matter add 3497-011-2332
+sudo cave-home matter add
 ```
 
-The digits can stand there with or without lines and spaces between them. If you
-have the text of the square code, which begins with `MT:`, take that instead.
+It asks for the code. Type the digits with or without lines and spaces between
+them. If you have the text of the square code, which begins with `MT:`, take that
+instead. The code can stand behind the command as well, but then others who use
+this computer can see it in the list of its programs.
 
 After a moment the command says what the device is called in a rule. If nobody
 knows who has made it, it says so as well: your hub does not ask the internet for

@@ -103,6 +103,20 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => order_after_asking(Path::new(&cfg.data_dir), to, words),
             Err(code) => code,
         },
+        Command::OrderAfterTyping {
+            to,
+            words,
+            what,
+            flags,
+        } => match resolve(Some(flags)) {
+            Ok(cfg) => {
+                let typed = ask(&format!("Type {what}: ")).trim().to_owned();
+                let words = [&words[..], &[typed]].concat();
+                let folder = Path::new(&cfg.data_dir);
+                say(orders::give(folder, to, &words, |line| println!("{line}")))
+            }
+            Err(code) => code,
+        },
         // The following surfaces are modelled in the pure-logic core but not
         // yet wired to a *running* home (they need a client to the live
         // apiserver rather than an in-process call).
@@ -241,6 +255,16 @@ fn pair_hue(folder: &Path, address: &str) -> ExitCode {
     say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
 }
 
+/// The line that somebody types when they have read `question`, and nothing if
+/// there is nobody.
+fn ask(question: &str) -> String {
+    print!("{question}");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    let _ = io::stdin().read_line(&mut answer);
+    answer
+}
+
 /// Give the home an order that cannot be taken back. It says first what that
 /// means, and somebody has to agree.
 fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
@@ -249,11 +273,7 @@ fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
         Ok(said) => println!("{said}"),
         Err(why) => return say(Err(why)),
     }
-    print!("Go on? Type `yes` or `no`: ");
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    let _ = io::stdin().read_line(&mut answer);
-    if !cli::agrees(&answer) {
+    if !cli::agrees(&ask("Go on? Type `yes` or `no`: ")) {
         return say(Err("Nothing has been changed.".to_owned()));
     }
     let agreed = [words, &[cli::AGREED.to_owned()]].concat();
