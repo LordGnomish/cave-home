@@ -317,3 +317,14 @@ async fn calls_that_are_none() -> TestResult {
     command(&interface, "3/3/1", byte(0)).await?;
     hub.stop().await
 }
+
+/// Slats without a group that stops them do not say that they can be stopped.
+#[tokio::test]
+async fn slats_that_cannot_be_stopped() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Slats, position_address: 3/3/1, angle_address: 3/5/1}";
+    let hub = Hub::start(&interface, text).await?;
+    let features = hub.attributes("cover.slats")["supported_features"].clone();
+    assert_eq!(features, 1 | 2 | 4 | 128);
+    hub.stop().await
+}
