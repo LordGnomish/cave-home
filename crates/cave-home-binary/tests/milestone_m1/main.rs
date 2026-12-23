@@ -23,6 +23,7 @@ mod by_hand;
 mod configuration;
 mod criterion;
 mod esphome;
+mod helpers;
 mod log;
 mod matter;
 mod program;

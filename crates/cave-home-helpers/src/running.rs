@@ -263,14 +263,19 @@ impl Running {
     }
 
     fn replace(self: &Arc<Self>, config: Config) {
-        let ids: BTreeSet<String> = config.things.iter().map(Thing::id).collect();
+        let Config { things, not_read } = config;
+        let ids: BTreeSet<String> = things.iter().map(Thing::id).collect();
+        let stays = |id: &str| {
+            let domain = id.split('.').next().unwrap_or_default();
+            ids.contains(id) || not_read.contains(domain)
+        };
         self.forget_made();
-        self.forget_gone(&ids);
+        self.forget_gone(stays);
         // A scene that a service has made is in no file.
         let is_made = |unit: &Arc<Unit>| unit.thing.lock().is_made;
         let mut gone = Vec::new();
         self.units.lock().retain(|id, unit| {
-            let is_there = ids.contains(id) || is_made(unit);
+            let is_there = stays(id) || is_made(unit);
             if !is_there {
                 gone.push(unit.clone());
             }
@@ -279,7 +284,7 @@ impl Running {
         for unit in gone {
             self.remove(&unit);
         }
-        for thing in config.things {
+        for thing in things {
             let id = thing.id();
             let unit = self.units.lock().get(&id).cloned();
             match unit {
@@ -287,19 +292,19 @@ impl Running {
                 None => self.add(id, thing),
             }
         }
-        if self.memory.only(|id| ids.contains(id), self.now().moment) {
+        if self.memory.only(stays, self.now().moment) {
             self.is_due();
         }
     }
 
     /// Remove what is in no file for more than a week from the home. It may be
     /// there from before the start, when nobody could remove it.
-    fn forget_gone(&self, ids: &BTreeSet<String>) {
+    fn forget_gone(&self, stays: impl Fn(&str) -> bool) {
         let now = self.now().moment;
         for entry in self.home.entities().list() {
             let id = format!("{}.{}", entry.platform, entry.unique_id);
             let is_ours = KINDS.iter().any(|kind| kind.domain == entry.platform);
-            let is_there = ids.contains(&id) || self.units.lock().contains_key(&id);
+            let is_there = stays(&id) || self.units.lock().contains_key(&id);
             if is_ours && !is_there && self.memory.is_forgotten(&id, now) {
                 // The only error is that it is gone.
                 let _ = self.home.remove_entity(&entry.entity_id);
