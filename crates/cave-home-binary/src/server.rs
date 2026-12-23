@@ -482,7 +482,13 @@ where
     .await;
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
-    served?;
+    served.map_err(|error| {
+        let message = format!(
+            "your home has stopped: its own network port can no longer be used ({error}) — \
+             restart your hub"
+        );
+        std::io::Error::new(error.kind(), message)
+    })?;
     detail("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
