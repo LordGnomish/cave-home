@@ -6,11 +6,16 @@
 mod actions;
 mod client;
 mod connections;
+mod device_page;
 mod events;
 mod home_page;
+mod names;
 mod restart;
+mod room_page;
 mod serving;
 mod sign_in;
+mod sign_out;
 mod start;
 mod stop;
 mod support;
+mod way_back;
