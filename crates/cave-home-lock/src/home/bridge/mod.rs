@@ -141,6 +141,8 @@ pub struct Bridge {
     seen: BTreeMap<NukiId, Seen>,
     /// The address of this computer that the bridge sees.
     from: Option<IpAddr>,
+    /// Since when it is asked.
+    begun: Instant,
     /// When it has answered last.
     answered: Option<Instant>,
     /// Whether it has been silent for so long that nobody knows how its locks
@@ -180,6 +182,7 @@ impl Bridge {
             orders,
             seen: BTreeMap::new(),
             from: None,
+            begun: Instant::now(),
             answered: None,
             is_lost: true,
             said: None,
@@ -316,13 +319,16 @@ impl Bridge {
         self.pause = (self.pause * 2).min(self.pace.longest_pause);
         // A bridge that starts again is silent for a moment, and its locks are
         // where they were.
-        let is_over = self
-            .answered
-            .is_none_or(|answered| answered + self.pace.trust <= now);
-        if !trouble.lasts() && !is_over {
+        let since = match trouble {
+            // It is there, and somebody else is before this home.
+            Trouble::Busy => self.answered.or(Some(self.begun)),
+            _ => self.answered,
+        };
+        let patience = since.map(|since| since + self.pace.trust);
+        let patience = patience.filter(|until| !trouble.lasts() && now < *until);
+        if let Some(until) = patience {
             // It is over then, at the latest.
-            let until = self.answered.map(|answered| answered + self.pace.trust);
-            self.next = until.map_or(self.next, |until| self.next.min(until));
+            self.next = self.next.min(until);
             return Ok(());
         }
         if self.said != Some(trouble) {
@@ -382,9 +388,19 @@ impl Bridge {
         let seen = self.seen.entry(lock.id).or_default();
         // The bridge has heard it since it was asked last.
         let before = seen.lock.replace(lock.clone());
-        let has_spoken = before.is_some_and(|before| before.heard != lock.heard);
-        if has_spoken || is_in_range && seen.heard.is_some() {
+        let is_known = lock.words.state.is_some();
+        let has_spoken = before
+            .as_ref()
+            .is_some_and(|before| before.heard != lock.heard);
+        if is_known && (has_spoken || is_in_range && seen.heard.is_some()) {
             seen.heard = Some(now);
+        }
+        if !is_known {
+            // The bridge has started again, and has not heard it since.
+            seen.heard = None;
+            if before.is_some_and(|before| before.words.state.is_some()) {
+                seen.asked = None;
+            }
         }
         let mut words = lock.words.clone();
         if !seen.is_there(now, silence) {
