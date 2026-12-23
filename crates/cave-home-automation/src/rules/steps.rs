@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The steps of a rule: actions, waits, and blocks with steps in them.
 
-use serde_json::{Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 
-use crate::automation::Action;
-use crate::script::ChooseBranch;
+use crate::automation::plan::{Choice, Length, Named, Plan, Rounds, Step, StepKind};
 use crate::state::valid_entity_id;
 
-use super::conditions::{all_of, is_condition};
+use super::conditions::is_condition;
 use super::findings::Read;
+use super::nearest::nearest;
 use super::problem::{Expected, NotYet, Part, ProblemKind};
-use super::reader::{Given, Reader, Shape, Spot};
+use super::reader::{Asked, Given, Reader, Shape, Spot};
 use super::values::{Scalar, is_hours_or_minutes, is_template, milliseconds, scalar, seconds};
-use super::yaml::{Node, Value};
+use super::yaml::{Field, Node, Value};
 use super::{MAX_DEPTH, cut};
 
 /// The fields that say what a step is, in the order in which Home Assistant
@@ -56,8 +56,8 @@ const SUGGESTED: &[&str] = &[
     "event",
 ];
 
-/// What an action can be aimed at besides entities.
-const OTHER_TARGETS: [&str; 5] = ["device_id", "area_id", "floor_id", "label_id", "exclude"];
+/// What an action can be aimed at besides entities, rooms and devices.
+const OTHER_TARGETS: [&str; 3] = ["floor_id", "label_id", "exclude"];
 
 const CALL: Shape = Shape {
     part: Part::Step(Some("action")),
@@ -66,24 +66,25 @@ const CALL: Shape = Shape {
         "target",
         "data",
         "entity_id",
-        "service_template",
-        "data_template",
+        "response_variable",
         "enabled",
         "continue_on_error",
     ],
-    older: &[("service", "action")],
+    older: &[
+        ("service", "action"),
+        ("service_template", "action"),
+        ("data_template", "data"),
+    ],
     no_effect: &["alias", "metadata"],
-    not_yet: &[("response_variable", NotYet::Answer)],
+    not_yet: &[],
 };
 
 const TARGET: Shape = Shape {
     part: Part::Target,
-    fields: &["entity_id"],
+    fields: &["entity_id", "device_id", "area_id"],
     older: &[],
     no_effect: &[],
     not_yet: &[
-        ("device_id", NotYet::Target("device_id")),
-        ("area_id", NotYet::Target("area_id")),
         ("floor_id", NotYet::Target("floor_id")),
         ("label_id", NotYet::Target("label_id")),
         ("exclude", NotYet::Target("exclude")),
@@ -96,6 +97,52 @@ const DELAY: Shape = Shape {
     older: &[],
     no_effect: &["alias"],
     not_yet: &[],
+};
+
+const VARIABLES: Shape = Shape {
+    part: Part::Step(Some("variables")),
+    fields: &["variables", "enabled", "continue_on_error"],
+    ..DELAY
+};
+
+const SCENE: Shape = Shape {
+    part: Part::Step(Some("scene")),
+    fields: &["scene", "enabled", "continue_on_error"],
+    no_effect: &["alias", "metadata"],
+    ..DELAY
+};
+
+const EVENT: Shape = Shape {
+    part: Part::Step(Some("event")),
+    fields: &["event", "event_data", "enabled", "continue_on_error"],
+    older: &[("event_data_template", "event_data")],
+    ..DELAY
+};
+
+const STOP: Shape = Shape {
+    part: Part::Step(Some("stop")),
+    fields: &["stop", "error", "enabled", "continue_on_error"],
+    // The answer of a script; nobody asks a rule for one.
+    no_effect: &["alias", "response_variable"],
+    ..DELAY
+};
+
+const PARALLEL: Shape = Shape {
+    part: Part::Step(Some("parallel")),
+    fields: &["parallel", "enabled", "continue_on_error"],
+    ..DELAY
+};
+
+const WAIT_TEMPLATE: Shape = Shape {
+    part: Part::Step(Some("wait_template")),
+    fields: &[
+        "wait_template",
+        "timeout",
+        "continue_on_timeout",
+        "enabled",
+        "continue_on_error",
+    ],
+    ..DELAY
 };
 
 const DURATION: Shape = Shape {
@@ -140,14 +187,10 @@ const REPEAT_STEP: Shape = Shape {
 
 const REPEAT: Shape = Shape {
     part: Part::Step(Some("repeat")),
-    fields: &["count", "sequence"],
+    fields: &["count", "while", "until", "for_each", "sequence"],
     older: &[],
     no_effect: &[],
-    not_yet: &[
-        ("while", NotYet::Repeat("while")),
-        ("until", NotYet::Repeat("until")),
-        ("for_each", NotYet::Repeat("for_each")),
-    ],
+    not_yet: &[],
 };
 
 const WAIT: Shape = Shape {
@@ -172,16 +215,20 @@ const SEQUENCE: Shape = Shape {
     not_yet: &[],
 };
 
+/// How a step stands in the rule: turned on by a template, and left behind
+/// when it fails.
+type Manner = (Option<String>, bool);
+
 impl Reader<'_> {
     /// The steps in `spot`, of which there has to be one.
-    pub(super) fn some_steps(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Action> {
+    pub(super) fn some_steps(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Step> {
         let items = self.some_items(spot);
         self.sequence(items, depth)
     }
 
     /// The steps in `spot`: an empty list is a block that does nothing, but a
     /// field without a value is one that is not finished.
-    fn steps(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Action> {
+    fn steps(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Step> {
         if matches!(spot.node.value, Value::Nothing) {
             self.empty(spot);
         }
@@ -189,13 +236,9 @@ impl Reader<'_> {
     }
 
     /// Steps one after the other. Those that are turned off are left out.
-    ///
-    /// The engine has no step that ends the block it stands in, which is what
-    /// a condition between the steps does. The rest of the block goes into an
-    /// `if` instead, which comes to the same.
-    fn sequence(&mut self, items: &[Node], depth: usize) -> Vec<Action> {
+    fn sequence(&mut self, items: &[Node], depth: usize) -> Vec<Step> {
         let mut steps = Vec::new();
-        for (index, item) in items.iter().enumerate() {
+        for item in items {
             if self.found.is_full() {
                 break;
             }
@@ -203,113 +246,187 @@ impl Reader<'_> {
                 self.tell(item.at, ProblemKind::TooDeep);
                 break;
             }
-            if is_condition(item) {
-                let Some(condition) = self.condition(item) else {
-                    continue;
-                };
-                let then = self.sequence(&items[index + 1..], depth + 1);
-                steps.push(Action::If {
-                    condition,
-                    then,
-                    otherwise: Vec::new(),
-                });
-                break;
-            }
-            if self.is_part(item, Part::Step(None)) && !self.is_off(item) {
-                // The problem is told, and the next step is read.
-                let _ = self.step(item, depth, &mut steps);
-            }
+            // The problem is told, and the next step is read.
+            steps.extend(self.step_in(item, depth).ok().flatten());
         }
         steps
     }
 
-    fn step(&mut self, node: &Node, depth: usize, steps: &mut Vec<Action>) -> Read<()> {
+    /// One step, `None` if it is turned off.
+    fn step_in(&mut self, node: &Node, depth: usize) -> Read<Option<Step>> {
+        if is_condition(node) {
+            let goes_on = node.field("continue_on_error").map(Spot::from);
+            if let Some(spot) = goes_on {
+                self.yes_or_no(spot)?;
+            }
+            let check = self.condition(node);
+            return Ok(check.map(|check| StepKind::Check(check).into()));
+        }
+        if !self.is_part(node, Part::Step(None)) {
+            return Err(super::findings::Findings::told_before());
+        }
+        if self.is_off(node) {
+            return Ok(None);
+        }
         let kind = KINDS.iter().find_map(|kind| {
             let field = node.field(kind)?;
             Some((*kind, field))
         });
         let Some((kind, field)) = kind else {
-            self.no_kind(node, Part::Step(None), "action", SUGGESTED);
-            return Ok(());
+            return Err(self.no_kind(node, Part::Step(None), "action", SUGGESTED));
         };
-        match kind {
-            "action" | "service" | "service_template" => steps.push(self.call(node)?),
-            "delay" => {
-                self.step_fields(node, &DELAY);
-                let milliseconds = self.duration(field.into())?;
-                steps.push(Action::Delay { milliseconds });
-            }
+        let (kind, manner) = self.step(node, (kind, field), depth)?;
+        let (enabled, goes_on) = manner?;
+        Ok(Some(Step {
+            kind,
+            enabled,
+            goes_on,
+        }))
+    }
+
+    fn step(
+        &mut self,
+        node: &Node,
+        (kind, field): (&'static str, &Field),
+        depth: usize,
+    ) -> Read<(StepKind, Read<Manner>)> {
+        let spot = Spot::from(field);
+        let shape = match kind {
+            "action" | "service" | "service_template" => &CALL,
+            "delay" => &DELAY,
+            "choose" => &CHOOSE,
+            "if" => &IF,
+            "repeat" => &REPEAT_STEP,
+            "wait_for_trigger" => &WAIT,
+            "wait_template" => &WAIT_TEMPLATE,
+            "sequence" => &SEQUENCE,
+            "variables" => &VARIABLES,
+            "scene" => &SCENE,
+            "event" => &EVENT,
+            "stop" => &STOP,
+            "parallel" => &PARALLEL,
+            kind => return Err(self.tell(field.at, ProblemKind::NotYet(NotYet::Step(kind)))),
+        };
+        let given = self.given(node, shape);
+        let goes_on = given.get("continue_on_error");
+        let goes_on = goes_on.map_or(Ok(false), |field| self.yes_or_no(field.into()));
+        let enabled = self.enabled(&given);
+        let manner = enabled.and_then(|enabled| Ok((enabled, goes_on?)));
+        let step = match kind {
+            "delay" => StepKind::Delay(self.duration(spot)?),
             "choose" => {
-                let given = self.step_fields(node, &CHOOSE);
-                let choose = self.choices(field.into(), depth);
-                let default = given.get("default").map(Spot::from);
-                let default = default
-                    .map_or_else(Vec::new, |spot| self.sequence(Self::items(spot), depth + 1));
-                steps.push(Action::Choose { choose, default });
+                let options = self.choices(spot, depth);
+                let default = self.other_steps(&given, "default", depth);
+                StepKind::Choose { options, default }
             }
             "if" => {
-                let given = self.step_fields(node, &IF);
-                let condition = all_of(self.some_conditions(field.into()));
+                let conditions = self.some_conditions(spot);
                 let then = self.need(&given, "then");
                 let then = then.map(|field| self.steps(field.into(), depth + 1));
-                let otherwise = given.get("else").map(Spot::from);
-                let otherwise = otherwise
-                    .map_or_else(Vec::new, |spot| self.sequence(Self::items(spot), depth + 1));
-                steps.push(Action::If {
-                    condition,
+                let otherwise = self.other_steps(&given, "else", depth);
+                StepKind::If {
+                    conditions,
                     then: then?,
                     otherwise,
+                }
+            }
+            "repeat" => self.repeat(spot, depth)?,
+            "wait_for_trigger" => self.wait(&given, spot)?,
+            "wait_template" => {
+                let template = self.template(spot, "wait_template", Asked::InRun);
+                let (timeout, goes_on) = self.timeout(&given)?;
+                StepKind::WaitTemplate {
+                    template: template?,
+                    timeout,
+                    goes_on,
+                }
+            }
+            "sequence" => StepKind::Sequence(self.steps(spot, depth + 1)),
+            "variables" => StepKind::Variables(self.names(spot, Asked::InRun)?),
+            "scene" => self.scene(spot)?,
+            "event" => {
+                let data = given.get("event_data").map(Spot::from);
+                let data = data.map(|spot| match &spot.node.value {
+                    Value::Fields(_) | Value::Nothing => self.json(spot, Asked::InRun),
+                    _ => Err(self.wrong(spot, Expected::Fields)),
                 });
+                let event_type = self.word(spot)?.to_owned();
+                if event_type.is_empty() {
+                    return Err(self.empty(spot));
+                }
+                let data = data.transpose()?.unwrap_or_default();
+                StepKind::Event { event_type, data }
             }
-            "repeat" => {
-                self.step_fields(node, &REPEAT_STEP);
-                steps.push(self.repeat(field.into(), depth)?);
+            "stop" => {
+                let is_error = given.get("error");
+                let is_error = is_error.map_or(Ok(false), |field| self.yes_or_no(field.into()));
+                let reason = match &spot.node.value {
+                    Value::Nothing => String::new(),
+                    _ => self.text(spot)?.to_owned(),
+                };
+                StepKind::Stop {
+                    reason,
+                    is_error: is_error?,
+                }
             }
-            "wait_for_trigger" => steps.extend(self.wait(node, field.into())?),
-            "sequence" => {
-                self.step_fields(node, &SEQUENCE);
-                steps.extend(self.steps(field.into(), depth + 1));
-            }
-            kind => {
-                self.tell(field.at, ProblemKind::NotYet(NotYet::Step(kind)));
-            }
-        }
-        Ok(())
-    }
-
-    /// The fields of a step, one that every step has among them.
-    fn step_fields<'n>(&mut self, node: &'n Node, shape: &Shape) -> Given<'n> {
-        let given = self.given(node, shape);
-        if let Some(spot) = given.get("continue_on_error").map(Spot::from) {
-            if self.yes_or_no(spot).unwrap_or(false) {
-                self.tell(spot.at, ProblemKind::NotYet(NotYet::GoOnAfterError));
-            }
-        }
-        given
-    }
-
-    fn call(&mut self, node: &Node) -> Read<Action> {
-        let given = self.step_fields(node, &CALL);
-        for name in ["service_template", "data_template"] {
-            if let Some(field) = given.get(name) {
-                let field = (name.to_owned(), field.at);
-                let template = NotYet::Template { field: field.0 };
-                self.tell(field.1, ProblemKind::NotYet(template));
-            }
-        }
-        let name = if given.get("service_template").is_some() {
-            Ok(Default::default())
-        } else {
-            self.need(&given, "action")
-                .and_then(|field| self.action_name(field.into()))
+            "parallel" => StepKind::Parallel(self.branches(spot, depth)),
+            _ => self.call(&given)?,
         };
+        Ok((step, manner))
+    }
+
+    /// The steps in a field that need not be there.
+    fn other_steps(&mut self, given: &Given<'_>, name: &str, depth: usize) -> Vec<Step> {
+        let spot = given.get(name).map(Spot::from);
+        spot.map_or_else(Vec::new, |spot| self.sequence(Self::items(spot), depth + 1))
+    }
+
+    /// What is done side by side: steps, or sequences of steps.
+    fn branches(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Vec<Step>> {
+        let mut branches = Vec::new();
+        for item in self.some_items(spot) {
+            if self.found.is_full() {
+                break;
+            }
+            branches.push(self.sequence(std::slice::from_ref(item), depth + 1));
+        }
+        branches
+    }
+
+    /// A scene is turned on by its action, for every kind of home the same.
+    fn scene(&mut self, spot: Spot<'_>) -> Read<StepKind> {
+        let id = self.word(spot)?.to_ascii_lowercase();
+        if !id.starts_with("scene.") || !valid_entity_id(&id) {
+            let text = cut(&id);
+            return Err(self.tell(spot.at, ProblemKind::EntityId { text }));
+        }
+        Ok(StepKind::Call {
+            action: "scene.turn_on".to_owned(),
+            target: Json::Null,
+            data: json!({ "entity_id": [id] }),
+            response_variable: None,
+        })
+    }
+
+    fn call(&mut self, given: &Given<'_>) -> Read<StepKind> {
+        let action = self
+            .need(given, "action")
+            .and_then(|field| self.action_name(field.into()));
         let mut data = Map::new();
         let mut aims: Vec<Spot<'_>> = given.get("entity_id").map(Spot::from).into_iter().collect();
+        let mut target = Json::Null;
         if let Some(spot) = given.get("target").map(Spot::from) {
-            aims.extend(self.target(spot));
+            match self.whole_template(spot) {
+                Some(template) => target = template?,
+                None => aims.extend(self.target(spot, &mut data)),
+            }
         }
+        let mut all_data = None;
         if let Some(spot) = given.get("data").map(Spot::from) {
-            aims.extend(self.data(spot, &mut data));
+            match self.whole_template(spot) {
+                Some(template) => all_data = Some(template?),
+                None => aims.extend(self.data(spot, &mut data)),
+            }
         }
         aims.sort_by_key(|aim| aim.at);
         for (index, aim) in aims.iter().enumerate() {
@@ -323,41 +440,91 @@ impl Reader<'_> {
                 data.insert("entity_id".into(), entities);
             }
         }
-        let (domain, service) = name?;
-        Ok(Action::Service {
-            domain,
-            service,
-            data: Json::Object(data),
+        let response_variable = given.get("response_variable");
+        let response_variable = response_variable.map(|field| self.word(field.into()));
+        let mut data = Json::Object(data);
+        if let Some(template) = all_data {
+            // What stands next to it is said like a target.
+            if data.as_object().is_some_and(|data| !data.is_empty()) {
+                target = data;
+            }
+            data = template;
+        } else if holds_template(&data["entity_id"]) {
+            // The ids that come out of it are looked at like those of a target.
+            let ids = data
+                .as_object_mut()
+                .and_then(|data| data.remove("entity_id"));
+            target = json!({ "entity_id": ids });
+        }
+        Ok(StepKind::Call {
+            action: action?,
+            target,
+            data,
+            response_variable: response_variable.transpose()?.map(str::to_owned),
         })
     }
 
-    /// `light.turn_on` as its two halves.
-    fn action_name(&mut self, spot: Spot<'_>) -> Read<(String, String)> {
-        let name = self.word(spot)?.to_ascii_lowercase();
-        match name.split_once('.') {
-            Some((domain, service)) if valid_entity_id(&name) => {
-                Ok((domain.to_owned(), service.to_owned()))
+    /// `spot` if it is one template for a whole block.
+    fn whole_template(&mut self, spot: Spot<'_>) -> Option<Read<Json>> {
+        match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => {
+                Some(self.template(spot, "data", Asked::InRun).map(Json::from))
             }
-            _ => {
-                let text = cut(&name);
-                Err(self.tell(spot.at, ProblemKind::ActionName { text }))
-            }
+            _ => None,
         }
     }
 
-    /// The `entity_id` of a target.
-    fn target<'n>(&mut self, spot: Spot<'n>) -> Option<Spot<'n>> {
+    /// `light.turn_on`, or a template that gives such a name.
+    fn action_name(&mut self, spot: Spot<'_>) -> Read<String> {
+        if let Value::Text { text, .. } = &spot.node.value {
+            if is_template(text) {
+                return self.template(spot, "action", Asked::InRun);
+            }
+        }
+        let name = self.word(spot)?.to_ascii_lowercase();
+        if valid_entity_id(&name) {
+            return Ok(name);
+        }
+        let text = cut(&name);
+        Err(self.tell(spot.at, ProblemKind::ActionName { text }))
+    }
+
+    /// The `entity_id` of a target. Its rooms and devices go into `data`, where
+    /// the action finds them.
+    fn target<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Option<Spot<'n>> {
         match &spot.node.value {
             Value::Nothing => None,
-            Value::Fields(_) => self
-                .given(spot.node, &TARGET)
-                .get("entity_id")
-                .map(Spot::from),
+            Value::Fields(_) => {
+                let given = self.given(spot.node, &TARGET);
+                for name in ["device_id", "area_id"] {
+                    if let Some(spot) = given.get(name).map(Spot::from) {
+                        if let Ok(ids) = self.ids(spot) {
+                            data.insert(name.to_owned(), ids);
+                        }
+                    }
+                }
+                given.get("entity_id").map(Spot::from)
+            }
             _ => {
                 self.wrong(spot, Expected::Fields);
                 None
             }
         }
+    }
+
+    /// The ids of rooms or devices, one or several, or templates for them.
+    fn ids(&mut self, spot: Spot<'_>) -> Read<Json> {
+        let ids = self.one_or_more(spot, |reader, spot| match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => {
+                reader.template(spot, "target", Asked::InRun)
+            }
+            _ => reader.word(spot).map(str::to_owned),
+        })?;
+        Ok(match (&spot.node.value, ids.as_slice()) {
+            // A template may give a list.
+            (Value::Text { .. }, [only]) if is_template(only) => json!(only),
+            _ => json!(ids),
+        })
     }
 
     /// The data of an action, without the `entity_id` in it, which was the
@@ -378,15 +545,18 @@ impl Reader<'_> {
                 self.tell(field.at, ProblemKind::NotYet(NotYet::Target(other)));
             } else if field.name == "entity_id" {
                 aim = Some(field.into());
-            } else if let Ok(value) = self.json(field.into()) {
-                data.insert(field.name.clone(), value);
+            } else if let (Ok(name), Ok(value)) = (
+                self.field_name(field, Asked::InRun),
+                self.json(field.into(), Asked::InRun),
+            ) {
+                data.insert(name, value);
             }
         }
         aim
     }
 
     /// The entities of an action in the form Home Assistant hands to it: a
-    /// list of ids, or the word `all` or `none`.
+    /// list of ids, the word `all` or `none`, or templates that give such.
     fn aim(&mut self, spot: Spot<'_>) -> Read<Json> {
         if let Value::Text { text, .. } = &spot.node.value {
             let word = text.trim().to_ascii_lowercase();
@@ -394,14 +564,52 @@ impl Reader<'_> {
                 return Ok(Json::String(word));
             }
         }
+        if has_template(spot.node) {
+            return self.json(spot, Asked::InRun);
+        }
         self.entity_ids(spot).map(Json::from)
     }
 
+    /// The name of `field`, which can be a template.
+    fn field_name(&mut self, field: &Field, asked: Asked) -> Read<String> {
+        if is_template(&field.name) {
+            self.checked(field.at, &field.name, asked)?;
+        }
+        Ok(field.name.clone())
+    }
+
+    /// Names with values that a rule sets, in their order.
+    pub(super) fn names(&mut self, spot: Spot<'_>, asked: Asked) -> Read<Named> {
+        let fields = match &spot.node.value {
+            Value::Fields(fields) => fields,
+            Value::Nothing => return Ok(Vec::new()),
+            _ => return Err(self.wrong(spot, Expected::Fields)),
+        };
+        let named: Vec<Read<(String, Json)>> = fields
+            .iter()
+            .map(|field| Ok((field.name.clone(), self.json(field.into(), asked)?)))
+            .collect();
+        named.into_iter().collect()
+    }
+
+    /// The same for the field `name` of a part, if it has one.
+    pub(super) fn named(&mut self, given: &Given<'_>, name: &str, asked: Asked) -> Read<Named> {
+        let field = given.get(name);
+        field.map_or_else(|| Ok(Vec::new()), |field| self.names(field.into(), asked))
+    }
+
     /// A value for an action or from an event, of the kind it is written as.
-    pub(super) fn json(&mut self, spot: Spot<'_>) -> Read<Json> {
+    /// Every text in it can be a template that is `asked` then.
+    pub(super) fn json(&mut self, spot: Spot<'_>, asked: Asked) -> Read<Json> {
         match &spot.node.value {
             Value::Nothing => Ok(Json::Null),
-            Value::Text { text, .. } if is_template(text) => Err(self.wrong(spot, Expected::Text)),
+            Value::Text { text, .. } if is_template(text) => {
+                if asked == Asked::Never {
+                    return Err(self.wrong(spot, Expected::Text));
+                }
+                self.checked(spot.at, text, asked)?;
+                Ok(Json::String(text.clone()))
+            }
             Value::Text { text, plain } => match scalar(text) {
                 _ if !plain => Ok(Json::String(text.clone())),
                 Scalar::Text => Ok(Json::String(text.clone())),
@@ -419,7 +627,7 @@ impl Reader<'_> {
             Value::List(items) => {
                 let values: Vec<Read<Json>> = items
                     .iter()
-                    .map(|item| self.json(spot.item(item)))
+                    .map(|item| self.json(spot.item(item), asked))
                     .collect();
                 values
                     .into_iter()
@@ -429,7 +637,11 @@ impl Reader<'_> {
             Value::Fields(fields) => {
                 let values: Vec<Read<(String, Json)>> = fields
                     .iter()
-                    .map(|field| Ok((field.name.clone(), self.json(field.into())?)))
+                    .map(|field| {
+                        let name = self.field_name(field, asked);
+                        let value = self.json(field.into(), asked);
+                        Ok((name?, value?))
+                    })
                     .collect();
                 values
                     .into_iter()
@@ -441,9 +653,14 @@ impl Reader<'_> {
     }
 
     /// A duration in one of its forms
-    /// (<https://www.home-assistant.io/docs/automation/durations/>).
-    pub(super) fn duration(&mut self, spot: Spot<'_>) -> Read<u64> {
+    /// (<https://www.home-assistant.io/docs/automation/durations/>), or a
+    /// template for one or for its parts.
+    pub(super) fn duration(&mut self, spot: Spot<'_>) -> Read<Length> {
         let seconds = match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => {
+                self.checked(spot.at, text, Asked::InRun)?;
+                return Ok(Length::Asked(Json::String(text.clone())));
+            }
             Value::Text { text, plain } => {
                 if *plain && is_hours_or_minutes(text) {
                     let text = cut(text);
@@ -452,15 +669,23 @@ impl Reader<'_> {
                 self.has_one_meaning(spot, text, *plain)?;
                 seconds(text)
             }
-            Value::Fields(fields) if !fields.is_empty() => Some(self.seconds(spot)?),
+            Value::Fields(fields) if !fields.is_empty() => {
+                if has_template(spot.node) {
+                    self.given(spot.node, &DURATION);
+                    return self.json(spot, Asked::InRun).map(Length::Asked);
+                }
+                Some(self.seconds(spot, false)?)
+            }
             _ => None,
         };
         let seconds = seconds.ok_or_else(|| self.wrong(spot, Expected::Duration))?;
-        milliseconds(seconds).ok_or_else(|| self.tell(spot.at, ProblemKind::WaitTooLong))
+        let length = milliseconds(seconds);
+        let length = length.ok_or_else(|| self.tell(spot.at, ProblemKind::WaitTooLong))?;
+        Ok(Length::Milliseconds(length))
     }
 
     /// The seconds of a duration that is a block of fields.
-    fn seconds(&mut self, spot: Spot<'_>) -> Read<f64> {
+    pub(super) fn seconds(&mut self, spot: Spot<'_>, can_be_negative: bool) -> Read<f64> {
         let given = self.given(spot.node, &DURATION);
         let mut seconds = 0.0;
         let mut told = None;
@@ -475,7 +700,9 @@ impl Reader<'_> {
                 continue;
             };
             match self.number(spot) {
-                Ok(count) if count >= 0.0 => seconds = count.mul_add(length, seconds),
+                Ok(count) if can_be_negative || count >= 0.0 => {
+                    seconds = count.mul_add(length, seconds);
+                }
                 Ok(_) => told = Some(self.wrong(spot, Expected::Duration)),
                 Err(before) => told = Some(before),
             }
@@ -483,7 +710,7 @@ impl Reader<'_> {
         told.map_or(Ok(seconds), Err)
     }
 
-    fn choices(&mut self, spot: Spot<'_>, depth: usize) -> Vec<ChooseBranch> {
+    fn choices(&mut self, spot: Spot<'_>, depth: usize) -> Vec<Choice> {
         let mut choices = Vec::new();
         for item in self.some_items(spot) {
             if !self.is_part(item, Part::Choice) {
@@ -498,75 +725,160 @@ impl Reader<'_> {
                 }
                 self.conditions(field.into())
             });
-            let sequence = self.need(&given, "sequence");
-            let sequence = sequence.map(|field| self.steps(field.into(), depth + 1));
-            if let (Ok(conditions), Ok(sequence)) = (conditions, sequence) {
-                choices.push(ChooseBranch {
-                    conditions,
-                    sequence,
-                });
+            let steps = self.need(&given, "sequence");
+            let steps = steps.map(|field| self.steps(field.into(), depth + 1));
+            if let (Ok(conditions), Ok(steps)) = (conditions, steps) {
+                choices.push(Choice { conditions, steps });
             }
         }
         choices
     }
 
-    fn repeat(&mut self, spot: Spot<'_>, depth: usize) -> Read<Action> {
+    fn repeat(&mut self, spot: Spot<'_>, depth: usize) -> Read<StepKind> {
+        const WAYS: [&str; 4] = ["count", "while", "until", "for_each"];
         if !matches!(spot.node.value, Value::Fields(_)) {
             return Err(self.wrong(spot, Expected::Fields));
         }
         let given = self.given(spot.node, &REPEAT);
-        let count = self.need(&given, "count");
-        let count = count.and_then(|field| self.count(field.into()));
-        let sequence = self.need(&given, "sequence");
-        let sequence = sequence.map(|field| self.steps(field.into(), depth + 1));
-        Ok(Action::Repeat {
-            count: count?,
-            sequence: sequence?,
+        let mut ways = WAYS.iter().filter_map(|way| Some((*way, given.get(way)?)));
+        let (first, second) = (ways.next(), ways.next());
+        let rounds = match (first, second) {
+            (Some((first, a)), Some((second, b))) => {
+                Err(self.tell(a.at.max(b.at), ProblemKind::Both { first, second }))
+            }
+            (Some(("while", field)), None) => Ok(Rounds::While(self.some_conditions(field.into()))),
+            (Some(("until", field)), None) => Ok(Rounds::Until(self.some_conditions(field.into()))),
+            (Some(("for_each", field)), None) => self.each(field.into()).map(Rounds::ForEach),
+            (Some((_, field)), None) => self.count(field.into()).map(Rounds::Count),
+            (None, _) => Err(self
+                .need(&given, "count")
+                .err()
+                .unwrap_or_else(super::findings::Findings::told_before)),
+        };
+        let steps = self.need(&given, "sequence");
+        let steps = steps.map(|field| self.steps(field.into(), depth + 1));
+        Ok(StepKind::Repeat {
+            rounds: rounds?,
+            steps: steps?,
         })
     }
 
-    fn count(&mut self, spot: Spot<'_>) -> Read<u32> {
+    /// The list that is gone through, or a template that gives one.
+    fn each(&mut self, spot: Spot<'_>) -> Read<Json> {
+        match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => self.json(spot, Asked::InRun),
+            Value::List(items) if !items.is_empty() => self.json(spot, Asked::InRun),
+            Value::List(_) => Err(self.empty(spot)),
+            _ => Err(self.wrong(spot, Expected::List)),
+        }
+    }
+
+    fn count(&mut self, spot: Spot<'_>) -> Read<Json> {
         if let Value::Text { text, plain } = &spot.node.value {
+            if is_template(text) {
+                return self.json(spot, Asked::InRun);
+            }
             self.has_one_meaning(spot, text, *plain)?;
-            if let Ok(count) = text.trim().parse() {
-                return Ok(count);
+            if let Ok(count) = text.trim().parse::<u32>() {
+                return Ok(json!(count));
             }
         }
         Err(self.wrong(spot, Expected::WholeNumber))
     }
 
-    /// A wait for one trigger; `None` if that is turned off. When the time is
-    /// up the engine ends the run, so a wait with a `timeout` has to say
-    /// that this is meant: Home Assistant goes on by default.
-    fn wait(&mut self, node: &Node, spot: Spot<'_>) -> Read<Option<Action>> {
-        let given = self.step_fields(node, &WAIT);
-        let before = self.found.count();
-        let mut triggers = Vec::new();
-        self.triggers(spot, &mut triggers);
-        if triggers.len() > 1 && self.found.count() == before {
-            self.tell(spot.at, ProblemKind::NotYet(NotYet::SeveralWaits));
-        }
+    /// A wait for one trigger or for the first of several.
+    fn wait(&mut self, given: &Given<'_>, spot: Spot<'_>) -> Read<StepKind> {
+        let triggers = self.triggers(spot);
+        let (timeout, goes_on) = self.timeout(given)?;
+        Ok(StepKind::WaitForTrigger {
+            triggers,
+            timeout,
+            goes_on,
+        })
+    }
+
+    /// How long a step waits, and whether the rule goes on then.
+    fn timeout(&mut self, given: &Given<'_>) -> Read<(Option<Length>, bool)> {
         let timeout = given.get("timeout").map(Spot::from);
         let goes_on = given.get("continue_on_timeout").map(Spot::from);
-        let ends = goes_on.is_some_and(|spot| self.yes_or_no(spot).is_ok_and(|on| !on));
-        let timeout_ms = match (timeout, goes_on) {
-            (Some(timeout), _) => {
-                let duration = self.duration(timeout);
-                if !ends {
-                    self.tell(timeout.at, ProblemKind::NotYet(NotYet::GoOnAfterTimeout));
-                }
-                Some(duration?)
-            }
-            (None, Some(goes_on)) => {
+        let is_on = goes_on.map_or(Ok(true), |spot| self.yes_or_no(spot));
+        let Some(timeout) = timeout else {
+            if let Some(goes_on) = goes_on {
                 self.found
                     .note(given.part, "continue_on_timeout", goes_on.at.line);
-                None
             }
-            (None, None) => None,
+            return is_on.map(|_| (None, true));
         };
-        Ok(triggers.pop().map(|trigger| Action::WaitForTrigger {
-            trigger,
-            timeout_ms,
-        }))
+        let timeout = self.duration(timeout)?;
+        Ok((Some(timeout), is_on?))
+    }
+
+    /// How a rule runs beside itself.
+    pub(super) fn beside(&mut self, given: &Given<'_>, plan: &mut Plan) {
+        use crate::automation::plan::{Exceeded, Mode};
+        const LEVELS: [&str; 7] = [
+            "silent", "debug", "info", "warning", "error", "critical", "fatal",
+        ];
+        if let Some(field) = given.get("mode") {
+            plan.mode = match self.mode(field.into()) {
+                Ok("restart") => Mode::Restart,
+                Ok("queued") => Mode::Queued,
+                Ok("parallel") => Mode::Parallel,
+                _ => Mode::Single,
+            };
+        }
+        let has_more = matches!(plan.mode, Mode::Queued | Mode::Parallel);
+        if let Some(spot) = given.get("max").map(Spot::from) {
+            let max = match &spot.node.value {
+                Value::Text { text, .. } => text.trim().parse::<usize>().ok(),
+                _ => None,
+            };
+            match max.filter(|max| *max >= 2) {
+                Some(max) if has_more => plan.max = Some(max),
+                Some(_) => self.found.note(given.part, "max", spot.at.line),
+                None if has_more => {
+                    self.wrong(spot, Expected::Runs);
+                }
+                None => self.found.note(given.part, "max", spot.at.line),
+            }
+        }
+        if let Some(spot) = given.get("max_exceeded").map(Spot::from) {
+            let Ok(word) = self.word(spot) else { return };
+            plan.max_exceeded = match word.to_ascii_lowercase().as_str() {
+                "silent" => Exceeded::Silent,
+                "debug" => Exceeded::Debug,
+                "info" => Exceeded::Info,
+                "warning" | "warn" => Exceeded::Warning,
+                "error" | "critical" | "fatal" => Exceeded::Error,
+                word => {
+                    let problem = ProblemKind::WrongWord {
+                        field: "max_exceeded",
+                        word: cut(word),
+                        words: &LEVELS,
+                        nearest: nearest(word, LEVELS),
+                    };
+                    self.tell(spot.at, problem);
+                    return;
+                }
+            };
+        }
+    }
+}
+
+/// Whether there is a template somewhere in `node`.
+fn has_template(node: &Node) -> bool {
+    match &node.value {
+        Value::Text { text, .. } => is_template(text),
+        Value::List(items) => items.iter().any(has_template),
+        Value::Fields(fields) => fields.iter().any(|field| has_template(&field.value)),
+        _ => false,
+    }
+}
+
+fn holds_template(value: &Json) -> bool {
+    match value {
+        Json::String(text) => is_template(text),
+        Json::Array(items) => items.iter().any(holds_template),
+        _ => false,
     }
 }

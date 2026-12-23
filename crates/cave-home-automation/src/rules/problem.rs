@@ -62,6 +62,11 @@ pub enum ProblemKind {
         old: &'static str,
         new: &'static str,
     },
+    /// Two fields of which there can be one.
+    Both {
+        first: &'static str,
+        second: &'static str,
+    },
     /// `not:` next to `or:` in one block: two conditions, and the dash in
     /// front of the second is missing.
     SecondCondition {
@@ -125,6 +130,9 @@ pub enum ProblemKind {
         name: String,
         nearest: Option<&'static str>,
     },
+    /// Something a template cannot use because it is asked before anything
+    /// happens, once.
+    AskedBefore { name: String },
     /// A text that a template compares with a number, such as the state of an
     /// entity. The two have no order, and are never the same.
     TextWithNumber { text: String },
@@ -178,42 +186,12 @@ pub enum NotYet {
     Condition(String),
     /// A kind of step, by the field that names it.
     Step(&'static str),
-    /// A mode other than `single`.
-    Mode(String),
-    /// `variables`, `trigger_variables`.
-    Variables,
     /// `use_blueprint`.
     Blueprint,
-    /// `attribute`.
-    Attribute,
-    /// `from` or `to` without a value: any change of the state.
-    AnyState { field: &'static str },
-    /// `not_from`, `not_to`.
-    Except { field: &'static str },
-    /// `value_template` of a number.
-    CalculatedNumber,
-    /// The id of an entity as `above` or `below`.
-    LimitOfEntity { field: &'static str },
     /// An entity whose time is meant, where a time of day belongs.
     TimeOfEntity { field: &'static str },
-    /// The id of a helper as the state to compare with.
-    StateOfEntity { text: String },
     /// An event that nothing in a home sends to rules.
     Event(String),
-    /// `context` of an event.
-    Sender,
-    /// A list in `event_data`.
-    ListInEventData,
-    /// `while`, `until` or `for_each`.
-    Repeat(&'static str),
-    /// More than one trigger to wait for.
-    SeveralWaits,
-    /// To go on when the time of a wait is up.
-    GoOnAfterTimeout,
-    /// `continue_on_error: true`.
-    GoOnAfterError,
-    /// `response_variable`.
-    Answer,
     /// A room, a floor, a label or a device as the target.
     Target(&'static str),
     /// A template in a field that has to have its value already.
@@ -235,6 +213,10 @@ pub enum Part {
     Choice,
     Target,
     Duration,
+    /// The time an entity says, with an offset.
+    Hour,
+    /// The `options` of a trigger or a condition.
+    Options,
 }
 
 /// What a field needs.
@@ -245,6 +227,9 @@ pub enum Expected {
     EntityId,
     Number,
     WholeNumber,
+    /// How many runs of a rule there can be.
+    Runs,
+    List,
     TrueOrFalse,
     Duration,
     /// `17:30`, with seconds or without.
@@ -342,6 +327,10 @@ impl fmt::Display for ProblemKind {
             Self::TwoNames { old, new } => write!(
                 f,
                 "`{old}` is the older name of `{new}`; keep one of the two"
+            ),
+            Self::Both { first, second } => write!(
+                f,
+                "`{first}` and `{second}` do not go together; keep one of the two"
             ),
             Self::SecondCondition { first, second } => write!(
                 f,
@@ -447,6 +436,11 @@ impl ProblemKind {
                 write!(f, "a template cannot use `{name}` here yet")?;
                 did_you_mean(f, *nearest)
             }
+            Self::AskedBefore { name } => write!(
+                f,
+                "this template is asked once, when your home begins to follow the rule, and cannot \
+                 use `{name}`"
+            ),
             Self::TextWithNumber { text } => write!(
                 f,
                 "`{text}` is a text, also when it looks like a number; put `| float(0)` behind \
@@ -518,67 +512,16 @@ impl fmt::Display for NotYet {
                 write!(f, "a condition of the kind `{kind}` is not possible yet")
             }
             Self::Step(field) => write!(f, "the step `{field}` is not possible yet"),
-            Self::Mode(mode) => write!(
-                f,
-                "the mode `{mode}` is not possible yet; a rule here runs once at a time \
-                 (`single`)"
-            ),
-            Self::Variables => f.write_str("variables are not possible yet"),
             Self::Blueprint => f.write_str("a rule made from a blueprint is not possible yet"),
-            Self::Attribute => f.write_str(
-                "looking at an attribute (`attribute`) is not possible yet; a rule looks at the \
-                 state",
-            ),
-            Self::AnyState { field } => write!(
-                f,
-                "an empty `{field}`, for a change {field} any state, is not possible yet"
-            ),
-            Self::Except { field } => {
-                write!(f, "leaving states out (`{field}`) is not possible yet")
-            }
-            Self::CalculatedNumber => {
-                f.write_str("calculating the number first (`value_template`) is not possible yet")
-            }
-            Self::LimitOfEntity { field } => write!(
-                f,
-                "the state of another entity as the limit (`{field}`) is not possible yet; write \
-                 a number"
-            ),
             Self::TimeOfEntity { field } => write!(
                 f,
-                "taking the time from an entity (`{field}`) is not possible yet; write {}",
+                "`{field}` can take its time from an `input_datetime` or from a `sensor` that says \
+                 one; or write {}",
                 Expected::TimeOfDay
             ),
-            Self::StateOfEntity { text } => {
-                write!(
-                    f,
-                    "comparing with the state of `{text}` is not possible yet"
-                )
-            }
             Self::Event(name) => {
                 write!(f, "reacting to the event `{name}` is not possible yet")
             }
-            Self::Sender => {
-                f.write_str("asking who is behind an event (`context`) is not possible yet")
-            }
-            Self::ListInEventData => f.write_str("a list in `event_data` is not possible yet"),
-            Self::Repeat(field) => write!(
-                f,
-                "repeating with `{field}` is not possible yet; a number of times (`count`) is"
-            ),
-            Self::SeveralWaits => {
-                f.write_str("waiting for more than one thing at a time is not possible yet")
-            }
-            Self::GoOnAfterTimeout => f.write_str(
-                "going on when the time is up is not possible yet; with `continue_on_timeout: \
-                 false` the rule stops then",
-            ),
-            Self::GoOnAfterError => f.write_str(
-                "going on after a step that failed (`continue_on_error`) is not possible yet",
-            ),
-            Self::Answer => f.write_str(
-                "using the answer of an action (`response_variable`) is not possible yet",
-            ),
             Self::Target(field) => write!(
                 f,
                 "choosing with `{field}` is not possible yet; name the entities with `entity_id`"
@@ -602,6 +545,8 @@ impl fmt::Display for Part {
             Self::Choice => return f.write_str("an option"),
             Self::Target => return f.write_str("a target"),
             Self::Duration => return f.write_str("a duration"),
+            Self::Hour => return f.write_str("a time of day"),
+            Self::Options => return f.write_str("the options"),
             Self::Trigger(kind) => (kind, "trigger"),
             Self::Condition(kind) => (kind, "condition"),
             Self::Step(kind) => (kind, "step"),
@@ -630,6 +575,8 @@ impl fmt::Display for Expected {
             Self::EntityId => "the id of an entity, such as `light.stairs`",
             Self::Number => "a number",
             Self::WholeNumber => "a whole number",
+            Self::Runs => "a whole number from 2 on",
+            Self::List => "a list, or a template that gives one",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
             Self::TimeOfDay => "a time of day such as `\"17:30\"`",

@@ -4,26 +4,52 @@
 //!
 //! # What has to last
 //!
-//! With [`Trigger::Lasting`] a trigger that fires begins a wait instead, and
-//! the follower starts at its end. A change that ends what has to last ends
-//! the wait. Each trigger that waits has one timer. Nothing of this is kept
-//! for a restart: Home Assistant begins from nothing then as well.
+//! A trigger with a `lasting` that fires begins a wait instead, and the
+//! follower starts at its end. A change that ends what has to last ends the
+//! wait. Each trigger that waits has one timer. Nothing of this is kept for a
+//! restart: Home Assistant begins from nothing then as well.
+//!
+//! # Several entities
+//!
+//! Each entity of a trigger is watched by itself ([`Watch`]), and what one of
+//! them does ends no wait for another.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use minijinja::value::Value;
 use parking_lot::Mutex;
-use serde_json::Value;
+use serde_json::Value as Json;
+use time::OffsetDateTime;
 use tokio::task::AbortHandle;
 
-use crate::automation::triggers::{Trigger, is_state_change_of, is_within, payload_state};
-use crate::clock::Alarm;
+use super::checks::{
+    Measure, Said, duration, has_one_of, is_enabled, is_same, is_there, kind_of, said_by, targeted,
+    value_of,
+};
+use super::plan::{
+    Aim, At, Change, EntityWatch, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
+};
+use super::triggers::{Trigger, fits};
+use crate::clock::{Alarm, Clock, Weekday};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
-use crate::event_bus::{Event, EventBus, ListenerFn, ListenerHandle, MATCH_ALL};
-use crate::state::StateMachine;
-use crate::template::{Template, is_yes};
+use crate::event_bus::{
+    EVENT_HASS_START, EVENT_HASS_STOP, EVENT_STATE_CHANGED, Event, EventBus, ListenerFn,
+    ListenerHandle,
+};
+use crate::state::{State, StateMachine, valid_entity_id};
+use crate::template::seen::Seen;
+use crate::template::{self, Span, Stamp, Template, Variables, is_yes, states};
+
+/// What a trigger says to whoever follows it.
+pub struct Firing {
+    /// That of the event it reacts to.
+    pub context: Option<Context>,
+    /// `trigger`, and the variables of the trigger itself.
+    pub variables: Variables,
+}
 
 /// Who follows a trigger: a rule, or a step of one that waits for it.
 pub trait Follower: Send + Sync {
@@ -36,13 +62,23 @@ pub trait Follower: Send + Sync {
         true
     }
 
-    /// The trigger has fired. `context` is that of the event it reacts to.
+    /// The trigger has fired.
     ///
     /// Another thread may drop the trigger or
     /// [end its wait](Attached::stop_waiting) at this very time, and it is
     /// called all the same. A follower that must not start then sees to that
     /// itself.
-    fn start(self: Arc<Self>, context: Context);
+    fn start(self: Arc<Self>, firing: Firing);
+}
+
+/// The home a trigger watches, and who follows it.
+#[derive(Clone)]
+pub struct Around {
+    pub sm: Arc<StateMachine>,
+    pub bus: Arc<dyn EventBus>,
+    pub follower: Arc<dyn Follower>,
+    /// What its templates know besides the states.
+    pub variables: Variables,
 }
 
 /// A trigger that is attached to a home. It ends when this is dropped.
@@ -50,108 +86,372 @@ pub trait Follower: Send + Sync {
 /// # Upstream: `homeassistant/helpers/trigger.py::async_initialize_triggers`
 #[must_use = "a trigger that nobody holds has ended"]
 pub struct Attached {
+    watches: Vec<Watching>,
+}
+
+/// One watch, and what calls it for as long as it is held.
+struct Watching {
     watch: Arc<Watch>,
-    // One of the two calls the watch, for as long as it is held.
     _listener: Option<ListenerHandle>,
     _alarm: Option<Alarm>,
 }
 
 impl Attached {
-    /// Has `trigger` watch the home of `sm` and `bus`, with the states of this
-    /// moment, and start `follower`.
+    /// Has `trigger` watch the home, with the states of this moment, and start
+    /// the follower. One that is turned off does nothing.
     ///
     /// # Errors
     /// The trigger can never fire as it stands there, or there is no Tokio
     /// runtime for one that goes by the clock.
-    pub fn new(
-        trigger: &Trigger,
-        sm: &Arc<StateMachine>,
-        bus: &Arc<dyn EventBus>,
-        follower: Arc<dyn Follower>,
-    ) -> HassResult<Self> {
-        let (trigger, lasting) = match trigger {
-            Trigger::Lasting {
-                trigger,
-                milliseconds,
-            } => (can_last(trigger)?, Duration::from_millis(*milliseconds)),
-            other => (other, Duration::ZERO),
-        };
-        let times = trigger.times()?;
-        let watch = Arc::new(Watch::new(
-            trigger.clone(),
-            lasting,
-            sm.clone(),
-            bus.clone(),
-            follower,
-        ));
-        watch.look();
-        let (listener, alarm) = if let Some(times) = times {
-            let watch = watch.clone();
-            let ring = move || watch.bus.in_turn(&mut || watch.is_time());
-            (None, Some(sm.clock().alarm(times, ring)?))
-        } else {
-            let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
-            let watch = watch.clone();
-            let listener: ListenerFn = Arc::new(move |event: &Event| watch.see(event));
-            (Some(bus.async_listen_dyn(event_type, listener)), None)
-        };
-        Ok(Self {
-            watch,
-            _listener: listener,
-            _alarm: alarm,
-        })
+    pub fn new(trigger: &PlannedTrigger, around: &Around) -> HassResult<Self> {
+        let is_on = trigger.enabled.as_ref().map(|enabled| {
+            is_enabled(enabled, &around.sm, &around.variables).unwrap_or_else(|error| {
+                around.warn(&error);
+                false
+            })
+        });
+        if is_on == Some(false) {
+            return Ok(Self {
+                watches: Vec::new(),
+            });
+        }
+        let label = Arc::new(Label {
+            id: trigger
+                .id
+                .clone()
+                .unwrap_or_else(|| trigger.idx.to_string()),
+            idx: trigger.idx,
+            alias: trigger.alias.clone(),
+            variables: trigger.variables.clone(),
+        });
+        let mut watches = Vec::new();
+        for (eye, lasting) in eyes(&trigger.watched, around)? {
+            watches.push(Watching::new(eye, lasting, label.clone(), around)?);
+        }
+        Ok(Self { watches })
     }
 
-    /// Ends the wait for what has to last, if there is one. The trigger goes
+    /// Ends the waits for what has to last, if there are any. The trigger goes
     /// on watching.
     pub fn stop_waiting(&self) {
-        self.watch.memory.lock().waits.end();
+        for watching in &self.watches {
+            watching.watch.memory.lock().end_waits();
+        }
+    }
+
+    /// A trigger for a template that has not been true so far.
+    pub fn is_armed(self) -> Self {
+        for watching in &self.watches {
+            watching.watch.memory.lock().armed = true;
+        }
+        self
     }
 }
 
-impl Drop for Attached {
+impl Around {
+    fn warn(&self, error: &HassError) {
+        tracing::warn!(
+            target: "cave_home_automation::triggers",
+            automation = %self.follower.name(),
+            %error,
+            "a trigger has no answer and starts nothing until it has one"
+        );
+    }
+}
+
+/// How a trigger is called.
+struct Label {
+    id: String,
+    idx: usize,
+    alias: Option<String>,
+    variables: Named,
+}
+
+/// What one watch looks at.
+enum Eye {
+    State {
+        entity_id: String,
+        attribute: Option<String>,
+        from: Side,
+        to: Side,
+    },
+    Number {
+        entity_id: String,
+        attribute: Option<String>,
+        above: Option<Limit>,
+        below: Option<Limit>,
+        value_template: Option<String>,
+    },
+    Template(Template),
+    /// A time of day, on some days.
+    Hour {
+        trigger: Trigger,
+        weekday: Vec<Weekday>,
+    },
+    Pattern(Trigger),
+    /// The time an entity says, and so much later or earlier.
+    HourOf {
+        entity_id: String,
+        offset: i64,
+        weekday: Vec<Weekday>,
+    },
+    Event {
+        event_type: String,
+        data: Option<Json>,
+        context: Option<Json>,
+    },
+    Home {
+        is_stop: bool,
+    },
+    /// One of these comes into a state.
+    Entities {
+        name: String,
+        aim: Aim,
+        entity_ids: Vec<String>,
+        change: Change,
+        which: Which,
+    },
+}
+
+/// The watches of a trigger, each with what has to last.
+fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Length>)>> {
+    Ok(match watched {
+        Watched::State {
+            entity_ids,
+            attribute,
+            from,
+            to,
+            lasting,
+        } => {
+            let eye = |entity_id: &String| Eye::State {
+                entity_id: entity_id.clone(),
+                attribute: attribute.clone(),
+                from: from.clone(),
+                to: to.clone(),
+            };
+            let eyes = entity_ids.iter().map(eye);
+            eyes.map(|eye| (eye, lasting.clone())).collect()
+        }
+        Watched::NumericState {
+            entity_ids,
+            attribute,
+            above,
+            below,
+            value_template,
+            lasting,
+        } => {
+            let eye = |entity_id: &String| Eye::Number {
+                entity_id: entity_id.clone(),
+                attribute: attribute.clone(),
+                above: above.clone(),
+                below: below.clone(),
+                value_template: value_template.clone(),
+            };
+            let eyes = entity_ids.iter().map(eye);
+            eyes.map(|eye| (eye, lasting.clone())).collect()
+        }
+        Watched::Template {
+            value_template,
+            lasting,
+        } => {
+            let template = Template::new(value_template, around.sm.clone());
+            vec![(Eye::Template(template), lasting.clone())]
+        }
+        Watched::Time { at, weekday } => {
+            let eyes = at.iter().map(|at| Ok((hour(at, weekday, around)?, None)));
+            eyes.collect::<HassResult<_>>()?
+        }
+        Watched::TimePattern {
+            hours,
+            minutes,
+            seconds,
+        } => {
+            let pattern = Trigger::TimePattern {
+                hours: hours.clone(),
+                minutes: minutes.clone(),
+                seconds: seconds.clone(),
+            };
+            vec![(Eye::Pattern(pattern), None)]
+        }
+        Watched::Event {
+            event_types,
+            event_data,
+            context,
+        } => {
+            let fill =
+                |value: &Json| template::filled_in_before(value, &around.sm, &around.variables);
+            let data = event_data.as_ref().map(fill).transpose()?;
+            let context = context.as_ref().map(fill).transpose()?;
+            let eyes = event_types.iter().map(|event_type| {
+                let event_type = match fill(&Json::String(event_type.clone()))? {
+                    Json::String(event_type) => event_type,
+                    other => other.to_string(),
+                };
+                let eye = Eye::Event {
+                    event_type,
+                    data: data.clone(),
+                    context: context.clone(),
+                };
+                Ok((eye, None))
+            });
+            eyes.collect::<HassResult<_>>()?
+        }
+        Watched::Homeassistant { is_stop } => vec![(Eye::Home { is_stop: *is_stop }, None)],
+        Watched::Entities(EntityWatch {
+            name,
+            aim,
+            change,
+            which,
+            lasting,
+        }) => {
+            let ids: Vec<String> = named(aim, around);
+            let eye = |entity_ids: Vec<String>| Eye::Entities {
+                name: name.clone(),
+                aim: aim.clone(),
+                entity_ids,
+                change: change.clone(),
+                which: *which,
+            };
+            let each = match which {
+                Which::Any => ids.into_iter().map(|id| eye(vec![id])).collect(),
+                _ => vec![eye(ids)],
+            };
+            each.into_iter().map(|eye| (eye, lasting.clone())).collect()
+        }
+    })
+}
+
+/// The entities `aim` names, and those that are in its rooms and devices at
+/// this moment.
+fn named(aim: &Aim, around: &Around) -> Vec<String> {
+    let mut ids = aim.entity_ids.clone();
+    for (state, _) in targeted(aim, &around.sm) {
+        if !ids.contains(&state.entity_id) {
+            ids.push(state.entity_id);
+        }
+    }
+    ids
+}
+
+fn hour(at: &At, weekday: &[Weekday], around: &Around) -> HassResult<Eye> {
+    let weekday = weekday.to_vec();
+    match at {
+        At::Entity { entity_id, offset } => Ok(Eye::HourOf {
+            entity_id: entity_id.clone(),
+            offset: *offset,
+            weekday,
+        }),
+        At::Text(text) => {
+            let asked = Json::String(text.clone());
+            let asked = template::filled_in_before(&asked, &around.sm, &around.variables)?;
+            let text = asked
+                .as_str()
+                .map_or_else(|| asked.to_string(), str::to_owned);
+            if valid_entity_id(&text) {
+                return Ok(Eye::HourOf {
+                    entity_id: text,
+                    offset: 0,
+                    weekday,
+                });
+            }
+            Ok(Eye::Hour {
+                trigger: Trigger::Time { at: text },
+                weekday,
+            })
+        }
+    }
+}
+
+impl Watching {
+    fn new(
+        eye: Eye,
+        lasting: Option<Length>,
+        label: Arc<Label>,
+        around: &Around,
+    ) -> HassResult<Self> {
+        let times = match &eye {
+            Eye::Hour { trigger, weekday } if weekday.is_empty() => trigger.times()?,
+            Eye::Hour {
+                trigger: Trigger::Time { at },
+                weekday,
+            } => Trigger::Weekly {
+                at: at.clone(),
+                weekday: weekday.clone(),
+            }
+            .times()?,
+            Eye::Hour { trigger, .. } | Eye::Pattern(trigger) => trigger.times()?,
+            _ => None,
+        };
+        let event_type = match &eye {
+            Eye::Event { event_type, .. } => event_type.clone(),
+            Eye::Home { is_stop: false } => EVENT_HASS_START.to_owned(),
+            Eye::Home { is_stop: true } => EVENT_HASS_STOP.to_owned(),
+            _ => EVENT_STATE_CHANGED.to_owned(),
+        };
+        let watch = Arc::new(Watch {
+            eye,
+            lasting,
+            label,
+            around: around.clone(),
+            memory: Mutex::default(),
+            rings: Mutex::default(),
+        });
+        watch.look();
+        if let Some(times) = times {
+            let clock = around.sm.clock().clone();
+            let ring = watch.clone();
+            let ring = move || ring.around.bus.in_turn(&mut || ring.is_time(None));
+            return Ok(Self {
+                watch,
+                _listener: None,
+                _alarm: Some(clock.alarm(times, ring)?),
+            });
+        }
+        let see = watch.clone();
+        let listener: ListenerFn = Arc::new(move |event: &Event| see.see(event));
+        let listener = around.bus.async_listen_dyn(&event_type, listener);
+        Ok(Self {
+            watch,
+            _listener: Some(listener),
+            _alarm: None,
+        })
+    }
+}
+
+impl Drop for Watching {
     fn drop(&mut self) {
         // The bus may be in the middle of an event, and tell the watch of it
         // all the same.
         let mut memory = self.watch.memory.lock();
         memory.is_over = true;
-        memory.waits.end();
+        memory.end_waits();
+        drop(memory);
+        let ring = self.watch.rings.lock().take();
+        drop(ring);
     }
 }
 
-/// `trigger`, if what it describes can last.
-fn can_last(trigger: &Trigger) -> HassResult<&Trigger> {
-    match trigger {
-        Trigger::State { .. } | Trigger::NumericState { .. } | Trigger::Template { .. } => {
-            Ok(trigger)
-        }
-        _ => Err(HassError::ConfigInvalid(
-            "only a state, a number or a template can last".into(),
-        )),
-    }
-}
-
-/// A trigger, with what it remembers between two events.
+/// A trigger for one thing, with what it remembers between two events.
 ///
 /// Only what is new starts a rule. A state trigger finds both sides of a
-/// change in the event; a `numeric_state` or `template` trigger has to know
-/// whether it held before. It is armed while it does not hold, and only an
-/// armed one reacts. What holds already when the watch begins has not
-/// become so, and what cannot be told at that moment (an entity without a
-/// state, a template with an error) does not arm it either.
+/// change in the event; one for a number or a template has to know whether it
+/// held before. It is armed while it does not hold, and only an armed one
+/// reacts. What holds already when the watch begins has not become so, and
+/// what cannot be told at that moment (an entity without a state, a template
+/// with an error) does not arm it either.
 ///
 /// # Upstream: `homeassistant/components/homeassistant/triggers/numeric_state.py`
 ///   (`armed_entities`) and `homeassistant/components/template/trigger.py` (`armed`)
 struct Watch {
-    trigger: Trigger,
-    /// That of a `template` trigger.
-    template: Option<Template>,
+    eye: Eye,
     /// How long it has to last.
-    lasting: Duration,
-    sm: Arc<StateMachine>,
-    bus: Arc<dyn EventBus>,
-    follower: Arc<dyn Follower>,
+    lasting: Option<Length>,
+    label: Arc<Label>,
+    around: Around,
     memory: Mutex<Memory>,
+    /// The alarm of a template that asks for the time, or for the time an
+    /// entity says.
+    rings: Mutex<Option<Alarm>>,
 }
 
 #[derive(Default)]
@@ -159,13 +459,24 @@ struct Memory {
     armed: bool,
     /// The log says already that there is no answer.
     is_told: bool,
-    /// The state that has to last.
-    state: Option<String>,
+    /// What has to last, or what must not come back.
+    value: Option<Json>,
     /// What the template said last.
     answer: Answer,
+    /// What it looked at then.
+    seen: Seen,
     waits: Waits,
     /// Nobody holds the trigger any more.
     is_over: bool,
+}
+
+impl Memory {
+    fn end_waits(&mut self) {
+        self.waits.next.clear();
+        if let Some(timer) = self.waits.timer.take() {
+            timer.abort();
+        }
+    }
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -191,6 +502,10 @@ impl Verdict {
         ends: false,
         fires: false,
     };
+    const ENDS: Self = Self {
+        ends: true,
+        fires: false,
+    };
 }
 
 /// The starts that are to come. There can be more than one: see
@@ -204,115 +519,459 @@ struct Waits {
 struct Wait {
     /// On the clock of the home, by how long it has been running.
     until: Duration,
-    context: Context,
+    firing: Firing,
 }
 
-impl Waits {
-    fn end(&mut self) {
-        self.next.clear();
-        if let Some(timer) = self.timer.take() {
-            timer.abort();
+/// The two sides of a change of a state.
+#[derive(Default)]
+struct Sides {
+    old: Option<State>,
+    new: Option<State>,
+}
+
+impl Sides {
+    fn of(event: &Event) -> Self {
+        let side = |name: &str| {
+            let state = event.data.get(name).filter(|state| !state.is_null())?;
+            state_in(state)
+        };
+        Self {
+            old: side("old_state"),
+            new: side("new_state"),
         }
     }
+}
+
+/// The state in an event. One that somebody else has sent may say less than
+/// that of the home.
+fn state_in(state: &Json) -> Option<State> {
+    if let Ok(state) = serde_json::from_value(state.clone()) {
+        return Some(state);
+    }
+    let text = state.get("state").and_then(Json::as_str)?;
+    let id = state.get("entity_id").and_then(Json::as_str);
+    State::new(id.unwrap_or("sensor.unnamed"), text, BTreeMap::new(), None).ok()
 }
 
 impl Watch {
-    fn new(
-        trigger: Trigger,
-        lasting: Duration,
-        sm: Arc<StateMachine>,
-        bus: Arc<dyn EventBus>,
-        follower: Arc<dyn Follower>,
-    ) -> Self {
-        let template = match &trigger {
-            Trigger::Template { value_template } => Some(Template::new(value_template, sm.clone())),
-            _ => None,
-        };
-        Self {
-            trigger,
-            template,
-            lasting,
-            sm,
-            bus,
-            follower,
-            memory: Mutex::default(),
+    /// Looks whether it holds at this moment. An entity without a state says
+    /// nothing, and that is no error: its device may come later.
+    fn look(self: &Arc<Self>) {
+        match &self.eye {
+            Eye::Number { entity_id, .. } => {
+                let Some(state) = self.around.sm.get(entity_id) else {
+                    return;
+                };
+                let holds = self.number_holds(&state);
+                let mut memory = self.memory.lock();
+                match holds {
+                    Ok(holds) => memory.armed = !holds,
+                    Err(error) => self.tell(&mut memory, &error),
+                }
+                drop(memory);
+            }
+            Eye::Template(template) => {
+                let (text, seen) = Seen::of(|| template.text(&self.around.variables));
+                let mut memory = self.memory.lock();
+                match text {
+                    Ok(text) => {
+                        memory.armed = !is_yes(&text);
+                        memory.answer = Answer::Text(text);
+                    }
+                    Err(error) => {
+                        memory.answer = Answer::Error;
+                        self.tell(&mut memory, &error);
+                    }
+                }
+                let goes_by_time = seen.time;
+                memory.seen = seen;
+                drop(memory);
+                if goes_by_time {
+                    self.ask_every_minute();
+                }
+            }
+            Eye::HourOf { entity_id, .. } => {
+                let state = self.around.sm.get(entity_id);
+                self.set_alarm(state.as_ref());
+            }
+            _ => {}
         }
     }
 
-    /// Looks whether it holds at this moment. An entity without a state says
-    /// nothing, and that is no error: its device may come later.
-    fn look(&self) {
-        let holds = match (&self.trigger, &self.template) {
-            (
-                Trigger::NumericState {
-                    entity_id,
-                    above,
-                    below,
-                },
-                _,
-            ) => {
-                let state = self.sm.get(entity_id);
-                state.map(|s| is_within(entity_id, &s.state, *above, *below))
-            }
-            (_, Some(template)) => Some(template.render_bool(&Value::Null)),
-            _ => None,
-        };
-        let mut memory = self.memory.lock();
-        match holds {
-            Some(Ok(holds)) => memory.armed = !holds,
-            Some(Err(error)) => self.tell(&mut memory, &error),
-            None => {}
+    /// Asks the template again whenever a new minute begins.
+    fn ask_every_minute(self: &Arc<Self>) {
+        let mut rings = self.rings.lock();
+        if rings.is_some() {
+            return;
         }
-        drop(memory);
+        let minute = Trigger::TimePattern {
+            hours: None,
+            minutes: None,
+            seconds: Some("0".to_owned()),
+        };
+        let watch = Arc::downgrade(self);
+        let ring = move || {
+            if let Some(watch) = watch.upgrade() {
+                let ask = || watch.judged(None, |memory| watch.judge_template(memory));
+                watch.around.bus.in_turn(&mut { ask });
+            }
+        };
+        let alarm = minute.times().and_then(|times| {
+            let times = times.ok_or_else(|| HassError::msg("a minute is a time"))?;
+            self.around.sm.clock().alarm(times, ring)
+        });
+        match alarm {
+            Ok(alarm) => *rings = Some(alarm),
+            Err(error) => self.around.warn(&error),
+        }
+        drop(rings);
+    }
+
+    /// Goes by the time that the entity says now, or by none.
+    ///
+    /// # Upstream: `homeassistant/components/homeassistant/triggers/time.py`
+    ///   (`update_entity_trigger`)
+    fn set_alarm(self: &Arc<Self>, state: Option<&State>) {
+        let Eye::HourOf { offset, .. } = &self.eye else {
+            return;
+        };
+        let clock = self.around.sm.clock();
+        let offset = time::Duration::milliseconds(*offset);
+        let said = state.and_then(|state| said_by(state, &self.around.sm));
+        let alarm = said.and_then(|said| {
+            let (wall, day) = match said {
+                Said::Daily(time) => (time + offset, None),
+                Said::Once(moment) => {
+                    let moment = moment.checked_add(offset)?;
+                    let is_to_come = moment >= clock.utc_now();
+                    let shown = clock.show(moment);
+                    is_to_come.then_some((shown.time(), Some(shown.date())))?
+                }
+            };
+            let at = format!(
+                "{:02}:{:02}:{:02}",
+                wall.hour(),
+                wall.minute(),
+                wall.second()
+            );
+            let times = Trigger::Time { at }.times().ok().flatten()?;
+            let watch = Arc::downgrade(self);
+            let ring = move || {
+                let Some(watch) = watch.upgrade() else { return };
+                let today = watch.around.sm.clock().now().date();
+                if day.is_none_or(|day| day == today) {
+                    watch.around.bus.in_turn(&mut || watch.is_time(day));
+                }
+            };
+            match clock.alarm(times, ring) {
+                Ok(alarm) => Some(alarm),
+                Err(error) => {
+                    self.around.warn(&error);
+                    None
+                }
+            }
+        });
+        let before = std::mem::replace(&mut *self.rings.lock(), alarm);
+        drop(before);
     }
 
     /// Says in the log that there is no answer, once until there is one again:
     /// a template is asked at every change in the home. Nobody looks for the
     /// reason why a rule does nothing that is turned off.
     fn tell(&self, memory: &mut Memory, error: &HassError) {
-        if self.follower.is_on() && !std::mem::replace(&mut memory.is_told, true) {
-            tracing::warn!(
-                target: "cave_home_automation::triggers",
-                automation = %self.follower.name(),
-                %error,
-                "a trigger has no answer and starts nothing until it has one"
-            );
+        if self.around.follower.is_on() && !std::mem::replace(&mut memory.is_told, true) {
+            self.around.warn(error);
         }
     }
 
     /// `event` was fired.
     fn see(self: &Arc<Self>, event: &Event) {
+        let is_of =
+            |id: &String| event.data.get("entity_id").and_then(Json::as_str) == Some(id.as_str());
+        match &self.eye {
+            Eye::State {
+                entity_id,
+                attribute,
+                from,
+                to,
+            } if is_of(entity_id) => {
+                let sides = Sides::of(event);
+                let attribute = attribute.as_deref();
+                self.judged(Some((event, &sides)), |memory| {
+                    judge_state(&sides, attribute, (from, to), memory)
+                });
+            }
+            Eye::Number { entity_id, .. } if is_of(entity_id) => {
+                let sides = Sides::of(event);
+                self.judged(Some((event, &sides)), |memory| {
+                    self.judge_number(sides.new.as_ref(), memory)
+                });
+            }
+            Eye::Template(_) => {
+                let id = event.data.get("entity_id").and_then(Json::as_str);
+                let matters = id.is_some_and(|id| self.memory.lock().seen.has(id));
+                if matters {
+                    let sides = Sides::of(event);
+                    self.judged(Some((event, &sides)), |memory| self.judge_template(memory));
+                }
+            }
+            Eye::HourOf { entity_id, .. } if is_of(entity_id) => {
+                let is_over = self.memory.lock().is_over;
+                if !is_over {
+                    self.set_alarm(Sides::of(event).new.as_ref());
+                }
+            }
+            Eye::Event {
+                event_type,
+                data,
+                context,
+            } => {
+                let is_it = event.event_type == *event_type
+                    && data.as_ref().is_none_or(|data| fits(data, &event.data))
+                    && context
+                        .as_ref()
+                        .is_none_or(|wanted| is_sent_by(wanted, &event.context));
+                let verdict = Verdict {
+                    ends: false,
+                    fires: is_it,
+                };
+                self.judged(Some((event, &Sides::default())), |_| verdict);
+            }
+            Eye::Home { .. } => {
+                let verdict = Verdict {
+                    ends: false,
+                    fires: true,
+                };
+                self.judged(Some((event, &Sides::default())), |_| verdict);
+            }
+            Eye::Entities {
+                aim,
+                entity_ids,
+                change,
+                which,
+                ..
+            } if entity_ids.iter().any(is_of) => {
+                let sides = Sides::of(event);
+                self.judged(Some((event, &sides)), |_| {
+                    let of = Entities {
+                        aim,
+                        entity_ids,
+                        change,
+                        which: *which,
+                        sm: &self.around.sm,
+                    };
+                    of.judge(&sides)
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Does what the verdict of `judge` says: about an event with the two
+    /// sides of a change, or about the time.
+    fn judged(
+        self: &Arc<Self>,
+        event: Option<(&Event, &Sides)>,
+        judge: impl FnOnce(&mut Memory) -> Verdict,
+    ) {
         let mut memory = self.memory.lock();
         if memory.is_over {
             return;
         }
-        let verdict = self.judge(event, &mut memory);
+        let verdict = judge(&mut memory);
+        let goes_by_time = memory.seen.time;
         if verdict.ends {
-            memory.waits.end();
-        }
-        let is_time = self.lasting.is_zero();
-        if verdict.fires && !is_time && self.follower.is_on() {
-            self.begin_wait(&mut memory, event.context.clone());
+            memory.end_waits();
         }
         // The follower tells the home that it starts, and this hears of it too.
         drop(memory);
-        if verdict.fires && is_time {
-            self.follower.clone().start(event.context.clone());
+        if goes_by_time {
+            self.ask_every_minute();
+        }
+        if !verdict.fires {
+            return;
+        }
+        let (event, sides) = event.unzip();
+        let mut said = self.said(event, sides);
+        let Some(lasting) = &self.lasting else {
+            self.fire(event.map(|event| event.context.clone()), said);
+            return;
+        };
+        if !self.around.follower.is_on() {
+            return;
+        }
+        let mut variables = self.around.variables.clone();
+        variables.insert("trigger".to_owned(), said.clone().into_iter().collect());
+        let period = match duration(lasting, &self.around.sm, &variables) {
+            Ok(period) => period,
+            Err(error) => {
+                self.around.warn(&error);
+                return;
+            }
+        };
+        let span = time::Duration::try_from(period).unwrap_or_default();
+        said.insert("for".to_owned(), Value::from_object(Span(span)));
+        let context = event.map(|event| event.context.clone());
+        if period.is_zero() {
+            self.fire(context, said);
+        } else {
+            let mut memory = self.memory.lock();
+            if !memory.is_over {
+                let firing = Firing {
+                    context,
+                    variables: said,
+                };
+                self.begin_wait(&mut memory, period, firing);
+            }
+            drop(memory);
         }
     }
 
     /// The clock shows the time of the trigger.
-    fn is_time(&self) {
+    fn is_time(&self, day: Option<time::Date>) {
         let is_over = self.memory.lock().is_over;
-        if !is_over {
-            self.follower.clone().start(Context::new());
+        let clock = self.around.sm.clock();
+        let now = clock.now();
+        let weekday = match &self.eye {
+            Eye::HourOf { weekday, .. } => weekday.as_slice(),
+            _ => &[],
+        };
+        let is_day = weekday.is_empty() || weekday.contains(&now.weekday().into());
+        if is_over || !is_day || day.is_some_and(|day| day != now.date()) {
+            return;
         }
+        let mut said = self.introduction();
+        let (platform, description) = match &self.eye {
+            Eye::Pattern(_) => ("time_pattern", "time pattern".to_owned()),
+            Eye::HourOf { entity_id, .. } => {
+                said.insert("entity_id".to_owned(), Value::from(entity_id.clone()));
+                ("time", format!("time set in {entity_id}"))
+            }
+            _ => {
+                said.insert("entity_id".to_owned(), Value::from(()));
+                ("time", "time".to_owned())
+            }
+        };
+        said.insert("platform".to_owned(), Value::from(platform));
+        said.insert("description".to_owned(), Value::from(description));
+        let now = Stamp::at_home(to_the_second(now), clock);
+        said.insert("now".to_owned(), Value::from_object(now));
+        self.fire(None, said);
     }
 
-    fn begin_wait(self: &Arc<Self>, memory: &mut Memory, context: Context) {
-        let until = self.sm.clock().running() + self.lasting;
-        memory.waits.next.push_back(Wait { until, context });
-        if memory.waits.next.len() == 1 {
+    /// `id`, `idx` and `alias` of `trigger`.
+    fn introduction(&self) -> Variables {
+        let label = &self.label;
+        Variables::from([
+            ("id".to_owned(), Value::from(label.id.clone())),
+            ("idx".to_owned(), Value::from(label.idx.to_string())),
+            ("alias".to_owned(), Value::from(label.alias.clone())),
+        ])
+    }
+
+    /// What `trigger` says about `event`.
+    fn said(&self, event: Option<&Event>, sides: Option<&Sides>) -> Variables {
+        let clock = self.around.sm.clock();
+        let mut said = self.introduction();
+        let mut say = |name: &str, value: Value| said.insert(name.to_owned(), value);
+        let shown = |state: Option<&State>| {
+            state.map_or_else(
+                || Value::from(()),
+                |state| states::shown(state.clone(), clock),
+            )
+        };
+        let entity_id = event.and_then(|event| event.data.get("entity_id")?.as_str());
+        let limit = |limit: &Option<Limit>| match limit {
+            None => Value::from(()),
+            Some(Limit::Number(number)) => Value::from(*number),
+            Some(Limit::Entity(id)) => Value::from(id.clone()),
+        };
+        let id = entity_id.unwrap_or_default();
+        let (platform, description) = match &self.eye {
+            Eye::State { attribute, .. } => {
+                say("attribute", Value::from(attribute.clone()));
+                ("state", format!("state of {id}"))
+            }
+            Eye::Number { above, below, .. } => {
+                say("above", limit(above));
+                say("below", limit(below));
+                ("numeric_state", format!("numeric state of {id}"))
+            }
+            Eye::Template(_) => {
+                let description = entity_id.map_or_else(
+                    || "time change or manual update via template".to_owned(),
+                    |id| format!("{id} via template"),
+                );
+                ("template", description)
+            }
+            Eye::Event { .. } => {
+                if let Some(event) = event {
+                    say("event", shown_event(event, clock));
+                }
+                let name = event.map_or("", |event| event.event_type.as_str());
+                say("platform", Value::from("event"));
+                say("description", Value::from(format!("event '{name}'")));
+                return said;
+            }
+            Eye::Home { is_stop } => {
+                let (event, description) = if *is_stop {
+                    ("shutdown", "Home Assistant stopping")
+                } else {
+                    ("start", "Home Assistant starting")
+                };
+                say("event", Value::from(event));
+                say("platform", Value::from("homeassistant"));
+                say("description", Value::from(description));
+                return said;
+            }
+            Eye::Entities { name, .. } => (name.as_str(), format!("state of {id}")),
+            Eye::Hour { .. } | Eye::HourOf { .. } | Eye::Pattern(_) => return said,
+        };
+        say("platform", Value::from(platform));
+        say("description", Value::from(description));
+        say("entity_id", Value::from(entity_id));
+        say(
+            "from_state",
+            shown(sides.and_then(|sides| sides.old.as_ref())),
+        );
+        say(
+            "to_state",
+            shown(sides.and_then(|sides| sides.new.as_ref())),
+        );
+        say("for", Value::from(()));
+        said
+    }
+
+    /// Starts the follower, with `trigger` and the variables of the trigger.
+    fn fire(&self, context: Option<Context>, said: Variables) {
+        let trigger: Value = said.into_iter().collect();
+        let mut variables = Variables::from([("trigger".to_owned(), trigger)]);
+        for (name, value) in &self.label.variables {
+            let filled = template::filled_in(value, &self.around.sm, &variables);
+            match filled {
+                Ok(value) => {
+                    variables.insert(name.clone(), Value::from_serialize(value));
+                }
+                Err(error) => {
+                    self.around.warn(&error);
+                    return;
+                }
+            }
+        }
+        let firing = Firing { context, variables };
+        self.around.follower.clone().start(firing);
+    }
+
+    fn begin_wait(self: &Arc<Self>, memory: &mut Memory, length: Duration, firing: Firing) {
+        let until = self.around.sm.clock().running() + length;
+        let waits = &mut memory.waits.next;
+        // The lengths can differ, so the next one is not always the last.
+        let place = waits.partition_point(|wait| wait.until <= until);
+        waits.insert(place, Wait { until, firing });
+        if place == 0 {
+            if let Some(timer) = memory.waits.timer.take() {
+                timer.abort();
+            }
             let timer = tokio::spawn(self.clone().keep_waiting(until));
             memory.waits.timer = Some(timer.abort_handle());
         }
@@ -321,9 +980,9 @@ impl Watch {
     /// The timer of the waits.
     async fn keep_waiting(self: Arc<Self>, mut until: Duration) {
         loop {
-            self.sm.clock().sleep_until(until).await;
+            self.around.sm.clock().sleep_until(until).await;
             let mut next = None;
-            self.bus.in_turn(&mut || next = self.end_waits());
+            self.around.bus.in_turn(&mut || next = self.end_waits());
             match next {
                 Some(next) => until = next,
                 None => return,
@@ -334,7 +993,7 @@ impl Watch {
     /// Starts the follower for every wait whose time is up, and says until
     /// when to wait for the next.
     fn end_waits(&self) -> Option<Duration> {
-        let now = self.sm.clock().running();
+        let now = self.around.sm.clock().running();
         loop {
             let mut memory = self.memory.lock();
             let until = memory.waits.next.front()?.until;
@@ -343,75 +1002,39 @@ impl Watch {
             }
             let wait = memory.waits.next.pop_front();
             drop(memory);
-            if let Some(wait) = wait {
-                self.follower.clone().start(wait.context);
+            if let Some(Wait { firing, .. }) = wait {
+                self.fire(firing.context, firing.variables);
             }
         }
     }
 
-    fn judge(&self, event: &Event, memory: &mut Memory) -> Verdict {
-        match &self.trigger {
-            Trigger::State {
-                entity_id,
-                from,
-                to,
-            } if is_state_change_of(event, entity_id) => {
-                self.judge_state(event, (from.as_deref(), to.as_deref()), memory)
-            }
-            Trigger::NumericState { entity_id, .. } if is_state_change_of(event, entity_id) => {
-                self.judge_number(event, memory)
-            }
-            Trigger::State { .. } | Trigger::NumericState { .. } => Verdict::NOTHING,
-            Trigger::Template { .. } => self.judge_template(event, memory),
-            _ => Verdict {
-                ends: false,
-                fires: self.matches(event).unwrap_or(false),
-            },
-        }
-    }
-
-    fn matches(&self, event: &Event) -> HassResult<bool> {
-        self.trigger.matches(event, Some(&self.sm))
-    }
-
-    /// A state that is `to` has to stay that, and one that has left `from`
-    /// must not come back to it.
-    ///
-    /// Without the two every change counts, and each has its own time: a new
-    /// state ends that of the one before, a new attribute does not
-    /// (`state_automation_listener`, `triggers/state.py`).
-    fn judge_state(
-        &self,
-        event: &Event,
-        (from, to): (Option<&str>, Option<&str>),
-        memory: &mut Memory,
-    ) -> Verdict {
-        let state = payload_state(event, "new_state");
-        let lasts = match (from, to) {
-            (Some(from), None) => state.is_some_and(|state| state != from),
-            _ => state.is_some() && state == memory.state.as_deref(),
+    fn number_holds(&self, state: &State) -> HassResult<bool> {
+        let Eye::Number {
+            attribute,
+            above,
+            below,
+            value_template,
+            ..
+        } = &self.eye
+        else {
+            return Ok(false);
         };
-        let fires = self.matches(event).unwrap_or(false);
-        if fires {
-            memory.state = state.map(str::to_owned);
-        }
-        Verdict {
-            ends: !lasts,
-            fires,
-        }
+        let measure = Measure {
+            attribute: attribute.as_deref(),
+            above: above.as_ref(),
+            below: below.as_ref(),
+            value_template: value_template.as_deref(),
+        };
+        measure.holds(state, &self.around.sm, &self.around.variables)
     }
 
     /// A value that is not there or is no number is not inside the limits,
     /// and only a number outside of them arms the trigger.
-    fn judge_number(&self, event: &Event, memory: &mut Memory) -> Verdict {
-        const ENDS: Verdict = Verdict {
-            ends: true,
-            fires: false,
+    fn judge_number(&self, state: Option<&State>, memory: &mut Memory) -> Verdict {
+        let Some(state) = state else {
+            return Verdict::ENDS;
         };
-        if payload_state(event, "new_state").is_none() {
-            return ENDS;
-        }
-        match self.matches(event) {
+        match self.number_holds(state) {
             Ok(holds) => {
                 memory.is_told = false;
                 let armed = std::mem::replace(&mut memory.armed, !holds);
@@ -422,7 +1045,7 @@ impl Watch {
             }
             Err(error) => {
                 self.tell(memory, &error);
-                ENDS
+                Verdict::ENDS
             }
         }
     }
@@ -430,14 +1053,19 @@ impl Watch {
     /// Only an answer that is another one than the last counts. It ends what
     /// had to last even if both are a yes, and the trigger waits for a no
     /// then. An error is neither, and leaves everything as it is.
-    fn judge_template(&self, event: &Event, memory: &mut Memory) -> Verdict {
-        let Some(template) = &self.template else {
+    fn judge_template(&self, memory: &mut Memory) -> Verdict {
+        let Eye::Template(template) = &self.eye else {
             return Verdict::NOTHING;
         };
-        let variables = serde_json::to_value(event).unwrap_or(Value::Null);
-        let answer = match template.render(&variables) {
-            Ok(text) => Answer::Text(text),
+        let (answer, seen) = Seen::of(|| template.text(&self.around.variables));
+        let answer = match answer {
+            Ok(text) => {
+                memory.seen = seen;
+                Answer::Text(text)
+            }
             Err(error) => {
+                // What it would have looked at behind the error counts too.
+                memory.seen.add(seen);
                 self.tell(memory, &error);
                 Answer::Error
             }
@@ -456,5 +1084,169 @@ impl Watch {
             ends: true,
             fires: holds && armed,
         }
+    }
+}
+
+fn to_the_second(moment: OffsetDateTime) -> OffsetDateTime {
+    moment.replace_nanosecond(0).unwrap_or(moment)
+}
+
+/// `event` for a template: `trigger.event.data.button`.
+fn shown_event(event: &Event, clock: &Clock) -> Value {
+    let origin = serde_json::to_value(event.origin).unwrap_or_default();
+    let fields = [
+        ("event_type", Value::from(event.event_type.clone())),
+        ("data", Value::from_serialize(&event.data)),
+        ("origin", Value::from_serialize(origin)),
+        (
+            "time_fired",
+            Value::from_object(Stamp::utc(event.time_fired, clock)),
+        ),
+        ("context", states::context(&event.context)),
+    ];
+    fields.into_iter().collect()
+}
+
+/// Whether `context` is the one that is wanted: a value for each name, or a
+/// list of which it is one.
+fn is_sent_by(wanted: &Json, context: &Context) -> bool {
+    let given = |name: &str| match name {
+        "id" => Some(context.id.clone()),
+        "parent_id" => context.parent_id.clone(),
+        "user_id" => context.user_id.clone(),
+        _ => None,
+    };
+    let Some(wanted) = wanted.as_object() else {
+        return true;
+    };
+    wanted.iter().all(|(name, wanted)| {
+        let given = given(name).map_or(Json::Null, Json::String);
+        match wanted {
+            Json::Array(several) => several.contains(&given),
+            one => *one == given,
+        }
+    })
+}
+
+impl Side {
+    fn has(&self, value: &Json) -> bool {
+        match self {
+            Self::Unsaid | Self::Any => true,
+            Self::OneOf(states) => states.iter().any(|state| is_same(state, value)),
+            Self::NoneOf(states) => !states.iter().any(|state| is_same(state, value)),
+        }
+    }
+}
+
+/// A state that is `to` has to stay that, and one that has left `from` must
+/// not come back to it.
+///
+/// If neither is said every change counts, and each has its own time: a new
+/// state ends that of the one before, a new attribute does not
+/// (`state_automation_listener`, `triggers/state.py`).
+fn judge_state(
+    sides: &Sides,
+    attribute: Option<&str>,
+    (from, to): (&Side, &Side),
+    memory: &mut Memory,
+) -> Verdict {
+    let value = |state: &Option<State>| {
+        let value = state.as_ref().and_then(|state| value_of(state, attribute));
+        value.unwrap_or_default()
+    };
+    let (old, new) = (value(&sides.old), value(&sides.new));
+    let is_from = matches!(from, Side::Any | Side::OneOf(_)) && *to == Side::Unsaid;
+    let is_there = sides.new.is_some();
+    let lasts = is_there
+        && memory.value.as_ref().is_some_and(|value| {
+            // The value it had before it left, or the one it came to.
+            is_same(value, &new) != is_from
+        });
+    let is_change = !is_same(&old, &new);
+    let is_any = *from == Side::Unsaid && *to == Side::Unsaid;
+    let counts = is_change || (is_any && attribute.is_none());
+    let fires = counts && from.has(&old) && to.has(&new);
+    if fires {
+        memory.value = Some(if is_from { old } else { new });
+    }
+    Verdict {
+        ends: !lasts,
+        fires,
+    }
+}
+
+/// Some entities of which one changes.
+struct Entities<'e> {
+    aim: &'e Aim,
+    entity_ids: &'e [String],
+    change: &'e Change,
+    which: Which,
+    sm: &'e StateMachine,
+}
+
+impl Entities<'_> {
+    /// # Upstream: `homeassistant/helpers/trigger.py::EntityTriggerBase`
+    fn judge(&self, sides: &Sides) -> Verdict {
+        let new = sides.new.as_ref();
+        let is_valid = new.is_some_and(|state| self.is_valid(state));
+        let (matches, all) = self.count();
+        let lasts = match self.which {
+            Which::Any => is_valid,
+            Which::First => matches >= 1,
+            Which::Last => all > 0 && matches == all,
+        };
+        let comes = sides
+            .old
+            .as_ref()
+            .zip(new)
+            .is_some_and(|(old, new)| is_valid && self.is_valid_change(old, new));
+        let fires = comes
+            && match self.which {
+                Which::Any => true,
+                Which::First => matches == 1,
+                Which::Last => matches == all,
+            };
+        Verdict {
+            ends: !lasts || fires,
+            fires,
+        }
+    }
+
+    fn is_valid(&self, state: &State) -> bool {
+        let Some(kind) = kind_of(state, &self.aim.kinds) else {
+            return false;
+        };
+        match self.change {
+            Change::To(to) | Change::Between { to, .. } => has_one_of(state, kind, to),
+            Change::From(from) => {
+                is_there(state) && !has_one_of(state, kind, std::slice::from_ref(from))
+            }
+        }
+    }
+
+    fn is_valid_change(&self, old: &State, new: &State) -> bool {
+        let Some(kind) = kind_of(old, &self.aim.kinds).or_else(|| kind_of(new, &self.aim.kinds))
+        else {
+            return false;
+        };
+        let value = |state: &State| value_of(state, kind.attribute.as_deref()).unwrap_or_default();
+        let is_other = !is_same(&value(old), &value(new));
+        match self.change {
+            Change::To(to) => is_there(old) && is_other && !has_one_of(old, kind, to),
+            Change::Between { from, .. } => {
+                is_there(old) && is_other && has_one_of(old, kind, from)
+            }
+            Change::From(from) => is_other && has_one_of(old, kind, std::slice::from_ref(from)),
+        }
+    }
+
+    /// How many of the entities are so, and how many say something.
+    fn count(&self) -> (usize, usize) {
+        let states = self.entity_ids.iter().filter_map(|id| self.sm.get(id));
+        let there: Vec<State> = states
+            .filter(|state| is_there(state) && kind_of(state, &self.aim.kinds).is_some())
+            .collect();
+        let matches = there.iter().filter(|state| self.is_valid(state)).count();
+        (matches, there.len())
     }
 }

@@ -2,6 +2,7 @@
 //! What a rule says about time: a time of day, days of the week, a pattern
 //! of the clock, and for how long something has to last.
 
+use crate::automation::plan::Length;
 use crate::clock::{Numbers, Weekday, time_of_day};
 use crate::state::valid_entity_id;
 
@@ -10,7 +11,7 @@ use super::findings::Read;
 use super::nearest::nearest;
 use super::problem::{Expected, NotYet, ProblemKind};
 use super::reader::{Given, Reader, Spot, only_once};
-use super::values::number;
+use super::values::{is_hours_or_minutes, milliseconds, number, seconds};
 use super::yaml::{Node, Value};
 
 /// The days as Home Assistant calls them (`WEEKDAYS` in `const.py`, release
@@ -85,10 +86,34 @@ impl Reader<'_> {
         Ok(text.to_owned())
     }
 
-    /// The milliseconds something has to last: those of `for`, or none.
-    pub(super) fn lasting(&mut self, given: &Given<'_>) -> Read<u64> {
+    /// How long something has to last: the time of `for`, if it is any time.
+    pub(super) fn lasting(&mut self, given: &Given<'_>) -> Read<Option<Length>> {
         let field = given.get("for");
-        field.map_or(Ok(0), |field| self.duration(field.into()))
+        let length = field.map(|field| self.duration(field.into())).transpose()?;
+        Ok(length.filter(|length| *length != Length::Milliseconds(0)))
+    }
+
+    /// How many milliseconds later than a time something happens, or earlier.
+    pub(super) fn offset(&mut self, spot: Spot<'_>) -> Read<i64> {
+        let seconds = match &spot.node.value {
+            Value::Fields(fields) if !fields.is_empty() => self.seconds(spot, true)?,
+            Value::Text { text, plain } => {
+                if *plain && is_hours_or_minutes(text.trim_start_matches(['-', '+'])) {
+                    let text = cut(text);
+                    return Err(self.tell(spot.at, ProblemKind::HoursOrMinutes { text }));
+                }
+                let (sign, length) = match text.trim().strip_prefix('-') {
+                    Some(length) => (-1.0, length),
+                    None => (1.0, text.trim().trim_start_matches('+')),
+                };
+                let length = seconds(length);
+                sign * length.ok_or_else(|| self.wrong(spot, Expected::Duration))?
+            }
+            _ => return Err(self.wrong(spot, Expected::Duration)),
+        };
+        let length = milliseconds(seconds.abs()).and_then(|length| i64::try_from(length).ok());
+        let length = length.ok_or_else(|| self.tell(spot.at, ProblemKind::WaitTooLong))?;
+        Ok(if seconds < 0.0 { -length } else { length })
     }
 }
 

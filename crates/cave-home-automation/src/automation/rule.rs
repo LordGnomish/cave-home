@@ -14,57 +14,65 @@
 //! been told.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context as Turn, Waker};
 
+use futures::future::FutureExt;
+use minijinja::value::Value as Jinja;
 use parking_lot::{Mutex, RwLock};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
-use crate::automation::conditions::{Condition, all_met};
+use crate::automation::checks::Moment;
 use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_TRIGGERED};
-use crate::automation::triggers::Trigger;
-use crate::automation::watch::{Attached, Follower};
+use crate::automation::plan::{Exceeded, Mode, Plan};
+use crate::automation::watch::{Around, Attached, Firing, Follower};
 use crate::context::Context;
 use crate::error::HassResult;
 use crate::event_bus::{Event, EventBus, EventOrigin};
-use crate::script::{Ahead, Script, ScriptContext};
+use crate::script::ScriptContext;
+use crate::script::run::{Run, asked};
+use crate::template::{self, Stamp, Variables, states};
 
 /// How a run has ended, for somebody who waits for that.
 pub type Done = oneshot::Sender<HassResult<()>>;
 
 pub struct Rule {
     id: String,
-    conditions: Vec<Condition>,
-    script: Script,
+    /// What a person calls it.
+    name: String,
+    plan: Plan,
     home: ScriptContext,
-    /// The data of [`EVENT_AUTOMATION_TRIGGERED`].
-    introduction: Value,
+    /// The entity that stands for it, if the home names one.
+    entity_id: Option<String>,
     /// As those who ask for it see it.
     automation: RwLock<Automation>,
     place: Mutex<Place>,
+    /// In the mode `queued` one run at a time holds this.
+    queue: tokio::sync::Mutex<()>,
     /// What starts it, until it is taken away.
     triggers: Mutex<Vec<Attached>>,
 }
 
-/// The place for the one run.
+/// The place for the runs, in the order in which they have begun.
 #[derive(Default)]
 struct Place {
-    /// One that has come to its end stays here until the next.
-    run: Option<Run>,
+    runs: Vec<AtWork>,
     /// The rule is taken away.
     is_gone: bool,
 }
 
-struct Run {
+struct AtWork {
     /// `None` while the home is being told that it begins.
     task: Option<AbortHandle>,
     /// Tells the run that there is no step after the one it is at.
     is_over: Arc<AtomicBool>,
 }
 
-impl Run {
+impl AtWork {
     fn end(self) {
         // Both, because a task goes on to the next moment in which it waits.
         self.is_over.store(true, Ordering::SeqCst);
@@ -77,8 +85,10 @@ impl Run {
 /// Why a rule does not begin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum No {
-    /// It is at work.
+    /// It is at work, and does one thing at a time.
     Running,
+    /// It is at work as often as it can be.
+    Full,
     /// It is beginning, and has been told so itself.
     Beginning,
     /// It is turned off, or taken away.
@@ -96,28 +106,50 @@ impl Follower for Rule {
         self.automation.read().enabled
     }
 
-    fn start(self: Arc<Self>, context: Context) {
-        if !self.is_on() || !self.is_met() {
+    fn start(self: Arc<Self>, firing: Firing) {
+        if !self.is_on() {
             return;
         }
-        if self.begin(context, None) == Err(No::Running) {
-            tracing::warn!(
-                target: "cave_home_automation::engine",
-                automation = %self.id,
-                "the automation is still running and is not started again"
-            );
+        let Some(variables) = self.variables(firing.variables) else {
+            return;
+        };
+        if !self.is_met(&variables) {
+            return;
+        }
+        let context = following(firing.context.as_ref());
+        match self.begin(context, variables, None) {
+            Err(No::Running) => {
+                self.say_no("the automation is still running and is not started again");
+            }
+            Err(No::Full) => self.say_no("the automation is running as often as it can already"),
+            Ok(()) | Err(No::Beginning | No::Off) => {}
         }
     }
 }
 
+/// A new context for what follows from that of `cause`.
+///
+/// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
+fn following(cause: Option<&Context>) -> Context {
+    Context::with_links(None, cause.map(|cause| cause.id.clone()))
+}
+
 impl Rule {
-    pub fn new(config: AutomationConfig, introduction: Value, home: ScriptContext) -> Arc<Self> {
+    pub fn new(
+        config: AutomationConfig,
+        entity_id: Option<String>,
+        home: ScriptContext,
+    ) -> Arc<Self> {
+        let plan = config.plan.clone().map_or_else(
+            || Plan::of_lists(&config.triggers, &config.conditions, &config.actions),
+            |plan| *plan,
+        );
         Arc::new(Self {
             id: config.id.clone(),
-            conditions: config.conditions.clone(),
-            script: Script::new(config.id.clone(), config.actions.clone()),
+            name: config.alias.clone().unwrap_or_else(|| config.id.clone()),
+            plan,
             home,
-            introduction,
+            entity_id,
             automation: RwLock::new(Automation {
                 enabled: config.enabled,
                 config,
@@ -126,14 +158,27 @@ impl Rule {
                 error_count: 0,
             }),
             place: Mutex::default(),
+            queue: tokio::sync::Mutex::default(),
             triggers: Mutex::default(),
         })
     }
 
-    /// Lets `trigger` start the rule from now on.
-    pub fn follow(self: &Arc<Self>, trigger: &Trigger) -> HassResult<()> {
-        let trigger = Attached::new(trigger, &self.home.sm, &self.home.bus, self.clone())?;
-        self.triggers.lock().push(trigger);
+    /// Has its triggers start the rule from now on.
+    pub fn follow(self: &Arc<Self>) -> HassResult<()> {
+        let mut variables = Variables::new();
+        variables.insert("this".to_owned(), self.this());
+        let sm = &self.home.sm;
+        let ask = |value: &Value, known: &Variables| template::filled_in_before(value, sm, known);
+        let around = Around {
+            sm: sm.clone(),
+            bus: self.home.bus.clone(),
+            follower: self.clone(),
+            variables: asked(&self.plan.trigger_variables, variables, ask)?,
+        };
+        for trigger in &self.plan.triggers {
+            let trigger = Attached::new(trigger, &around)?;
+            self.triggers.lock().push(trigger);
+        }
         Ok(())
     }
 
@@ -141,17 +186,84 @@ impl Rule {
         self.automation.read().clone()
     }
 
-    pub fn is_met(&self) -> bool {
-        all_met(&self.conditions, &self.home.sm)
+    /// The state of the entity that stands for the rule, as it is now.
+    fn this(&self) -> Jinja {
+        let state = self.entity_id.as_ref().and_then(|id| self.home.sm.get(id));
+        state.map_or_else(
+            || Jinja::from(()),
+            |state| states::as_dict(&state, self.home.sm.clock()),
+        )
+    }
+
+    /// What the conditions and the steps know: what has started the rule, and
+    /// its own variables. `None` if one of them has no answer.
+    pub fn variables(&self, mut started: Variables) -> Option<Variables> {
+        started.insert("this".to_owned(), self.this());
+        let Plan {
+            variables,
+            trigger_variables,
+            ..
+        } = &self.plan;
+        // One that both have is that of the rule.
+        let mut named = trigger_variables.clone();
+        for (name, value) in variables {
+            match named.iter_mut().find(|(known, _)| known == name) {
+                Some((_, known)) => known.clone_from(value),
+                None => named.push((name.clone(), value.clone())),
+            }
+        }
+        let ask =
+            |value: &Value, known: &Variables| template::filled_in(value, &self.home.sm, known);
+        match asked(&named, started, ask) {
+            Ok(variables) => Some(variables),
+            Err(error) => {
+                tracing::error!(
+                    target: "cave_home_automation::engine",
+                    automation = %self.id,
+                    %error,
+                    "a variable has no answer, and the automation is not started"
+                );
+                None
+            }
+        }
+    }
+
+    pub fn is_met(&self, variables: &Variables) -> bool {
+        Moment::new(&self.home.sm, variables).meets(&self.plan.conditions) == Some(true)
+    }
+
+    fn say_no(&self, why: &str) {
+        macro_rules! say {
+            ($level:ident) => {
+                tracing::$level!(
+                    target: "cave_home_automation::engine",
+                    automation = %self.id,
+                    "{why}"
+                )
+            };
+        }
+        match self.plan.max_exceeded {
+            Exceeded::Silent => {}
+            Exceeded::Debug => say!(debug),
+            Exceeded::Info => say!(info),
+            Exceeded::Warning => say!(warn),
+            Exceeded::Error => say!(error),
+        }
     }
 
     /// Begins a run, for somebody who waits until it is `done` also if the rule
     /// is turned off.
-    pub fn begin(self: &Arc<Self>, context: Context, done: Option<Done>) -> Result<(), No> {
+    pub fn begin(
+        self: &Arc<Self>,
+        context: Context,
+        variables: Variables,
+        done: Option<Done>,
+    ) -> Result<(), No> {
         let is_over = self.take_place(done.is_some())?;
         let beginner = Beginner {
             rule: self.clone(),
             context,
+            variables,
             is_over,
             done,
         };
@@ -167,36 +279,42 @@ impl Rule {
         if place.is_gone || !(by_hand || self.is_on()) {
             return Err(No::Off);
         }
-        match place.run.as_ref().map(|run| run.task.as_ref()) {
-            Some(None) => return Err(No::Beginning),
-            Some(Some(task)) if !task.is_finished() => return Err(No::Running),
-            _ => {}
+        let is_at_work = |run: &AtWork| run.task.as_ref().is_none_or(|task| !task.is_finished());
+        place.runs.retain(is_at_work);
+        if place.runs.iter().any(|run| run.task.is_none()) {
+            return Err(No::Beginning);
         }
+        let ended = match self.plan.mode {
+            Mode::Single if !place.runs.is_empty() => return Err(No::Running),
+            Mode::Queued | Mode::Parallel if place.runs.len() >= self.plan.most() => {
+                return Err(No::Full);
+            }
+            Mode::Restart => std::mem::take(&mut place.runs),
+            _ => Vec::new(),
+        };
         let is_over = Arc::<AtomicBool>::default();
-        place.run = Some(Run {
+        place.runs.push(AtWork {
             task: None,
             is_over: is_over.clone(),
         });
         drop(place);
+        ended.into_iter().for_each(AtWork::end);
         Ok(is_over)
     }
 
     /// The run, from its first step to its last.
-    async fn run(
-        self: Arc<Self>,
-        context: Context,
-        ahead: Ahead,
-        is_over: Arc<AtomicBool>,
-        tell: Option<Done>,
-    ) {
-        let run = self.script.run_until(&self.home, &context, ahead, is_over);
-        let done = run.await;
+    async fn run(self: Arc<Self>, run: Run, variables: Variables, tell: Option<Done>) {
+        let turn = match self.plan.mode {
+            Mode::Queued => Some(self.queue.lock().await),
+            _ => None,
+        };
+        let done = run.to_the_end(&self.plan.steps, variables).await;
+        drop(turn);
+        let is_it = |at_work: &AtWork| Arc::ptr_eq(&at_work.is_over, &run.is_over);
+        self.place.lock().runs.retain(|at_work| !is_it(at_work));
         let mut automation = self.automation.write();
         match &done {
-            Ok(()) => {
-                automation.run_count += 1;
-                automation.last_triggered = Some(self.home.sm.clock().utc_now());
-            }
+            Ok(()) => automation.run_count += 1,
             Err(error) => {
                 tracing::error!(
                     target: "cave_home_automation::engine",
@@ -208,24 +326,69 @@ impl Rule {
             }
         }
         drop(automation);
+        self.show();
         if let Some(tell) = tell {
             // It is no matter if nobody waits any more.
             let _ = tell.send(done);
         }
     }
 
-    pub fn turn_on(&self) {
-        self.automation.write().enabled = true;
+    /// Has the entity that stands for the rule say how it is.
+    ///
+    /// # Upstream: `homeassistant/components/automation/__init__.py::AutomationEntity`
+    pub fn show(&self) {
+        let Some(entity_id) = &self.entity_id else {
+            return;
+        };
+        let (is_gone, current) = {
+            let place = self.place.lock();
+            (place.is_gone, place.runs.len())
+        };
+        if is_gone {
+            return;
+        }
+        let sm = &self.home.sm;
+        let (is_on, last_triggered) = {
+            let automation = self.automation.read();
+            (automation.enabled, automation.last_triggered)
+        };
+        let last_triggered = last_triggered.map(|at| Stamp::utc(at, sm.clock()).iso("T"));
+        let mut attributes = BTreeMap::from([
+            ("id".to_owned(), json!(self.id)),
+            ("friendly_name".to_owned(), json!(self.name)),
+            ("last_triggered".to_owned(), json!(last_triggered)),
+            ("mode".to_owned(), json!(self.plan.mode.word())),
+            ("current".to_owned(), json!(current)),
+        ]);
+        if matches!(self.plan.mode, Mode::Queued | Mode::Parallel) {
+            attributes.insert("max".to_owned(), json!(self.plan.most()));
+        }
+        let state = if is_on { "on" } else { "off" };
+        self.home.bus.in_turn(&mut || {
+            let shown =
+                sm.async_set_internal(entity_id, state.to_owned(), attributes.clone(), false, None);
+            if let Err(error) = shown {
+                tracing::error!(target: "cave_home_automation::engine", %error);
+            }
+        });
     }
 
-    /// Ends what the rule is doing. Its triggers go on watching, and start
-    /// nothing.
-    pub fn turn_off(&self) {
+    pub fn turn_on(&self) {
+        self.automation.write().enabled = true;
+        self.show();
+    }
+
+    /// Has its triggers start nothing any more. They go on watching. What the
+    /// rule is doing ends, unless it `goes_on` with that.
+    pub fn turn_off(&self, goes_on: bool) {
         self.automation.write().enabled = false;
         for trigger in self.triggers.lock().iter() {
             trigger.stop_waiting();
         }
-        self.end_run();
+        if !goes_on {
+            self.end_runs();
+        }
+        self.show();
     }
 
     /// Takes the rule away, with its triggers and what it is doing.
@@ -233,15 +396,25 @@ impl Rule {
         self.place.lock().is_gone = true;
         let triggers = std::mem::take(&mut *self.triggers.lock());
         drop(triggers);
-        self.end_run();
+        self.end_runs();
     }
 
-    /// Ends the run, if there is one. The rule is free for the next at once.
-    fn end_run(&self) {
-        let run = self.place.lock().run.take();
-        if let Some(run) = run {
-            run.end();
-        }
+    pub fn entity_id(&self) -> Option<&str> {
+        self.entity_id.as_deref()
+    }
+
+    pub fn is_at_work(&self) -> bool {
+        let place = self.place.lock();
+        place
+            .runs
+            .iter()
+            .any(|run| run.task.as_ref().is_none_or(|task| !task.is_finished()))
+    }
+
+    /// Ends the runs, if there are any. The rule is free for the next at once.
+    pub fn end_runs(&self) {
+        let runs = std::mem::take(&mut self.place.lock().runs);
+        runs.into_iter().for_each(AtWork::end);
     }
 }
 
@@ -249,6 +422,7 @@ impl Rule {
 struct Beginner {
     rule: Arc<Rule>,
     context: Context,
+    variables: Variables,
     is_over: Arc<AtomicBool>,
     done: Option<Done>,
 }
@@ -273,41 +447,63 @@ impl Beginner {
         let row = Row;
         for number in 0.. {
             let news = |all: &Option<Vec<Self>>| Some(all.as_ref()?.get(number)?.news());
-            let Some((bus, event)) = BEGINNERS.with_borrow(news) else {
+            let Some((rule, bus, event)) = BEGINNERS.with_borrow(news) else {
                 break;
             };
             bus.fire(event);
+            rule.automation.write().last_triggered = Some(rule.home.sm.clock().utc_now());
+            rule.show();
         }
         row.end().into_iter().for_each(Self::go);
     }
 
-    fn news(&self) -> (Arc<dyn EventBus>, Event) {
+    fn news(&self) -> (Arc<Rule>, Arc<dyn EventBus>, Event) {
+        let rule = &self.rule;
+        let mut data = json!({ "name": rule.name });
+        if let Some(entity_id) = &rule.entity_id {
+            data["entity_id"] = json!(entity_id);
+        }
         let event = Event::new(
             EVENT_AUTOMATION_TRIGGERED.to_owned(),
-            self.rule.introduction.clone(),
+            data,
             EventOrigin::Local,
             self.context.clone(),
         );
-        (self.rule.home.bus.clone(), event)
+        (rule.clone(), rule.home.bus.clone(), event)
     }
 
-    /// Takes the first step, unless somebody who was told has ended the run.
+    /// Goes as far as the first step that takes time, and leaves the rest to a
+    /// task, unless somebody who was told has ended the run.
     fn go(mut self) {
-        let done = self.done.take();
+        if self.my(&mut self.rule.place.lock()).is_none() {
+            return;
+        }
+        let rule = &self.rule;
+        let mut run = Run::new(rule.home.clone(), self.context.clone(), &rule.id);
+        run.is_over = self.is_over.clone();
+        let is_ahead = run.is_ahead.clone();
+        is_ahead.store(true, Ordering::SeqCst);
+        let variables = std::mem::take(&mut self.variables);
+        let mut steps = rule.clone().run(run, variables, self.done.take()).boxed();
+        let is_done = steps
+            .as_mut()
+            .poll_unpin(&mut Turn::from_waker(Waker::noop()))
+            .is_ready();
+        is_ahead.store(false, Ordering::SeqCst);
+        if is_done {
+            return;
+        }
         let mut place = self.rule.place.lock();
-        if let Some(run) = self.my(&mut place) {
-            let ahead = self.rule.script.begin(&self.rule.home);
-            let (rule, context) = (self.rule.clone(), self.context.clone());
-            let steps = rule.run(context, ahead, self.is_over.clone(), done);
-            run.task = Some(tokio::spawn(steps).abort_handle());
+        if let Some(at_work) = self.my(&mut place) {
+            at_work.task = Some(tokio::spawn(steps).abort_handle());
         }
         drop(place);
     }
 
     /// The run it has taken the place for, if that is still there.
-    fn my<'p>(&self, place: &'p mut Place) -> Option<&'p mut Run> {
-        let run = place.run.as_mut()?;
-        Arc::ptr_eq(&run.is_over, &self.is_over).then_some(run)
+    fn my<'p>(&self, place: &'p mut Place) -> Option<&'p mut AtWork> {
+        let mut runs = place.runs.iter_mut();
+        runs.find(|run| Arc::ptr_eq(&run.is_over, &self.is_over))
     }
 }
 
@@ -317,7 +513,9 @@ impl Drop for Beginner {
     fn drop(&mut self) {
         let mut place = self.rule.place.lock();
         if self.my(&mut place).is_some_and(|run| run.task.is_none()) {
-            place.run = None;
+            place
+                .runs
+                .retain(|run| !Arc::ptr_eq(&run.is_over, &self.is_over));
         }
     }
 }

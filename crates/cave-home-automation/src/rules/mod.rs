@@ -81,6 +81,7 @@
 //! the template runs, and a condition with an error is not met.
 
 mod conditions;
+mod domains;
 mod findings;
 mod hours;
 mod nearest;

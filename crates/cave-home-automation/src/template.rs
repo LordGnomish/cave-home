@@ -27,11 +27,14 @@ use std::sync::{Arc, OnceLock, Weak};
 use minijinja::value::{Rest, Value as JinjaValue};
 use minijinja::{Environment, Error as JinjaError, ErrorKind as JinjaErrorKind};
 use serde_json::Value;
+use time::OffsetDateTime;
 
+use crate::clock::Clock;
 use crate::error::{HassError, HassResult};
 use crate::state::StateMachine;
 
 pub(crate) use dates::{Span, Stamp};
+pub(crate) use lists::boolean;
 use python::{Answer, Given};
 pub(crate) use text::METHODS;
 
@@ -286,6 +289,12 @@ pub(crate) fn filled_in_before(
     filled(value, &|text| {
         Template::limited(text, home.clone()).value(variables)
     })
+}
+
+/// The point in time that is written in `text`. One without a zone is that of
+/// the home.
+pub(crate) fn moment_in(text: &str, clock: &Clock) -> Option<OffsetDateTime> {
+    dates::stamp_in(text, clock).map(|stamp| stamp.moment())
 }
 
 fn filled(value: &Value, ask: &dyn Fn(&str) -> HassResult<Value>) -> HassResult<Value> {
