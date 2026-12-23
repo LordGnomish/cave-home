@@ -22,7 +22,10 @@
 //!
 //! Names, models and versions are cut to 64 characters in one line. A device
 //! that is set up differently is what it is now: what it is not any more is
-//! removed from the home when it has introduced itself again.
+//! taken out of the home when it has introduced itself again. The home remembers
+//! it for when the device is that again, a minute later perhaps, because the
+//! small firmware that a device starts while its own is renewed may have no
+//! outputs.
 //!
 //! # States
 //!
@@ -36,6 +39,19 @@
 //! because the hub was too slow for them, every device is asked again; the home
 //! keeps the last state until it has answered, so that no automation takes the
 //! answer for a change.
+//!
+//! # Who is there
+//!
+//! A last will is that of a topic. One that says that the device has gone, or
+//! that is taken away (`SetOption10`), can be about another device than the home
+//! thinks: two can have one topic, until the household gives each its own. And
+//! anybody can clear what the broker keeps while the device is there. So the home
+//! shows the device as `unavailable`, and asks whoever is there who it is, as
+//! often as a device that has just connected.
+//!
+//! When nobody answers, a device that has no power keeps its topic, and one that
+//! has another topic from now on gives it up. When a device turns up at another
+//! topic, whoever is at the one it had is asked as well.
 //!
 //! # Commands
 //!
@@ -51,6 +67,10 @@
 //! device has said: two devices have one topic; a device does not say who it
 //! is; a device has a topic that none can have for itself; there are more
 //! devices than [`MAX_DEVICES`].
+//!
+//! Two more name what rules go by: what a device does not have any more, and
+//! what was told something and has not answered when the device goes. Nobody
+//! else would say that this command went nowhere.
 //!
 //! # What is not here
 //!

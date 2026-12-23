@@ -81,8 +81,8 @@ use std::path::{Path, PathBuf};
 /// The name of the file in the data folder.
 pub const FILE_NAME: &str = "names-and-rooms.json";
 
-/// The latest version of the file, which this program can read like those from
-/// before.
+/// The latest version of [`FILE_NAME`]. This program reads the ones before it as
+/// well.
 pub const FILE_VERSION: u64 = 2;
 
 /// What tells a device from all others: an identifier or a connection of a

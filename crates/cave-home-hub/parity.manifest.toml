@@ -42,10 +42,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 37 entries under [[mapped]], 22 under [[unmapped]].
+# Counted, not estimated: 38 entries under [[mapped]], 22 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
 fill_ratio          = 0.63
-fill_ratio_basis    = "37 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "38 [[mapped]] of 60 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
@@ -63,6 +63,10 @@ ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the l
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::EntityRegistry.async_get_or_create — the same entity id for a platform, a domain and a unique id; made from the name, or from platform and unique id; the entity moves to the device its adapter names"
 ours     = "src/known.rs::Known::add, src/entity.rs::Home::{add_entity,remove_entity}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_registry.py::{DeletedRegistryEntry,EntityRegistry.async_remove}, homeassistant/helpers/device_registry.py::{DeletedDeviceEntry,DeviceRegistry.async_remove_device} — what was removed has its entity id, its name and its area again when it is added again"
+ours     = "src/removed.rs, src/known.rs::Known::{set_aside,add,add_device}, src/entity.rs::OwnEntity::remove: the latest thousand things that adapters have taken out. There it is for as long as the integration is set up and for 30 days after that, and what a person removes is remembered as well"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.write_unavailable_state — an entity from before the restart is `unavailable` with the attribute `restored` until it is added again"
@@ -319,11 +323,15 @@ designed_for = "Entities: unknown, reported, unavailable and back; the same id f
 ours         = "tests/home/entities.rs"
 
 [[spec_test]]
+designed_for = "What an adapter has taken out of the home and adds again: its id, its name and its room, those of its device, after a restart as well; an id that is taken, a room that is gone, a light that was a switch meanwhile; what a person has removed; how many are remembered"
+ours         = "tests/home/removed.rs"
+
+[[spec_test]]
 designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests, rooms whose names differ only in a sign or a mark"
 ours         = "tests/home/rooms.rs"
 
 [[spec_test]]
-designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field; two rooms with one name; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart; a write that ended in an error"
+designed_for = "The restart: names, rooms and ids; a literal file of version 1 with every field, and one of version 2; two rooms with one name; permissions; written soon, whole, and not when nothing has changed; damage of every kind and a newer version, each left as it is; homes in which things happen by chance, each known again after every restart; a write that ended in an error"
 ours         = "tests/home/restart.rs, src/storage.rs::tests"
 
 [[spec_test]]
