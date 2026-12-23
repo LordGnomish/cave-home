@@ -5,11 +5,12 @@
 use cave_home_hub::{Event, HassError, Home, HomeConfig, NewEntity, TestClock};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Once};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -501,37 +502,47 @@ async fn question(stream: &mut TcpStream) -> Option<Asked> {
 
 /// What the program says to the person at the hub, on the thread of the test.
 /// A test of tokio has one thread, on which its adapters run as well.
-pub struct Log {
-    lines: Arc<Mutex<Vec<String>>>,
-    _listening: tracing::subscriber::DefaultGuard,
-}
+#[derive(Debug)]
+pub struct Log(Lines);
 
-impl std::fmt::Debug for Log {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Log").field(&self.lines()).finish()
-    }
+type Lines = Arc<Mutex<Vec<String>>>;
+
+thread_local! {
+    /// Who listens on this thread.
+    static LISTENING: RefCell<Option<Lines>> = const { RefCell::new(None) };
 }
 
 impl Log {
     /// Everything from now on.
     #[must_use]
     pub fn listen() -> Self {
-        let lines = Arc::<Mutex<Vec<String>>>::default();
-        let listener = Listener(lines.clone());
-        Self {
-            lines,
-            _listening: tracing::subscriber::set_default(listener),
-        }
+        // There is one listener for the whole process. `tracing` remembers for
+        // each place in the program whether somebody listens there, and would
+        // not ask again after a thread on which nobody does.
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            // It fails if the test has one of its own, which hears everything.
+            let _ = tracing::subscriber::set_global_default(Listener);
+        });
+        let lines = Lines::default();
+        LISTENING.set(Some(lines.clone()));
+        Self(lines)
     }
 
     /// The warnings and errors so far.
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
-        self.lines.lock().clone()
+        self.0.lock().clone()
     }
 }
 
-struct Listener(Arc<Mutex<Vec<String>>>);
+impl Drop for Log {
+    fn drop(&mut self) {
+        LISTENING.set(None);
+    }
+}
+
+struct Listener;
 
 struct Line(String);
 
@@ -550,7 +561,11 @@ impl tracing::Subscriber for Listener {
     fn event(&self, event: &tracing::Event<'_>) {
         let mut line = Line(String::new());
         event.record(&mut line);
-        self.0.lock().push(line.0);
+        LISTENING.with_borrow(|lines| {
+            if let Some(lines) = lines {
+                lines.lock().push(line.0);
+            }
+        });
     }
     fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
         tracing::span::Id::from_u64(1)
