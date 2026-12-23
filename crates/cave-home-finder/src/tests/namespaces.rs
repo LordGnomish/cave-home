@@ -8,9 +8,9 @@
 //! `unshare` and `ip` and the right to use them; where one is missing the test
 //! says so and is over.
 
-use super::devices::Announcers;
+use super::devices::{Announcers, Neighbour, listen};
 use super::finding::not_here;
-use super::{change, list, until};
+use super::{PATIENCE, change, list, until};
 use crate::testing::{Answer, Folder, TestResult};
 use crate::{Change, Config, Finder, Place, Ports, Trouble};
 use std::io;
@@ -86,6 +86,7 @@ async fn the_hub() -> TestResult {
     };
     let finder = Finder::start(Config {
         settle: Duration::from_millis(300),
+        away: Duration::from_secs(9),
         sticks: None,
         ..Config::new(folder.join("data"))
     })?;
@@ -101,25 +102,49 @@ async fn the_hub() -> TestResult {
         ip(&format!("addr add {address} dev {name}"))?;
         ip(&format!("link set {name} up"))?;
     }
+    // Another program listens to the containers. What it hears is not for the
+    // finder.
+    let containers = Ipv4Addr::new(198, 51, 100, 1);
+    let other = listen(Ipv4Addr::new(224, 0, 0, 251), containers, 5353)?;
     let (_, mut changes) = finder.watch();
-    let found = list(&finder, |list| !list.is_empty()).await?;
-    assert_eq!(found[0].name.as_deref(), Some("Shelf"));
-    assert_eq!(
-        found[0].place,
-        Place::Network(vec!["192.0.2.9:80".parse()?])
-    );
+    let found = list(&finder, |list| list.len() == 2).await?;
+    let place = |name: &str| {
+        let device = found.iter().find(|one| one.name.as_deref() == Some(name));
+        device.map(|one| one.place.clone())
+    };
+    let strip = Place::Network(vec!["192.0.2.9:80".parse()?]);
+    assert_eq!(place("Shelf"), Some(strip));
+    let gateway = Place::Network(vec!["192.0.2.9:3671".parse()?]);
+    assert_eq!(place("Near"), Some(gateway));
     assert_eq!(finder.troubles(), []);
+
+    let mut buffer = [0; 9000];
+    loop {
+        let (length, _) = tokio::time::timeout(PATIENCE, other.recv_from(&mut buffer)).await??;
+        let heard = String::from_utf8_lossy(&buffer[..length]);
+        if heard.contains("Container") {
+            break;
+        }
+    }
 
     // The cable is out for a moment: nothing is lost.
     ip("link set home0 down")?;
     until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
     ip("link set home0 up")?;
     until(|| finder.troubles().is_empty()).await?;
-    assert_eq!(finder.list().len(), 1);
+    assert_eq!(finder.list().len(), 2);
     std::fs::write(folder.join("goodbye"), "")?;
     change(&mut changes, |change| matches!(change, Change::Gone(_))).await?;
-    // What is in the network of the containers was never there.
-    assert_eq!(finder.list(), []);
+    // What is in the network of the containers was never there, and neither
+    // was the gateway that answers from a network the hub is not in.
+    let names: Vec<_> = finder.list().into_iter().map(|one| one.name).collect();
+    assert_eq!(names, [Some("Near".to_owned())]);
+
+    // The strip is back, and then the cable is out for good.
+    std::fs::remove_file(folder.join("goodbye"))?;
+    list(&finder, |list| list.len() == 2).await?;
+    ip("link del home0")?;
+    list(&finder, <[_]>::is_empty).await?;
     finder.stop().await;
     device.kill()?;
     device.wait()?;
@@ -144,15 +169,30 @@ async fn the_device() -> TestResult {
         ip(&format!("link set {name} up"))?;
         let answer = Answer::new("_wled._tcp.local", strip, &format!("{strip}.local"), 80)
             .address(&address.to_string());
-        let announcers = Announcers::start_at(address, Ports::default(), vec![answer])?;
-        devices.push((announcers, strip));
+        let announcers = Announcers::start_at(address, Ports::default(), vec![answer.clone()])?;
+        devices.push((announcers, answer));
+    }
+    // Two gateways, the second with an address of another network.
+    ip("addr add 203.0.113.9/32 dev device0")?;
+    let own = Ipv4Addr::new(192, 0, 2, 9);
+    let mut gateways = Vec::new();
+    for (address, number, name) in [(own, 1, "Near"), (Ipv4Addr::new(203, 0, 113, 9), 2, "Far")] {
+        let answer = crate::knx::tests::answer(3671, [0, 0xfa, 0, 0, 0, number], name);
+        let gateway = Neighbour::start_in(own, address, crate::knx::GROUP, move |question| {
+            let is_search = question.get(..4) == Some(&[6, 16, 2, 1]);
+            is_search.then(|| answer.clone())
+        })?;
+        gateways.push(gateway);
     }
     // The hub ends this program. If the hub has failed, the folder is gone.
     while folder.exists() {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if folder.join("goodbye").exists() {
-            for (announcers, strip) in &devices {
-                announcers.leave(strip).await?;
+        let is_leaving = folder.join("goodbye").exists();
+        for (announcers, answer) in &devices {
+            if is_leaving {
+                announcers.leave(&answer.name).await;
+            } else {
+                announcers.are_now(vec![answer.clone()]).await;
             }
         }
     }

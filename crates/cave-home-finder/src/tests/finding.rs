@@ -53,7 +53,7 @@ async fn a_strip_comes_and_says_goodbye() -> TestResult {
     assert!(strip.is_new());
     assert_eq!(finder.list(), std::slice::from_ref(&strip));
 
-    devices.leave("Shelf").await?;
+    devices.leave("Shelf").await;
     let gone = change(&mut changes, |_| true).await?;
     assert_eq!(gone, Change::Gone(strip));
     assert_eq!(finder.list(), []);
@@ -80,7 +80,7 @@ async fn a_strip_that_only_gives_its_name_is_asked_for_the_rest() -> TestResult 
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
     until(|| !(devices.questions().is_empty())).await?;
-    devices.are_now(vec![shelf("127.0.0.9")]).await?;
+    devices.are_now(vec![shelf("127.0.0.9")]).await;
     devices
         .say(&shelf("127.0.0.9").only_pointer().bytes())
         .await?;
@@ -108,7 +108,7 @@ async fn a_strip_that_the_home_has_and_that_gets_another_address() -> TestResult
     assert!(!strip.is_new());
     // What is said within a second belongs together, so wait for longer.
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    devices.are_now(vec![shelf("127.0.0.77")]).await?;
+    devices.are_now(vec![shelf("127.0.0.77")]).await;
     let moved = change(&mut changes, |change| {
         matches!(change, Change::Moved { .. })
     })
@@ -160,7 +160,7 @@ async fn two_hubs_in_one_house_find_the_same() -> TestResult {
     assert_eq!(ids(&first), ids(&second));
     one.stop().await;
     // The other one goes on.
-    devices.leave("Strip 1").await?;
+    devices.leave("Strip 1").await;
     list(&two, |list| list.len() == 9).await?;
     two.stop().await;
     Ok(())

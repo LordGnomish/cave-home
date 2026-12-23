@@ -2,7 +2,7 @@
 //! With a clock that the tests move, and messages made for them.
 
 use super::*;
-use crate::testing::at;
+use crate::testing::{LINK, at};
 
 const UUID: &str = "0a000000-0000-4000-8000-02005eaa0020";
 const PLACE: &str = "http://192.0.2.9:80/description.xml";
@@ -25,7 +25,7 @@ fn notify(what: &str, place: &str) -> String {
 fn heard(text: &str) -> (Neighbours, Instant) {
     let mut neighbours = Neighbours::default();
     let now = Instant::now();
-    neighbours.hear(at("192.0.2.9"), text.as_bytes(), now);
+    neighbours.hear(LINK, at("192.0.2.9"), text.as_bytes(), now);
     (neighbours, now)
 }
 
@@ -109,7 +109,7 @@ fn a_device_is_there_with_its_description() {
     assert_eq!(neighbours.seen().len(), 1);
     // It is not fetched again for every announcement.
     let later = now + Duration::from_secs(60);
-    neighbours.hear(at("192.0.2.9"), answer(PLACE).as_bytes(), later);
+    neighbours.hear(LINK, at("192.0.2.9"), answer(PLACE).as_bytes(), later);
     assert_eq!(neighbours.fetch(later), []);
 }
 
@@ -128,7 +128,7 @@ fn a_description_that_cannot_be_read_is_tried_three_times_with_longer_pauses() {
     // At a new address it begins again.
     let moment = now + Duration::from_secs(3000);
     let other = answer("http://192.0.2.10/d.xml");
-    neighbours.hear(at("192.0.2.10"), other.as_bytes(), moment);
+    neighbours.hear(LINK, at("192.0.2.10"), other.as_bytes(), moment);
     assert_eq!(neighbours.fetch(moment).len(), 1);
 }
 
@@ -137,7 +137,7 @@ fn a_description_that_comes_after_the_device_has_moved_is_not_the_right_one() {
     let (mut neighbours, now) = heard(&answer(PLACE));
     let job = neighbours.fetch(now).remove(0);
     let other = answer("http://192.0.2.10/d.xml");
-    neighbours.hear(at("192.0.2.10"), other.as_bytes(), now);
+    neighbours.hear(LINK, at("192.0.2.10"), other.as_bytes(), now);
     neighbours.fetched(&job, Some(Description::default()), now);
     let next = neighbours.fetch(now);
     assert_eq!(next.len(), 1);
@@ -148,9 +148,9 @@ fn a_description_that_comes_after_the_device_has_moved_is_not_the_right_one() {
 fn a_goodbye_counts_at_once_and_only_from_the_device() {
     let (mut neighbours, now) = heard(&answer(PLACE));
     let goodbye = notify("ssdp:byebye", PLACE);
-    neighbours.hear(at("192.0.2.66"), goodbye.as_bytes(), now);
+    neighbours.hear(LINK, at("192.0.2.66"), goodbye.as_bytes(), now);
     assert_eq!(neighbours.roots.len(), 1);
-    neighbours.hear(at("192.0.2.9"), goodbye.as_bytes(), now);
+    neighbours.hear(LINK, at("192.0.2.9"), goodbye.as_bytes(), now);
     assert_eq!(neighbours.roots.len(), 0);
 }
 
@@ -174,6 +174,15 @@ fn a_device_that_is_not_heard_again_is_gone_after_its_time_or_75_minutes() {
 }
 
 #[test]
+fn a_network_that_is_gone_takes_its_devices_with_it() {
+    let (mut neighbours, _) = heard(&answer(PLACE));
+    neighbours.link_is_gone(LINK + 1);
+    assert_eq!(neighbours.roots.len(), 1);
+    neighbours.link_is_gone(LINK);
+    assert_eq!(neighbours.roots.len(), 0);
+}
+
+#[test]
 fn there_is_an_end_to_what_one_sender_and_all_together_can_fill() {
     let mut neighbours = Neighbours::default();
     let now = Instant::now();
@@ -182,7 +191,7 @@ fn there_is_an_end_to_what_one_sender_and_all_together_can_fill() {
             let from = IpAddr::from([192, 0, 2, sender]);
             let text = answer(&format!("http://{from}/d.xml"))
                 .replace("02005eaa0020", &format!("{sender:04x}{number:08x}"));
-            neighbours.hear(from, text.as_bytes(), now);
+            neighbours.hear(LINK, from, text.as_bytes(), now);
         }
         assert!(neighbours.roots.len() <= (usize::from(sender) + 1) * MOST_OF_ONE);
     }

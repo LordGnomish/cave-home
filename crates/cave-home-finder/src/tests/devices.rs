@@ -101,17 +101,17 @@ impl Announcers {
     }
 
     /// From now on, these are there.
-    pub async fn are_now(&self, answers: Vec<Answer>) -> io::Result<()> {
+    pub async fn are_now(&self, answers: Vec<Answer>) {
         let bytes: Vec<_> = answers.iter().map(Answer::bytes).collect();
         *self.answers.lock() = answers;
         for bytes in bytes {
-            self.say(&bytes).await?;
+            // Without a cable nobody hears it.
+            let _ = self.say(&bytes).await;
         }
-        Ok(())
     }
 
     /// The device with this name says goodbye and does not answer any more.
-    pub async fn leave(&self, name: &str) -> io::Result<()> {
+    pub async fn leave(&self, name: &str) {
         let mut leaving = Vec::new();
         self.answers.lock().retain(|answer| {
             let stays = answer.name != name;
@@ -121,9 +121,8 @@ impl Announcers {
             stays
         });
         for bytes in leaving {
-            self.say(&bytes).await?;
+            let _ = self.say(&bytes).await;
         }
-        Ok(())
     }
 
     /// The questions so far.
@@ -194,7 +193,17 @@ impl Neighbour {
         group: SocketAddrV4,
         answer: impl Fn(&[u8]) -> Option<Vec<u8>> + Send + 'static,
     ) -> io::Result<Self> {
-        let ears = listen(*group.ip(), Ipv4Addr::LOCALHOST, group.port())?;
+        Self::start_in(Ipv4Addr::LOCALHOST, address, group, answer)
+    }
+
+    /// The same, hearing the network of `own`.
+    pub fn start_in(
+        own: Ipv4Addr,
+        address: Ipv4Addr,
+        group: SocketAddrV4,
+        answer: impl Fn(&[u8]) -> Option<Vec<u8>> + Send + 'static,
+    ) -> io::Result<Self> {
+        let ears = listen(*group.ip(), own, group.port())?;
         let mouth = std::net::UdpSocket::bind((address, 0))?;
         mouth.set_nonblocking(true)?;
         let mouth = UdpSocket::from_std(mouth)?;

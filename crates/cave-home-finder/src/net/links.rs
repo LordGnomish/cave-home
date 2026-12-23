@@ -149,6 +149,9 @@ mod tests {
             assert_eq!(Interfaces::Home.has(&interface), is_in, "{name}");
         }
         assert!(!Interfaces::Home.has(&interface("lo", [127, 0, 0, 1])));
+        let mut modem = interface("wwan0", [192, 0, 2, 1]);
+        modem.is_p2p = true;
+        assert!(!Interfaces::Home.has(&modem));
         let only = Interfaces::Only(vec!["docker0".to_owned()]);
         assert!(only.has(&interface("docker0", [192, 0, 2, 1])));
         assert!(!only.has(&interface("eth0", [192, 0, 2, 1])));

@@ -7,6 +7,7 @@ use crate::net::Net;
 use crate::testing::{Answer, LINK, TestResult, at, wanted};
 
 const HOUR: u64 = 3600;
+const AWAY: Duration = Duration::from_secs(120);
 const SECOND: Duration = Duration::from_secs(1);
 
 fn hue(name: &str, address: &str) -> Answer {
@@ -18,7 +19,7 @@ fn hue(name: &str, address: &str) -> Answer {
 /// A listener on one link, and the moment it began.
 fn listener() -> (Listener, Instant) {
     let start = Instant::now();
-    let mut listener = Listener::new(wanted(&["_hue._tcp", "_wled._tcp"]));
+    let mut listener = Listener::new(wanted(&["_hue._tcp", "_wled._tcp"]), AWAY);
     listener.link_came(LINK, &[Net::new(at("192.0.2.1"), 24)], start);
     (listener, start)
 }
@@ -175,7 +176,8 @@ fn the_own_question_that_comes_back_does_not_count_as_one_of_another_hub() {
         for (link, bytes) in listener.due(next) {
             rounds += 1;
             assert_eq!(Message::read(&bytes).map(|m| m.questions.len()), Ok(2));
-            listener.hear(link, at("192.0.2.1"), &bytes, next);
+            let back = next + Duration::from_millis(50);
+            listener.hear(link, at("192.0.2.1"), &bytes, back);
         }
     }
     assert_eq!(rounds, 7, "0, 1, 3, 7, 15, 31, 63");
@@ -309,10 +311,13 @@ fn services_nobody_looks_for_are_not_kept() {
 #[test]
 fn only_the_names_somebody_looks_for_count_where_everybody_announces() {
     let start = Instant::now();
-    let mut listener = Listener::new(vec![Wanted {
-        service: "_http._tcp",
-        names: &["shelly"],
-    }]);
+    let mut listener = Listener::new(
+        vec![Wanted {
+            service: "_http._tcp",
+            names: &["shelly"],
+        }],
+        AWAY,
+    );
     listener.link_came(LINK, &[], start);
     for name in ["Shelly1-02005E10AA01", "My web page"] {
         let answer = Answer::new("_http._tcp.local", name, "h.local", 80).address("192.0.2.3");
@@ -572,7 +577,8 @@ fn there_is_an_end_to_what_is_remembered() {
     let (mut listener, start) = listener();
     for sender in 0..20_u8 {
         for number in 0..200 {
-            let name = format!("lamp {sender} {number}");
+            // As long as a name can be.
+            let name = format!("{:x<60}", format!("{sender} {number} "));
             let answer = Answer::new("_wled._tcp.local", &name, "h.local", 80);
             let from = IpAddr::from([192, 0, 2, sender]);
             listener.hear(LINK, from, &answer.only_pointer().bytes(), start);
