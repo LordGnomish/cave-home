@@ -50,6 +50,14 @@
 //! # }
 //! ```
 //!
+//! # Devices of other adapters
+//!
+//! A person can have any `device_tracker` of the home. Of two that say where
+//! they are the one with the latest news counts. An adapter that asks its device
+//! again and again reports the same state again and again, and that is no news.
+//! If the device has really found out anew that it is where it was, the adapter
+//! says so with an attribute that is another one then: the time of the position.
+//!
 //! # Privacy
 //!
 //! - Nobody is followed until it is switched on for them
@@ -66,6 +74,18 @@
 //! Nobody knows who is there until a phone is reported, and `unknown` says so.
 //! A rule that starts when somebody comes home had better name where they come
 //! from (`from: not_home`), or it starts then as well.
+//!
+//! Whoever leaves before the first report about them does so unseen:
+//! `trigger: zone` with `leave` needs a place to leave from.
+//!
+//! Settings that change while the home runs go through [`Presence::change`]: a
+//! stop and another start would have everybody leave and come home.
+//!
+//! # Close to a pole
+//!
+//! Within half a degree of a pole the formulas find no sunrise and no sunset, and
+//! a rule that waits for one never starts. `sun.sun` still says whether it is
+//! day.
 
 mod config;
 mod error;

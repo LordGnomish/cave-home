@@ -8,18 +8,18 @@
 
 use crate::config::{Person, Phone, PresenceConfig, Zone};
 use crate::find::{KnownZone, passed};
-use crate::people::{Reports, Words};
-use crate::seen::{Seen, Sightings};
+use crate::people::{Words, view};
+use crate::seen::{Heard, Seen, Sightings, heard};
 use crate::sun::Sun;
-use crate::view::{DEVICE_TRACKER, HOME, PERSON, UNKNOWN, View, ZONE};
+use crate::view::{DEVICE_TRACKER, HOME, PERSON, UNAVAILABLE, UNKNOWN, View, ZONE};
 use crate::{DEFAULT_CONSIDER_HOME, PresenceError};
 use cave_home_automation::automation::places::{EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT};
-use cave_home_automation::event_bus::{EVENT_STATE_CHANGED, EVENT_STATE_REPORTED};
+use cave_home_automation::event_bus::EVENT_STATE_CHANGED;
 use cave_home_automation::place::{Circle, Place};
-use cave_home_hub::{Event, EventOrigin, Home, ListenerHandle, NewEntity};
+use cave_home_hub::{Attributes, Event, EventOrigin, Home, ListenerHandle, NewEntity, State};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -30,6 +30,10 @@ use tokio::task::JoinHandle;
 /// The platform of the phones that are reported here.
 const PLATFORM: &str = "presence";
 const SUN: &str = "sun";
+
+/// Nobody sends this event. Whoever listens to it on the bus of a home is the
+/// presence of that home, of which there is one.
+const MARK: &str = "cave_home_presence";
 
 /// How long nobody looks at the clock, which somebody may have set.
 const LOOK: Duration = Duration::from_secs(60);
@@ -44,8 +48,6 @@ pub struct Presence(Arc<Inner>);
 
 struct Inner {
     home: Home,
-    /// In the order of their ids.
-    zones: Vec<KnownZone>,
     known: Mutex<Known>,
     /// Told when the next look may have to come earlier.
     changed: Arc<Notify>,
@@ -54,14 +56,28 @@ struct Inner {
 }
 
 /// What is known at the moment, and the first to be forgotten.
+#[derive(Default)]
 struct Known {
     is_running: bool,
+    /// The settings are changing. Nobody moves with them.
+    is_changing: bool,
+    /// In the order of their ids.
+    zones: Arc<[KnownZone]>,
     /// `None` in a home without a place.
     sun: Option<(String, Sun)>,
     phones: Vec<KnownPhone>,
     people: Vec<KnownPerson>,
-    /// What each zone shows, in the order of `Inner::zones`.
+    /// What each of `zones` shows.
     counts: Vec<View>,
+    /// When something new was heard of the devices that other adapters show, by
+    /// their ids: only those of people who are followed.
+    news: HashMap<String, News>,
+}
+
+/// The last thing a device has said, and when.
+struct News {
+    said: (String, Attributes),
+    heard: Heard,
 }
 
 struct KnownPhone {
@@ -69,7 +85,7 @@ struct KnownPhone {
     /// Its id in the home, once it was followed.
     entity_id: Option<String>,
     is_followed: bool,
-    reports: Reports,
+    sightings: Sightings,
     shown: View,
 }
 
@@ -77,9 +93,7 @@ struct KnownPerson {
     person: Person,
     entity_id: String,
     /// What was reported about them without a device.
-    reports: Reports,
-    /// What that comes to.
-    word: View,
+    sightings: Sightings,
     shown: View,
 }
 
@@ -96,9 +110,16 @@ impl Presence {
     /// is. What an earlier start has added and `config` does not have any more
     /// is removed from the home.
     ///
+    /// Everybody is `unknown` until something is reported about them. So whoever
+    /// leaves before that does so unseen: a rule with `trigger: zone` and `leave`
+    /// needs a place to leave from. Other
+    /// settings for a home that runs are given with [`change`](Self::change),
+    /// which forgets nobody.
+    ///
     /// # Errors
-    /// Something in `config` makes no sense, the home has stopped, or there is
-    /// no Tokio runtime here. Nothing was added then.
+    /// Something in `config` makes no sense, there is one in this home already
+    /// that has not stopped, the home has stopped, or there is no Tokio runtime
+    /// here. Nothing was added then.
     pub fn start(config: PresenceConfig, home: Home) -> Result<Self, PresenceError> {
         config.check()?;
         let runtime = Handle::try_current().map_err(|_| PresenceError::NoRuntime)?;
@@ -114,6 +135,22 @@ impl Presence {
         let task = runtime.spawn(keep(Arc::downgrade(&inner), inner.changed.clone()));
         *inner.task.lock() = Some(task);
         Ok(Self(inner))
+    }
+
+    /// Go by the settings in `config` from now on, while the home runs.
+    ///
+    /// Whoever is at home stays at home: nobody comes or leaves for the rules
+    /// because of this, unless their person, their zone or their device is not
+    /// there any more. Whether somebody is followed is what `config` says,
+    /// whatever [`follow`](Self::follow) has said before, and who is not
+    /// followed in it is forgotten.
+    ///
+    /// # Errors
+    /// Something in `config` makes no sense, and nothing has changed; or
+    /// everything has stopped.
+    pub fn change(&self, config: PresenceConfig) -> Result<(), PresenceError> {
+        config.check()?;
+        self.0.in_turn(|inner| inner.apply(config))
     }
 
     /// Somebody has seen `who`: `device_tracker.ayse_phone` for one of the
@@ -153,6 +190,9 @@ impl Presence {
     /// them as well. They are not at home any more then for the rules that count
     /// who is.
     ///
+    /// This is not saved: after the next start the settings count again. Whoever
+    /// asks somebody has to write the answer into them.
+    ///
     /// # Errors
     /// There is nobody with this id, or everything has stopped.
     pub fn follow(&self, who: &str, is_followed: bool) -> Result<(), PresenceError> {
@@ -162,10 +202,11 @@ impl Presence {
             let person = person.ok_or_else(|| PresenceError::Unknown(who.to_owned()))?;
             person.person.is_followed = is_followed;
             if !is_followed {
-                person.reports.sightings.forget();
+                person.sightings.forget();
             }
             drop(known);
             inner.follow_phones()?;
+            inner.known.lock().know_devices(&inner.home);
             inner.show_all();
             inner.changed.notify_one();
             Ok(())
@@ -175,6 +216,10 @@ impl Presence {
     /// Stop, and wait until nothing goes on any more. What was shown is not
     /// available from then on, the home does not know where it is, and everybody
     /// is forgotten. A second stop does nothing.
+    ///
+    /// This is for the end of the home. With a start behind it, for new settings,
+    /// everybody would leave and come home for the rules: use
+    /// [`change`](Self::change) for that.
     pub async fn stop(&self) {
         let task = self.0.task.lock().take();
         if let Some(task) = task {
@@ -182,13 +227,12 @@ impl Presence {
             // It says that it was aborted, which is no news.
             let _ = task.await;
         }
-        let listeners = std::mem::take(&mut *self.0.listeners.lock());
-        drop(listeners);
-        // In a home that has stopped there is nothing to be done.
+        // In a home that has stopped there is nothing else to be done.
         let _ = self.0.in_turn(|inner| {
             inner.end();
             Ok(())
         });
+        self.0.stop_listening();
     }
 }
 
@@ -236,8 +280,48 @@ impl Inner {
         done
     }
 
-    /// Bring everything in `config` into `home`.
+    /// Look after `home` with the settings `config`.
     fn begin(config: PresenceConfig, home: Home) -> Result<Arc<Self>, PresenceError> {
+        let bus = home.bus().clone();
+        let is_there = |(event_type, _): &(String, usize)| event_type == MARK;
+        if bus.async_listeners().iter().any(is_there) {
+            return Err(PresenceError::AlreadyThere);
+        }
+        let inner = Arc::new(Self {
+            home,
+            known: Mutex::new(Known {
+                is_running: true,
+                ..Known::default()
+            }),
+            changed: Arc::default(),
+            listeners: Mutex::default(),
+            task: Mutex::default(),
+        });
+        if let Err(error) = inner.apply(config) {
+            inner.end();
+            return Err(error);
+        }
+        let weak = Arc::downgrade(&inner);
+        let listen = move |event: &Event| {
+            if let Some(inner) = weak.upgrade() {
+                inner.hear(event);
+            }
+        };
+        inner.listeners.lock().extend([
+            bus.async_listen_dyn(EVENT_STATE_CHANGED, Arc::new(listen)),
+            bus.async_listen_dyn(MARK, Arc::new(|_| {})),
+        ]);
+        Ok(inner)
+    }
+
+    fn stop_listening(&self) {
+        let listeners = std::mem::take(&mut *self.listeners.lock());
+        drop(listeners);
+    }
+
+    /// Bring everything in `config` into the home, with what is known about
+    /// those who are there already.
+    fn apply(&self, config: PresenceConfig) -> Result<(), PresenceError> {
         if config.place.is_none() {
             tracing::warn!(
                 target: "cave_home_presence",
@@ -245,72 +329,92 @@ impl Inner {
                  cannot tell when the sun sets, and not by a position who is at home"
             );
         }
-        remove_others(&home, &config)?;
-        home.clock().set_place(config.place);
-        let sun = match config.place {
-            Some(place) => {
-                let id = add(&home, (SUN, SUN), SUN, "Sun")?;
-                let sun = Sun::new(place, home.clock().now());
-                show(&home, &id, &sun.view())?;
-                Some((id, sun))
-            }
-            None => None,
-        };
-        let zones = add_zones(&home, &config)?;
-        let heard = home.clock().now();
-        let reports = |consider_home| Reports {
-            sightings: Sightings::new(consider_home),
-            heard,
-        };
-        let phones = config.phones.into_iter().map(|phone| KnownPhone {
-            entity_id: None,
-            is_followed: false,
-            reports: reports(phone.consider_home),
-            shown: View::new(UNKNOWN),
-            phone,
-        });
-        let phones = phones.collect();
-        let mut people = Vec::new();
-        for person in config.people {
-            people.push(KnownPerson {
-                entity_id: add(&home, (PERSON, PERSON), &person.id, &person.name)?,
-                reports: reports(DEFAULT_CONSIDER_HOME),
-                word: View::new(UNKNOWN),
-                shown: View::new(""),
-                person,
-            });
-        }
-        let inner = Arc::new(Self {
-            home,
-            known: Mutex::new(Known {
-                is_running: true,
-                sun,
-                phones,
-                people,
-                counts: vec![View::new(""); zones.len()],
-            }),
-            zones,
-            changed: Arc::default(),
-            listeners: Mutex::default(),
-            task: Mutex::default(),
-        });
-        inner.follow_phones()?;
-        inner.show_all();
-        let bus = inner.home.bus();
-        let listeners = [EVENT_STATE_CHANGED, EVENT_STATE_REPORTED].map(|event_type| {
-            let inner = Arc::downgrade(&inner);
-            let listen = move |event: &Event| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.hear(event);
-                }
-            };
-            bus.async_listen_dyn(event_type, Arc::new(listen))
-        });
-        inner.listeners.lock().extend(listeners);
-        Ok(inner)
+        self.known.lock().is_changing = true;
+        let done = self.take_over(config);
+        self.known.lock().is_changing = false;
+        self.changed.notify_one();
+        done
     }
 
-    /// Something in the home has a state, or has it still.
+    fn take_over(&self, config: PresenceConfig) -> Result<(), PresenceError> {
+        let home = &self.home;
+        remove_others(home, &config)?;
+        home.clock().set_place(config.place);
+        let before = self.known.lock().sun.take();
+        let sun = match (config.place, before) {
+            (Some(place), _) => {
+                let id = add(home, (SUN, SUN), SUN, "Sun")?;
+                let sun = Sun::new(place, home.clock().now());
+                show(home, &id, &sun.view())?;
+                Some((id, sun))
+            }
+            (None, Some((id, _))) => {
+                home.set_available(&id, false)?;
+                None
+            }
+            (None, None) => None,
+        };
+        let zones: Arc<[KnownZone]> = add_zones(home, &config)?.into();
+        let mut people = Vec::new();
+        for person in config.people {
+            let entity_id = add(home, (PERSON, PERSON), &person.id, &person.name)?;
+            people.push((entity_id, person));
+        }
+
+        let mut known = self.known.lock();
+        known.sun = sun;
+        let shown: HashMap<&String, &View> = known
+            .zones
+            .iter()
+            .map(|zone| &zone.entity_id)
+            .zip(&known.counts)
+            .collect();
+        let counts = zones.iter().map(|zone| {
+            let shown = shown.get(&zone.entity_id).copied().cloned();
+            shown.unwrap_or_else(|| View::new(""))
+        });
+        known.counts = counts.collect();
+        known.zones = zones;
+        let mut before = std::mem::take(&mut known.phones);
+        let phones = config.phones.into_iter().map(|phone| {
+            let there = before.iter().position(|one| one.phone.id == phone.id);
+            let mut one = there.map_or_else(
+                || KnownPhone::new(&phone),
+                |index| before.swap_remove(index),
+            );
+            one.sightings.may_sleep_for(phone.consider_home);
+            one.phone = phone;
+            one
+        });
+        known.phones = phones.collect();
+        let mut before = std::mem::take(&mut known.people);
+        let people = people.into_iter().map(|(entity_id, person)| {
+            let there = before.iter().position(|one| one.person.id == person.id);
+            let there = there.map(|index| before.swap_remove(index));
+            let (sightings, shown) = there.map_or_else(
+                || (Sightings::new(DEFAULT_CONSIDER_HOME), View::new("")),
+                |one| (one.sightings, one.shown),
+            );
+            let mut one = KnownPerson {
+                person,
+                entity_id,
+                sightings,
+                shown,
+            };
+            if !one.person.is_followed {
+                one.sightings.forget();
+            }
+            one
+        });
+        known.people = people.collect();
+        drop(known);
+        self.follow_phones()?;
+        self.known.lock().know_devices(&self.home);
+        self.show_all();
+        Ok(())
+    }
+
+    /// Something in the home has another state than before.
     ///
     /// The rules hear of it after this, because they were added later. So they
     /// find the person at home whose phone has come into the network, and the
@@ -319,30 +423,38 @@ impl Inner {
         let Some(entity_id) = event.data.get("entity_id").and_then(Value::as_str) else {
             return;
         };
-        let is_change = event.event_type == EVENT_STATE_CHANGED;
-        let known = self.known.lock();
-        let is_running = known.is_running;
-        let is_device = is_running && known.is_device(entity_id);
+        let state = |name: &str| event.data.get(name).unwrap_or(&Value::Null);
+        let (old, new) = (state("old_state"), state("new_state"));
+        let mut known = self.known.lock();
+        if !known.is_running {
+            return;
+        }
+        let is_device = known.is_device(entity_id);
+        if is_device {
+            let state = self.home.states().get(entity_id);
+            known.hear(state, heard(self.home.clock().running()));
+        }
+        let (zones, is_changing) = (known.zones.clone(), known.is_changing);
         drop(known);
         if is_device {
             self.show_people();
         }
-        if is_change && is_running && entity_id.starts_with("person.") {
+        if entity_id.starts_with("person.") {
             self.show_zones();
         }
-        if is_change {
-            let state = |name: &str| event.data.get(name).unwrap_or(&Value::Null);
-            for (zone, is_there) in passed(&self.zones, state("old_state"), state("new_state")) {
-                let event_type = if is_there {
-                    EVENT_ZONE_ENTERED
-                } else {
-                    EVENT_ZONE_LEFT
-                };
-                let data = json!({ "entity_id": entity_id, "zone": zone });
-                let context = event.context.clone();
-                let bus = self.home.bus();
-                bus.fire_parts(event_type, data, EventOrigin::Local, context);
-            }
+        if is_changing {
+            return;
+        }
+        for (zone, is_there) in passed(&zones, old, new) {
+            let event_type = if is_there {
+                EVENT_ZONE_ENTERED
+            } else {
+                EVENT_ZONE_LEFT
+            };
+            let data = json!({ "entity_id": entity_id, "zone": zone });
+            let context = event.context.clone();
+            let bus = self.home.bus();
+            bus.fire_parts(event_type, data, EventOrigin::Local, context);
         }
     }
 
@@ -387,7 +499,7 @@ impl Inner {
             if is_followed && !phone.is_followed {
                 added.push((index, phone.phone.clone()));
             } else if !is_followed && phone.is_followed {
-                phone.reports.sightings.forget();
+                phone.sightings.forget();
                 phone.shown = View::new(UNKNOWN);
                 gone.extend(phone.entity_id.clone());
             }
@@ -414,7 +526,7 @@ impl Inner {
         let count = self.known.lock().phones.len();
         for index in 0..count {
             // Not in the condition, where the lock would be held to its end.
-            let change = self.known.lock().change_of_phone(index, self);
+            let change = self.known.lock().change_of_phone(index, &self.home);
             if let Some((id, view)) = change {
                 self.show(&id, &view);
             }
@@ -426,7 +538,7 @@ impl Inner {
     fn show_people(&self) {
         let count = self.known.lock().people.len();
         for index in 0..count {
-            let change = self.known.lock().change_of_person(index, self);
+            let change = self.known.lock().change_of_person(index, &self.home);
             if let Some((id, view)) = change {
                 self.show(&id, &view);
             }
@@ -439,7 +551,8 @@ impl Inner {
             .iter()
             .map(|person| (person.entity_id.as_str(), person.state.as_str()))
             .collect();
-        for (index, zone) in self.zones.iter().enumerate() {
+        let zones = self.known.lock().zones.clone();
+        for (index, zone) in zones.iter().enumerate() {
             let view = zone.view(&people);
             let mut known = self.known.lock();
             let is_news = known.counts[index] != view;
@@ -465,11 +578,14 @@ impl Inner {
         let sun = known.sun.take().map(|(id, _)| id);
         let phones = std::mem::take(&mut known.phones);
         let people = std::mem::take(&mut known.people);
+        let zones = known.zones.clone();
+        known.news.clear();
         drop(known);
+        self.stop_listening();
         let phones = phones.into_iter().filter(|phone| phone.is_followed);
         let phones = phones.filter_map(|phone| phone.entity_id);
         let people = people.into_iter().map(|person| person.entity_id);
-        let zones = self.zones.iter().map(|zone| zone.entity_id.clone());
+        let zones = zones.iter().map(|zone| zone.entity_id.clone());
         for id in sun.into_iter().chain(phones).chain(people).chain(zones) {
             let _ = self.home.set_available(&id, false);
         }
@@ -478,6 +594,16 @@ impl Inner {
 }
 
 impl KnownPhone {
+    fn new(phone: &Phone) -> Self {
+        Self {
+            phone: phone.clone(),
+            entity_id: None,
+            is_followed: false,
+            sightings: Sightings::new(phone.consider_home),
+            shown: View::new(UNKNOWN),
+        }
+    }
+
     /// Its id as a person has it in [`Person::devices`].
     fn device(&self) -> String {
         format!("{DEVICE_TRACKER}.{}", self.phone.id)
@@ -501,81 +627,124 @@ impl Known {
     /// How long it is until the first of those who were in the network counts as
     /// gone, if nobody sees them.
     fn left(&self, running: Duration) -> Option<Duration> {
-        let phones = self.phones.iter().map(|phone| &phone.reports);
-        let reports = phones.chain(self.people.iter().map(|person| &person.reports));
-        let left = reports.filter_map(|reports| reports.sightings.left(running));
-        left.min()
+        let phones = self.phones.iter().map(|phone| &phone.sightings);
+        let all = phones.chain(self.people.iter().map(|person| &person.sightings));
+        all.filter_map(|sightings| sightings.left(running)).min()
+    }
+
+    /// Know since when the devices that other adapters show say what they say,
+    /// and forget it about those of nobody who is followed.
+    fn know_devices(&mut self, home: &Home) {
+        let clock = home.clock();
+        let (now, running) = (clock.now(), heard(clock.running()));
+        let followed = self.people.iter().filter(|one| one.person.is_followed);
+        let devices = followed.flat_map(|one| &one.person.devices);
+        let phones = &self.phones;
+        let devices: BTreeSet<&String> = devices
+            .filter(|device| !phones.iter().any(|phone| phone.is(device)))
+            .collect();
+        self.news.retain(|device, _| devices.contains(device));
+        for device in devices {
+            if self.news.contains_key(device) {
+                continue;
+            }
+            let Some(state) = home.states().get(device) else {
+                continue;
+            };
+            let heard = running - (now - state.last_updated);
+            if let Some(said) = said(state) {
+                self.news.insert(device.clone(), News { said, heard });
+            }
+        }
+    }
+
+    /// A device has this state `now`.
+    ///
+    /// It is only news if it is something else than it has said last. An adapter
+    /// that asks its device every minute gets the same answer until there is
+    /// some, and so does one that has not reached it for a while. In Home
+    /// Assistant every report of a position counts, and the device that is asked
+    /// most often has the last word about where somebody is.
+    fn hear(&mut self, state: Option<State>, now: Heard) {
+        let Some(state) = state else { return };
+        let id = state.entity_id.clone();
+        let Some(said) = said(state) else { return };
+        if self.news.get(&id).is_none_or(|news| news.said != said) {
+            self.news.insert(id, News { said, heard: now });
+        }
     }
 
     /// Note the report `seen` about `who`.
     fn note(&mut self, who: &str, seen: Seen, home: &Home) -> Result<(), PresenceError> {
         let phone = self.phones.iter_mut().find(|phone| phone.is(who));
-        let phone = phone.map(|phone| (phone.is_followed, &mut phone.reports));
+        let phone = phone.map(|phone| (phone.is_followed, &mut phone.sightings));
         let person = self.people.iter_mut().find(|one| one.entity_id == who);
-        let person = person.map(|one| (one.person.is_followed, &mut one.reports));
-        let (is_followed, reports) = phone
+        let person = person.map(|one| (one.person.is_followed, &mut one.sightings));
+        let (is_followed, sightings) = phone
             .or(person)
             .ok_or_else(|| PresenceError::Unknown(who.to_owned()))?;
         if !is_followed {
             return Err(PresenceError::NotFollowed(who.to_owned()));
         }
-        reports.sightings.note(seen, home.clock().running());
-        if matches!(seen, Seen::At { .. }) {
-            reports.heard = home.clock().now();
-        }
+        sightings.note(seen, home.clock().running());
         Ok(())
     }
 
     /// The view of a phone and its id, if the home shows another one. From now
     /// on it is what the home shows.
-    fn change_of_phone(&mut self, index: usize, inner: &Inner) -> Option<(String, View)> {
-        let clock = inner.home.clock();
+    fn change_of_phone(&mut self, index: usize, home: &Home) -> Option<(String, View)> {
         let phone = self.phones.get_mut(index)?;
-        let view = phone.reports.view(clock.running(), &inner.zones);
+        let (view, _) = view(&phone.sightings, home.clock().running(), &self.zones);
         if !phone.is_followed || view == phone.shown {
             return None;
         }
-        phone.reports.heard = clock.now();
         phone.shown = view.clone();
         Some((phone.entity_id.clone()?, view))
     }
 
     /// The same for a person.
-    fn change_of_person(&mut self, index: usize, inner: &Inner) -> Option<(String, View)> {
-        let clock = inner.home.clock();
+    fn change_of_person(&mut self, index: usize, home: &Home) -> Option<(String, View)> {
+        let running = home.clock().running();
         let person = self.people.get_mut(index)?;
-        let view = if person.person.is_followed {
-            let word = person.reports.view(clock.running(), &inner.zones);
-            if word != person.word {
-                person.reports.heard = clock.now();
-                person.word = word;
-            }
+        let now = if person.person.is_followed {
             let mut words = Words::default();
-            words.hear(None, &person.word, person.reports.heard);
+            let (own, since) = view(&person.sightings, running, &self.zones);
+            words.hear(None, &own, since);
             let mut devices = Vec::new();
             for device in &person.person.devices {
                 let phone = self.phones.iter().find(|phone| phone.is(device));
                 let id = phone.and_then(|phone| phone.entity_id.as_deref());
                 let id = id.unwrap_or(device);
                 if let Some(phone) = phone {
-                    words.hear(Some(id), &phone.shown, phone.reports.heard);
-                } else if let Some(state) = inner.home.states().get(id) {
-                    words.hear_state(state);
+                    let (_, since) = view(&phone.sightings, running, &self.zones);
+                    words.hear(Some(id), &phone.shown, since);
+                } else if let Some(state) = home.states().get(id) {
+                    let since = self.news.get(id).map_or(Heard::ZERO, |news| news.heard);
+                    words.hear_state(state, since);
                 }
                 devices.push(id.to_owned());
             }
-            words.person(&inner.zones).with("device_trackers", devices)
+            words.person(&self.zones).with("device_trackers", devices)
         } else {
             View::new(UNKNOWN)
         };
         let id = person.person.id.as_str();
-        let view = view.with("id", id).with("editable", false);
-        if view == person.shown {
+        let now = now.with("id", id).with("editable", false);
+        if now == person.shown {
             return None;
         }
-        person.shown = view.clone();
-        Some((person.entity_id.clone(), view))
+        person.shown = now.clone();
+        Some((person.entity_id.clone(), now))
     }
+}
+
+/// What a device says with this state, without the name that a person has given
+/// it. One that is not reached or not known says nothing.
+fn said(state: State) -> Option<(String, Attributes)> {
+    let mut attributes = state.attributes;
+    attributes.remove("friendly_name");
+    let is_silent = [UNKNOWN, UNAVAILABLE].contains(&state.state.as_str());
+    (!is_silent).then_some((state.state, attributes))
 }
 
 fn show(home: &Home, entity_id: &str, view: &View) -> Result<(), PresenceError> {

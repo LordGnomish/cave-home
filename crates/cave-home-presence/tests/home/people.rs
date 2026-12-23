@@ -335,6 +335,12 @@ async fn the_latest_news_of_other_adapters() -> TestResult {
         rig.home.report(device, state, gps(fix))?;
         assert_eq!(rig.state(DENIZ), expected, "{device} {fix}");
     }
+    // It was out of reach, and says again what it has said before.
+    rig.home.report(bike, "School", gps("9:04"))?;
+    rig.home.set_available(car, false)?;
+    rig.home.set_available(car, true)?;
+    rig.home.report(car, "Work", gps("9:03"))?;
+    assert_eq!(rig.state(DENIZ), "School", "it has been away");
     // Another name is no news.
     rig.home.report(bike, "School", gps("9:05"))?;
     rig.home.entities().rename(car, Some("Old car"))?;
