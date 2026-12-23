@@ -797,3 +797,20 @@ async fn the_last_word_before_a_sleep_counts() -> TestResult {
     assert_eq!(bench.state().as_deref(), Some("on"));
     bench.end().await
 }
+
+/// The network does not say what a name stands for. The runtime, which waits for
+/// its blocking work, does not wait for that.
+#[test]
+fn a_question_to_the_network_holds_up_nobody() -> TestResult {
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let (answer, question) = std::sync::mpsc::channel::<()>();
+    let begun = std::time::Instant::now();
+    runtime.block_on(async {
+        let asked = super::aside(move || question.recv_timeout(Duration::from_secs(30)));
+        assert!(asked.now_or_never().is_none());
+    });
+    drop(runtime);
+    assert!(begun.elapsed() < Duration::from_secs(20));
+    drop(answer);
+    Ok(())
+}

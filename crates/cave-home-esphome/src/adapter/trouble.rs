@@ -24,9 +24,15 @@ pub enum Trouble {
     OtherName,
     /// It is another device than the one that was written down.
     OtherDevice,
-    /// It is another device than the one that was at this address before, which
-    /// had this MAC address.
-    Replaced(MacAddress),
+    /// It is another device than the one that was at this address before.
+    Replaced {
+        before: MacAddress,
+        now: MacAddress,
+    },
+    /// The settings name it at another address.
+    Elsewhere,
+    /// It had a key when it was reached at another address.
+    KeyIsGone,
     /// The home reaches the same device at another address already.
     Twice,
     /// It does not say which device it is.
@@ -55,7 +61,9 @@ impl Trouble {
                 | Self::WrongPassword
                 | Self::OtherName
                 | Self::OtherDevice
-                | Self::Replaced(_)
+                | Self::Replaced { .. }
+                | Self::Elsewhere
+                | Self::KeyIsGone
                 | Self::Twice
                 | Self::Nameless
                 | Self::TooMany
@@ -104,12 +112,20 @@ impl Trouble {
                  alone; check its address; if you have replaced the device, write its new MAC \
                  address behind `mac` and the old one behind `replaces`"
             }
-            Self::Replaced(before) => {
+            Self::Replaced { before, now } => {
                 return format!(
                     "the device at `{host}` is another one than before, so your home leaves it \
                      alone; check the address of the device; if you have replaced it, write \
-                     `replaces: {before}` for it and start your home again"
+                     `mac: {now}` and `replaces: {before}` for it and start your home again"
                 );
+            }
+            Self::Elsewhere => {
+                "is one that you have given another address for, by its MAC address, so your home \
+                 leaves it alone here; check the addresses of the two devices"
+            }
+            Self::KeyIsGone => {
+                "had a key when your home reached it at another address, and has none here, so \
+                 your home leaves it alone; check the address and the key of the device"
             }
             Self::Twice => {
                 "is a device that your home reaches at another address already; one of the two is \

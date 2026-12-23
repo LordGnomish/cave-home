@@ -29,8 +29,13 @@ const ONE: &str = "an ESPHome device";
 const NO_KEY: &str = "is not the key of an ESPHome device, which has 44 characters and ends with \
                       `=`; copy it from the settings of the device";
 
-const AN_ADDRESS: &str = "the address of the device and nothing else, such as `192.0.2.30` \
+const AN_ADDRESS: &str = "needs the address of the device and nothing else, such as `192.0.2.30` \
                           (another port than the usual one stands behind `port`)";
+
+const NO_MAC: &str = "needs a MAC address such as `00:00:5E:00:53:21`";
+
+const WHO_REPLACES: &str =
+    "`replaces` needs the MAC address of the new device next to it, behind `mac`";
 
 const WHERE_THE_KEY_STANDS: &str = "`encryption` needs the key of the device below it: `encryption: {key: !secret key_of_the_lamp}`";
 
@@ -81,12 +86,16 @@ fn settings(section: &Section<'_>) -> Option<Vec<DeviceConfig>> {
 /// told.
 fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
     let block = node.block(ONE, section.found)?;
-    let host = block.needed("host", |node| {
-        let host = node.to_text()?.trim();
-        is_an_address(host)
-            .then(|| host.to_owned())
-            .ok_or(Expected::Said(AN_ADDRESS))
+    // Without what stands there: a password can be in an address, and a key be
+    // pasted into the line of the MAC address.
+    let host = block.field("host").and_then(|field| {
+        secret(field, section, AN_ADDRESS, |host| {
+            is_an_address(host).then(|| host.to_owned())
+        })
     });
+    if block.field("host").is_none() {
+        let _: Option<()> = block.needed("host", |_| Err(Expected::Text));
+    }
     let port = block.take("port", |node| node.to_whole(1..=65_535));
     let key = block.field("encryption").and_then(|field| {
         let Value::Fields(_) = field.value.value else {
@@ -108,13 +117,13 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
         })
     });
     let name = block.take("name", |node| node.to_text().map(str::to_owned));
-    let address_of_a_device = |name| {
-        block.take(name, |node| {
-            let expected = Expected::Said("a MAC address such as `00:00:5E:00:53:21`");
-            node.to_text()?.parse::<MacAddress>().map_err(|_| expected)
-        })
-    };
-    let (mac, replaces) = (address_of_a_device("mac"), address_of_a_device("replaces"));
+    let address_of_a_device = |field| secret(field, section, NO_MAC, |text| text.parse().ok());
+    let mac: Option<MacAddress> = block.field("mac").and_then(address_of_a_device);
+    let replaces = block.field("replaces");
+    if let Some(field) = replaces.filter(|_| block.field("mac").is_none()) {
+        section.found.problem(&field.place, WHO_REPLACES);
+    }
+    let replaces = replaces.and_then(address_of_a_device);
     block.finish();
     let mut device = DeviceConfig::new(host?);
     if let Some(port) = port.and_then(|port| u16::try_from(port).ok()) {
@@ -212,7 +221,7 @@ mod tests {
             (
                 "\n  - host: ''",
                 "line 2: `host` needs the address of the device and nothing else, such as \
-                 `192.0.2.30` (another port than the usual one stands behind `port`), not ``",
+                 `192.0.2.30` (another port than the usual one stands behind `port`)",
             ),
             (
                 "\n  - host: a\n    port: 70000",
@@ -220,7 +229,17 @@ mod tests {
             ),
             (
                 "\n  - host: a\n    mac: garage",
-                "line 3: `mac` needs a MAC address such as `00:00:5E:00:53:21`, not `garage`",
+                "line 3: `mac` needs a MAC address such as `00:00:5E:00:53:21`",
+            ),
+            (
+                "\n  - host: http://home:chairs@192.0.2.30",
+                "line 2: `host` needs the address of the device and nothing else, such as \
+                 `192.0.2.30` (another port than the usual one stands behind `port`)",
+            ),
+            (
+                "\n  - host: a\n    replaces: 00:00:5E:00:53:21",
+                "line 3: `replaces` needs the MAC address of the new device next to it, behind \
+                 `mac`",
             ),
             (
                 "\n  - host: a\n    adress: b",

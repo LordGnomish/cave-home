@@ -194,6 +194,27 @@ async fn a_bell_rings() -> TestResult {
         });
         assert_eq!(hub.attributes(id), expected);
     }
+    // Somebody rings and rings. Each time counts for the rules.
+    let mut changes = 0;
+    let (count, mut counted) = tokio::sync::mpsc::unbounded_channel();
+    let ring = move |_: &cave_home_hub::Event| {
+        let _ = count.send(());
+    };
+    let bus = hub.home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", std::sync::Arc::new(ring));
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        node.says(&EventResponse {
+            key: 1,
+            event_type: "hold".into(),
+            device_id: 0,
+        });
+    }
+    while changes < 20 {
+        crate::support::within("a ring", counted.recv()).await?;
+        changes += 1;
+    }
+    last = hub.state(id).ok_or("no state")?;
     let (mut setup, address) = node.unplug().await?;
     // Such a device does not tell what was.
     setup.states.clear();

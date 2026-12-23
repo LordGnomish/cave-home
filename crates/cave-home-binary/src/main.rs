@@ -25,7 +25,6 @@ use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::pairing;
 use cave_home_binary::server::{self, RuntimeConfig};
-use cave_home_binary::shutdown;
 use cave_home_binary::version::BuildInfo;
 
 fn main() -> ExitCode {
@@ -210,7 +209,6 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
         ),
     }
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
-    shutdown::leave(runtime);
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,

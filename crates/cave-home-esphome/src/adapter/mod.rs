@@ -57,7 +57,8 @@
 //! at that address that wants to go on in the clear is left alone. So is
 //! another device than the one that has been there before, by its MAC address,
 //! until the hub starts again. Two devices of this home can swap their
-//! addresses, though. A password goes out when the device has said who it is.
+//! addresses, though, unless their settings name them or have a password for
+//! them. A password goes out when the device has said who it is.
 //!
 //! After 20 seconds of quiet a device is asked whether it is there, and 90
 //! seconds later it is given up. After an attempt that failed the hub waits 2,
@@ -126,7 +127,8 @@ pub struct DeviceConfig {
     pub mac: Option<MacAddress>,
     /// The MAC address of the device that this one stands in for, because that
     /// one is broken say. Its entities keep their ids, their names and their
-    /// rooms for as long as this is set.
+    /// rooms for as long as this is set. It counts only together with
+    /// [`mac`](Self::mac), so that no other device is taken for it.
     pub replaces: Option<MacAddress>,
 }
 
@@ -142,6 +144,11 @@ impl DeviceConfig {
             mac: None,
             replaces: None,
         }
+    }
+
+    /// The device that this one stands in for, if it is known which one this is.
+    fn stands_in_for(&self) -> Option<MacAddress> {
+        self.mac.and(self.replaces)
     }
 }
 
@@ -189,7 +196,7 @@ impl Esphome {
             }
         }
         let (stop, stopped) = watch::channel(());
-        let claims = Arc::new(Claims::default());
+        let claims = Arc::new(Claims::of(&devices));
         let devices = devices.into_iter().enumerate();
         let devices = devices.map(move |(number, config)| {
             let network = Network {

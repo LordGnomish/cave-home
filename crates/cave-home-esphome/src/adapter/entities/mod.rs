@@ -130,6 +130,11 @@ impl Kind {
 pub struct ThingKey(Kind, u32, u32);
 
 impl ThingKey {
+    /// Whether it is something that happens, and not how something is.
+    pub const fn is_event(self) -> bool {
+        matches!(self.0, Kind::Event)
+    }
+
     /// The thing that `state` is about.
     pub const fn of(state: &State) -> Self {
         match state {

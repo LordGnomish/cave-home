@@ -18,11 +18,12 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
+use std::net::ToSocketAddrs;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 /// How long a device may take to take a connection. It may be starting.
@@ -68,16 +69,55 @@ impl Dial for Network {
     type Stream = TcpStream;
 
     async fn dial(&self) -> io::Result<TcpStream> {
-        let stream = TcpStream::connect((&*self.host, self.port)).await?;
+        let (host, port) = (self.host.clone(), self.port);
+        // The system may ask the network for the address of a name, and that can
+        // take its time.
+        let places = move || (&*host, port).to_socket_addrs().map(Vec::from_iter);
+        let places = aside(places).await??;
+        let stream = TcpStream::connect(&*places).await?;
         // A command is one small packet, and somebody waits for it.
         stream.set_nodelay(true)?;
         Ok(stream)
     }
 }
 
-/// The devices that have been reached since the start, by which task, and
-/// whether they are connected.
-pub type Claims = Mutex<HashMap<MacAddress, Claim>>;
+/// What `work` returns, on a thread of its own.
+///
+/// The end of the program waits for all blocking work of the runtime, because
+/// some of that writes files. For an answer from the network nobody has to wait.
+async fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> io::Result<T> {
+    let (tell, told) = oneshot::channel();
+    std::thread::Builder::new().spawn(move || {
+        // Nobody may be waiting any more.
+        let _ = tell.send(work());
+    })?;
+    told.await.map_err(io::Error::other)
+}
+
+/// Which task a device belongs to.
+#[derive(Default)]
+pub struct Claims {
+    /// The devices that the settings name, by their addresses, and the place of
+    /// the entry in the list. They belong to that one alone.
+    named: HashMap<MacAddress, usize>,
+    /// Those that have been reached since the start.
+    reached: Mutex<HashMap<MacAddress, Claim>>,
+}
+
+impl Claims {
+    pub fn of(devices: &[DeviceConfig]) -> Self {
+        let mut named = HashMap::new();
+        for (number, device) in devices.iter().enumerate() {
+            for mac in device.mac.into_iter().chain(device.stands_in_for()) {
+                named.entry(mac).or_insert(number);
+            }
+        }
+        Self {
+            named,
+            ..Self::default()
+        }
+    }
+}
 
 /// A device belongs to the task that has reached it for as long as it is
 /// connected. After that it can be found at the address of another one: the
@@ -86,6 +126,8 @@ pub type Claims = Mutex<HashMap<MacAddress, Claim>>;
 pub struct Claim {
     number: usize,
     is_there: bool,
+    /// Whether it has been spoken to with its key.
+    has_key: bool,
 }
 
 /// The adapter or the home has been stopped.
@@ -196,7 +238,11 @@ impl<D: Dial> Device<D> {
         };
         self.is_expected(&greeting)?;
         self.claim(mac)?;
-        self.mac = Some(mac);
+        if self.mac.replace(mac).is_some_and(|before| before != mac) {
+            // What the home wants of the one before is not for this one.
+            self.line = Arc::default();
+            self.place.is_for_another(self.line.clone());
+        }
         Ok((channel, introduction))
     }
 
@@ -204,7 +250,7 @@ impl<D: Dial> Device<D> {
     fn identity(&self, mac: MacAddress) -> Identity {
         Identity {
             mac,
-            known_as: self.config.replaces.unwrap_or(mac),
+            known_as: self.config.stands_in_for().unwrap_or(mac),
         }
     }
 
@@ -215,8 +261,9 @@ impl<D: Dial> Device<D> {
         let own = Claim {
             number: self.number,
             is_there: true,
+            has_key: self.config.key.is_some(),
         };
-        let mut claims = self.claims.lock();
+        let mut claims = self.claims.reached.lock();
         let is_with_another = |name| {
             let claim: Option<&Claim> = claims.get(name);
             claim.is_some_and(|claim| claim.is_there && claim.number != self.number)
@@ -231,7 +278,7 @@ impl<D: Dial> Device<D> {
 
     /// The device is not connected any more.
     fn let_go(&self) {
-        for claim in self.claims.lock().values_mut() {
+        for claim in self.claims.reached.lock().values_mut() {
             claim.is_there &= claim.number != self.number;
         }
     }
@@ -239,20 +286,37 @@ impl<D: Dial> Device<D> {
     /// Whether this is the device that belongs here, as far as it has said.
     fn is_expected(&self, greeting: &Greeting) -> Result<(), Trouble> {
         let mac: Option<MacAddress> = greeting.mac.as_ref().and_then(|mac| mac.parse().ok());
-        if let Some((mac, before)) = mac.zip(self.mac).filter(|(mac, before)| mac != before) {
-            if self.config.mac.is_some() {
-                return Err(Trouble::OtherDevice);
-            }
-            // One that was at another address of this home is no stranger.
-            if !self.claims.lock().contains_key(&mac) {
-                return Err(Trouble::Replaced(before));
-            }
+        if let Some(mac) = mac {
+            self.is_right(mac)?;
         }
         let named = greeting.name.as_ref().zip(self.config.name.as_ref());
         if named.is_some_and(|(name, expected)| name != expected) {
             return Err(Trouble::OtherName);
         }
         Ok(())
+    }
+
+    /// Whether the device `mac` belongs here.
+    fn is_right(&self, mac: MacAddress) -> Result<(), Trouble> {
+        if self.config.mac.is_some_and(|right| right != mac) {
+            return Err(Trouble::OtherDevice);
+        }
+        let entry = self.claims.named.get(&mac);
+        if entry.is_some_and(|entry| *entry != self.number) {
+            return Err(Trouble::Elsewhere);
+        }
+        let known = self.claims.reached.lock().get(&mac).copied();
+        if self.config.key.is_none() && known.is_some_and(|claim| claim.has_key) {
+            return Err(Trouble::KeyIsGone);
+        }
+        match self.mac.filter(|before| *before != mac) {
+            // One that was at another address of this home is no stranger. A
+            // password is for one device alone, though.
+            Some(before) if known.is_none() || self.config.password.is_some() => {
+                Err(Trouble::Replaced { before, now: mac })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Everything the device and the home want of each other, until the

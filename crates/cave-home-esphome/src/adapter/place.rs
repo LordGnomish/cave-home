@@ -34,6 +34,9 @@ pub struct Place {
     things: HashMap<ThingKey, Shown>,
     /// What has changed and is not shown yet, and when it will be.
     held: HashMap<ThingKey, Instant>,
+    /// What belongs to devices that were here before. It is away when nobody is
+    /// there to look for them any more.
+    others: Vec<OwnEntity>,
     /// Whether the log says that two things cannot be told apart, or that some
     /// are not shown.
     is_said_alike: bool,
@@ -47,13 +50,22 @@ impl Place {
             line,
             things: HashMap::new(),
             held: HashMap::new(),
+            others: Vec::new(),
             is_said_alike: false,
             is_said_unknown: false,
         }
     }
 
-    /// The device at `host`, which is `who`, has introduced itself. The home has exactly
-    /// what it does from now on: what it does not do any more is removed.
+    /// Another device than before is here, and is reached by `line`.
+    pub fn is_for_another(&mut self, line: Arc<Line>) {
+        self.line = line;
+        self.held.clear();
+        let things = self.things.drain();
+        self.others.extend(things.map(|(_, shown)| shown.own));
+    }
+
+    /// The device at `host`, which is `who`, has introduced itself. The home has
+    /// exactly what it does from now on: what it does not do any more is removed.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
@@ -140,7 +152,8 @@ impl Place {
         shown.thing.hears(state);
         let now = Instant::now();
         let begins = shown.lasts_until.max(now);
-        if begins > now + AHEAD {
+        // Each press counts for the rules, however fast they come.
+        if begins > now + AHEAD && !key.is_event() {
             self.held.insert(key, begins - AHEAD);
             return Ok(());
         }
@@ -238,9 +251,10 @@ impl Place {
 
     /// Nobody speaks for the device any more.
     pub fn leave(&self) {
-        for shown in self.things.values() {
+        let things = self.things.values().map(|shown| &shown.own);
+        for own in things.chain(&self.others) {
             // The home may have stopped before.
-            let _ = shown.own.set_available(false);
+            let _ = own.set_available(false);
         }
     }
 

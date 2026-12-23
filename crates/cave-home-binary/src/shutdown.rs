@@ -4,24 +4,11 @@
 //! Shutdown is the bring-up plan reversed: the household-facing surfaces stop
 //! first (so nothing new arrives), then the pillars, then the core, the broker,
 //! and finally the orchestration layer that hosts them all. This is **pure
-//! planning** but for [`leave`] — the actual stop calls + signal handling live in
+//! planning** — the actual stop calls + signal handling live in
 //! [`server`](crate::server) / [`supervisor`](crate::supervisor).
 
 use crate::Component;
 use crate::bootstrap::Plan;
-use std::time::Duration;
-use tokio::runtime::Runtime;
-
-/// How long the end waits for what the system is still busy with.
-const LAST: Duration = Duration::from_secs(1);
-
-/// Ends `runtime`.
-///
-/// Everything that belongs to the home has stopped by then. What may be left is a question to the system that takes its time, for an address
-/// in the network say, and nobody wants the answer any more.
-pub fn leave(runtime: Runtime) {
-    runtime.shutdown_timeout(LAST);
-}
 
 /// An ordered graceful-shutdown plan (the bring-up order, reversed).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,32 +48,12 @@ impl ShutdownPlan {
 mod tests {
     use super::*;
     use crate::config::{Config, ConfigLayer};
-    use std::time::Instant;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn hub_plan() -> Result<Plan, Box<dyn std::error::Error>> {
         let cfg = Config::from_layers(&[ConfigLayer::defaults()])?;
         Ok(Plan::compute(&cfg)?)
-    }
-
-    /// The name server of the home does not answer.
-    #[test]
-    fn a_question_nobody_answers_does_not_hold_up_the_end() -> TestResult {
-        let runtime = Runtime::new()?;
-        let (answer, question) = std::sync::mpsc::channel::<()>();
-        runtime.spawn_blocking(move || question.recv_timeout(Duration::from_secs(30)));
-        // It has begun, and what is not blocked is done.
-        std::thread::sleep(Duration::from_millis(50));
-        let begun = Instant::now();
-        leave(runtime);
-        assert!(
-            begun.elapsed() < Duration::from_secs(10),
-            "{:?}",
-            begun.elapsed()
-        );
-        drop(answer);
-        Ok(())
     }
 
     #[test]

@@ -237,7 +237,10 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
     })
     .await?;
     assert!(
-        line.contains("write `replaces: 00:00:5E:00:53:28` for it and start your home again"),
+        line.contains(
+            "write `mac: 00:00:5E:00:53:2A` and `replaces: 00:00:5E:00:53:28` for it and start \
+             your home again"
+        ),
         "{line}"
     );
     assert_eq!(hub.state(PLUG).as_deref(), Some("unavailable"));
@@ -390,6 +393,7 @@ async fn a_device_that_stands_in_for_another_one() -> TestResult {
     first.stop().await;
     let all = hub.home.entities().get(id).ok_or("it is gone")?;
 
+    config.mac = Some("00:00:5E:00:53:52".parse()?);
     config.replaces = Some("00:00:5E:00:53:51".parse()?);
     let second = Esphome::start(vec![config.clone()], hub.home.clone())?;
     hub.until_it_is(id, "unknown").await?;
@@ -409,7 +413,7 @@ async fn a_device_that_stands_in_for_another_one() -> TestResult {
     let (log, _listening) = Log::new();
     let third = Esphome::start(vec![config, at(&old)], hub.home.clone())?;
     let line = log.line(1).await?;
-    assert!(line.contains("at another address already"), "{line}");
+    assert!(line.contains("given another address for"), "{line}");
     third.stop().await;
     hub.stop().await
 }
@@ -419,13 +423,6 @@ async fn a_device_that_stands_in_for_another_one() -> TestResult {
 #[tokio::test]
 async fn two_devices_swap_their_addresses() -> TestResult {
     let scratch = Scratch::new()?;
-    let device = |name: &str, mac: &str| {
-        let switch = ListEntitiesSwitchResponse {
-            key: 1,
-            ..ListEntitiesSwitchResponse::default()
-        };
-        Setup::new(name, name, mac).with(&switch)
-    };
     let one = device("pump", "00:00:5E:00:53:53").plug_in().await?;
     let two = device("fan", "00:00:5E:00:53:54").plug_in().await?;
     let hub = Hub::start(&scratch, vec![at(&one), at(&two)])?;
@@ -447,5 +444,225 @@ async fn two_devices_swap_their_addresses() -> TestResult {
         assert!(node.is_told::<SwitchCommandRequest>().await?.state, "{id}");
         hub.until_it_is(id, "on").await?;
     }
+    hub.stop().await
+}
+
+/// A device with one switch, which has the same number on each of them.
+fn device(name: &str, mac: &str) -> Setup {
+    let switch = ListEntitiesSwitchResponse {
+        key: 1,
+        ..ListEntitiesSwitchResponse::default()
+    };
+    Setup::new(name, name, mac).with(&switch)
+}
+
+const VALVE: &str = "00:00:5E:00:53:61";
+const FAN: &str = "00:00:5E:00:53:62";
+
+/// Two devices that the home has reached, both without power now, and where
+/// they were.
+async fn reached(
+    hub: &Hub,
+    one: Node,
+    two: Node,
+) -> Result<[(Setup, std::net::SocketAddr); 2], TestError> {
+    one.is_heard().await?;
+    two.is_heard().await?;
+    let both = [one.unplug().await?, two.unplug().await?];
+    let is_away = |hub: &Hub| {
+        let mut ids = hub.ids().into_iter();
+        ids.all(|id| hub.state(&id).as_deref() == Some("unavailable"))
+    };
+    hub.until("both are away", is_away).await?;
+    Ok(both)
+}
+
+/// The valve sleeps, and the router gives its address to the fan. An order for
+/// the valve goes to the valve or fails.
+#[tokio::test]
+async fn an_order_is_for_the_device_it_names() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut valve = device("valve", VALVE).being(&is(false));
+    valve.info.has_deep_sleep = true;
+    let (valve, fan) = (valve.plug_in().await?, device("fan", FAN).plug_in().await?);
+    let hub = Hub::start(&scratch, vec![at(&valve), at(&fan)])?;
+    hub.until_it_is("switch.valve", "off").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let (fan, other) = fan.unplug().await?;
+    let (valve, address) = valve.goes().await?;
+    hub.until_it_is("switch.fan", "unavailable").await?;
+    let mut fan = fan.plug_in_at(address).await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+
+    let on = serde_json::json!({});
+    assert_eq!(hub.state("switch.valve").as_deref(), Some("off"));
+    let refused = hub
+        .refused("switch.turn_on", "switch.valve", on.clone())
+        .await?;
+    assert!(refused.contains("it is asleep"), "{refused}");
+    assert_eq!(fan.commands_left(), 0);
+    hub.call("switch.turn_on", "switch.fan", on.clone()).await?;
+    assert!(fan.is_told::<SwitchCommandRequest>().await?.state);
+
+    // It wakes up at the other address.
+    let mut valve = valve.plug_in_at(other).await?;
+    valve.is_heard().await?;
+    hub.call("switch.turn_on", "switch.valve", on).await?;
+    assert!(valve.is_told::<SwitchCommandRequest>().await?.state);
+    assert_eq!(fan.commands_left(), 0);
+    hub.stop().await
+}
+
+/// Nobody looks for the valve any more when the adapter has stopped.
+#[tokio::test]
+async fn a_device_whose_address_has_gone_is_away_after_the_stop() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut valve = device("valve", VALVE).being(&is(false));
+    valve.info.has_deep_sleep = true;
+    let (valve, fan) = (valve.plug_in().await?, device("fan", FAN).plug_in().await?);
+    let mut hub = Hub::start(&scratch, vec![at(&valve), at(&fan)])?;
+    hub.until_it_is("switch.valve", "off").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let (fan, _) = fan.unplug().await?;
+    let (_, address) = valve.goes().await?;
+    hub.until_it_is("switch.fan", "unavailable").await?;
+    let _fan = fan.plug_in_at(address).await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    hub.stop_adapter().await?;
+    assert_eq!(hub.state("switch.valve").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// Only the board that a person has named stands in for the old one, whoever is
+/// at its address when the home starts.
+#[tokio::test]
+async fn another_device_does_not_stand_in_for_the_old_one() -> TestResult {
+    let old = "00:00:5E:00:53:63".parse()?;
+    // With the address of the new one, and without it.
+    for (mac, line) in [
+        (
+            Some("00:00:5E:00:53:64".parse()?),
+            "has another MAC address",
+        ),
+        (None, ""),
+    ] {
+        let (log, _listening) = Log::new();
+        let scratch = Scratch::new()?;
+        let fan = device("fan", FAN).plug_in().await?;
+        let hub = Hub::start(&scratch, vec![at(&fan)])?;
+        hub.until_it_is("switch.fan", "unknown").await?;
+        let known = hub.home.entities().get("switch.fan");
+        let config = DeviceConfig {
+            mac,
+            replaces: Some(old),
+            ..at(&fan)
+        };
+        let mut hub = hub;
+        hub.stop_adapter().await?;
+        let second = Esphome::start(vec![config], hub.home.clone())?;
+        if line.is_empty() {
+            hub.until_it_is("switch.fan", "unknown").await?;
+        } else {
+            let said = log.line(1).await?;
+            assert!(said.contains(line), "{said}");
+        }
+        assert_eq!(hub.ids(), ["switch.fan"]);
+        assert_eq!(hub.home.entities().get("switch.fan"), known);
+        second.stop().await;
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// The heater is named by its own entry. The other entry does not take it in,
+/// also if the two have swapped their addresses.
+#[tokio::test]
+async fn a_device_with_an_entry_of_its_own_belongs_to_that() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let (heater, old) = ("00:00:5E:00:53:65", "00:00:5E:00:53:66");
+    let one = device("heater", heater).plug_in().await?;
+    let two = device("fan", FAN).plug_in().await?;
+    let named = DeviceConfig {
+        mac: Some(heater.parse()?),
+        replaces: Some(old.parse()?),
+        ..at(&one)
+    };
+    let hub = Hub::start(&scratch, vec![named, at(&two)])?;
+    hub.until_it_is("switch.heater", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let [(one, _), (_, second)] = reached(&hub, one, two).await?;
+    let one = one.plug_in_at(second).await?;
+    within("the line", async {
+        while !log
+            .lines()
+            .iter()
+            .any(|line| line.contains("given another address for"))
+        {
+            a_moment().await;
+        }
+    })
+    .await?;
+    assert_eq!(hub.ids().len(), 2, "{:?}", hub.ids());
+    assert_eq!(one.listeners(), 0);
+    hub.stop().await
+}
+
+/// A device that has been reached with its key is not taken in without one.
+#[tokio::test]
+async fn a_key_is_not_given_up_with_an_exchange() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let key = [7; 32];
+    let one = device("valve", VALVE).with_key(key).plug_in().await?;
+    let two = device("fan", FAN).plug_in().await?;
+    let hub = Hub::start(&scratch, vec![with_key(&one, key), at(&two)])?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let [_, (_, second)] = reached(&hub, one, two).await?;
+    let without = device("valve", VALVE).plug_in_at(second).await?;
+    within("the line", async {
+        while !log
+            .lines()
+            .iter()
+            .any(|line| line.contains("had a key when"))
+        {
+            a_moment().await;
+        }
+    })
+    .await?;
+    assert_eq!(without.listeners(), 0);
+    assert_eq!(hub.state("switch.valve").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// Without a MAC address or a name in its settings nobody can tell whom a
+/// password is for, so it stays with the device that was there first.
+#[tokio::test]
+async fn a_password_stays_with_its_device() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let one = device("valve", VALVE).plug_in().await?;
+    let two = device("fan", FAN).plug_in().await?;
+    let with_password = DeviceConfig {
+        password: Some("open please".to_owned().into()),
+        ..at(&one)
+    };
+    let hub = Hub::start(&scratch, vec![with_password, at(&two)])?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    let [(_, first), (two, _)] = reached(&hub, one, two).await?;
+    let two = two.plug_in_at(first).await?;
+    within("the line", async {
+        while !log
+            .lines()
+            .iter()
+            .any(|line| line.contains("is another one than before"))
+        {
+            a_moment().await;
+        }
+    })
+    .await?;
+    assert_eq!(two.listeners(), 0);
     hub.stop().await
 }

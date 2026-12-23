@@ -151,7 +151,7 @@ ours     = "src/adapter/entities/{shown,commands}.rs, event in mod.rs. The state
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/repairs.py, manager.py::async_replace_device — a new board stands in for another one, and its entities stay what they are"
-ours     = "src/adapter/entities/naming.rs::Identity, DeviceConfig::replaces. A person writes down the address of the old one, and that stays in the settings: the home goes on knowing the device by it"
+ours     = "src/adapter/entities/naming.rs::Identity, DeviceConfig::replaces. A person writes down the addresses of both, and that stays in the settings: the home goes on knowing the device by the old one, and takes no other device for it"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 
