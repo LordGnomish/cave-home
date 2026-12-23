@@ -153,8 +153,9 @@ impl Home {
     ///
     /// Everything the home has started ends, wherever it is, and what has
     /// changed last is written. From then on every change is
-    /// [`Refused::Stopped`]; what the home knew can still be read. A second
-    /// stop waits for the first and does nothing.
+    /// [`Refused::Stopped`]; what the home knew can still be read. Another home
+    /// can start with the data folder. A second stop waits for the first and
+    /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
     /// [`Control::command`] say: it would end that task as well, and wait for
