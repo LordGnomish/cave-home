@@ -159,9 +159,15 @@ impl Node {
             Value::Fields(fields) => fields.as_slice(),
             Value::Nothing => &[],
             _ => {
+                // Which one, the line says. A person may have written anything
+                // there, also what is nobody's business.
+                let stands_there = match (&self.origin, &self.value) {
+                    (None, Value::Text { .. }) => "a text".to_owned(),
+                    _ => self.shown(),
+                };
                 let what = format!(
-                    "{} stands where {what} is expected; it needs fields with a name and a colon",
-                    self.shown()
+                    "{stands_there} stands where {what} is expected; it needs fields with a name \
+                     and a colon"
                 );
                 found.problem(&self.place, what);
                 return None;
