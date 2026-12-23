@@ -7,12 +7,13 @@
 //! held while the home is told something, because whoever hears of it may ask
 //! the helper again.
 
+use crate::acting::Wait;
 use crate::calls::{Targets, split};
 use crate::config::{Config, Thing};
-use crate::kinds::{Act, Data, Done, Due, Helper, KINDS, Kind, Service};
+use crate::kinds::{Data, Done, Due, Helper, KINDS, Kind, Service};
 use crate::memory::Memory;
 use crate::when::{Now, Zone};
-use crate::{HelpersError, acting, saving, scene};
+use crate::{HelpersError, acting, saving, scene, script};
 use cave_home_automation::HassResult;
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::{ServiceCall, ServiceResponse, service_handler};
@@ -56,7 +57,7 @@ pub struct Helpers {
 pub struct Running {
     pub home: Home,
     zone: Zone,
-    tasks: Handle,
+    pub tasks: Handle,
     /// By the id they are written down with, `timer.bath` say.
     units: Mutex<BTreeMap<String, Arc<Unit>>>,
     memory: Arc<Memory>,
@@ -71,7 +72,7 @@ pub struct Unit {
     /// Its id in the home, in nearly every case the same.
     pub entity_id: String,
     pub thing: Mutex<Thing>,
-    helper: Mutex<Box<dyn Helper>>,
+    pub helper: Mutex<Box<dyn Helper>>,
     alarm: Mutex<Option<Alarm>>,
 }
 
@@ -197,7 +198,7 @@ impl Helpers {
             self.running.home.services().remove(scene::DOMAIN, service);
         }
         for unit in self.running.all() {
-            *unit.alarm.lock() = None;
+            self.running.end(&unit);
         }
     }
 }
@@ -265,10 +266,21 @@ impl Running {
         }
     }
 
+    /// `unit` waits for nothing any more, and nothing of it goes on.
+    fn end(&self, unit: &Unit) {
+        *unit.alarm.lock() = None;
+        unit.helper.lock().end();
+        if unit.is_of(script::DOMAIN) {
+            self.home
+                .services()
+                .remove(script::DOMAIN, &unit.thing.lock().key);
+        }
+    }
+
     /// Remove `unit` from the home for good.
     pub fn remove(&self, unit: &Unit) {
         self.units.lock().remove(&unit.id);
-        *unit.alarm.lock() = None;
+        self.end(unit);
         if let Err(error) = self.home.remove_entity(&unit.entity_id) {
             tracing::warn!(target: "cave_home_helpers", "{error}");
         }
@@ -316,6 +328,9 @@ impl Running {
             alarm: Mutex::default(),
         });
         self.units.lock().insert(id, unit.clone());
+        if unit.is_of(script::DOMAIN) {
+            self.offer_script(&unit);
+        }
         self.tell(&unit, done, &Context::new());
     }
 
@@ -335,7 +350,7 @@ impl Running {
     }
 
     /// Tell the home what has become of `unit`. The turn is ours.
-    fn tell(self: &Arc<Self>, unit: &Arc<Unit>, done: Done, context: &Context) {
+    pub fn tell(self: &Arc<Self>, unit: &Arc<Unit>, done: Done, context: &Context) {
         let (shown, due) = {
             let helper = unit.helper.lock();
             (done.write.then(|| helper.shown()), helper.due())
@@ -437,10 +452,10 @@ impl Running {
         service: &Service,
         call: &ServiceCall,
     ) -> HassResult<ServiceResponse> {
-        let mut acts = Vec::new();
-        let served = self.serve(kind, service, call, &mut acts);
+        let mut waits = Vec::new();
+        let served = self.serve(kind, service, call, &mut waits);
         let mut failed: Vec<String> = Vec::new();
-        for answer in join_all(acts.into_iter().map(|act| self.act(act, &call.context))).await {
+        for answer in join_all(waits).await {
             failed.extend(answer.err().map(|error| error.to_string()));
         }
         let answer = served?;
@@ -456,21 +471,37 @@ impl Running {
         kind: &Kind,
         service: &Service,
         call: &ServiceCall,
-        acts: &mut Vec<Act>,
+        waits: &mut Vec<Wait>,
     ) -> HassResult<ServiceResponse> {
         let (targets, data) = split(&call.data).map_err(HassError::msg)?;
         let data = (service.check)(&data).map_err(HassError::msg)?;
         let (mut answers, mut failed) = (Map::new(), Vec::new());
         self.in_turn(|| {
             for unit in self.meant(kind, service, &targets) {
-                let served = unit.helper.lock().serve(service.name, &data, &self.now());
+                let served = {
+                    let (mut helper, now) = (unit.helper.lock(), self.now());
+                    if kind.domain == script::DOMAIN {
+                        helper.serve_for(&call.context.id, service.name, &now)
+                    } else {
+                        helper.serve(service.name, &data, &now)
+                    }
+                };
                 match served {
                     Ok(mut done) => {
                         if let Some(answer) = done.answer.take() {
                             answers.insert(unit.entity_id.clone(), answer);
                         }
-                        acts.extend(done.act.take());
+                        if done.ends_caller {
+                            // The run that calls has ended, and does not get
+                            // beyond this.
+                            waits.push(Box::pin(async {
+                                tokio::task::yield_now().await;
+                                Ok(())
+                            }));
+                        }
+                        let act = done.act.take();
                         self.tell(&unit, done, &call.context);
+                        waits.extend(act.and_then(|act| self.act(&unit, act, &call.context)));
                     }
                     Err(why) => failed.push(format!("{}: {why}", unit.entity_id)),
                 }

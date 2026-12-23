@@ -219,7 +219,7 @@ fn text(name: &str, line: usize, node: &Node, found: &mut Findings) -> Option<St
     }
 }
 
-fn tagged(tag: &str) -> String {
+pub fn tagged(tag: &str) -> String {
     format!(
         "`{}` cannot be used here yet; write out what belongs here",
         cut(tag)

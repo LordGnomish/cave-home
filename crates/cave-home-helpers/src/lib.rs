@@ -14,6 +14,8 @@ mod reader;
 mod running;
 mod saving;
 mod scene;
+mod script;
+mod steps;
 mod value;
 mod when;
 mod yaml;

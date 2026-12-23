@@ -19,12 +19,13 @@ pub mod timer;
 use crate::config::Thing;
 use crate::problem::Findings;
 use crate::reader::Block;
-use crate::scene;
 use crate::when::Now;
 use crate::yaml::Node;
+use crate::{scene, script};
 use cave_home_hub::Attributes;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
+use tokio::task::AbortHandle;
 
 /// The data of a call of a service, by name.
 pub type Data = Map<String, Value>;
@@ -60,7 +61,7 @@ pub struct Service {
     pub answers: bool,
 }
 
-pub static KINDS: [Kind; 10] = [
+pub static KINDS: [Kind; 11] = [
     boolean::KIND,
     button::KIND,
     counter::KIND,
@@ -68,6 +69,7 @@ pub static KINDS: [Kind; 10] = [
     number::KIND,
     scene::KIND,
     schedule::KIND,
+    script::KIND,
     select::KIND,
     text::KIND,
     timer::KIND,
@@ -83,6 +85,7 @@ pub enum Settings {
     Number(number::Settings),
     Scene(scene::Settings),
     Schedule(schedule::Settings),
+    Script(script::Settings),
     Select(select::Settings),
     Text(text::Settings),
     Timer(timer::Settings),
@@ -99,6 +102,7 @@ impl Settings {
             Self::Number(settings) => Box::new(number::Number::new(settings)),
             Self::Scene(settings) => Box::new(scene::Scene::new(settings)),
             Self::Schedule(settings) => Box::new(schedule::Schedule::new(settings)),
+            Self::Script(settings) => Box::new(script::Script::new(settings)),
             Self::Select(settings) => Box::new(select::Select::new(settings)),
             Self::Text(settings) => Box::new(text::Text::new(settings)),
             Self::Timer(settings) => Box::new(timer::Timer::new(settings)),
@@ -115,7 +119,7 @@ pub struct Saved {
 }
 
 /// What has become of something.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct Done {
     /// The state is to be written, even if it is the same.
     pub write: bool,
@@ -126,10 +130,12 @@ pub struct Done {
     pub answer: Option<Value>,
     /// What is to be done in the home now that it has been written.
     pub act: Option<Act>,
+    /// Whether this has ended what the call may come from.
+    pub ends_caller: bool,
 }
 
 /// Something that takes time, so that it is not done in one turn.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Act {
     /// Bring entities into a state.
     Reach {
@@ -137,6 +143,8 @@ pub enum Act {
         /// How many seconds that may take.
         transition: Option<f64>,
     },
+    /// Run the steps of a script.
+    Run(script::Run),
 }
 
 impl Done {
@@ -164,6 +172,12 @@ pub trait Helper: Send {
     /// It cannot do that, for this reason. Nothing has changed then.
     fn serve(&mut self, service: &str, data: &Data, now: &Now) -> Result<Done, String>;
 
+    /// The same for one who tells the calls that belong together, by the id of
+    /// their context.
+    fn serve_for(&mut self, _context: &str, service: &str, now: &Now) -> Result<Done, String> {
+        self.serve(service, &Data::new(), now)
+    }
+
     /// When it wants to be told the time.
     fn due(&self) -> Option<Due> {
         None
@@ -173,6 +187,20 @@ pub trait Helper: Send {
     fn ring(&mut self, _now: &Now) -> Done {
         Done::default()
     }
+
+    /// The run `number` that it has asked for is `task`. Returns whether there
+    /// still is such a run.
+    fn started(&mut self, _number: u64, _task: AbortHandle) -> bool {
+        false
+    }
+
+    /// The run `number` is over.
+    fn ended(&mut self, _number: u64) -> Done {
+        Done::default()
+    }
+
+    /// The home has it no more, and nothing of it goes on.
+    fn end(&mut self) {}
 }
 
 /// A moment something waits for.
