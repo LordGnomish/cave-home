@@ -198,7 +198,7 @@ impl AccessSide {
 
         // Without a sensor nobody knows whether the door is closed.
         let sensor = format!("{id}-access_door_dps");
-        let is_known = self.shown.id(SENSOR, &sensor).is_some();
+        let is_known = self.shown.is_known(SENSOR, &sensor);
         if is_known || door.position != DoorPosition::Unknown {
             self.shown
                 .add(thing(SENSOR, &sensor, part(Part::Opening)), || None)?;

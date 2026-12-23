@@ -4,6 +4,7 @@
 use super::hands::Hands;
 use super::protect::ProtectWire;
 use crate::error::UnifiError;
+use cave_home_hub::OwnEntity;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,23 +40,14 @@ pub enum PictureError {
     NoAnswer,
 }
 
-/// A camera at the console.
-pub struct Lens(String);
-
-impl Lens {
-    pub fn new(id: &str) -> Self {
-        Self(id.to_owned())
-    }
-}
-
 /// Pictures of the moment, for whoever shows the cameras of the home. A clone
 /// is the same.
 #[derive(Clone)]
 pub struct Pictures {
     wire: Option<Arc<ProtectWire>>,
     hands: Hands,
-    /// By entity id.
-    lenses: Arc<Mutex<HashMap<String, Lens>>>,
+    /// What each camera of the console is in the home, by its id there.
+    cameras: Arc<Mutex<HashMap<String, OwnEntity>>>,
 }
 
 impl Pictures {
@@ -63,12 +55,21 @@ impl Pictures {
         Self {
             wire,
             hands,
-            lenses: Arc::default(),
+            cameras: Arc::default(),
         }
     }
 
-    pub(super) fn has(&self, entity_id: String, lens: Lens) {
-        self.lenses.lock().insert(entity_id, lens);
+    /// The home has the camera `id` of the console.
+    pub(super) fn has(&self, id: &str, own: OwnEntity) {
+        self.cameras.lock().insert(id.to_owned(), own);
+    }
+
+    /// The id at the console of the camera that has this entity id now.
+    fn camera(&self, entity_id: &str) -> Option<String> {
+        let cameras = self.cameras.lock();
+        let mut cameras = cameras.iter();
+        let found = cameras.find(|(_, own)| own.id().as_deref() == Some(entity_id));
+        found.map(|(id, _)| id.clone())
     }
 
     /// What the camera with this entity id, `camera.front_door` say, sees now.
@@ -76,7 +77,7 @@ impl Pictures {
     /// # Errors
     /// The home has no such camera, or there is no picture of it now.
     pub async fn take(&self, entity_id: &str) -> Result<Picture, PictureError> {
-        let camera = self.lenses.lock().get(entity_id).map(|lens| lens.0.clone());
+        let camera = self.camera(entity_id);
         let (Some(camera), Some(wire)) = (camera, self.wire.clone()) else {
             return Err(PictureError::NoCamera(entity_id.to_owned()));
         };

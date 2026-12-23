@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home has of a console.
 
-use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, Refused};
+use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,14 +19,16 @@ pub struct Thing {
 
 /// The things of one platform in the home.
 pub struct Shown {
-    pub home: Home,
+    home: Home,
     platform: &'static str,
     /// By domain and unique id.
     entities: BTreeMap<(&'static str, String), Entity>,
 }
 
 struct Entity {
-    id: String,
+    /// The way to tell the home about it, and about nothing else that may have
+    /// its entity id one day.
+    own: OwnEntity,
     /// What the home was told when it was added last.
     name: String,
     device: Option<DeviceInfo>,
@@ -46,18 +48,14 @@ impl Shown {
         }
     }
 
-    /// The unique ids of `domain` that the home knows of this platform, also
-    /// from before this start.
-    pub fn known(&self, domain: &str) -> Vec<String> {
-        let entities = self.home.entities().list().into_iter();
-        entities
-            .filter(|entity| entity.platform == self.platform && entity.domain == domain)
-            .map(|entity| entity.unique_id)
-            .collect()
+    /// Whether the home knows this thing, also from before this start.
+    pub fn is_known(&self, domain: &str, unique_id: &str) -> bool {
+        let mut own = self.home.own_entities(self.platform).into_iter();
+        own.any(|own| own.domain() == domain && own.unique_id() == unique_id)
     }
 
-    /// Have the home know `thing`. Returns its entity id, `None` if the home
-    /// does not take it.
+    /// Have the home know `thing`. Returns the way to tell the home about it,
+    /// `None` if the home does not take it.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
@@ -65,16 +63,19 @@ impl Shown {
         &mut self,
         thing: Thing,
         control: impl FnOnce() -> Option<Arc<dyn Control>>,
-    ) -> Result<Option<String>, Refused> {
+    ) -> Result<Option<OwnEntity>, Refused> {
         let key = (thing.domain, thing.unique_id);
-        let before = self.entities.get(&key);
-        if let Some(entity) = before
-            .filter(|entity| entity.name == thing.name && entity.device == thing.device)
-            // Somebody may have removed it from the home.
-            .filter(|entity| self.home.entities().get(&entity.id).is_some())
-        {
-            return Ok(Some(entity.id.clone()));
-        }
+        let before = match self.entities.remove(&key) {
+            // Somebody has removed it from the home, which knows nothing of it
+            // any more: neither how it was nor what has happened.
+            Some(entity) if entity.own.id().is_none() => None,
+            Some(entity) if entity.name == thing.name && entity.device == thing.device => {
+                let own = entity.own.clone();
+                self.entities.insert(key, entity);
+                return Ok(Some(own));
+            }
+            before => before,
+        };
         let new = NewEntity {
             platform: self.platform.to_owned(),
             unique_id: key.1.clone(),
@@ -82,27 +83,26 @@ impl Shown {
             name: thing.name.clone(),
             device: thing.device.clone(),
         };
-        let id = match self.home.add_entity(new, control()) {
-            Ok(id) => id,
+        let own = match self.home.add(new, control()) {
+            Ok(own) => own,
             Err(Refused::Stopped) => return Err(Refused::Stopped),
             Err(error) => {
                 tracing::error!(target: "cave_home_unifi", "`{}` is left out: {error}", thing.name);
                 return Ok(None);
             }
         };
-        let before = self.entities.remove(&key).filter(|entity| entity.id == id);
         let (reported, happened) = before
             .map(|entity| (entity.reported, entity.happened))
             .unwrap_or_default();
         let entity = Entity {
-            id: id.clone(),
+            own: own.clone(),
             name: thing.name,
             device: thing.device,
             reported,
             happened,
         };
         self.entities.insert(key, entity);
-        Ok(Some(id))
+        Ok(Some(own))
     }
 
     /// Report how a thing is, if that is something new.
@@ -124,7 +124,7 @@ impl Shown {
         if entity.reported.as_ref() == Some(&new) {
             return Ok(());
         }
-        let told = self.home.report(&entity.id, state, new.1.clone());
+        let told = entity.own.report(state, new.1.clone());
         entity.reported = Some(new);
         self.unless_removed(&key, told)
     }
@@ -182,7 +182,7 @@ impl Shown {
         // It does not come back with something that has happened before: a rule
         // would take that for something new, and has no way to tell.
         entity.happened = None;
-        let told = self.home.set_available(&entity.id, false);
+        let told = entity.own.set_available(false);
         self.unless_removed(&key, told)
     }
 
@@ -204,16 +204,10 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn remove(&mut self, domain: &'static str, unique_id: &str) -> Result<(), Refused> {
         let removed = self.entities.remove(&(domain, unique_id.to_owned()));
-        match removed.map(|entity| self.home.remove_entity(&entity.id)) {
+        match removed.map(|entity| entity.own.remove()) {
             Some(Err(Refused::Stopped)) => Err(Refused::Stopped),
             _ => Ok(()),
         }
-    }
-
-    /// The entity ids of this platform that are there now.
-    pub fn id(&self, domain: &'static str, unique_id: &str) -> Option<&str> {
-        let entity = self.entities.get(&(domain, unique_id.to_owned()))?;
-        Some(&entity.id)
     }
 
     /// An error only if the home has stopped. If it does not know the entity

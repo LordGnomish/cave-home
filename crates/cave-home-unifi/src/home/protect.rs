@@ -14,7 +14,7 @@ use super::console::Station;
 use super::hands::Hands;
 use super::line::{Ears, Next, Side, Wire};
 use super::memory::{Before, Memory};
-use super::pictures::{Lens, Pictures};
+use super::pictures::Pictures;
 use super::refusal;
 use super::shown::{Shown, Thing, attributes};
 use super::words::{Language, Part, one_line};
@@ -288,9 +288,9 @@ impl ProtectSide {
         };
         let language = self.language;
         let picture = format!("{}_0", view.address);
-        let entity = self.shown.add(view.camera(&picture), || None)?;
-        if let Some(entity) = entity {
-            self.pictures.has(entity, Lens::new(id));
+        let own = self.shown.add(view.camera(&picture), || None)?;
+        if let Some(own) = own {
+            self.pictures.has(id, own);
         }
         if let Some(state) = view.picture.filter(|_| view.is_connected) {
             let more = json!({
@@ -320,7 +320,7 @@ impl ProtectSide {
         let bell = format!("{}_doorbell", view.address);
         // With a key the console does not say which camera is a doorbell. One
         // that has rung is one.
-        if view.is_doorbell || self.shown.known(EVENT).contains(&bell) {
+        if view.is_doorbell || self.shown.is_known(EVENT, &bell) {
             self.shown
                 .add(view.thing(EVENT, &bell, Part::Doorbell, language), || None)?;
             if view.is_connected {
