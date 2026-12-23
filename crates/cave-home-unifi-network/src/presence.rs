@@ -85,20 +85,20 @@ impl Stay {
     /// `silent_for` ago. Something that old says nothing new.
     pub fn heard_of(&mut self, now: Duration, silent_for: Duration, delay: Duration) {
         if silent_for <= delay {
-            self.until = Some(now + delay);
+            self.until = Some(now.saturating_add(delay));
         }
     }
 
     /// The phone has connected, or has gone from one access point to another.
     pub fn connected(&mut self, now: Duration, delay: Duration) {
-        self.until = Some(now + delay);
+        self.until = Some(now.saturating_add(delay));
     }
 
     /// The phone has disconnected, or nobody could hear it for a while because
     /// the network was away. If it was at home, it has the whole delay to come
     /// back.
     pub fn may_be_leaving(&mut self, now: Duration, delay: Duration) {
-        self.until = self.until.map(|_| now + delay);
+        self.until = self.until.map(|_| now.saturating_add(delay));
     }
 
     /// Whether the phone is at home.

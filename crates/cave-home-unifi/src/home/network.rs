@@ -57,6 +57,10 @@ const AT_HOME: [&str; 12] = [
 ];
 const ALWAYS: [&str; 3] = ["mac", "name", "oui"];
 
+/// The longest delay before a phone has left. Whoever was not heard of for a day
+/// is somewhere else.
+pub const LONGEST_AWAY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
 type Fields = Map<String, Value>;
 
 /// What the home knows a phone by, and the switch for a device.
@@ -200,13 +204,14 @@ pub struct NetworkSide {
 impl NetworkSide {
     pub fn new(
         home: Home,
-        settings: NetworkSettings,
+        mut settings: NetworkSettings,
         language: Language,
         memory: Arc<Memory>,
         wire: Arc<NetworkWire>,
         hands: Hands,
         look: Arc<Notify>,
     ) -> Self {
+        settings.away_after = settings.away_after.min(LONGEST_AWAY_AFTER);
         let mut clients = BTreeMap::<MacAddress, Client>::new();
         let name = |device: &Device| {
             one_line(&device.name).unwrap_or_else(|| nameless(device.address, language))

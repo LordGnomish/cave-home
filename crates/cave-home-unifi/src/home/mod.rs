@@ -87,6 +87,7 @@ mod words;
 pub use access::MAX_DOORS;
 pub use address::{MacAddress, NoMacAddress};
 pub use memory::{FILE_NAME, remembered_certificate};
+pub use network::LONGEST_AWAY_AFTER;
 pub use pictures::{Picture, PictureError, Pictures};
 pub use protect::MAX_CAMERAS;
 pub use report::{LineStatus, Trouble};
@@ -181,7 +182,8 @@ pub struct NetworkSettings {
     /// be anything that somebody carries, and also a device with a cable. The
     /// home follows nobody else, and nobody at all if this is empty.
     pub follow: Vec<Device>,
-    /// How long a phone may be silent before it has left.
+    /// How long a phone may be silent before it has left: [`LONGEST_AWAY_AFTER`] at
+    /// most.
     pub away_after: Duration,
     /// The devices that can be paused: the tablet of a child.
     pub pausable: Vec<Device>,
