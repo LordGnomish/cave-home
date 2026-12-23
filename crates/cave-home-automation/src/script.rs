@@ -155,7 +155,7 @@ impl Script {
     /// turn: it goes as far as its first wait.
     pub(crate) fn begin(&self, home: &ScriptContext) -> Ahead {
         let mut ahead = Ahead::default();
-        ahead.go_through(&self.sequence, home);
+        ahead.go_through(&self.sequence, &self.name, home);
         ahead
     }
 
@@ -170,6 +170,7 @@ impl Script {
         is_over: Arc<AtomicBool>,
     ) -> HassResult<()> {
         let mut run = Run {
+            name: &self.name,
             home,
             context,
             ahead,
@@ -195,23 +196,23 @@ pub struct Ahead {
 impl Ahead {
     /// Goes through `steps` up to the first that takes time. Returns whether
     /// there is none: the run goes on behind them then.
-    fn go_through(&mut self, steps: &[Action], home: &ScriptContext) -> bool {
+    fn go_through(&mut self, steps: &[Action], name: &str, home: &ScriptContext) -> bool {
         steps.iter().all(|step| match step {
             Action::WaitForTrigger {
                 trigger,
                 timeout_ms,
             } => {
-                self.wait = Some(Wait::begin(trigger, *timeout_ms, home));
+                self.wait = Some(Wait::begin(trigger, *timeout_ms, name, home));
                 false
             }
             Action::If { .. } | Action::Choose { .. } => {
                 let way = way(step, home);
                 self.ways.push_back(way);
-                self.go_through(steps_on(way, step), home)
+                self.go_through(steps_on(way, step), name, home)
             }
             // The first time around, and no further.
             Action::Repeat { count, sequence } if *count > 0 => {
-                self.go_through(sequence, home);
+                self.go_through(sequence, name, home);
                 false
             }
             Action::Repeat { .. } => true,
@@ -251,6 +252,7 @@ fn steps_on(way: usize, step: &Action) -> &[Action] {
 
 /// A script while it runs.
 struct Run<'a> {
+    name: &'a str,
     home: &'a ScriptContext,
     context: &'a Context,
     ahead: Ahead,
@@ -269,7 +271,7 @@ impl Run<'_> {
     }
 
     fn step<'a>(&'a mut self, step: &'a Action) -> BoxFuture<'a, HassResult<()>> {
-        let home = self.home;
+        let (name, home) = (self.name, self.home);
         Box::pin(async move {
             match step {
                 Action::Service {
@@ -301,8 +303,8 @@ impl Run<'_> {
                     if wait.is_none() {
                         // In its turn, so that nothing changes between its look
                         // at the states and the moment from which it listens.
-                        let mut begin = || wait = Some(Wait::begin(trigger, *timeout_ms, home));
-                        home.bus.in_turn(&mut begin);
+                        let begin = || Wait::begin(trigger, *timeout_ms, name, home);
+                        home.bus.in_turn(&mut || wait = Some(begin()));
                     }
                     match wait {
                         Some(wait) => wait?.end().await,
@@ -327,13 +329,21 @@ impl Run<'_> {
 }
 
 /// A step that waits for a trigger, and goes on when it fires.
-struct Waiting(Mutex<Option<oneshot::Sender<()>>>);
+struct Waiting {
+    /// That of the script.
+    name: String,
+    go_on: Mutex<Option<oneshot::Sender<()>>>,
+}
 
 impl Follower for Waiting {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
     fn start(self: Arc<Self>, _context: Context) {
         // Take the sender out first so the lock is released before the waiter
         // is woken.
-        let sender = self.0.lock().take();
+        let sender = self.go_on.lock().take();
         if let Some(send) = sender {
             let _ = send.send(());
         }
@@ -349,9 +359,17 @@ struct Wait {
 }
 
 impl Wait {
-    fn begin(trigger: &Trigger, timeout_ms: Option<u64>, home: &ScriptContext) -> HassResult<Self> {
-        let (tx, fired) = oneshot::channel::<()>();
-        let waiting = Arc::new(Waiting(Mutex::new(Some(tx))));
+    fn begin(
+        trigger: &Trigger,
+        timeout_ms: Option<u64>,
+        name: &str,
+        home: &ScriptContext,
+    ) -> HassResult<Self> {
+        let (go_on, fired) = oneshot::channel::<()>();
+        let waiting = Arc::new(Waiting {
+            name: name.to_owned(),
+            go_on: Mutex::new(Some(go_on)),
+        });
         let timeout = timeout_ms.map(Duration::from_millis);
         Ok(Self {
             fired,

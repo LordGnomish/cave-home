@@ -106,6 +106,10 @@ struct Rule {
 }
 
 impl Follower for Rule {
+    fn name(&self) -> &str {
+        &self.id
+    }
+
     /// A rule that is turned off watches as well: what changes in the
     /// meantime is no news when it is turned on again.
     fn is_on(&self) -> bool {
@@ -273,12 +277,11 @@ impl AutomationEngine {
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
         let id = config.id.clone();
-        let name = config.alias.clone().unwrap_or_else(|| id.clone());
         let triggers = config.triggers.clone();
         let rule = Arc::new(Rule {
             id: id.clone(),
             conditions: config.conditions.clone(),
-            script: Script::new(name, config.actions.clone()),
+            script: Script::new(id.clone(), config.actions.clone()),
             home: self.home(),
             automation: RwLock::new(Automation {
                 enabled: config.enabled,

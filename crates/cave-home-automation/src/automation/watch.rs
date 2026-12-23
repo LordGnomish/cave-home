@@ -27,6 +27,9 @@ use crate::template::{Template, is_yes};
 
 /// Who follows a trigger: a rule, or a step of one that waits for it.
 pub trait Follower: Send + Sync {
+    /// The id of the rule, for the log.
+    fn name(&self) -> &str;
+
     /// Whether anything can start it at the moment. While nothing can, the
     /// trigger begins no wait.
     fn is_on(&self) -> bool {
@@ -80,6 +83,7 @@ impl Attached {
             bus.clone(),
             follower,
         ));
+        watch.look();
         let (listener, alarm) = if let Some(times) = times {
             let watch = watch.clone();
             let ring = move || watch.bus.in_turn(&mut || watch.is_time());
@@ -149,8 +153,11 @@ struct Watch {
     memory: Mutex<Memory>,
 }
 
+#[derive(Default)]
 struct Memory {
     armed: bool,
+    /// The log says already that there is no answer.
+    is_told: bool,
     /// The state that has to last.
     state: Option<String>,
     /// What the template said last.
@@ -160,9 +167,10 @@ struct Memory {
     is_over: bool,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum Answer {
     /// It has not been asked since the watch began.
+    #[default]
     NotYet,
     Error,
     Text(String),
@@ -208,7 +216,6 @@ impl Waits {
 }
 
 impl Watch {
-    /// Begins to watch, with the states of this moment.
     fn new(
         trigger: Trigger,
         lasting: Duration,
@@ -220,20 +227,6 @@ impl Watch {
             Trigger::Template { value_template } => Some(Template::new(value_template, sm.clone())),
             _ => None,
         };
-        let armed = match (&trigger, &template) {
-            (
-                Trigger::NumericState {
-                    entity_id,
-                    above,
-                    below,
-                },
-                _,
-            ) => sm
-                .get(entity_id)
-                .is_some_and(|s| is_within(&s.state, *above, *below) == Some(false)),
-            (_, Some(template)) => template.render_bool(&Value::Null).is_ok_and(|holds| !holds),
-            _ => true,
-        };
         Self {
             trigger,
             template,
@@ -241,13 +234,48 @@ impl Watch {
             sm,
             bus,
             follower,
-            memory: Mutex::new(Memory {
-                armed,
-                state: None,
-                answer: Answer::NotYet,
-                waits: Waits::default(),
-                is_over: false,
-            }),
+            memory: Mutex::default(),
+        }
+    }
+
+    /// Looks whether it holds at this moment. An entity without a state says
+    /// nothing, and that is no error: its device may come later.
+    fn look(&self) {
+        let holds = match (&self.trigger, &self.template) {
+            (
+                Trigger::NumericState {
+                    entity_id,
+                    above,
+                    below,
+                },
+                _,
+            ) => {
+                let state = self.sm.get(entity_id);
+                state.map(|s| is_within(entity_id, &s.state, *above, *below))
+            }
+            (_, Some(template)) => Some(template.render_bool(&Value::Null)),
+            _ => None,
+        };
+        let mut memory = self.memory.lock();
+        match holds {
+            Some(Ok(holds)) => memory.armed = !holds,
+            Some(Err(error)) => self.tell(&mut memory, &error),
+            None => {}
+        }
+        drop(memory);
+    }
+
+    /// Says in the log that there is no answer, once until there is one again:
+    /// a template is asked at every change in the home. Nobody looks for the
+    /// reason why a rule does nothing that is turned off.
+    fn tell(&self, memory: &mut Memory, error: &HassError) {
+        if self.follower.is_on() && !std::mem::replace(&mut memory.is_told, true) {
+            tracing::warn!(
+                target: "cave_home_automation::triggers",
+                automation = self.follower.name(),
+                %error,
+                "a trigger has no answer and starts nothing until it has one"
+            );
         }
     }
 
@@ -380,15 +408,18 @@ impl Watch {
             return ENDS;
         }
         match self.matches(event) {
-            Ok(true) => Verdict {
-                ends: false,
-                fires: std::mem::replace(&mut memory.armed, false),
-            },
-            Ok(false) => {
-                memory.armed = true;
+            Ok(holds) => {
+                memory.is_told = false;
+                let armed = std::mem::replace(&mut memory.armed, !holds);
+                Verdict {
+                    ends: !holds,
+                    fires: holds && armed,
+                }
+            }
+            Err(error) => {
+                self.tell(memory, &error);
                 ENDS
             }
-            Err(_) => ENDS,
         }
     }
 
@@ -400,9 +431,13 @@ impl Watch {
             return Verdict::NOTHING;
         };
         let variables = serde_json::to_value(event).unwrap_or(Value::Null);
-        let answer = template
-            .render(&variables)
-            .map_or(Answer::Error, Answer::Text);
+        let answer = match template.render(&variables) {
+            Ok(text) => Answer::Text(text),
+            Err(error) => {
+                self.tell(memory, &error);
+                Answer::Error
+            }
+        };
         if answer == memory.answer {
             return Verdict::NOTHING;
         }
@@ -410,6 +445,7 @@ impl Watch {
         let Answer::Text(text) = &memory.answer else {
             return Verdict::NOTHING;
         };
+        memory.is_told = false;
         let holds = is_yes(text);
         let armed = std::mem::replace(&mut memory.armed, !holds);
         Verdict {

@@ -149,15 +149,7 @@ impl Condition {
                 entity_id,
                 above,
                 below,
-            } => {
-                let s = known(sm, entity_id)?;
-                is_within(&s.state, *above, *below).ok_or_else(|| {
-                    HassError::ConditionError(format!(
-                        "entity {entity_id} state '{}' is not numeric",
-                        s.state
-                    ))
-                })
-            }
+            } => is_within(entity_id, &known(sm, entity_id)?.state, *above, *below),
             Self::Template { value_template } => {
                 let rendered = Template::new(value_template, sm.clone()).render(&Value::Null)?;
                 Ok(rendered.trim().eq_ignore_ascii_case("true"))
