@@ -2,7 +2,7 @@
 //! The zones of the home, who is in them, and in which one a position is
 //! (`components/zone/__init__.py`, release 2026.5.2).
 
-use crate::seen::Position;
+use crate::seen::{Heard, Position};
 use crate::view::{HOME, LATITUDE, LONGITUDE, NOT_HOME, UNAVAILABLE, UNKNOWN, View};
 use cave_home_automation::place::Circle;
 use serde_json::Value;
@@ -120,6 +120,8 @@ fn position_of(state: &Value) -> Result<Option<Position>, Nowhere> {
     let value = state.get("state").and_then(Value::as_str);
     let is_known = value.is_some_and(|value| ![UNKNOWN, UNAVAILABLE].contains(&value));
     Ok(is_known.then(|| Position {
+        // Nobody compares it with another one.
+        heard: Heard::ZERO,
         point,
         accuracy: attribute(crate::view::GPS_ACCURACY).unwrap_or(0.0),
     }))

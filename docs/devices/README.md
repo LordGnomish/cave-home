@@ -13,6 +13,7 @@ its name leads there.
 | [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
+| [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
 | Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
@@ -22,6 +23,8 @@ its name leads there.
 | Devices with [ESPHome](esphome.md) | `esphome:` |
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
+| [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
+| Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | What has happened | `recorder:` |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
