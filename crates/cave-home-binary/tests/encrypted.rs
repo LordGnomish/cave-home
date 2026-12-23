@@ -416,7 +416,9 @@ fn a_port_that_cannot_be_opened_does_not_take_the_page_away() -> TestResult {
         .spawn()?;
     let output = process.stdout.take().ok_or("no output")?;
     let mut lines = BufReader::new(output).lines().map_while(Result::ok);
-    let said = lines.find(|line| line.contains("is corrected"));
+    // It says it before it says where the page is.
+    let said = lines
+        .find(|line| line.contains("is corrected") || line.contains("the page of your home is at"));
     process.kill()?;
     process.wait()?;
     let said = said.ok_or("it says nothing about the port")?;
