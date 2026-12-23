@@ -269,16 +269,31 @@ fn a_move_that_waits(disk: &TestDisk) -> Result<History, Box<dyn std::error::Err
 }
 
 #[test]
-fn a_day_is_not_closed_with_two_that_have_the_same_id() -> TestResult {
+fn files_are_not_put_together_when_an_id_means_two_things_in_them() -> TestResult {
     let disk = TestDisk::default();
-    let history = a_move_that_waits(&disk)?;
-    let now = START + 5 * DAY + HOUR;
-    history.record(&[change("sensor.first", START + 2 * DAY + HOUR, "7")]);
-    assert!(history.tidy(now, false).is_err());
+    let history = a_full_disk(&disk)?;
+    disk.set_room(None);
+    // Enough for a file of its own each time, before the day is over.
+    let from = START + 4 * DAY + 2 * HOUR;
+    let fill = |part: i64, state: &str| {
+        let at = from + part * 1_000;
+        history.record(&[change("sensor.first", at, state)]);
+        let many = (0..70).map(|n| change("sensor.bath", at + n, &n.to_string()));
+        history.record(&many.collect::<Vec<_>>());
+        history.save()
+    };
+    fill(0, "1")?;
+    history.tidy(from, false)?;
+    disk.refuse(Some(&format!("detail-{}-", START.div_euclid(DAY) + 1)));
+    assert!(history.rename("sensor.first", "sensor.third").is_err());
+    for part in 1..12 {
+        fill(part, "7")?;
+        assert!(history.tidy(from + HOUR, false).is_err());
+    }
     disk.refuse(None);
-    history.tidy(now, false)?;
-    assert_eq!(told(&history, "sensor.first"), ["7"]);
-    assert_eq!(told(&history, "sensor.third"), ["1"; 6]);
+    history.tidy(from + HOUR, false)?;
+    assert_eq!(told(&history, "sensor.first"), ["7"; 11]);
+    assert_eq!(told(&history, "sensor.third"), ["1"; 5]);
     Ok(())
 }
 
@@ -465,8 +480,8 @@ fn a_history_is_not_taken_out_before_every_file_was_read() -> TestResult {
     history.record(&[change("light.guest", START + DAY + 2 * HOUR, "")]);
     history.tidy(START + 4 * DAY + HOUR, false)?;
     drop(history);
-    // The disk does not read the file of the second day at the start.
-    let unread = format!("detail-{}-", START.div_euclid(DAY) + 1);
+    // The disk does not read the files of the second day at the start.
+    let unread = format!("-{}-", START.div_euclid(DAY) + 1);
     disk.set_broken(Some(&unread));
     let history = open(&disk)?;
     assert!(history.remove("sensor.first").is_err());
