@@ -49,6 +49,17 @@ impl Client {
         })
     }
 
+    /// [`Self::connect`] as somebody who takes few bytes before reading them.
+    pub async fn connect_with_little_room(address: SocketAddr) -> Result<Self, TestError> {
+        let socket = TcpSocket::new_v4()?;
+        socket.set_recv_buffer_size(4096)?;
+        socket.bind(SocketAddr::new(address.ip(), 0))?;
+        Ok(Self {
+            stream: within("a connection", socket.connect(address)).await??,
+            read: Vec::new(),
+        })
+    }
+
     pub async fn send(&mut self, bytes: impl AsRef<[u8]>) -> TestResult {
         Ok(within("sending", self.stream.write_all(bytes.as_ref())).await??)
     }
@@ -124,6 +135,19 @@ impl Client {
         let body = self.exactly(length.parse()?).await?;
         answer.body = String::from_utf8(body)?;
         Ok(answer)
+    }
+
+    /// The next part of a body that comes in parts, `None` at its end
+    /// (RFC 9112, section 7.1).
+    pub async fn part(&mut self) -> Result<Option<String>, TestError> {
+        let length = String::from_utf8(self.until(b"\r\n").await?)?;
+        let part = self.exactly(usize::from_str_radix(&length, 16)?).await?;
+        self.until(b"\r\n").await?;
+        Ok(if part.is_empty() {
+            None
+        } else {
+            Some(String::from_utf8(part)?)
+        })
     }
 
     /// Wait until the other side closes the connection, and return what came
