@@ -471,7 +471,8 @@ impl ProtectSide {
         let kind = camera["type"].as_str().unwrap_or_default();
         Some(View {
             is_connected: camera["state"] == "CONNECTED",
-            picture: (camera["isVideoReady"] != json!(false)).then_some(if is("isRecording") {
+            // One without its lens sees nothing.
+            picture: (features["lensType"] != "none").then_some(if is("isRecording") {
                 "recording"
             } else {
                 "idle"
