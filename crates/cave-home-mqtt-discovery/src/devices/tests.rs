@@ -311,3 +311,105 @@ fn announcements_become_what_they_become_in_home_assistant() -> TestResult {
     assert!(topic_matches("a/+", "a/b") && cases.len() > 200);
     Ok(())
 }
+
+/// An announcement of a plug at `topic`, with more in it.
+fn plug(room: &mut Room, name: &str, more: Value) -> TestResult {
+    let mut says = json!({
+        "command_topic": "set", "state_topic": "state", "name": name, "unique_id": name,
+    });
+    if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+        says.extend(more);
+    }
+    let topic = format!("homeassistant/switch/{name}/config");
+    room.say(&topic, &says.to_string(), false)
+}
+
+#[test]
+fn nothing_is_due_while_there_is_nothing_to_do() -> TestResult {
+    let folder = Folder::new("quiet")?;
+    let mut room = Room::new(folder.home()?);
+    plug(&mut room, "a", json!({}))?;
+    room.say("state", "ON", false)?;
+    assert_eq!(room.devices.next_moment(), None);
+    // More than the home is told at once: the rest is due later, once.
+    for _ in 0..100 {
+        room.say("state", "OFF", false)?;
+        room.say("state", "ON", false)?;
+    }
+    room.say("state", "OFF", false)?;
+    assert!(room.home.states().is_state("switch.a", "on"));
+    assert_eq!(room.devices.next_moment(), Some(room.now.0 + EACH));
+    room.wait(EACH)?;
+    assert_eq!(room.devices.next_moment(), None);
+    assert!(room.home.states().is_state("switch.a", "off"));
+    // Something was added to the home. That is looked at once.
+    room.devices.has_changed(room.now.0);
+    room.devices.has_changed(room.now.0);
+    assert_eq!(room.devices.next_moment(), Some(room.now.0 + SOON));
+    room.wait(SOON)?;
+    assert_eq!(room.devices.next_moment(), None);
+    // It says something that ends, and is gone before.
+    let topic = "homeassistant/binary_sensor/b/config";
+    let motion = r#"{"state_topic": "b", "off_delay": 5, "expire_after": 9}"#;
+    room.say(topic, motion, false)?;
+    room.say("b", "ON", false)?;
+    let five = Some(room.now.0 + Duration::from_secs(5));
+    assert_eq!(room.devices.next_moment(), five);
+    room.say(topic, "", false)?;
+    assert_eq!(room.devices.next_moment(), None);
+    Ok(())
+}
+
+#[test]
+fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
+    let folder = Folder::new("attributes")?;
+    let mut room = Room::new(folder.home()?);
+    let long = "x".repeat(500);
+    let device = json!({ "identifiers": "1", "name": format!("a\n{long}"), "model": long });
+    plug(
+        &mut room,
+        "a",
+        json!({ "json_attributes_topic": "more", "device": device }),
+    )?;
+    let devices = room.home.devices().list();
+    let device = devices.first().ok_or("no device")?;
+    let lengths = [&device.name, &device.model].map(|text| text.as_ref().map(String::len));
+    assert_eq!(lengths, [Some(64), Some(64)]);
+    let id = room.devices.by_entity_id.keys().next().cloned();
+    let id = id.ok_or("no entity")?;
+    let count = |room: &Room| {
+        let state = room.home.states().get(&id);
+        state.map_or(0, |state| state.attributes.len())
+    };
+    let own = count(&room);
+    let many: Map<String, Value> = (0..1000).map(|n| (format!("a{n}"), json!(n))).collect();
+    room.say("more", &json!(many).to_string(), false)?;
+    assert_eq!(count(&room), own + 128);
+    let large = json!({ "a": "x".repeat(10_000), "b": "x".repeat(10_000) });
+    room.say("more", &large.to_string(), false)?;
+    assert_eq!(count(&room), own + 1);
+    // A message that is too long is not looked at.
+    room.say("state", "ON", false)?;
+    room.say("state", &format!("OFF{}", " ".repeat(MAX_MESSAGE)), false)?;
+    room.devices.hear("state", &[0xff, 0xfe], false, room.now)?;
+    assert!(room.home.states().is_state(&id, "on"));
+    Ok(())
+}
+
+/// A thousand things do not share one topic, nor do all of them have
+/// wildcards.
+#[test]
+fn a_topic_has_so_many_listeners() -> TestResult {
+    let folder = Folder::new("listeners")?;
+    let mut room = Room::new(folder.home()?);
+    for number in 0..260 {
+        plug(&mut room, &format!("p{number}"), json!({}))?;
+    }
+    assert_eq!(room.home.entities().list().len(), 256);
+    for number in 0..70 {
+        let topic = json!({ "state_topic": format!("w{number}/+") });
+        plug(&mut room, &format!("w{number}"), topic)?;
+    }
+    assert_eq!(room.home.entities().list().len(), 256 + 64);
+    Ok(())
+}
