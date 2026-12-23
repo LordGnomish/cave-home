@@ -130,41 +130,44 @@ impl Known {
     /// not taken, and neither is a part that says nothing.
     pub fn is_now(&mut self, mut news: Fields) {
         news.retain(|_, part| part.is_object());
-        if let Value::Object(status) = &mut self.status {
-            let is_new = |name: &&String| !status.contains_key(*name);
-            if status.len() + news.keys().filter(is_new).count() <= PARTS {
-                overlay(status, news);
-            }
+        if let Some(status) = self.room_for(&news) {
+            overlay(status, news);
         }
+    }
+
+    /// The status, if it does not get too many parts with `news`.
+    fn room_for(&mut self, news: &Fields) -> Option<&mut Fields> {
+        let status = self.status.as_object_mut()?;
+        let is_new = |name: &&String| !status.contains_key(*name);
+        let count = status.len() + news.keys().filter(is_new).count();
+        (count <= PARTS).then_some(status)
     }
 
     /// Take the whole status of some parts: what one of them does not name any
     /// more is over. An error is named only while there is one.
-    pub fn is_wholly(&mut self, news: Fields) {
-        if let Value::Object(status) = &mut self.status {
-            for (name, _) in news.iter().filter(|(_, part)| part.is_object()) {
-                if let Some(known) = status.get_mut(name) {
-                    *known = Value::Object(Fields::new());
-                }
-            }
+    pub fn is_wholly(&mut self, mut news: Fields) {
+        news.retain(|_, part| part.is_object());
+        if let Some(status) = self.room_for(&news) {
+            status.extend(news);
         }
-        self.is_now(news);
     }
 
     /// Know the components that `before` had, where the device has not said
     /// anything else about them.
     pub fn keep_extra(&mut self, before: &Self) {
-        for key in before.extra.iter().filter(|key| !self.extra.contains(*key)) {
+        for key in &before.extra {
+            if self.extra.len() >= PARTS {
+                return;
+            }
+            if self.extra.contains(key) {
+                continue;
+            }
+            self.extra.push(key.clone());
             for (all, known) in [
                 (&mut self.config, &before.config),
                 (&mut self.status, &before.status),
             ] {
                 all[key.as_str()] = known[key.as_str()].clone();
-            }
-        }
-        for key in &before.extra {
-            if !self.extra.contains(key) {
-                self.extra.push(key.clone());
             }
         }
     }
