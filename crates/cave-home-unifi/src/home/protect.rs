@@ -16,7 +16,6 @@ use super::line::{Ears, Next, Side, Wire};
 use super::memory::{Before, Memory};
 use super::pictures::{Lens, Pictures};
 use super::refusal;
-use super::services::{Way, Ways};
 use super::shown::{Shown, Thing, attributes};
 use super::words::{Language, Part, one_line};
 use crate::error::{Result, UnifiError};
@@ -194,7 +193,6 @@ pub struct ProtectSide {
     memory: Arc<Memory>,
     wire: Arc<ProtectWire>,
     hands: Hands,
-    ways: Ways,
     pictures: Pictures,
     shown: Shown,
     watch: Watch,
@@ -258,7 +256,6 @@ impl ProtectSide {
         memory: Arc<Memory>,
         wire: Arc<ProtectWire>,
         hands: Hands,
-        ways: Ways,
         pictures: Pictures,
     ) -> Self {
         Self {
@@ -266,7 +263,6 @@ impl ProtectSide {
             memory,
             wire,
             hands,
-            ways,
             pictures,
             shown: Shown::new(home, PLATFORM),
             watch: Watch::default(),
@@ -342,14 +338,15 @@ impl ProtectSide {
     fn show_settings(&mut self, id: &str, view: &View) -> std::result::Result<(), Refused> {
         if let Some(mode) = &view.mode {
             let unique_id = format!("{}_recording_mode", view.address);
-            let entity = self.shown.add(
+            let recorder: Arc<dyn Control> = Arc::new(Recorder {
+                camera: id.to_owned(),
+                wire: self.wire.clone(),
+                hands: self.hands.clone(),
+            });
+            self.shown.add(
                 view.thing(SELECT, &unique_id, Part::RecordingMode, self.language),
-                || None,
+                || Some(recorder),
             )?;
-            if let Some(entity) = entity {
-                let way = Way::Recording(self.wire.clone(), id.to_owned());
-                self.ways.lock().insert(entity, way);
-            }
             if view.is_connected {
                 let more = attributes(json!({"options": RECORDING_MODES}));
                 self.shown.report(SELECT, &unique_id, mode, more)?;
@@ -677,6 +674,29 @@ impl Side for ProtectSide {
 
     fn away(&mut self) -> std::result::Result<(), Refused> {
         self.shown.hide_all()
+    }
+}
+
+/// The way from the home to when a camera records.
+struct Recorder {
+    camera: String,
+    wire: Arc<ProtectWire>,
+    hands: Hands,
+}
+
+impl Control for Recorder {
+    fn command(&self, command: Command) -> BoxFuture<'_, std::result::Result<(), ControlError>> {
+        Box::pin(async move {
+            // The home has compared it with the `options`.
+            let Command::Select(mode) = command else {
+                return Err(ControlError::NotSupported);
+            };
+            let (wire, camera) = (self.wire.clone(), self.camera.clone());
+            let done = self
+                .hands
+                .work(async move { wire.record(&camera, &mode).await });
+            done.await.map_err(|error| refusal(&error))
+        })
     }
 }
 

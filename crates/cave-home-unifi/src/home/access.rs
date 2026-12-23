@@ -10,8 +10,9 @@
 //! door is a `lock` there is a state of, where Home Assistant has a button.
 
 use super::console::Gate;
+use super::hands::Hands;
 use super::line::{Ears, Next, Side, Wire};
-use super::services::{Way, Ways};
+use super::refusal;
 use super::shown::{Shown, Thing, attributes};
 use super::words::{Language, Part, one_line};
 use crate::access::AccessClient;
@@ -20,10 +21,14 @@ use crate::error::Result;
 use crate::transport::ReqwestTransport;
 use crate::ws::{TungsteniteConnector, WsConnector, WsMessage, WsRequest};
 use async_trait::async_trait;
-use cave_home_hub::{Attributes, DeviceInfo, Home, Refused};
+use cave_home_hub::command::Lock;
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, Refused,
+};
 use cave_home_unifi_access::{DoorPosition, LockState};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -47,6 +52,8 @@ pub struct AccessWire {
     client: AccessClient<ReqwestTransport>,
     connector: TungsteniteConnector,
     pub gate: Gate,
+    /// The doors that have a hub, by id. Only they can be opened from afar.
+    with_hub: Mutex<BTreeSet<String>>,
 }
 
 /// Everything Access knows that the home wants to know.
@@ -62,6 +69,7 @@ impl AccessWire {
             client,
             connector: gate.connector(),
             gate,
+            with_hub: Mutex::default(),
         }
     }
 
@@ -123,7 +131,7 @@ struct Door {
 pub struct AccessSide {
     language: Language,
     wire: Arc<AccessWire>,
-    ways: Ways,
+    hands: Hands,
     shown: Shown,
     /// By id.
     doors: BTreeMap<String, Door>,
@@ -132,11 +140,11 @@ pub struct AccessSide {
 }
 
 impl AccessSide {
-    pub fn new(home: Home, language: Language, wire: Arc<AccessWire>, ways: Ways) -> Self {
+    pub fn new(home: Home, language: Language, wire: Arc<AccessWire>, hands: Hands) -> Self {
         Self {
             language,
             wire,
-            ways,
+            hands,
             shown: Shown::new(home, PLATFORM),
             doors: BTreeMap::new(),
             devices: HashMap::new(),
@@ -164,16 +172,17 @@ impl AccessSide {
         let part = |part: Part| part.name(&door.name, language);
 
         let lock = format!("{id}-lock");
-        let entity = self
-            .shown
-            .add(thing(LOCK, &lock, door.name.clone()), || None)?;
-        if let Some(entity) = entity {
-            let mut ways = self.ways.lock();
-            if door.has_hub {
-                ways.insert(entity, Way::Door(self.wire.clone(), id.to_owned()));
-            } else {
-                ways.remove(&entity);
-            }
+        let handle: Arc<dyn Control> = Arc::new(Handle {
+            door: id.to_owned(),
+            wire: self.wire.clone(),
+            hands: self.hands.clone(),
+        });
+        self.shown
+            .add(thing(LOCK, &lock, door.name.clone()), || Some(handle))?;
+        if door.has_hub {
+            self.wire.with_hub.lock().insert(id.to_owned());
+        } else {
+            self.wire.with_hub.lock().remove(id);
         }
         let state = match door.lock {
             LockState::Locked => "locked",
@@ -436,6 +445,35 @@ fn position(state: &Value) -> Option<DoorPosition> {
         "open" => Some(DoorPosition::Open),
         "close" => Some(DoorPosition::Closed),
         _ => None,
+    }
+}
+
+/// The way from the home to a door. It locks by itself a moment after it was
+/// opened, and `lock.unlock` and `lock.open` are the same for it.
+struct Handle {
+    door: String,
+    wire: Arc<AccessWire>,
+    hands: Hands,
+}
+
+impl Control for Handle {
+    fn command(&self, command: Command) -> BoxFuture<'_, std::result::Result<(), ControlError>> {
+        Box::pin(async move {
+            let Command::Lock(wanted, _) = command else {
+                return Err(ControlError::NotSupported);
+            };
+            match wanted {
+                Lock::Unlock | Lock::Open if self.wire.with_hub.lock().contains(&self.door) => {}
+                Lock::Unlock | Lock::Open => return Err(ControlError::NotSupported),
+                Lock::Lock => {
+                    let why = "the door locks by itself a moment after it was opened";
+                    return Err(ControlError::Unsuitable(why.to_owned()));
+                }
+            }
+            let (wire, door) = (self.wire.clone(), self.door.clone());
+            let done = self.hands.work(async move { wire.unlock(&door).await });
+            done.await.map_err(|error| refusal(&error))
+        })
     }
 }
 

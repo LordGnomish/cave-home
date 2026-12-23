@@ -87,7 +87,7 @@ ours     = "src/home/protect.rs, src/home/pictures.rs::Pictures. The picture is 
 
 [[mapped]]
 upstream = "homeassistant/components/unifiprotect/select.py — when a camera records"
-ours     = "src/home/protect.rs, src/home/services.rs"
+ours     = "src/home/protect.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/unifiprotect/switch.py::ProtectPrivacyModeSwitch — the privacy of a camera, and how it was before"

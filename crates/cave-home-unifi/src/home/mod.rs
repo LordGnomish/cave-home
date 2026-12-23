@@ -73,7 +73,6 @@ mod network;
 mod pictures;
 mod protect;
 mod report;
-mod services;
 mod shown;
 mod words;
 
@@ -100,7 +99,6 @@ use memory::Memory;
 use network::{NetworkSide, NetworkWire};
 use protect::{ProtectSide, ProtectWire};
 use report::{Application, Report};
-use services::{Services, Ways};
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -282,7 +280,6 @@ struct Rest {
     memory: Arc<Memory>,
     hands: Hands,
     pictures: Pictures,
-    services: Services,
 }
 
 impl fmt::Debug for Rest {
@@ -349,7 +346,6 @@ impl Unifi {
             lines: Vec::new(),
         };
         let hands = Hands::new(start.runtime.clone(), stopped);
-        let ways = Ways::default();
         let language = config.language;
 
         let console = match config.kind {
@@ -402,7 +398,6 @@ impl Unifi {
                 memory.clone(),
                 wire.clone(),
                 hands.clone(),
-                ways.clone(),
                 pictures.clone(),
             );
             start.line(
@@ -414,7 +409,7 @@ impl Unifi {
             )
         });
         let access = access.map(|wire| {
-            let side = AccessSide::new(home.clone(), language, wire.clone(), ways.clone());
+            let side = AccessSide::new(home.clone(), language, wire.clone(), hands.clone());
             let gate = &wire.clone().gate;
             start.line(Application::Access, gate, wire, side, Arc::default())
         });
@@ -426,9 +421,8 @@ impl Unifi {
             access,
             rest: Rest {
                 memory,
-                services: Services::register(home, &ways, &hands),
-                pictures,
                 hands,
+                pictures,
             },
         })
     }
@@ -457,7 +451,6 @@ impl Unifi {
     ///
     /// If the home has stopped before, it has ended by itself or ends now.
     pub async fn stop(self) {
-        self.rest.services.remove();
         self.stop.send_replace(true);
         for line in self.lines {
             if let Err(error) = line.await {
