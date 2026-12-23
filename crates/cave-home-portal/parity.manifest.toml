@@ -12,11 +12,11 @@
 # date, and what a server has to know to send all this. It is std-only and
 # depends on no other cave-home crate, so all of it is tested in isolation.
 #
-# No program sends the pages yet. The server, the check of a sign-in, the
-# editor's persistence and the subscription to the states of the home are
-# network- or storage-bound and deferred to Phase 1b, and so are the pages of
-# the models that have none yet — each is enumerated below with an ADR-019
-# disposition.
+# `cave-home run` has a page of the home that a browser can open:
+# cave-home-portal-server sends the pages and the events, checks who signs in
+# and follows the states of the home. The editor's persistence is storage-bound
+# and deferred to Phase 1b, and so are the pages of the models that have none
+# yet — each is enumerated below with an ADR-019 disposition.
 #
 # Port method: FIRST-PARTY. We treated the *concept* of a card-based,
 # area-organised household dashboard (the "Lovelace-class" target named in
@@ -53,7 +53,7 @@ linux_min_kernel = "7.1"
 # The number is an estimate from before the pages existed. It has not been made
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
-fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; server, REST API, auth, editor persistence, core subscription, other pages deferred"
+fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
 test_count              = 190   # 106 unit + 82 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
@@ -126,7 +126,7 @@ ours = "src/serving.rs::{file,File,PAGE_HEADERS,EVENT_HEADERS,field}"
 [[unmapped]]
 area     = "HTTP server + REST API"
 priority = "phase-1b"
-note     = "ADR-019: a server that sends the pages, takes their forms and dispatches the typed ActionKind set. Network-bound; src/serving.rs says what it answers to each request. No new UI logic, just transport."
+note     = "ADR-019: cave-home-portal-server sends the pages, takes their forms and calls the services of the home for the typed ActionKind set. Network-bound; src/serving.rs says what it answers to each request. There is no REST API for apps yet."
 
 [[unmapped]]
 area     = "Words for every class of a sensor that is on or off"
@@ -141,7 +141,7 @@ note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page mode
 [[unmapped]]
 area     = "Live entity-state streaming"
 priority = "phase-1b"
-note     = "ADR-019: the events and the script that takes them are here (src/live.rs, assets/portal.js). What is missing is the server that writes the events to a stream for every open page when a state changes."
+note     = "ADR-019: the events and the script that takes them are here (src/live.rs, assets/portal.js). cave-home-portal-server writes the events to a stream for every open page when a state changes."
 
 [[unmapped]]
 area     = "Automated tests of the script in a browser"
@@ -151,12 +151,12 @@ note     = "ADR-019: the tests here look at the script as a text: it finds on th
 [[unmapped]]
 area     = "cave-home-core entity/state subscription"
 priority = "phase-1b"
-note     = "ADR-019: sourcing the Home registry and live states from cave-home-core lands once core's entity API stabilises. This crate is deliberately core-agnostic so it can be tested in isolation."
+note     = "ADR-019: cave-home-portal-server takes the rooms, the devices and their states from the home core (cave-home-hub, on cave-home-core) and puts them into the types of this crate, which is deliberately core-agnostic so it can be tested in isolation."
 
 [[unmapped]]
 area     = "Authentication / session / family-role gating"
 priority = "phase-1b"
-note     = "ADR-019: the page for signing in is here, the check of the name and the password is not. Who-can-see-what (Charter family roles: Yönetici/Üye/Misafir/Çocuk) is an auth concern layered above the view-model. Auth-bound; the ViewMode gate is independent of it."
+note     = "ADR-019: the page for signing in is here; cave-home-portal-server checks the password and keeps the sessions, with one sign-in for everybody. Who-can-see-what (Charter family roles: Yönetici/Üye/Misafir/Çocuk) is an auth concern layered above the view-model. Auth-bound; the ViewMode gate is independent of it."
 
 [[unmapped]]
 area     = "Drag-and-drop dashboard editor persistence"

@@ -13,17 +13,14 @@ use std::path::Path;
 pub const NO_ROOM: &str = "nobody else can open the page of your home at the moment; your home keeps \
                            trying, and if this does not pass, restart your hub";
 
-/// The name or the password was wrong, so many `times` since the last line
-/// about `address`.
+/// The password was wrong, so many `times` since the last line about
+/// `address`.
 pub fn could_not_sign_in(address: impl Display, times: u32) -> String {
     let times = match times {
         0 | 1 => String::new(),
         times => format!(" ({times} times)"),
     };
-    format!(
-        "somebody at {address} could not sign in to your home: the name or the password was \
-         wrong{times}"
-    )
+    format!("somebody at {address} could not sign in to your home: the password was wrong{times}")
 }
 
 /// What the file at `path` holds is no list of who is signed in.
@@ -44,6 +41,25 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
     )
 }
 
+/// A form came from a page that is at `origin`, and was sent to the home as
+/// `host`.
+pub fn has_two_names(origin: &str, host: &str) -> String {
+    format!(
+        "a sign-in or a button on the page {origin} did nothing, because it asked for your home as \
+         {host}; if both are your home, the proxy in front of it has to pass on the name (`Host`) \
+         as it is"
+    )
+}
+
+/// Every browser has been signed out, because none has come for so many
+/// `days`, by the date of the hub.
+pub fn nobody_came_for(days: impl Display) -> String {
+    format!(
+        "nobody has opened the page of your home for {days} days, so everybody has to sign in once \
+         more; if somebody has, check the date on your hub"
+    )
+}
+
 /// The Portal has ended although nobody has stopped it.
 pub fn page_is_gone(reason: impl Display) -> String {
     format!("the page of your home can no longer be opened ({reason}) — restart your hub")
@@ -51,7 +67,10 @@ pub fn page_is_gone(reason: impl Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{NO_ROOM, could_not_sign_in, list_cannot_be_saved, list_is_damaged, page_is_gone};
+    use super::{
+        NO_ROOM, could_not_sign_in, has_two_names, list_cannot_be_saved, list_is_damaged,
+        nobody_came_for, page_is_gone,
+    };
     use crate::error::PortalError;
     use crate::sign_in::People;
     use crate::testing::TestResult;
@@ -69,6 +88,10 @@ mod tests {
         let whose = People::WHOSE;
         let who_needs_it = People::WHO_NEEDS_IT;
         let of_the_sign_in = [
+            SignInError::Folder {
+                folder: path(),
+                reason: reason(),
+            },
             SignInError::Unreadable {
                 whose,
                 path: path(),
@@ -98,6 +121,8 @@ mod tests {
             could_not_sign_in(VALUE, 1),
             could_not_sign_in(VALUE, 2).replace('2', VALUE),
             NO_ROOM.to_owned(),
+            has_two_names(VALUE, VALUE),
+            nobody_came_for(VALUE),
             page_is_gone(VALUE),
         ];
         of_the_sign_in

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# cave-home as a service: it starts with the computer, and again if it ends
-# with an error. README.md, "From a fresh box to the first lamp", has the steps.
+# The unit of the README before there was a package: somebody has copied it by
+# hand, and systemd makes up the user. The trial goes from it to the package.
 
 [Unit]
 Description=cave-home, your home in one program

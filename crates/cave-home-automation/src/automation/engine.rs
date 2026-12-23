@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
 
 use crate::automation::conditions::Condition;
+use crate::automation::places;
 use crate::automation::rule::{No, Rule};
 use crate::automation::triggers::Trigger;
 use crate::context::Context;
@@ -167,12 +168,13 @@ impl AutomationEngine {
     /// `Drop` unsubscribes the triggers.
     ///
     /// # Errors
-    /// One of the triggers can never fire as it stands there, or there is no
-    /// Tokio runtime for one that goes by the clock. The automation that had
+    /// One of the triggers can never fire as it stands there, the rule needs to
+    /// know where the home is and the home does not, or there is no Tokio runtime for one that goes by the clock. The automation that had
     /// this id stays the one it was then.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
+        places::can_be_followed(&config.triggers, &config.conditions, &self.sm)?;
         let id = config.id.clone();
         let triggers = config.triggers.clone();
         let introduction = self.introduction(&config);

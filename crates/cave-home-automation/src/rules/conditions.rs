@@ -14,10 +14,12 @@ use super::values::is_template;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine can answer.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 9] = [
     "state",
     "numeric_state",
     "time",
+    "sun",
+    "zone",
     "template",
     "and",
     "or",
@@ -26,7 +28,7 @@ const KINDS: [&str; 7] = [
 
 /// The other general kinds of Home Assistant. The kinds with a dot
 /// (`light.is_on`) belong to them as well.
-const OTHER_KINDS: [&str; 4] = ["sun", "zone", "trigger", "device"];
+const OTHER_KINDS: [&str; 2] = ["trigger", "device"];
 
 /// `and:`, `or:` and `not:` stand for a condition by themselves.
 pub(super) const SHORT: [&str; 3] = ["and", "or", "not"];
@@ -186,6 +188,8 @@ impl Reader<'_> {
             "state" => self.state_condition(node).map(Some),
             "numeric_state" => self.numeric_state_condition(node).map(Some),
             "time" => self.time_condition(node).map(Some),
+            "sun" => self.sun_condition(node).map(Some),
+            "zone" => self.zone_condition(node).map(Some),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
                 let field = self.need(&given, "value_template")?;
