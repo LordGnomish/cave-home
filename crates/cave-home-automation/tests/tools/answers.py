@@ -11,21 +11,17 @@ import asyncio
 import datetime as dt
 import json
 import logging
-import os
 import sys
 import tempfile
-import time
 
 import time_machine
 
-from upstream import home_of, plain
+from upstream import home_of, live_in, plain
 
 logging.disable(logging.CRITICAL)
-# A time without a zone is that of the computer there, and that of the home
-# here: the computer stands in the home.
-os.environ["TZ"] = "Europe/Berlin"
-time.tzset()
-MOMENT = dt.datetime.fromisoformat("2026-01-14T17:00:10+00:00")
+live_in("Europe/Berlin")
+# With another offset than 0, at which `time_machine` would set the zone to UTC.
+MOMENT = dt.datetime.fromisoformat("2026-01-14T18:00:10+01:00")
 
 STATES = {
     "sensor.cellar": ("71", {"unit_of_measurement": "%", "friendly_name": "Cellar air", "deep": {"a": [1, 2]}}),

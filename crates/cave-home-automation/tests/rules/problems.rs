@@ -135,7 +135,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
   actions:
     - action: light.turn_on
       data:
-        text: "{{ states('sensor.a') }}"
+        text: "{{ stats('sensor.a') }}"
 "#;
     assert_eq!(
         told(text),
@@ -148,7 +148,8 @@ fn everything_is_told_at_once_and_nothing_runs() {
          `light.turn_on`\n\
          line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
          line 19, rule 3: there is nothing in `triggers`\n\
-         line 23, rule 3: a template in `text` is not possible yet"
+         line 23, rule 3: a template cannot use `stats` here yet; did you mean \
+         `states`?"
     );
 }
 
@@ -359,10 +360,7 @@ fn fields_of_a_rule() {
                  a: 1\n  triggers: light\n  conditions: 5\n  actions:\n",
                 "line 1, rule 1: there is nothing behind `id`; it needs a text\n\
                  line 2, rule 1: `alias` needs a text, not a list\n\
-                 line 3, rule 1: the mode `queued` is not possible yet; a rule here runs once at \
-                 a time (`single`)\n\
                  line 4, rule 1: `initial_state` needs `true` or `false`, not `maybe`\n\
-                 line 5, rule 1: variables are not possible yet\n\
                  line 7, rule 1: `light` stands where a trigger is expected; it needs fields \
                  with a name and a colon\n\
                  line 8, rule 1: `5` stands where a condition is expected; it needs fields with \
@@ -412,7 +410,8 @@ fn triggers_that_are_wrong() {
             (
                 "trigger: xyz",
                 "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
-                 `numeric_state`, `time`, `time_pattern`, `event` or `template`",
+                 `numeric_state`, `time`, `time_pattern`, `event`, `template` or \
+                 `homeassistant`",
             ),
             (
                 "trigger: state\nplatform: state\nentity_id: light.a",
@@ -669,10 +668,7 @@ fn steps_that_are_wrong() {
 /// left out: a trigger that never comes would be a rule that seems to work.
 #[test]
 fn triggers_that_are_not_possible_yet() {
-    let state = "trigger: state\nentity_id: light.a\n";
-    let number = "trigger: numeric_state\nentity_id: sensor.a\nabove: 5\n";
     for kind in [
-        "homeassistant",
         "sun",
         "zone",
         "mqtt",
@@ -683,7 +679,7 @@ fn triggers_that_are_not_possible_yet() {
         "geo_location",
         "persistent_notification",
         "device",
-        "light.turned_on",
+        "light.brightness_changed",
     ] {
         assert_eq!(
             told_of_trigger(&format!("trigger: {kind}\nat: \"06:45\"")),
@@ -692,66 +688,39 @@ fn triggers_that_are_not_possible_yet() {
     }
     let cases = [
         (
-            // The value of an attribute need not be a text: not a word about it.
-            format!("{state}attribute: brightness\nfrom: true\nto: [[1], null]"),
-            "line 6, rule \"A\": looking at an attribute (`attribute`) is not possible yet; a \
-             rule looks at the state",
-        ),
-        (
-            format!("{state}to: null"),
-            "line 6, rule \"A\": an empty `to`, for a change to any state, is not possible yet",
-        ),
-        (
-            format!("{state}from:"),
-            "line 6, rule \"A\": an empty `from`, for a change from any state, is not possible \
-             yet",
-        ),
-        (
-            format!("{state}not_from: unavailable"),
-            "line 6, rule \"A\": leaving states out (`not_from`) is not possible yet",
-        ),
-        (
-            format!("{state}to: \"{{{{ x }}}}\""),
-            "line 6, rule \"A\": a template in `to` is not possible yet",
-        ),
-        (
-            format!("{state}variables:\n  a: 1"),
-            "line 6, rule \"A\": variables are not possible yet",
-        ),
-        (
-            format!("{state}enabled: \"{{{{ x }}}}\""),
-            "line 6, rule \"A\": a template in `enabled` is not possible yet",
-        ),
-        (
-            format!("{number}value_template: \"{{{{ state.state }}}}\""),
-            "line 7, rule \"A\": calculating the number first (`value_template`) is not possible \
-             yet",
-        ),
-        (
-            format!("{number}below: sensor.outside"),
-            "line 7, rule \"A\": the state of another entity as the limit (`below`) is not \
-             possible yet; write a number",
-        ),
-        (
-            "trigger: event\nevent_type: ring\ncontext:\n  user_id: a".into(),
-            "line 6, rule \"A\": asking who is behind an event (`context`) is not possible yet",
-        ),
-        (
-            "trigger: event\nevent_type: ring\nevent_data:\n  button: [1, 2]".into(),
-            "line 7, rule \"A\": a list in `event_data` is not possible yet",
-        ),
-        (
-            "trigger: event\nevent_type: [ring, state_reported]".into(),
+            "trigger: event\nevent_type: [ring, state_reported]",
             "line 5, rule \"A\": reacting to the event `state_reported` is not possible yet",
         ),
         (
-            "trigger: event\nevent_type: homeassistant_started".into(),
-            "line 5, rule \"A\": reacting to the event `homeassistant_started` is not possible \
-             yet",
+            "trigger: event\nevent_type: homeassistant_close",
+            "line 5, rule \"A\": reacting to the event `homeassistant_close` is not possible yet",
         ),
     ];
-    let cases: Vec<(&str, &str)> = cases.iter().map(|(a, b)| (a.as_str(), *b)).collect();
     check(&cases, told_of_trigger);
+}
+
+/// What was refused before and is a trigger now.
+#[test]
+fn triggers_that_have_become_possible() {
+    let state = "trigger: state\nentity_id: light.a\n";
+    let number = "trigger: numeric_state\nentity_id: sensor.a\nabove: 5\n";
+    for good in [
+        "trigger: homeassistant\nevent: start".to_owned(),
+        "trigger: light.turned_on\ntarget:\n  entity_id: light.a".to_owned(),
+        format!("{state}attribute: brightness\nfrom: true\nto: [[1], null]"),
+        format!("{state}to: null"),
+        format!("{state}from:"),
+        format!("{state}not_from: unavailable"),
+        format!("{state}variables:\n  a: 1"),
+        format!("{state}enabled: \"{{{{ 1 > 0 }}}}\""),
+        format!("{number}value_template: \"{{{{ state.state }}}}\""),
+        format!("{number}below: sensor.outside"),
+        "trigger: event\nevent_type: ring\ncontext:\n  user_id: a".to_owned(),
+        "trigger: event\nevent_type: ring\nevent_data:\n  button: [1, 2]".to_owned(),
+        "trigger: event\nevent_type: homeassistant_started".to_owned(),
+    ] {
+        assert_eq!(told_of_trigger(&good), "1 rules", "{good}");
+    }
 }
 
 /// Of the events that Home Assistant describes
@@ -766,6 +735,9 @@ fn events_that_nothing_sends() {
         "service_removed",
         "automation_triggered",
         "gate_opened",
+        "homeassistant_start",
+        "homeassistant_started",
+        "homeassistant_stop",
     ] {
         let text = format!("trigger: event\nevent_type: {sent}");
         assert_eq!(told_of_trigger(&text), "1 rules");
@@ -782,9 +754,6 @@ fn events_that_nothing_sends() {
         "floor_registry_updated",
         "homeassistant_close",
         "homeassistant_final_write",
-        "homeassistant_start",
-        "homeassistant_started",
-        "homeassistant_stop",
         "label_registry_updated",
         "logbook_entry",
         "repairs_issue_registry_updated",
@@ -805,47 +774,18 @@ fn events_that_nothing_sends() {
 
 #[test]
 fn conditions_that_are_not_possible_yet() {
-    for kind in ["sun", "zone", "trigger", "device", "light.is_on"] {
+    for kind in ["sun", "zone", "device", "light.is_brightness"] {
         assert_eq!(
             told_of_condition(&format!("condition: {kind}\nafter: \"21:10\"")),
             format!("line 6, rule \"A\": a condition of the kind `{kind}` is not possible yet")
         );
     }
-    check(
-        &[
-            // The value of an attribute may be a list, which is described at
-            // <https://www.home-assistant.io/conditions/state/>.
-            (
-                "condition: state\nentity_id: cover.awning\nattribute: notches\nstate:\n  - - 1\n    \
-                 - 2\n    - \"end\"",
-                "line 8, rule \"A\": looking at an attribute (`attribute`) is not possible yet; a \
-                 rule looks at the state",
-            ),
-            (
-                "condition: state\nentity_id: light.a\nstate: input_select.mode",
-                "line 8, rule \"A\": comparing with the state of `input_select.mode` is not \
-                 possible yet",
-            ),
-            (
-                "condition: numeric_state\nentity_id: sensor.a\nabove: input_number.limit",
-                "line 8, rule \"A\": the state of another entity as the limit (`above`) is not \
-                 possible yet; write a number",
-            ),
-        ],
-        told_of_condition,
-    );
 }
 
 #[test]
 fn steps_that_are_not_possible_yet() {
     for (step, field) in [
-        ("wait_template: \"{{ x }}\"", "wait_template"),
-        ("event: hens_counted", "event"),
         ("device_id: abc\ndomain: light", "device_id"),
-        ("scene: scene.evening", "scene"),
-        ("variables:\n  a: 1", "variables"),
-        ("stop: \"\"", "stop"),
-        ("parallel: []", "parallel"),
         ("set_conversation_response: x", "set_conversation_response"),
     ] {
         assert_eq!(
@@ -856,56 +796,66 @@ fn steps_that_are_not_possible_yet() {
     check(
         &[
             (
-                "repeat:\n  while: []\n  sequence: []",
-                "line 7, rule \"A\": repeating with `while` is not possible yet; a number of \
-                 times (`count`) is",
-            ),
-            (
-                "wait_for_trigger:\n  - trigger: state\n    entity_id: [light.a, light.b]",
-                "line 6, rule \"A\": waiting for more than one thing at a time is not possible \
-                 yet",
-            ),
-            (
-                "wait_for_trigger:\n  - trigger: state\n    entity_id: light.a\ntimeout: 5",
-                "line 9, rule \"A\": going on when the time is up is not possible yet; with \
-                 `continue_on_timeout: false` the rule stops then",
-            ),
-            (
-                "action: light.turn_on\ncontinue_on_error: true\nresponse_variable: x",
-                "line 7, rule \"A\": going on after a step that failed (`continue_on_error`) is \
-                 not possible yet\n\
-                 line 8, rule \"A\": using the answer of an action (`response_variable`) is not \
-                 possible yet",
-            ),
-            (
-                "action: light.turn_on\ntarget:\n  area_id: attic\n  exclude: {}",
-                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                "action: light.turn_on\ntarget:\n  floor_id: attic\n  exclude: {}",
+                "line 8, rule \"A\": choosing with `floor_id` is not possible yet; name the \
                  entities with `entity_id`\n\
                  line 9, rule \"A\": choosing with `exclude` is not possible yet; name the \
                  entities with `entity_id`",
             ),
             (
-                "action: light.turn_on\ndata:\n  area_id: attic",
-                "line 8, rule \"A\": choosing with `area_id` is not possible yet; name the \
+                "action: light.turn_on\ndata:\n  label_id: attic",
+                "line 8, rule \"A\": choosing with `label_id` is not possible yet; name the \
                  entities with `entity_id`",
-            ),
-            (
-                "action: \"{{ x }}\"\ntarget: \"{{ x }}\"\ndata: \"{{ x }}\"",
-                "line 6, rule \"A\": a template in `action` is not possible yet\n\
-                 line 7, rule \"A\": a template in `target` is not possible yet\n\
-                 line 8, rule \"A\": a template in `data` is not possible yet",
-            ),
-            (
-                "delay: \"{{ x }}\"",
-                "line 6, rule \"A\": a template in `delay` is not possible yet",
-            ),
-            (
-                "action: light.turn_on\ndata:\n  a: { b: [\"{% x %}\"] }",
-                "line 8, rule \"A\": a template in `b` is not possible yet",
             ),
         ],
         told_of_step,
     );
+}
+
+/// What was refused before and is a step now.
+#[test]
+fn steps_that_have_become_possible() {
+    for good in [
+        "wait_template: \"{{ is_state('light.a', 'on') }}\"",
+        "event: hens_counted",
+        "scene: scene.evening",
+        "variables:\n  a: 1",
+        "stop: \"\"",
+        "parallel:\n  - delay: 1",
+        "repeat:\n  while:\n    - \"{{ repeat.index < 3 }}\"\n  sequence: []",
+        "wait_for_trigger:\n  - trigger: state\n    entity_id: [light.a, light.b]",
+        "wait_for_trigger:\n  - trigger: state\n    entity_id: light.a\ntimeout: 5",
+        "action: light.turn_on\ncontinue_on_error: true\nresponse_variable: x",
+        "action: light.turn_on\ntarget:\n  area_id: attic",
+        "action: light.turn_on\ndata:\n  area_id: attic",
+        "action: \"{{ 'light.turn_on' }}\"\ntarget: \"{{ {} }}\"\ndata: \"{{ {} }}\"",
+        "delay: \"{{ 5 }}\"",
+        "action: light.turn_on\ndata:\n  a: { b: [\"{% if 1 %}2{% endif %}\"] }",
+    ] {
+        assert_eq!(told_of_step(good), "1 rules", "{good}");
+    }
+    assert_eq!(
+        told_of_step("parallel: []"),
+        "line 6, rule \"A\": there is nothing in `parallel`"
+    );
+}
+
+/// What was refused before and is a condition now.
+#[test]
+fn conditions_that_have_become_possible() {
+    for good in [
+        // The value of an attribute may be a list, which is described at
+        // <https://www.home-assistant.io/conditions/state/>.
+        "condition: state\nentity_id: cover.awning\nattribute: notches\nstate:\n  - - 1\n    - 2\n    \
+         - \"end\"",
+        "condition: state\nentity_id: light.a\nstate: input_select.mode",
+        "condition: numeric_state\nentity_id: sensor.a\nabove: input_number.limit",
+        "condition: numeric_state\nentity_id: sensor.a\nbelow: 5\nvalue_template: \"{{ 4 }}\"",
+        "condition: trigger\nid: motion",
+        "condition: light.is_on\ntarget:\n  entity_id: light.a",
+    ] {
+        assert_eq!(told_of_condition(good), "1 rules", "{good}");
+    }
 }
 
 /// What a template may use is what the engine knows, with what it means in
@@ -941,36 +891,31 @@ fn templates_that_cannot_be_used() {
         "{% if is_state('light.a', 'on') %}{% set most = 18 %}{% else %}{% set most = 21 %}{% endif \
          %}{{ states('sensor.a') | float(0) < most }}",
         "{% for i in [1, 2] %}{% if i > 1 %}{% set last = i %}{% endif %}{{ last }}{% endfor %}",
+        // These were refused before.
+        "{{ trigger.from_state.state == 'idle' }}",
+        "{{ now().hour < 9 }}",
+        "{{ states('sensor.a') > today_at('05:50') | string }}",
+        "{{ states('light.a') | bool }}",
+        "{{ states('sensor.a') is match('x') }}",
+        "{{ states.cover.skylight.state == 'open' }}",
+        "{{ states | list }}",
+        "{{ states('sensor.a', with_unit=True) }}",
+        "{{ states('sensor.a').split(',') }}",
+        "{{ states('sensor.a') | int(0, 16) }}",
+        "{{ [1] | sort(attribute='a') | list }}",
+        "{{ ['a.b'] | map('states') | map('int', 0, 16) | list }}",
     ] {
         assert_eq!(tell(good), "1 rules", "{good}");
     }
     for (template, name) in [
-        ("{{ trigger.from_state.state == 'idle' }}", "trigger"),
-        ("{{ now().hour < 9 }}", "now"),
-        ("{{ states('sensor.a') > today_at('05:50') }}", "today_at"),
-        ("{{ states('light.a') | bool }}", "bool"),
-        ("{{ states('sensor.a') is match('x') }}", "match"),
-        (
-            "{{ states.cover.skylight.state == 'open' }}",
-            "states.cover",
-        ),
-        ("{{ states | list }}", "states"),
-        ("{{ states('sensor.a', with_unit=True) }}", "with_unit"),
-        ("{{ states('sensor.a').split(',') }}", "split"),
-        ("{{ states('sensor.a') | int(0, 16) }}", "int(…)"),
         ("{{ states('sensor.a') | float(otherwise=0) }}", "otherwise"),
         ("{{ states('sensor.a') | float(0, 1) }}", "float(…)"),
         (
             "{{ states('sensor.a') | round(1, 'floor', 0, 1) }}",
             "round(…)",
         ),
-        ("{{ [1] | sort(attribute='a') | list }}", "attribute"),
         // What a list is asked with stands in quotes.
         ("{{ ['a.b'] | map('upside_down') | list }}", "upside_down"),
-        (
-            "{{ ['a.b'] | map('states') | map('int', 0, 16) | list }}",
-            "int(…)",
-        ),
         ("{{ ['a.b'] | select('burns') | list }}", "burns"),
         (
             "{{ [{'a': 1}] | rejectattr('a', 'burns') | list }}",
@@ -1171,10 +1116,7 @@ fn fields_without_an_effect_are_noted() -> TestResult {
         [
             "`hide_entity` of a rule has no effect here (line 7)",
             "`max` of a rule has no effect here (line 4)",
-            "`max_exceeded` of a rule has no effect here (line 5)",
             "`trace` of a rule has no effect here (line 6)",
-            "`alias` of a trigger has no effect here (line 11)",
-            "`id` of a trigger has no effect here (line 10)",
             "`alias` of a condition has no effect here (line 15)",
             "`alias` of a step has no effect here (lines 19, 22, 29)",
             "`continue_on_timeout` of a step has no effect here (line 35)",
@@ -1200,7 +1142,9 @@ fn a_text_that_is_too_much() {
         "- triggers:\n    - trigger: state\n      entity_id: light.a\n  actions:\n{}",
         "    - condition: state\n      entity_id: light.a\n      state: \"on\"\n".repeat(100)
     );
-    for text in [deep, nested, steps] {
+    // Conditions one after the other are not inside one another.
+    assert_eq!(told(&steps), "1 rules");
+    for text in [deep, nested] {
         let told = told(&text);
         assert!(
             told.contains("too many blocks stand inside one another here; up to 64 are read"),
@@ -1242,8 +1186,8 @@ fn kinds_can_be_told_apart_without_the_sentence() {
     for (text, kind) in [
         ("- alias: 'A\n", ProblemKind::Unreadable(Unreadable::Quote)),
         (
-            "- alias: A\n  variables: {}\n",
-            ProblemKind::NotYet(NotYet::Variables),
+            "- alias: A\n  use_blueprint: {}\n",
+            ProblemKind::NotYet(NotYet::Blueprint),
         ),
         (
             "- alias: A\n  mode: 5\n",

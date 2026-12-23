@@ -225,14 +225,23 @@ def state_in(text):
     return {"state": state, "attributes": json.loads(bracket[1:] + attributes) if bracket else {}}
 
 
+def live_in(zone):
+    """A time without a zone is that of the computer there, and that of the home
+    here: the computer stands in the home."""
+    import tzdata
+    os.environ["TZDIR"] = str(pathlib.Path(tzdata.__file__).parent / "zoneinfo")
+    os.environ["TZ"] = zone
+    time.tzset()
+
+
 def one(course):
     start = dt.datetime.fromisoformat(course.get("start", "2026-01-14T12:00:00+00:00"))
-    os.environ["TZ"] = course.get("zone", "UTC")
-    time.tzset()
     # A trigger by the clock fires up to half a second late there, by chance.
     from homeassistant.helpers import event
     event.RANDOM_MICROSECOND_MIN = event.RANDOM_MICROSECOND_MAX = 0
     loop = Turned(start)
+    # Behind the turning of the clock, which can set the zone to UTC.
+    live_in(course.get("zone", "UTC"))
     asyncio.set_event_loop(loop)
     try:
         with tempfile.TemporaryDirectory() as folder:

@@ -117,6 +117,25 @@ impl Home {
         Ok(home)
     }
 
+    /// The same home with an entity for each rule, and the actions for these.
+    pub fn with_entities(mut self) -> Self {
+        let name = |rule: &AutomationConfig| {
+            let name = rule.alias.as_ref().unwrap_or(&rule.id).to_lowercase();
+            let letter = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+            let name: String = name.chars().map(letter).collect();
+            format!("automation.{name}")
+        };
+        let engine = AutomationEngine::new(
+            self.states.clone(),
+            self.services.clone(),
+            self.bus.clone(),
+            Arc::new(SceneRegistry::new()),
+        );
+        self.engine = Arc::new(engine.with_entity_ids(name));
+        self.engine.offer_services();
+        self
+    }
+
     pub fn add(&mut self, rule: AutomationConfig) -> TestResult {
         self.rules.push(self.engine.register(rule)?);
         Ok(())
@@ -163,12 +182,12 @@ impl Home {
         moments.drain(..).map(shown).collect()
     }
 
-    /// The ids of the contexts of the actions that are called from now on, for
+    /// The ids of the contexts that the actions called from now on follow, for
     /// as long as the handle is held.
     pub fn contexts(&self) -> (ListenerHandle, UnboundedReceiver<String>) {
         let (write, contexts) = unbounded_channel();
         let listening = self.listen("call_service", move |event| {
-            let _ = write.send(event.context.id.clone());
+            let _ = write.send(event.context.parent_id.clone().unwrap_or_default());
         });
         (listening, contexts)
     }
@@ -331,6 +350,7 @@ pub fn rule(
         conditions,
         actions,
         enabled: true,
+        plan: None,
     }
 }
 

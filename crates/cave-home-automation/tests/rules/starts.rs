@@ -79,8 +79,15 @@ async fn a_rule_says_that_it_begins() -> TestResult {
         .collect();
     assert_eq!(kinds, ["automation_triggered", "call_service"]);
     assert_eq!(events[0].data, json!({ "name": "The bell at the gate" }));
-    let mut contexts = events.iter().map(|event| &event.context);
-    assert!(contexts.all(|context| context.id == changed.context.id));
+    // One context for the whole run, which says what it follows.
+    let [begins, called] = events.as_slice() else {
+        return Err("there are two events".into());
+    };
+    assert_eq!(begins.context.id, called.context.id);
+    assert_ne!(begins.context.id, changed.context.id);
+    for event in [begins, called] {
+        assert_eq!(event.context.parent_id, Some(changed.context.id.clone()));
+    }
     Ok(())
 }
 

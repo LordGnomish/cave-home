@@ -115,7 +115,7 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
     let start = OffsetDateTime::parse(&head("start", "2026-01-14T12:00:00+00:00"), &Rfc3339)?;
     let actions = head("actions", "");
     let actions: Vec<&str> = actions.split_whitespace().collect();
-    let mut home = Home::at(start, &head("zone", "UTC"), &actions)?;
+    let mut home = Home::at(start, &head("zone", "UTC"), &actions)?.with_entities();
     for (word, value) in &course.head {
         match (*word, value.split_once(' ')) {
             ("state", Some((entity_id, state))) => set(&home, entity_id, state)?,
@@ -147,8 +147,10 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
     for rule in rules {
         home.add(rule.config)?;
     }
+    let mut moment = tokio::time::Instant::now();
     for step in &course.steps {
-        tokio::time::sleep(std::time::Duration::from_millis(step.after)).await;
+        moment += std::time::Duration::from_millis(step.after);
+        tokio::time::sleep_until(moment).await;
         match step.what {
             Some(("set", entity_id, state)) => set(&home, entity_id, state)?,
             Some(("remove", entity_id, _)) => {
@@ -168,7 +170,7 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
             _ => {}
         }
         // Everything that comes of it has its turn before time goes on.
-        tokio::time::sleep(std::time::Duration::from_micros(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
     let calls = heard.calls();
     let calls = calls.into_iter().filter(|(_, name, _)| {
