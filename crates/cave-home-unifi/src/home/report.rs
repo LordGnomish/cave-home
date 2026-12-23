@@ -126,12 +126,13 @@ impl Report {
         }
     }
 
-    /// The connection is there.
+    /// The connection is there. Whoever has read that it was not reads that as
+    /// well: the log of a home begins with warnings.
     pub fn is_fine(&mut self) {
         self.trouble = None;
         self.status.send_replace(LineStatus::Connected);
         if self.said.take().is_some() {
-            tracing::info!(
+            tracing::warn!(
                 target: "cave_home_unifi",
                 "your UniFi console at `{}` is back: your home knows {} again",
                 self.address,
