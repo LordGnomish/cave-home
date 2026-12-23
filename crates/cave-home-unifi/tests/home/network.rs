@@ -774,6 +774,13 @@ async fn whoever_is_taken_out_of_the_settings_is_gone() -> TestResult {
     let kept = std::fs::read_to_string(house.scratch.path().join(FILE_NAME))?;
     assert!(!kept.contains(MIRA), "{kept}");
     home.stop().await?;
+    // The home remembers a lamp that is gone, for the day it comes back.
+    for file in std::fs::read_dir(house.scratch.path())? {
+        let kept = std::fs::read_to_string(file?.path())?.to_lowercase();
+        for word in [MIRA, JONAS, EDDA, "mira", "jonas", "edda"] {
+            assert!(!kept.contains(word), "{word}: {kept}");
+        }
+    }
     console.stop().await?;
     Ok(())
 }
