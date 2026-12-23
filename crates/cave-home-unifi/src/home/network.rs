@@ -421,7 +421,8 @@ impl NetworkSide {
         };
         let name = text(fields, "name").unwrap_or_default().to_owned();
         let is_marked = fields.get("is_guest").and_then(Value::as_bool) == Some(true);
-        let is_named = self.settings.guest_wifi.contains(&name);
+        let named = self.settings.guest_wifi.as_ref();
+        let is_named = named.is_some_and(|names| names.contains(&name));
         let is_on = fields.get("enabled").and_then(Value::as_bool);
         let unique_id = format!("wlan-{id}");
         let (Some(name), true) = (one_line(&name), is_marked || is_named) else {
@@ -782,6 +783,30 @@ mod tests {
     use std::time::Duration;
     use tokio::time::{Instant, advance};
 
+    /// The side of a home with these settings.
+    fn side(parts: &Parts, settings: NetworkSettings) -> NetworkSide {
+        let wire = NetworkWire::new(parts.station.clone(), settings.site.clone());
+        let wire = Arc::new(wire);
+        NetworkSide::new(
+            parts.home.clone(),
+            settings,
+            Language::English,
+            parts.memory.clone(),
+            wire,
+            parts.hands.clone(),
+            Arc::default(),
+        )
+    }
+
+    /// A Wi-Fi says by itself that it is switched, and nobody else is looked for.
+    #[tokio::test]
+    async fn a_home_that_follows_nobody_looks_at_nothing_in_between() -> TestResult {
+        let parts = Parts::new()?;
+        let side = side(&parts, NetworkSettings::default());
+        assert_eq!(side.next_look(), None);
+        parts.stop().await
+    }
+
     /// As long as the console talks about the phones, it is not asked. When it
     /// says nothing about any of them, half a minute is long enough.
     #[tokio::test(start_paused = true)]
@@ -795,17 +820,7 @@ mod tests {
             follow: vec![mira],
             ..NetworkSettings::default()
         };
-        let wire = NetworkWire::new(parts.station.clone(), settings.site.clone());
-        let wire = Arc::new(wire);
-        let mut side = NetworkSide::new(
-            parts.home.clone(),
-            settings,
-            Language::English,
-            parts.memory.clone(),
-            wire,
-            parts.hands.clone(),
-            Arc::default(),
-        );
+        let mut side = side(&parts, settings);
         let all = || NetworkAll {
             active: vec![phone(MIRA, "Mira")],
             known: Vec::new(),

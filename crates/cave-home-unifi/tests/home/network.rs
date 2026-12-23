@@ -443,11 +443,59 @@ async fn a_wifi_that_the_console_does_not_mark_is_for_guests_if_the_household_sa
     let house = House::with(things, |config| {
         quick(300)(config);
         if let Some(network) = &mut config.network {
-            network.guest_wifi = vec!["Kestrel guests".to_owned()];
+            network.guest_wifi = Some(vec!["Kestrel guests".to_owned()]);
         }
     })
     .await?;
     until_it_is(&house.home, "switch.kestrel_guests", "on").await?;
+    house.stop().await
+}
+
+/// The list of them has the passwords of every Wi-Fi. A home that does not
+/// need it does not ask for it.
+#[tokio::test]
+async fn a_wifi_for_guests_has_a_switch_only_if_somebody_wants_one() -> TestResult {
+    let guests = "switch.kestrel_guests";
+    let house = House::with(things(), quick(300)).await?;
+    let (home, mind) = (house.home.clone(), house.console.mind.clone());
+    until_it_is(&home, guests, "on").await?;
+    within("the stop", house.unifi.stop()).await?;
+
+    let list = "/proxy/network/api/s/default/rest/wlanconf";
+    let looks = mind.asked(list).len();
+    let mut settings = config(&house.scratch, &house.console);
+    quick(300)(&mut settings);
+    if let Some(network) = &mut settings.network {
+        network.guest_wifi = None;
+    }
+    let unifi = Unifi::start(settings, &home)?;
+    assert_eq!(state(&home, guests), None);
+    until_it_is(&home, MIRAS, "home").await?;
+    let on = json!({"_id": "wifi-2", "name": "Kestrel guests", "enabled": true, "is_guest": true});
+    mind.network("wlanconf:sync", &on);
+    let house = House { unifi, ..house };
+    has_heard_it(&house).await?;
+    assert_eq!(state(&home, guests), None);
+    assert_eq!(mind.asked(list).len(), looks);
+    house.stop().await
+}
+
+/// A switch for the guests needs no list of who is there.
+#[tokio::test]
+async fn a_home_that_follows_nobody_does_not_ask_who_is_there() -> TestResult {
+    let house = House::with(things(), |config| {
+        quick(300)(config);
+        if let Some(network) = &mut config.network {
+            network.follow.clear();
+            network.pausable.clear();
+        }
+    })
+    .await?;
+    until_it_is(&house.home, "switch.kestrel_guests", "on").await?;
+    for list in ["stat/sta", "rest/user"] {
+        let path = format!("/proxy/network/api/s/default/{list}");
+        assert_eq!(house.console.mind.asked(&path), [], "{list}");
+    }
     house.stop().await
 }
 

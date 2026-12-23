@@ -189,7 +189,7 @@ pub struct NetworkSettings {
     pub pausable: Vec<Device>,
     /// The Wi-Fi networks for guests by name, if the console does not mark
     /// them as such.
-    pub guest_wifi: Vec<String>,
+    pub guest_wifi: Option<Vec<String>>,
 }
 
 impl Default for NetworkSettings {
@@ -199,7 +199,7 @@ impl Default for NetworkSettings {
             follow: Vec::new(),
             away_after: AWAY_AFTER,
             pausable: Vec::new(),
-            guest_wifi: Vec::new(),
+            guest_wifi: Some(Vec::new()),
         }
     }
 }
