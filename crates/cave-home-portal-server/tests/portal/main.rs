@@ -6,8 +6,11 @@
 mod actions;
 mod client;
 mod connections;
+mod encrypted;
 mod events;
 mod home_page;
+mod names_of_the_home;
+mod proxies;
 mod restart;
 mod serving;
 mod sign_in;

@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The page over HTTPS, on the same port as the plain one.
+
+use crate::client::{Browser, Client};
+use crate::support::{Hub, Scratch, TestError, TestResult, within};
+use cave_home_portal_server::{Entrance, Known, KnownNames, Plain, Trust};
+use cave_home_tls::{Certificates, Name, provider};
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
+use std::fmt::Write;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+
+/// A home with its encrypted page.
+struct House {
+    hub: Hub,
+    certificates: Certificates,
+    names: Vec<Name>,
+    known: KnownNames,
+    folder: Scratch,
+}
+
+impl House {
+    async fn start(plain: Plain) -> Result<Self, TestError> {
+        Self::start_with(Entrance {
+            plain,
+            ..Entrance::default()
+        })
+        .await
+    }
+
+    async fn start_with(entrance: Entrance) -> Result<Self, TestError> {
+        let folder = Scratch::new()?;
+        let names = vec!["127.0.0.1".parse()?];
+        let certificates =
+            Certificates::prepare(folder.path(), None, &names, SystemTime::now(), |_| {})?;
+        let authority = certificates.authority();
+        let trust = Trust {
+            certificate: authority.der().to_vec(),
+            title: authority.title(),
+            fingerprint: authority.fingerprint(),
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let known = entrance.known.clone();
+        let entrance = Entrance {
+            encryption: Some(certificates.acceptor()),
+            trust: Some(Arc::new(trust)),
+            ..entrance
+        };
+        Ok(Self {
+            hub: Hub::start_behind(listener, entrance, folder.path())?,
+            certificates,
+            names,
+            known,
+            folder,
+        })
+    }
+
+    async fn connect(&self) -> Result<TlsStream<TcpStream>, TestError> {
+        let versions = rustls::DEFAULT_VERSIONS;
+        connect(&self.certificates, self.hub.address, versions).await
+    }
+
+    /// The answer to `request` over HTTPS, as text. The connection ends with it.
+    async fn ask(&self, request: &str) -> Result<String, TestError> {
+        let mut stream = self.connect().await?;
+        let request = request.replacen("\r\n", "\r\nConnection: close\r\n", 1);
+        within(stream.write_all(request.as_bytes())).await??;
+        let mut answer = Vec::new();
+        within(stream.read_to_end(&mut answer)).await??;
+        Ok(String::from_utf8(answer)?)
+    }
+
+    /// The first line and the headers for this home.
+    fn head(&self, line: &str) -> String {
+        format!("{line} HTTP/1.1\r\nHost: {}\r\n", self.hub.address)
+    }
+
+    /// Sign in over HTTPS. Returns the cookies as a browser sends them back.
+    async fn sign_in(&self) -> Result<String, TestError> {
+        let page = self.ask(&(self.head("GET /sign-in") + "\r\n")).await?;
+        let cookie = cookies_in(&page).concat();
+        let form = self.form(&page, &format!("https://{}", self.hub.address), &cookie)?;
+        let answer = self.ask(&form).await?;
+        assert!(answer.contains("location: /\r\n"), "{answer}");
+        Ok(cookies_in(&answer).concat())
+    }
+
+    /// The form for signing in that is on `page`.
+    fn form(&self, page: &str, origin: &str, cookie: &str) -> Result<String, TestError> {
+        let (_, rest) = page
+            .split_once("name=\"token\" value=\"")
+            .ok_or("no form")?;
+        let (token, _) = rest.split_once('"').ok_or("no token")?;
+        let body = format!("token={token}&password={}", self.hub.password);
+        Ok(format!(
+            "{}Origin: {origin}\r\nCookie: {cookie}\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+            self.head("POST /sign-in"),
+            body.len()
+        ))
+    }
+}
+
+/// An encrypted connection of somebody who trusts the authority of the home.
+async fn connect(
+    certificates: &Certificates,
+    address: SocketAddr,
+    versions: &[&'static SupportedProtocolVersion],
+) -> Result<TlsStream<TcpStream>, TestError> {
+    let mut roots = RootCertStore::empty();
+    let authority = certificates.authority().der().to_vec();
+    roots.add(CertificateDer::from(authority))?;
+    let config = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(versions)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let stream = within(TcpStream::connect(address)).await??;
+    let name = ServerName::from(address.ip());
+    Ok(within(TlsConnector::from(Arc::new(config)).connect(name, stream)).await??)
+}
+
+/// What `Set-Cookie` says in `answer`, without the attributes.
+fn cookies_in(answer: &str) -> Vec<String> {
+    let lines = answer.lines();
+    let cookies = lines.filter_map(|line| line.strip_prefix("set-cookie: "));
+    cookies
+        .filter_map(|cookie| Some(cookie.split(';').next()?.to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn one_port_has_the_plain_page_and_the_encrypted_one() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let plain = house.hub.browser("en").get("/sign-in").await?;
+    assert_eq!(plain.status, 200);
+    let cookie = plain.header("set-cookie").ok_or("no cookie")?;
+    assert!(cookie.starts_with("cave-home-session="), "{cookie}");
+    assert!(!cookie.contains("Secure"), "{cookie}");
+    for versions in [&[&rustls::version::TLS12][..], &[&rustls::version::TLS13]] {
+        let mut stream = connect(&house.certificates, house.hub.address, versions).await?;
+        stream
+            .write_all((house.head("GET /sign-in") + "Connection: close\r\n\r\n").as_bytes())
+            .await?;
+        let mut answer = String::new();
+        within(stream.read_to_string(&mut answer)).await??;
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        let cookie = answer.lines().find(|line| line.starts_with("set-cookie: "));
+        let cookie = cookie.ok_or("no cookie")?;
+        assert!(cookie.starts_with("set-cookie: __Host-cave-home-session="));
+        for attribute in ["; Secure", "; Path=/;", "; HttpOnly", "; SameSite=Lax"] {
+            assert!(cookie.contains(attribute), "{cookie}");
+        }
+        assert!(!cookie.contains("Domain"), "{cookie}");
+        assert!(!answer.contains("strict-transport-security"), "{answer}");
+    }
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn a_family_signs_in_and_hears_what_happens_over_https() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let lamp = house
+        .hub
+        .add("light", "Porch", Some(("off", serde_json::json!({}))))?;
+    let cookie = house.sign_in().await?;
+    assert!(cookie.starts_with("__Host-cave-home-session="), "{cookie}");
+    let home = house.head("GET /") + &format!("Cookie: {cookie}\r\n\r\n");
+    let home = house.ask(&home).await?;
+    assert!(home.contains("Porch"), "{home}");
+
+    let mut stream = house.connect().await?;
+    let events = house.head("GET /events") + &format!("Cookie: {cookie}\r\n\r\n");
+    stream.write_all(events.as_bytes()).await?;
+    let mut heard = String::new();
+    let mut told = false;
+    while !heard.contains("data: ") || !heard.contains(&lamp) {
+        let mut bytes = [0; 4096];
+        let count = within(stream.read(&mut bytes)).await??;
+        assert!(count > 0, "{heard}");
+        heard.push_str(&String::from_utf8_lossy(&bytes[..count]));
+        if !told && heard.contains("\r\n\r\n") {
+            assert!(heard.contains("text/event-stream"), "{heard}");
+            house.hub.report(&lamp, "on", serde_json::json!({}))?;
+            told = true;
+        }
+    }
+    house.hub.stop().await
+}
+
+/// What has been sent over a plain connection could have been read by anybody.
+#[tokio::test]
+async fn a_cookie_of_the_plain_page_opens_nothing_over_https() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let mut browser = house.hub.signed_in("en").await?;
+    assert_eq!(browser.get("/").await?.status, 200);
+    let cookie = browser
+        .cookies
+        .get("cave-home-session")
+        .ok_or("no cookie")?;
+    let with = |cookie: String| house.head("GET /") + &format!("Cookie: {cookie}\r\n\r\n");
+    let answer = house
+        .ask(&with(format!("a=b; cave-home-session={cookie}")))
+        .await?;
+    assert!(answer.contains("location: /sign-in"), "{answer}");
+    // The value itself is right: only the way it came is not.
+    let answer = house
+        .ask(&with(format!("a=b; __Host-cave-home-session={cookie}")))
+        .await?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // And the other way round.
+    let secure = house.sign_in().await?;
+    let mut client = house.hub.client().await?;
+    client.send(with(secure)).await?;
+    assert_eq!(client.answer().await?.leads_to(), Some("/sign-in"));
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_told_over_https_as_well() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let page = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+    let cookie = cookies_in(&page).concat();
+    let origin = format!("https://{}", house.hub.address);
+    let form = house.form(&page, &origin, &cookie)?;
+    let wrong = form.replace(&house.hub.password, "aaaa-aaaa-aaaa");
+    let answer = house.ask(&wrong).await?;
+    let message = cookies_in(&answer).concat();
+    assert_eq!(message, "__Secure-cave-home-message=wrong");
+    let again = house.head("GET /sign-in") + &format!("Cookie: {cookie}; {message}\r\n\r\n");
+    let again = house.ask(&again).await?;
+    assert!(again.contains("The password is not right"), "{again}");
+    house.hub.stop().await
+}
+
+/// Somebody on the way can write a plain page under the name of the home.
+#[tokio::test]
+async fn a_form_of_a_plain_page_does_nothing_over_https() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let page = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+    let cookie = cookies_in(&page).concat();
+    for scheme in ["http", "HTTP"] {
+        let origin = format!("{scheme}://{}", house.hub.address);
+        let answer = house.ask(&house.form(&page, &origin, &cookie)?).await?;
+        assert_eq!(cookies_in(&answer), [""; 0], "{answer}");
+    }
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn a_plain_request_is_led_to_the_encrypted_page_if_a_household_wants_that() -> TestResult {
+    let house = House::start(Plain::LedOn).await?;
+    let address = house.hub.address;
+    for path in ["/", "/sign-in", "/events", "/attic?a=b"] {
+        for method in ["GET", "HEAD"] {
+            let mut client = house.hub.client().await?;
+            client
+                .send(house.head(&format!("{method} {path}")) + "\r\n")
+                .await?;
+            let answer = client.head().await?;
+            assert_eq!(answer.status, 307);
+            let expected = format!("https://{address}{path}");
+            assert_eq!(answer.header("location"), Some(&*expected));
+            assert_eq!(answer.header("cache-control"), Some("no-store"));
+        }
+    }
+    // A form from a page that was open before. Its password has been sent already,
+    // and is not looked at.
+    let mut browser: Browser = house.hub.browser("en");
+    let answer = browser
+        .post("/sign-in", &[("password", &house.hub.password)])
+        .await?;
+    assert_eq!(answer.status, 303);
+    let expected = format!("https://{address}/sign-in");
+    assert_eq!(answer.header("location"), Some(&*expected));
+    assert!(browser.cookies.is_empty());
+    // Whoever has not installed the file yet needs these.
+    let page = house.hub.browser("de").get("/certificate").await?;
+    assert_eq!(page.status, 200);
+    let (_, style) = page.body.split_once("href=\"/assets/").ok_or("no style")?;
+    let style = format!("/assets/{}", style.split('"').next().unwrap_or_default());
+    assert_eq!(house.hub.browser("de").get(&style).await?.status, 200);
+    let answer = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn anybody_can_load_the_file_that_a_phone_needs() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let mut client = house.hub.client().await?;
+    client
+        .send(house.head("GET /certificate/cave-home.crt") + "\r\n")
+        .await?;
+    let head = client.head().await?;
+    assert_eq!(head.status, 200);
+    assert_eq!(
+        head.header("content-type"),
+        Some("application/x-x509-ca-cert")
+    );
+    let length = house.certificates.authority().der().len().to_string();
+    assert_eq!(head.header("content-length"), Some(&*length));
+
+    let page = house.hub.browser("tr").get("/certificate").await?;
+    assert_eq!(page.status, 200);
+    let authority = house.certificates.authority();
+    for expected in [authority.title(), authority.fingerprint()] {
+        assert!(page.body.contains(&expected), "{expected}");
+    }
+    assert!(
+        page.body
+            .contains(&format!("https://{}/", house.hub.address))
+    );
+    assert!(page.body.contains("Evinle bağlantını koru"));
+
+    // With a certificate that every phone knows nobody has to install anything.
+    house.known.are_now(Known {
+        is_vouched_for: true,
+        ..Known::default()
+    });
+    assert_eq!(
+        house.hub.browser("tr").get("/certificate").await?.status,
+        404
+    );
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn browsers_remember_https_only_when_a_household_asks_for_it() -> TestResult {
+    for (remembers, is_vouched_for, expected) in [
+        (None, true, None),
+        (Some(true), true, Some("max-age=2592000")),
+        (Some(false), true, Some("max-age=0")),
+        // They would not let anybody past the warning about it any more.
+        (Some(true), false, None),
+    ] {
+        let house = House::start_with(Entrance {
+            remembers_https: remembers,
+            ..Entrance::default()
+        })
+        .await?;
+        house.known.are_now(Known {
+            is_vouched_for,
+            ..Known::default()
+        });
+        let answer = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+        let line = answer
+            .lines()
+            .find_map(|line| line.strip_prefix("strict-transport-security: "));
+        assert_eq!(line, expected);
+        let plain = house.hub.browser("en").get("/sign-in").await?;
+        assert_eq!(plain.header("strict-transport-security"), None);
+        house.hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// The hub has another address: whoever comes from now on is shown a certificate for
+/// that one, and the phones that are connected go on.
+#[tokio::test]
+async fn a_certificate_changes_while_phones_are_connected() -> TestResult {
+    let mut house = House::start(Plain::Answered).await?;
+    let mut phones = Vec::new();
+    for _ in 0..10 {
+        phones.push(house.connect().await?);
+    }
+    let shown = |stream: &TlsStream<TcpStream>| {
+        let certificates = stream.get_ref().1.peer_certificates();
+        certificates.and_then(|all| all.first().cloned())
+    };
+    let before = shown(&phones[0]);
+    house.names.push("192.168.1.20".parse()?);
+    house
+        .certificates
+        .look(&house.names, SystemTime::now(), |_| {});
+    let mut newest = house.connect().await?;
+    assert_ne!(shown(&newest), before);
+    phones.push(house.connect().await?);
+    for phone in phones.iter_mut().chain([&mut newest]) {
+        let request = house.head("GET /attic") + "Connection: close\r\n\r\n";
+        phone.write_all(request.as_bytes()).await?;
+        let mut answer = String::new();
+        within(phone.read_to_string(&mut answer)).await??;
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    }
+    house.hub.stop().await
+}
+
+/// Begins that lead nowhere: each ends by itself, and the page is there for others.
+#[tokio::test]
+async fn whoever_cannot_agree_on_the_encryption_is_told_and_nobody_else_notices() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    /// The beginning of a handshake (RFC 8446, section 5.1) with this content.
+    fn record(content: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(content.len())
+            .unwrap_or_default()
+            .to_be_bytes();
+        [&[22, 3, 1], &length[..], content].concat()
+    }
+    // A hello of TLS 1.0 with one old cipher (RFC 2246, section 7.4.1.2).
+    let body = [&[3, 1][..], &[7; 32], &[0, 0, 2, 0, 0x2f, 1, 0]].concat();
+    let old = [&[1, 0, 0, u8::try_from(body.len())?][..], &body].concat();
+    for beginning in [record(&old), record(b"nothing"), record(&[]), vec![22; 5]] {
+        let mut client = within(TcpStream::connect(house.hub.address)).await??;
+        client.write_all(&beginning).await?;
+        let mut heard = Vec::new();
+        // The end may come as a reset, if something was not read.
+        let _ = within(client.read_to_end(&mut heard)).await?;
+        // An alert, if anything.
+        assert!(heard.is_empty() || heard[0] == 21, "{heard:?}");
+    }
+    // Encrypted, and then no request.
+    let mut stream = house.connect().await?;
+    stream.write_all(b"\x16\x03\x01 nothing\r\n\r\n").await?;
+    let mut heard = Vec::new();
+    within(stream.read_to_end(&mut heard)).await??;
+    assert!(heard.starts_with(b"HTTP/1.1 400"));
+    let answer = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    house.hub.stop().await
+}
+
+/// They have ten seconds, all together at the same time, and the others get their
+/// page meanwhile.
+#[tokio::test]
+async fn slow_handshakes_end_and_keep_nobody_out() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let address = house.hub.address;
+    let mut slow = JoinSet::new();
+    for number in 0..60 {
+        slow.spawn(async move {
+            // From another address, so that this one has room for the others.
+            let client = tokio::net::TcpSocket::new_v4()?;
+            client.bind(SocketAddr::from(([127, 0, 0, 2], 0)))?;
+            let mut client = client.connect(address).await?;
+            let begun = Instant::now();
+            // Nothing, the first byte, or the beginning of a long hello.
+            let beginning: &[u8] = [&b""[..], b"\x16", b"\x16\x03\x01\x02\x00\x01"][number % 3];
+            client.write_all(beginning).await?;
+            let mut heard = Vec::new();
+            let _ = client.read_to_end(&mut heard).await;
+            Ok::<_, std::io::Error>(begun.elapsed())
+        });
+    }
+    let answer = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!(slow.try_join_next().map(|_| ()), None);
+    while let Some(ended) = within(slow.join_next()).await? {
+        assert!(ended?? >= Duration::from_secs(9));
+    }
+    house.hub.stop().await
+}
+
+#[tokio::test]
+async fn many_phones_come_at_the_same_time() -> TestResult {
+    let house = Arc::new(House::start(Plain::Answered).await?);
+    let mut phones = JoinSet::new();
+    for number in 0..50 {
+        let house = house.clone();
+        phones.spawn(async move {
+            let mut request = house.head("GET /sign-in");
+            let _ = write!(request, "X-Number: {number}\r\n\r\n");
+            house.ask(&request).await
+        });
+    }
+    while let Some(answer) = within(phones.join_next()).await? {
+        assert!(answer??.starts_with("HTTP/1.1 200"));
+    }
+    let house = Arc::into_inner(house).ok_or("somebody still has it")?;
+    house.hub.stop().await?;
+    assert!(house.folder.path().join("certificates").is_dir());
+    Ok(())
+}
+
+/// Nobody is waited for who has not agreed on the encryption yet.
+#[tokio::test]
+async fn a_stop_does_not_wait_for_a_handshake() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let mut client: Client = house.hub.client().await?;
+    client.send(b"\x16\x03\x01").await?;
+    let _open = house.connect().await?;
+    let begun = Instant::now();
+    house.hub.stop().await?;
+    assert!(
+        begun.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        begun.elapsed()
+    );
+    Ok(())
+}
