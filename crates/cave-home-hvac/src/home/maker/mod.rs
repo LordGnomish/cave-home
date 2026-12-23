@@ -572,12 +572,10 @@ async fn something_else(
 }
 
 impl Place {
-    /// The hour of `time`, by the clock on the wall.
+    /// The hour of `time`, in seconds since 1970, by the clock on the wall.
     fn hour(&self, time: i64) -> String {
-        let now = self.home.clock().now();
-        let left = u64::try_from(time - now.unix_timestamp()).unwrap_or(0);
-        let then = now + Duration::from_secs(left);
-        format!("{:02}:{:02}", then.hour(), then.minute())
+        let left = time.saturating_sub(self.home.clock().now().unix_timestamp());
+        self.hour_in(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
     }
 
     fn not_done(&self, trouble: Trouble) -> NotDone {

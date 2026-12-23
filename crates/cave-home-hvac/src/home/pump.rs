@@ -7,15 +7,16 @@
 //! says what became of that ([`Pump::written`]). Nothing in here waits.
 
 use super::entities::{About, Drawer, History, PLATFORM, Shown, Thing, remember, wishes};
-use super::extra::{self, ExtraHeat, Record, Records, seconds};
+use super::extra::{self, ExtraHeat, Raised, Record, Records, seconds};
 use super::looks::in_language;
 use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
 use super::point::{Point, Readings, Value, complete, value};
-use super::{LOG, Pace};
+use super::{LOG, MostWrites, Pace};
 use crate::Lang;
 use cave_home_hub::{Command, Home, Refused};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
+use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -24,6 +25,9 @@ use tokio::time::Instant;
 /// After this a device that has taken something and says something else means
 /// that. A maker is asked for it for longer than a minute.
 const SETTLED: Duration = Duration::from_secs(3 * 60);
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A value the device has taken and may not say yet.
 struct Taken {
@@ -75,6 +79,7 @@ pub struct Place {
     pub language: Lang,
     pub pace: Pace,
     pub usual: ExtraHeat,
+    pub most_writes: MostWrites,
     pub records: Records,
     pub orders: mpsc::Sender<Order>,
 }
@@ -101,6 +106,14 @@ pub struct Pump {
     back_pause: Duration,
     /// Those who have ended it and want to know that it is so.
     going_back: Waiting,
+    /// Since when it is there without a break.
+    there_since: Instant,
+    /// When it was told something, for a day.
+    writes: VecDeque<Instant>,
+    /// Whether the log says that it was told too much.
+    is_said_enough: bool,
+    /// When to try once more to have `record` in the file, if it is not.
+    save_from: Option<Instant>,
 }
 
 impl Pump {
@@ -122,6 +135,10 @@ impl Pump {
             back_from: None,
             back_pause,
             going_back: Waiting::new(),
+            there_since: Instant::now(),
+            writes: VecDeque::new(),
+            is_said_enough: false,
+            save_from: None,
         }
     }
 
@@ -153,7 +170,9 @@ impl Pump {
             is_old && now < taken.until
         });
         remember(&mut self.history, &self.readings);
-        self.is_there = true;
+        if !std::mem::replace(&mut self.is_there, true) {
+            self.there_since = now;
+        }
         self.mind_the_way_back();
         self.show()
     }
@@ -164,6 +183,9 @@ impl Pump {
     /// The home has stopped.
     pub fn is_away(&mut self, why: &NotDone) -> Result<(), Refused> {
         self.is_there = false;
+        // Somebody may set it at the device meanwhile.
+        self.readings.clear();
+        self.taken.clear();
         for job in std::mem::take(&mut self.jobs) {
             self.end(job, &Err(why.clone()));
         }
@@ -310,9 +332,34 @@ impl Pump {
         let raised = extra::plan(&self.as_it_will_be(), usual, wish, self.record.as_ref())?;
         let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
         let lasts = seconds(wish.lasts.unwrap_or(usually));
+        let is_quiet = self.jobs.is_empty() && self.current.is_none();
+        let missing = raised
+            .iter()
+            .filter(|raised| !self.is_so(raised.point, &raised.to));
+        let missing = missing.count();
+        self.spare_its_memory(now, missing)?;
+        self.save(Some(Record {
+            until: self.time().saturating_add(lasts),
+            lasts,
+            raised: raised.clone(),
+        }))
+        .map_err(|_| {
+            let why = "your home cannot write down how to go back to the usual warmth, so it has \
+                       changed nothing";
+            NotDone::Unsuitable(why.to_owned())
+        })?;
         // What is on its way back is wanted warm once more. If that is being
-        // written just now, it is not the end of the new wish.
-        self.jobs.retain(|job| !matches!(job.why, For::WayBack(_)));
+        // written just now, it is not the end of the new wish. An earlier wish
+        // that waits is in the new one.
+        let mut waiting = Waiting::new();
+        self.jobs.retain_mut(|job| match &mut job.why {
+            For::Somebody(_) => true,
+            For::MoreHeat(others) => {
+                waiting.append(others);
+                false
+            }
+            For::WayBack(_) => false,
+        });
         if let Some(job) = &mut self.current {
             if matches!(job.why, For::WayBack(_)) {
                 job.why = For::Somebody(Waiting::new());
@@ -320,34 +367,57 @@ impl Pump {
         }
         // Nobody waits for the end of what goes on.
         self.is_back(&Ok(()));
-        // What is so already need not be written, unless something is on its way
-        // that may change it.
-        let is_quiet = self.current.is_none();
-        let raising = raised.iter().filter(|raised| {
-            let is_so = self.is_so(raised.point, &raised.to);
-            !(is_quiet && is_so)
-        });
-        let writes = raising.map(|raised| Write {
+        if is_quiet && missing == 0 {
+            return Ok(None);
+        }
+        let writes = raised.into_iter().map(|raised| Write {
             point: raised.point,
-            value: raised.to.clone(),
+            value: raised.to,
         });
-        let writes: VecDeque<Write> = writes.collect();
-        self.note(Some(Record {
-            until: self.time().saturating_add(lasts),
-            lasts,
-            raised,
-        }))
-        .map_err(|()| {
-            let why = "your home cannot write down how to go back to the usual warmth, so it has \
-                       changed nothing";
-            NotDone::Unsuitable(why.to_owned())
-        })?;
-        Ok((!writes.is_empty()).then(|| Job {
-            writes,
+        Ok(Some(Job {
+            writes: writes.collect(),
             from: now,
             at_the_latest: now,
-            why: For::MoreHeat(Waiting::new()),
+            why: For::MoreHeat(waiting),
         }))
+    }
+
+    /// See whether it can be told `more` things now.
+    ///
+    /// # Errors
+    /// It was told so much that its memory is to be spared.
+    fn spare_its_memory(&mut self, now: Instant, more: usize) -> Result<(), NotDone> {
+        while self.writes.front().is_some_and(|first| now >= *first + DAY) {
+            self.writes.pop_front();
+        }
+        let MostWrites {
+            in_an_hour,
+            in_a_day,
+        } = self.place.most_writes;
+        let closed = [(HOUR, in_an_hour), (DAY, in_a_day)];
+        let closed = closed.into_iter().filter_map(|(length, most)| {
+            let most = usize::try_from(most).unwrap_or(usize::MAX);
+            let lately = self.writes.iter().filter(|then| now < **then + length);
+            let lately: Vec<&Instant> = lately.collect();
+            let too_many = (lately.len() + more).checked_sub(most.saturating_add(1))?;
+            // When so many of them are long enough ago.
+            let last = lately.get(too_many).or_else(|| lately.last());
+            Some(last.map_or(now, |then| **then) + length)
+        });
+        let Some(until) = closed.max().filter(|_| more > 0) else {
+            self.is_said_enough = false;
+            return Ok(());
+        };
+        let hour = self.place.hour_in(until.duration_since(now));
+        if !std::mem::replace(&mut self.is_said_enough, true) {
+            tracing::warn!(
+                target: LOG,
+                "{} was set so often that your home spares its memory until {hour} — look for a \
+                 rule that switches it back and forth",
+                self.about.name
+            );
+        }
+        Err(NotDone::Enough(hour))
     }
 
     /// Go back to the usual warmth now. `answer` is given when the device is
@@ -355,10 +425,7 @@ impl Pump {
     fn enough_heat(&mut self, answer: oneshot::Sender<Answer>) {
         if let Some(mut record) = self.record.clone() {
             record.until = self.time();
-            // Without the file the way back is known until the next restart.
-            if self.note(Some(record.clone())).is_err() {
-                self.record = Some(record);
-            }
+            self.remember(Some(record));
         }
         // What has not been raised yet is not to be.
         let jobs = std::mem::take(&mut self.jobs).into_iter();
@@ -380,25 +447,50 @@ impl Pump {
         }
     }
 
-    /// Have `record` count, and in the file.
-    fn note(&mut self, record: Option<Record>) -> Result<(), ()> {
-        let kept = self.place.records.keep(&self.about.key, record.clone());
-        if let Err(error) = kept {
+    /// Have `record` count, if it is in the file.
+    fn save(&mut self, record: Option<Record>) -> io::Result<()> {
+        self.place.records.keep(&self.about.key, record.clone())?;
+        self.record = record;
+        self.save_from = None;
+        Ok(())
+    }
+
+    /// Have `record` count, and in the file as soon as that can be written.
+    /// Until then the way back is known until the next restart.
+    fn remember(&mut self, record: Option<Record>) {
+        let was_waiting = self.save_from.is_some();
+        let Err(error) = self.save(record.clone()) else {
+            return;
+        };
+        self.record = record;
+        self.save_from = Some(Instant::now() + self.place.pace.longest_pause);
+        if !was_waiting {
             tracing::error!(
                 target: LOG,
                 "the way back to the usual warmth of {} cannot be saved ({error}) — check the disk \
                  of your home",
                 self.about.name
             );
-            return Err(());
         }
-        self.record = record;
-        Ok(())
+    }
+
+    /// What can be set back at `at`: what the device has said something about
+    /// since it is there, or everything after a while.
+    fn can_go_back(&self, record: &Record, at: Instant) -> Vec<Raised> {
+        let is_late = at >= self.there_since + self.place.pace.first_words;
+        let raised = record.raised.iter();
+        raised
+            .filter(|raised| is_late || self.says(raised.point).is_some())
+            .cloned()
+            .collect()
     }
 
     /// Begin the way back when the time is over, and end it when nothing is
     /// left to be set back.
     pub fn mind_the_way_back(&mut self) {
+        if self.save_from.is_some_and(|from| Instant::now() >= from) {
+            self.remember(self.record.clone());
+        }
         let is_busy = |job: &Job| matches!(job.why, For::MoreHeat(_) | For::WayBack(_));
         if !self.is_there || self.jobs.iter().chain(&self.current).any(is_busy) {
             return;
@@ -414,8 +506,7 @@ impl Pump {
         let is_empty = raised.is_empty();
         let changed = Record { raised, ..record };
         if self.record.as_ref() != Some(&changed) || is_empty {
-            // If the file cannot be written, the old one says the same or more.
-            let _ = self.note((!is_empty).then(|| changed.clone()));
+            self.remember((!is_empty).then(|| changed.clone()));
             if is_empty {
                 self.is_back(&Ok(()));
             }
@@ -424,7 +515,7 @@ impl Pump {
         if !is_over || is_empty || self.back_from.is_some_and(|from| at < from) {
             return;
         }
-        for raised in changed.raised {
+        for raised in self.can_go_back(&changed, at) {
             // Also if the device says that it is so already: it may not have
             // said yet that it was raised.
             self.jobs.push_back(Job {
@@ -445,9 +536,6 @@ impl Pump {
             return None;
         }
         let gap = self.place.pace.between_writes;
-        if self.last_write.is_some_and(|last| now < last + gap) {
-            return None;
-        }
         loop {
             let place = self.jobs.iter().position(|job| job.from <= now)?;
             let mut job = self.jobs.remove(place)?;
@@ -458,8 +546,30 @@ impl Pump {
                     continue;
                 }
             }
+            // It may be so by now, because somebody else has wished the same.
+            // The way back is written in any case: it is the last word.
+            if !matches!(job.why, For::WayBack(_)) {
+                let writes = std::mem::take(&mut job.writes).into_iter();
+                let missing = writes.filter(|write| !self.is_so(write.point, &write.value));
+                job.writes = missing.collect();
+                if job.writes.is_empty() {
+                    self.end(job, &Ok(()));
+                    continue;
+                }
+            }
+            if self.last_write.is_some_and(|last| now < last + gap) {
+                self.jobs.insert(place, job);
+                return None;
+            }
+            if matches!(job.why, For::Somebody(_)) {
+                if let Err(why) = self.spare_its_memory(now, 1) {
+                    self.end(job, &Err(why));
+                    continue;
+                }
+            }
             let write = job.writes.front().cloned();
             self.last_write = Some(now);
+            self.writes.push_back(now);
             self.current = Some(job);
             return write;
         }
@@ -503,7 +613,7 @@ impl Pump {
                     // What has been raised goes back.
                     if let Some(mut record) = self.record.clone() {
                         record.until = self.time();
-                        let _ = self.note(Some(record));
+                        self.remember(Some(record));
                     }
                 }
                 waiting
@@ -529,9 +639,7 @@ impl Pump {
         if let Some(mut record) = self.record.clone() {
             record.raised.retain(|raised| raised.point != point);
             let rest = (!record.raised.is_empty()).then_some(record);
-            if self.note(rest.clone()).is_err() {
-                self.record = rest;
-            }
+            self.remember(rest);
         }
         if self.record.is_none() {
             self.is_back(&Ok(()));
@@ -565,12 +673,15 @@ impl Pump {
             .filter(|_| self.jobs.is_empty() && self.current.is_none());
         let back = back.map(|record| {
             let left = record.until.saturating_sub(self.time()).max(0);
+            if left == 0 && self.can_go_back(record, now).is_empty() {
+                return self.there_since + self.place.pace.first_words;
+            }
             // Somebody can set the clock, so it is looked at again soon.
             let left = Duration::from_secs(left.unsigned_abs()).min(self.place.pace.look_at_clock);
             let from = now + left.max(Duration::from_millis(10));
             self.back_from.map_or(from, |back| from.max(back))
         });
-        job.into_iter().chain(back).min()
+        job.into_iter().chain(back).chain(self.save_from).min()
     }
 
     /// Have the home show what the device says.
@@ -622,8 +733,9 @@ impl Pump {
     /// The moment `until` as Home Assistant writes one.
     fn moment(&self, until: i64) -> Option<String> {
         let now = self.place.home.clock().now();
-        let left = u64::try_from(until - now.unix_timestamp()).ok()?;
-        let then = now + Duration::from_secs(left);
+        let left = i64::checked_sub(until, now.unix_timestamp())?;
+        let left = Duration::from_secs(u64::try_from(left).ok()?);
+        let then = now.checked_add(left.try_into().ok()?)?;
         let (date, time, zone) = (then.date(), then.time(), then.offset());
         let sign = if zone.is_negative() { '-' } else { '+' };
         let (hours, minutes, _) = zone.as_hms();
@@ -687,6 +799,23 @@ impl Pump {
             }
         }
         Ok(())
+    }
+}
+
+/// Nobody looks after it any more, for whatever reason. What it said last is not
+/// how it is from now on.
+impl Drop for Pump {
+    fn drop(&mut self) {
+        // The home may have stopped already.
+        let _ = self.is_away(&NotDone::Ended);
+    }
+}
+
+impl Place {
+    /// The hour in so much `time`, by the clock on the wall.
+    pub fn hour_in(&self, time: Duration) -> String {
+        let then = self.home.clock().now() + time.min(DAY);
+        format!("{:02}:{:02}", then.hour(), then.minute())
     }
 }
 
@@ -972,7 +1101,7 @@ mod tests {
         let began = Instant::now();
         let minutes = |minutes: u64| began + std::time::Duration::from_secs(minutes * 60);
         pump.learn(warm())?;
-        let mut set = |pump: &mut Pump, degrees: f64, now: Instant| {
+        let set = |pump: &mut Pump, degrees: f64, now: Instant| {
             let target = Thing::One(What::HotWaterTarget.of(0));
             let (order, mut answered) = order(target, Command::Number(degrees));
             pump.take(order, now);
