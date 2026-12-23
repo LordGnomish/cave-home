@@ -53,11 +53,17 @@ impl Notes {
     /// `what` is not so any more, and is said again if it begins once more.
     pub fn forget(&mut self, what: &str) {
         self.said.remove(&on_one_line(what));
-        self.is_full = self.is_full && self.said.len() >= MOST;
+        self.look_for_room();
     }
 
     /// The same for everything whose name begins like this.
     pub fn forget_all(&mut self, beginning: &str) {
         self.said.retain(|what, _| !what.starts_with(beginning));
+        self.look_for_room();
+    }
+
+    /// Once there is room again, it is said again when there is none.
+    fn look_for_room(&mut self) {
+        self.is_full = self.is_full && self.said.len() >= MOST;
     }
 }

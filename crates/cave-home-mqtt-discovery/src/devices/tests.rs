@@ -509,6 +509,24 @@ fn a_home_has_so_many_things() -> TestResult {
     Ok(())
 }
 
+/// Only a thing with a device of its own needs room for one.
+#[test]
+fn a_home_has_so_many_devices() -> TestResult {
+    let folder = Folder::new("devices")?;
+    let mut room = Room::new(folder.home()?);
+    let of = |id: &str| json!({ "device": { "identifiers": id } });
+    plug(&mut room, "a", of("a"))?;
+    for number in 1..MAX_DEVICES {
+        room.devices.counts.insert(number.to_string(), 1);
+    }
+    plug(&mut room, "b", of("b"))?;
+    assert_eq!(room.devices.held.len(), 1);
+    plug(&mut room, "c", of("a"))?;
+    plug(&mut room, "d", json!({}))?;
+    assert_eq!(room.devices.held.len(), 3);
+    Ok(())
+}
+
 /// A bridge that is known, and one that is not.
 #[test]
 fn a_device_is_reached_through_another_one() -> TestResult {

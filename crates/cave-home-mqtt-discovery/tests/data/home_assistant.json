@@ -15820,6 +15820,61 @@
      "state": "unknown",
      "attributes": {
       "hvac_modes": [
+       "dry",
+       "cool"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
+       "dry",
+       "cool"
+      ],
+      "min_temp": 7,
+      "max_temp": 35,
+      "target_temp_step": 1.0,
+      "current_temperature": null,
+      "temperature": null,
+      "supported_features": 385
+     },
+     "device": null
+    }
+   ],
+   "told": [
+    [
+     "m/set",
+     "cool",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "climate.room",
+     "name": "Room",
+     "state": "unknown",
+     "attributes": {
+      "hvac_modes": [
        "dry"
       ],
       "min_temp": 7,
@@ -16875,6 +16930,25 @@
  [
   {
    "entities": [],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "number.level",
+     "name": "Level",
+     "state": "unknown",
+     "attributes": {
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.001,
+      "mode": "auto"
+     },
+     "device": null
+    }
+   ],
    "told": []
   }
  ],

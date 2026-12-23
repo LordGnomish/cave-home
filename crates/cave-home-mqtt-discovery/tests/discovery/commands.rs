@@ -298,6 +298,31 @@ async fn a_device_nobody_reaches_is_an_error() -> TestResult {
     hub.stop().await
 }
 
+#[tokio::test]
+async fn one_that_is_not_reached_does_not_keep_the_others_waiting() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut door = hub.device("doors").await?;
+    door.listen("back").await?;
+    for name in ["front", "back"] {
+        let says = json!({ "command_topic": name, "name": name });
+        let topic = format!("homeassistant/lock/{name}/config");
+        door.say(&topic, says).await?;
+        hub.until_it_is(&format!("lock.{name}"), "unlocked").await?;
+    }
+    let both = json!({ "entity_id": ["lock.front", "lock.back"] });
+    let error = hub.refused("lock.lock", both).await?;
+    assert!(
+        error.contains("lock.front: the device cannot be"),
+        "{error}"
+    );
+    assert!(!error.contains("lock.back"), "{error}");
+    assert_eq!(door.hear().await?, ("back".to_owned(), "LOCK".to_owned()));
+    assert_eq!(hub.state("lock.front").as_deref(), Some("unlocked"));
+    assert_eq!(hub.state("lock.back").as_deref(), Some("locked"));
+    hub.stop().await
+}
+
 /// The adapter has one thread with the test here, and has its turn after
 /// somebody has given up.
 #[tokio::test]

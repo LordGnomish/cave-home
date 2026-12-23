@@ -239,6 +239,15 @@ async fn the_log_has_an_end() -> TestResult {
     assert_eq!(lines.last().map(String::as_str), Some(last));
     drop(plug_in(&hub, "reading").await?);
     log.take(0).await?;
+    // One is right now, and there is room for one.
+    device.say("homeassistant/switch/w0/config", "").await?;
+    for name in ["new", "newer", "newest"] {
+        let topic = format!("homeassistant/switch/{name}/config");
+        device.say(&topic, "{}{").await?;
+    }
+    let lines = log.take(2).await?;
+    assert!(lines[0].contains("switch/new/config"), "{lines:?}");
+    assert_eq!(lines[1], last);
     hub.stop().await
 }
 

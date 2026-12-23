@@ -7126,6 +7126,32 @@
   ]
  },
  {
+  "name": "climate with two modes and no off",
+  "component": "climate",
+  "config": {
+   "name": "Room",
+   "mode_cmd_t": "m/set",
+   "mode_stat_t": "m",
+   "temp_cmd_t": "t/set",
+   "temp_stat_t": "t",
+   "curr_temp_t": "now",
+   "modes": [
+    "dry",
+    "cool"
+   ]
+  },
+  "steps": [
+   {
+    "call": [
+     "climate.turn_on",
+     {
+      "entity_id": "climate.room"
+     }
+    ]
+   }
+  ]
+ },
+ {
   "name": "climate with one mode",
   "component": "climate",
   "config": {
@@ -7684,6 +7710,17 @@
    "stat_t": "n",
    "min": 5,
    "max": 1
+  },
+  "steps": []
+ },
+ {
+  "name": "number with the smallest step",
+  "component": "number",
+  "config": {
+   "name": "Level",
+   "cmd_t": "n/set",
+   "stat_t": "n",
+   "step": 0.001
   },
   "steps": []
  },
