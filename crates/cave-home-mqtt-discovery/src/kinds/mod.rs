@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The kinds of things a device can announce, one module for each.
+//!
+//! A kind knows which topics it listens to, what the messages there mean, how
+//! it looks in the home and what to tell the device. It knows nothing of the
+//! broker or the home, and it hears the time instead of asking for it.
+
+pub mod binary_sensor;
+pub mod button;
+pub mod climate;
+pub mod cover;
+pub mod event;
+pub mod light;
+pub mod lock;
+pub mod number;
+pub mod select;
+pub mod sensor;
+pub mod switch;
+
+use crate::fields::{Fields, Problem};
+use crate::template::{NoResult, Said, Template, Variables};
+use crate::wish::{AskError, Wish};
+use cave_home_hub::Attributes;
+use minijinja::Value;
+use serde_json::Value as Json;
+use std::time::Instant;
+use time::OffsetDateTime;
+
+/// The word a device says for a state it does not know.
+pub const NOTHING: &str = "None";
+
+/// What a kind is told besides a message or a wish.
+#[derive(Clone, Copy)]
+pub struct Around<'a> {
+    pub entity_id: &'a str,
+    /// What the thing is called, without its device.
+    pub name: &'a str,
+    pub now: Instant,
+    pub time: OffsetDateTime,
+}
+
+impl Around<'_> {
+    /// The names every template of a thing can use.
+    fn variables(&self) -> Variables {
+        Variables::from([
+            ("entity_id", Value::from(self.entity_id)),
+            ("name", Value::from(self.name)),
+        ])
+    }
+
+    /// What has been said, read with `template`. Where the template misses
+    /// something, it is the message itself.
+    pub fn read(&self, template: Option<&Template>, said: &Said<'_>) -> Option<String> {
+        read(template, said, self.variables())
+    }
+}
+
+/// How a thing looks in the home.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Look {
+    /// `None` if it is not known.
+    pub state: Option<String>,
+    pub attributes: Attributes,
+}
+
+impl Look {
+    fn new(state: Option<impl Into<String>>) -> Self {
+        Self {
+            state: state.map(Into::into),
+            attributes: Attributes::new(),
+        }
+    }
+
+    fn with(mut self, name: &str, value: impl Into<Json>) -> Self {
+        self.attributes.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// The attribute `name` if there is a value for it.
+    fn with_some(self, name: &str, value: Option<impl Into<Json>>) -> Self {
+        match value {
+            Some(value) => self.with(name, value),
+            None => self,
+        }
+    }
+
+    /// Say that the home only assumes how the thing is.
+    fn assumed(self, is_assumed: bool) -> Self {
+        self.with_some("assumed_state", is_assumed.then_some(true))
+    }
+}
+
+/// A message for a device: its topic and its payload.
+pub type Told = (String, String);
+
+/// What all kinds have in common.
+pub trait Kind: Sized + Clone + Send + 'static {
+    /// The attributes that a device cannot set by itself.
+    const OWN_ATTRIBUTES: &'static [&'static str] = &[];
+
+    /// Read the fields of an announcement.
+    ///
+    /// # Errors
+    /// The thing cannot be shown as it is announced.
+    fn read(fields: Fields<'_>) -> Result<Self, Problem>;
+
+    /// The topics it listens to, each with the number of the part it is about.
+    fn topics(&self) -> Vec<(&str, u8)> {
+        Vec::new()
+    }
+
+    /// Take in what has been said about `part`. `None` if there is nothing in
+    /// it that can be used; the thing is as it was then.
+    fn hear(&mut self, _part: u8, _said: &Said<'_>, _around: &Around<'_>) -> Option<()> {
+        None
+    }
+
+    fn look(&self) -> Look;
+
+    /// What to tell the device for `wish`. The thing is then as the home
+    /// assumes, where the device does not say how it is.
+    ///
+    /// # Errors
+    /// It cannot do that.
+    fn ask(&mut self, _wish: &Wish, _around: &Around<'_>) -> Result<Vec<Told>, AskError> {
+        Err(AskError::NotSupported)
+    }
+
+    /// When something happens to it by itself.
+    fn next_moment(&self) -> Option<Instant> {
+        None
+    }
+
+    /// Have happen what is due.
+    fn pass(&mut self, _now: Instant) {}
+
+    /// Whether it has said nothing for longer than it should.
+    fn is_silent(&self) -> bool {
+        false
+    }
+
+    /// Be as `before` was. The announcement of the thing has changed, and it
+    /// has not.
+    fn take_over(&mut self, _before: &Self) {}
+}
+
+fn heard(template: Option<&Template>, said: &Said<'_>, around: &Around<'_>) -> Option<String> {
+    around.read(template, said)
+}
+
+fn read(template: Option<&Template>, said: &Said<'_>, variables: Variables) -> Option<String> {
+    let Some(template) = template else {
+        return Some(said.text.to_owned());
+    };
+    match template.read(said, variables) {
+        Ok(text) => Some(text),
+        Err(NoResult::Missing) => Some(said.text.to_owned()),
+        Err(NoResult::Failed) => None,
+    }
+}
+
+/// The same for a message that is not used where the template misses
+/// something.
+fn heard_if_there(
+    template: Option<&Template>,
+    said: &Said<'_>,
+    around: &Around<'_>,
+) -> Option<String> {
+    template.map_or_else(
+        || Some(said.text.to_owned()),
+        |template| template.read(said, around.variables()).ok(),
+    )
+}
+
+/// `value` in the words of the device.
+fn worded(
+    template: Option<&Template>,
+    value: impl Into<Value>,
+    around: &Around<'_>,
+    own: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Result<String, AskError> {
+    let value = value.into();
+    let Some(template) = template else {
+        return Ok(crate::text::value(&value));
+    };
+    let mut variables = around.variables();
+    variables.extend(own);
+    template
+        .write(value, variables)
+        .map_err(|_| AskError::Template)
+}
+
+/// Whether the device never says how it is, or wants the home not to wait for
+/// it.
+fn is_assumed(fields: Fields<'_>, state_topic: Option<&String>) -> Result<bool, Problem> {
+    Ok(fields.is("optimistic", false)? || state_topic.is_none())
+}
+
+/// A thing of one of the kinds.
+#[derive(Clone)]
+pub enum Thing {
+    Switch(switch::Switch),
+    Light(light::Light),
+    BinarySensor(binary_sensor::BinarySensor),
+    Sensor(sensor::Sensor),
+    Cover(cover::Cover),
+    Lock(lock::Lock),
+    Climate(climate::Climate),
+    Button(button::Button),
+    Number(number::Number),
+    Select(select::Select),
+    Event(event::Event),
+}
+
+/// The same for every kind.
+macro_rules! each {
+    ($thing:expr, $kind:ident => $what:expr) => {
+        match $thing {
+            Self::Switch($kind) => $what,
+            Self::Light($kind) => $what,
+            Self::BinarySensor($kind) => $what,
+            Self::Sensor($kind) => $what,
+            Self::Cover($kind) => $what,
+            Self::Lock($kind) => $what,
+            Self::Climate($kind) => $what,
+            Self::Button($kind) => $what,
+            Self::Number($kind) => $what,
+            Self::Select($kind) => $what,
+            Self::Event($kind) => $what,
+        }
+    };
+}
+
+impl Thing {
+    /// The domains of the home that a device can announce something for.
+    pub const DOMAINS: [&'static str; 11] = [
+        "switch",
+        "light",
+        "binary_sensor",
+        "sensor",
+        "cover",
+        "lock",
+        "climate",
+        "button",
+        "number",
+        "select",
+        "event",
+    ];
+
+    pub fn read(domain: &str, fields: Fields<'_>) -> Result<Self, Problem> {
+        Ok(match domain {
+            "switch" => Self::Switch(Kind::read(fields)?),
+            "light" => Self::Light(Kind::read(fields)?),
+            "binary_sensor" => Self::BinarySensor(Kind::read(fields)?),
+            "sensor" => Self::Sensor(Kind::read(fields)?),
+            "cover" => Self::Cover(Kind::read(fields)?),
+            "lock" => Self::Lock(Kind::read(fields)?),
+            "climate" => Self::Climate(Kind::read(fields)?),
+            "button" => Self::Button(Kind::read(fields)?),
+            "number" => Self::Number(Kind::read(fields)?),
+            "select" => Self::Select(Kind::read(fields)?),
+            "event" => Self::Event(Kind::read(fields)?),
+            _ => return Err(Problem::Kind),
+        })
+    }
+
+    /// What Home Assistant calls a thing of the kind `domain` that has no name
+    /// and no class.
+    pub fn default_name(domain: &str) -> &'static str {
+        match domain {
+            "switch" => "MQTT Switch",
+            "light" => "MQTT LightEntity",
+            "binary_sensor" => "MQTT Binary sensor",
+            "sensor" => "MQTT Sensor",
+            "cover" => "MQTT Cover",
+            "lock" => "MQTT Lock",
+            "climate" => "MQTT HVAC",
+            "button" => "MQTT Button",
+            "number" => "MQTT Number",
+            "select" => "MQTT Select",
+            _ => "MQTT Event",
+        }
+    }
+
+    pub fn own_attributes(&self) -> &'static [&'static str] {
+        const fn of<K: Kind>(_: &K) -> &'static [&'static str] {
+            K::OWN_ATTRIBUTES
+        }
+        each!(self, kind => of(kind))
+    }
+
+    pub fn topics(&self) -> Vec<(&str, u8)> {
+        each!(self, kind => kind.topics())
+    }
+
+    pub fn hear(&mut self, part: u8, said: &Said<'_>, around: &Around<'_>) -> Option<()> {
+        each!(self, kind => kind.hear(part, said, around))
+    }
+
+    pub fn look(&self) -> Look {
+        each!(self, kind => kind.look())
+    }
+
+    pub fn ask(&mut self, wish: &Wish, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
+        each!(self, kind => kind.ask(wish, around))
+    }
+
+    pub fn next_moment(&self) -> Option<Instant> {
+        each!(self, kind => kind.next_moment())
+    }
+
+    pub fn pass(&mut self, now: Instant) {
+        each!(self, kind => kind.pass(now));
+    }
+
+    pub fn is_silent(&self) -> bool {
+        each!(self, kind => kind.is_silent())
+    }
+
+    pub fn take_over(&mut self, before: &Self) {
+        match (self, before) {
+            (Self::Switch(now), Self::Switch(before)) => now.take_over(before),
+            (Self::Light(now), Self::Light(before)) => now.take_over(before),
+            (Self::BinarySensor(now), Self::BinarySensor(before)) => now.take_over(before),
+            (Self::Sensor(now), Self::Sensor(before)) => now.take_over(before),
+            (Self::Cover(now), Self::Cover(before)) => now.take_over(before),
+            (Self::Lock(now), Self::Lock(before)) => now.take_over(before),
+            (Self::Climate(now), Self::Climate(before)) => now.take_over(before),
+            (Self::Number(now), Self::Number(before)) => now.take_over(before),
+            (Self::Select(now), Self::Select(before)) => now.take_over(before),
+            (Self::Event(now), Self::Event(before)) => now.take_over(before),
+            // A button has nothing to remember, and the kind of a thing is a
+            // part of its topic.
+            _ => {}
+        }
+    }
+}
