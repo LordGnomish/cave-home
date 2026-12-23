@@ -150,21 +150,36 @@ mod tests {
     use super::*;
     use crate::node::LocalNode;
     use crate::server::seeded_registry;
+    use cave_home_apiserver_rs::gvk::GroupVersionResource;
     use hyper::Request;
+    use std::future::poll_fn;
+    use tokio::time::timeout;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestError = Box<dyn std::error::Error>;
+    type TestResult = Result<(), TestError>;
 
-    /// Whether `method` for `target` opens a watch.
-    fn is_a_watch(method: &str, target: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    fn registry() -> SharedRegistry {
+        seeded_registry(&LocalNode::new("hub-01", "127.0.0.1"))
+    }
+
+    /// The watch that `method` for `target` opens, `None` if it opens none.
+    fn watch(
+        method: &str,
+        target: &str,
+        registry: &SharedRegistry,
+        closing: &flag::Receiver<bool>,
+    ) -> Result<Option<Watch>, TestError> {
         let request = Request::builder().method(method).uri(target).body(())?;
         let request = HttpRequest::new(&request.into_parts().0, Vec::new()).ok_or("no path")?;
-        let registry = seeded_registry(&LocalNode::new("hub-01", "127.0.0.1"));
-        let (_close, closing) = flag::channel(false);
-        Ok(Watch::asked_for(&request, &registry, &closing).is_some())
+        Ok(Watch::asked_for(&request, registry, closing))
     }
 
     #[test]
     fn a_watch_is_a_get_of_objects_that_says_so() -> TestResult {
+        let is_a_watch = |method: &str, target: &str| {
+            let (_close, closing) = flag::channel(false);
+            Ok::<_, TestError>(watch(method, target, &registry(), &closing)?.is_some())
+        };
         assert!(is_a_watch("GET", "/api/v1/pods?watch=true")?);
         assert!(is_a_watch("GET", "/api/v1/pods?resourceVersion=8&watch=1")?);
         assert!(!is_a_watch("GET", "/api/v1/pods")?);
@@ -173,6 +188,49 @@ mod tests {
         assert!(!is_a_watch("DELETE", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("GET", "/healthz?watch=true")?);
         assert!(!is_a_watch("GET", "/api/v1/unknown?watch=true")?);
+        Ok(())
+    }
+
+    /// All of a kind, what is in a namespace, or one object; and only what has
+    /// happened after the version that was said.
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_tells_of_what_it_is_about_and_of_nothing_else() -> TestResult {
+        let registry = registry();
+        let pods = GroupVersionResource::new("", "v1", "pods");
+        let mut version = String::new();
+        for (namespace, name) in [("other", "one"), ("default", "two"), ("default", "three")] {
+            version = registry.lock().await.resource_version().to_string();
+            let names = [("namespace", namespace), ("name", name)];
+            let pod = obj([(
+                "metadata",
+                obj(names.map(|(key, value)| (key, value.into()))),
+            )]);
+            registry.lock().await.create(&pods, pod)?;
+        }
+        let since = format!("/api/v1/pods?watch=true&resourceVersion={version}");
+        for (target, expected) in [
+            ("/api/v1/pods?watch=true", &["one", "two", "three"][..]),
+            (
+                "/api/v1/namespaces/default/pods?watch=true",
+                &["two", "three"],
+            ),
+            ("/api/v1/namespaces/default/pods/two?watch=true", &["two"]),
+            (&since, &["three"]),
+        ] {
+            let (_close, closing) = flag::channel(false);
+            let mut watch = watch("GET", target, &registry, &closing)?.ok_or("no watch")?;
+            let mut told = Vec::new();
+            // After that it looks for changes and finds none.
+            while let Ok(event) =
+                timeout(10 * EVERY, poll_fn(|context| watch.poll_next(context))).await
+            {
+                let event = event.ok_or("the watch is over")?;
+                let event = Value::parse(std::str::from_utf8(&event)?)?;
+                let name = event.pointer("object.metadata.name");
+                told.push(name.and_then(Value::as_str).ok_or("no name")?.to_owned());
+            }
+            assert_eq!(told, expected, "{target}");
+        }
         Ok(())
     }
 }
