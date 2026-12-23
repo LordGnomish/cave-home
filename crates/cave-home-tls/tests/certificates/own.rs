@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The certificate a home makes for itself.
+
+use crate::support::{DAY, Home, Scratch, TestResult, today};
+use std::time::{SystemTime, UNIX_EPOCH};
+use x509_parser::prelude::{FromDer, X509Certificate};
+
+const HOME: [&str; 3] = ["hub.local", "192.168.1.20", "127.0.0.1"];
+
+#[tokio::test]
+async fn a_phone_that_trusts_the_home_finds_it_by_each_of_its_names() -> TestResult {
+    let (folder, other) = (Scratch::new()?, Scratch::new()?);
+    let mut home = Home::start(&folder, None, &HOME, SystemTime::now())?;
+    for name in HOME {
+        home.open_own(name).await?.works().await?;
+    }
+    assert!(home.open_own("other.local").await.is_err());
+    let neighbour = Home::start(&other, None, &HOME, SystemTime::now())?;
+    let trusted = neighbour.certificates.authority().der();
+    assert!(home.open(trusted, "hub.local").await.is_err());
+    assert_eq!(home.said(), [""; 0]);
+    assert!(!home.certificates.is_of_the_household());
+    Ok(())
+}
+
+/// A device can remember the certificate or its key, and goes on after a restart.
+#[tokio::test]
+async fn it_is_the_same_after_a_restart() -> TestResult {
+    let folder = Scratch::new()?;
+    let now = SystemTime::now();
+    let before = Home::start(&folder, None, &HOME, now)?;
+    let before = before.open_own("hub.local").await?.shown()?;
+    let after = Home::start(&folder, None, &HOME, now + 200 * DAY)?;
+    assert_eq!(after.open_own("hub.local").await?.shown()?, before);
+    Ok(())
+}
+
+fn key_in(certificate: &[u8]) -> Result<Vec<u8>, crate::support::TestError> {
+    let (_, read) = X509Certificate::from_der(certificate)?;
+    Ok(read.public_key().raw.to_vec())
+}
+
+#[tokio::test]
+async fn another_address_makes_another_one_with_the_same_key() -> TestResult {
+    let folder = Scratch::new()?;
+    let now = SystemTime::now();
+    let mut home = Home::start(&folder, None, &HOME, now)?;
+    let mut open = home.open_own("192.168.1.20").await?;
+    let before = open.shown()?;
+    home.look(now);
+    assert_eq!(home.open_own("192.168.1.20").await?.shown()?, before);
+
+    home.names[1] = "192.168.1.77".parse()?;
+    home.look(now);
+    assert!(home.open_own("192.168.1.20").await.is_err());
+    let after = home.open_own("192.168.1.77").await?.shown()?;
+    assert_eq!(key_in(&after)?, key_in(&before)?);
+    // Whoever is connected notices nothing.
+    open.works().await?;
+    assert_eq!(home.said(), [""; 0]);
+    Ok(())
+}
+
+/// The first and the last day of a certificate.
+fn days(certificate: &[u8]) -> Result<[i64; 2], crate::support::TestError> {
+    let (_, read) = X509Certificate::from_der(certificate)?;
+    let validity = read.validity();
+    Ok([validity.not_before, validity.not_after].map(|time| time.timestamp() / 86_400))
+}
+
+#[tokio::test]
+async fn it_is_made_anew_a_month_before_its_end() -> TestResult {
+    let folder = Scratch::new()?;
+    let now = SystemTime::now();
+    let mut home = Home::start(&folder, None, &HOME, now)?;
+    let first = home.open_own("hub.local").await?.shown()?;
+    let [begins, ends] = days(&first)?;
+    assert_eq!(ends - begins, 397);
+    home.look(now + 365 * DAY);
+    assert_eq!(home.open_own("hub.local").await?.shown()?, first);
+    home.look(now + 366 * DAY + DAY / 2);
+    let next = std::fs::read(folder.kept("home.crt"))?;
+    let (_, next) = x509_parser::pem::parse_x509_pem(&next)?;
+    let later = days(&next.contents)?[0] - begins;
+    assert!((366..=367).contains(&later), "{later} days later");
+    Ok(())
+}
+
+/// A hub without a battery for its clock, after a power cut.
+#[tokio::test]
+async fn a_wrong_date_does_no_harm() -> TestResult {
+    let folder = Scratch::new()?;
+    let shown = |home: &Home| {
+        let trusted = home.certificates.authority().der().to_vec();
+        (trusted, std::fs::read(folder.kept("home.crt")))
+    };
+    let mut home = Home::start(&folder, None, &HOME, UNIX_EPOCH)?;
+    let (authority, first) = shown(&home);
+    let first = first?;
+    // It does not make another one with every look.
+    home.look(UNIX_EPOCH + DAY);
+    assert_eq!(shown(&home).1?, first);
+    // The date is right now.
+    home.look(SystemTime::now());
+    home.open(&authority, "hub.local").await?.works().await?;
+    // And it was wrong the other way.
+    home.look(SystemTime::now() + 20_000 * DAY);
+    home.look(SystemTime::now());
+    home.open(&authority, "hub.local").await?.works().await?;
+    // The date is lost and found once more: nothing is made anew for that.
+    let (_, before) = shown(&home);
+    let before = before?;
+    drop(home);
+    let mut home = Home::start(&folder, None, &HOME, SystemTime::now())?;
+    home.look(SystemTime::now());
+    assert_eq!(shown(&home).1?, before);
+    assert_eq!(home.said(), [""; 0]);
+    Ok(())
+}
+
+/// The authority was made for a home that had another name then.
+#[tokio::test]
+async fn a_name_that_the_phones_would_not_take_is_left_out_and_told_once() -> TestResult {
+    let folder = Scratch::new()?;
+    drop(Home::start(&folder, None, &HOME, today())?);
+    let now = SystemTime::now();
+    let called = ["hub.local", "home.example.org", "203.0.113.4"];
+    let mut home = Home::start(&folder, None, &called, now)?;
+    home.look(now);
+    let said = home.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("`home.example.org` or `203.0.113.4`"),
+        "{said:?}"
+    );
+    home.open_own("hub.local").await?.works().await?;
+    Ok(())
+}
