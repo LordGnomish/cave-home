@@ -289,6 +289,7 @@ async fn sensors_with_an_address_remember_which_they_are() -> TestResult {
     let mut hub = hub.restart().await?;
     let kept = std::fs::read_to_string(&memory)?;
     assert!(!kept.contains("net of the house"), "{kept}");
+    assert!(!kept.contains("has_update"), "{kept}");
     // Both sleep now, and say nothing.
     attic.with(|model| model.fault = Some(Fault::Never));
     let devices = devices()?;

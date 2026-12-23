@@ -173,6 +173,18 @@ async fn a_button_counts_how_often_it_is_pressed() -> TestResult {
     hub.until_it_is("binary_sensor.stairs_cellar_door", "on")
         .await?;
     assert_eq!(hub.state("binary_sensor.stairs_input_1"), None);
+    assert_eq!(hub.state("event.stairs_cellar_door"), None);
+    assert_eq!(
+        hub.attribute("event.stairs_input_1", "event_types"),
+        json!([
+            "single",
+            "double",
+            "triple",
+            "long",
+            "single_long",
+            "long_single"
+        ])
+    );
     let mut clicks = Changes::told_by(&hub.home, "shelly.click");
     stairs.with(|model| {
         model.set("input_0", "inputEvent", json!("SL"));
@@ -213,6 +225,7 @@ async fn a_bulb_changes_between_white_and_colours() -> TestResult {
     ] {
         model = model.having("light_0", name, "", value);
     }
+    model.settings["mode"] = json!("color");
     model.settings["lights"] = json!([{"name": null}]);
     model.status["lights"] = json!([{
         "ison": true, "red": 255, "green": 100, "blue": 0, "gain": 50, "brightness": 80,
@@ -228,6 +241,10 @@ async fn a_bulb_changes_between_white_and_colours() -> TestResult {
         ("rgb_color", json!([255, 100, 0])),
         ("brightness", json!(128)),
         ("effect", json!("Meteor Shower")),
+        (
+            "effect_list",
+            json!(["Off", "Meteor Shower", "Gradual Change", "Flash"]),
+        ),
         ("supported_features", json!(36)),
         ("min_color_temp_kelvin", json!(3000)),
         ("color_temp_kelvin", json!(null)),
@@ -296,10 +313,12 @@ async fn an_older_blind_is_a_blind_and_no_relays() -> TestResult {
         })
     );
     let ids = hub.shown().into_iter().map(|(id, _)| id);
-    let ids: Vec<_> = ids.filter(|id| !id.contains("input")).collect();
+    let ids: Vec<_> = ids.collect();
     assert_eq!(
         ids,
         [
+            "binary_sensor.kitchen_input_1",
+            "binary_sensor.kitchen_input_2",
             "cover.kitchen",
             "sensor.kitchen_power",
             "update.kitchen_update"
@@ -511,6 +530,8 @@ async fn a_radiator_has_a_thermostat() -> TestResult {
         hub.state("number.radiator_valve_position").as_deref(),
         Some("35.0")
     );
+    // The temperature is that of the thermostat, and no sensor of its own.
+    assert_eq!(hub.state("sensor.radiator_temperature"), None);
     let id = "climate.radiator";
     let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
     let mode = |mode: &str| Setting::HvacMode(mode.to_owned());
@@ -625,6 +646,7 @@ async fn an_older_box_with_two_relays_has_two_parts() -> TestResult {
         hub.attribute("light.ceiling", "supported_color_modes"),
         json!(["onoff"])
     );
+    assert_eq!(hub.attribute("light.ceiling", "color_mode"), json!("onoff"));
     assert_eq!(
         hub.device("light.ceiling")?,
         json!({
@@ -959,5 +981,31 @@ async fn a_long_message_is_heard_to_its_end() -> TestResult {
     hub.until_it_is("switch.washer", "off").await?;
     washer.tells(hub.changes()?).await?;
     hub.until_it_is("switch.washer", "on").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_at_the_mains_has_no_battery_and_its_probes_have_numbers() -> TestResult {
+    let mut model = Model::new("SHHT-1", "00005E005326")
+        .called("Pond")
+        .having("sensor_0", "extTemp", "C", json!(11.0))
+        .having("sensor_1", "extTemp", "C", json!(12.0))
+        .having("sensor_2", "humidity", "%", json!(80.0))
+        .having("device", "battery", "%", json!(100));
+    model.settings["external_power"] = json!(1);
+    model.settings["sleep_mode"] = json!({"period": 12, "unit": "h"});
+    let pond = Classic::plug_in(model).await?;
+    let hub = Hub::with(vec![pond.told()?])?;
+    pond.is_asked("/cit/d", 1).await?;
+    pond.tells(hub.changes()?).await?;
+    hub.until_it_is("sensor.pond_temperature_2", "12.0").await?;
+    let shown = hub.shown();
+    let expected = [
+        ("sensor.pond_humidity", "80.0"),
+        ("sensor.pond_temperature_1", "11.0"),
+        ("sensor.pond_temperature_2", "12.0"),
+    ];
+    let expected = expected.map(|(id, state)| (id.to_owned(), state.to_owned()));
+    assert_eq!(shown, expected);
     hub.stop().await
 }

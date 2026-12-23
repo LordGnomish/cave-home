@@ -271,6 +271,10 @@ mod tests {
         let has_position = true;
         assert_eq!(can(&Kind::Blind { has_position }), moves);
         assert_eq!(can(&Kind::Valve), [(17, json!({"pos": 12}))]);
+        for position in [-1.0, 101.0] {
+            let wish = Wish::Set(Setting::Number(position));
+            assert_eq!(asked(&Kind::Valve, &wish), None);
+        }
         for (is_fahrenheit, warm, last, cold) in
             [(false, 20.5, 22.0, 4.0), (true, 68.9, 71.6, 39.2)]
         {
