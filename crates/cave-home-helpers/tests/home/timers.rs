@@ -36,20 +36,35 @@ async fn a_timer_goes_on_after_a_restart() -> TestResult {
     lived.stop().await
 }
 
-/// It was over while the home stood still, and the home hears that at the
-/// start, with the time at which it was.
+/// It was over while the home stood still. The rules hear of that when they
+/// are there, with the time at which it was.
 #[tokio::test]
-async fn a_timer_that_is_over_after_a_restart_says_so() -> TestResult {
-    let lived = Lived::new(TIMERS)?;
+async fn rules_hear_of_a_timer_that_was_over_before_the_start() -> TestResult {
+    let text = TIMERS.to_owned() + "input_boolean: {fan: {}}\n";
+    let lived = Lived::new(&text)?;
     start(&lived).await?;
+    let fan = for_entity("input_boolean.fan");
+    lived.call("input_boolean.turn_on", fan).await?;
     let end = lived.attribute("timer.kept", "finishes_at");
-    let lived = lived.restart(TIMERS, Duration::from_secs(3600)).await?;
+    let lived = lived.restart(&text, Duration::from_secs(3600)).await?;
     assert_eq!(lived.state("timer.kept").as_deref(), Some("idle"));
+    assert_eq!(lived.heard.take(), []);
+    lived.rules(
+        r#"
+- alias: "The fan"
+  triggers: {trigger: event, event_type: timer.finished}
+  actions:
+    - {action: input_boolean.turn_off, target: {entity_id: input_boolean.fan}}
+"#,
+    )?;
+    lived.helpers.rules_are_there()?;
     let expected = json!({"entity_id": "timer.kept", "finished_at": end});
-    assert_eq!(
-        lived.heard.take(),
-        [("timer.finished".to_owned(), expected)]
-    );
+    let told = [("timer.finished".to_owned(), expected)];
+    assert_eq!(lived.heard.take(), told);
+    lived.becomes("input_boolean.fan", "off").await?;
+    // Once.
+    lived.helpers.rules_are_there()?;
+    assert_eq!(lived.heard.take(), []);
     lived.stop().await
 }
 

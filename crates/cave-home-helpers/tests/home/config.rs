@@ -196,6 +196,24 @@ fn what_is_wrong_with_scenes_and_scripts_is_said() {
             "line 3, scene \"Film\": `lamp` is not the id of an entity",
         ),
         (
+            "scene:\n  - name: S\n    entities:\n      light.a: !secret lamp\n",
+            "line 4, scene \"S\": `!secret` cannot be used here yet; write out what belongs here",
+        ),
+        (
+            "scene:\n  - name: S\n    entities:\n      light.a: {state: on, effect: !secret x}\n",
+            "line 4, scene \"S\": `!secret` cannot be used here yet; write out what belongs here",
+        ),
+        (
+            "schedule:\n  a:\n    name: A\n    monday:\n      - {from: \"10:00\", to: \
+             \"11:00\", data: {x: !secret x}}\n",
+            "line 5, schedule \"a\": `!secret` cannot be used here yet; write out what belongs \
+             here",
+        ),
+        (
+            "timer:\n  a:\n    duration: {minutes: !secret 5}\n",
+            "line 3, timer \"a\": `!secret` cannot be used here yet; write out what belongs here",
+        ),
+        (
             "scene:\n  - entities: {light.a: on}\n",
             "line 2: `name` is missing",
         ),

@@ -5,6 +5,7 @@
 mod config;
 mod files;
 mod rules;
+mod runs;
 mod scenes;
 mod scripts;
 mod support;

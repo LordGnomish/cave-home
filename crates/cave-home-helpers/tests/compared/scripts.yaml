@@ -106,6 +106,16 @@
         sequence:
           - {action: script.again}
           - {action: counter.increment, target: {entity_id: counter.a}}
+      asks_others:
+        sequence:
+          - {action: script.waits}
+          - {action: script.begins}
+      waits:
+        mode: queued
+        sequence: [{action: counter.increment, target: {entity_id: counter.b}}]
+      begins:
+        mode: restart
+        sequence: [{action: counter.increment, target: {entity_id: counter.b}}]
       single:
         sequence:
           - {action: script.single}
@@ -115,6 +125,7 @@
     - {call: script.itself}
     - {call: script.again}
     - {call: script.single}
+    - {call: script.asks_others}
 - name: a script that changes ends, another goes on
   config: |
     counter: {a: {}, b: {}}
@@ -155,3 +166,24 @@
     - {call: script.ends}
     - {call: script.turn_on, for: script.ends_later}
     - {pass: 6}
+- name: a run that ends takes the script it waits for along
+  config: |
+    counter: {begun: {}, done: {}}
+    script:
+      hall:
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.begun}}
+          - {delay: 120}
+          - {action: counter.increment, target: {entity_id: counter.done}}
+      motion:
+        mode: restart
+        sequence: [{action: script.hall}]
+  steps:
+    - {call: script.turn_on, for: script.motion}
+    - {pass: 100}
+    - {call: script.turn_on, for: script.motion}
+    - {pass: 100}
+    - {pass: 21}
+    - {call: script.turn_on, for: script.motion}
+    - {call: script.turn_off, for: script.motion}
+    - {pass: 121}

@@ -65,6 +65,10 @@ async fn helpers_are_worth_the_same_after_a_power_failure() -> TestResult {
     let scratch = Scratch::new()?;
     for file in fs::read_dir(lived.scratch.path())? {
         let file = file?;
+        // One that is just being written has another name in a moment.
+        if file.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         fs::copy(file.path(), scratch.path().join(file.file_name()))?;
     }
     let after = Lived::with(HOME, monday(), scratch)?;
@@ -164,4 +168,70 @@ async fn a_helper_is_remembered_for_a_week() -> TestResult {
         lived.stop().await?;
     }
     Ok(())
+}
+
+/// What was taken out of the file while the program stood still leaves the home
+/// when its week is over, and nothing brings back what it was worth.
+#[tokio::test]
+async fn after_a_week_nothing_is_left() -> TestResult {
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let scene = "scene: [{name: Film, entities: {}}]\n";
+    let lived = Lived::new(&(HOME.to_owned() + scene))?;
+    set(&lived).await?;
+    let lived = lived.restart("", DAY).await?;
+    for id in ["input_boolean.a", "scene.film"] {
+        assert_eq!(lived.state(id).as_deref(), Some("unavailable"), "{id}");
+    }
+    // The program goes on for a long time.
+    lived.hands.pass(DAY * 100);
+    lived.helpers.reload(config(HOME)?)?;
+    assert_eq!(lived.state("input_boolean.a").as_deref(), Some("off"));
+    lived.helpers.reload(config("")?)?;
+    let lived = lived.restart("", DAY).await?;
+    for id in ["input_boolean.a", "scene.film"] {
+        assert_eq!(lived.state(id), None, "{id}");
+        assert!(lived.home.entities().get(id).is_none(), "{id}");
+    }
+    lived.stop().await
+}
+
+/// Without the file nobody knows since when something is gone, so its week
+/// begins.
+#[tokio::test]
+async fn a_lost_file_takes_nothing_out_of_the_home() -> TestResult {
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let lived = Lived::new(HOME)?;
+    lived.helpers.stop().await?;
+    lived.home.stop().await?;
+    fs::remove_file(lived.scratch.path().join(FILE_NAME))?;
+    let lived = Lived::with("", lived.hands, lived.scratch)?;
+    let there = || Some("unavailable".to_owned());
+    assert_eq!(lived.state("counter.c"), there());
+    let lived = lived.restart("", DAY * 6).await?;
+    assert_eq!(lived.state("counter.c"), there());
+    let lived = lived.restart("", DAY * 2).await?;
+    assert_eq!(lived.state("counter.c"), None);
+    lived.stop().await
+}
+
+/// A text can say anything, also what the home says of a lamp without power.
+#[tokio::test]
+async fn a_text_can_be_any_word() -> TestResult {
+    let lived = Lived::new(HOME)?;
+    let write = |lived: &Lived, text: &str| {
+        let data = json!({"entity_id": "input_text.note", "value": text});
+        let services = lived.home.services().clone();
+        async move {
+            let call = services.call("input_text", "set_value", Some(data), None, false);
+            call.await
+        }
+    };
+    write(&lived, "unavailable").await?;
+    write(&lived, "milk").await?;
+    assert_eq!(lived.state("input_text.note").as_deref(), Some("milk"));
+    write(&lived, "unavailable").await?;
+    let lived = lived.restart(HOME, Duration::ZERO).await?;
+    write(&lived, "bread").await?;
+    assert_eq!(lived.state("input_text.note").as_deref(), Some("bread"));
+    lived.stop().await
 }
