@@ -34,6 +34,8 @@ tracing     = "0.1"
 ulid        = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+# Texts nobody would think of, and the shortest one that goes wrong.
+proptest = { version = "1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "test-util"] }
 
 [lints]
