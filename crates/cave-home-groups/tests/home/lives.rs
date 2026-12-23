@@ -200,3 +200,87 @@ notify:
     assert!(!lived.home.services().has_service("notify", "everybody"));
     lived.stop().await
 }
+
+/// Nobody knows where anybody is: a rule for when all have left must not run.
+#[tokio::test]
+async fn a_group_of_which_nothing_is_known_says_so() -> TestResult {
+    let text = "\
+group:
+  family: {entities: [person.ada, person.ben]}
+  house: {entities: [group.family]}
+  doors: {entities: [lock.a, lock.b]}
+  blinds: {entities: [cover.a, cover.b]}
+  both: {entities: [person.ada, light.a]}
+  lamps: {entities: [light.a]}
+";
+    let unknown = json!({"state": "unknown"});
+    let away = json!({"state": "unavailable"});
+    let members = json!({
+        "person.ada": unknown, "person.ben": unknown, "lock.a": unknown, "lock.b": away,
+        "cover.a": away, "cover.b": away, "light.a": unknown,
+    });
+    let lived = Lived::new(text, &members)?;
+    let states = |ids: [&str; 6]| ids.map(|id| lived.state(id).unwrap_or_default());
+    let all = [
+        "group.family",
+        "group.house",
+        "group.doors",
+        "group.blinds",
+        "group.both",
+        "group.lamps",
+    ];
+    assert_eq!(
+        states(all),
+        ["unknown", "unknown", "unknown", "unknown", "off", "unknown"]
+    );
+    // One is enough, and then the others count as away or closed.
+    lived.becomes("person.ben", "not_home", &json!({}))?;
+    lived.becomes("lock.b", "locked", &json!({}))?;
+    lived.becomes("cover.b", "closed", &json!({}))?;
+    assert_eq!(
+        states(all),
+        ["not_home", "not_home", "locked", "closed", "off", "unknown"]
+    );
+    lived.becomes("person.ada", "home", &json!({}))?;
+    assert_eq!(lived.state("group.house").as_deref(), Some("home"));
+    // And when nobody says anything any more, neither does the group.
+    lived.becomes("person.ada", "unknown", &json!({}))?;
+    lived.becomes("person.ben", "unavailable", &json!({}))?;
+    assert_eq!(lived.state("group.family").as_deref(), Some("unknown"));
+    assert_eq!(lived.state("group.house").as_deref(), Some("unknown"));
+    lived.stop().await
+}
+
+/// An action that is there already stays what it is.
+#[tokio::test]
+async fn a_group_for_messages_takes_no_name_from_another_action() -> TestResult {
+    let text = "\
+notify:
+  - {platform: group, name: family, services: [{service: tablet}]}
+  - {platform: group, name: others, services: [{service: family}]}
+";
+    let config = read(text).map_err(|told| told.join("\n"))?;
+    let lived = Lived::new("", &json!({}))?;
+    let said = Arc::new(Mutex::new(0));
+    let count = said.clone();
+    let handler = service_handler(move |_| {
+        *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        std::future::ready(Ok::<_, HassError>(None))
+    });
+    let services = lived.home.services();
+    services.register("notify", "family", handler, None, SupportsResponse::None);
+    let groups = cave_home_groups::Groups::start(config, &lived.home)?;
+    lived
+        .call("notify.family", json!({"message": "Tea"}))
+        .await?;
+    lived
+        .call("notify.others", json!({"message": "Tea"}))
+        .await?;
+    groups.stop();
+    assert!(!services.has_service("notify", "others"));
+    lived
+        .call("notify.family", json!({"message": "Tea"}))
+        .await?;
+    assert_eq!(*said.lock().unwrap_or_else(PoisonError::into_inner), 3);
+    lived.stop().await
+}

@@ -101,3 +101,22 @@ group:
         ],
     );
 }
+
+/// It would write to itself for ever.
+#[test]
+fn a_message_that_comes_back_to_its_group_is_a_mistake() {
+    is_told(
+        "\
+notify:
+  - {platform: group, name: Ada, services: [{action: ada}, {action: tablet}]}
+  - {platform: group, name: One, services: [{action: two}]}
+  - {platform: group, name: Two, services: [{service: notify.three}]}
+  - {platform: group, name: Three, services: [{action: tablet}, {action: one}]}
+  - {platform: group, name: Four, services: [{action: one}]}
+",
+        &[
+            "line 2: `notify.ada` writes to itself, perhaps through another group",
+            "line 5: `notify.three` writes to itself, perhaps through another group",
+        ],
+    );
+}
