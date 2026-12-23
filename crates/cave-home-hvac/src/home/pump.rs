@@ -21,6 +21,10 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
+/// After this a device that has taken something and says something else means
+/// that.
+const SETTLED: Duration = Duration::from_secs(60);
+
 /// One value to be written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Write {
@@ -78,6 +82,8 @@ pub struct Pump {
     /// The one of which a write is out.
     current: Option<Job>,
     last_write: Option<Instant>,
+    /// What it has taken, until it says so itself.
+    taken: BTreeMap<Point, (Value, Instant)>,
     /// More heat, until everything is as before.
     record: Option<Record>,
     /// Not before this another try of the way back, after one that failed.
@@ -100,6 +106,7 @@ impl Pump {
             jobs: VecDeque::new(),
             current: None,
             last_write: None,
+            taken: BTreeMap::new(),
             record,
             back_from: None,
             back_pause,
@@ -123,6 +130,12 @@ impl Pump {
     pub fn learn(&mut self, mut readings: Readings) -> Result<(), Refused> {
         complete(&mut readings);
         self.readings = readings;
+        let now = Instant::now();
+        let readings = &self.readings;
+        self.taken.retain(|point, (taken, until)| {
+            let is_said = value(readings, *point).is_some_and(|says| says.is_as_good_as(taken));
+            !is_said && now < *until
+        });
         self.is_there = true;
         self.mind_the_way_back();
         self.show()
@@ -220,9 +233,9 @@ impl Pump {
         let writes: VecDeque<Write> = wishes
             .into_iter()
             .filter(|(point, wanted)| {
-                let is_so = self
-                    .says(*point)
-                    .is_some_and(|now| now.is_as_good_as(wanted));
+                let taken = self.taken.get(point).map(|(taken, _)| taken);
+                let now = taken.or_else(|| self.says(*point));
+                let is_so = now.is_some_and(|now| now.is_as_good_as(wanted));
                 !is_so || is_on_its_way(*point)
             })
             .map(|(point, value)| Write { point, value })
@@ -401,15 +414,19 @@ impl Pump {
     }
 
     /// What became of the last write.
-    pub fn written(&mut self, answer: Answer) {
+    pub fn written(&mut self, answer: &Answer) {
         let Some(mut job) = self.current.take() else {
             return;
         };
-        job.writes.pop_front();
+        let write = job.writes.pop_front();
+        if let (Ok(()), Some(Write { point, value })) = (answer, write) {
+            let until = Instant::now() + SETTLED;
+            self.taken.insert(point, (value, until));
+        }
         if answer.is_ok() && !job.writes.is_empty() {
             self.jobs.push_front(job);
         } else {
-            self.end(job, &answer);
+            self.end(job, answer);
         }
     }
 

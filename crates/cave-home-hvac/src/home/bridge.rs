@@ -263,7 +263,7 @@ impl Device {
                 // What it says is not for the household, and an old message is
                 // about something else.
                 if self.out.is_some() && !is_old {
-                    self.is_done(Err(NotDone::NotTaken));
+                    self.is_done(&Err(NotDone::NotTaken));
                 }
                 return false;
             }
@@ -320,7 +320,7 @@ impl Device {
             out.entry == entry && value.is_some_and(|now| now.is_as_good_as(&out.write.value))
         });
         if is_done && !is_old {
-            self.is_done(Ok(()));
+            self.is_done(&Ok(()));
         }
         true
     }
@@ -342,7 +342,7 @@ impl Device {
         self.is_online = Some(is_online);
     }
 
-    fn is_done(&mut self, answer: Result<(), NotDone>) {
+    fn is_done(&mut self, answer: &Result<(), NotDone>) {
         self.out = None;
         self.pump.written(answer);
     }
@@ -375,7 +375,7 @@ impl Device {
             self.send(publisher, write, now).await;
         }
         if self.out.as_ref().is_some_and(|out| out.until <= now) {
-            self.is_done(Err(NotDone::NotTaken));
+            self.is_done(&Err(NotDone::NotTaken));
         }
         if let Some(out) = self.out.as_mut().filter(|out| out.ask <= now) {
             out.ask = now + self.pace.ask_again;
@@ -399,7 +399,7 @@ impl Device {
             return Ok(());
         }
         if self.out.is_some() {
-            self.is_done(Err(NotDone::Away));
+            self.is_done(&Err(NotDone::Away));
         }
         if self.pump.is_there() {
             self.heard.fill(Heard::default());
@@ -422,14 +422,14 @@ impl Device {
         let entry = entries.find(|(_, entry)| entry.point() == write.point);
         let message = entry.and_then(|(_, entry)| entry.message(&write.value));
         let Some(((place, entry), (topic, payload))) = entry.zip(message) else {
-            self.pump.written(Err(NotDone::CannotDoThat));
+            self.pump.written(&Err(NotDone::CannotDoThat));
             return;
         };
         let can_be_asked = entry.ask.is_some();
         match publisher.publish(&topic, payload, QoS::AtLeastOnce).await {
             Ok(Accepted::ForSubscribers) => {}
-            Ok(Accepted::NoSubscribers) => return self.pump.written(Err(NotDone::Away)),
-            Err(_) => return self.pump.written(Err(NotDone::Ended)),
+            Ok(Accepted::NoSubscribers) => return self.pump.written(&Err(NotDone::Away)),
+            Err(_) => return self.pump.written(&Err(NotDone::Ended)),
         }
         if can_be_asked {
             self.out = Some(Out {
@@ -440,7 +440,7 @@ impl Device {
             });
         } else {
             // It says so by itself, or never.
-            self.pump.written(Ok(()));
+            self.pump.written(&Ok(()));
         }
     }
 

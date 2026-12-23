@@ -6,6 +6,7 @@ mod entities;
 mod extra;
 mod files;
 mod looks;
+mod maker;
 mod open3e;
 mod orders;
 mod point;
@@ -14,6 +15,7 @@ mod services;
 mod table;
 
 pub use extra::ExtraHeat;
+pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError};
 pub use open3e::Open3e;
 pub use point::What;
 pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};
@@ -23,6 +25,7 @@ use bridge::Bridge;
 use cave_home_hub::{Home, Refused};
 use cave_home_mqtt::runtime::{LocalClient, LocalClientError};
 use extra::Records;
+use maker::Account;
 use pump::Place;
 use services::Services;
 use std::collections::BTreeSet;
@@ -50,6 +53,8 @@ pub struct HeatPumpConfig {
     pub language: Lang,
     /// Those that a bridge brings to the broker of the home.
     pub bridge: Option<BridgeConfig>,
+    /// Those that their maker is asked about.
+    pub maker: Option<MakerSettings>,
     pub extra_heat: ExtraHeat,
     pub pace: Pace,
 }
@@ -62,6 +67,7 @@ impl HeatPumpConfig {
             data_dir: data_dir.into(),
             language: Lang::En,
             bridge: None,
+            maker: None,
             extra_heat: ExtraHeat::default(),
             pace: Pace::default(),
         }
@@ -98,6 +104,7 @@ pub struct Pace {
     /// How often the clock is looked at while there is extra heat. Somebody may
     /// set it.
     pub look_at_clock: Duration,
+    pub maker: MakerPace,
 }
 
 impl Default for Pace {
@@ -111,6 +118,7 @@ impl Default for Pace {
             first_pause: Duration::from_secs(30),
             longest_pause: Duration::from_secs(30 * 60),
             look_at_clock: Duration::from_secs(30),
+            maker: MakerPace::default(),
         }
     }
 }
@@ -135,6 +143,8 @@ pub enum NotStarted {
         path.display()
     )]
     WayBack { path: PathBuf, reason: io::Error },
+    #[error(transparent)]
+    Maker(#[from] NoMaker),
     #[error("your home is not running: {0}")]
     Home(#[from] Refused),
 }
@@ -188,6 +198,12 @@ impl HeatPumps {
                 .map_err(NotStarted::Topic)?;
             running.push(tokio::spawn(bridge.run(waiting, stopped.clone())));
             ways.push((Some(ids), orders));
+        }
+        if let Some(maker) = &config.maker {
+            let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
+            let account = Account::new(maker, &config.data_dir, place(orders.clone()))?;
+            running.push(tokio::spawn(account.run(waiting, stopped.clone())));
+            ways.push((None, orders));
         }
         let services = Services::offer(home, ways)?;
         Ok(Self {
