@@ -253,9 +253,7 @@ impl Member {
         loop {
             let due = work.connection.as_ref().map(|connection| connection.due);
             // Without a session an order waits for the one that is being made.
-            let is_due = work.again.is_some_and(|again| again <= Instant::now());
-            let is_calling = work.connection.is_none() && (work.meeting.is_some() || is_due);
-            let takes_orders = work.order.is_none() && work.waiting.is_none() && !is_calling;
+            let takes_orders = work.order.is_none() && work.waiting.is_none() && !work.is_calling();
             let is_listening = work.hearing.is_none();
             let is_free = work.meeting.is_none();
             let next = tokio::select! {
@@ -643,6 +641,12 @@ impl Member {
 }
 
 impl Work {
+    /// Whether there is no session, and one is being made or about to be.
+    fn is_calling(&self) -> bool {
+        let is_due = self.again.is_some_and(|again| again <= Instant::now());
+        self.connection.is_none() && (self.meeting.is_some() || is_due)
+    }
+
     /// Whether it is time to say that nobody has heard of the device for a
     /// while. That is said once.
     fn is_missed(&mut self) -> bool {
@@ -910,6 +914,18 @@ mod tests {
             let wait = one.at - begin;
             assert!(wait >= one.pause && wait < one.pause + Duration::from_secs(5));
         }
+    }
+
+    /// Whoever wants something of a device in the moment in which it is called
+    /// is not told that it is away.
+    #[test]
+    fn a_device_that_is_about_to_be_called_is_waited_for() {
+        let mut work = Work::default();
+        assert!(!work.is_calling());
+        work.again = Some(Instant::now() + LONGEST_PAUSE);
+        assert!(!work.is_calling());
+        work.again = Some(Instant::now());
+        assert!(work.is_calling());
     }
 
     /// A lamp may be without power for a year.
