@@ -700,6 +700,57 @@ impl Lamp {
     }
 }
 
+/// The lamps of a household have a name and a password already, from the home
+/// they had before. Nobody has to type anything into them.
+#[test]
+fn the_devices_can_have_a_name_and_a_password_of_the_household() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(FILE_NAME);
+    fs::write(&path, "name: Haus am See\npassword: 12 Lampen im Garten\n")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let mut home = Home::start(data_dir.path())?;
+    let line = home.printed.last().ok_or("it said nothing")?;
+    assert!(
+        line.contains(", User Haus am See, and the password"),
+        "{line}"
+    );
+    home.lamp("lamp")?.expect_served()?;
+    // Nobody else gets in, the name of other homes included.
+    let own = home.login.clone();
+    for (name, password) in [("home", &*own.1), (&*own.0, "12 lampen im garten")] {
+        home.login = (name.to_owned(), password.to_owned());
+        assert!(home.lamp("lamp").is_err(), "{name} {password}");
+    }
+    let printed = home.stop()?;
+    assert!(!printed.concat().contains(&own.1), "{printed:#?}");
+    Ok(())
+}
+
+/// A person who has written a password into one of the two files that is too
+/// short reads what a password needs, and which file it is.
+#[test]
+fn a_password_that_is_too_short_ends_the_program_with_what_to_do() -> TestResult {
+    for (file, whose) in [(FILE_NAME, "your devices"), (FAMILY, "your family")] {
+        let data_dir = Scratch::new()?;
+        let path = data_dir.path().join(file);
+        fs::write(&path, "name: us\npassword: 12345678\n")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let (api, devices) = free_places(own_address())?;
+        let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
+        let message = refused(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+        let expected = format!(
+            "the password for {whose} in `{}` is too short",
+            path.display()
+        );
+        assert!(message.contains(&expected), "{message}");
+        assert!(message.contains("15 to 64 characters"), "{message}");
+        assert!(!message.contains("12345678"), "{message}");
+    }
+    Ok(())
+}
+
 /// The most likely slip of the first hour. The lamp tries again and again, and
 /// the log says it once.
 #[test]

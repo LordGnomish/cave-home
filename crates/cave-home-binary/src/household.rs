@@ -617,6 +617,8 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Write as _;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -725,6 +727,39 @@ mod tests {
             page.contains("no longer at http://192.0.2.7:8123"),
             "{page}"
         );
+        Ok(())
+    }
+
+    /// The devices have a name and a password from the home they were in before.
+    /// Whoever has to enter the new address reads that name.
+    #[tokio::test]
+    async fn a_change_names_the_sign_in_that_the_household_has_chosen() -> TestResult {
+        let name = format!("cave-home-places-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        cave_home_files::create_folder(&folder)?;
+        let mut file = cave_home_files::create(&folder.join(FILE_NAME))?;
+        file.write_all(b"name: workshop\npassword: since.2019.in.every.lamp\n")?;
+        let config = MessagingConfig {
+            bind_addr: "127.0.0.1".to_owned(),
+            bind_port: 0,
+            data_dir: folder.clone(),
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let devices = Devices::prepare(&config, listener);
+        fs::remove_dir_all(&folder)?;
+        let mut whereabouts = Whereabouts::of(Some(&devices?), None)?;
+        let mut said = Vec::new();
+        whereabouts.look(
+            |listens_at| (at("192.0.2.20", listens_at.port()), true),
+            |_| vec![],
+            |_| true,
+            |line| said.push(line.to_owned()),
+        );
+        let file = folder.join(FILE_NAME);
+        let expected = format!(", User workshop, and the password in {}", file.display());
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].ends_with(&expected), "{said:?}");
         Ok(())
     }
 

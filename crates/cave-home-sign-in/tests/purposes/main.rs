@@ -7,7 +7,7 @@
 
 mod scratch;
 
-use cave_home_sign_in::{Purpose, SignIn, SignInError, random};
+use cave_home_sign_in::{LENGTHS, Purpose, SignIn, SignInError, counts, random};
 use scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -173,24 +173,95 @@ fn every_character_is_as_likely_as_any_other() -> TestResult {
     Ok(())
 }
 
+/// The short password that is made for one purpose is short enough because of
+/// it. For another one that needs a longer one it is too short.
 #[test]
-fn the_file_of_one_purpose_is_damage_in_the_place_of_another() -> TestResult {
+fn a_password_made_for_one_purpose_is_none_for_another_that_needs_a_longer_one() -> TestResult {
     let folder = Scratch::new()?;
     let boats = SignIn::<Boats>::load_or_create(folder.path())?;
     let content = fs::read(boats.path())?;
-    // The same name and a password of another length; the same length and
-    // another name.
     put::<Kites>(folder.path(), &content)?;
-    put::<Sledges>(folder.path(), &content)?;
-    for message in [
-        refusal::<Kites>(folder.path())?,
-        refusal::<Sledges>(folder.path())?,
-    ] {
-        assert!(message.contains("is damaged"), "{message}");
-        assert!(!message.contains(boats.password()), "{message}");
-    }
+    let message = refusal::<Kites>(folder.path())?;
+    assert!(message.contains("too short"), "{message}");
+    assert!(!message.contains(boats.password()), "{message}");
     assert_eq!(fs::read(folder.path().join(Kites::FILE_NAME))?, content);
+
+    // The sledges have one of the same length, and the name is the one in the
+    // file.
+    put::<Sledges>(folder.path(), &content)?;
+    let sledges = SignIn::<Sledges>::load_or_create(folder.path())?;
+    assert_eq!(sledges.name(), Boats::USER_NAME);
+    assert_eq!(sledges.password(), boats.password());
     Ok(())
+}
+
+/// What a person has written into the file is the sign-in, to the letter.
+#[test]
+fn a_person_can_choose_the_name_and_the_password() -> TestResult {
+    let folder = Scratch::new()?;
+    let written = [
+        // The shortest one there can be, and the longest one.
+        ("harbour", "a".repeat(15)),
+        ("harbour", "7 seas - and one #lake".to_owned()),
+        ("Ayşe & Jörg", "ĞÜŞ İÖÇ ğüşıöç äöüß €".to_owned()),
+        ("a: b", format!("{}:", "ß".repeat(63))),
+        ("harbour", format!("- {} -", ["ab c-d"; 16].join("–"))),
+    ];
+    for (name, password) in written {
+        let content = format!("# Ours.\n name:  {name} \npassword:\t{password}  \n");
+        put::<Boats>(folder.path(), content.as_bytes())?;
+        let boats = SignIn::<Boats>::load_or_create(folder.path())?;
+        assert!(!boats.is_new());
+        assert_eq!((boats.name(), boats.password()), (name, &*password));
+        assert_eq!(fs::read_to_string(boats.path())?, content);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_password_that_a_person_has_chosen_is_neither_short_nor_endless() -> TestResult {
+    let folder = Scratch::new()?;
+    let is_refused = |password: &str| -> TestResult {
+        let content = format!("name: harbour\npassword: {password}\n");
+        put::<Boats>(folder.path(), content.as_bytes())?;
+        let message =
+            refusal::<Boats>(folder.path()).map_err(|error| format!("{error}: {password}"))?;
+        let expected = format!(
+            "the password for your boats in `{}` is too short or too long: one of your own has 15 \
+             to 64 characters, and blanks and dashes do not count — write another one into the \
+             file, or delete it: the next start makes a new sign-in, which your boats then need",
+            folder.path().join("boat-sign-in.txt").display()
+        );
+        assert_eq!(message, expected, "{password}");
+        assert_eq!(
+            fs::read_to_string(folder.path().join(Boats::FILE_NAME))?,
+            content
+        );
+        Ok(())
+    };
+    is_refused("")?;
+    is_refused(&"a".repeat(14))?;
+    is_refused(&"ß".repeat(65))?;
+    // None of these is a password for anybody who does not count them.
+    is_refused(&"-".repeat(40))?;
+    is_refused("a - b - c - d - e - f — g – h − i ‐ j \u{a0} k")?;
+    // One that was made here and has lost a character, or got one.
+    is_refused("acde-fhj")?;
+    is_refused("acde-fhjkm")?;
+    is_refused("acde-fhjk-mnpr")?;
+    assert_eq!(LENGTHS, 15..=64);
+    Ok(())
+}
+
+/// They are there to be read, and a phone puts others in their place.
+#[test]
+fn blanks_and_dashes_do_not_count_and_everything_else_does() {
+    for character in [' ', '\t', '\u{a0}', '-', '‐', '–', '—', '−'] {
+        assert!(!counts(character), "{character:?}");
+    }
+    for character in ['a', 'Z', '7', '_', '.', '~', '+', '/', 'ı', 'И', '猫'] {
+        assert!(counts(character), "{character:?}");
+    }
 }
 
 #[test]
@@ -203,12 +274,30 @@ fn a_whole_sign_in_with_something_else_is_damage_as_well() -> TestResult {
         assert!(message.contains("is damaged"), "{message}");
         Ok::<_, &str>(())
     };
-    // A line that no sign-in has, and one so far down that nobody reads it.
+    // A line that no sign-in has, one so far down that nobody reads it, a name
+    // or a password that nobody can type, and none.
     let far_down = "\n".repeat(4096) + &whole;
-    for content in [whole.clone() + "colour: blue\n", far_down] {
+    let without = |line: &str| {
+        let lines = whole.lines().filter(|one| !one.starts_with(line));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    for content in [
+        whole.clone() + "colour: blue\n",
+        whole.clone() + "name: harbour\n",
+        far_down,
+        without("name:"),
+        without("password:"),
+        without("name:") + "\nname:\n",
+        without("name:") + "\nname: harb\u{7}our\n",
+        without("password:") + "\npassword: one of our own\u{1b}[7m\n",
+    ] {
         put::<Boats>(folder.path(), content.as_bytes())?;
         is_damaged()?;
     }
+    // One that is so long that nobody reads all of it is not cut somewhere.
+    let much = whole.clone() + &"# A remark.\n".repeat(400);
+    put::<Boats>(folder.path(), much.as_bytes())?;
+    is_damaged()?;
     put::<Boats>(folder.path(), whole.as_bytes())?;
     let again = SignIn::<Boats>::load_or_create(folder.path())?;
     assert_eq!(again.password(), boats.password());

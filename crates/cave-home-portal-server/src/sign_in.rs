@@ -71,23 +71,44 @@ fn what_counts(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::what_counts;
-    use cave_home_sign_in::CHARACTERS;
+    use super::{People, what_counts};
+    use cave_home_sign_in::{CHARACTERS, Purpose, counts};
 
     #[test]
-    fn only_what_no_password_has_makes_no_difference() {
+    fn what_a_phone_changes_makes_no_difference() {
         assert_eq!(what_counts("Acde-FHJK mnpr\t"), "acdefhjkmnpr");
         assert_eq!(what_counts("acde—fhjk – mnpr"), "acdefhjkmnpr");
+        assert_eq!(what_counts("Über ÇĞŞ"), "überçğş");
         for character in CHARACTERS {
             let text = char::from(*character).to_string();
             assert_eq!(what_counts(&text), text);
         }
-        // The capital of i is İ on a Turkish keyboard, and the small I is ı. No
-        // password has one of them, and the other letters are the same there.
-        assert!(!CHARACTERS.contains(&b'i'));
+        // The capital of i is İ on a Turkish keyboard, and the small I is ı.
+        for text in ["i", "ı", "I", "İ"] {
+            assert_eq!(what_counts(text), "i", "{text}");
+        }
         // Another alphabet, and signs, are no slip of a phone.
-        for text in ["ä", "а", "ı", "3.", "_", "acde/fhjk"] {
+        for text in ["ä", "а", "3.", "_", "acde/fhjk"] {
             assert_eq!(what_counts(text), text);
         }
+    }
+
+    /// A password in the file has at least so many characters that count, and
+    /// each of them does here. So there is never nothing to compare with.
+    #[test]
+    fn nothing_that_counts_in_the_file_is_lost() {
+        for character in ('\0'..=char::MAX).filter(|one| counts(*one)) {
+            assert!(!what_counts(&character.to_string()).is_empty());
+        }
+        assert_eq!(what_counts(" –-\u{a0}"), "");
+    }
+
+    /// In the words of the message about one that is too short.
+    #[test]
+    fn the_file_says_how_long_a_password_of_ones_own_is() {
+        let remark = People::REMARK.replace('\n', " ");
+        assert!(remark.contains("password of your own"), "{remark}");
+        let rule = "15 to 64 characters, and blanks and dashes do not count";
+        assert!(remark.contains(rule), "{remark}");
     }
 }

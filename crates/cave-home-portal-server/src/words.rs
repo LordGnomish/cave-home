@@ -122,6 +122,11 @@ mod tests {
                 who_needs_it,
                 path: path(),
             },
+            SignInError::WrongLength {
+                whose,
+                who_needs_it,
+                path: path(),
+            },
             SignInError::NoRandomness {
                 whose,
                 reason: reason(),
