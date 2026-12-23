@@ -41,6 +41,9 @@ const STALE: Duration = Duration::from_secs(15 * 60);
 /// How often the file is looked at while nobody is signed in.
 const SIGNED_IN_YET: Duration = Duration::from_secs(60);
 
+/// An answer that takes longer than this does not keep others waiting.
+const SLOW: Duration = Duration::from_secs(2);
+
 /// How often a change is looked for before it is left to the usual round.
 const LOOKS: u32 = 3;
 
@@ -257,14 +260,28 @@ impl Account {
                 }
                 () = until(Some(next)) => {}
             }
-            // A question may take a while. What it is about is dropped where it
-            // is when the adapter is stopped.
-            let is_running = tokio::select! {
+            // First what somebody waits for.
+            let written = tokio::select! {
                 biased;
-                _ = stop.changed() => false,
-                gone_on = self.go_on() => gone_on.is_ok(),
+                _ = stop.changed() => break,
+                written = self.write_all() => written,
             };
-            if !is_running {
+            let jobs = self.devices.iter();
+            let write = jobs.filter_map(|device| device.pump.next_job()).min();
+            // A question may take a while. It is dropped where it is when the
+            // adapter is stopped, or when somebody wants something meanwhile.
+            let looked = tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                looked = self.look_around() => looked,
+                order = something_else(&mut orders, write) => {
+                    if let Some(order) = order {
+                        self.take(order);
+                    }
+                    Ok(())
+                }
+            };
+            if written.and(looked).is_err() {
                 break;
             }
         }
@@ -301,11 +318,16 @@ impl Account {
         all.min().unwrap_or(self.next)
     }
 
-    async fn go_on(&mut self) -> Result<(), Refused> {
-        // First what somebody waits for.
+    async fn write_all(&mut self) -> Result<(), Refused> {
         for place in 0..self.devices.len() {
             self.write(place).await?;
         }
+        Ok(())
+    }
+
+    /// Ask what is due. It can be dropped while a question is on its way: that
+    /// is asked again then.
+    async fn look_around(&mut self) -> Result<(), Refused> {
         let now = Instant::now();
         if self.from.is_none_or(|from| now >= from) {
             if now >= self.next {
@@ -531,6 +553,21 @@ impl Account {
             tracing::warn!(target: LOG, "{what}");
         }
         Ok(())
+    }
+}
+
+/// The next order, or nothing when it is time for a `write`, for somebody who
+/// is busy with a question. Most answers are there sooner than this looks, and
+/// a question that is dropped is one of those the maker counts.
+async fn something_else(
+    orders: &mut mpsc::Receiver<Order>,
+    write: Option<Instant>,
+) -> Option<Order> {
+    tokio::time::sleep(SLOW).await;
+    tokio::select! {
+        biased;
+        () = until(write) => None,
+        order = orders.recv() => order,
     }
 }
 

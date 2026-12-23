@@ -473,6 +473,19 @@ impl Pump {
         }
     }
 
+    /// When [`next_write`](Self::next_write) has something, if nothing comes
+    /// between.
+    pub fn next_job(&self) -> Option<Instant> {
+        if self.current.is_some() || !self.is_there {
+            return None;
+        }
+        let gap = self
+            .last_write
+            .map(|last| last + self.place.pace.between_writes);
+        let from = self.jobs.iter().map(|job| job.from).min()?;
+        Some(gap.map_or(from, |gap| from.max(gap)))
+    }
+
     /// When [`next_write`](Self::next_write) or the way back may have something
     /// to do.
     pub fn next_moment(&self) -> Option<Instant> {
@@ -480,13 +493,7 @@ impl Pump {
             return None;
         }
         let now = Instant::now();
-        let gap = self
-            .last_write
-            .map(|last| last + self.place.pace.between_writes);
-        let job = self.jobs.iter().map(|job| job.from).min();
-        let job = job
-            .filter(|_| self.current.is_none())
-            .map(|from| gap.map_or(from, |gap| from.max(gap)));
+        let job = self.next_job();
         let back = self
             .record
             .as_ref()
