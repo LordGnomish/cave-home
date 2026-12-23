@@ -32,28 +32,37 @@ const EVENT_CHANNEL_DEPTH: usize = 64;
 /// Reframes arbitrarily-chunked SSE bytes into newline-delimited lines.
 ///
 /// SSE is line-oriented but the transport delivers bytes in chunks that can
-/// split a line anywhere. This buffer accumulates bytes and emits each complete
-/// line (newline stripped, plus a trailing `\r` per the W3C `EventSource` spec),
-/// retaining any partial trailing line for the next push.
+/// split a line anywhere, also inside a letter. This buffer accumulates bytes
+/// and emits each complete line (newline stripped, plus a trailing `\r` per the
+/// W3C `EventSource` spec), retaining any partial trailing line for the next
+/// push.
 #[derive(Debug, Default)]
 pub struct LineBuffer {
-    buf: String,
+    buf: Vec<u8>,
 }
 
 impl LineBuffer {
     /// Append `bytes` and return any newly-completed lines.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.push_str(&String::from_utf8_lossy(bytes));
         let mut out = Vec::new();
-        while let Some(idx) = self.buf.find('\n') {
-            let mut line = self.buf[..idx].to_string();
-            if line.ends_with('\r') {
-                line.pop();
+        let mut rest = bytes;
+        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+            self.buf.extend_from_slice(&rest[..end]);
+            if self.buf.last() == Some(&b'\r') {
+                self.buf.pop();
             }
-            out.push(line);
-            self.buf.drain(..=idx);
+            out.push(String::from_utf8_lossy(&self.buf).into_owned());
+            self.buf.clear();
+            rest = &rest[end + 1..];
         }
+        self.buf.extend_from_slice(rest);
         out
+    }
+
+    /// How many bytes wait for the end of their line.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.buf.len()
     }
 }
 

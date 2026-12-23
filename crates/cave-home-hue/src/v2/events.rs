@@ -122,6 +122,7 @@ pub fn parse_sse_line(line: &str) -> SseLine {
 pub struct EventStreamParser {
     last_event_id: String,
     current_data: String,
+    unread: usize,
 }
 
 impl EventStreamParser {
@@ -130,6 +131,18 @@ impl EventStreamParser {
     #[must_use]
     pub fn last_event_id(&self) -> &str {
         &self.last_event_id
+    }
+
+    /// How many bytes wait for the blank line that ends their message.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.current_data.len()
+    }
+
+    /// How many events, or whole messages, could not be read since the last
+    /// time this was asked.
+    pub const fn take_unread(&mut self) -> usize {
+        std::mem::replace(&mut self.unread, 0)
     }
 
     /// Feed one parsed line. Returns the events that should be dispatched.
@@ -158,9 +171,19 @@ impl EventStreamParser {
                 if self.current_data.is_empty() {
                     return Vec::new();
                 }
-                let parsed: Result<Vec<HueEvent>, _> = serde_json::from_str(&self.current_data);
-                self.current_data.clear();
-                parsed.unwrap_or_default()
+                let message = std::mem::take(&mut self.current_data);
+                let Ok(found) = serde_json::from_str::<Vec<Value>>(&message) else {
+                    self.unread += 1;
+                    return Vec::new();
+                };
+                let count = found.len();
+                // One event of a kind that is new says nothing against the others.
+                let events: Vec<HueEvent> = found
+                    .into_iter()
+                    .filter_map(|event| serde_json::from_value(event).ok())
+                    .collect();
+                self.unread += count - events.len();
+                events
             }
         }
     }

@@ -2,6 +2,103 @@
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/controllers/base.py (_handle_event, __handle_reconnect)
 // Source: home-assistant-libs/aiohue@v4.8.1 aiohue/util.py (update_dataclass)
+//! Everything a bridge has said about itself, kept up to date by its events.
+//!
+//! An event names only what has changed, so it is merged into what is known.
+//! The resources are kept as the bridge sends them: a field that a newer
+//! version of the bridge adds or leaves out does not lose a lamp.
+
+use crate::v2::events::{EventType, HueEvent};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// The resources of a bridge, by their id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Resources(BTreeMap<String, Value>);
+
+/// What an event has done besides changing what was known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// It was about something that is not known. A look at everything will say
+    /// what that is.
+    pub unknown: bool,
+    /// The ids of what is no longer there.
+    pub deleted: Vec<String>,
+}
+
+impl Resources {
+    /// The answer to a request for everything. What has no id is left out.
+    #[must_use]
+    pub fn from_list(list: Vec<Value>) -> Self {
+        let named = list
+            .into_iter()
+            .filter_map(|resource| Some((text(&resource, "id")?.to_owned(), resource)));
+        Self(named.collect())
+    }
+
+    /// Have what `event` says in here.
+    #[must_use = "what is deleted or unknown needs to be seen to"]
+    pub fn apply(&mut self, event: &HueEvent) -> Applied {
+        let mut applied = Applied::default();
+        for change in &event.data {
+            let Some(id) = text(change, "id").or_else(|| text(change, "rid")) else {
+                continue;
+            };
+            match event.kind {
+                EventType::ResourceAdded => {
+                    self.0.insert(id.to_owned(), change.clone());
+                }
+                EventType::ResourceUpdated => match self.0.get_mut(id) {
+                    Some(known) => merge(known, change),
+                    None => applied.unknown = true,
+                },
+                EventType::ResourceDeleted => {
+                    self.0.remove(id);
+                    applied.deleted.push(id.to_owned());
+                }
+                EventType::Connected | EventType::Disconnected | EventType::Reconnected => {}
+            }
+        }
+        applied
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&Value> {
+        self.0.get(id)
+    }
+
+    /// The resources of the type `kind`, `light` say, in the order of their
+    /// ids.
+    pub fn of_type<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = (&'a str, &'a Value)> {
+        self.0
+            .iter()
+            .filter(move |(_, resource)| text(resource, "type") == Some(kind))
+            .map(|(id, resource)| (id.as_str(), resource))
+    }
+}
+
+/// The text in the field `name` of `resource`.
+fn text<'a>(resource: &'a Value, name: &str) -> Option<&'a str> {
+    resource.get(name)?.as_str()
+}
+
+/// Have in `known` what `change` says. A `null` says nothing.
+fn merge(known: &mut Value, change: &Value) {
+    match (known, change) {
+        (_, Value::Null) => {}
+        (Value::Object(known), Value::Object(change)) => {
+            for (name, value) in change {
+                match known.get_mut(name) {
+                    Some(before) => merge(before, value),
+                    None => {
+                        known.insert(name.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (known, value) => known.clone_from(value),
+    }
+}
 
 #[cfg(test)]
 mod tests {

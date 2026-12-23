@@ -183,6 +183,16 @@ pub fn xy_to_rgb(x: f64, y: f64, brightness: u8) -> (u8, u8, u8) {
     if bri == 0.0 {
         return (0, 0, 0);
     }
+    let (r, g, b) = xy_to_channels(x, y, bri);
+    (
+        (r * 255.0).round() as u8,
+        (g * 255.0).round() as u8,
+        (b * 255.0).round() as u8,
+    )
+}
+
+/// The sRGB channels, 0 to 1, of a colour with the brightness `bri`.
+fn xy_to_channels(x: f64, y: f64, bri: f64) -> (f64, f64, f64) {
     let vy = if y == 0.0 { 1e-11 } else { y };
     let big_y = bri;
     let big_x = (big_y / vy) * x;
@@ -202,10 +212,61 @@ pub fn xy_to_rgb(x: f64, y: f64, brightness: u8) -> (u8, u8, u8) {
         gl /= max_c;
         bl /= max_c;
     }
-    (
-        (rl * 255.0).round() as u8,
-        (gl * 255.0).round() as u8,
-        (bl * 255.0).round() as u8,
+    (rl, gl, bl)
+}
+
+/// CIE `xy` → sRGB at full brightness, as Home Assistant has it in the
+/// attribute `rgb_color`: what is behind the point is cut off.
+/// Source: HA `util.color.color_xy_to_RGB`.
+#[must_use]
+pub fn xy_to_full_rgb(x: f64, y: f64) -> (u8, u8, u8) {
+    let (r, g, b) = xy_to_channels(x, y, 1.0);
+    ((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
+}
+
+/// sRGB (0 to 255) → hue in `[0,360)` and saturation in `[0,100]`, to three
+/// places. Source: HA `util.color.color_RGB_to_hs`.
+#[must_use]
+pub fn rgb_to_hs(r: f64, g: f64, b: f64) -> (f64, f64) {
+    let (h, s, _) = channels_to_hsv(r / 255.0, g / 255.0, b / 255.0);
+    (round3(h), round3(s))
+}
+
+/// Hue and saturation → CIE `xy`. Source: HA `util.color.color_hs_to_xy`.
+#[must_use]
+pub fn hs_to_xy(h: f64, s: f64) -> (f64, f64) {
+    let (r, g, b) = hsv_to_rgb(h, s, 100.0);
+    let (x, y, _) = rgb_to_xy(r, g, b);
+    (x, y)
+}
+
+/// The hue and the saturation a white of `kelvin` has on a screen.
+/// Source: HA `util.color.color_temperature_to_hs`, which approximates it by a
+/// formula of T. Helland.
+#[must_use]
+pub fn kelvin_to_hs(kelvin: u32) -> (f64, f64) {
+    let t = f64::from(kelvin.clamp(1000, 40_000)) / 100.0;
+    let red = if t <= 66.0 {
+        255.0
+    } else {
+        329.698_727_446 * (t - 60.0).powf(-0.133_204_759_2)
+    };
+    let green = if t <= 66.0 {
+        99.470_802_586_1 * t.ln() - 161.119_568_166_1
+    } else {
+        288.122_169_528_3 * (t - 60.0).powf(-0.075_514_849_2)
+    };
+    let blue = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_731_223_1 * (t - 10.0).ln() - 305.044_792_730_7
+    };
+    rgb_to_hs(
+        red.clamp(0.0, 255.0),
+        green.clamp(0.0, 255.0),
+        blue.clamp(0.0, 255.0),
     )
 }
 
@@ -213,9 +274,15 @@ pub fn xy_to_rgb(x: f64, y: f64, brightness: u8) -> (u8, u8, u8) {
 /// Source: standard HSV (HA delegates to `colorsys.rgb_to_hsv`).
 #[must_use]
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
-    let rf = f64::from(r) / 255.0;
-    let gf = f64::from(g) / 255.0;
-    let bf = f64::from(b) / 255.0;
+    channels_to_hsv(
+        f64::from(r) / 255.0,
+        f64::from(g) / 255.0,
+        f64::from(b) / 255.0,
+    )
+}
+
+/// The HSV of a colour whose channels go from 0 to 1.
+fn channels_to_hsv(rf: f64, gf: f64, bf: f64) -> (f64, f64, f64) {
     let max_c = rf.max(gf).max(bf);
     let min_c = rf.min(gf).min(bf);
     let delta = max_c - min_c;
