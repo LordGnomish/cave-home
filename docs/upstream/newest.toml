@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Where the newest stable release of each project is asked for that cave-home
+# follows. scripts/upstream-versions.py reads this once a day, and compares the
+# answers with what stands in the parity.manifest.toml of each crate (Charter §7).
+#
+# [releases]     `ask` is the source: "pypi NAME" or "crates.io NAME" for a package,
+#                "kubernetes" and "k3s" for the servers of these two, "github" for the
+#                releases of the repository that the line is called after, or its tags
+#                when it makes no releases. `also` has the other names that manifests
+#                give the project. Where the source of a project is not read (ADR-002),
+#                only the number and the day of its releases are taken.
+# [editions]     What has no releases to ask for, like a specification or the
+#                documentation of a maker: the edition that is followed, where to look
+#                for a newer one, and the day on which somebody last looked. After 90
+#                days it is red, until somebody has looked and written the day here.
+# [[exception]]  A project that may stay behind for a while, and why:
+#
+#                    [[exception]]
+#                    upstream = "example/lamps"
+#                    crate    = "cave-home-porch"   # without it, for every crate
+#                    reason   = "Its new dimmers need another bulb."
+#                    until    = 2027-01-31          # the last day on which it counts
+
+[releases]
+# Home Assistant, and the libraries with which it speaks to devices.
+"home-assistant/core"                = { ask = "pypi homeassistant", also = ["Home Assistant", "core"] }
+"home-assistant/frontend"            = { ask = "pypi home-assistant-frontend", also = ["frontend"] }
+"home-assistant-libs/aiohue"         = { ask = "pypi aiohue", also = ["aiohue"] }
+"home-assistant-libs/aioshelly"      = { ask = "pypi aioshelly", also = ["aioshelly"] }
+"home-assistant-libs/annotatedyaml"  = { ask = "pypi annotatedyaml", also = ["annotatedyaml"] }
+"Danielhiversen/pyMetno"             = { ask = "pypi PyMetno", also = ["PyMetno"] }
+"emontnemery/hatasmota"              = { ask = "pypi hatasmota", also = ["hatasmota"] }
+"esphome/aioesphomeapi"              = { ask = "pypi aioesphomeapi", also = ["aioesphomeapi"] }
+"frenck/python-wled"                 = { ask = "pypi wled", also = ["python-wled"] }
+"iMicknl/python-overkiz-api"         = { ask = "pypi pyoverkiz", also = ["pyoverkiz"] }
+"imhotep/py-unifi-access"            = { ask = "pypi py-unifi-access", also = ["py-unifi-access"] }
+"Kane610/aiounifi"                   = { ask = "pypi aiounifi", also = ["aiounifi"] }
+"kingsleyadam/local-abbfreeathome"   = { ask = "pypi local-abbfreeathome", also = ["local-abbfreeathome"] }
+"ludeeus/awesomeversion"             = { ask = "pypi awesomeversion", also = ["awesomeversion"] }
+"openviess/PyViCare"                 = { ask = "pypi PyViCare", also = ["PyViCare"] }
+"pschmitt/pynuki"                    = { ask = "pypi pynuki", also = ["pynuki"] }
+"uilibs/uiprotect"                   = { ask = "pypi uiprotect", also = ["uiprotect"] }
+"uilibs/unifi-discovery"             = { ask = "pypi unifi-discovery", also = ["unifi-discovery"] }
+"XKNX/xknx"                          = { ask = "pypi xknx", also = ["xknx"] }
+"yaml/pyyaml"                        = { ask = "pypi PyYAML", also = ["PyYAML"] }
+
+# Kubernetes, K3s and what belongs to them.
+"kubernetes/kubernetes"              = { ask = "kubernetes", also = ["kubernetes"] }
+"k3s-io/k3s"                         = { ask = "k3s", also = ["K3s"] }
+"containerd/containerd"              = { ask = "github" }
+"coredns/coredns"                    = { ask = "github" }
+"flannel-io/flannel"                 = { ask = "github" }
+"k3s-io/helm-controller"             = { ask = "github" }
+"k3s-io/kine"                        = { ask = "github" }
+"k3s-io/klipper-lb"                  = { ask = "github", also = ["rancher/klipper-lb"] }
+"opencontainers/runtime-spec"        = { ask = "github", also = ["opencontainers"] }
+"rancher/local-path-provisioner"     = { ask = "github" }
+"traefik/traefik"                    = { ask = "github" }
+
+# Everything else.
+"PaulmannLighting/ezsp"              = { ask = "crates.io ezsp", also = ["ezsp"] }
+"esphome/esphome"                    = { ask = "pypi esphome", also = ["ESPHome"] }
+"Kozea/Radicale"                     = { ask = "pypi Radicale", also = ["Radicale"] }
+"mopidy/mopidy"                      = { ask = "pypi Mopidy", also = ["Mopidy"] }
+"open-jarvis/OpenJarvis"             = { ask = "pypi OpenJarvis", also = ["OpenJarvis"] }
+"OpenVoiceOS/ovos-core"              = { ask = "pypi ovos-core", also = ["ovos-core"] }
+"AdguardTeam/AdGuardHome"            = { ask = "github" }
+"arendst/Tasmota"                    = { ask = "github", also = ["Tasmota"] }
+"badaix/snapcast"                    = { ask = "github" }
+"binwiederhier/ntfy"                 = { ask = "github", also = ["ntfy"] }
+"blakeblackshear/frigate"            = { ask = "github" }
+"eclipse-mosquitto/mosquitto"        = { ask = "github", also = ["eclipse/mosquitto", "Mosquitto"] }
+"evcc-io/evcc"                       = { ask = "github", also = ["evcc"] }
+"grocy/grocy"                        = { ask = "github" }
+"Hypfer/Valetudo"                    = { ask = "github", also = ["Valetudo"] }
+"influxdata/influxdb"                = { ask = "github" }
+"kingsleyadam/local-abbfreeathome-hass" = { ask = "github", also = ["local-abbfreeathome-hass"] }
+"Koenkk/zigbee2mqtt"                 = { ask = "github", also = ["Zigbee2MQTT"] }
+"lumapu/ahoy"                        = { ask = "github", also = ["AhoyDTU"] }
+"matter-js/matter.js"                = { ask = "github", also = ["matter.js"] }
+"mdn/browser-compat-data"            = { ask = "github", also = ["browser-compat-data"] }
+"music-assistant/server"             = { ask = "github" }
+"NLnetLabs/unbound"                  = { ask = "github" }
+"ollama/ollama"                      = { ask = "github", also = ["Ollama"] }
+"open3e/open3e"                      = { ask = "github", also = ["Open3E"] }
+"OpenGarage/OpenGarage-Firmware"     = { ask = "github", also = ["OpenGarage"] }
+"project-chip/connectedhomeip"       = { ask = "github" }
+"rhasspy/rhasspy"                    = { ask = "github" }
+"tbnobody/OpenDTU"                   = { ask = "github", also = ["OpenDTU"] }
+"timescale/timescaledb"              = { ask = "github" }
+"VictoriaMetrics/VictoriaMetrics"    = { ask = "github" }
+"wled/WLED"                          = { ask = "github", also = ["Aircoookie/WLED", "WLED"] }
+"zwave-js/zwave-js"                  = { ask = "github", also = ["zwave-js/node-zwave-js"] }
+
+[editions."free@home local API"]
+also    = ["ABB free@home local API", "free@home public local System Access Point API"]
+edition = "v1"
+look    = "https://developer.eu.mybuildings.abb.com/fah_local"
+looked  = 2026-12-23
+
+# As far as xknx quotes it. Members have 3.0.4, which is from August 2025.
+[editions."KNX specification"]
+also    = ["public KNX specification", "Public KNX standard"]
+edition = "3.0.0, the public one"
+look    = "https://my.knx.org/en/shop/knx-specifications"
+looked  = 2026-12-23
+
+[editions."OpenSprinkler API"]
+also    = ["the API documentation of OpenSprinkler"]
+edition = "firmware 2.2.1(7)"
+look    = "https://opensprinkler.github.io/OpenSprinkler-Firmware/"
+looked  = 2026-12-23
+
+# The files of https://github.com/sunspec/models. Their text is the Device
+# Information Model Specification, of which 1.4 is the newest.
+[editions."SunSpec information models"]
+also    = ["SunSpec Alliance public information-model specification"]
+edition = "the models of 2026-12-23"
+look    = "https://sunspec.org/specifications/"
+looked  = 2026-12-23
+
+# No number was written down for the next three. The day is the one on which the
+# crate was made.
+[editions."Somfy RTS"]
+also    = ["Somfy RTS public RF spec"]
+edition = "not written down"
+look    = "docs/adr/ADR-015-cover-garage.md"
+looked  = 2026-05-29
+
+[editions."Tesla Fleet API"]
+also    = ["Tesla Fleet API public spec + Powerwall gateway community docs"]
+edition = "not written down"
+look    = "https://developer.tesla.com/docs/fleet-api"
+looked  = 2026-06-07
+
+[editions."UniFi APIs"]
+also    = [
+    "UniFi Network/Access/Protect public REST + WS API surface",
+    "Ubiquiti Access local API",
+    "Ubiquiti public local Network API",
+    "public UniFi Protect device/data model",
+    "Ubiquiti UniFi Talk",
+]
+edition = "not written down"
+look    = "https://developer.ui.com"
+looked  = 2026-06-07
