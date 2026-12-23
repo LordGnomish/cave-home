@@ -292,6 +292,18 @@ fn a_color_and_a_brightness() -> TestResult {
     Ok(())
 }
 
+/// To the nearest step there is on the bus.
+#[test]
+fn a_hue_and_a_saturation() -> TestResult {
+    let mut bench = Bench::new(
+        "address: 1/0/1, brightness_address: 1/0/2, hue_address: 1/0/3, saturation_address: 1/0/4",
+    )?;
+    let color = Some(Color::Hs(359.9, 49.6));
+    let expected = sent(&[("1/0/3", &[255]), ("1/0/4", &[128]), ("1/0/2", &[9])]);
+    assert_eq!(bench.goes_on(color, Some(9)), Ok(expected));
+    Ok(())
+}
+
 /// A lamp that nobody knows to be on is switched on, unless what it is told does
 /// that.
 #[test]
