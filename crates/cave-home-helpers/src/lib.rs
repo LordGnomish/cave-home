@@ -83,7 +83,9 @@
 //! # What is different from Home Assistant
 //!
 //! - One slip in a file, and nothing of that configuration is used:
-//!   [`Config::read`] says everything that is wrong with it, by line.
+//!   [`Config::read`] says everything that is wrong with it, by line. The
+//!   program reads each section by itself, and one with a slip in it is as it
+//!   was before.
 //! - `on` where a text belongs, and `5:00` for a length of time, could mean two
 //!   things, and the person is asked for quotes.
 //! - A weekly plan sees within a minute that somebody has set the clock.

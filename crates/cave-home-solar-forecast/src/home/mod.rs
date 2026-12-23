@@ -59,7 +59,7 @@ pub use file::{MAX_BYTES, Problem, Roofs, USUAL_EFFICIENCY};
 
 use crate::hours::{energy_between, peak_between, power_at};
 use cave_home_energy::day::{Calendar, Day, DaySums};
-use cave_home_energy::{Board, Kept, Kind, Lang, Name, Thing, moment, number, read_number};
+use cave_home_energy::{Board, Kept, Kind, Lang, Name, Slips, Thing, moment, number, read_number};
 use cave_home_hub::{Attributes, DeviceInfo, Event, Home, Refused};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -122,6 +122,8 @@ pub struct NoRuntime;
 pub struct SolarForecast {
     stop: oneshot::Sender<()>,
     running: JoinHandle<()>,
+    /// It ends when the sensors are in the home.
+    looked: Option<oneshot::Receiver<()>>,
 }
 
 impl SolarForecast {
@@ -133,8 +135,22 @@ impl SolarForecast {
     pub fn start(config: SolarForecastConfig, home: &Home) -> Result<Self, NoRuntime> {
         let runtime = Handle::try_current().map_err(|_| NoRuntime)?;
         let (stop, stopped) = oneshot::channel();
-        let running = runtime.spawn(run(config, home.clone(), stopped));
-        Ok(Self { stop, running })
+        let (look, looked) = oneshot::channel();
+        let running = runtime.spawn(run(config, home.clone(), stopped, look));
+        Ok(Self {
+            stop,
+            running,
+            looked: Some(looked),
+        })
+    }
+
+    /// Wait until its sensors are in the home. Rules that are read afterwards find
+    /// them.
+    pub async fn first_look(&mut self) {
+        if let Some(looked) = self.looked.take() {
+            // Without a word it has ended, and there is nothing to wait for.
+            let _ = looked.await;
+        }
     }
 
     /// Stop, and wait until nothing of it runs any more. Its sensors stay in
@@ -158,7 +174,13 @@ struct Made {
     hours: BTreeMap<i64, f64>,
 }
 
-async fn run(config: SolarForecastConfig, home: Home, mut stopped: oneshot::Receiver<()>) {
+async fn run(
+    config: SolarForecastConfig,
+    home: Home,
+    mut stopped: oneshot::Receiver<()>,
+    looked: oneshot::Sender<()>,
+) {
+    let mut looked = Some(looked);
     let Roofs {
         clouds_today,
         clouds_tomorrow,
@@ -186,6 +208,7 @@ async fn run(config: SolarForecastConfig, home: Home, mut stopped: oneshot::Rece
     let (mut kept, made) = Kept::new(config.file.clone()).loaded().await;
     let mut keeper = Keeper {
         calendar: Calendar::of(home.clock()),
+        slips: Slips::since(home.clock().now()),
         board: Board::new(home, PLATFORM),
         config,
         made,
@@ -194,6 +217,10 @@ async fn run(config: SolarForecastConfig, home: Home, mut stopped: oneshot::Rece
         if keeper.look().is_err() {
             // The home has stopped.
             break;
+        }
+        if let Some(looked) = looked.take() {
+            // Nobody may wait for it.
+            let _ = looked.send(());
         }
         kept = kept.saved_now_and_then(keeper.made.clone()).await;
         tokio::select! {
@@ -212,6 +239,7 @@ struct Keeper {
     calendar: Calendar,
     board: Board,
     made: Made,
+    slips: Slips,
 }
 
 /// How much of the sky clouds cover.
@@ -246,6 +274,16 @@ impl Clouds {
 impl Keeper {
     fn look(&mut self) -> Result<(), Refused> {
         let now = self.board.home().clock().now();
+        let roofs = &self.config.roofs;
+        let clouds = roofs.clouds_today.iter().chain(&roofs.clouds_tomorrow);
+        let names = clouds.chain(&roofs.production);
+        for slip in self.slips.find(self.board.home(), now, names) {
+            tracing::warn!(
+                target: LOG,
+                "your home has no `{slip}`, which you have named for the forecast — `cave-home devices` \
+                 shows what your sensors are called"
+            );
+        }
         let days = [self.calendar.day(now, 0), self.calendar.day(now, 1)];
         let [Some(today), Some(tomorrow)] = days else {
             return Ok(());

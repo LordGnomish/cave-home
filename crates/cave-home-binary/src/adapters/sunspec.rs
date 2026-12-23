@@ -4,7 +4,8 @@
 //! `scan_interval` are those of its other parts, and `units` are the numbers of
 //! the devices behind one address.
 
-use super::{Adapter, NotNow, With, house};
+use super::house::{self, Addresses};
+use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::Field;
@@ -49,8 +50,9 @@ impl Adapter for Inverters {
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<SunSpecConfig> {
     let mut configs: Vec<SunSpecConfig> = Vec::new();
+    let mut addresses = Addresses::default();
     for node in section.items() {
-        let Some(block) = node.block("an inverter", section.found) else {
+        let Some(block) = house::block(node, "an inverter", section.found) else {
             continue;
         };
         let address = house::address(&block, PORT, section.found);
@@ -74,6 +76,16 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<SunSpecConfig> {
         }
         block.finish();
         let Some(address) = address else { continue };
+        // Many inverters take one connection only, whoever is behind them.
+        if addresses.has(&address, asked, &node.place, true, section.found) {
+            let mut places = configs.iter_mut().flat_map(|config| &mut config.places);
+            if let Some(place) = places.find(|place| place.address == address) {
+                let new = units.into_iter().filter(|unit| !place.units.contains(unit));
+                let new: Vec<u8> = new.collect();
+                place.units.extend(new);
+            }
+            continue;
+        }
         let place = Place { address, units };
         if let Some(config) = configs.iter_mut().find(|config| config.pace == asked) {
             config.places.push(place);
@@ -140,6 +152,11 @@ mod tests {
                     ("192.0.2.11:502".to_owned(), vec![3], Duration::from_secs(5)),
                 ],
             ),
+            // Many inverters take one connection only.
+            (
+                "[{host: 192.0.2.10}, {host: 192.0.2.10, units: [240, 1]}]",
+                vec![("192.0.2.10:502".to_owned(), vec![1, 240], ten)],
+            ),
         ] {
             let (settings, told) = read(section)?;
             assert_eq!(told, [""; 0], "{section}");
@@ -179,6 +196,16 @@ mod tests {
             (
                 "{host: 192.0.2.10, units: []}",
                 "line 1: `units` needs the number of the device, which is `1` for most",
+            ),
+            (
+                "[{host: 192.0.2.10}, {host: 192.0.2.10, units: 240, scan_interval: 5}]",
+                "line 1: this address stands in configuration.yaml, line 1 already, with another \
+                 `scan_interval`",
+            ),
+            (
+                "\n  host:192.0.2.10",
+                "line 2: an inverter needs fields with a name, a colon and a space, such as \
+                 `host: 192.0.2.10`",
             ),
             (
                 "{host: 192.0.2.10, scan_interval: 0}",
