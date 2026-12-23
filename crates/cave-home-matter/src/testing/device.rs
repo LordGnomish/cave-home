@@ -1115,9 +1115,10 @@ async fn send_report(
     let mut length = 0;
     let all = reports.into_iter().map(|one| (one, true));
     for (one, is_attribute) in all.chain(events.into_iter().map(|one| (one, false))) {
-        length += one.to_bytes().len();
+        let own = one.to_bytes().len();
+        length += own;
         if length > LONGEST_REPORT {
-            length = 0;
+            length = own;
             parts.push((Vec::new(), Vec::new()));
         }
         if let Some((attributes, events)) = parts.last_mut() {

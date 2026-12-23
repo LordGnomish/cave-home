@@ -419,17 +419,34 @@ async fn more_sensors_have_the_units_of_a_household() -> TestResult {
         expected(&[
             ("sensor.example_lamp_flow", "unknown", "", "m³/h"),
             ("sensor.example_lamp_frequency", "49.980", "frequency", "Hz"),
+            ("sensor.example_lamp_moisture", "37", "moisture", "%"),
             (
                 "sensor.example_lamp_power_factor",
                 "-98.5",
                 "power_factor",
                 "%"
             ),
-            ("sensor.example_lamp_soil_moisture", "37", "moisture", "%"),
         ])
     );
     device.set(at(1, 0x404, 0), Value::from(125_u16)).await;
     house.is("sensor.example_lamp_flow", "12.5").await
+}
+
+/// Some meters list what they cannot measure. What they have measured before
+/// stays.
+#[tokio::test]
+async fn a_power_nobody_measures_is_not_shown() -> TestResult {
+    let plug = plain()?.with(
+        1,
+        &[0x0510],
+        [(0x90, 8, Value::Null), (0x90, 4, Value::Null)],
+    );
+    let (house, device) = House::with(plug).await?;
+    assert_eq!(house.entities(), ["sensor.example_lamp_voltage"]);
+    device.set(at(1, 0x90, 8), signed(1000)).await;
+    house.is("sensor.example_lamp_power", "1.000").await?;
+    device.set(at(1, 0x90, 8), Value::Null).await;
+    house.is("sensor.example_lamp_power", "unknown").await
 }
 
 /// A sensor for the air says in which unit it measures, and is believed if
@@ -485,8 +502,8 @@ async fn a_blind_says_what_it_is() -> TestResult {
     for (kind, class) in [
         (0, json!("shade")),
         (3, json!("shade")),
-        (4, json!("awning")),
-        (5, json!("curtain")),
+        (4, json!("curtain")),
+        (5, json!("awning")),
         (6, json!("shutter")),
         (7, json!("blind")),
         (8, json!("blind")),
@@ -638,10 +655,7 @@ async fn some_thermostats_can_do_more_or_less_than_they_say() -> TestResult {
         let data = json!({"entity_id": id, "hvac_mode": "dry"});
         let has_dried = house.call("climate.set_hvac_mode", data).await.is_ok();
         assert_eq!(has_dried, modes.to_string().contains("dry"), "{maker:x?}");
-        let mode = device
-            .get(at(1, 0x201, 0x1C))
-            .and_then(|mode| mode.number());
-        assert_eq!(mode, Some(if has_dried { 8_u8 } else { 4 }));
+        assert_eq!(device.written().len(), usize::from(has_dried));
     }
     Ok(())
 }

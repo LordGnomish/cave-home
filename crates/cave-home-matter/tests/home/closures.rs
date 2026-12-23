@@ -75,8 +75,11 @@ fn panel(position: u16) -> [(u32, u32, Value); 3] {
     ]
 }
 
-/// The last thing the device was told: where, what, the position and the latch.
-fn last(device: &Device) -> Option<(u16, u32, u32, Option<u16>, Option<bool>)> {
+/// Where, what, the position and the latch.
+type Told = (u16, u32, u32, Option<u16>, Option<bool>);
+
+/// The last thing the device was told.
+fn last(device: &Device) -> Option<Told> {
     let (command, fields) = device.heard().pop()?;
     Some((
         command.endpoint,
