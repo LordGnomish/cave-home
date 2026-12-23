@@ -303,6 +303,43 @@ mod tests {
         Ok(())
     }
 
+    /// Something a handler owns, which asks for a service when it goes.
+    struct Owned(Arc<ServiceRegistry>, std::sync::mpsc::Sender<bool>);
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            let _ = self.1.send(self.0.has_service("light", "toggle"));
+        }
+    }
+
+    /// A handler that is replaced or removed may use the registry while it
+    /// goes. A thread that waited for a lock it holds itself would wait for
+    /// ever, so the test looks at it from another one.
+    #[test]
+    fn what_a_handler_owns_may_use_the_registry_when_it_goes() {
+        let (answer, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let registry = make();
+            let handler = || {
+                let owned = Arc::new(Owned(registry.clone(), answer.clone()));
+                service_handler(move |_call| {
+                    let owned = owned.clone();
+                    async move {
+                        drop(owned);
+                        Ok(None)
+                    }
+                })
+            };
+            let none = SupportsResponse::None;
+            registry.register("light", "toggle", handler(), None, none);
+            registry.register("light", "toggle", handler(), None, none);
+            registry.remove("light", "toggle");
+        });
+        let next = || answers.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(next(), Ok(true), "replaced: the new one is there already");
+        assert_eq!(next(), Ok(false), "removed");
+    }
+
     /// Upstream-test: `tests/test_core.py::test_service_registry_not_found`
     #[tokio::test]
     async fn call_unknown_service_errors() -> TestResult {

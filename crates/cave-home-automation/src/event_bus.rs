@@ -576,6 +576,49 @@ mod tests {
         assert_eq!(count.load(Ordering::SeqCst), 0);
     }
 
+    /// Something a listener owns, which says on the bus that it goes.
+    struct Owned(Arc<InMemoryEventBus>);
+
+    impl Owned {
+        fn is_heard(&self) -> bool {
+            !self.0.async_listeners().is_empty()
+        }
+    }
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            fire_simple(&self.0, "gone");
+        }
+    }
+
+    /// What a listener owns goes with the listener, and may use the bus while
+    /// it does. A thread that waited for a lock it holds itself would wait for
+    /// ever, so the test looks at it from another one.
+    #[test]
+    fn what_a_listener_owns_may_use_the_bus_when_it_goes() {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let bus = Arc::new(InMemoryEventBus::new());
+            let gone = Arc::new(AtomicUsize::new(0));
+            let counter = gone.clone();
+            let _heard = bus.async_listen("gone", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            let listener = || -> ListenerFn {
+                let owned = Owned(bus.clone());
+                Arc::new(move |_| assert!(owned.is_heard()))
+            };
+            let owned = Owned(bus.clone());
+            let filter: FilterFn = Arc::new(move |_| owned.is_heard());
+            bus.async_listen_dyn("door", listener()).remove();
+            drop(bus.async_listen_filtered("door", listener(), filter));
+            drop(bus.async_listen_once_dyn("door", listener()));
+            let _ = done.send(gone.load(Ordering::SeqCst));
+        });
+        let gone = finished.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(gone, Ok(4), "the bus is still locked");
+    }
+
     #[test]
     fn event_origin_defaults_to_local() {
         assert_eq!(EventOrigin::default(), EventOrigin::Local);
