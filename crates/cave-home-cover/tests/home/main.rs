@@ -10,6 +10,7 @@ mod garage;
 mod log;
 mod opengarage;
 mod orders;
+mod recorded;
 mod rules;
 mod support;
 mod tahoma;
