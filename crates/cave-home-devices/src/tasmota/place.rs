@@ -319,24 +319,24 @@ impl Place {
     /// What to tell the device for `command`.
     ///
     /// # Errors
-    /// [`ControlError::NotSupported`]: it has no such output.
+    /// [`ControlError::NotSupported`]: it has no such output, or `command` is for
+    /// another kind of device.
     pub fn messages(
         &self,
         output: Output,
-        command: Command,
+        command: &Command,
     ) -> Result<Vec<Outgoing>, ControlError> {
         let commands = match command {
-            Command::TurnOff => vec![Tell::Off(output)],
+            Command::TurnOff(_) => vec![Tell::Off(output)],
             // First how bright, so that it does not go on as it was before.
             // Then on, because a light can be set not to go on by itself
             // (`SetOption20`).
-            Command::TurnOn {
-                brightness: Some(brightness),
-            } if self.light(output).is_some() => vec![
-                Tell::Brightness(percent(brightness.get())),
-                Tell::On(output),
-            ],
-            Command::TurnOn { .. } => vec![Tell::On(output)],
+            Command::TurnOn(on) => {
+                let brightness = on.brightness.filter(|_| self.light(output).is_some());
+                let brightness = brightness.map(|value| Tell::Brightness(percent(value.get())));
+                brightness.into_iter().chain([Tell::On(output)]).collect()
+            }
+            _ => return Err(ControlError::NotSupported),
         };
         let device = self.introduced();
         commands

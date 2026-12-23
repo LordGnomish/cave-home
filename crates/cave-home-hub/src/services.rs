@@ -25,8 +25,9 @@
 //! transitions and effects, and rooms or devices in the place of entities, is
 //! refused like anything unknown, so that nobody takes it for done.
 
+use crate::command::{Command, TurnOn};
 use crate::home::Inner;
-use crate::{Command, Control, ControlError, Refused};
+use crate::{Control, ControlError, Refused};
 use cave_home_automation::service::{ServiceResponse, service_handler};
 use cave_home_automation::state::valid_entity_id;
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
@@ -233,13 +234,14 @@ fn commands(home: &Inner, call: &ServiceCall) -> HassResult<Vec<Asked>> {
     let ask_for = |entity_id: &str, control: &Arc<dyn Control>| {
         let is_on = || home.states.is_state(entity_id, "on");
         let command = match call.service.as_str() {
-            TURN_OFF => Command::TurnOff,
-            TOGGLE if is_on() => Command::TurnOff,
+            TURN_OFF => Command::OFF,
+            TOGGLE if is_on() => Command::OFF,
             // On with no light at all is off.
-            _ if brightness == Some(0) => Command::TurnOff,
-            _ => Command::TurnOn {
+            _ if brightness == Some(0) => Command::OFF,
+            _ => Command::TurnOn(TurnOn {
                 brightness: brightness.and_then(NonZeroU8::new),
-            },
+                ..TurnOn::default()
+            }),
         };
         Asked {
             entity_id: entity_id.to_owned(),

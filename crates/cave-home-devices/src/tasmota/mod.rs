@@ -146,8 +146,8 @@ async fn run(
             _ = &mut stopped => break,
             Some(order) = orders.recv() => {
                 if !order.is_given_up() {
-                    let Order { address, output, command, .. } = order;
-                    let answer = match devices.messages(address, output, command) {
+                    let Order { address, output, command, .. } = &order;
+                    let answer = match devices.messages(*address, *output, command) {
                         Ok(messages) => tell(&publisher, messages).await,
                         Err(error) => Err(error),
                     };

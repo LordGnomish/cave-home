@@ -115,8 +115,7 @@ async fn nothing_of_a_home_is_left_after_its_stop() -> TestResult {
     home.automations()
         .add(rule(&json!([lamp_on(), hour, lamp_on()]))?)?;
     home.report(&motion, "on", Attributes::new())?;
-    let on = Command::TurnOn { brightness: None };
-    assert_eq!(within(asked.recv()).await?, Some(on));
+    assert_eq!(within(asked.recv()).await?, Some(Command::ON));
     // From here on it waits for an hour, with the bus, the states and the
     // services at hand.
     let bus = Arc::downgrade(home.bus());

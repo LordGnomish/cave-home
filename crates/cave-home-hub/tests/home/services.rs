@@ -5,6 +5,7 @@
 //! `components/switch/__init__.py`, `components/homeassistant/__init__.py`.
 
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes, within};
+use cave_home_hub::command::TurnOn;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Event, HassError, Home, ListenerHandle,
 };
@@ -16,13 +17,14 @@ use tokio::sync::Barrier;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Switch on, as the device likes.
-const ON: Command = Command::TurnOn { brightness: None };
+const ON: Command = Command::ON;
 
 /// Switch on with `brightness`, which is not 0.
-const fn on(brightness: u8) -> Command {
-    Command::TurnOn {
+fn on(brightness: u8) -> Command {
+    Command::TurnOn(TurnOn {
         brightness: NonZeroU8::new(brightness),
-    }
+        ..TurnOn::default()
+    })
 }
 
 /// Call `service`, `light.turn_on` say, with `data`.
@@ -83,7 +85,7 @@ async fn a_service_asks_the_device_and_the_state_follows_its_report() -> TestRes
     assert!(home.states().is_state(&lamp, "on"));
 
     call(&home, "light.turn_off", data()).await?;
-    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    assert_eq!(since(&mut asked), [Command::OFF]);
     assert!(home.states().is_state(&lamp, "on"));
     Ok(())
 }
@@ -105,7 +107,7 @@ async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
         call(&home, &toggle, data()).await?;
         // The report of that is still on its way.
         call(&home, &toggle, data()).await?;
-        assert_eq!(since(&mut asked), [Command::TurnOff, Command::TurnOff]);
+        assert_eq!(since(&mut asked), [Command::OFF, Command::OFF]);
         home.report(&id, "off", Attributes::new())?;
         call(&home, &toggle, data()).await?;
         assert_eq!(since(&mut asked), [ON]);
@@ -118,7 +120,7 @@ async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
     assert_eq!(since(&mut asked), [on(40)]);
     home.report("light.thing", "on", attributes([("brightness", json!(40))]))?;
     call(&home, "light.toggle", data()).await?;
-    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    assert_eq!(since(&mut asked), [Command::OFF]);
     Ok(())
 }
 
@@ -139,9 +141,9 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         ("brightness", json!(256), on(255)),
         ("brightness", json!(1e300), on(255)),
         ("brightness", json!(12.9), on(12)),
-        ("brightness", json!(0.9), Command::TurnOff),
-        ("brightness", json!(0), Command::TurnOff),
-        ("brightness", json!(-5), Command::TurnOff),
+        ("brightness", json!(0.9), Command::OFF),
+        ("brightness", json!(0), Command::OFF),
+        ("brightness", json!(-5), Command::OFF),
         ("brightness_pct", json!(100), on(255)),
         ("brightness_pct", json!(90), on(230)),  // 229.5
         ("brightness_pct", json!(70), on(178)),  // 178.5
@@ -149,13 +151,13 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         ("brightness_pct", json!(30), on(76)),   // 76.5
         ("brightness_pct", json!(33.3), on(85)), // 84.915
         ("brightness_pct", json!(1), on(3)),     // 2.55
-        ("brightness_pct", json!(0.1), Command::TurnOff),
-        ("brightness_pct", json!(0), Command::TurnOff),
+        ("brightness_pct", json!(0.1), Command::OFF),
+        ("brightness_pct", json!(0), Command::OFF),
         // `vol.Coerce` takes text with a number in it, as a file has it when
         // the number is in quotes.
         ("brightness", json!("128"), on(128)),
         ("brightness", json!(" 300 "), on(255)),
-        ("brightness", json!("0"), Command::TurnOff),
+        ("brightness", json!("0"), Command::OFF),
         ("brightness_pct", json!("50"), on(128)),
         ("brightness_pct", json!("33.3"), on(85)),
     ];
@@ -163,7 +165,7 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         let data = json!({ "entity_id": lamp.as_str(), name: value });
         for service in ["light.turn_on", "light.toggle"] {
             call(&home, service, data.clone()).await?;
-            assert_eq!(since(&mut asked), [expected], "{service} {data}");
+            assert_eq!(since(&mut asked), [expected.clone()], "{service} {data}");
         }
     }
     Ok(())
@@ -308,7 +310,7 @@ async fn what_is_not_there_is_left_out_and_the_others_are_asked() -> TestResult 
         let expected = if ids == json!(named[..4]) {
             vec![]
         } else {
-            vec![ON, ON, Command::TurnOff]
+            vec![ON, ON, Command::OFF]
         };
         assert_eq!(since(&mut lamp), expected, "{ids}");
     }
@@ -446,14 +448,10 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
         "light.ghost",
         "homeassistant.home",
     ];
-    for (service, expected) in [
-        ("turn_on", ON),
-        ("toggle", ON),
-        ("turn_off", Command::TurnOff),
-    ] {
+    for (service, expected) in [("turn_on", ON), ("toggle", ON), ("turn_off", Command::OFF)] {
         let general = format!("homeassistant.{service}");
         call(&home, &general, json!({ "entity_id": ids })).await?;
-        assert_eq!(since(&mut lamp), [expected]);
+        assert_eq!(since(&mut lamp), [expected.clone()]);
         assert_eq!(since(&mut plug), [expected]);
         let calls: Vec<(String, Value)> = heard.try_iter().collect();
         let passed_on = [

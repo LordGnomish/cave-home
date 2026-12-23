@@ -327,7 +327,7 @@ impl Devices {
         &self,
         address: MacAddress,
         output: Output,
-        command: Command,
+        command: &Command,
     ) -> Result<Vec<Outgoing>, ControlError> {
         let mut places = self.places.values();
         places
@@ -417,8 +417,7 @@ mod tests {
         let mut adapter = Adapter::new("order")?;
         let devices = &mut adapter.devices;
         let address: MacAddress = "00:00:5E:00:53:01".parse()?;
-        let on = Command::TurnOn { brightness: None };
-        let messages = |devices: &Devices| devices.messages(address, Output::FIRST, on);
+        let messages = |devices: &Devices| devices.messages(address, Output::FIRST, &Command::ON);
         let not_there = "it is not connected to your home".to_owned();
         let not_there = Err(ControlError::Unreachable(not_there));
         assert_eq!(messages(devices), not_there, "nobody has heard of it");
