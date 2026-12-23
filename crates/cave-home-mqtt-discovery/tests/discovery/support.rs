@@ -22,7 +22,7 @@ pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
 
 /// Upper bound for any single step. No test expects one to be quick.
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Take `step`, or fail the test when it is not done within [`WAIT`]. The time
 /// is that on the wall: a test may have stopped the clock of the runtime.

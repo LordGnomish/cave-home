@@ -3,6 +3,7 @@
 //! well, is in the home once.
 
 use crate::support::{Hub, Scratch, TestResult, lamp, place, plug_in};
+use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::{DeviceInfo, NewEntity};
 use serde_json::{Value, json};
 
@@ -93,5 +94,67 @@ async fn others_with_a_similar_address_are_shown() -> TestResult {
     }
     hub.until("all are there", |hub| hub.ids().len() == 4)
         .await?;
+    hub.stop().await
+}
+
+/// What a Tasmota device answers to a question of the hub.
+fn answer(topic: &str, payload: &str) -> (&'static str, Value) {
+    match (topic, payload) {
+        ("cmnd/plug/Status", "5") => (
+            "stat/plug/STATUS5",
+            json!({ "StatusNET": { "Hostname": "plug", "Mac": ADDRESS } }),
+        ),
+        ("cmnd/plug/Status", "11") => (
+            "stat/plug/STATUS11",
+            json!({ "StatusSTS": { "POWER": "ON" } }),
+        ),
+        ("cmnd/plug/Status", "2") => (
+            "stat/plug/STATUS2",
+            json!({ "StatusFWR": { "Version": "1.0.0" } }),
+        ),
+        ("cmnd/plug/Status", _) => (
+            "stat/plug/STATUS",
+            json!({ "Status": { "Module": 1, "FriendlyName": ["Plug"] } }),
+        ),
+        ("cmnd/plug/DeviceName", _) => ("stat/plug/RESULT", json!({ "DeviceName": "Plug" })),
+        _ => ("stat/plug/RESULT", json!({ "Command": "Unknown" })),
+    }
+}
+
+/// Both adapters at one broker, and a plug that speaks to both.
+#[tokio::test]
+async fn a_plug_both_adapters_know_is_there_once() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let client = hub.server.local_client("tasmota").await?;
+    let native = Tasmota::start(client, hub.home.clone()).await?;
+    let mut plug = hub.device("plug").await?;
+    plug.listen("cmnd/plug/#").await?;
+    let info = json!({ "name": "Announced", "identifiers": ["005301"] });
+    plug.say_for_later("homeassistant/switch/plug/config", announced(&info))
+        .await?;
+    hub.until("it has introduced itself", |hub| {
+        hub.state("switch.announced").is_some()
+    })
+    .await?;
+    plug.say_for_later("tele/plug/LWT", "Online").await?;
+    plug.say("stat/plug/RESULT", json!({ "POWER": "ON" }))
+        .await?;
+    let answering = tokio::spawn(async move {
+        // Until the broker has ended.
+        while let Ok((topic, payload)) = plug.hear().await {
+            let (topic, answer) = answer(&topic, &payload);
+            if plug.say(topic, answer).await.is_err() {
+                break;
+            }
+        }
+    });
+    hub.until("it is there once, and the hub speaks to it", |hub| {
+        let entities = hub.home.entities().list();
+        entities.len() == 1 && entities[0].platform == "tasmota"
+    })
+    .await?;
+    answering.abort();
+    native.stop().await;
     hub.stop().await
 }

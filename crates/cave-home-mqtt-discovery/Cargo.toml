@@ -43,6 +43,8 @@ tokio      = { version = "1", features = ["rt", "macros", "sync", "time"] }
 tracing    = "0.1"
 
 [dev-dependencies]
+# The adapter for Tasmota devices, to see one device with both.
+cave-home-devices = { path = "../cave-home-devices" }
 serde = { version = "1", features = ["derive"] }
 # `test-util` is the clock that tests can pause.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

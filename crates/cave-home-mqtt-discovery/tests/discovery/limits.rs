@@ -18,7 +18,9 @@ fn sensor(number: usize, device: &str) -> Value {
 #[tokio::test]
 async fn ten_thousand_announcements_of_one_device_leave_room_for_the_others() -> TestResult {
     let scratch = Scratch::new()?;
-    let hub = Hub::start(&scratch).await?;
+    // The broker keeps the last word of 10 000 topics, and here of all these.
+    let server = crate::support::broker().with_max_retained_messages(20_000);
+    let hub = Hub::start_on(&scratch, server.into()).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
     let loud = hub.device("loud").await?;
     let watch = Watch::start();
