@@ -1,0 +1,45 @@
+[package]
+name              = "cave-home-portal-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-portal-server — sends the pages of cave-home-portal to the people of a home: their sign-in and sessions, the buttons of the devices, live events and limits (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+# The running home: what the pages show, and what their buttons ask for.
+cave-home-hub     = { path = "../cave-home-hub" }
+# The pages, and what a server has to send with them.
+cave-home-portal  = { path = "../cave-home-portal" }
+# The sign-in for the people of the home: made at the first start, in a file.
+cave-home-sign-in = { path = "../cave-home-sign-in" }
+
+# HTTP/1.1; since 1.12 it can limit the size of a head. The adapters of
+# hyper-util are for the sockets and the clock of tokio.
+hyper      = { version = "1.12", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+# The hub keeps only a hash of what lets a browser in.
+sha2        = "0.10"
+# Comparing a password in a time that does not depend on it.
+subtle      = "2"
+thiserror   = "2"
+tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
+
+[dev-dependencies]
+# The tests register services that no part of the home has yet.
+cave-home-automation = { path = "../cave-home-automation" }
+# `io-std` is for the example.
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "test-util"] }
+
+[lints]
+workspace = true
