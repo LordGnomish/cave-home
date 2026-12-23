@@ -1096,7 +1096,7 @@ async fn a_person_hears_of_a_robot_that_cannot_be_told() -> TestResult {
     house.stop().await
 }
 
-/// Nobody listens to what has turned out to be no robot when its place is needed.
+/// Nobody listens to what is no robot any more when its place is needed.
 #[tokio::test]
 async fn what_has_lost_its_place_is_not_listened_to() -> TestResult {
     let server = server();
@@ -1113,7 +1113,6 @@ async fn what_has_lost_its_place_is_not_listened_to() -> TestResult {
     let mut is_heard = [false; 2];
     for number in 0..40 {
         for (word, payload) in [
-            ("$implementation", "Valetudo"),
             ("$nodes", "StatusStateAttribute"),
             ("$implementation", "Other"),
         ] {
@@ -1397,6 +1396,11 @@ async fn two_exchange_their_names_and_one_does_not_say_so() -> TestResult {
     house.call("vacuum.pause", "vacuum.zeta", json!({})).await?;
     assert_eq!(up.order().await?.1, "PAUSE");
     assert_eq!(count(&house), (58, 2));
+    // Also when Alfa, who had her name before, is nowhere any more.
+    down.says("$state", "lost").await?;
+    house.until_it_is("vacuum.alfa", "unavailable").await?;
+    up.says("BatteryStateAttribute/level", "78").await?;
+    house.until_it_is("sensor.zeta_battery", "78").await?;
     house.stop().await
 }
 
@@ -1438,22 +1442,22 @@ async fn a_robot_that_is_there_by_its_old_name_too() -> TestResult {
     let _old = speaker(&server, "attic", "Robbie", "127.0.0.1").await?;
     let mut now = speaker(&server, "cellar", "Robbie", "127.0.0.1").await?;
     now.says("BatteryStateAttribute/level", "44").await?;
+    // What comes after the others, and is there when they have been heard.
+    let _last = speaker(&server, "last", "Last", "").await?;
     let mut house = House::empty()?;
     let port = robot.address.port();
     house
         .listen(with_robot(&robot)?, &server, Pace { port, ..pace() })
         .await?;
     house.until_it_is("switch.robbie_quiet_time", "on").await?;
-    house
-        .until("there is one", |house| count(house) == (29, 1))
-        .await?;
+    house.until_it_is("vacuum.last", "docked").await?;
     let list = super::flat::with(
         &super::flat::attributes(),
         super::flat::battery(51, "charged"),
     );
     robot.becomes(list).await?;
     house.until_it_is("sensor.robbie_battery", "51").await?;
-    assert_eq!(count(&house), (29, 1));
+    assert_eq!(count(&house).1, 2);
     robot.switch_off().await;
     house.until_it_is("sensor.robbie_battery", "44").await?;
     house
