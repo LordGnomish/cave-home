@@ -114,10 +114,22 @@ fn lock(folder: File, path: &Path) -> Option<Open> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Open, lock};
+    use super::{DataFolder, Open, Taken, lock};
     use nix::fcntl::OFlag;
-    use std::fs::OpenOptions;
+    use std::fs::{File, OpenOptions};
     use std::os::unix::fs::OpenOptionsExt;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    impl DataFolder {
+        /// The folder at `path` on a disk that does not keep what it is given:
+        /// fsync(2) is an error for a device like this one.
+        pub(crate) fn that_keeps_nothing(path: &Path) -> std::io::Result<Self> {
+            let open = Open::Unlocked(File::open("/dev/null")?);
+            let path = path.to_owned();
+            Ok(Self(Arc::new(Taken { path, open })))
+        }
+    }
 
     /// flock(2) does not work with a folder that is open only for its name,
     /// nor with one on some file systems of other computers. A home does not

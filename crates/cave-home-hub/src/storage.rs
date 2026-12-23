@@ -298,3 +298,40 @@ fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
         Ordering::Less => Err(HomeError::Damaged { path: path() }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FILE_NAME, HomeFile, Stored, StoredRoom};
+    use crate::DataFolder;
+    use std::error::Error;
+    use std::fs;
+
+    fn with_room(name: &str) -> Stored {
+        let room = StoredRoom {
+            id: "hall".to_owned(),
+            name: name.to_owned(),
+        };
+        Stored::new(vec![room], Vec::new(), Vec::new())
+    }
+
+    /// The new file has its name, and the disk does not say that it has kept
+    /// that. Then nobody knows which of the two is there after a power cut,
+    /// and the person takes the new name of the room back.
+    #[test]
+    fn after_an_error_the_file_is_written_whatever_it_may_say() -> Result<(), Box<dyn Error>> {
+        let name = format!("cave-home-hub-storage-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        let (mut file, _) = HomeFile::open(DataFolder::take(path.as_path())?)?;
+        file.save(with_room("Hall"))?;
+
+        let whole = std::mem::replace(&mut file.folder, DataFolder::that_keeps_nothing(&path)?);
+        assert!(file.save(with_room("Corridor")).is_err());
+        assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Corridor"));
+        file.folder = whole;
+        file.save(with_room("Hall"))?;
+        assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Hall"));
+        fs::remove_dir_all(&path)?;
+        Ok(())
+    }
+}
