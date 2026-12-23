@@ -28,7 +28,7 @@
 //!
 //! | | |
 //! |---|---|
-//! | entities | `sensor` (numbers and texts), `binary_sensor`, `switch`, `light`, `cover`, `lock`, `climate`, `fan`, `button`, `number`, `select`; to look at only: `valve`, `text`, `date`, `time`, `datetime`, `event`, `update`, `water_heater`, `alarm_control_panel`, `media_player`. What the setup of the device has as disabled by default is left out. |
+//! | entities | `sensor` (numbers and texts), `binary_sensor`, `switch`, `light`, `cover`, `lock`, `climate`, `fan`, `button`, `number`, `select`, `valve`, `text`, `date`, `time`, `datetime`, `event`, `update`, `water_heater`, `alarm_control_panel`, `media_player`. What the setup of the device has as disabled by default is left out. |
 //! | platform, unique id | `esphome`, and `<MAC address>-<kind>-<object id>`: `00:00:5E:00:53:21-cover-door`. That stays when the device gets another address in the network. |
 //! | name | that of the device and that of the thing: `Garage Door`, and from it the entity id `cover.garage_door` |
 //! | device | connection `mac`, identifier `esphome` with the MAC address; the devices behind it, each with its number |
@@ -48,6 +48,9 @@
 //! remember that a device sleeps, so after a start of the hub such a device is
 //! `unavailable` until it has been awake once.
 //!
+//! The state of a text that is a password is `unknown`, because a state is on
+//! the page and in the history.
+//!
 //! # The connection
 //!
 //! A device with a key is spoken to with that key and never without: a device
@@ -63,8 +66,8 @@
 //!
 //! # Services
 //!
-//! The services of the hub ask lights, switches, covers, locks, climate, fans,
-//! buttons, numbers and selections. The adapter has none of its own.
+//! The services of the hub ask every kind that can be asked for something. The
+//! adapter has none of its own.
 //!
 //! # What is not here
 //!
@@ -167,11 +170,12 @@ impl Esphome {
     ///
     /// # Errors
     /// See [`StartError`]. Nothing has been started then.
-    pub fn start(devices: Vec<DeviceConfig>, home: Home) -> Result<Self, StartError> {
+    pub fn start(mut devices: Vec<DeviceConfig>, home: Home) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let mut places = BTreeSet::new();
-        for device in &devices {
-            if device.host.trim().is_empty() {
+        for device in &mut devices {
+            device.host = device.host.trim().to_owned();
+            if device.host.is_empty() {
                 return Err(StartError::NoHost);
             }
             if !places.insert((device.host.to_lowercase(), device.port)) {

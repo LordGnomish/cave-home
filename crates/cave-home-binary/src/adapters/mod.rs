@@ -18,11 +18,18 @@
 //!   done in its time is left.
 
 mod announced;
+mod energy;
+mod esphome;
+mod evcc;
+mod forecast;
 mod history;
+mod house;
 mod hue;
 mod knx;
 mod messages;
+mod opendtu;
 mod presence;
+mod sunspec;
 mod tasmota;
 mod vacuums;
 
@@ -49,7 +56,14 @@ const ALL: &[Entry] = &[
     entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<sunspec::Inverters>(),
+    entry::<evcc::Wallboxes>(),
+    entry::<opendtu::Microinverters>(),
+    entry::<esphome::Esphome>(),
     entry::<vacuums::Robots>(),
+    // These two look at the sensors of all the others.
+    entry::<forecast::Forecast>(),
+    entry::<energy::Balance>(),
     entry::<messages::Messages>(),
 ];
 
