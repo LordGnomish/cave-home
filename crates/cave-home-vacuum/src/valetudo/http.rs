@@ -192,8 +192,8 @@ impl Http {
         })
     }
 
-    /// Forget whether a password is needed: something else may be at the
-    /// address by now.
+    /// Begin anew without the password: something else may be at the address by
+    /// now.
     pub fn begin(&self) {
         self.wants_password.store(false, Ordering::SeqCst);
     }
