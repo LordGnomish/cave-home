@@ -789,6 +789,57 @@ mod tests {
         }
     }
 
+    /// "1.1 Wh should be rendered as 0.0011 kWh, not 0.0 kWh" is what Home
+    /// Assistant says about it (core 2026.5.2,
+    /// `homeassistant/components/sensor/__init__.py`). Here two digits that say
+    /// something are enough, and nothing is finer than a thousandth.
+    #[test]
+    fn a_small_amount_is_not_nothing() {
+        let e = ent(Domain::Sensor);
+        let cases = [
+            (0.045, "0.045", "0,045"),
+            (0.0456, "0.046", "0,046"),
+            (0.25, "0.25", "0,25"),
+            (0.4, "0.4", "0,4"),
+            (0.0999, "0.1", "0,1"),
+            (0.999, "1", "1"),
+            (-0.045, "-0.045", "-0,045"),
+            (0.0004, "0", "0"),
+            (-0.0004, "0", "0"),
+            // From one on, one digit behind the point.
+            (1.045, "1", "1"),
+            (1.25, "1.2", "1,2"),
+        ];
+        for (used, english, others) in cases {
+            let state = EntityState::on_off("")
+                .with_number("value", used)
+                .with_string("unit", "kWh");
+            let shown = Lang::ALL.map(|lang| tile(&e, &state, lang).status);
+            let expected = [english, others, others].map(|number| format!("{number} kWh"));
+            assert_eq!(shown, expected, "{used}");
+        }
+    }
+
+    /// Zero degrees are not nothing, so a temperature close to it is no small
+    /// amount. One digit is what Home Assistant gives it (`UNITS_PRECISION` in
+    /// `homeassistant/components/sensor/const.py`).
+    #[test]
+    fn a_temperature_has_one_digit_behind_the_point() {
+        let e = ent(Domain::Sensor);
+        for (measured, unit, expected) in [
+            (0.45, "°C", "0.5 °C"),
+            (0.04, "°C", "0 °C"),
+            (-0.04, "°C", "0 °C"),
+            (-0.46, "°F", "-0.5 °F"),
+            (0.04, "K", "0 K"),
+        ] {
+            let state = EntityState::on_off("")
+                .with_number("value", measured)
+                .with_string("unit", unit);
+            assert_eq!(tile(&e, &state, Lang::En).status, expected);
+        }
+    }
+
     #[test]
     fn a_room_that_is_just_below_zero_has_zero_degrees() {
         let e = ent(Domain::Climate);

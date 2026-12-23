@@ -149,7 +149,33 @@ fn measured() -> Vec<Row> {
             Some("3 kW"),
             None,
         ),
-        ("sensor", "-4.25", nothing(), Some("-4.2"), None),
+        (
+            "sensor",
+            "0.045",
+            json!({ "unit_of_measurement": "kWh" }),
+            Some("0.045 kWh"),
+            None,
+        ),
+        (
+            "sensor",
+            "1E3",
+            json!({ "state_class": "measurement" }),
+            Some("1000"),
+            None,
+        ),
+        // Not everything in digits is a number: the version of a program, the
+        // number of a key. It is one with a unit or a state class (Home
+        // Assistant, frontend, `isNumericFromAttributes`).
+        ("sensor", "14.10", nothing(), Some("14.10"), None),
+        ("sensor", "0004123456", nothing(), Some("0004123456"), None),
+        ("sensor", "-4.25", nothing(), Some("-4.25"), None),
+        (
+            "sensor",
+            "007",
+            json!({ "unit_of_measurement": "" }),
+            Some("007"),
+            None,
+        ),
         ("sensor", "Rain", nothing(), Some("Rain"), None),
         // A number to a computer, and none to a person.
         ("sensor", "nan", nothing(), Some("nan"), None),
