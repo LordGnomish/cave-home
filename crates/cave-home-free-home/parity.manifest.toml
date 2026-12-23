@@ -6,11 +6,8 @@
 # (bool / percent / temperature ↔ the wire string form), control-command
 # construction + validation, the channel→cave-home-device-kind projection, the
 # typed topology tree + the "get-all" parser, and the EN/DE/TR grandma-friendly
-# action phrases. This is the brain that every free@home automation, Portal
-# tile and voice reply consumes. The SysAP local HTTP REST + WebSocket update
-# transport, authentication, the scenes/timer *programming* API, the KNX-IP
-# bridge tie-in and cave-home-core integration are network/transport-bound and
-# deferred to Phase 1b — each is enumerated below with an ADR-011 disposition.
+# action phrases. The way to the access point, signing in, the live updates and
+# the entities of the home are in cave-home-freeathome.
 #
 # Port method: first-party implementation from the *public* free@home local
 # System Access Point API shape + the documented Home Assistant free@home
@@ -23,7 +20,7 @@
 [crate]
 name             = "cave-home-free-home"
 upstream_repo    = "first-party (free@home public local System Access Point API + HA free@home integration semantics)"
-port_method      = "spec-based (first-party from public API shape + documented integration semantics)"
+port_method      = "spec-based (public documentation of the local API; numbers the documentation does not name from local-abbfreeathome 3.14.1, MIT)"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Busch-Jaeger free@home System Access Point local API — public device-tree / get-all configuration shape (sysAP -> devices -> channels -> inputs/outputs)",
@@ -37,12 +34,10 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (engine + SysAP REST/WebSocket
-# transport + auth + scene/timer programming + KNX bridge tie-in + core glue).
-# The domain model + datapoint engine is implemented and tested in full; the
-# transport + integration surfaces remain and are all ADR-011 Phase 1b.
+# fill_ratio is an estimate against the documented model: 25 functions with 112
+# numbers and 39 datapoint roles are known of the several hundred there are.
 fill_ratio              = 0.35
-fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, fully implemented & tested; network transport + integration deferred"
+fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, implemented & tested; colours, media, energy, fans, valves and access control are not known"
 test_port_ratio         = 0.0   # tests designed from the public API shape, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-011 phase disposition
 honest_ratio            = 1.00  # 0.35 / (0.35 + unjustified_gap=0)
@@ -54,11 +49,11 @@ spec = "free@home id scheme: device serial / channel (chXXXX) / datapoint (idpXX
 ours = "src/id.rs::{DeviceSerial,ChannelId,DatapointId,Direction}"
 
 [[mapped]]
-spec = "Curated documented function-ID table (switch / dimming / blind / attic-blind / room-temperature controller / scene / switch sensor)"
+spec = "Curated documented function-ID table (lights, switches, blinds, awnings, thermostats, movement, windows, weather, smoke, door entry, triggers, wall switches, scenes), several numbers for one function"
 ours = "src/function.rs::Function"
 
 [[mapped]]
-spec = "Curated documented pairing-ID table + per-role value shape (bool / percent / temperature)"
+spec = "Curated documented pairing-ID table + per-role value shape (bool / percent / temperature / number)"
 ours = "src/pairing.rs::{Pairing,ValueShape}"
 
 [[mapped]]
@@ -70,42 +65,23 @@ spec = "Control command construction + validation against the pairing role's val
 ours = "src/command.rs::SetDatapoint"
 
 [[mapped]]
-spec = "channel function -> cave-home device kind projection (light / cover / climate / switch / scene / sensor)"
+spec = "channel function -> cave-home device kind projection (light / cover / climate / switch / lock / button / scene / sensor)"
 ours = "src/mapping.rs::{DeviceKind,channel_kind}"
 
 [[mapped]]
-spec = "Typed topology tree (SysAp -> Device -> Channel -> Datapoint) + the get-all devices-tree parser"
+spec = "Typed topology tree (SysAp -> Device -> Channel -> Datapoint) + the get-all parser, with the names of floors and rooms from the plan of the house"
 ours = "src/topology.rs::{SysAp,Device,Channel,Datapoint}"
-
-[[mapped]]
-spec = "std-only tolerant JSON reader for the get-all response (no external crate, Phase 1)"
-ours = "src/topology/json.rs::Json"
 
 [[mapped]]
 spec = "Grandma-friendly EN/DE/TR action phrases (Charter §6.3, ADR-007)"
 ours = "src/label.rs::{Action,Lang,action_phrase}"
 
-# ---- unmapped (NOT in this crate; ADR-011 Phase 1b disposition) ------------
+# ---- unmapped (NOT in this crate) ------------
 
 [[unmapped]]
-area     = "System Access Point local HTTP REST transport (GET configuration / get-all, PUT datapoint)"
-priority = "phase-1b"
-note     = "ADR-011: the SysAP exposes a local REST surface; this crate already models its get-all response and produces validated SetDatapoint commands. The poller/PUT client is a network-bound I/O adapter that reuses this engine unchanged."
-
-[[unmapped]]
-area     = "System Access Point WebSocket realtime datapoint-update transport"
-priority = "phase-1b"
-note     = "ADR-011: the SysAP pushes realtime datapoint deltas over a WebSocket. Network-bound; each delta is a (channel, datapoint, wire-value) triple that decodes through src/value.rs and updates the typed topology. No new domain logic."
-
-[[unmapped]]
-area     = "Authentication to the System Access Point"
-priority = "phase-1b"
-note     = "ADR-011: SysAP local API auth (HTTP Basic / token). Credential-bound; lands with the transport adapter. cave-home stays account-free by using the local API only."
-
-[[unmapped]]
-area     = "Scenes / timer programming API (creating + editing scenes/timers on the SysAP)"
-priority = "phase-1b"
-note     = "ADR-011: activating a scene is modelled here (Scene function + activation phrase); authoring/editing scenes and timers on the SysAP is a write-heavy transport surface deferred with the REST client."
+area     = "Scenes and timers: starting, creating and editing them"
+priority = "permanent"
+note     = "The vendor's documentation says that scenes cannot be controlled through the local API: a scene is started by a switch that is linked with it in the free@home app. Function::Scene is known and takes no commands."
 
 [[unmapped]]
 area     = "KNX-IP bridge tie-in (free@home is hybrid on KNX)"
@@ -113,14 +89,9 @@ priority = "phase-1b"
 note     = "ADR-011: free@home rides on KNX-IP. The KNX carrier lives in the sibling cave-home-knx crate; bridging a free@home channel to its underlying KNX group object is integration work across that boundary. This crate deliberately does NOT depend on cave-home-knx."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
-priority = "phase-1b"
-note     = "ADR-011: surfacing channels as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The engine is already core-agnostic — channel_kind projects every channel onto a uniform DeviceKind."
-
-[[unmapped]]
-area     = "Full Busch-Jaeger function-ID + pairing-ID tables (~150 functions: fan stages, media, access control, weather)"
+area     = "The other functions and datapoints: colours, media players, energy and charging, fans and air conditioners, heating valves, air quality, forced positions, intrusion alarm"
 priority = "phase-2"
-note     = "ADR-011: Phase 1 curates the function/pairing IDs a household actually controls. Adding a documented ID is one enum variant + one mapping row with no API churn; numeric round-trip is preserved (raw_pairing_id retained for unmapped roles)."
+note     = "ADR-011: a function the table does not know is left out of the topology, and nothing else suffers from it. Adding one is a variant, its numbers and its kind."
 
 [[unmapped]]
 area     = "Legacy / pre-current SysAP firmware compatibility mode"
@@ -135,7 +106,7 @@ ours         = "src/id.rs::tests"
 
 [[spec_test]]
 designed_for = "function-ID + pairing-ID numeric stability + from_id round-trip + value-shape mapping"
-ours         = "src/function.rs::tests + src/pairing.rs::tests"
+ours         = "src/function.rs::tests + src/pairing.rs::tests + tests/numbers.rs"
 
 [[spec_test]]
 designed_for = "datapoint value codec: bool/percent/temperature decode+encode, bounds, rounding"
@@ -147,7 +118,7 @@ ours         = "src/command.rs::tests"
 
 [[spec_test]]
 designed_for = "get-all topology parse: device/channel/datapoint shape, unknown-function skip, unknown-pairing-as-raw"
-ours         = "src/topology.rs::tests + src/topology/json.rs::tests"
+ours         = "src/topology.rs::tests + tests/configuration.rs"
 
 [[spec_test]]
 designed_for = "channel function -> device-kind projection"

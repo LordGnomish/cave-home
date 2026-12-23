@@ -1,0 +1,20 @@
+[package]
+name              = "cave-home-sign-in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-sign-in — the sign-ins a home makes up at its first start: a name and a password, each in a file of its own that only its owner can read (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files" }
+
+[lints]
+workspace = true

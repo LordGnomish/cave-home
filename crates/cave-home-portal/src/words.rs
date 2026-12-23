@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the pages say, in English, German and Turkish.
 //!
-//! [`crate::label::Phrase`] has the short words of a tile. Here is the rest:
-//! headings, how the first device gets in, the sign-in, what to do when
-//! something does not work. docs/ui-language.md is the source for both; its
+//! [`crate::label::Phrase`] has the short words of a tile that several kinds of
+//! device share. Here is the rest: what only a lock or a sensor says, headings,
+//! how the first device gets in, the sign-in, what to do when something does
+//! not work. docs/ui-language.md is the source for both; its
 //! table "Words on the pages of the Portal" has every text of [`ALL`], and a
 //! test compares the two.
 //!
@@ -65,6 +66,97 @@ pub const ROOM_WITHOUT_NAME: Words = Words {
     tr: "Adsız oda",
 };
 
+/// A door or a blind on its way.
+pub const OPENING: Words = Words {
+    en: "Opening",
+    de: "Öffnet sich",
+    tr: "Açılıyor",
+};
+
+/// The other way.
+pub const CLOSING: Words = Words {
+    en: "Closing",
+    de: "Schließt sich",
+    tr: "Kapanıyor",
+};
+
+/// A lock on its way.
+pub const LOCKING: Words = Words {
+    en: "Locking",
+    de: "Wird verriegelt",
+    tr: "Kilitleniyor",
+};
+
+/// The other way.
+pub const UNLOCKING: Words = Words {
+    en: "Unlocking",
+    de: "Wird entriegelt",
+    tr: "Kilidi açılıyor",
+};
+
+/// A lock that is stuck.
+pub const JAMMED: Words = Words {
+    en: "Jammed",
+    de: "Klemmt",
+    tr: "Sıkıştı",
+};
+
+/// A sensor for smoke, water, motion and the like has noticed some.
+pub const DETECTED: Words = Words {
+    en: "Detected",
+    de: "Erkannt",
+    tr: "Algılandı",
+};
+
+/// It has not.
+pub const NOTHING_DETECTED: Words = Words {
+    en: "Nothing detected",
+    de: "Nichts erkannt",
+    tr: "Algılanmadı",
+};
+
+/// A battery that has to be changed soon.
+pub const NEARLY_EMPTY: Words = Words {
+    en: "Nearly empty",
+    de: "Fast leer",
+    tr: "Bitmek üzere",
+};
+
+/// A battery that has not.
+pub const GOOD: Words = Words {
+    en: "Good",
+    de: "Gut",
+    tr: "İyi",
+};
+
+/// A sensor for danger has noticed some.
+pub const NOT_SAFE: Words = Words {
+    en: "Not safe",
+    de: "Nicht sicher",
+    tr: "Güvenli değil",
+};
+
+/// It has not.
+pub const SAFE: Words = Words {
+    en: "Safe",
+    de: "Sicher",
+    tr: "Güvenli",
+};
+
+/// A sensor for whether somebody is there.
+pub const AT_HOME: Words = Words {
+    en: "At home",
+    de: "Zuhause",
+    tr: "Evde",
+};
+
+/// Nobody is.
+pub const AWAY: Words = Words {
+    en: "Away",
+    de: "Unterwegs",
+    tr: "Dışarıda",
+};
+
 /// What to try when a device on mains power does not answer.
 pub const CHECK_POWER: Words = Words {
     en: "Check that it has power.",
@@ -117,14 +209,14 @@ pub const ADDRESS: Words = Words {
     tr: "Adres",
 };
 
-/// The name a device signs in with.
+/// The name a device signs in with, and the people of the home.
 pub const NAME: Words = Words {
     en: "Name",
     de: "Name",
     tr: "Ad",
 };
 
-/// The password of a device, and of a person.
+/// The password of a device, and of the people.
 pub const PASSWORD: Words = Words {
     en: "Password",
     de: "Passwort",
@@ -155,7 +247,7 @@ pub const BACK: Words = Words {
     tr: "Evinle yeniden bağlantı kuruldu.",
 };
 
-/// A button did nothing, and the home did not say why.
+/// A button or a sign-in did nothing, and the home did not say why.
 pub const FAILED: Words = Words {
     en: "That did not work. Wait a moment and try again.",
     de: "Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal.",
@@ -179,19 +271,37 @@ pub const SIGN_IN: Words = Words {
     tr: "Giriş yap",
 };
 
-/// The name of the person who signs in.
-pub const YOUR_NAME: Words = Words {
-    en: "Your name",
-    de: "Dein Name",
-    tr: "Adın",
+/// The name is not spoken of: it is the same for everybody and in its field
+/// from the start.
+pub const WRONG_ENTRY: Words = Words {
+    en: "The password is not right. Check it and try again.",
+    de: "Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal.",
+    tr: "Şifre doğru değil. Kontrol et ve yeniden dene.",
 };
 
-/// The name and the password do not belong together. Which of the two is
-/// wrong is not said.
-pub const WRONG_ENTRY: Words = Words {
-    en: "The name or the password is not right. Check both and try again.",
-    de: "Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal.",
-    tr: "Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene.",
+/// Behind [`WRONG_ENTRY`], when the next try has to wait.
+pub const SLOW_ENTRY: Words = Words {
+    en: "The next try can take a few seconds.",
+    de: "Der nächste Versuch kann ein paar Sekunden dauern.",
+    tr: "Bir sonraki deneme birkaç saniye sürebilir.",
+};
+
+/// Too many others are signing in at the same moment.
+pub const LATER_ENTRY: Words = Words {
+    en: "Others are signing in right now. Wait a moment and try again.",
+    de: "Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal.",
+    tr: "Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene.",
+};
+
+/// The browser has not sent back the cookie it got with the page. If it is told
+/// to keep none, another one is what helps whoever does not know that.
+pub const NO_COOKIE_ENTRY: Words = Words {
+    en: "That did not work. Try again. If it happens again, open this page in another app, or \
+         on another phone or computer.",
+    de: "Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese \
+         Seite mit einer anderen App oder auf einem anderen Handy oder Computer.",
+    tr: "Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir \
+         telefonda veya bilgisayarda aç.",
 };
 
 // ---- when something went wrong ----------------------------------------------
@@ -281,6 +391,19 @@ pub const ALL: &[Words] = &[
     ROOMS,
     DEVICE_WITHOUT_NAME,
     ROOM_WITHOUT_NAME,
+    OPENING,
+    CLOSING,
+    LOCKING,
+    UNLOCKING,
+    JAMMED,
+    DETECTED,
+    NOTHING_DETECTED,
+    NEARLY_EMPTY,
+    GOOD,
+    NOT_SAFE,
+    SAFE,
+    AT_HOME,
+    AWAY,
     CHECK_POWER,
     CHECK_BATTERY,
     FIRST_DEVICE,
@@ -296,8 +419,10 @@ pub const ALL: &[Words] = &[
     FAILED,
     STANDS_STILL,
     SIGN_IN,
-    YOUR_NAME,
     WRONG_ENTRY,
+    SLOW_ENTRY,
+    LATER_ENTRY,
+    NO_COOKIE_ENTRY,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,

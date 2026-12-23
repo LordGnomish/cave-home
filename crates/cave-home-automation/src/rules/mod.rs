@@ -44,8 +44,8 @@
 //! | | |
 //! |---|---|
 //! | rule | `id`, `alias`, `description`, `mode: single`, `initial_state`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`) |
-//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `template`, `and`, `or`, `not`, the short forms of the last four |
+//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`), `sun` (`event`, `offset`), `zone` (`zone`, `event`) |
+//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `sun` (`after`, `before`, each with its offset), `zone`, `template`, `and`, `or`, `not`, the short forms of the last four |
 //! | step | `action` (`target`, `data`), `delay`, `choose`, `if`, `repeat` with `count`, `wait_for_trigger` for one trigger, `sequence`, a condition |
 //! | any part | `enabled: false`, which leaves it out |
 //!
@@ -72,11 +72,19 @@
 //! would make a number. Where such a text can really mean two things (`on`
 //! among the data of an action, `delay: 5:00`, `code: 0123`), the person is
 //! asked.
+//!
+//! # Templates
+//!
+//! They give the answers they give in Home Assistant. A state is a text there
+//! as well, so `states('sensor.cellar') > 65` is told: `| float(0)` makes a
+//! number of it. What cannot be seen without the states ends in an error when
+//! the template runs, and a condition with an error is not met.
 
 mod conditions;
 mod findings;
 mod hours;
 mod nearest;
+mod places;
 mod problem;
 mod reader;
 mod steps;
@@ -84,12 +92,15 @@ mod template;
 mod triggers;
 mod values;
 mod yaml;
+mod zones;
 
 use crate::automation::AutomationConfig;
 
 pub use problem::{
     Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
 };
+
+pub use zones::{DEFAULT_RADIUS, Zone, ZoneFile, zones_from_text};
 
 /// The longest text that is read. A home with hundreds of rules needs a
 /// fraction of it.
@@ -128,6 +139,15 @@ pub struct Rule {
 /// Everything that is wrong with the text, by line; never an empty list. Up
 /// to 1000 problems are told.
 pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
+    let mut found = findings::Findings::default();
+    let document = readable(text, &mut found)?;
+    let rules = reader::rules(&document, &mut found);
+    let notes = found.finish(&document.items)?;
+    Ok(RuleFile { rules, notes })
+}
+
+/// The tree of `text`, unless that is longer than anything that is read.
+fn readable(text: &str, found: &mut findings::Findings) -> Result<yaml::Document, Vec<Problem>> {
     if text.len() > MAX_BYTES {
         return Err(vec![Problem {
             line: 1,
@@ -135,11 +155,7 @@ pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
             kind: ProblemKind::TooLong,
         }]);
     }
-    let mut found = findings::Findings::default();
-    let document = yaml::read(text, &mut found);
-    let rules = reader::rules(&document, &mut found);
-    let notes = found.finish(&document.items)?;
-    Ok(RuleFile { rules, notes })
+    Ok(yaml::read(text, found))
 }
 
 /// A piece of the text for a message: in one line, and not longer than a

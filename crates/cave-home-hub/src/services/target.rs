@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Whom a call is for.
+//!
+//! As `helpers/target.py` and `helpers/service.py` of Home Assistant, release
+//! 2026.5.2, have it: entities by their ids, all that are in a room, all of a
+//! device, each of them one or several, and all of that together.
+//!
+//! A room has the entities that are placed in it and those of its devices that
+//! have no room of their own.
+
+use crate::home::Inner;
+use cave_home_automation::state::valid_entity_id;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const ENTITY_ID: &str = "entity_id";
+const AREA_ID: &str = "area_id";
+const DEVICE_ID: &str = "device_id";
+
+/// What a call can be for. The home has nothing yet that the last two could
+/// mean.
+pub const TARGETS: [&str; 5] = [ENTITY_ID, AREA_ID, DEVICE_ID, "floor_id", "label_id"];
+
+/// `entity_id` for every entity of the domain.
+const ALL: &str = "all";
+/// For nobody.
+const NONE: &str = "none";
+
+/// Whom a call is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Every entity of the domain.
+    All,
+    /// These, those in these rooms and those of these devices.
+    These {
+        entities: Vec<String>,
+        rooms: Vec<String>,
+        devices: Vec<String>,
+    },
+}
+
+/// The entities a call is for, by id. The value says whether the call names
+/// the entity itself.
+pub type Named = BTreeMap<String, bool>;
+
+impl Target {
+    /// The target in `fields`, `None` if there is none.
+    ///
+    /// # Errors
+    /// It is no target, or one this home does not know.
+    pub fn read(fields: &Map<String, Value>) -> Result<Option<Self>, String> {
+        for (name, what) in [("floor_id", "floors"), ("label_id", "labels")] {
+            if fields.contains_key(name) {
+                return Err(format!(
+                    "cannot be for a `{name}`: your home has no {what} yet"
+                ));
+            }
+        }
+        let entities = match fields.get(ENTITY_ID) {
+            Some(given) if is_word(given, ALL) => return Ok(Some(Self::All)),
+            Some(given) if is_word(given, NONE) => Some(Vec::new()),
+            Some(given) => Some(entity_ids(given)?),
+            None => None,
+        };
+        let rooms = names(fields, AREA_ID)?;
+        let devices = names(fields, DEVICE_ID)?;
+        if entities.is_none() && rooms.is_none() && devices.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self::These {
+            entities: entities.unwrap_or_default(),
+            rooms: rooms.unwrap_or_default(),
+            devices: devices.unwrap_or_default(),
+        }))
+    }
+
+    /// Write it into `fields` in the one form that [`read`](Self::read) needs
+    /// not look at twice: lists of what is there.
+    pub fn write(&self, fields: &mut Map<String, Value>) {
+        for name in TARGETS {
+            fields.remove(name);
+        }
+        match self {
+            Self::All => {
+                fields.insert(ENTITY_ID.to_owned(), json!(ALL));
+            }
+            Self::These {
+                entities,
+                rooms,
+                devices,
+            } => {
+                for (name, ids) in [(AREA_ID, rooms), (DEVICE_ID, devices)] {
+                    if !ids.is_empty() {
+                        fields.insert(name.to_owned(), json!(ids));
+                    }
+                }
+                if !entities.is_empty() || (rooms.is_empty() && devices.is_empty()) {
+                    fields.insert(ENTITY_ID.to_owned(), json!(entities));
+                }
+            }
+        }
+    }
+
+    /// The entities it is for, of whatever domain, `None` for all of them, and
+    /// what it names and `home` does not know, as a person reads it.
+    pub fn entities(&self, home: &Inner) -> (Option<Named>, Vec<String>) {
+        let Self::These {
+            entities,
+            rooms,
+            devices,
+        } = self
+        else {
+            return (None, Vec::new());
+        };
+        let known = home.known.read();
+        let mut found = Named::new();
+        if !(rooms.is_empty() && devices.is_empty()) {
+            let is_meant =
+                |ids: &[String], id: Option<&String>| id.is_some_and(|id| ids.contains(id));
+            for entity in known.entities.list() {
+                let room = known.area_of(&entity.entity_id).map(|room| room.id);
+                let device = entity.device_id.as_ref();
+                if is_meant(rooms, room.as_ref()) || is_meant(devices, device) {
+                    found.insert(entity.entity_id, false);
+                }
+            }
+        }
+        found.extend(entities.iter().map(|id| (id.clone(), true)));
+        let missing_rooms = rooms.iter().filter(|id| known.areas.get(id).is_none());
+        let missing_devices = devices.iter().filter(|id| known.devices.get(id).is_none());
+        let missing = missing_rooms
+            .map(|id| format!("the room `{id}`"))
+            .chain(missing_devices.map(|id| format!("the device `{id}`")))
+            .collect();
+        drop(known);
+        (Some(found), missing)
+    }
+}
+
+/// Whether `given` is `word`, in large or small letters.
+fn is_word(given: &Value, word: &str) -> bool {
+    given
+        .as_str()
+        .is_some_and(|given| given.eq_ignore_ascii_case(word))
+}
+
+/// The entity ids in `given`, each of them once.
+pub fn entity_ids(given: &Value) -> Result<Vec<String>, String> {
+    let named: Vec<&str> = match given {
+        Value::String(text) => text.split(',').map(str::trim).collect(),
+        Value::Array(list) => list
+            .iter()
+            .map(|id| id.as_str().ok_or_else(|| no_entity_id(id)))
+            .collect::<Result<_, _>>()?,
+        other => return Err(no_entity_id(other)),
+    };
+    let mut ids = Vec::new();
+    for id in named {
+        let id = id.to_lowercase();
+        if !valid_entity_id(&id) {
+            return Err(no_entity_id(&json!(id)));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+fn no_entity_id(value: &Value) -> String {
+    format!("cannot be for {value}, which is no entity id")
+}
+
+/// The ids of rooms or devices in the field `name`: one or a list.
+fn names(fields: &Map<String, Value>, name: &str) -> Result<Option<Vec<String>>, String> {
+    let given = match fields.get(name) {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(Some(Vec::new())),
+        Some(given) if is_word(given, NONE) => return Ok(Some(Vec::new())),
+        Some(Value::Array(list)) => list.as_slice(),
+        Some(one) => std::slice::from_ref(one),
+    };
+    let ids: Option<BTreeSet<&str>> = given.iter().map(Value::as_str).collect();
+    let ids = ids.ok_or_else(|| format!("takes an id or a list of ids for `{name}`"))?;
+    Ok(Some(ids.into_iter().map(str::to_owned).collect()))
+}

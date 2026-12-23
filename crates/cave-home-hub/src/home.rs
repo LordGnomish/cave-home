@@ -3,12 +3,13 @@
 
 use crate::automations::Automations;
 use crate::bus::HomeBus;
-use crate::known::Known;
+use crate::entity::Adapter;
+use crate::known::{Known, object_id};
 use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
-use crate::{Control, DataFolder, HomeError, Refused, services};
-use cave_home_automation::automation::{AutomationEngine, AutomationHandle};
+use crate::{DataFolder, HomeError, Refused, services};
+use cave_home_automation::automation::{AutomationConfig, AutomationEngine, AutomationHandle};
 use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
 use cave_home_automation::{EventBus, ServiceRegistry, StateMachine};
@@ -69,9 +70,8 @@ pub struct Inner {
     /// What keeps the triggers of each automation alive, by its id.
     pub rules: Mutex<HashMap<String, AutomationHandle>>,
     pub known: RwLock<Known>,
-    /// The entities that have been added since the start, each with the way
-    /// to its device if it takes commands.
-    pub adapters: Mutex<HashMap<String, Option<Arc<dyn Control>>>>,
+    /// The entities that have been added since the start.
+    pub adapters: Mutex<HashMap<String, Adapter>>,
     /// Whether the home runs. Whoever changes it holds this: see
     /// [`turn`](Self::turn).
     running: Arc<ReentrantMutex<Cell<bool>>>,
@@ -164,8 +164,8 @@ impl Home {
     /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
-    /// [`Control::command`] say: it would end that task as well, and wait for
-    /// it.
+    /// [`Control::command`](crate::Control::command) say: it would end that
+    /// task as well, and wait for it.
     ///
     /// # Errors
     /// [`HomeError::NotSaved`]: the home has stopped, and what has changed last
@@ -184,7 +184,8 @@ impl Home {
     }
 
     /// The bus of the home: `state_changed` for every state, `call_service`
-    /// for every call, and whatever the parts of the program tell each other.
+    /// for every call, `automation_triggered` for every automation that begins,
+    /// and whatever the parts of the program tell each other.
     ///
     /// A listener runs on the thread and inside the call that fires the event,
     /// and everybody else who wants to change something in the home waits for
@@ -208,9 +209,11 @@ impl Home {
         States(&self.inner)
     }
 
-    /// The services of the home: `turn_on`, `turn_off` and `toggle` of
-    /// `light`, `switch` and `homeassistant`, as Home Assistant has them. A
-    /// part of the program can register more.
+    /// The services of the home, as Home Assistant has them: `light.turn_on`,
+    /// `cover.open_cover` and so on, and those that other crates offer
+    /// ([`Home::add_service`]).
+    ///
+    /// A service that is for no entity can be registered here directly.
     ///
     /// ```no_run
     /// # async fn dark(home: &cave_home_hub::Home) -> Result<(), cave_home_hub::HassError> {
@@ -273,6 +276,17 @@ fn engine(
 ) -> AutomationEngine {
     let scenes = Arc::new(SceneRegistry::new());
     AutomationEngine::new(states.clone(), services.clone(), bus.clone(), scenes)
+        .with_entity_ids(entity_of)
+}
+
+/// The entity that would stand for `automation` in Home Assistant, by which a
+/// rule from there may ask for it. This home has no such entities yet: two
+/// automations with one name get the same id, where Home Assistant numbers the
+/// second one.
+fn entity_of(automation: &AutomationConfig) -> String {
+    let id = &automation.id;
+    let name = automation.alias.as_ref().unwrap_or(id);
+    format!("automation.{}", object_id(name, "automation", id))
 }
 
 impl PreparedHome {

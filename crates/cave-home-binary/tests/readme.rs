@@ -5,6 +5,7 @@ mod scratch;
 
 use cave_home_binary::automations::{COPY_NAME, FILE_NAME, follow};
 use cave_home_binary::cli::{Command as Typed, parse};
+use cave_home_binary::config::{ConfigLayer, Layer};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
@@ -47,17 +48,38 @@ fn entity(domain: &str, name: &str) -> NewEntity {
     }
 }
 
+/// A lamp that cannot be dimmed is a `switch`. The person puts the name of their
+/// lamp into the rule and leaves the rest as it is.
 #[test]
-fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
+fn the_first_rule_of_the_readme_switches_a_lamp_of_either_kind() -> TestResult {
     let readme = file("README.md")?;
     let (_, rest) = readme.split_once("```yaml\n").ok_or("no example")?;
     let (example, about) = rest.split_once("```\n").ok_or("the example has no end")?;
+    for kind in ["light", "switch"] {
+        let rule = example.replace("light.porch", &format!("{kind}.porch"));
+        the_rule_switches_a_lamp(&rule, kind)?;
+    }
+
+    // The README names the files as they are called.
+    for name in [FILE_NAME, COPY_NAME, cave_home_hub::FILE_NAME] {
+        assert!(readme.contains(&format!("`{name}`")), "{name}");
+    }
+    // What is not possible yet is in the list it links to.
+    let list = "crates/cave-home-automation/parity.manifest.toml";
+    assert!(about.contains(&format!("]({list})")), "no link");
+    assert!(file(list)?.contains("automations.yaml"), "{list}");
+    Ok(())
+}
+
+/// The `rule` toggles the lamp at the porch, which is a `kind` for the home, when
+/// somebody presses the switch at the door.
+fn the_rule_switches_a_lamp(rule: &str, kind: &str) -> TestResult {
     let folder = Scratch::new()?;
     let data_dir = folder.path().to_owned();
-    std::fs::write(data_dir.join(FILE_NAME), example)?;
+    std::fs::write(data_dir.join(FILE_NAME), rule)?;
     let home = Home::start(HomeConfig { data_dir })?;
     let (sender, asked) = channel();
-    let lamp = home.add_entity(entity("light", "Porch"), Some(Arc::new(Lamp(sender))))?;
+    let lamp = home.add_entity(entity(kind, "Porch"), Some(Arc::new(Lamp(sender))))?;
     let switch = home.add_entity(entity("switch", "Door"), None)?;
 
     // Nothing to correct, nothing without an effect, nothing the home lacks.
@@ -74,39 +96,104 @@ fn the_first_rule_of_the_readme_switches_a_lamp() -> TestResult {
     // Somebody is.
     report(&switch, "off")?;
     report(&switch, "on")?;
-    assert_eq!(asked.recv_timeout(WAIT)?, Command::TurnOff);
+    assert_eq!(asked.recv_timeout(WAIT)?, Command::OFF, "{kind}");
     assert!(asked.try_recv().is_err());
-
-    // The README names the files as they are called.
-    for name in [FILE_NAME, COPY_NAME, cave_home_hub::FILE_NAME] {
-        assert!(readme.contains(&format!("`{name}`")), "{name}");
-    }
-    // What is not possible yet is in the list it links to.
-    let list = "crates/cave-home-automation/parity.manifest.toml";
-    assert!(about.contains(&format!("]({list})")), "no link");
-    assert!(file(list)?.contains("automations.yaml"), "{list}");
     Ok(())
 }
 
-/// What stands behind `cargo run --bin cave-home --` in the README, in a block
-/// or in a sentence.
+/// The lines of the blocks of `text`, and what stands between two backquotes in
+/// its sentences.
+fn code_in(text: &str) -> Vec<&str> {
+    let mut is_block = false;
+    let mut code = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("```") {
+            is_block = !is_block;
+        } else if is_block {
+            code.push(line.trim());
+        } else {
+            code.extend(line.split('`').skip(1).step_by(2));
+        }
+    }
+    code
+}
+
+/// What a person types behind the name of the program: `cave-home …`, or
+/// `cargo run --bin cave-home -- …`.
 #[test]
 fn the_commands_of_the_readme_are_commands_of_the_program() -> TestResult {
     let readme = file("README.md")?;
     let mut typed = Vec::new();
-    for text in readme.split("cargo run --bin cave-home -- ").skip(1) {
-        let text = text.split(['`', '\n']).next().unwrap_or_default();
-        let words: Vec<String> = text
+    for line in code_in(&readme) {
+        let line = line.trim_start_matches("sudo ");
+        let line = line.trim_start_matches("cargo run --bin ");
+        let Some(arguments) = line.strip_prefix("cave-home ") else {
+            continue;
+        };
+        let words: Vec<String> = arguments
             .split_whitespace()
+            .filter(|word| *word != "--")
             .map(|word| word.trim_matches('"').to_owned())
             .collect();
-        typed.push(parse(&words).map_err(|error| format!("`{text}`: {error}"))?);
+        typed.push(parse(&words).map_err(|error| format!("`{line}`: {error}"))?);
     }
     let is_there = |command: fn(&Typed) -> bool| typed.iter().any(command);
     assert!(is_there(|typed| matches!(typed, Typed::Run { .. })));
+    assert!(is_there(|typed| matches!(typed, Typed::Devices { .. })));
     assert!(is_there(|typed| matches!(
         typed,
         Typed::CheckAutomations { .. }
     )));
+    Ok(())
+}
+
+/// The unit for systemd, the steps in the README and the program have to agree
+/// on where the program and the data of the home are.
+#[test]
+fn the_service_is_the_program_with_its_default_settings() -> TestResult {
+    let unit = file("packaging/deb/cave-home.service")?;
+    let value = |key: &str| {
+        let mut values = unit.lines().filter_map(|line| line.strip_prefix(key));
+        let value = values.next().ok_or_else(|| format!("no {key}"));
+        assert_eq!(values.next(), None, "{key} is there twice");
+        value
+    };
+    // The settings of the household come last, and at first there are none.
+    let command = value("ExecStart=")?;
+    let command = command
+        .strip_suffix(" $CAVE_HOME_OPTIONS")
+        .ok_or("no settings")?;
+    let settings = file("packaging/deb/settings")?;
+    assert!(
+        settings
+            .lines()
+            .any(|line| line == "CAVE_HOME_OPTIONS=\"\"")
+    );
+    let (program, arguments) = command.split_once(' ').ok_or("no command")?;
+    let words: Vec<String> = arguments.split_whitespace().map(str::to_owned).collect();
+    let Typed::Run { flags } = parse(&words)? else {
+        return Err(format!("it does not start a home: {command}").into());
+    };
+    assert_eq!(*flags, ConfigLayer::empty(Layer::Flags));
+
+    // What systemd calls the folder of a service, and the default of `run`.
+    let folder = format!("/var/lib/{}", value("StateDirectory=")?);
+    assert_eq!(ConfigLayer::defaults().data_dir.as_ref(), Some(&folder));
+
+    // The package puts the program where the unit looks for it.
+    let package = file("packaging/build.sh")?;
+    let put = format!("put 755 \"$program\" {}", program.trim_start_matches('/'));
+    assert!(package.lines().any(|line| line == put), "no `{put}`");
+
+    let readme = file("README.md")?;
+    let (_, name) = program.rsplit_once('/').ok_or("no path")?;
+    for step in [
+        format!("packaging/build.sh --program target/release/{name}"),
+        format!("sudo cat {folder}/portal-sign-in.txt"),
+        format!("sudo cat {folder}/device-sign-in.txt"),
+        format!("{folder}/{FILE_NAME}"),
+    ] {
+        assert!(readme.contains(&step), "the README has no `{step}`");
+    }
     Ok(())
 }

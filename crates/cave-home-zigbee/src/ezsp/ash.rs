@@ -1,28 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// CLEAN-ROOM: Zigbee 3.0 spec + zigbee-herdsman API doc reference only; Z2M source NOT consulted
-//! ASH (Asynchronous Serial Host) framer — Silicon Labs UG100 §5.
+//! The frames of ASH (Asynchronous Serial Host): what is on the line between
+//! the hub and a Silicon Labs stick.
 //!
-//! ASH wraps EZSP application frames inside a small reliability layer
-//! suitable for raw UART links. Frames are delimited by `0x7e`, every
-//! 0x7d / 0x7e / 0x11 / 0x13 / 0x18 / 0x1a byte inside the payload is
-//! escaped, and each frame ends with a CRC-16/CCITT (poly 0x1021,
-//! init 0xffff) computed over the unstuffed bytes.
-//!
-//! Phase 1 implements the DATA frame type plus the framing primitives
-//! (byte stuffing + CRC). Higher-level connection management (RST /
-//! RSTACK / ACK / NAK sliding window) is implemented at a level above
-//! by [`AshFramer`], but the connection FSM proper lands in Phase 1b
-//! (the test bench drives a Mock NCP that ignores sequence wrap).
+//! From "UART-EZSP Gateway Protocol Reference" (UG101), Silicon Labs, version
+//! 9.0.0, chapters "Frames", "Frame Formats" and "Protocol Operations". Who
+//! sends which frame when is in [`link`](super::link).
 
-use bytes::BytesMut;
+use std::collections::VecDeque;
 
 use crate::error::{Result, ZigbeeError};
 
-/// Frame delimiter byte (UG100 §5.2.1).
+/// Frame delimiter byte.
 pub const FLAG: u8 = 0x7e;
-/// Escape byte (UG100 §5.2.2).
+/// Escape byte.
 pub const ESCAPE: u8 = 0x7d;
-/// XON byte (filtered + escaped — UG100 §5.2.3).
+/// XON byte.
 pub const XON: u8 = 0x11;
 /// XOFF byte.
 pub const XOFF: u8 = 0x13;
@@ -34,7 +26,7 @@ pub const CANCEL: u8 = 0x1a;
 /// A decoded ASH frame (control byte + unstuffed payload).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AshFrame {
-    /// Control byte (UG100 §5.3).
+    /// Control byte.
     pub control: u8,
     /// Frame payload (post-unstuff, CRC validated).
     pub payload: Vec<u8>,
@@ -109,63 +101,205 @@ pub fn byte_unstuff(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Stateful framer that turns a contiguous byte stream into [`AshFrame`]s.
-///
-/// `feed` accumulates bytes and emits any newly decoded frames (one or
-/// more, in order). Garbage between FLAG bytes is silently dropped per
-/// UG100 §5.2.1.
-pub struct AshFramer {
-    buf: BytesMut,
+/// XOR `data` with the pseudo-random sequence of the reference ("Data
+/// Randomization"). Doing it again brings the data back.
+pub fn randomise(data: &mut [u8]) {
+    let mut random = 0x42_u8;
+    for byte in data {
+        *byte ^= random;
+        random = if random & 1 == 0 {
+            random >> 1
+        } else {
+            (random >> 1) ^ 0xb8
+        };
+    }
 }
 
-impl Default for AshFramer {
-    fn default() -> Self {
-        Self::new()
+/// What a frame says ("Control Byte" and "Frame Formats").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Frame {
+    /// An EZSP frame.
+    Data {
+        /// Its number, 0 to 7.
+        number: u8,
+        /// The number of the frame the sender expects next.
+        ack: u8,
+        /// Whether it has been sent before.
+        again: bool,
+        /// The EZSP frame itself.
+        data: Vec<u8>,
+    },
+    /// Everything up to `ack` has arrived.
+    Ack {
+        ack: u8,
+        /// `false`: do not send callbacks for the moment.
+        ready: bool,
+    },
+    /// Send everything from `ack` on once more.
+    Nak { ack: u8, ready: bool },
+    /// The host asks the stick to start afresh.
+    Reset,
+    /// The stick has started afresh, for the reason `code`.
+    ResetAck { version: u8, code: u8 },
+    /// The stick has failed, for the reason `code`.
+    Error { version: u8, code: u8 },
+}
+
+impl Frame {
+    /// The bytes for the line, with everything around them.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let flow = |kind: u8, ack: u8, ready: bool| kind | (u8::from(!ready) << 3) | (ack & 7);
+        let (control, payload) = match self {
+            Self::Data {
+                number,
+                ack,
+                again,
+                data,
+            } => {
+                let mut data = data.clone();
+                randomise(&mut data);
+                let control = ((number & 7) << 4) | (u8::from(*again) << 3) | (ack & 7);
+                (control, data)
+            }
+            Self::Ack { ack, ready } => (flow(0x80, *ack, *ready), Vec::new()),
+            Self::Nak { ack, ready } => (flow(0xa0, *ack, *ready), Vec::new()),
+            Self::Reset => (0xc0, Vec::new()),
+            Self::ResetAck { version, code } => (0xc1, vec![*version, *code]),
+            Self::Error { version, code } => (0xc2, vec![*version, *code]),
+        };
+        let bytes = AshFramer::encode(&AshFrame { control, payload });
+        if *self == Self::Reset {
+            // It ends whatever noise is on the line before it.
+            [&[CANCEL], bytes.as_slice()].concat()
+        } else {
+            bytes
+        }
     }
+
+    /// What `frame` says.
+    ///
+    /// # Errors
+    /// Returns [`ZigbeeError::Integrity`] if its kind is not known or its
+    /// length is not that of its kind.
+    pub fn from_ash(frame: &AshFrame) -> Result<Self> {
+        let control = frame.control;
+        let ack = control & 7;
+        let ready = control & 0x08 == 0;
+        // Bit 4 of the acknowledgements is reserved and may be either.
+        match (control, frame.payload.as_slice()) {
+            (0x00..=0x7f, payload) if (3..=128).contains(&payload.len()) => {
+                let mut data = payload.to_vec();
+                randomise(&mut data);
+                Ok(Self::Data {
+                    number: (control >> 4) & 7,
+                    ack,
+                    again: control & 0x08 != 0,
+                    data,
+                })
+            }
+            (0x80..=0x9f, []) => Ok(Self::Ack { ack, ready }),
+            (0xa0..=0xbf, []) => Ok(Self::Nak { ack, ready }),
+            (0xc0, []) => Ok(Self::Reset),
+            (0xc1, [version, code]) => Ok(Self::ResetAck {
+                version: *version,
+                code: *code,
+            }),
+            (0xc2, [version, code]) => Ok(Self::Error {
+                version: *version,
+                code: *code,
+            }),
+            _ => Err(ZigbeeError::Integrity("ash frame of no known form")),
+        }
+    }
+}
+
+/// The most a frame can take on the line: a control byte, 128 bytes of data
+/// and the CRC, each of them escaped.
+const LONGEST: usize = 2 * 131;
+
+/// Turns what arrives on the line into [`AshFrame`]s ("Receiving Frames").
+#[derive(Debug, Default)]
+pub struct AshFramer {
+    /// What has arrived since the last flag, as it is on the line.
+    partial: Vec<u8>,
+    /// Whether everything up to the next flag is to be thrown away.
+    spoilt: bool,
+    /// What is between flags that have arrived.
+    waiting: VecDeque<Option<Vec<u8>>>,
 }
 
 impl AshFramer {
     /// Construct an empty framer.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            buf: BytesMut::new(),
+        Self::default()
+    }
+
+    /// How many bytes of a frame that has not ended yet are kept.
+    #[must_use]
+    pub fn buffered(&self) -> usize {
+        self.partial.len()
+    }
+
+    /// Take what has arrived on the line.
+    pub fn push(&mut self, chunk: &[u8]) {
+        for byte in chunk {
+            match *byte {
+                FLAG => {
+                    let body = std::mem::take(&mut self.partial);
+                    if std::mem::take(&mut self.spoilt) {
+                        self.waiting.push_back(None);
+                    } else if !body.is_empty() {
+                        self.waiting.push_back(Some(body));
+                    }
+                }
+                CANCEL => {
+                    self.partial.clear();
+                    self.spoilt = false;
+                }
+                SUBSTITUTE => self.spoilt = true,
+                XON | XOFF => {}
+                byte if self.partial.len() < LONGEST => self.partial.push(byte),
+                _ => self.spoilt = true,
+            }
         }
+    }
+
+    /// The next frame that has arrived, or what is wrong with it.
+    pub fn next_frame(&mut self) -> Option<Result<AshFrame>> {
+        let body = self.waiting.pop_front()?;
+        Some(body.map_or_else(
+            || Err(ZigbeeError::Integrity("ash frame spoilt on the line")),
+            |body| Self::decode(&body),
+        ))
+    }
+
+    fn decode(body: &[u8]) -> Result<AshFrame> {
+        let unstuffed = byte_unstuff(body)?;
+        let Some((data, crc)) = unstuffed.split_last_chunk::<2>() else {
+            return Err(ZigbeeError::Integrity("ash frame too short"));
+        };
+        let Some((control, payload)) = data.split_first() else {
+            return Err(ZigbeeError::Integrity("ash frame too short"));
+        };
+        if u16::from_be_bytes(*crc) != crc_ccitt(data) {
+            return Err(ZigbeeError::Integrity("ash crc mismatch"));
+        }
+        Ok(AshFrame {
+            control: *control,
+            payload: payload.to_vec(),
+        })
     }
 
     /// Feed more bytes; return the (possibly empty) list of decoded frames.
     ///
     /// # Errors
-    /// Returns [`ZigbeeError::Integrity`] on a CRC mismatch or a
-    /// truncated escape sequence.
+    /// Returns [`ZigbeeError::Integrity`] for the first frame that is not
+    /// valid. Those behind it come with the next call.
     pub fn feed(&mut self, chunk: &[u8]) -> Result<Vec<AshFrame>> {
-        self.buf.extend_from_slice(chunk);
-        let mut frames = Vec::new();
-        // Find the next FLAG until none is left.
-        while let Some(end) = self.buf.iter().position(|b| *b == FLAG) {
-            // Slice the bytes up to (but not including) end into a frame body.
-            let body: Vec<u8> = self.buf[..end].to_vec();
-            // Consume body + FLAG from buf.
-            let _ = self.buf.split_to(end + 1);
-            // Discard CANCEL/SUBSTITUTE-only frames per UG100 §5.4.
-            if body.is_empty() {
-                continue;
-            }
-            let unstuffed = byte_unstuff(&body)?;
-            if unstuffed.len() < 3 {
-                return Err(ZigbeeError::Integrity("ash frame too short"));
-            }
-            let (data, crc_bytes) = unstuffed.split_at(unstuffed.len() - 2);
-            let observed = u16::from_be_bytes([crc_bytes[0], crc_bytes[1]]);
-            let expected = crc_ccitt(data);
-            if observed != expected {
-                return Err(ZigbeeError::Integrity("ash crc mismatch"));
-            }
-            let control = data[0];
-            let payload = data[1..].to_vec();
-            frames.push(AshFrame { control, payload });
-        }
-        Ok(frames)
+        self.push(chunk);
+        std::iter::from_fn(|| self.next_frame()).collect()
     }
 
     /// Encode an [`AshFrame`] for transmission (control + payload + CRC, byte-stuffed, FLAG-terminated).

@@ -27,6 +27,9 @@ use crate::template::{Template, is_yes};
 
 /// Who follows a trigger: a rule, or a step of one that waits for it.
 pub trait Follower: Send + Sync {
+    /// The id of the rule, for the log.
+    fn name(&self) -> &str;
+
     /// Whether anything can start it at the moment. While nothing can, the
     /// trigger begins no wait.
     fn is_on(&self) -> bool {
@@ -35,13 +38,14 @@ pub trait Follower: Send + Sync {
 
     /// The trigger has fired. `context` is that of the event it reacts to.
     ///
-    /// Until this returns the trigger can neither fire again nor be dropped,
-    /// so it does not wait for anything and leaves the trigger alone.
-    fn start(&self, context: Context);
+    /// Another thread may drop the trigger or
+    /// [end its wait](Attached::stop_waiting) at this very time, and it is
+    /// called all the same. A follower that must not start then sees to that
+    /// itself.
+    fn start(self: Arc<Self>, context: Context);
 }
 
-/// A trigger that is attached to a home. It ends when this is dropped: from
-/// then on it starts nobody any more.
+/// A trigger that is attached to a home. It ends when this is dropped.
 ///
 /// # Upstream: `homeassistant/helpers/trigger.py::async_initialize_triggers`
 #[must_use = "a trigger that nobody holds has ended"]
@@ -72,7 +76,7 @@ impl Attached {
             } => (can_last(trigger)?, Duration::from_millis(*milliseconds)),
             other => (other, Duration::ZERO),
         };
-        let times = trigger.times()?;
+        let moments = trigger.moments()?;
         let watch = Arc::new(Watch::new(
             trigger.clone(),
             lasting,
@@ -80,10 +84,11 @@ impl Attached {
             bus.clone(),
             follower,
         ));
-        let (listener, alarm) = if let Some(times) = times {
+        watch.look();
+        let (listener, alarm) = if let Some(moments) = moments {
             let watch = watch.clone();
             let ring = move || watch.bus.in_turn(&mut || watch.is_time());
-            (None, Some(sm.clock().alarm(times, ring)?))
+            (None, Some(sm.clock().alarm(moments, ring)?))
         } else {
             let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
             let watch = watch.clone();
@@ -106,8 +111,8 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        // Whoever is about to start the follower does so before this, or not
-        // at all.
+        // The bus may be in the middle of an event, and tell the watch of it
+        // all the same.
         let mut memory = self.watch.memory.lock();
         memory.is_over = true;
         memory.waits.end();
@@ -149,8 +154,11 @@ struct Watch {
     memory: Mutex<Memory>,
 }
 
+#[derive(Default)]
 struct Memory {
     armed: bool,
+    /// The log says already that there is no answer.
+    is_told: bool,
     /// The state that has to last.
     state: Option<String>,
     /// What the template said last.
@@ -160,9 +168,10 @@ struct Memory {
     is_over: bool,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum Answer {
     /// It has not been asked since the watch began.
+    #[default]
     NotYet,
     Error,
     Text(String),
@@ -208,7 +217,6 @@ impl Waits {
 }
 
 impl Watch {
-    /// Begins to watch, with the states of this moment.
     fn new(
         trigger: Trigger,
         lasting: Duration,
@@ -220,20 +228,6 @@ impl Watch {
             Trigger::Template { value_template } => Some(Template::new(value_template, sm.clone())),
             _ => None,
         };
-        let armed = match (&trigger, &template) {
-            (
-                Trigger::NumericState {
-                    entity_id,
-                    above,
-                    below,
-                },
-                _,
-            ) => sm
-                .get(entity_id)
-                .is_some_and(|s| is_within(&s.state, *above, *below) == Some(false)),
-            (_, Some(template)) => template.render_bool(&Value::Null).is_ok_and(|holds| !holds),
-            _ => true,
-        };
         Self {
             trigger,
             template,
@@ -241,13 +235,48 @@ impl Watch {
             sm,
             bus,
             follower,
-            memory: Mutex::new(Memory {
-                armed,
-                state: None,
-                answer: Answer::NotYet,
-                waits: Waits::default(),
-                is_over: false,
-            }),
+            memory: Mutex::default(),
+        }
+    }
+
+    /// Looks whether it holds at this moment. An entity without a state says
+    /// nothing, and that is no error: its device may come later.
+    fn look(&self) {
+        let holds = match (&self.trigger, &self.template) {
+            (
+                Trigger::NumericState {
+                    entity_id,
+                    above,
+                    below,
+                },
+                _,
+            ) => {
+                let state = self.sm.get(entity_id);
+                state.map(|s| is_within(entity_id, &s.state, *above, *below))
+            }
+            (_, Some(template)) => Some(template.render_bool(&Value::Null)),
+            _ => None,
+        };
+        let mut memory = self.memory.lock();
+        match holds {
+            Some(Ok(holds)) => memory.armed = !holds,
+            Some(Err(error)) => self.tell(&mut memory, &error),
+            None => {}
+        }
+        drop(memory);
+    }
+
+    /// Says in the log that there is no answer, once until there is one again:
+    /// a template is asked at every change in the home. Nobody looks for the
+    /// reason why a rule does nothing that is turned off.
+    fn tell(&self, memory: &mut Memory, error: &HassError) {
+        if self.follower.is_on() && !std::mem::replace(&mut memory.is_told, true) {
+            tracing::warn!(
+                target: "cave_home_automation::triggers",
+                automation = %self.follower.name(),
+                %error,
+                "a trigger has no answer and starts nothing until it has one"
+            );
         }
     }
 
@@ -261,21 +290,23 @@ impl Watch {
         if verdict.ends {
             memory.waits.end();
         }
-        if verdict.fires && self.lasting.is_zero() {
-            self.follower.start(event.context.clone());
-        } else if verdict.fires && self.follower.is_on() {
+        let is_time = self.lasting.is_zero();
+        if verdict.fires && !is_time && self.follower.is_on() {
             self.begin_wait(&mut memory, event.context.clone());
         }
+        // The follower tells the home that it starts, and this hears of it too.
         drop(memory);
+        if verdict.fires && is_time {
+            self.follower.clone().start(event.context.clone());
+        }
     }
 
     /// The clock shows the time of the trigger.
     fn is_time(&self) {
-        let memory = self.memory.lock();
-        if !memory.is_over {
-            self.follower.start(Context::new());
+        let is_over = self.memory.lock().is_over;
+        if !is_over {
+            self.follower.clone().start(Context::new());
         }
-        drop(memory);
     }
 
     fn begin_wait(self: &Arc<Self>, memory: &mut Memory, context: Context) {
@@ -303,18 +334,19 @@ impl Watch {
     /// Starts the follower for every wait whose time is up, and says until
     /// when to wait for the next.
     fn end_waits(&self) -> Option<Duration> {
-        let mut memory = self.memory.lock();
         let now = self.sm.clock().running();
-        while let Some(wait) = memory.waits.next.pop_front() {
-            if wait.until > now {
-                let until = wait.until;
-                memory.waits.next.push_front(wait);
+        loop {
+            let mut memory = self.memory.lock();
+            let until = memory.waits.next.front()?.until;
+            if until > now {
                 return Some(until);
             }
-            self.follower.start(wait.context);
+            let wait = memory.waits.next.pop_front();
+            drop(memory);
+            if let Some(wait) = wait {
+                self.follower.clone().start(wait.context);
+            }
         }
-        drop(memory);
-        None
     }
 
     fn judge(&self, event: &Event, memory: &mut Memory) -> Verdict {
@@ -380,15 +412,18 @@ impl Watch {
             return ENDS;
         }
         match self.matches(event) {
-            Ok(true) => Verdict {
-                ends: false,
-                fires: std::mem::replace(&mut memory.armed, false),
-            },
-            Ok(false) => {
-                memory.armed = true;
+            Ok(holds) => {
+                memory.is_told = false;
+                let armed = std::mem::replace(&mut memory.armed, !holds);
+                Verdict {
+                    ends: !holds,
+                    fires: holds && armed,
+                }
+            }
+            Err(error) => {
+                self.tell(memory, &error);
                 ENDS
             }
-            Err(_) => ENDS,
         }
     }
 
@@ -400,9 +435,13 @@ impl Watch {
             return Verdict::NOTHING;
         };
         let variables = serde_json::to_value(event).unwrap_or(Value::Null);
-        let answer = template
-            .render(&variables)
-            .map_or(Answer::Error, Answer::Text);
+        let answer = match template.render(&variables) {
+            Ok(text) => Answer::Text(text),
+            Err(error) => {
+                self.tell(memory, &error);
+                Answer::Error
+            }
+        };
         if answer == memory.answer {
             return Verdict::NOTHING;
         }
@@ -410,6 +449,7 @@ impl Watch {
         let Answer::Text(text) = &memory.answer else {
             return Verdict::NOTHING;
         };
+        memory.is_told = false;
         let holds = is_yes(text);
         let armed = std::mem::replace(&mut memory.armed, !holds);
         Verdict {

@@ -93,11 +93,36 @@ pub struct DeviceSignIn<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry<'a> {
     /// For the first time.
-    First,
-    /// With a name and a password that do not belong together. The name is
-    /// there again, the password is not.
+    First {
+        /// The name to sign in with. It is in its field already.
+        name: &'a str,
+    },
+    /// With a password that was not right.
     Wrong {
-        /// The name as it was typed.
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// The same after some others, so that the next try has to wait.
+    WrongAgain {
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// While too many others were signing in. Nobody has looked at the
+    /// password.
+    Later {
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// With a form that is not from a page this browser has. Nobody has looked
+    /// at the password.
+    Failed {
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// The same, and without the cookie that came with the page. It may be a
+    /// browser that keeps none.
+    NoCookie {
+        /// The name to sign in with.
         name: &'a str,
     },
 }
@@ -216,7 +241,7 @@ impl Pages<'_> {
     /// The page for signing in.
     #[must_use]
     pub fn sign_in(&self, entry: Entry<'_>) -> String {
-        const MESSAGE: &str = "wrong";
+        const MESSAGE: &str = "message";
         let says = |words: Words| words.text(self.lang);
         let title = format!("{} – {}", says(words::SIGN_IN), self.theme.brand);
         self.card(&title, |main| {
@@ -239,18 +264,27 @@ impl Pages<'_> {
                 ("autocomplete", "current-password"),
                 ("required", ""),
             ];
-            if let Entry::Wrong { name: typed } = entry {
+            let (value, message): (_, &[Words]) = match entry {
+                Entry::First { name } => (name, &[]),
+                Entry::Wrong { name } => (name, &[words::WRONG_ENTRY]),
+                Entry::WrongAgain { name } => (name, &[words::WRONG_ENTRY, words::SLOW_ENTRY]),
+                Entry::Later { name } => (name, &[words::LATER_ENTRY]),
+                Entry::Failed { name } => (name, &[words::FAILED]),
+                Entry::NoCookie { name } => (name, &[words::NO_COOKIE_ENTRY]),
+            };
+            name.push(("value", value));
+            if !message.is_empty() {
                 let attributes = [("id", MESSAGE), ("class", "wrong"), ("role", "alert")];
-                main.text_in("p", &attributes, says(words::WRONG_ENTRY));
-                for field in [&mut name, &mut password] {
-                    field.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
-                }
-                name.push(("value", typed));
+                let sentences: Vec<_> = message.iter().map(|words| says(*words)).collect();
+                main.text_in("p", &attributes, &sentences.join(" "));
+            }
+            if let Entry::Wrong { .. } | Entry::WrongAgain { .. } = entry {
+                password.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
             }
             let form = [("method", "post"), ("action", serving::SIGN_IN)];
             main.element("form", &form, |form| {
                 hidden(form, field::TOKEN, self.form_token);
-                form.text_in("label", &[("for", field::NAME)], says(words::YOUR_NAME));
+                form.text_in("label", &[("for", field::NAME)], says(words::NAME));
                 form.void("input", &name);
                 form.text_in("label", &[("for", field::PASSWORD)], says(words::PASSWORD));
                 form.void("input", &password);

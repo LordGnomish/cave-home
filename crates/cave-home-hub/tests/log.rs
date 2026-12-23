@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What a home says in the log while it runs, in a process of its own: whoever
-//! listens there hears every home of the process.
+//! What a home says in the log while it runs, in a process of its own and one
+//! test after the other: whoever listens there hears every home of the process.
 
-use cave_home_hub::{FILE_NAME, Home, HomeConfig};
+use cave_home_hub::{
+    BoxFuture, Command, Control, ControlError, DeviceInfo, FILE_NAME, Home, HomeConfig, NewEntity,
+};
+use serde_json::json;
 use std::fmt;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -49,20 +53,34 @@ impl Subscriber for Log {
     fn exit(&self, _: &Id) {}
 }
 
-/// The lines of the process from now on.
-fn listen() -> Result<Receiver<String>, tracing::subscriber::SetGlobalDefaultError> {
-    let (sender, lines) = channel();
-    tracing::subscriber::set_global_default(Log(Mutex::new(sender)))?;
-    Ok(lines)
+/// The lines of the process from now on, for as long as they are held.
+fn listen() -> MutexGuard<'static, Receiver<String>> {
+    static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
+    let lines = LINES.get_or_init(|| {
+        let (sender, lines) = channel();
+        // Nobody else in this process wants to hear them.
+        let _ = tracing::subscriber::set_global_default(Log(Mutex::new(sender)));
+        Mutex::new(lines)
+    });
+    let lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+    // The last words of the home of the test before.
+    while lines.try_recv().is_ok() {}
+    lines
+}
+
+/// An empty folder with this name.
+fn scratch(name: &str) -> PathBuf {
+    let name = format!("cave-home-hub-log-{name}-{}", std::process::id());
+    let scratch = std::env::temp_dir().join(name);
+    let _ = fs::remove_dir_all(&scratch);
+    scratch
 }
 
 /// The disk of a hub is full for a while, and nobody changes anything more.
 #[test]
 fn what_could_not_be_saved_is_saved_as_soon_as_it_is_possible() -> TestResult {
-    let lines = listen()?;
-    let name = format!("cave-home-hub-log-{}", std::process::id());
-    let scratch = std::env::temp_dir().join(name);
-    let _ = fs::remove_dir_all(&scratch);
+    let lines = listen();
+    let scratch = scratch("full");
     let (data_dir, aside) = (scratch.join("home"), scratch.join("aside"));
     let home = Home::start(HomeConfig {
         data_dir: data_dir.clone(),
@@ -93,6 +111,104 @@ fn what_could_not_be_saved_is_saved_as_soon_as_it_is_possible() -> TestResult {
     );
     assert_eq!(lines.try_iter().count(), 0);
     drop(home);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// A device that does whatever it is asked for.
+struct Obedient;
+
+impl Control for Obedient {
+    fn command(&self, _: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// Whom somebody has named and who was not asked is one line, and a word that
+/// is no colour is one, and so is a call that is for nobody. What is only found
+/// through a room and cannot do it is not worth a word.
+#[test]
+fn a_call_says_whom_it_does_not_reach() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("call");
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.clone(),
+    })?;
+    home.areas().create("Kitchen")?;
+    for (domain, name) in [("light", "Desk"), ("light", "Shelf"), ("cover", "Blind")] {
+        let entity = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: name.to_owned(),
+            domain: domain.to_owned(),
+            name: name.to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: vec![("test".to_owned(), name.to_owned())],
+                ..DeviceInfo::default()
+            }),
+        };
+        let id = home.add_entity(entity, Some(Arc::new(Obedient)))?;
+        home.entities().set_area(&id, Some("kitchen"))?;
+    }
+    let devices = home.devices().list();
+    let mut devices: Vec<String> = devices.into_iter().map(|device| device.id).collect();
+    devices.push("x1".to_owned());
+    home.set_available("light.shelf", false)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    for (service, data, expected) in [
+        (
+            "light.turn_on",
+            json!({
+                "entity_id": ["light.desk", "light.shelf", "cover.blind", "light.ghost"],
+                "area_id": ["kitchen", "attic"], "device_id": devices,
+            }),
+            Some(
+                "light.turn_on: the room `attic`, the device `x1`, cover.blind, light.ghost, \
+                 light.shelf missing or not available",
+            ),
+        ),
+        ("light.turn_on", json!({ "area_id": "kitchen" }), None),
+        ("light.turn_off", json!({ "entity_id": "all" }), None),
+        (
+            "light.toggle",
+            json!({ "entity_id": "light.desk", "color_name": "blau" }),
+            Some("there is no colour called `blau`: the light is white instead"),
+        ),
+        (
+            "light.toggle",
+            json!({ "entity_id": "light.desk", "color_name": "blue" }),
+            None,
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": ["light.desk", "cover.blind"] }),
+            Some("homeassistant.turn_on is not possible for cover.blind"),
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "kitchen" }),
+            None,
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "attic" }),
+            Some("homeassistant.turn_on is for no entity"),
+        ),
+        // The covers of the kitchen are not told of the lamp.
+        (
+            "homeassistant.toggle",
+            json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
+            None,
+        ),
+    ] {
+        let services = home.services();
+        let (domain, service) = service.split_once('.').ok_or("no service")?;
+        runtime.block_on(services.call(domain, service, Some(data.clone()), None, false))?;
+        let said: Vec<String> = lines.try_iter().collect();
+        assert_eq!(said, expected.into_iter().collect::<Vec<_>>(), "{data}");
+    }
+    drop(home);
+    // The home of the next test may say something now.
+    drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())
 }

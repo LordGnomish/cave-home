@@ -217,13 +217,22 @@ fn what_a_person_typed_is_text_too() -> TestResult {
             lang: Lang::En,
             form_token: &name,
         };
-        let page = html::document(&pages.sign_in(Entry::Wrong { name: &name }))?;
-        let field = page
-            .all("input")
-            .into_iter()
-            .find(|input| input.get("name") == Some("name"))
-            .ok_or("no field for the name")?;
-        assert_eq!(field.get("value"), Some(name.as_str()));
+        for entry in [
+            Entry::First { name: &name },
+            Entry::Wrong { name: &name },
+            Entry::WrongAgain { name: &name },
+            Entry::Later { name: &name },
+            Entry::Failed { name: &name },
+            Entry::NoCookie { name: &name },
+        ] {
+            let page = html::document(&pages.sign_in(entry))?;
+            let field = page
+                .all("input")
+                .into_iter()
+                .find(|input| input.get("name") == Some("name"))
+                .ok_or("no field for the name")?;
+            assert_eq!(field.get("value"), Some(name.as_str()));
+        }
         let start = pages.home(&HomeView {
             home: &Home::new(),
             dashboard: &auto_dashboard(&Home::new(), Lang::En),

@@ -49,8 +49,12 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
     let mut all = vec![
         page_of(&home, &states, lang)?,
         page_of(&Home::new(), &States::new(), lang)?,
-        html::document(&pages.sign_in(Entry::First))?,
+        html::document(&pages.sign_in(Entry::First { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Wrong { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::WrongAgain { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::Later { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::Failed { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::NoCookie { name: "Ding" }))?,
     ];
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);

@@ -11,26 +11,27 @@
 //! 2. computes the dependency-ordered bring-up plan with the real
 //!    [`orchestration`](cave_home_orchestration) planner;
 //! 3. binds a real TCP listener, the home's own port (127.0.0.1:6443 unless the
-//!    settings say otherwise), and serves the apiserver read path
-//!    ([`crate::apirest`]) over [`crate::http`]; the log says so when other
-//!    computers can reach that port, because it asks nobody for a sign-in;
+//!    settings say otherwise), where programs reach the apiserver
+//!    ([`crate::apirest`], `own_port`); the log says so when other computers
+//!    can reach that port, because it asks nobody for a sign-in;
 //! 4. spawns one concurrent supervised task per control-plane component, each
 //!    driving its real decision core on an interval, restarting it on failure
 //!    (with backoff + a crash-loop budget) via [`crate::supervisor`];
 //! 5. serves the full read **and** write path ([`crate::apirest`]) — including
 //!    over TLS / mutual TLS when the `tls` feature is built and a
 //!    [`crate::tls::TlsConfig`] is supplied;
-//! 6. on a hub, starts device messaging ([`crate::messaging`]) after them, in
-//!    this process, on a port of its own, and then the home core
-//!    ([`cave_home_hub`]), which follows the rules of the household
-//!    ([`crate::automations`]);
-//! 7. on a shutdown signal, stops the home core, disconnects the devices, then
-//!    drains the listener and winds the components down in reverse dependency
-//!    order, one at a time, without losing the store.
+//! 6. on a hub, starts what the household has after them, in this process
+//!    (`household`): device messaging ([`crate::messaging`]) on a port of its
+//!    own, the home core ([`cave_home_hub`]), its devices ([`cave_home_devices`],
+//!    [`cave_home_hue`]), the rules ([`crate::automations`]), and the page of the
+//!    home ([`cave_home_portal_server`]) on another port;
+//! 7. on a shutdown signal, stops that the other way round, then drains the
+//!    listener and winds the components down in reverse dependency order, one at
+//!    a time, without losing the store.
 //!
 //! In between it keeps running: an error of `accept` that passes, a single
 //! connection's or that there is no room for another one at the moment, stops
-//! neither port.
+//! none of its ports.
 //!
 //! Honesty boundary: the per-core *live-state* reconcile wiring of every
 //! decision core is still being filled in incrementally. What runs here is real:
@@ -41,25 +42,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::registry::Registry;
-use cave_home_hub::{DataFolder, Home, HomeConfig, HomeError, PreparedHome};
+use cave_home_hub::{Home, HomeConfig};
 use cave_home_orchestration::bringup::BringUpPlan;
 use cave_home_orchestration::component::Component;
 use cave_home_orchestration::role::NodeIntent;
 
-use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
-use crate::log::log_line;
-use crate::messaging::{Messaging, MessagingConfig};
+pub use crate::household::PageConfig;
+use crate::household::{PreparedHousehold, take_folder};
+use crate::log::{detail, log_line};
+use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
-use crate::sign_in::SignIn;
-use crate::{apirest, automations, http};
+use crate::own_port::serve;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -83,8 +83,15 @@ pub struct RuntimeConfig {
     pub device_messaging: Option<MessagingConfig>,
     /// The home core on this node, with the devices, rooms, states and
     /// automations of the household; `None` for a node that has none. It
-    /// follows the rules in [`automations::FILE_NAME`] in its folder.
+    /// follows the rules in [`crate::automations::FILE_NAME`] in its folder.
     pub home_core: Option<HomeConfig>,
+    /// Whether the devices of the household are a part of the home on this node:
+    /// those with Tasmota that connect to it, and what belongs to the Hue bridge
+    /// that was paired, if there is one. That takes a home core.
+    pub connected_devices: bool,
+    /// The page of the home on this node, on an address and a port of its own;
+    /// `None` for a node that shows none. It takes a home core.
+    pub page: Option<PageConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
     /// default) serves plain HTTP, exactly as before.
@@ -94,8 +101,8 @@ pub struct RuntimeConfig {
 
 impl RuntimeConfig {
     /// A server-role config for the home's own port at 127.0.0.1:6443, where
-    /// the default settings have it too, without device messaging and without
-    /// a home core.
+    /// the default settings have it too, without anything for the household: no
+    /// device messaging, no home core, no page.
     #[must_use]
     pub fn server(node: LocalNode) -> Self {
         Self {
@@ -106,6 +113,8 @@ impl RuntimeConfig {
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
             home_core: None,
+            connected_devices: false,
+            page: None,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -117,7 +126,11 @@ impl RuntimeConfig {
     /// [`Component::Broker`](crate::Component::Broker), which by default are
     /// those of a hub and of its secondary, and to no other node. In the same
     /// way the home core runs on a `server` whose features contain
-    /// [`Component::Core`](crate::Component::Core).
+    /// [`Component::Core`](crate::Component::Core). With
+    /// [`Component::Integrations`](crate::Component::Integrations) next to it the
+    /// devices are a part of the home, and with
+    /// [`Component::Portal`](crate::Component::Portal) it has a page: by default
+    /// on a hub.
     #[must_use]
     pub fn for_role(role: ServeRole, cfg: &Config) -> Self {
         let intent = match role {
@@ -134,6 +147,7 @@ impl RuntimeConfig {
             other => other.to_string(),
         };
         let runs = |part| role == ServeRole::Server && cfg.components.contains(&part);
+        let has_a_home = runs(crate::Component::Core);
         let data_dir = PathBuf::from(&cfg.data_dir);
         Self {
             intent,
@@ -148,7 +162,13 @@ impl RuntimeConfig {
                 bind_port: cfg.device_port,
                 data_dir: data_dir.clone(),
             }),
-            home_core: runs(crate::Component::Core).then_some(HomeConfig { data_dir }),
+            connected_devices: has_a_home && runs(crate::Component::Integrations),
+            page: (has_a_home && runs(crate::Component::Portal)).then(|| PageConfig {
+                bind_addr: cfg.portal_addr.clone(),
+                bind_port: cfg.portal_port,
+                data_dir: data_dir.clone(),
+            }),
+            home_core: has_a_home.then_some(HomeConfig { data_dir }),
             // TLS is opt-in via config (a follow-up CLI flag will populate
             // this); the default boot serves plain HTTP exactly as before.
             #[cfg(feature = "tls")]
@@ -222,15 +242,14 @@ pub fn planned_order(
 /// Whether a home starts `part` yet, as far as the household can tell.
 ///
 /// The home foundation is the control plane ([`planned_order`]), device
-/// messaging is [`crate::messaging`], and the home core
-/// ([`RuntimeConfig::home_core`]) follows the rules of the household. Nothing
-/// of the others runs so far.
+/// messaging is [`crate::messaging`], the home core
+/// ([`RuntimeConfig::home_core`]) follows the rules of the household, its
+/// devices are those with Tasmota and of a Hue bridge so far, and the Portal is
+/// the page of the home. There are no cameras and no voice control yet.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
-    matches!(
-        part,
-        crate::Component::Orchestration | crate::Component::Broker | crate::Component::Core
-    )
+    use crate::Component::{Broker, Core, Integrations, Orchestration, Portal};
+    matches!(part, Orchestration | Broker | Core | Integrations | Portal)
 }
 
 /// Run the full node until `shutdown` resolves, then wind down in reverse order.
@@ -251,7 +270,7 @@ where
 
 /// Open `port` on `address`. An error names both, and `option`, with which the
 /// port is chosen.
-async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
+pub(crate) async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
     TcpListener::bind((address, port)).await.map_err(|error| {
         let message = if error.kind() == std::io::ErrorKind::AddrInUse {
             format!(
@@ -263,6 +282,20 @@ async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpList
         };
         std::io::Error::new(error.kind(), message)
     })
+}
+
+/// The ports of a node, as far as a caller has opened them already.
+#[derive(Debug)]
+pub struct Listeners {
+    /// The home's own port.
+    pub own: TcpListener,
+    /// The port for the household's devices. With `None` it is opened as
+    /// [`RuntimeConfig::device_messaging`] says. A node without device
+    /// messaging closes a listener it is given.
+    pub devices: Option<TcpListener>,
+    /// The port of the page of the home, in the same way as
+    /// [`RuntimeConfig::page`] says.
+    pub page: Option<TcpListener>,
 }
 
 /// Run the full node on an already-bound listener until `shutdown` resolves.
@@ -283,50 +316,54 @@ pub async fn run_until_on_listener<S>(
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
-    run_until_on_listeners(cfg, listener, None, shutdown).await
+    let listeners = Listeners {
+        own: listener,
+        devices: None,
+        page: None,
+    };
+    run_until_on_listeners(cfg, listeners, shutdown).await
 }
 
-/// [`run_until_on_listener`] with a listener for the household's devices too.
+/// [`run_until_on_listener`] with listeners for the household's devices and for
+/// the page of the home too.
 ///
-/// With `None` the port in [`RuntimeConfig::device_messaging`] is bound here; a
-/// node without device messaging closes a listener it is given.
+/// The data folder is taken for this program first
+/// ([`DataFolder`](cave_home_hub::DataFolder)), and is free again when
+/// everything has stopped.
 ///
-/// The data folder is taken for this program first ([`DataFolder`]), and is free
-/// again when everything has stopped.
+/// Every port and every file it needs is seen to before anything of the home
+/// starts, so that a home does not run in part. After the control plane's
+/// components start device messaging, the home core, its devices, the rules and
+/// the page, and they are stopped the other way round: first the page, with an
+/// answer for whoever has pressed a button, then the rules, the devices of the
+/// home and the home core, and at last the devices are disconnected, while the
+/// apiserver still answers. Should one of the listening sockets turn out to be
+/// unusable while the home runs, everything stops in the same order and the
+/// error is returned.
 ///
-/// Device messaging needs its port and the sign-in, and the home core what it
-/// knows about the home, before anything of the home starts, so that a home
-/// does not run in part. Device messaging then starts after the control
-/// plane's components and the home core after device messaging, and they are
-/// stopped the other way round: first the home core, then the devices are
-/// disconnected, while the apiserver still answers. Should the listening
-/// socket for the devices turn out to be unusable while the home runs, the
-/// home stops in the same order and returns the error. If that is the socket
-/// of the apiserver, the home core is stopped, the devices are disconnected
-/// and the error is returned.
-///
-/// The rules of the household are read when the home core runs. Whatever is
-/// wrong with them, the home starts ([`automations::follow`]).
+/// Whatever is wrong with the rules of the household, the home starts
+/// ([`crate::automations::follow`]).
 ///
 /// Other errors of `accept` stop nothing: neither one of a single connection
 /// nor that there is no room for another one at the moment.
 ///
 /// # Errors
-/// Another home runs with the data folder; the port for the devices is taken, or
-/// their sign-in cannot be used ([`crate::sign_in::SignInError`]); the home core
-/// cannot start, or could not save everything when it stopped ([`HomeError`]);
-/// the error of `accept` that says that one of the two listening sockets cannot
-/// be used.
+/// Another home runs with the data folder; the port for the devices or that of
+/// the page is taken; the sign-in for the devices or for the family cannot be
+/// used ([`crate::sign_in::SignInError`],
+/// [`PortalError`](cave_home_portal_server::PortalError)); the home core cannot
+/// start, or could not save everything when it stopped
+/// ([`HomeError`](cave_home_hub::HomeError)); the error of `accept` that says
+/// that one of the listening sockets cannot be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
-    listener: TcpListener,
-    device_listener: Option<TcpListener>,
+    listeners: Listeners,
     shutdown: S,
 ) -> std::io::Result<()>
 where
     S: std::future::Future<Output = ()> + Send + 'static,
 {
-    run_until_on_listeners_with_home(cfg, listener, device_listener, |_| {}, shutdown).await
+    run_until_on_listeners_with_home(cfg, listeners, |_| {}, shutdown).await
 }
 
 /// [`run_until_on_listeners`] for a caller who wants to use the home core:
@@ -337,8 +374,7 @@ where
 /// As [`run_until_on_listeners`].
 pub async fn run_until_on_listeners_with_home<H, S>(
     cfg: RuntimeConfig,
-    listener: TcpListener,
-    device_listener: Option<TcpListener>,
+    listeners: Listeners,
     started: H,
     shutdown: S,
 ) -> std::io::Result<()>
@@ -346,10 +382,14 @@ where
     H: FnOnce(&Home),
     S: std::future::Future<Output = ()> + Send + 'static,
 {
+    let Listeners {
+        own: listener,
+        devices,
+        page,
+    } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let devices = prepare_messaging(&cfg, device_listener).await?;
-    let home = prepare_home(&cfg, folder.as_ref())?;
+    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -358,7 +398,7 @@ where
             format!("bring-up plan failed: {e:?}"),
         )
     })?;
-    log_line(&format!(
+    detail(&format!(
         "bring-up order: {}",
         order.iter().map(|c| c.id()).collect::<Vec<_>>().join(" → ")
     ));
@@ -372,7 +412,8 @@ where
     } else {
         "http"
     };
-    announce(&listener, scheme, asks_for_certificates(&cfg), log_line)?;
+    let asks = asks_for_certificates(&cfg);
+    announce(&listener, scheme, asks, detail, log_line)?;
 
     // The top-level shutdown flag the caller's future drives: it stops the accept
     // loop (drains the listener) first. Each component additionally gets its own
@@ -394,19 +435,13 @@ where
         supervisors.push((*component, stop_tx, handle));
     }
 
-    // Device messaging comes after the control plane, and the home core after
-    // that (`bootstrap::Plan`).
-    let messaging = devices.map(start_messaging);
-    let home = home.map(start_home);
-    if let (Some(home), Some(core)) = (&home, &cfg.home_core) {
-        started(home);
-        automations::follow(home, &core.data_dir, log_line);
-    }
+    // What the household has comes after the control plane.
+    let household = household.start(started).await;
 
-    // When the caller's future resolves, the home core stops, then device
-    // messaging, and only then the flag flips. `serving` is dropped when the
-    // apiserver ends for a reason of its own, or with this whole future: nothing
-    // waits for the caller then.
+    // When the caller's future resolves, the household's part stops, and only
+    // then the flag flips. `serving` is dropped when the apiserver ends for a
+    // reason of its own, or with this whole future: nothing waits for the
+    // caller then.
     let (serving, serving_ended) = oneshot::channel::<()>();
     let shutdown_task = tokio::spawn(async move {
         let end = async {
@@ -415,20 +450,25 @@ where
                 _ = serving_ended => {}
             }
         };
-        let mut saved = Ok(());
-        let home_stops = async { saved = stop_home(home).await };
-        let outcome = messaging_until(messaging, end, home_stops).await;
+        let outcome = household.run_until(end).await;
         let _ = tx.send(true);
-        outcome.and(saved)
+        outcome
     });
 
     // Serve until the top-level shutdown flag flips — the listener drains first,
     // so no new requests are accepted while components wind down.
-    let served = serve(listener, registry.clone(), rx.clone(), tls_listener).await;
+    let served = serve(
+        listener,
+        registry.clone(),
+        rx.clone(),
+        tls_listener,
+        &cfg.bind_addr,
+    )
+    .await;
     drop(serving);
-    let messaging_ended = shutdown_task.await.map_err(std::io::Error::other);
+    let household_ended = shutdown_task.await.map_err(std::io::Error::other);
     served?;
-    log_line("apiserver drained; stopping components in reverse dependency order");
+    detail("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
     // one at a time, awaiting it before signalling the next. A dependency is thus
@@ -437,27 +477,28 @@ where
     for (component, stop_tx, handle) in supervisors.into_iter().rev() {
         let _ = stop_tx.send(true);
         let _ = handle.await;
-        log_line(&format!("stopped {}", component.id()));
+        detail(&format!("stopped {}", component.id()));
     }
-    messaging_ended??;
+    household_ended??;
     log_line("home stopped cleanly");
     Ok(())
 }
 
-/// Say in the log where the home's own port is, and what that means when other
-/// computers can reach it. When whoever connects has to show a certificate,
-/// there is nothing to say about others.
+/// Say where the home's own port is, which is a `detail`, and in the `log` what
+/// that means when other computers can reach it. When whoever connects has to
+/// show a certificate, there is nothing to say about others.
 ///
 /// The address is the one the socket has. The one in the settings may be a
 /// name, and a caller may bring a listener that has nothing to do with it.
-fn announce<L: FnMut(&str)>(
+fn announce(
     listener: &TcpListener,
     scheme: &str,
     asks_for_certificates: bool,
-    mut log: L,
+    detail: impl Fn(&str),
+    log: impl Fn(&str),
 ) -> std::io::Result<()> {
     let address = listener.local_addr()?;
-    log(&format!("apiserver listening on {address} ({scheme})"));
+    detail(&format!("apiserver listening on {address} ({scheme})"));
     if !asks_for_certificates {
         if let Some(line) = open_to_others(address) {
             log(&line);
@@ -495,131 +536,6 @@ const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
     false
 }
 
-/// What device messaging starts with, once everything that can go wrong
-/// before the start has not.
-struct Devices {
-    listener: TcpListener,
-    address: std::net::SocketAddr,
-    sign_in: SignIn,
-}
-
-/// Open the port for the household's devices, unless `listener` is it, and
-/// get their sign-in. `None` for a node without device messaging.
-async fn prepare_messaging(
-    cfg: &RuntimeConfig,
-    listener: Option<TcpListener>,
-) -> std::io::Result<Option<Devices>> {
-    let Some(messaging) = &cfg.device_messaging else {
-        return Ok(None);
-    };
-    let listener = match listener {
-        Some(listener) => listener,
-        None => bind(&messaging.bind_addr, messaging.bind_port, "--device-port").await?,
-    };
-    let address = listener.local_addr()?;
-    let sign_in = SignIn::load_or_create(&messaging.data_dir).map_err(std::io::Error::other)?;
-    Ok(Some(Devices {
-        listener,
-        address,
-        sign_in,
-    }))
-}
-
-/// Start device messaging and say where the devices connect and where their
-/// sign-in is. What the sign-in is, is not said.
-fn start_messaging(devices: Devices) -> Messaging {
-    let Devices {
-        listener,
-        address,
-        sign_in,
-    } = devices;
-    let which = if sign_in.is_new() {
-        "a new sign-in"
-    } else {
-        "the sign-in"
-    };
-    let messaging = Messaging::start(listener, &sign_in);
-    log_line(&format!(
-        "{which} for your devices is in {}",
-        sign_in.path().display()
-    ));
-    log_line(&format!("your devices can connect to {address}"));
-    messaging
-}
-
-/// Run device messaging, if the node has it, until `end` resolves or its
-/// listening socket cannot be used, then wait for `before`, and have it
-/// stopped when this returns.
-async fn messaging_until<E, B>(
-    messaging: Option<Messaging>,
-    end: E,
-    before: B,
-) -> std::io::Result<()>
-where
-    E: std::future::Future<Output = ()>,
-    B: std::future::Future<Output = ()>,
-{
-    let Some(messaging) = messaging else {
-        end.await;
-        before.await;
-        return Ok(());
-    };
-    let outcome = messaging.run_until(end, before).await;
-    log_line("your devices are disconnected");
-    outcome
-}
-
-/// Take the data folder, before anything in it is read or created: one program
-/// at a time writes the files of a home. `None` for a node that keeps none.
-fn take_folder(cfg: &RuntimeConfig) -> std::io::Result<Option<DataFolder>> {
-    let home = cfg.home_core.as_ref().map(|home| &home.data_dir);
-    let devices = cfg
-        .device_messaging
-        .as_ref()
-        .map(|devices| &devices.data_dir);
-    let taken = home.or(devices).map(DataFolder::take).transpose();
-    taken.map_err(std::io::Error::other)
-}
-
-/// Read what the home core knows about the home, from the `folder` that has
-/// been taken for it. `None` for a node without one.
-fn prepare_home(
-    cfg: &RuntimeConfig,
-    folder: Option<&DataFolder>,
-) -> std::io::Result<Option<PreparedHome>> {
-    let (Some(config), Some(folder)) = (cfg.home_core.clone(), folder) else {
-        return Ok(None);
-    };
-    let prepared = Home::prepare_in(folder, config).map_err(std::io::Error::other)?;
-    Ok(Some(prepared))
-}
-
-/// Start the home core and say where the file is that it keeps. There is none
-/// before the home knows something.
-fn start_home(prepared: PreparedHome) -> Home {
-    let home = prepared.start();
-    log_line(&format!(
-        "what your home knows about its devices and rooms is kept in {}",
-        home.file_path().display()
-    ));
-    home
-}
-
-/// Stop the home core, if the node has one. The log says at once when
-/// something could not be saved: the stop goes on, and may end with another
-/// error than this one.
-async fn stop_home(home: Option<Home>) -> std::io::Result<()> {
-    let Some(home) = home else {
-        return Ok(());
-    };
-    let stopped: Result<(), HomeError> = home.stop().await;
-    match &stopped {
-        Ok(()) => log_line("what your home knows about its devices and rooms is saved"),
-        Err(error) => log_line(&error.to_string()),
-    }
-    stopped.map_err(std::io::Error::other)
-}
-
 /// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
 ///
 /// It is waited for from the beginning, before anything of the home starts, so
@@ -641,56 +557,14 @@ pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
     run_until(cfg, shutdown).await
 }
 
-/// The apiserver accept loop. Serves each connection then closes it
-/// (`Connection: close`); exits when the shutdown flag flips, or with an
-/// error when the listening socket cannot be used. It goes on after every
-/// other error of `accept` ([`crate::accept`]), and the log says once when
-/// there is no room for another connection and once when there is again.
-///
-/// When `tls` is `Some`, each accepted TCP connection is completed through the
-/// rustls handshake (terminating TLS, and enforcing the client certificate when
-/// the acceptor was built for mutual TLS) before the HTTP handler sees any
-/// bytes; when `None`, the connection is served as plain HTTP. The handshake
-/// runs on the per-connection task so a slow or hostile client never blocks the
-/// accept loop.
-// The per-connection `tls.clone()` is a real clone of a `TlsAcceptor` under the
-// `tls` feature; with the feature off the placeholder type is `Copy`, which
-// would otherwise trip `clone_on_copy`.
-#[cfg_attr(not(feature = "tls"), allow(clippy::clone_on_copy))]
-async fn serve(
-    listener: TcpListener,
-    registry: SharedRegistry,
-    mut shutdown: watch::Receiver<bool>,
-    tls: Option<TlsListener>,
-) -> std::io::Result<()> {
-    let mut arrivals = Arrivals::new(log_line);
-    loop {
-        // The flag flips, or nobody is left who could flip it.
-        let stop = async {
-            let _ = shutdown.wait_for(|stop| *stop).await;
-        };
-        let Some((stream, _peer)) = arrivals.next(|| listener.accept(), stop).await? else {
-            return Ok(());
-        };
-        let reg = registry.clone();
-        let conn_shutdown = shutdown.clone();
-        let tls = tls.clone();
-        tokio::spawn(async move {
-            if let Err(e) = serve_conn(stream, reg, conn_shutdown, tls).await {
-                log_line(&format!("connection error: {e}"));
-            }
-        });
-    }
-}
-
-/// The TLS terminator for the listener: a cloneable `tokio-rustls` acceptor.
+/// The TLS terminator for the listener: a `tokio-rustls` acceptor.
 /// Only present (and only compiled) under the `tls` feature.
 #[cfg(feature = "tls")]
-type TlsListener = tokio_rustls::TlsAcceptor;
+pub(crate) type TlsListener = tokio_rustls::TlsAcceptor;
 /// With the `tls` feature off there is no TLS path; the type is an uninhabited
 /// placeholder so the plain-HTTP code compiles unchanged.
 #[cfg(not(feature = "tls"))]
-type TlsListener = std::convert::Infallible;
+pub(crate) type TlsListener = std::convert::Infallible;
 
 /// Build the listener's TLS terminator from the runtime config: `Some` when a
 /// [`crate::tls::TlsConfig`] is present (and valid), `None` for plain HTTP.
@@ -711,207 +585,6 @@ fn build_tls_listener(cfg: &RuntimeConfig) -> std::io::Result<Option<TlsListener
 #[allow(clippy::unnecessary_wraps)] // mirrors the tls-feature signature
 const fn build_tls_listener(_cfg: &RuntimeConfig) -> std::io::Result<Option<TlsListener>> {
     Ok(None)
-}
-
-/// Serve one accepted TCP connection, terminating TLS first when configured.
-async fn serve_conn(
-    stream: TcpStream,
-    registry: SharedRegistry,
-    shutdown: watch::Receiver<bool>,
-    tls: Option<TlsListener>,
-) -> std::io::Result<()> {
-    match tls {
-        #[cfg(feature = "tls")]
-        Some(acceptor) => {
-            // Complete the TLS handshake (and client-cert check under mTLS); a
-            // failed handshake is a connection-level error, not a fatal one.
-            let tls_stream = acceptor.accept(stream).await?;
-            handle_conn(tls_stream, registry, shutdown).await
-        }
-        // No TLS configured: serve the raw TCP stream as plain HTTP.
-        _ => handle_conn(stream, registry, shutdown).await,
-    }
-}
-
-/// Read one HTTP request, serve it against the registry, write the response.
-///
-/// A `?watch=true` GET is upgraded to a streaming watch ([`serve_watch`]) that
-/// holds the connection open and emits change events until the client leaves or
-/// the server shuts down; every other request is a one-shot response.
-async fn handle_conn<S>(
-    mut stream: S,
-    registry: SharedRegistry,
-    shutdown: watch::Receiver<bool>,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 4096];
-    loop {
-        if let Some(end) = http::head_end(&buf) {
-            // Parse just the head to learn the declared body length.
-            let need = http::HttpRequest::parse(&buf[..end])
-                .ok()
-                .and_then(|r| r.content_length().ok().flatten())
-                .unwrap_or(0);
-            if buf.len() >= end + need {
-                break;
-            }
-        }
-        let n = stream.read(&mut tmp).await?;
-        if n == 0 {
-            break; // peer closed before a full request arrived
-        }
-        buf.extend_from_slice(&tmp[..n]);
-    }
-
-    let Ok(req) = http::HttpRequest::parse(&buf) else {
-        stream
-            .write_all(&http::HttpResponse::text(400, "bad request").to_bytes())
-            .await?;
-        return stream.flush().await;
-    };
-
-    if is_watch_request(&req) {
-        return serve_watch(stream, &registry, &req, shutdown).await;
-    }
-
-    let response = {
-        let mut reg = registry.lock().await;
-        apirest::handle(&mut reg, &req)
-    };
-    stream.write_all(&response.to_bytes()).await?;
-    stream.flush().await
-}
-
-/// True for a `GET ...?watch=true` (or `watch=1`) request.
-fn is_watch_request(req: &http::HttpRequest) -> bool {
-    req.method == "GET" && matches!(query_param(&req.query, "watch"), Some("true" | "1"))
-}
-
-/// First value for `key` in a `&`-joined query string.
-fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|kv| {
-        let (k, v) = kv.split_once('=')?;
-        (k == key).then_some(v)
-    })
-}
-
-/// Stream a chunked watch response: an HTTP/1.1 `200` with `Transfer-Encoding:
-/// chunked`, then one newline-terminated `{"type":..,"object":..}` JSON frame
-/// per registry change, until the peer disconnects or the server shuts down.
-///
-/// Behavioural reference: the apiserver watch protocol (`?watch=true`, the
-/// `watch.Event` envelope). Events are sourced from the registry's own
-/// per-resource history via `watch_since`, starting at the client's
-/// `resourceVersion`, and filtered to the path's namespace/name scope.
-async fn serve_watch<S>(
-    mut stream: S,
-    registry: &SharedRegistry,
-    req: &http::HttpRequest,
-    mut shutdown: watch::Receiver<bool>,
-) -> std::io::Result<()>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    use cave_home_apiserver_rs::path;
-
-    let rp = match path::parse(&req.path) {
-        Ok(rp) => rp,
-        Err(s) => {
-            let body = format!("watch rejected: {}", s.message);
-            stream
-                .write_all(&http::HttpResponse::text(s.code, body).to_bytes())
-                .await?;
-            return stream.flush().await;
-        }
-    };
-    let gvr = rp.gvr();
-    let mut last_rv = query_param(&req.query, "resourceVersion")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    let ns_filter = rp.is_namespaced().then(|| rp.namespace.clone());
-    let name_filter = rp.is_named().then(|| rp.name.clone());
-
-    // Streaming response head — no Content-Length; frames are chunk-encoded.
-    stream
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n")
-        .await?;
-    stream.flush().await?;
-
-    loop {
-        let events = {
-            let reg = registry.lock().await;
-            reg.watch_since(&gvr, last_rv).unwrap_or_default()
-        };
-        for ev in events {
-            last_rv = last_rv.max(ev.resource_version);
-            if let Some(ns) = &ns_filter {
-                if ev
-                    .object
-                    .pointer("metadata.namespace")
-                    .and_then(cave_home_apiserver_rs::json::Value::as_str)
-                    != Some(ns.as_str())
-                {
-                    continue;
-                }
-            }
-            if let Some(name) = &name_filter {
-                if ev
-                    .object
-                    .pointer("metadata.name")
-                    .and_then(cave_home_apiserver_rs::json::Value::as_str)
-                    != Some(name.as_str())
-                {
-                    continue;
-                }
-            }
-            let frame = watch_event_frame(&ev);
-            // A write error means the client hung up — end the watch quietly.
-            if write_chunk(&mut stream, frame.as_bytes()).await.is_err() {
-                return Ok(());
-            }
-        }
-        tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(250)) => {}
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    break;
-                }
-            }
-        }
-    }
-
-    // Terminating zero-length chunk (best-effort; the peer may already be gone).
-    let _ = stream.write_all(b"0\r\n\r\n").await;
-    let _ = stream.flush().await;
-    Ok(())
-}
-
-/// Render one watch event as a newline-terminated `{"type":..,"object":..}` line.
-fn watch_event_frame(ev: &cave_home_apiserver_rs::registry::WatchEvent) -> String {
-    use cave_home_apiserver_rs::json::{Value, obj};
-    use cave_home_apiserver_rs::registry::WatchEventKind;
-    let kind = match ev.kind {
-        WatchEventKind::Added => "ADDED",
-        WatchEventKind::Modified => "MODIFIED",
-        WatchEventKind::Deleted => "DELETED",
-    };
-    let mut frame =
-        obj([("type", Value::from(kind)), ("object", ev.object.clone())]).to_json_string();
-    frame.push('\n');
-    frame
-}
-
-/// Write one HTTP chunk (`<hex-len>\r\n<bytes>\r\n`) and flush it.
-async fn write_chunk<S: AsyncWrite + Unpin>(stream: &mut S, bytes: &[u8]) -> std::io::Result<()> {
-    stream
-        .write_all(format!("{:x}\r\n", bytes.len()).as_bytes())
-        .await?;
-    stream.write_all(bytes).await?;
-    stream.write_all(b"\r\n").await?;
-    stream.flush().await
 }
 
 /// Spawn the concurrent **supervised** task for one component.
@@ -955,7 +628,7 @@ async fn reconcile_loop(
         let mut reconciler = Reconcile::for_component(component, node);
         let mut ticker = tokio::time::interval(interval);
         let mut now: u64 = 0;
-        log_line(&format!("started {}", component.id()));
+        detail(&format!("started {}", component.id()));
         loop {
             tokio::select! {
                 _ = ticker.tick() => {
@@ -1050,13 +723,13 @@ impl Reconcile {
                     crate::lifecycle::bind_pending_pods(&mut reg, node_name)
                 };
                 if bound > 0 {
-                    log_line(&format!("scheduler: bound {bound} pod(s) to this node"));
+                    detail(&format!("scheduler: bound {bound} pod(s) to this node"));
                 }
             }
             Self::Kubelet { node_name, runtime } => {
                 let ran = runtime.reconcile(registry, node_name).await;
                 if ran > 0 {
-                    log_line(&format!("kubelet: started {ran} pod(s) via the CRI"));
+                    detail(&format!("kubelet: started {ran} pod(s) via the CRI"));
                 }
             }
             Self::Traefik => {
@@ -1162,6 +835,8 @@ mod tests {
     use super::*;
     use crate::config::{ConfigLayer, Layer};
     use cave_home_apiserver_rs::registry::ListOptions;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -1273,9 +948,10 @@ mod tests {
 
     /// The lines of the log that say where the home's own port is.
     fn announced(listener: &TcpListener, asks: bool) -> std::io::Result<Vec<String>> {
-        let mut lines = Vec::new();
-        announce(listener, "http", asks, |line| lines.push(line.to_string()))?;
-        Ok(lines)
+        let lines = std::cell::RefCell::default();
+        let write = |line: &str| Vec::push(&mut lines.borrow_mut(), line.to_string());
+        announce(listener, "http", asks, write, write)?;
+        Ok(lines.into_inner())
     }
 
     /// A socket without an address in the place of a listener: it says that
@@ -1382,7 +1058,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (_tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry, rx, None));
+        let server = tokio::spawn(serve(listener, registry, rx, None, "127.0.0.1"));
 
         let nodes_body = http_get(addr, "/api/v1/nodes").await?;
         assert!(nodes_body.contains("\"kind\":\"NodeList\""), "{nodes_body}");
@@ -1408,6 +1084,8 @@ mod tests {
             reconcile_interval: Duration::from_millis(20),
             device_messaging: None,
             home_core: None,
+            connected_devices: false,
+            page: None,
             #[cfg(feature = "tls")]
             tls: None,
         };
@@ -1595,33 +1273,23 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn query_param_parses_and_detects_watch() -> TestResult {
-        assert_eq!(
-            query_param("watch=true&resourceVersion=8", "resourceVersion"),
-            Some("8")
-        );
-        assert_eq!(query_param("watch=true", "watch"), Some("true"));
-        assert_eq!(query_param("a=1&b=2", "c"), None);
-        let watch_req = http::HttpRequest::parse(b"GET /api/v1/pods?watch=true HTTP/1.1\r\n\r\n")?;
-        assert!(is_watch_request(&watch_req));
-        let plain = http::HttpRequest::parse(b"GET /api/v1/pods HTTP/1.1\r\n\r\n")?;
-        assert!(!is_watch_request(&plain));
-        Ok(())
-    }
-
     #[tokio::test]
     async fn watch_streams_a_created_pod_as_an_added_event() -> TestResult {
         let registry = seeded_registry(&node());
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
 
         // Open a watch on pods starting from the current (empty) history.
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // After the watch is open, create a pod through the same registry.
@@ -1686,12 +1354,17 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let (tx, rx) = watch::channel(false);
-        let server = tokio::spawn(serve(listener, registry.clone(), rx, None));
+        let server = tokio::spawn(serve(listener, registry.clone(), rx, None, "127.0.0.1"));
         let pods = GroupVersionResource::new("", "v1", "pods");
 
         let mut stream = TcpStream::connect(addr).await?;
         stream
-            .write_all(b"GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: t\r\n\r\n")
+            .write_all(
+                format!(
+                    "GET /api/v1/pods?watch=true&resourceVersion=0 HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
             .await?;
 
         // Create, then mutate the pod twice — exactly the create→bind→run shape.
@@ -1772,7 +1445,7 @@ mod tests {
         path: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let mut stream = TcpStream::connect(addr).await?;
-        let req = format!("GET {path} HTTP/1.1\r\nHost: test\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n");
         stream.write_all(req.as_bytes()).await?;
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await?;

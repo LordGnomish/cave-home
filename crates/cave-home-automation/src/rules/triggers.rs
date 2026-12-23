@@ -15,22 +15,22 @@ use super::values::number;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine reacts to.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 8] = [
     "state",
     "numeric_state",
     "time",
     "time_pattern",
     "event",
     "template",
+    "sun",
+    "zone",
 ];
 
 /// The other general kinds of Home Assistant. Nothing here says that the home
 /// starts, and the rest needs parts of a home that rules do not reach yet. The
 /// kinds with a dot (`light.turned_on`) belong to them as well.
-const OTHER_KINDS: [&str; 11] = [
+const OTHER_KINDS: [&str; 9] = [
     "homeassistant",
-    "sun",
-    "zone",
     "mqtt",
     "webhook",
     "tag",
@@ -43,8 +43,9 @@ const OTHER_KINDS: [&str; 11] = [
 
 /// Events no rule here ever gets: the bus keeps the first from those who
 /// listen to everything, the second is that everything itself, and nothing
-/// sends the others.
-const SILENT_EVENTS: [&str; 7] = [
+/// sends the others, which <https://www.home-assistant.io/docs/configuration/events/>
+/// describes. Whoever begins to send one of them takes it off the list.
+const SILENT_EVENTS: [&str; 25] = [
     EVENT_STATE_REPORTED,
     MATCH_ALL,
     EVENT_HASS_START,
@@ -52,6 +53,24 @@ const SILENT_EVENTS: [&str; 7] = [
     "homeassistant_started",
     "homeassistant_final_write",
     "homeassistant_close",
+    "area_registry_updated",
+    "automation_reloaded",
+    "category_registry_updated",
+    "component_loaded",
+    "core_config_updated",
+    "data_entry_flow_progressed",
+    "device_registry_updated",
+    "entity_registry_updated",
+    "floor_registry_updated",
+    "label_registry_updated",
+    "logbook_entry",
+    "repairs_issue_registry_updated",
+    "scene_reloaded",
+    "script_started",
+    "themes_updated",
+    "user_added",
+    "user_removed",
+    "user_updated",
 ];
 
 const OLDER: &[(&str, &str)] = &[("platform", "trigger")];
@@ -154,6 +173,8 @@ impl Reader<'_> {
             "time" => self.time_trigger(node, triggers),
             "time_pattern" => self.time_pattern_trigger(node, triggers),
             "event" => self.event_trigger(node, triggers),
+            "sun" => self.sun_trigger(node, triggers),
+            "zone" => self.zone_trigger(node, triggers),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
                 let milliseconds = self.lasting(&given);

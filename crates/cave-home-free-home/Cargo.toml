@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-free-home — Busch-Jaeger free@home domain model + datapoint engine (topology, function/pairing roles, value codec, command validation, device-kind mapping, EN/DE/TR UX). Pure logic; SysAP REST/WebSocket transport deferred. ADR-011."
+description = "cave-home-free-home — Busch-Jaeger free@home domain model + datapoint engine (topology, function/pairing roles, value codec, command validation, device-kind mapping, EN/DE/TR UX). Pure logic; the way to the access point is in cave-home-freeathome. ADR-011."
 
 [package.metadata.cave-home]
 upstream    = "first-party (free@home public local System Access Point API semantics + HA free@home integration behaviour)"
@@ -14,6 +14,8 @@ port-method = "spec-based"
 adr         = "ADR-011"
 
 [dependencies]
+# The configuration of a whole house is one JSON text.
+serde_json = "1"
 
 [dev-dependencies]
 

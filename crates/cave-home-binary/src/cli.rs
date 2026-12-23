@@ -29,6 +29,8 @@ pub enum Command {
         role: ServeRole,
         flags: Box<ConfigLayer>,
     },
+    /// Show what the devices of the home are called in its rules.
+    Devices { flags: Box<ConfigLayer> },
     /// Look for mistakes in the rules of the home without starting anything:
     /// in `file`, or in the one in the data folder.
     CheckAutomations {
@@ -149,7 +151,8 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "server" | "serve" => parse_serve(ServeRole::Server, rest),
         "agent" => parse_serve(ServeRole::Agent, rest),
         "etcd" => parse_serve(ServeRole::Etcd, rest),
-        "check-automations" => parse_check_automations(rest),
+        "devices" => parse_look(rest, Look::AtDevices),
+        "check-automations" => parse_look(rest, Look::AtRules),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -225,9 +228,9 @@ enum FlagParse {
 }
 
 /// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-bind/
-/// --device-port/--log-level` flags used by both `run` and the K3s-style
-/// `server/agent/etcd` commands, and `--plan`, which only `run` has.
-/// `command` is also the topic of its help page.
+/// --device-port/--portal-bind/--portal-port/--log-level` flags used by both
+/// `run` and the K3s-style `server/agent/etcd` commands, and `--plan`, which
+/// only `run` has. `command` is also the topic of its help page.
 fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut plan = false;
@@ -251,6 +254,8 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
             "--port" => flags.bind_port = Some(take_port(&mut it, arg)?),
             "--device-bind" => flags.device_addr = Some(take(&mut it, arg)?),
             "--device-port" => flags.device_port = Some(take_port(&mut it, arg)?),
+            "--portal-bind" => flags.portal_addr = Some(take(&mut it, arg)?),
+            "--portal-port" => flags.portal_port = Some(take_port(&mut it, arg)?),
             "--log-level" => {
                 let v = take(&mut it, arg)?;
                 let lvl = LogLevel::from_str_ci(&v).ok_or_else(|| ParseError::BadValue {
@@ -269,29 +274,42 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
     Ok(FlagParse::Flags { flags, plan })
 }
 
-/// One file, or none, and `--data-dir`, which is that of `run`.
-fn parse_check_automations(rest: &[String]) -> Result<Command, ParseError> {
+/// What a command looks at that needs no running home.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    AtDevices,
+    /// In a file of its own, if one is named.
+    AtRules,
+}
+
+/// `--data-dir`, which is that of `run`, and one file or none for the rules.
+fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut file = None;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
+                let topic = match look {
+                    Look::AtDevices => "devices",
+                    Look::AtRules => "check-automations",
+                };
                 return Ok(Command::Help {
-                    topic: Some("check-automations".to_string()),
+                    topic: Some(topic.to_string()),
                 });
             }
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if file.is_none() => file = Some(other.to_string()),
+            other if look == Look::AtRules && file.is_none() => file = Some(other.to_string()),
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    Ok(Command::CheckAutomations {
-        file,
-        flags: Box::new(flags),
+    let flags = Box::new(flags);
+    Ok(match look {
+        Look::AtDevices => Command::Devices { flags },
+        Look::AtRules => Command::CheckAutomations { file, flags },
     })
 }
 
@@ -383,8 +401,8 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str =
-    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+const NAME: &str = "    --name <name>        a name for this home (letters, numbers, dashes): the
+                         page of your home does not show it yet
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -393,16 +411,23 @@ const KIND_AND_DATA: &str =
 ";
 const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
                          unless you say otherwise: only programs on this
-                         computer reach it)
+                         computer reach it, and no web page)
     --port <number>      the network port of your home itself (6443 unless you
                          say otherwise)
 ";
-const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
+const DEVICES_PAGE_AND_DETAIL: &str = "    --device-bind <address>
                          the network address your devices connect to (0.0.0.0
                          unless you say otherwise: every address of this
                          computer)
     --device-port <number>
                          the network port your devices connect to (1883 unless
+                         you say otherwise)
+    --portal-bind <address>
+                         the network address of the page of your home (0.0.0.0
+                         unless you say otherwise: every address of this
+                         computer)
+    --portal-port <number>
+                         the network port of the page of your home (8123 unless
                          you say otherwise)
     --log-level <level>  how much detail to record: error, warn, info, debug or
                          trace (warn unless you say otherwise)
@@ -412,8 +437,8 @@ const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
 /// devices and write nothing.
 const NO_DIFFERENCE: &str =
     "  The other options of `cave-home server` are accepted and make no difference
-  here: `--role`, `--data-dir`, `--device-bind`, `--device-port` and
-  `--log-level`.
+  here: `--role`, `--data-dir`, `--device-bind`, `--device-port`,
+  `--portal-bind`, `--portal-port` and `--log-level`.
 ";
 
 /// The page of a command that starts something in a K3s-style role. Who looks
@@ -428,11 +453,12 @@ cave-home server — start your home as a server node
   This is `cave-home run` under the name for people who know clusters;
   `cave-home serve` is one more name for it. It starts the apiserver, on the
   port of your home itself, the control plane, the parts of a worker node
-  and, unless the role is ml, the port for your devices. What the apiserver
-  holds is not written to disk yet: it is gone when the program ends.
+  and, unless the role is ml, the port for your devices. Only a hub has the
+  page of your home. What the apiserver holds is not written to disk yet: it
+  is gone when the program ends.
 
   Options:
-{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}"
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}"
         ),
         ServeRole::Agent => format!(
             "\
@@ -450,7 +476,8 @@ cave-home agent — start the parts of a worker node
 cave-home etcd — start a server node without the port for your devices
 
   It is not a datastore of its own yet: it starts what `cave-home server`
-  starts, without the port for your devices.
+  starts, without the port for your devices, without your rules and
+  without the page of your home.
 
   Options:
 {NAME}{OWN_PORT}
@@ -459,32 +486,54 @@ cave-home etcd — start a server node without the port for your devices
     }
 }
 
-/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
-/// the top-level overview. Pure: returns the string, never prints.
-#[must_use]
-pub fn help_text(topic: Option<&str>) -> String {
-    match topic {
-        Some("run") => format!(
-            "\
+/// The page of the command that starts the home, for the household.
+fn run_page() -> String {
+    format!(
+        "\
 cave-home run — start your home
 
   This keeps your home running until you press Ctrl-C: leave it running.
 
-  Your devices can connect to your home and reach one another through it.
-  They need the name and the password in the file device-sign-in.txt: the
-  first start puts it in the data folder.
+  Your family opens the page of your home on a phone, a tablet or a
+  computer. Your home says where it is when it has started. The name and the
+  password for it are in the file portal-sign-in.txt.
+
+  Lamps, plugs and switches with Tasmota appear on the page as soon as they
+  connect to your home. The name and the password for them are in the file
+  device-sign-in.txt. The first start puts both files in the data folder.
 
   Your home follows the rules you write for it: `cave-home help
-  check-automations` says in which file. No device takes part in them yet.
-  Cameras, voice control and the dashboard are not ready yet.
+  check-automations` says in which file. Cameras and voice control are not
+  ready yet.
 
   Options:
-{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
                          start nothing
 "
-        ),
-        Some("check-automations") => format!(
-            "\
+    )
+}
+
+/// The page about what the devices are called in a rule.
+const DEVICES_PAGE: &str = "\
+cave-home devices — show what your devices are called in your rules
+
+  In a rule every device has a name that never changes, light.porch for
+  example. Your home chooses it when the device connects for the first time.
+  This command lists these names, each with the name and the room you see on
+  the page of your home.
+
+  It changes nothing, and your home can keep running. Its files are for the
+  user it runs as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
+/// The page about the rules of the home.
+fn rules_page() -> String {
+    format!(
+        "\
 cave-home check-automations [file] — look for mistakes in your rules
 
   Your home follows the rules in the file {RULES} in its data
@@ -493,8 +542,12 @@ cave-home check-automations [file] — look for mistakes in your rules
 
   This command reads them in the same way and says what you have to change,
   with the line and the rule. It changes nothing, and your home can keep
-  running. It cannot say whether your home has the devices in the rules: the
-  log says that when your home starts.
+  running. The rules are for the user it runs as: if the system started your
+  home, put `sudo` in front.
+
+  It cannot say whether your home has the devices in the rules: the log says
+  that when your home starts, and `cave-home devices` shows what they are
+  called.
 
   It ends with a failing exit code if there is a mistake or no file.
 
@@ -502,7 +555,17 @@ cave-home check-automations [file] — look for mistakes in your rules
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise), if you name no file
 "
-        ),
+    )
+}
+
+/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
+/// the top-level overview. Pure: returns the string, never prints.
+#[must_use]
+pub fn help_text(topic: Option<&str>) -> String {
+    match topic {
+        Some("run") => run_page(),
+        Some("devices") => DEVICES_PAGE.to_string(),
+        Some("check-automations") => rules_page(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -538,8 +601,8 @@ cave-home node — work with the parts of your home
 cave-home backup [folder] — save a copy of your home's settings and history
 
   Not ready yet: for now this command only says so, and makes no copy.
-  Until then you can copy the data folder of your home yourself: the
-  sign-in for your devices is in it.
+  Until then you can copy the data folder of your home yourself: both
+  sign-ins are in it.
 "
         .to_string(),
         Some("restore") => "\
@@ -559,6 +622,7 @@ cave-home — your home, in one place
 
   What you can do:
     run                start your home and keep it running
+    devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
     config check       make sure your settings are valid
     config show        print your settings
@@ -653,6 +717,8 @@ mod tests {
             ["--port", "4001"],
             ["--device-bind", "127.0.0.3"],
             ["--device-port", "4002"],
+            ["--portal-bind", "127.0.0.4"],
+            ["--portal-port", "4003"],
             ["--log-level", "debug"],
         ];
         for [option, value] in options {
@@ -884,6 +950,33 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_are_those_of_the_home_in_the_data_folder() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        let command = |flags: &ConfigLayer| Command::Devices {
+            flags: Box::new(flags.clone()),
+        };
+        assert_eq!(parse(&argv(&["devices"]))?, command(&flags));
+        flags.data_dir = Some("/srv/ch".to_string());
+        let line = ["devices", "--data-dir", "/srv/ch"];
+        assert_eq!(parse(&argv(&line))?, command(&flags));
+
+        let refused = |arguments: &[&str]| parse(&argv(&[&["devices"], arguments].concat())).err();
+        assert_eq!(
+            refused(&["lamp"]),
+            Some(ParseError::UnexpectedArgument("lamp".to_string()))
+        );
+        assert_eq!(
+            refused(&["--port", "4001"]),
+            Some(ParseError::UnknownFlag("--port".to_string()))
+        );
+        assert_eq!(
+            refused(&["--data-dir"]),
+            Some(ParseError::MissingValue("--data-dir".to_string()))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn node_list_and_join_parse() -> TestResult {
         assert_eq!(parse(&argv(&["node", "list"]))?, Command::NodeList);
         assert_eq!(
@@ -998,6 +1091,7 @@ mod tests {
         let topics = [
             None,
             Some("run"),
+            Some("devices"),
             Some("status"),
             Some("config"),
             Some("node"),
@@ -1042,6 +1136,7 @@ mod tests {
         }
         for command in [
             "run",
+            "devices",
             "check-automations",
             "config check",
             "config show",
@@ -1059,7 +1154,7 @@ mod tests {
             let page = help_text(Some(topic));
             assert!(page.contains("Not ready yet"), "{page}");
         }
-        for topic in ["run", "check-automations", "config", "version"] {
+        for topic in ["run", "devices", "check-automations", "config", "version"] {
             let page = help_text(Some(topic));
             assert!(!page.contains("Not ready yet"), "{page}");
         }
@@ -1132,6 +1227,41 @@ mod tests {
     }
 
     #[test]
+    fn the_place_of_the_page_is_an_option_of_every_start() -> TestResult {
+        for command in ["run", "server", "serve", "agent", "etcd"] {
+            let line = [
+                command,
+                "--portal-bind",
+                "127.0.0.4",
+                "--portal-port",
+                "4123",
+            ];
+            let expected = ConfigLayer {
+                portal_addr: Some("127.0.0.4".to_string()),
+                portal_port: Some(4123),
+                ..ConfigLayer::empty(Layer::Flags)
+            };
+            assert_eq!(flags_of(&line)?, expected, "{command}");
+        }
+        for option in ["--portal-bind", "--portal-port"] {
+            assert_eq!(
+                parse(&argv(&["run", option])).err(),
+                Some(ParseError::MissingValue(option.to_string()))
+            );
+        }
+        for value in ["", "page", "-1", "65536"] {
+            assert_eq!(
+                parse(&argv(&["run", "--portal-port", value])).err(),
+                Some(ParseError::BadValue {
+                    flag: "--portal-port".to_string(),
+                    value: value.to_string()
+                })
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_help_explains_the_address_for_the_devices() {
         let help = help_text(Some("run"));
         assert!(help.contains("--device-bind <address>"), "{help}");
@@ -1162,6 +1292,11 @@ mod tests {
             (
                 "--device-port",
                 defaults.device_port.map(|port| port.to_string()),
+            ),
+            ("--portal-bind", defaults.portal_addr),
+            (
+                "--portal-port",
+                defaults.portal_port.map(|port| port.to_string()),
             ),
             (
                 "--log-level",
@@ -1199,6 +1334,8 @@ mod tests {
             "--port",
             "--device-bind",
             "--device-port",
+            "--portal-bind",
+            "--portal-port",
             "--log-level",
         ];
         for topic in ["server", "serve"] {
@@ -1211,7 +1348,14 @@ mod tests {
     /// An option four columns from the left, what it is about in the 26th.
     #[test]
     fn the_options_stand_in_columns() -> TestResult {
-        for topic in ["run", "check-automations", "server", "agent", "etcd"] {
+        for topic in [
+            "run",
+            "devices",
+            "check-automations",
+            "server",
+            "agent",
+            "etcd",
+        ] {
             let page = help_text(Some(topic));
             let (_, options) = page.split_once("Options:\n").ok_or("no options")?;
             for line in options.lines().take_while(|line| !line.is_empty()) {
@@ -1230,11 +1374,20 @@ mod tests {
         for (topic, not_done) in [
             ("agent", "does not join another home yet"),
             ("etcd", "without the port for your devices"),
+            ("etcd", "without the page of your home"),
         ] {
             let page = help_text(Some(topic));
             assert!(page.contains(not_done), "{page}");
             assert_eq!(options_on(&page), ["--name", "--bind", "--port"], "{page}");
-            for option in ["--role", "--data-dir", "--device-bind", "--device-port"] {
+            for option in [
+                "--role",
+                "--data-dir",
+                "--device-bind",
+                "--device-port",
+                "--portal-bind",
+                "--portal-port",
+                "--log-level",
+            ] {
                 assert!(page.contains(&format!("`{option}`")), "{option}: {page}");
             }
         }
@@ -1242,8 +1395,9 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 17] = [
+        let commands: [(&[&str], &str); 18] = [
             (&["run"], "run"),
+            (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
             (&["server"], "server"),
@@ -1283,6 +1437,7 @@ mod tests {
         for topic in [
             None,
             Some("run"),
+            Some("devices"),
             Some("check-automations"),
             Some("server"),
             Some("agent"),
@@ -1309,31 +1464,42 @@ mod tests {
         Ok(())
     }
 
-    /// The program has no cameras, no voice control and no dashboard yet
-    /// (`crate::server::starts`), and nothing connects a device with the rules.
+    /// The program has no cameras and no voice control yet
+    /// (`crate::server::starts`).
     #[test]
     fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {
         let page = help_text(Some("run"));
         let (intro, _) = page.split_once("Options:").ok_or("no options")?;
         let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
         for sentence in intro.split(". ") {
-            let missing = ["camera", "voice", "dashboard", "light"]
+            let missing = ["camera", "voice"]
                 .iter()
                 .any(|part| sentence.to_ascii_lowercase().contains(part));
             assert!(!missing || sentence.contains("not ready yet"), "{sentence}");
         }
-        // What there is: devices reach one another with the sign-in, and the
-        // home follows rules.
-        assert!(intro.contains(crate::sign_in::FILE_NAME), "{intro}");
-        assert!(intro.contains("follows the rules"), "{intro}");
-        assert!(
-            intro.contains("No device takes part in them yet"),
-            "{intro}"
-        );
-        assert!(
-            intro.contains("`cave-home help check-automations`"),
-            "{intro}"
-        );
+        // What there is: the page and its sign-in, the devices and theirs, and
+        // the rules.
+        for expected in [
+            "the page of your home",
+            "portal-sign-in.txt",
+            "Tasmota",
+            crate::sign_in::FILE_NAME,
+            "follows the rules",
+            "`cave-home help check-automations`",
+        ] {
+            assert!(intro.contains(expected), "{expected}: {intro}");
+        }
+        Ok(())
+    }
+
+    /// Until the page shows it, nobody is to wonder why it does not.
+    #[test]
+    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let text = about(&page, "--name").ok_or("not explained")?;
+            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+        }
         Ok(())
     }
 
@@ -1348,6 +1514,8 @@ mod tests {
             "when it starts",
             "changes nothing",
             "failing exit code",
+            "`cave-home devices`",
+            "put `sudo` in front",
         ] {
             assert!(words.contains(expected), "{expected}: {page}");
         }

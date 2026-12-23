@@ -7,11 +7,15 @@
 
 pub mod conditions;
 pub mod engine;
+pub mod places;
+pub(crate) mod rule;
 pub mod triggers;
 pub(crate) mod watch;
 
 pub use conditions::Condition;
-pub use engine::{Automation, AutomationConfig, AutomationEngine, AutomationHandle};
+pub use engine::{
+    Automation, AutomationConfig, AutomationEngine, AutomationHandle, EVENT_AUTOMATION_TRIGGERED,
+};
 pub use triggers::Trigger;
 
 // Re-export script Action so the prelude is complete.

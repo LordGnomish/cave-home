@@ -1,10 +1,10 @@
 //! Notification priority — how loudly a message asks for attention.
 //!
 //! Five levels, ordered least → most urgent. The ordering is the whole point:
-//! a subscriber sets a *minimum* priority (see [`crate::route`]) and only
+//! a subscriber sets a *minimum* priority (see [`crate::route`](mod@crate::route)) and only
 //! messages at or above it get through. The numeric mapping (1..=5) mirrors the
 //! ntfy-class priority convention, but the type — and its grandma-friendly
-//! labels — is first-party (ADR-021): no upstream source was read.
+//! labels — is first-party (ADR-021).
 
 /// How urgent a notification is, ordered least → most urgent.
 ///

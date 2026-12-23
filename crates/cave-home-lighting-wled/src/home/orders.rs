@@ -108,14 +108,17 @@ impl Way {
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        let wanted = match command {
-            Command::TurnOn { brightness } => Wanted {
-                on: true,
-                brightness,
-                ..Wanted::default()
-            },
-            Command::TurnOff => Wanted::default(),
-        };
-        Box::pin(async move { Ok(self.ask(Wish::Light(wanted)).await?) })
+        Box::pin(async move {
+            let wanted = match command {
+                Command::TurnOn(on) => Wanted {
+                    on: true,
+                    brightness: on.brightness,
+                    ..Wanted::default()
+                },
+                Command::TurnOff(_) => Wanted::default(),
+                _ => return Err(ControlError::NotSupported),
+            };
+            Ok(self.ask(Wish::Light(wanted)).await?)
+        })
     }
 }

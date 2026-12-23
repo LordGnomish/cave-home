@@ -5,6 +5,7 @@
 //! `components/switch/__init__.py`, `components/homeassistant/__init__.py`.
 
 use crate::support::{Scratch, TestError, TestResult, attributes, entity, notes, within};
+use cave_home_hub::command::TurnOn;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Event, HassError, Home, ListenerHandle,
 };
@@ -16,13 +17,14 @@ use tokio::sync::Barrier;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Switch on, as the device likes.
-const ON: Command = Command::TurnOn { brightness: None };
+const ON: Command = Command::ON;
 
 /// Switch on with `brightness`, which is not 0.
-const fn on(brightness: u8) -> Command {
-    Command::TurnOn {
+fn on(brightness: u8) -> Command {
+    Command::TurnOn(TurnOn {
         brightness: NonZeroU8::new(brightness),
-    }
+        ..TurnOn::default()
+    })
 }
 
 /// Call `service`, `light.turn_on` say, with `data`.
@@ -83,7 +85,7 @@ async fn a_service_asks_the_device_and_the_state_follows_its_report() -> TestRes
     assert!(home.states().is_state(&lamp, "on"));
 
     call(&home, "light.turn_off", data()).await?;
-    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    assert_eq!(since(&mut asked), [Command::OFF]);
     assert!(home.states().is_state(&lamp, "on"));
     Ok(())
 }
@@ -105,7 +107,7 @@ async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
         call(&home, &toggle, data()).await?;
         // The report of that is still on its way.
         call(&home, &toggle, data()).await?;
-        assert_eq!(since(&mut asked), [Command::TurnOff, Command::TurnOff]);
+        assert_eq!(since(&mut asked), [Command::OFF, Command::OFF]);
         home.report(&id, "off", Attributes::new())?;
         call(&home, &toggle, data()).await?;
         assert_eq!(since(&mut asked), [ON]);
@@ -118,7 +120,7 @@ async fn a_toggle_goes_by_the_state_the_device_has_reported() -> TestResult {
     assert_eq!(since(&mut asked), [on(40)]);
     home.report("light.thing", "on", attributes([("brightness", json!(40))]))?;
     call(&home, "light.toggle", data()).await?;
-    assert_eq!(since(&mut asked), [Command::TurnOff]);
+    assert_eq!(since(&mut asked), [Command::OFF]);
     Ok(())
 }
 
@@ -139,9 +141,9 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         ("brightness", json!(256), on(255)),
         ("brightness", json!(1e300), on(255)),
         ("brightness", json!(12.9), on(12)),
-        ("brightness", json!(0.9), Command::TurnOff),
-        ("brightness", json!(0), Command::TurnOff),
-        ("brightness", json!(-5), Command::TurnOff),
+        ("brightness", json!(0.9), Command::OFF),
+        ("brightness", json!(0), Command::OFF),
+        ("brightness", json!(-5), Command::OFF),
         ("brightness_pct", json!(100), on(255)),
         ("brightness_pct", json!(90), on(230)),  // 229.5
         ("brightness_pct", json!(70), on(178)),  // 178.5
@@ -149,13 +151,13 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         ("brightness_pct", json!(30), on(76)),   // 76.5
         ("brightness_pct", json!(33.3), on(85)), // 84.915
         ("brightness_pct", json!(1), on(3)),     // 2.55
-        ("brightness_pct", json!(0.1), Command::TurnOff),
-        ("brightness_pct", json!(0), Command::TurnOff),
+        ("brightness_pct", json!(0.1), Command::OFF),
+        ("brightness_pct", json!(0), Command::OFF),
         // `vol.Coerce` takes text with a number in it, as a file has it when
         // the number is in quotes.
         ("brightness", json!("128"), on(128)),
         ("brightness", json!(" 300 "), on(255)),
-        ("brightness", json!("0"), Command::TurnOff),
+        ("brightness", json!("0"), Command::OFF),
         ("brightness_pct", json!("50"), on(128)),
         ("brightness_pct", json!("33.3"), on(85)),
     ];
@@ -163,7 +165,11 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         let data = json!({ "entity_id": lamp.as_str(), name: value });
         for service in ["light.turn_on", "light.toggle"] {
             call(&home, service, data.clone()).await?;
-            assert_eq!(since(&mut asked), [expected], "{service} {data}");
+            assert_eq!(
+                since(&mut asked),
+                std::slice::from_ref(&expected),
+                "{service} {data}"
+            );
         }
     }
     Ok(())
@@ -220,11 +226,6 @@ async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult
             json!({ "entity_id": "light.lamp", "brightness": 5, "brightness_pct": 5 }),
         ),
         ("light.turn_on", with("colour", json!("red"))),
-        // Home Assistant has these. This home does not yet, and says so.
-        ("light.turn_on", with("transition", json!(2))),
-        ("light.turn_on", with("rgb_color", json!([1, 2, 3]))),
-        ("light.turn_on", json!({ "area_id": "kitchen" })),
-        ("light.turn_on", with("device_id", json!("1"))),
         ("light.turn_off", with("brightness", json!(5))),
         (
             "switch.turn_on",
@@ -246,9 +247,9 @@ async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult
         assert_eq!(heard.try_iter().count(), 0, "{service} {data}");
     }
     // It says what it does not take.
-    let refused = call(&home, "light.turn_on", with("transition", json!(2))).await;
+    let refused = call(&home, "light.turn_on", with("profile", json!("relax"))).await;
     let message = refused.err().ok_or("it was called")?.to_string();
-    assert!(message.contains("`transition`"), "{message}");
+    assert!(message.contains("`profile`"), "{message}");
     Ok(())
 }
 
@@ -308,7 +309,7 @@ async fn what_is_not_there_is_left_out_and_the_others_are_asked() -> TestResult 
         let expected = if ids == json!(named[..4]) {
             vec![]
         } else {
-            vec![ON, ON, Command::TurnOff]
+            vec![ON, ON, Command::OFF]
         };
         assert_eq!(since(&mut lamp), expected, "{ids}");
     }
@@ -446,14 +447,10 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
         "light.ghost",
         "homeassistant.home",
     ];
-    for (service, expected) in [
-        ("turn_on", ON),
-        ("toggle", ON),
-        ("turn_off", Command::TurnOff),
-    ] {
+    for (service, expected) in [("turn_on", ON), ("toggle", ON), ("turn_off", Command::OFF)] {
         let general = format!("homeassistant.{service}");
         call(&home, &general, json!({ "entity_id": ids })).await?;
-        assert_eq!(since(&mut lamp), [expected]);
+        assert_eq!(since(&mut lamp), std::slice::from_ref(&expected));
         assert_eq!(since(&mut plug), [expected]);
         let calls: Vec<(String, Value)> = heard.try_iter().collect();
         let passed_on = [
@@ -484,6 +481,119 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
     Ok(())
 }
 
+const SERVICES: &[&str] = &[
+    "alarm_control_panel.alarm_arm_away",
+    "alarm_control_panel.alarm_arm_home",
+    "alarm_control_panel.alarm_arm_night",
+    "alarm_control_panel.alarm_arm_vacation",
+    "alarm_control_panel.alarm_disarm",
+    "alarm_control_panel.alarm_trigger",
+    "button.press",
+    "climate.set_fan_mode",
+    "climate.set_humidity",
+    "climate.set_hvac_mode",
+    "climate.set_preset_mode",
+    "climate.set_swing_horizontal_mode",
+    "climate.set_swing_mode",
+    "climate.set_temperature",
+    "climate.toggle",
+    "climate.turn_off",
+    "climate.turn_on",
+    "cover.close_cover",
+    "cover.close_cover_tilt",
+    "cover.open_cover",
+    "cover.open_cover_tilt",
+    "cover.set_cover_position",
+    "cover.set_cover_tilt_position",
+    "cover.stop_cover",
+    "cover.stop_cover_tilt",
+    "cover.toggle",
+    "cover.toggle_cover_tilt",
+    "date.set_value",
+    "datetime.set_value",
+    "fan.decrease_speed",
+    "fan.increase_speed",
+    "fan.oscillate",
+    "fan.set_direction",
+    "fan.set_percentage",
+    "fan.set_preset_mode",
+    "fan.toggle",
+    "fan.turn_off",
+    "fan.turn_on",
+    "homeassistant.toggle",
+    "homeassistant.turn_off",
+    "homeassistant.turn_on",
+    "humidifier.set_humidity",
+    "humidifier.set_mode",
+    "humidifier.toggle",
+    "humidifier.turn_off",
+    "humidifier.turn_on",
+    "lawn_mower.dock",
+    "lawn_mower.pause",
+    "lawn_mower.start_mowing",
+    "light.toggle",
+    "light.turn_off",
+    "light.turn_on",
+    "lock.lock",
+    "lock.open",
+    "lock.unlock",
+    "media_player.clear_playlist",
+    "media_player.join",
+    "media_player.media_next_track",
+    "media_player.media_pause",
+    "media_player.media_play",
+    "media_player.media_play_pause",
+    "media_player.media_previous_track",
+    "media_player.media_seek",
+    "media_player.media_stop",
+    "media_player.play_media",
+    "media_player.repeat_set",
+    "media_player.select_sound_mode",
+    "media_player.select_source",
+    "media_player.shuffle_set",
+    "media_player.toggle",
+    "media_player.turn_off",
+    "media_player.turn_on",
+    "media_player.unjoin",
+    "media_player.volume_down",
+    "media_player.volume_mute",
+    "media_player.volume_set",
+    "media_player.volume_up",
+    "number.set_value",
+    "scene.turn_on",
+    "select.select_first",
+    "select.select_last",
+    "select.select_next",
+    "select.select_option",
+    "select.select_previous",
+    "siren.toggle",
+    "siren.turn_off",
+    "siren.turn_on",
+    "switch.toggle",
+    "switch.turn_off",
+    "switch.turn_on",
+    "text.set_value",
+    "time.set_value",
+    "update.install",
+    "vacuum.clean_spot",
+    "vacuum.locate",
+    "vacuum.pause",
+    "vacuum.return_to_base",
+    "vacuum.set_fan_speed",
+    "vacuum.start",
+    "vacuum.stop",
+    "valve.close_valve",
+    "valve.open_valve",
+    "valve.set_valve_position",
+    "valve.stop_valve",
+    "valve.toggle",
+    "water_heater.set_away_mode",
+    "water_heater.set_operation_mode",
+    "water_heater.set_temperature",
+    "water_heater.turn_off",
+    "water_heater.turn_on",
+];
+
 #[tokio::test]
 async fn these_are_the_services_of_a_home() -> TestResult {
     let scratch = Scratch::new()?;
@@ -494,17 +604,6 @@ async fn these_are_the_services_of_a_home() -> TestResult {
         .flat_map(|(domain, services)| services.keys().map(move |name| format!("{domain}.{name}")))
         .collect();
     names.sort();
-    let expected = [
-        "homeassistant.toggle",
-        "homeassistant.turn_off",
-        "homeassistant.turn_on",
-        "light.toggle",
-        "light.turn_off",
-        "light.turn_on",
-        "switch.toggle",
-        "switch.turn_off",
-        "switch.turn_on",
-    ];
-    assert_eq!(names, expected);
+    assert_eq!(names, SERVICES);
     Ok(())
 }

@@ -4,8 +4,8 @@
 //! A person writes them in [`FILE_NAME`] in the data folder, in the format of
 //! Home Assistant that [`cave_home_automation::rules`] reads. [`follow`] has
 //! the running home do what they say, once at every start: what changes in
-//! the file counts from the next start on. [`check`] reads a file in the same
-//! way without a home.
+//! the file counts from the next start on. [`rest`] ends that before the home
+//! stops. [`check`] reads a file in the same way without a home.
 //!
 //! # A mistake in the file
 //!
@@ -22,20 +22,26 @@
 //!
 //! # What the home does not have
 //!
-//! That a rule names an entity the home does not know is no mistake in the
-//! file: a lamp can come later. The home follows the rule, and the log says
-//! once what is missing.
+//! That a rule names an entity or a room the home does not know is no mistake
+//! in the file: a lamp can come later. The home follows the rule, and the log
+//! says once what is missing. An action that is for another kind of device
+//! than the one it names does nothing, whatever comes later: that is said by
+//! [`check`] as well, which knows no home.
 
 mod missing;
 
+use cave_home_automation::automation::AutomationEngine;
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
+use cave_home_automation::{EventBus, InMemoryEventBus, ServiceRegistry, StateMachine};
 use cave_home_hub::{Home, Refused};
 use missing::Missing;
 use std::fmt::{self, Write as _};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::runtime::Builder;
 
 /// The name of the file in the data folder, the one it has in Home Assistant.
 pub const FILE_NAME: &str = "automations.yaml";
@@ -59,7 +65,9 @@ pub enum RulesError {
     Missing { path: PathBuf },
     /// Something else has its name, a folder say.
     NoFile { path: PathBuf },
-    /// The file is there and cannot be read.
+    /// The file is there, and its permissions keep the home out.
+    Closed { path: PathBuf },
+    /// The file is there and cannot be read for another reason.
     Unreadable { path: PathBuf, reason: io::Error },
     /// The text has another encoding, which shows in this line first.
     OtherEncoding { path: PathBuf, line: usize },
@@ -85,6 +93,12 @@ impl fmt::Display for RulesError {
                 "`{}` is not a file — move it away, and write the rules of your home in a file \
                  with this name",
                 path.display()
+            ),
+            Self::Closed { path } => write!(
+                f,
+                "`{}` is closed to the user your home runs as — `sudo chmod a+r {}` opens it",
+                path.display(),
+                typed(path)
             ),
             Self::Unreadable { path, reason } => write!(
                 f,
@@ -114,6 +128,30 @@ impl fmt::Display for RulesError {
 }
 
 impl std::error::Error for RulesError {}
+
+/// `command` for the person who reads the log. When that is not a terminal, the
+/// system has started the home, as a user of its own, and its files are closed
+/// to the person.
+fn by_hand(command: &str) -> String {
+    by_hand_in(io::stdout().is_terminal(), command)
+}
+
+fn by_hand_in(is_a_terminal: bool, command: &str) -> String {
+    let sudo = if is_a_terminal { "" } else { "sudo " };
+    format!("`{sudo}{command}`")
+}
+
+/// `path` as it is typed in a command: in quotes if it has more than letters,
+/// digits and what is as harmless in there.
+fn typed(path: &Path) -> String {
+    let path = path.display().to_string();
+    let is_harmless = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    if path.chars().all(is_harmless) {
+        path
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
 
 /// The name of the file at `path`, without its folder.
 fn name(path: &Path) -> std::path::Display<'_> {
@@ -167,9 +205,9 @@ pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, mut log: L) {
             verdict(&path, &followed, &copy)
         }
         Err(RulesError::Missing { path }) if is_there(&copy) => format!(
-            "your home follows no rules: there is no file {} — those it had before are in {}",
+            "your home follows no rules: there is no file {} — {}",
             path.display(),
-            copy.display()
+            back_from(&copy, &path)
         ),
         Err(RulesError::Missing { path }) => format!(
             "your home follows no rules yet: it looks for them in {}",
@@ -180,10 +218,11 @@ pub fn follow<L: FnMut(&str)>(home: &Home, data_dir: &Path, mut log: L) {
                 log(line);
             }
             format!(
-                "your home follows {} until {1} is all right — correct it, check it with \
-                 `cave-home check-automations {1}`, and start your home again",
+                "your home follows {} until {} is all right — correct it, check it with {}, and \
+                 start your home again",
                 before(home, &copy, &mut log),
-                path.display()
+                path.display(),
+                by_hand(&format!("cave-home check-automations {}", typed(&path)))
             )
         }
     };
@@ -215,30 +254,63 @@ fn before<L: FnMut(&str)>(home: &Home, copy: &Path, log: &mut L) -> String {
     "no rules".to_owned()
 }
 
+/// Have `home` follow no rule any more, because it is about to stop.
+///
+/// What is heard of its devices from now on comes from the stop, and is no
+/// reason to switch anything. What a rule has begun goes on until the home
+/// stops.
+pub fn rest(home: &Home) {
+    let automations = home.automations();
+    for rule in automations.list() {
+        let _ = automations.remove(&rule.config.id);
+    }
+}
+
 /// What `cave-home check-automations` says about the file at `path`.
 ///
-/// The file is read as [`follow`] reads it, and nothing is changed, so a home
-/// can be running meanwhile. What that home does not have is not known here.
+/// The file is read as [`follow`] reads it, an engine is asked as the one of a
+/// home is, and nothing is changed, so a home can be running meanwhile. What
+/// that home does not have is not known here.
 ///
 /// # Errors
-/// What it says about a file whose rules the home would not follow.
+/// What it says about a file whose rules the home would not follow, or that has
+/// one that would do nothing.
 pub fn check(path: &Path) -> Result<String, String> {
-    let (_, file) = read(path).map_err(|error| {
-        let mut said = error.to_string();
-        if !matches!(error, RulesError::Missing { .. }) {
-            let _ = write!(
-                said,
-                "\nyour home would follow none of the rules in {}",
-                path.display()
-            );
-        }
-        said
+    let read = read(path).and_then(|(_, file)| {
+        would_be_taken(path, &file.rules)?;
+        Ok(file)
+    });
+    let file = read.map_err(|error| match error {
+        RulesError::Missing { .. } => error.to_string(),
+        // Whoever asks is somebody else than the home.
+        RulesError::Closed { path } => format!(
+            "the rules in `{}` are for the user your home runs as: put `sudo` in front of this \
+             command",
+            path.display()
+        ),
+        error => format!(
+            "{error}\nyour home would follow none of the rules in {}",
+            path.display()
+        ),
     })?;
     let mut said = String::new();
     for note in &file.notes {
         let _ = writeln!(said, "{}: {note}", name(path));
     }
     let (on, off) = on_and_off(&file.rules);
+    let in_vain = missing::in_every_home(&file.rules);
+    if !in_vain.is_empty() {
+        for what in in_vain.iter().take(MOST_MISSING) {
+            let _ = writeln!(said, "{}, {what}", name(path));
+        }
+        let _ = write!(
+            said,
+            "your home would follow {} from {}, and part of that would do nothing",
+            count(on),
+            path.display()
+        );
+        return Err(said);
+    }
     let _ = write!(said, "{} is all right: {}", path.display(), count(on));
     if off > 0 {
         let _ = write!(said, ", and {}", turned_off(off));
@@ -276,9 +348,12 @@ fn read(path: &Path) -> Result<(String, RuleFile), RulesError> {
 
 fn text_in(path: &Path) -> Result<String, RulesError> {
     let here = || path.to_owned();
-    let unreadable = |reason| RulesError::Unreadable {
-        path: here(),
-        reason,
+    let unreadable = |reason: io::Error| match reason.kind() {
+        ErrorKind::PermissionDenied => RulesError::Closed { path: here() },
+        _ => RulesError::Unreadable {
+            path: here(),
+            reason,
+        },
     };
     // Looked at before it is opened: opening something that is no file, a
     // named pipe say, might wait for ever.
@@ -336,14 +411,41 @@ fn add(home: &Home, path: &Path, rules: Vec<Rule>) -> Result<(), RulesError> {
     Ok(())
 }
 
+/// Whether [`add`] would have a home follow `rules`. The engine that is asked
+/// has no home: it knows no devices, its clock does not run, and it ends here.
+fn would_be_taken(path: &Path, rules: &[Rule]) -> Result<(), RulesError> {
+    let refused = |line: usize, reason: String| RulesError::Refused {
+        path: path.to_owned(),
+        line,
+        reason: Refused::Automation(reason),
+    };
+    // A rule by the clock waits in a runtime for its time.
+    let runtime = Builder::new_current_thread().enable_time().build();
+    let runtime = runtime.map_err(|error| refused(1, error.to_string()))?;
+    let _entered = runtime.enter();
+    let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
+    let engine = AutomationEngine::new(
+        Arc::new(StateMachine::new(bus.clone())),
+        Arc::new(ServiceRegistry::new(bus.clone())),
+        bus,
+        Arc::default(),
+    );
+    for Rule { config, line, .. } in rules {
+        let taken = engine.register(config.clone());
+        taken.map_err(|error| refused(*line, error.to_string()))?;
+    }
+    Ok(())
+}
+
 /// Which rules of the file at `path` the home follows. `copy` is where those
 /// from before may be.
 fn verdict(path: &Path, followed: &Followed, copy: &Path) -> String {
+    let back = || back_from(copy, path);
     let path = path.display();
     match (followed.on, followed.off) {
         (0, 0) if is_there(copy) => format!(
-            "your home follows no rules: there are none in {path} — those it had before are in {}",
-            copy.display()
+            "your home follows no rules: there are none in {path} — {}",
+            back()
         ),
         (0, 0) => format!("your home follows no rules: there are none in {path}"),
         (0, _) => format!("your home follows no rules: those in {path} are turned off"),
@@ -354,6 +456,17 @@ fn verdict(path: &Path, followed: &Followed, copy: &Path) -> String {
             turned_off(off)
         ),
     }
+}
+
+/// Where the rules from before are, and how they get from the copy into the file
+/// at `path`.
+fn back_from(copy: &Path, path: &Path) -> String {
+    let command = format!("cp {} {}", typed(copy), typed(path));
+    format!(
+        "those it had before are in {}; {} brings them back at the next start",
+        copy.display(),
+        by_hand(&command)
+    )
 }
 
 /// How many of `rules` are turned on, and how many are not.
@@ -405,11 +518,7 @@ fn keep(folder: &Path, text: &str) -> io::Result<()> {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&unfinished)?;
+    let mut file = cave_home_files::create(&unfinished)?;
     let written = file
         .write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
@@ -460,6 +569,27 @@ mod tests {
     impl Drop for Place {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// The person at a terminal has started the home, and its files are theirs.
+    #[test]
+    fn a_command_needs_sudo_when_the_system_has_started_the_home() {
+        assert_eq!(by_hand_in(true, "cave-home help"), "`cave-home help`");
+        assert_eq!(by_hand_in(false, "cave-home help"), "`sudo cave-home help`");
+    }
+
+    /// Whoever copies the command out of the log gets the file it means.
+    #[test]
+    fn a_path_in_a_command_stands_in_quotes_if_it_needs_them() {
+        for (path, expected) in [
+            ("/var/lib/cave-home/a.yaml", "/var/lib/cave-home/a.yaml"),
+            ("/home/ayşe/ev_1", "/home/ayşe/ev_1"),
+            ("/srv/our home/a", "'/srv/our home/a'"),
+            ("/srv/it's/$HOME", r"'/srv/it'\''s/$HOME'"),
+            ("", ""),
+        ] {
+            assert_eq!(typed(Path::new(path)), expected);
         }
     }
 

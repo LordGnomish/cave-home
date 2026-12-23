@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 cave-home contributors
+// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/util.py (create_app_key)
+// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/discovery.py (is_hue_bridge, is_v2_bridge)
+//! Making a bridge and the home known to each other.
+//!
+//! A person presses the button on the bridge, and the bridge then gives the
+//! home a key. The key, the address of the bridge and what its certificate is
+//! told by are in the file [`FILE_NAME`] of the data folder, which only its
+//! owner can read. The file is written in full under another name first, so
+//! that it is there in full or not at all.
+
+use super::words::Language;
+use crate::discovery::BridgeConfig;
+use crate::errors::{HueError, HueResult, from_hue_error};
+use crate::tls::{BridgeCertificate, Fingerprint};
+use crate::util::normalize_bridge_id;
+use crate::v2::transport::{ReqwestTransport, base_url};
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fmt;
+use std::fs::{self, File, Permissions};
+use std::io::{self, ErrorKind, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use thiserror::Error;
+
+/// The name of the file in the data folder.
+pub const FILE_NAME: &str = "hue-bridge.json";
+
+/// The version of the file, and the only one so far.
+const VERSION: u64 = 1;
+
+/// What the bridge calls the home in its list of apps.
+const DEVICE_TYPE: &str = "cave-home#hub";
+
+/// A bridge that has given the home a key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PairedBridge {
+    host: String,
+    bridge_id: String,
+    application_key: String,
+    certificate: Fingerprint,
+}
+
+/// Without the key.
+impl fmt::Debug for PairedBridge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairedBridge")
+            .field("host", &self.host)
+            .field("bridge_id", &self.bridge_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the bridge and the home do not know each other yet.
+///
+/// [`message`](Self::message) is for the person who stands at the bridge; the
+/// other text is for the log.
+#[derive(Debug, Error)]
+pub enum PairingError {
+    #[error("there is no answer from that address")]
+    NotFound,
+    #[error("what is at that address is no Hue bridge")]
+    NotABridge,
+    #[error("the Hue bridge does not have the second version of the interface")]
+    TooOld,
+    #[error("the button of the Hue bridge has not been pressed")]
+    ButtonNotPressed,
+    #[error("the Hue bridge gave no answer that can be used")]
+    NoAnswer,
+    #[error("the pairing cannot be saved: {reason}")]
+    NotSaved { reason: io::Error },
+}
+
+impl PairingError {
+    /// What is the matter and what to do about it.
+    #[must_use]
+    pub const fn message(&self, language: Language) -> &'static str {
+        language.of(match self {
+            Self::NotFound => [
+                "Your Hue bridge does not answer. Check that it has power and is connected to \
+                 your home network, and that the address is right.",
+                "Deine Hue Bridge antwortet nicht. Prüfe, ob sie Strom hat und mit deinem \
+                 Heimnetz verbunden ist und ob die Adresse stimmt.",
+                "Hue Bridge yanıt vermiyor. Elektriği var mı, ev ağına bağlı mı ve adres doğru \
+                 mu, kontrol et.",
+            ],
+            Self::NotABridge => [
+                "There is another device at this address. Look up the address of your bridge in \
+                 the Hue app and try again.",
+                "Unter dieser Adresse ist ein anderes Gerät. Sieh in der Hue-App nach der Adresse \
+                 deiner Bridge und versuche es noch einmal.",
+                "Bu adreste başka bir cihaz var. Hue uygulamasından Bridge'inin adresine bak ve \
+                 yeniden dene.",
+            ],
+            Self::TooOld => [
+                "This Hue bridge is too old or needs an update. Look for an update in the Hue \
+                 app. A round bridge cannot be used.",
+                "Diese Hue Bridge ist zu alt oder braucht ein Update. Suche in der Hue-App nach \
+                 einem Update. Eine runde Bridge kann nicht verwendet werden.",
+                "Bu Hue Bridge çok eski ya da güncellenmesi gerekiyor. Hue uygulamasında \
+                 güncelleme ara. Yuvarlak Bridge kullanılamaz.",
+            ],
+            Self::ButtonNotPressed => [
+                "The button has not been pressed yet. Press the big button on your Hue bridge \
+                 and try again within half a minute.",
+                "Der Knopf wurde noch nicht gedrückt. Drücke den großen Knopf auf deiner Hue \
+                 Bridge und versuche es innerhalb einer halben Minute noch einmal.",
+                "Düğmeye henüz basılmadı. Hue Bridge'in üstündeki büyük düğmeye bas ve yarım \
+                 dakika içinde yeniden dene.",
+            ],
+            Self::NoAnswer => [
+                "Your Hue bridge could not do that just now. Wait a moment and try again.",
+                "Deine Hue Bridge konnte das gerade nicht. Warte einen Moment und versuche es \
+                 noch einmal.",
+                "Hue Bridge bunu şu anda yapamadı. Biraz bekle ve yeniden dene.",
+            ],
+            Self::NotSaved { .. } => [
+                "Your hub could not save the connection to the bridge. Check that it has free \
+                 space and try again.",
+                "Dein Hub konnte die Verbindung zur Bridge nicht speichern. Prüfe, ob er noch \
+                 freien Speicherplatz hat, und versuche es noch einmal.",
+                "Hub'ın Bridge bağlantısını kaydedemedi. Boş yeri var mı, kontrol et ve yeniden \
+                 dene.",
+            ],
+        })
+    }
+}
+
+/// Why there is no bridge to be had from the data folder.
+#[derive(Debug, Error)]
+pub enum StoredError {
+    #[error("no Hue bridge has been paired yet")]
+    NotPaired,
+    #[error("the Hue bridge in `{}` cannot be read ({reason})", path.display())]
+    Unreadable { path: PathBuf, reason: io::Error },
+    #[error("the Hue bridge in `{}` is damaged — pair the bridge again", path.display())]
+    Damaged { path: PathBuf },
+    #[error("the Hue bridge in `{}` was saved by a newer version of cave-home", path.display())]
+    Newer { path: PathBuf },
+}
+
+/// What is in the file.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    version: u64,
+    host: String,
+    bridge_id: String,
+    application_key: String,
+    certificate: String,
+}
+
+impl PairedBridge {
+    /// Ask the bridge at `host` for a key and keep it in the folder
+    /// `data_dir`, in the place of the one before.
+    ///
+    /// `host` is an address, or a name, with a port if it is not the usual
+    /// one. The bridge gives a key for a short time after its button has been
+    /// pressed; until then this is [`PairingError::ButtonNotPressed`] and can
+    /// be tried again.
+    ///
+    /// # Errors
+    /// Nothing has changed, neither at the bridge nor in the folder; except
+    /// for a disk that fails just when the key has come.
+    pub async fn pair(data_dir: &Path, host: &str) -> Result<Self, PairingError> {
+        let certificate = BridgeCertificate::first();
+        let bridge =
+            ReqwestTransport::new(host, "", &certificate).map_err(|_| PairingError::NotFound)?;
+        let bridge_id = identify(&bridge).await?;
+
+        // Before the key is asked for: one that cannot be kept is lost.
+        let folder = data_dir.to_owned();
+        in_background(move || create_unfinished(&folder).map(drop)).await?;
+        let leave = |error| {
+            let _ = fs::remove_file(unfinished(data_dir));
+            error
+        };
+        let application_key = ask_for_key(&bridge).await.map_err(leave)?;
+        let certificate = certificate
+            .fingerprint()
+            .ok_or_else(|| leave(PairingError::NoAnswer))?;
+        let paired = Self {
+            host: host.trim().to_owned(),
+            bridge_id,
+            application_key,
+            certificate,
+        };
+        let (folder, content) = (data_dir.to_owned(), paired.to_stored());
+        in_background(move || save(&folder, &content)).await?;
+        Ok(paired)
+    }
+
+    /// The bridge that was paired last.
+    ///
+    /// # Errors
+    /// There is none, or the file cannot be used. It has not been changed then.
+    pub fn load(data_dir: &Path) -> Result<Self, StoredError> {
+        let path = data_dir.join(FILE_NAME);
+        let unreadable = |reason: io::Error| {
+            if reason.kind() == ErrorKind::NotFound {
+                StoredError::NotPaired
+            } else {
+                let path = path.clone();
+                StoredError::Unreadable { path, reason }
+            }
+        };
+        let found = fs::metadata(&path).map_err(unreadable)?;
+        let damaged = || StoredError::Damaged { path: path.clone() };
+        if !found.is_file() {
+            return Err(damaged());
+        }
+        if found.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(&path, Permissions::from_mode(0o600)).map_err(unreadable)?;
+        }
+        let content: Value =
+            serde_json::from_slice(&fs::read(&path).map_err(unreadable)?).map_err(|_| damaged())?;
+        if content["version"]
+            .as_u64()
+            .is_some_and(|version| version > VERSION)
+        {
+            return Err(StoredError::Newer { path });
+        }
+        let stored: Stored = serde_json::from_value(content).map_err(|_| damaged())?;
+        Self::from_stored(stored).ok_or_else(damaged)
+    }
+
+    fn from_stored(stored: Stored) -> Option<Self> {
+        let is_good = stored.version == VERSION
+            && base_url(&stored.host).is_ok()
+            && is_key(&stored.application_key);
+        is_good.then_some(())?;
+        Some(Self {
+            certificate: stored.certificate.parse().ok()?,
+            host: stored.host,
+            bridge_id: stored.bridge_id,
+            application_key: stored.application_key,
+        })
+    }
+
+    fn to_stored(&self) -> Stored {
+        Stored {
+            version: VERSION,
+            host: self.host.clone(),
+            bridge_id: self.bridge_id.clone(),
+            application_key: self.application_key.clone(),
+            certificate: self.certificate.to_string(),
+        }
+    }
+
+    /// The address of the bridge.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The id of the bridge, 12 small hexadecimal digits.
+    #[must_use]
+    pub fn bridge_id(&self) -> &str {
+        &self.bridge_id
+    }
+
+    /// The way to the bridge, and what says whether it is still the same one.
+    pub(super) fn transport(&self) -> HueResult<(ReqwestTransport, Arc<BridgeCertificate>)> {
+        let certificate = BridgeCertificate::known(self.certificate);
+        let transport = ReqwestTransport::new(&self.host, &self.application_key, &certificate)?;
+        Ok((transport, certificate))
+    }
+}
+
+/// The id of the bridge, if it is one that can be used.
+async fn identify(bridge: &ReqwestTransport) -> Result<String, PairingError> {
+    let (_, text) = bridge
+        .exchange(Method::GET, "api/config", None)
+        .await
+        .map_err(|_| PairingError::NotFound)?;
+    let config: BridgeConfig = serde_json::from_str(&text).map_err(|_| PairingError::NotABridge)?;
+    // One that has the second version of the interface wants a key for it.
+    match bridge.exchange(Method::GET, "clip/v2/resource", None).await {
+        Ok((403, _)) => Ok(normalize_bridge_id(&config.bridge_id)),
+        Ok((429 | 500.., _)) | Err(_) => Err(PairingError::NoAnswer),
+        Ok(_) => Err(PairingError::TooOld),
+    }
+}
+
+async fn ask_for_key(bridge: &ReqwestTransport) -> Result<String, PairingError> {
+    let body = json!({ "devicetype": DEVICE_TYPE });
+    let answer = bridge.exchange(Method::POST, "api", Some(body)).await;
+    let (_, text) = answer.map_err(|_| PairingError::NoAnswer)?;
+    let answer: Value = serde_json::from_str(&text).unwrap_or_default();
+    let error = &answer[0]["error"];
+    let description = error["description"].as_str().unwrap_or_default();
+    if let HueError::LinkButtonNotPressed(_) = from_hue_error(error["type"].as_i64(), description) {
+        return Err(PairingError::ButtonNotPressed);
+    }
+    answer[0]["success"]["username"]
+        .as_str()
+        .filter(|key| is_key(key))
+        .map(str::to_owned)
+        .ok_or(PairingError::NoAnswer)
+}
+
+/// Whether `text` can be sent as a key.
+fn is_key(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// Do something with the disk without keeping others waiting.
+async fn in_background(
+    work: impl FnOnce() -> io::Result<()> + Send + 'static,
+) -> Result<(), PairingError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)
+        .and_then(std::convert::identity)
+        .map_err(|reason| PairingError::NotSaved { reason })
+}
+
+/// The name the file has while it is written.
+fn unfinished(folder: &Path) -> PathBuf {
+    folder.join(format!(".{FILE_NAME}.unfinished"))
+}
+
+/// A new, empty file under that name, for its owner only, in a folder that is
+/// made if it is missing. What an interrupted write has left is removed.
+fn create_unfinished(folder: &Path) -> io::Result<File> {
+    cave_home_files::create_folder(folder)?;
+    let path = unfinished(folder);
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    cave_home_files::create(&path)
+}
+
+fn save(folder: &Path, stored: &Stored) -> io::Result<()> {
+    let mut content = serde_json::to_vec_pretty(stored)?;
+    content.push(b'\n');
+    let mut file = create_unfinished(folder)?;
+    let written = file
+        .write_all(&content)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(unfinished(folder), folder.join(FILE_NAME)));
+    if let Err(error) = written {
+        let _ = fs::remove_file(unfinished(folder));
+        return Err(error);
+    }
+    // The new name is on the disk as well.
+    File::open(folder)?.sync_all()
+}

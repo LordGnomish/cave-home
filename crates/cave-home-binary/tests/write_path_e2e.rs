@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use cave_home_binary::node::LocalNode;
 use cave_home_binary::server::{RuntimeConfig, run_until_on_listener};
-use cave_home_orchestration::role::NodeIntent;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -38,7 +37,7 @@ async fn request(addr: std::net::SocketAddr, raw: &str) -> (String, String) {
 async fn get(addr: std::net::SocketAddr, path: &str) -> (String, String) {
     request(
         addr,
-        &format!("GET {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"),
+        &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
     )
     .await
 }
@@ -49,9 +48,9 @@ async fn wait_until_ready(addr: std::net::SocketAddr) -> bool {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if let Ok(mut s) = TcpStream::connect(addr).await {
-                let _ = s
-                    .write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-                    .await;
+                let request =
+                    format!("GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+                let _ = s.write_all(request.as_bytes()).await;
                 let mut buf = Vec::new();
                 if s.read_to_end(&mut buf).await.is_ok()
                     && String::from_utf8_lossy(&buf).contains("200")
@@ -74,16 +73,10 @@ async fn pod_created_over_the_wire_is_persisted_and_reconciled_to_running() {
     let addr = listener.local_addr().expect("addr");
 
     let cfg = RuntimeConfig {
-        intent: NodeIntent::PrimaryHub,
-        node: LocalNode::new("hub-01", "127.0.0.1"),
-        bind_addr: "127.0.0.1".to_string(),
         bind_port: addr.port(),
         // Fast reconcile so schedule→run happens within the test deadline.
         reconcile_interval: Duration::from_millis(25),
-        device_messaging: None,
-        home_core: None,
-        #[cfg(feature = "tls")]
-        tls: None,
+        ..RuntimeConfig::server(LocalNode::new("hub-01", "127.0.0.1"))
     };
 
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -104,7 +97,7 @@ async fn pod_created_over_the_wire_is_persisted_and_reconciled_to_running() {
     //    supervised scheduler + kubelet must fill those in.
     let pod = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web"},"spec":{"containers":[{"name":"app","image":"nginx:1.27"}]}}"#;
     let post = format!(
-        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: t\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         pod.len(),
         pod
     );

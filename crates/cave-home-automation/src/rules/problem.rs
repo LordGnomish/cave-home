@@ -62,6 +62,12 @@ pub enum ProblemKind {
         old: &'static str,
         new: &'static str,
     },
+    /// `not:` next to `or:` in one block: two conditions, and the dash in
+    /// front of the second is missing.
+    SecondCondition {
+        first: &'static str,
+        second: &'static str,
+    },
     /// A field that has to be there is not.
     Missing { field: &'static str, part: Part },
     /// Neither `above` nor `below`.
@@ -119,8 +125,9 @@ pub enum ProblemKind {
         name: String,
         nearest: Option<&'static str>,
     },
-    /// `float` without the number for the case that there is none.
-    TemplateDefault { name: &'static str },
+    /// A text that a template compares with a number, such as the state of an
+    /// entity. The two have no order, and are never the same.
+    TextWithNumber { text: String },
     /// Home Assistant can do it, a home here cannot.
     NotYet(NotYet),
 }
@@ -207,12 +214,10 @@ pub enum NotYet {
     GoOnAfterError,
     /// `response_variable`.
     Answer,
-    /// A room, a floor, a label or a device as the target.
+    /// A floor, a label or a device as the target.
     Target(&'static str),
     /// A template in a field that has to have its value already.
     Template { field: String },
-    /// A list as the state in `is_state`.
-    ListInTemplate { name: &'static str },
     /// `!input`, `!secret`, `!include`.
     Tag(String),
     /// `<<`.
@@ -230,6 +235,8 @@ pub enum Part {
     Choice,
     Target,
     Duration,
+    /// Not of a rule, but of the list of zones.
+    Zone,
 }
 
 /// What a field needs.
@@ -242,6 +249,13 @@ pub enum Expected {
     WholeNumber,
     TrueOrFalse,
     Duration,
+    /// A duration that can be negative.
+    Offset,
+    /// The id of a zone.
+    Zone,
+    Latitude,
+    Longitude,
+    Metres,
     /// `17:30`, with seconds or without.
     TimeOfDay,
     /// `mon` to `sun`.
@@ -260,6 +274,8 @@ pub enum Found {
     Text(String),
     List,
     Fields,
+    /// Something that is nobody's business, a wrong number of a place.
+    Hidden,
 }
 
 /// A field that Home Assistant has and that changes nothing here.
@@ -337,6 +353,10 @@ impl fmt::Display for ProblemKind {
             Self::TwoNames { old, new } => write!(
                 f,
                 "`{old}` is the older name of `{new}`; keep one of the two"
+            ),
+            Self::SecondCondition { first, second } => write!(
+                f,
+                "`{second}` starts a second condition next to `{first}`; put a dash in front of it"
             ),
             Self::Missing { field, part } => write!(f, "{part} needs `{field}`"),
             Self::NoLimit { part } => write!(f, "{part} needs `above` or `below`"),
@@ -438,9 +458,10 @@ impl ProblemKind {
                 write!(f, "a template cannot use `{name}` here yet")?;
                 did_you_mean(f, *nearest)
             }
-            Self::TemplateDefault { name } => write!(
+            Self::TextWithNumber { text } => write!(
                 f,
-                "`{name}` needs the number to use when there is none, as in `{name}(0)`"
+                "`{text}` is a text, also when it looks like a number; put `| float(0)` behind \
+                 it to compare it with a number"
             ),
             _ => f.write_str(
                 "the template has a mistake in it; check its brackets, quotes and commas",
@@ -576,9 +597,6 @@ impl fmt::Display for NotYet {
             Self::Template { field } => {
                 write!(f, "a template in `{field}` is not possible yet")
             }
-            Self::ListInTemplate { name } => {
-                write!(f, "a list in `{name}` is not possible yet")
-            }
             Self::Tag(tag) => write!(f, "`{tag}` is not possible yet; write what it stands for"),
             Self::Merge => f.write_str(
                 "taking over the fields of another block (`<<`) is not possible yet; write them \
@@ -595,6 +613,7 @@ impl fmt::Display for Part {
             Self::Choice => return f.write_str("an option"),
             Self::Target => return f.write_str("a target"),
             Self::Duration => return f.write_str("a duration"),
+            Self::Zone => return f.write_str("a zone"),
             Self::Trigger(kind) => (kind, "trigger"),
             Self::Condition(kind) => (kind, "condition"),
             Self::Step(kind) => (kind, "step"),
@@ -625,6 +644,14 @@ impl fmt::Display for Expected {
             Self::WholeNumber => "a whole number",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
+            Self::Offset => {
+                "a duration such as `\"00:05:00\"` or `minutes: 5`, with a minus in front for \
+                 before"
+            }
+            Self::Zone => "the id of a zone, such as `zone.home`",
+            Self::Latitude => "a number from -90 to 90, with a point and no comma",
+            Self::Longitude => "a number from -180 to 180, with a point and no comma",
+            Self::Metres => "a number of metres",
             Self::TimeOfDay => "a time of day such as `\"17:30\"`",
             Self::Weekday => "a day of the week such as `mon`",
             Self::Fields => "fields with a name and a colon",
@@ -639,6 +666,7 @@ impl fmt::Display for Found {
             Self::Text(text) => write!(f, "`{text}`"),
             Self::List => f.write_str("a list"),
             Self::Fields => f.write_str("a block of fields"),
+            Self::Hidden => f.write_str("what stands there"),
         }
     }
 }

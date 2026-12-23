@@ -269,6 +269,26 @@ struct BusInner {
     next_id: u64,
 }
 
+impl BusInner {
+    /// Takes the listener `id` out of the list and hands it back.
+    fn take(&mut self, event_type: &str, id: u64) -> Option<Listener> {
+        let listeners = self.listeners.get_mut(event_type)?;
+        let place = listeners.iter().position(|listener| listener.id == id)?;
+        let listener = listeners.remove(place);
+        if listeners.is_empty() && event_type != MATCH_ALL {
+            self.listeners.remove(event_type);
+        }
+        Some(listener)
+    }
+}
+
+/// Removes the listener `id`. It is dropped when the bus is open again: what
+/// it owns goes with it, and may use the bus while it does.
+fn remove(inner: &Mutex<BusInner>, event_type: &str, id: u64) {
+    let listener = inner.lock().take(event_type, id);
+    drop(listener);
+}
+
 /// In-process synchronous event bus. The default implementation of
 /// [`EventBus`] used by all four built-in subsystems.
 pub struct InMemoryEventBus {
@@ -361,15 +381,7 @@ impl EventBus for InMemoryEventBus {
             id
         };
         let inner_for_drop = inner;
-        ListenerHandle::new(move || {
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
-        })
+        ListenerHandle::new(move || remove(&inner_for_drop, &event_type_owned, id))
     }
 
     fn async_listen_filtered(
@@ -396,15 +408,7 @@ impl EventBus for InMemoryEventBus {
             id
         };
         let inner_for_drop = inner;
-        ListenerHandle::new(move || {
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
-        })
+        ListenerHandle::new(move || remove(&inner_for_drop, &event_type_owned, id))
     }
 
     fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle {
@@ -427,13 +431,7 @@ impl EventBus for InMemoryEventBus {
                 }
                 user_cb(evt);
                 // Self-remove after firing.
-                let mut g = inner_for_cb.lock();
-                if let Some(vec) = g.listeners.get_mut(&event_type_for_cb) {
-                    vec.retain(|l| l.id != id);
-                    if vec.is_empty() && event_type_for_cb != MATCH_ALL {
-                        g.listeners.remove(&event_type_for_cb);
-                    }
-                }
+                remove(&inner_for_cb, &event_type_for_cb, id);
             });
             g.listeners
                 .entry(event_type_owned.clone())
@@ -452,13 +450,7 @@ impl EventBus for InMemoryEventBus {
             if fired_for_drop.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let mut g = inner_for_drop.lock();
-            if let Some(vec) = g.listeners.get_mut(&event_type_owned) {
-                vec.retain(|l| l.id != id);
-                if vec.is_empty() && event_type_owned != MATCH_ALL {
-                    g.listeners.remove(&event_type_owned);
-                }
-            }
+            remove(&inner_for_drop, &event_type_owned, id);
         })
     }
 
@@ -585,6 +577,49 @@ mod tests {
         h.remove();
         fire_simple(&bus, "y");
         assert_eq!(count.load(Ordering::SeqCst), 0);
+    }
+
+    /// Something a listener owns, which says on the bus that it goes.
+    struct Owned(Arc<InMemoryEventBus>);
+
+    impl Owned {
+        fn is_heard(&self) -> bool {
+            !self.0.async_listeners().is_empty()
+        }
+    }
+
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            fire_simple(&self.0, "gone");
+        }
+    }
+
+    /// What a listener owns goes with the listener, and may use the bus while
+    /// it does. A thread that waited for a lock it holds itself would wait for
+    /// ever, so the test looks at it from another one.
+    #[test]
+    fn what_a_listener_owns_may_use_the_bus_when_it_goes() {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let bus = Arc::new(InMemoryEventBus::new());
+            let gone = Arc::new(AtomicUsize::new(0));
+            let counter = gone.clone();
+            let _heard = bus.async_listen("gone", move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+            let listener = || -> ListenerFn {
+                let owned = Owned(bus.clone());
+                Arc::new(move |_| assert!(owned.is_heard()))
+            };
+            let owned = Owned(bus.clone());
+            let filter: FilterFn = Arc::new(move |_| owned.is_heard());
+            bus.async_listen_dyn("door", listener()).remove();
+            drop(bus.async_listen_filtered("door", listener(), filter));
+            drop(bus.async_listen_once_dyn("door", listener()));
+            let _ = done.send(gone.load(Ordering::SeqCst));
+        });
+        let gone = finished.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(gone, Ok(4), "the bus is still locked");
     }
 
     #[test]

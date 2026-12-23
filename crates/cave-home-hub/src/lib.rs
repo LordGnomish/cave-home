@@ -9,13 +9,18 @@
 //!
 //! - The program: [`Home::prepare`], [`PreparedHome::start`], [`Home::stop`], and
 //!   [`DataFolder`] if it has files of its own in the folder of the home.
-//! - An adapter: [`Home::add_entity`] with a [`Control`] for the commands,
-//!   [`Home::report`], [`Home::set_available`], [`Home::remove_entity`].
+//! - An adapter: [`Home::add`] with a [`Control`] for the commands
+//!   ([`command`]), and with the [`OwnEntity`] it gets for that
+//!   [`report`](OwnEntity::report) for the state and for what the device can do
+//!   ([`feature`]), [`set_available`](OwnEntity::set_available) and
+//!   [`remove`](OwnEntity::remove).
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
 //!   [`Home::devices`], [`Home::areas`] and the events of [`Home::bus`]. What
 //!   a person wants of a device is a call of [`Home::services`].
 //! - What the home does by itself: [`Home::automations`], by the clock of the
 //!   home ([`Home::clock`]).
+//! - Whoever has more to offer than the home knows: [`Home::add_service`]
+//!   ([`service`]).
 //!
 //! Names, rooms and entity ids survive a restart, in one file in the data
 //! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
@@ -37,9 +42,11 @@
 //!     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
 //!         Box::pin(async move {
 //!             match command {
-//!                 // A lamp that cannot be dimmed takes no notice of the brightness.
-//!                 Command::TurnOn { brightness } => println!("on, {brightness:?} of 255"),
-//!                 Command::TurnOff => println!("off"),
+//!                 // It has said that it can be dimmed, and no more than that.
+//!                 Command::TurnOn(on) => println!("on, {:?} of 255", on.brightness),
+//!                 Command::TurnOff(_) => println!("off"),
+//!                 // Only for other kinds of devices.
+//!                 _ => return Err(ControlError::NotSupported),
 //!             }
 //!             Ok(())
 //!         })
@@ -55,28 +62,47 @@
 //!     name: "Reading lamp".to_owned(),
 //!     device: None,
 //! };
-//! let id = home.add_entity(lamp, Some(Arc::new(Lamp)))?;
+//! let lamp = home.add(lamp, Some(Arc::new(Lamp)))?;
 //! // Whenever the lamp says something about itself:
-//! home.report(&id, "on", Attributes::from([("brightness".to_owned(), 128.into())]))?;
+//! let looks = [("supported_color_modes", vec!["brightness"].into()), ("brightness", 128.into())];
+//! let looks = looks.map(|(name, value)| (name.to_owned(), value));
+//! lamp.report("on", Attributes::from(looks))?;
 //! // When it does not answer any more:
-//! home.set_available(&id, false)?;
+//! lamp.set_available(false)?;
 //! home.stop().await?;
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Services of its own
+//!
+//! A helper or an adapter can offer what the home does not know, `timer.start`
+//! or `wled.preset`:
+//!
+//! - A service for entities, rooms and devices with [`Home::add_service`]. The
+//!   home finds out whom a call is for. It is offered once for all devices, and
+//!   what does it must not own the handle that keeps it:
+//!   [`EntityService`](service::EntityService) says why, and
+//!   [`service`] has examples.
+//! - A service for no entity, `knx.send` say, with `home.services().register`,
+//!   which gives it the call as it stands.
 //!
 //! Where a person or an automation meets the home, it behaves as Home
 //! Assistant does, release 2026.5.2.
 
 mod automations;
 mod bus;
+pub mod color;
+pub mod command;
 mod control;
 mod entity;
 mod error;
+pub mod feature;
 mod folder;
 mod home;
 mod known;
 mod saving;
+pub mod service;
 mod services;
 mod storage;
 mod views;
@@ -84,8 +110,9 @@ mod views;
 use std::collections::BTreeMap;
 
 pub use automations::Automations;
-pub use control::{Command, Control, ControlError};
-pub use entity::NewEntity;
+pub use command::Command;
+pub use control::{Control, ControlError};
+pub use entity::{NewEntity, OwnEntity};
 pub use error::{HomeError, Refused};
 pub use folder::DataFolder;
 pub use home::{Home, HomeConfig, PreparedHome};
@@ -97,6 +124,7 @@ pub use cave_home_automation::automation::{Automation, AutomationConfig};
 pub use cave_home_automation::clock::{Clock, TestClock, UnknownZone};
 pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
+    SupportsResponse,
 };
 pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, RegistryEntry};
 pub use futures::future::BoxFuture;

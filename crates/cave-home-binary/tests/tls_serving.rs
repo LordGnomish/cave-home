@@ -16,7 +16,6 @@ use std::time::Duration;
 use cave_home_binary::node::LocalNode;
 use cave_home_binary::server::{RuntimeConfig, run_until_on_listener};
 use cave_home_binary::tls::TlsConfig;
-use cave_home_orchestration::role::NodeIntent;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -64,14 +63,10 @@ async fn apiserver_serves_over_real_tls() {
     let addr = listener.local_addr().expect("addr");
 
     let cfg = RuntimeConfig {
-        intent: NodeIntent::PrimaryHub,
-        node: LocalNode::new("hub-01", "127.0.0.1"),
-        bind_addr: "127.0.0.1".to_string(),
         bind_port: addr.port(),
         reconcile_interval: Duration::from_millis(50),
-        device_messaging: None,
-        home_core: None,
         tls: Some(TlsConfig::new(cert_path, key_path)),
+        ..RuntimeConfig::server(LocalNode::new("hub-01", "127.0.0.1"))
     };
 
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -96,11 +91,11 @@ async fn apiserver_serves_over_real_tls() {
         loop {
             if let Ok(tcp) = TcpStream::connect(addr).await {
                 if let Ok(mut tls) = connector.connect(domain.clone(), tcp).await {
-                    tls.write_all(
-                        b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-                    )
-                    .await
-                    .expect("write");
+                    let request = format!(
+                        "GET /healthz HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
+                        addr.port()
+                    );
+                    tls.write_all(request.as_bytes()).await.expect("write");
                     let mut buf = Vec::new();
                     let _ = tls.read_to_end(&mut buf).await;
                     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -127,7 +122,8 @@ async fn apiserver_serves_over_real_tls() {
         .await
         .expect("handshake");
     let post = format!(
-        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "POST /api/v1/namespaces/default/pods HTTP/1.1\r\nHost: localhost:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        addr.port(),
         pod.len(),
         pod
     );

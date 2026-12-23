@@ -180,7 +180,7 @@ impl Devices {
         }
         let changes = place.device.receive(&incoming);
         if !place.is_there() {
-            place.leaves(&self.home, &self.full_topic, &incoming)?;
+            place.leaves(&self.full_topic, &incoming)?;
             if place.address.is_none() {
                 self.places.remove(&topic);
             }
@@ -214,19 +214,15 @@ impl Devices {
         if let Some(before) = before.map(|(before, _)| before.clone()) {
             self.forget(&before)?;
         }
-        match self.places.get_mut(topic) {
-            Some(place) => place.is_taken_by(address, &self.home),
-            None => Ok(()),
-        }
+        let place = self.places.get_mut(topic);
+        place.map_or(Ok(()), |place| place.is_taken_by(address))
     }
 
     /// Nobody is reached at `topic` any more. The home still knows the device
     /// that was, and the device can come back, here or somewhere else.
     fn forget(&mut self, topic: &DeviceTopic) -> Result<(), Refused> {
-        match self.places.remove(topic) {
-            Some(mut place) => place.hide(&self.home),
-            None => Ok(()),
-        }
+        let place = self.places.remove(topic);
+        place.map_or(Ok(()), |mut place| place.hide())
     }
 
     /// Whether another device can be taken in. If not, the log says so.
@@ -327,7 +323,7 @@ impl Devices {
         &self,
         address: MacAddress,
         output: Output,
-        command: Command,
+        command: &Command,
     ) -> Result<Vec<Outgoing>, ControlError> {
         let mut places = self.places.values();
         places
@@ -340,7 +336,7 @@ impl Devices {
     /// Nobody speaks for the devices any more.
     pub fn leave(&mut self) {
         for place in self.places.values_mut() {
-            if place.hide(&self.home).is_err() {
+            if place.hide().is_err() {
                 // The home has stopped before.
                 return;
             }
@@ -417,8 +413,7 @@ mod tests {
         let mut adapter = Adapter::new("order")?;
         let devices = &mut adapter.devices;
         let address: MacAddress = "00:00:5E:00:53:01".parse()?;
-        let on = Command::TurnOn { brightness: None };
-        let messages = |devices: &Devices| devices.messages(address, Output::FIRST, on);
+        let messages = |devices: &Devices| devices.messages(address, Output::FIRST, &Command::ON);
         let not_there = "it is not connected to your home".to_owned();
         let not_there = Err(ControlError::Unreachable(not_there));
         assert_eq!(messages(devices), not_there, "nobody has heard of it");

@@ -10,8 +10,11 @@
 //! as it is back.
 
 use super::control::{Order, Outlet};
-use super::entities::{LIGHT, PLATFORM, attributes, belongs_to, entities, one_line, percent};
-use cave_home_hub::{Attributes, Command, ControlError, Home, NewEntity, Refused};
+use super::entities::{
+    LIGHT, PLATFORM, attributes, belongs_to, entities, mireds, on_the_wheel, one_line, percent,
+};
+use cave_home_hub::command::{Color, TurnOn};
+use cave_home_hub::{Attributes, Command, ControlError, Home, NewEntity, OwnEntity, Refused};
 use cave_home_tasmota::{
     Change, Command as Tell, Device, DeviceTopic, FullTopic, Incoming, LightKind, MacAddress,
     Outgoing, Output,
@@ -50,7 +53,7 @@ pub struct Place {
 
 /// An entity as the home has it.
 struct Shown {
-    id: String,
+    own: OwnEntity,
     entity: NewEntity,
     /// What was reported last, since it has been available.
     state: Option<State>,
@@ -98,19 +101,18 @@ impl Place {
     /// The device has gone, as `message` says.
     pub fn leaves(
         &mut self,
-        home: &Home,
         full_topic: &FullTopic,
         message: &Incoming<'_>,
     ) -> Result<(), Refused> {
         self.start_anew(full_topic);
         self.device.receive(message);
-        self.hide(home)
+        self.hide()
     }
 
     /// The device with this address is here now. If there was another one, the
     /// home cannot reach it any more.
-    pub fn is_taken_by(&mut self, address: MacAddress, home: &Home) -> Result<(), Refused> {
-        let hidden = self.hide(home);
+    pub fn is_taken_by(&mut self, address: MacAddress) -> Result<(), Refused> {
+        let hidden = self.hide();
         self.shown.clear();
         self.before = None;
         self.address = Some(address);
@@ -184,19 +186,19 @@ impl Place {
             return Ok(());
         };
         if changes.contains(&Change::Address) {
-            self.each_shown(|_, shown| home.set_available(&shown.id, true))?;
+            self.each_shown(|_, shown| shown.own.set_available(true))?;
         }
         if self.device.is_ready() {
             self.introduce(home, orders, address, changes.contains(&Change::Ready))?;
         }
-        self.report(home)
+        self.report()
     }
 
     /// Nobody can reach the device: the home shows it without a state.
-    pub fn hide(&mut self, home: &Home) -> Result<(), Refused> {
+    pub fn hide(&mut self) -> Result<(), Refused> {
         self.each_shown(|_, shown| {
             shown.state = None;
-            home.set_available(&shown.id, false)
+            shown.own.set_available(false)
         })
     }
 
@@ -232,18 +234,19 @@ impl Place {
                 output,
                 orders: orders.clone(),
             };
-            let id = match home.add_entity(entity.clone(), Some(Arc::new(outlet))) {
-                Ok(id) => id,
+            let own = match home.add(entity.clone(), Some(Arc::new(outlet))) {
+                Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     tracing::error!(target: "cave_home_devices", "{error}");
                     continue;
                 }
             };
-            unless_stopped(home.set_available(&id, true))?;
-            let before = self.shown.remove(&output).filter(|shown| shown.id == id);
+            unless_stopped(own.set_available(true))?;
+            let before = self.shown.remove(&output);
+            let before = before.filter(|shown| shown.own.id() == own.id());
             let state = before.and_then(|shown| shown.state);
-            self.shown.insert(output, Shown { id, entity, state });
+            self.shown.insert(output, Shown { own, entity, state });
         }
         if has_others {
             self.remove_others(home, address)?;
@@ -254,18 +257,18 @@ impl Place {
     /// Remove what the home knows of the device and the device has not got any
     /// more, also if that is from before the last start of the hub.
     fn remove_others(&self, home: &Home, address: MacAddress) -> Result<(), Refused> {
-        for known in home.entities().list() {
-            let is_its_own = known.platform == PLATFORM && belongs_to(&known.unique_id, address);
-            let is_shown = |id: &str| self.shown.values().any(|shown| shown.id == id);
-            if is_its_own && !is_shown(&known.entity_id) {
-                unless_stopped(home.remove_entity(&known.entity_id))?;
+        for known in home.own_entities(PLATFORM) {
+            let mut shown = self.shown.values();
+            let is_shown = shown.any(|shown| shown.own.id() == known.id());
+            if belongs_to(known.unique_id(), address) && !is_shown {
+                unless_stopped(known.remove())?;
             }
         }
         Ok(())
     }
 
     /// Report the state of every output that is another one than before.
-    fn report(&mut self, home: &Home) -> Result<(), Refused> {
+    fn report(&mut self) -> Result<(), Refused> {
         let states: BTreeMap<Output, State> = self
             .device
             .outputs()
@@ -274,7 +277,7 @@ impl Place {
         self.each_shown(|output, shown| match states.get(output) {
             Some(state) if shown.state.as_ref() != Some(state) => {
                 shown.state = Some(state.clone());
-                home.report(&shown.id, state.0, state.1.clone())
+                shown.own.report(state.0, state.1.clone())
             }
             _ => Ok(()),
         })
@@ -319,24 +322,24 @@ impl Place {
     /// What to tell the device for `command`.
     ///
     /// # Errors
-    /// [`ControlError::NotSupported`]: it has no such output.
+    /// [`ControlError::NotSupported`]: it has no such output, or `command` is for
+    /// another kind of device.
     pub fn messages(
         &self,
         output: Output,
-        command: Command,
+        command: &Command,
     ) -> Result<Vec<Outgoing>, ControlError> {
         let commands = match command {
-            Command::TurnOff => vec![Tell::Off(output)],
-            // First how bright, so that it does not go on as it was before.
-            // Then on, because a light can be set not to go on by itself
-            // (`SetOption20`).
-            Command::TurnOn {
-                brightness: Some(brightness),
-            } if self.light(output).is_some() => vec![
-                Tell::Brightness(percent(brightness.get())),
-                Tell::On(output),
-            ],
-            Command::TurnOn { .. } => vec![Tell::On(output)],
+            Command::TurnOff(_) => vec![Tell::Off(output)],
+            // First how it is to be, so that it does not go on as it was
+            // before. Then on, because a light can be set not to go on by
+            // itself (`SetOption20`).
+            Command::TurnOn(on) => {
+                let mut commands = self.look(output, on)?;
+                commands.push(Tell::On(output));
+                commands
+            }
+            _ => return Err(ControlError::NotSupported),
         };
         let device = self.introduced();
         commands
@@ -344,6 +347,39 @@ impl Place {
             .map(|command| device.command(command))
             .collect::<Result<_, _>>()
             .map_err(|_| ControlError::NotSupported)
+    }
+
+    /// What to tell the light at `output` so that it is as `wanted` says. An
+    /// output that is no light any more takes no notice of that.
+    fn look(&self, output: Output, wanted: &TurnOn) -> Result<Vec<Tell>, ControlError> {
+        let light = self.introduced().light();
+        let Some(light) = light.filter(|light| light.output == output) else {
+            return Ok(Vec::new());
+        };
+        let brightness = wanted.brightness.map(|value| percent(value.get()));
+        // A color and the white lamp are told together with how bright they
+        // are. A light keeps that while it is off.
+        let or_as_it_is = || {
+            let now = light.brightness.filter(|now| *now > 0);
+            brightness.or(now).unwrap_or(100)
+        };
+        let color = match wanted.color {
+            None => None,
+            Some(Color::Kelvin(kelvin)) => Some(Tell::WhiteTemperature(mireds(kelvin))),
+            Some(Color::Hs(hue, saturation)) => {
+                return Ok(vec![Tell::Color {
+                    color: on_the_wheel(hue, saturation),
+                    brightness: or_as_it_is(),
+                }]);
+            }
+            Some(Color::White) => return Ok(vec![Tell::White(or_as_it_is())]),
+            // It has not said that it knows any of these.
+            Some(Color::Xy(..) | Color::Rgb(..) | Color::Rgbw(..) | Color::Rgbww(..)) => {
+                return Err(ControlError::NotSupported);
+            }
+        };
+        let brightness = brightness.map(Tell::Brightness);
+        Ok(brightness.into_iter().chain(color).collect())
     }
 }
 
