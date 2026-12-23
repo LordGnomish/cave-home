@@ -36,13 +36,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 17 entries under [[mapped]], 11 under [[unmapped]].
+# Counted, not estimated: 18 entries under [[mapped]], 12 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.61
-fill_ratio_basis    = "17 [[mapped]] of 28 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.60
+fill_ratio_basis    = "18 [[mapped]] of 30 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of the projects above
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
+honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -69,6 +69,10 @@ ours     = "src/ws.rs, src/transport.rs"
 [[mapped]]
 upstream = "homeassistant/components/unifi/device_tracker.py::{async_client_allowed_fn,async_client_is_connected_fn,UnifiScannerEntity} — people by their phones, with a delay before they have left; coordinator.py::UnifiDataUpdateCoordinator — a look when the console says nothing for half a minute"
 ours     = "src/home/network.rs, src/home/line.rs, and Stay in cave-home-unifi-network. Only the phones that the settings name, and nobody by default"
+
+[[mapped]]
+upstream = "homeassistant/components/unifi/config_flow.py::UnifiOptionsFlowHandler.async_step_init — the devices to choose from, by name and address"
+ours     = "src/home/choosing.rs::on_the_wifi. What is on the Wi-Fi at the moment, without the guests, and nothing of it is kept"
 
 [[mapped]]
 upstream = "homeassistant/components/unifi/switch.py::async_block_client_control_fn — the network access of one device"
@@ -122,9 +126,14 @@ priority = "phase-1b"
 note     = "Everything was tested against a console that the tests write themselves, after the documentation and the clients named above. Nothing was tried with a real one, in particular not whether the site interface of Network accepts a key."
 
 [[unmapped]]
-area     = "Starting the adapter in `cave-home run`, with settings a household can write"
+area     = "A stand-alone controller, and several consoles, in the settings of a household"
+priority = "phase-2"
+note     = "The adapter can do the first (ConsoleKind::Legacy), and cave-home-binary has no field for it. There is one adapter with one unifi.json in a home."
+
+[[unmapped]]
+area     = "The pictures of the cameras on the page of the home"
 priority = "phase-1b"
-note     = "A later item. The crate has the settings and the start; the program does not read them yet."
+note     = "Unifi::pictures() gives them; cave-home-portal has no place for them yet."
 
 [[unmapped]]
 area     = "Video: live pictures, recordings, sound"
