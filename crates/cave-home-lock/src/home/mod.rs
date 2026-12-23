@@ -98,7 +98,10 @@
 //!   lock has said what it has done.
 //! - A lock that is gone is `unavailable`, never `locked`. One that has come back
 //!   is `unknown` until it has said how it is: what the broker has kept from
-//!   before does not count.
+//!   before does not count. When it connects again it often says no more than
+//!   that it is there. What it is, the home knows from before.
+//! - A lock that is `unknown` and answers that it has locked, or unlocked, is
+//!   that. It tells of no state when nothing had to move.
 //! - A bridge remembers the last state of a lock for ever. So a lock behind one
 //!   counts as there only while there are signs of it. When there has been none
 //!   for [`Pace::silence`], the lock itself is asked, and one that does not answer
@@ -119,6 +122,7 @@
 //!
 //! - A call returns when the lock has said what has become of the command. If it
 //!   was not done, or if nobody knows, the call is an error that says so.
+//! - A command goes before everything that a bridge is only asked by the way.
 //! - A lock does one thing at a time, so the next command waits. One that could
 //!   not go out within [`Pace::fresh`] is not carried out any more.
 //! - To a lock with a connection of its own a command goes at `QoS` 0. Nuki
@@ -127,7 +131,7 @@
 //!   lock that was away does not find it when it is back.
 //! - A lock does not say which command it answers. If one comes after
 //!   [`Pace::action`] is over, it is taken for that of the next command, if there
-//!   is one. The state of the lock is not affected by that.
+//!   is one. It says nothing about the state then.
 //!
 //! # A code of the household
 //!

@@ -9,6 +9,7 @@ example or test.
 | Nuki, [Bridge HTTP API 1.13.3](https://developer.nuki.io/t/bridge-http-api/26) (24 October 2024), PDF | endpoints, signature, status codes, callbacks, one request at a time, what costs battery |
 | Nuki, [Smart Lock API 2.3.1](https://developer.nuki.io/t/bluetooth-api/27) (29 May 2026) and Opener API 1.1.0 (7 August 2020), PDF | section 6: the error codes that `commandResponse` gives |
 | Nuki forum, [topic 39340](https://developer.nuki.io/t/39340) | trigger 171 stands for Matter as well as for HomeKit |
+| Nuki forum, topics [28227](https://developer.nuki.io/t/28227) and [20806](https://developer.nuki.io/t/20806) | a lock that connects again says that it is there and little else; a command for what is so already is answered and changes no state |
 | Nuki forum, [topic 41440](https://developer.nuki.io/t/41440) | bridges with the firmware 2.18.0 write control characters into `/callback/list` |
 | Home Assistant 2026.5.2 (Apache-2.0), `homeassistant/components/{nuki,lock,mqtt/lock.py,event}` | entities, classes, names, attributes, services, `nuki_event` |
 
