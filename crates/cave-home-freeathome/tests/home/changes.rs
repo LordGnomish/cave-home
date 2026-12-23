@@ -514,9 +514,13 @@ async fn a_thing_that_a_person_has_removed_leaves_the_others_alone() -> TestResu
     house.point.says("Bedroom ceiling", 256, "1")?;
     house.until_state("light.bedroom_ceiling", "on").await?;
     // Also when somebody looks at everything.
-    house
-        .point
-        .changes(|house| json!({ "devices": house["devices"] }));
+    house.point.changes(|house| {
+        // One of them has another name in the app now.
+        let text = house["devices"].to_string();
+        let text = text.replace("Kitchen ceiling", "Kitchen lamp");
+        house["devices"] = text.parse().unwrap_or_default();
+        json!({ "devices": house["devices"] })
+    });
     let looks = house.point.looks();
     house
         .until("somebody has looked", || house.point.looks() > looks)
@@ -531,6 +535,7 @@ async fn a_thing_that_a_person_has_removed_leaves_the_others_alone() -> TestResu
         .await?;
     house.point.comes_back().await?;
     house.until_state("light.bedroom_ceiling", "off").await?;
+    assert!(house.home.entities().get("light.kitchen_lamp").is_none());
     for id in gone {
         assert!(house.home.entities().get(id).is_none(), "{id}");
     }
