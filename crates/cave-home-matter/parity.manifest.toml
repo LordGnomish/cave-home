@@ -1,500 +1,627 @@
-# cave-home-matter — line-by-line port manifest.
+# cave-home-matter: what is here, what is not, and where it comes from.
 #
-# Honest scoping: connectedhomeip is ~1M+ LOC C++ across src/, scripts/,
-# and zzz_generated/, covering crypto, DNS-SD, BLE/Thread/Wi-Fi
-# transports, secure channel (PASE + CASE), interaction model, data
-# model, cluster server/client codegen for ~60 clusters, OTA,
-# commissioner, plus per-platform porting layers.
-#
-# Phase 1 ports the **commissioner + secure-channel + fabric/ACL +
-# 5 essential cluster clients + Thread NetworkCommissioning** slice
-# needed to pair, control, and OTA-update a Matter device from
-# cave-home. Everything else is enumerated under [[unmapped]] for
-# Phase 1b or beyond.
+# The stack is written for the hub: it adds devices to a home and uses them.
+# It follows the behaviour of connectedhomeip (Apache-2.0), read together with
+# rs-matter and matter.js where one of them is clearer. It is no translation of
+# their files line by line, which this manifest said before.
 
 [crate]
 name             = "cave-home-matter"
-upstream_repo    = "project-chip/connectedhomeip"
-upstream_release = "v1.3.0.0"
-# Matter 1.3 SDK release tag SHA (pinned for line-by-line port).
-upstream_sha     = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
-upstream_subpath = "src/"
-ported_at        = "2026-05-16"
+port_method      = "behaviour of permissive upstreams, own structure"
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min         = "1.85"
 
+[[upstream]]
+repo    = "project-chip/connectedhomeip"
+release = "v1.3.0.0"
+sha     = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
+subpath = "src"
+license = "Apache-2.0"
+
+[[upstream]]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/matter"
+license = "Apache-2.0"
+
+[[upstream]]
+repo    = "matter-js/matter.js"
+release = "0.18.2"
+license = "Apache-2.0"
+note    = "Read for details of the protocol, and run by hand as the other side."
+
 [ratios]
-# src LOC is ~3.5 kLOC against an upstream src/ tree of >850 kLOC C++
-# (sampled across setup_payload/, protocols/secure_channel/, credentials/,
-# access/, app/clusters/{onoff,levelcontrol,colorcontrol,thermostat,
-# doorlock,window-covering,network-commissioning,ota-requestor}/,
-# transport/raw/{UDP,BLE}).
-# Mechanically that's a fill_ratio of 0.004, but the connectedhomeip
-# tree is enormous and Phase 1 maps the **MVP commissioning + 6
-# essential clusters** slice (WindowCovering joined OnOff, LevelControl,
-# ColorControl, Thermostat, DoorLock). Against the MVP slice (~7 kLOC of
-# relevant upstream sources for the picked sub-trees), fill_ratio ≈ 0.50.
-fill_ratio      = 0.50
-adr_justified_ratio = 1.00  # measured: every [[unmapped]]/[[scope_cut]] entry carries both priority and note
+# Counted: of the 198 entries in the lists of entities of Home Assistant
+# (`MatterDiscoverySchema` in components/matter), 43 are here. The part of
+# connectedhomeip has no number that would mean anything: most of it is for
+# building devices.
+fill_ratio          = 0.22
+fill_ratio_basis    = "43 of 198 discovery schemas of Home Assistant 2026.5.2"
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
-test_port_ratio = 0.18
+# The tests are our own. What was taken from connectedhomeip are published
+# vectors, see [[upstream_vectors]].
+test_port_ratio     = 0.0
 
-# ---- mapped (line-by-line port present in this crate) -----------------------
-
-# Onboarding payload parsing (QR + manual pairing code).
-
-[[mapped]]
-upstream = "src/setup_payload/SetupPayload.cpp::SetupPayload"
-ours     = "src/setup_payload.rs::SetupPayload"
+# ---- the protocol -----------------------------------------------------------
 
 [[mapped]]
-upstream = "src/setup_payload/QRCodeSetupPayloadParser.cpp::QRCodeSetupPayloadParser"
+upstream = "connectedhomeip/src/setup_payload/QRCodeSetupPayloadParser.cpp"
 ours     = "src/setup_payload.rs::parse_qr_payload"
 
 [[mapped]]
-upstream = "src/setup_payload/ManualSetupPayloadParser.cpp::ManualSetupPayloadParser"
+upstream = "connectedhomeip/src/setup_payload/ManualSetupPayloadParser.cpp"
 ours     = "src/setup_payload.rs::parse_manual_pairing_code"
 
 [[mapped]]
-upstream = "src/setup_payload/Base38.cpp::Base38Decode"
+upstream = "connectedhomeip/src/setup_payload/Base38Decode.cpp"
 ours     = "src/setup_payload.rs::base38_decode"
 
 [[mapped]]
-upstream = "src/setup_payload/SetupPayload.cpp::CommissioningFlow"
-ours     = "src/setup_payload.rs::CommissioningFlow"
+upstream = "connectedhomeip/src/setup_payload/SetupPayload.cpp"
+ours     = "src/setup_payload.rs::SetupPayload"
 
 [[mapped]]
-upstream = "src/setup_payload/SetupPayload.cpp::RendezvousInformationFlag"
-ours     = "src/setup_payload.rs::RendezvousInformationFlags"
+upstream = "connectedhomeip/src/lib/core/TLV.h"
+ours     = "src/tlv.rs::Value"
+note     = "Every value and every form of a name; at most 24 levels."
 
 [[mapped]]
-upstream = "src/setup_payload/SetupPayload.cpp::Verhoeff::ComputeCheckChar"
-ours     = "src/setup_payload.rs::verhoeff_compute_check"
-
-# PASE — Spake2+ over Matter secure channel.
-
-[[mapped]]
-upstream = "src/protocols/secure_channel/PASESession.cpp::PASESession"
-ours     = "src/pase.rs::PaseSession"
+upstream = "connectedhomeip/src/crypto/CHIPCryptoPAL.cpp"
+ours     = "src/crypto.rs::KeyPair"
+note     = "P-256, AES-CCM, HKDF and SHA-256 come from RustCrypto."
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/PASESession.cpp::WaitForSessionEstablishment"
-ours     = "src/pase.rs::PaseSession::wait_for_establishment"
+upstream = "connectedhomeip/src/crypto/CHIPCryptoPAL.cpp"
+ours     = "src/spake2p.rs::Party"
+note     = "SPAKE2+ on the arithmetic of the crate p256."
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/PASESession.cpp::Pair"
-ours     = "src/pase.rs::PaseSession::pair"
+upstream = "connectedhomeip/src/credentials/CHIPCert.cpp"
+ours     = "src/cert.rs::Certificate"
+note     = "Both forms of an operational certificate, and the chain."
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/PASESession.cpp::SendPBKDFParamRequest"
-ours     = "src/pase.rs::PaseSession::send_pbkdf_param_request"
+upstream = "connectedhomeip/src/credentials/CHIPCertToX509.cpp"
+ours     = "src/cert.rs::to_x509"
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/PASESession.cpp::DeriveSecureSession"
-ours     = "src/pase.rs::PaseSession::derive_secure_session"
+upstream = "connectedhomeip/src/credentials/attestation_verifier/DefaultDeviceAttestationVerifier.cpp"
+ours     = "src/attestation.rs::check"
+note     = "Offline: against the certificates of a folder. Without one the result says that nobody vouches for the maker."
 
 [[mapped]]
-upstream = "src/crypto/CHIPCryptoPALmbedTLS.cpp::Spake2p_P256_SHA256_HKDF_HMAC"
-ours     = "src/pase.rs::Spake2pP256Sha256"
-
-# CASE — operational session establishment.
-
-[[mapped]]
-upstream = "src/protocols/secure_channel/CASESession.cpp::CASESession"
-ours     = "src/case.rs::CaseSession"
+upstream = "connectedhomeip/src/protocols/secure_channel/PASESession.cpp"
+ours     = "src/pase.rs::Commissioner"
+note     = "Both sides."
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/CASESession.cpp::SendSigma1"
-ours     = "src/case.rs::CaseSession::send_sigma1"
+upstream = "connectedhomeip/src/protocols/secure_channel/CASESession.cpp"
+ours     = "src/case.rs::Initiator"
+note     = "Both sides, with resumption."
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/CASESession.cpp::HandleSigma2"
-ours     = "src/case.rs::CaseSession::handle_sigma2"
+upstream = "connectedhomeip/src/protocols/secure_channel/CASEDestinationId.cpp"
+ours     = "src/identity.rs::destination_id"
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/CASESession.cpp::HandleSigma3"
-ours     = "src/case.rs::CaseSession::handle_sigma3"
+upstream = "connectedhomeip/src/transport/SecureMessageCodec.cpp"
+ours     = "src/message.rs::seal_message"
 
 [[mapped]]
-upstream = "src/protocols/secure_channel/CASESession.cpp::DeriveSecureSession"
-ours     = "src/case.rs::CaseSession::derive_secure_session"
-
-# Fabric table.
+upstream = "connectedhomeip/src/transport/raw/MessageHeader.h"
+ours     = "src/message.rs::Header"
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::FabricTable"
-ours     = "src/fabric.rs::FabricTable"
+upstream = "connectedhomeip/src/transport/PeerMessageCounter.h"
+ours     = "src/message.rs::Window"
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::AddNewPendingFabric"
-ours     = "src/fabric.rs::FabricTable::add_pending"
+upstream = "connectedhomeip/src/transport/SessionManager.cpp"
+ours     = "src/link.rs::Link"
+note     = "UDP over IPv4 and IPv6. No TCP, no groups."
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::CommitPendingFabricData"
-ours     = "src/fabric.rs::FabricTable::commit_pending"
+upstream = "connectedhomeip/src/messaging/ReliableMessageMgr.cpp"
+ours     = "src/link.rs::Exchange"
+note     = "Acknowledged messages, said again up to four times."
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::Delete"
-ours     = "src/fabric.rs::FabricTable::delete_fabric"
+upstream = "connectedhomeip/src/app/ReadClient.cpp"
+ours     = "src/client.rs::subscribe"
+note     = "Reads and subscriptions, for attributes and events."
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::FabricInfo"
-ours     = "src/fabric.rs::FabricInfo"
+upstream = "connectedhomeip/src/app/WriteClient.cpp"
+ours     = "src/client.rs::write"
+note     = "One attribute at a time."
 
 [[mapped]]
-upstream = "src/credentials/FabricTable.cpp::FabricIterator"
-ours     = "src/fabric.rs::FabricTable::iter"
-
-# Access control list.
-
-[[mapped]]
-upstream = "src/access/AccessControl.cpp::AccessControl"
-ours     = "src/acl.rs::AccessControl"
+upstream = "connectedhomeip/src/app/CommandSender.cpp"
+ours     = "src/client.rs::invoke"
+note     = "One command at a time, also timed."
 
 [[mapped]]
-upstream = "src/access/AccessControl.cpp::Check"
-ours     = "src/acl.rs::AccessControl::check"
+upstream = "connectedhomeip/src/lib/dnssd/ServiceNaming.cpp"
+ours     = "src/discovery.rs::Network"
+note     = "Finds devices. The hub does not announce itself."
 
 [[mapped]]
-upstream = "src/access/AccessControl.cpp::Entry"
-ours     = "src/acl.rs::Entry"
+upstream = "connectedhomeip/src/controller/AutoCommissioner.cpp"
+ours     = "src/commissioner.rs::Hub"
+note     = "For devices that are in the network of the home already."
 
 [[mapped]]
-upstream = "src/access/Privilege.h::Privilege"
-ours     = "src/acl.rs::Privilege"
+upstream = "connectedhomeip/src/controller/ExampleOperationalCredentialsIssuer.cpp"
+ours     = "src/store.rs::Authority"
+note     = "The root of the home, made at the first start."
+
+# ---- the devices in the home -------------------------------------------------
 
 [[mapped]]
-upstream = "src/access/AuthMode.h::AuthMode"
-ours     = "src/acl.rs::AuthMode"
-
-# Group keys.
-
-[[mapped]]
-upstream = "src/credentials/GroupDataProvider.cpp::GroupDataProviderImpl"
-ours     = "src/group_key.rs::GroupDataProvider"
+upstream = "home-assistant/core/homeassistant/components/matter/adapter.py"
+ours     = "src/home/things.rs::Things"
+note     = "Devices, bridges and what is behind them."
 
 [[mapped]]
-upstream = "src/credentials/GroupDataProvider.cpp::SetGroupKey"
-ours     = "src/group_key.rs::GroupDataProvider::set_group_key"
+upstream = "home-assistant/core/homeassistant/components/matter/entity.py"
+ours     = "src/home/things.rs::show"
+note     = "States, names, and whether a device is there."
 
 [[mapped]]
-upstream = "src/credentials/GroupDataProvider.cpp::SetGroupInfo"
-ours     = "src/group_key.rs::GroupDataProvider::set_group_info"
-
-# OTA requestor.
+upstream = "home-assistant/core/homeassistant/components/matter/discovery.py"
+ours     = "src/home/kinds.rs::entities"
 
 [[mapped]]
-upstream = "src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::DefaultOTARequestor"
-ours     = "src/ota.rs::OtaRequestor"
+upstream = "home-assistant/core/homeassistant/components/matter/binary_sensor.py"
+ours     = "src/home/kinds.rs::entities"
+schemas  = [
+    "HueMotionSensor",
+    "OccupancySensor",
+    "ThermostatOccupancySensor",
+    "BatteryChargeLevel",
+    "ContactSensor",
+    "WaterLeakDetector",
+    "WaterFreezeDetector",
+    "RainSensor",
+    "LockDoorStateSensor",
+    "SmokeCoAlarmSmokeStateSensor",
+    "SmokeCoAlarmCOStateSensor",
+]
 
 [[mapped]]
-upstream = "src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::TriggerImmediateQuery"
-ours     = "src/ota.rs::OtaRequestor::trigger_immediate_query"
+upstream = "home-assistant/core/homeassistant/components/matter/climate.py"
+ours     = "src/home/wish.rs::tell"
+schemas  = [
+    "MatterThermostat",
+]
 
 [[mapped]]
-upstream = "src/app/clusters/ota-requestor/DefaultOTARequestor.cpp::ApplyUpdate"
-ours     = "src/ota.rs::OtaRequestor::apply_update"
-
-# OnOff cluster (0x0006).
-
-[[mapped]]
-upstream = "src/app/clusters/on-off-server/on-off.cpp::OnOffServer"
-ours     = "src/clusters/on_off.rs::OnOffClient"
-
-[[mapped]]
-upstream = "src/app/zap-generated/cluster-objects.h::OnOff::Commands::On"
-ours     = "src/clusters/on_off.rs::OnOffClient::on"
+upstream = "home-assistant/core/homeassistant/components/matter/cover.py"
+ours     = "src/home/wish.rs::tell"
+schemas  = [
+    "MatterCover",
+    "MatterCoverPositionAwareLift",
+    "MatterCoverPositionAwareTilt",
+    "MatterCoverPositionAwareLiftAndTilt",
+]
 
 [[mapped]]
-upstream = "src/app/zap-generated/cluster-objects.h::OnOff::Commands::Off"
-ours     = "src/clusters/on_off.rs::OnOffClient::off"
+upstream = "home-assistant/core/homeassistant/components/matter/event.py"
+ours     = "src/home/states.rs::presses"
+schemas  = [
+    "GenericSwitch",
+]
 
 [[mapped]]
-upstream = "src/app/zap-generated/cluster-objects.h::OnOff::Commands::Toggle"
-ours     = "src/clusters/on_off.rs::OnOffClient::toggle"
-
-# Level Control cluster (0x0008).
-
-[[mapped]]
-upstream = "src/app/clusters/level-control/level-control.cpp::moveToLevelHandler"
-ours     = "src/clusters/level_control.rs::LevelControlClient::move_to_level"
-
-# Color Control cluster (0x0300).
+upstream = "home-assistant/core/homeassistant/components/matter/light.py"
+ours     = "src/home/wish.rs::tell"
+schemas  = [
+    "MatterLight",
+    "MatterHSColorLightFallback",
+    "MatterXYColorLightFallback",
+    "MatterColorTemperatureLightFallback",
+]
 
 [[mapped]]
-upstream = "src/app/clusters/color-control-server/color-control-server.cpp::moveToHueAndSaturation"
-ours     = "src/clusters/color_control.rs::ColorControlClient::move_to_hue_and_saturation"
+upstream = "home-assistant/core/homeassistant/components/matter/lock.py"
+ours     = "src/home/wish.rs::tell"
+schemas  = [
+    "MatterLock",
+]
 
 [[mapped]]
-upstream = "src/app/clusters/color-control-server/color-control-server.cpp::moveToColorTemperature"
-ours     = "src/clusters/color_control.rs::ColorControlClient::move_to_color_temperature"
-
-# Thermostat cluster (0x0201).
-
-[[mapped]]
-upstream = "src/app/clusters/thermostat-server/thermostat-server.cpp::setpointRaiseLower"
-ours     = "src/clusters/thermostat.rs::ThermostatClient::setpoint_raise_lower"
-
-# Door Lock cluster (0x0101).
-
-[[mapped]]
-upstream = "src/app/clusters/door-lock-server/door-lock-server.cpp::lockDoor"
-ours     = "src/clusters/door_lock.rs::DoorLockClient::lock_door"
-
-[[mapped]]
-upstream = "src/app/clusters/door-lock-server/door-lock-server.cpp::unlockDoor"
-ours     = "src/clusters/door_lock.rs::DoorLockClient::unlock_door"
-
-# Window Covering cluster (0x0102) — roller shutters / blinds.
-
-[[mapped]]
-upstream = "src/app/clusters/window-covering-server/window-covering-server.cpp::UpOrOpen"
-ours     = "src/clusters/window_covering.rs::WindowCoveringClient::up_or_open"
+upstream = "home-assistant/core/homeassistant/components/matter/sensor.py"
+ours     = "src/home/states.rs::shown"
+schemas  = [
+    "TemperatureSensor",
+    "PressureSensor",
+    "FlowSensor",
+    "HumiditySensor",
+    "LightSensor",
+    "PowerSource",
+    "PowerSourceBatVoltage",
+    "CarbonDioxideSensor",
+    "PM1Sensor",
+    "PM25Sensor",
+    "PM10Sensor",
+    "CarbonMonoxideSensor",
+    "ElectricalPowerMeasurementWatt",
+    "ElectricalPowerMeasurementVoltage",
+    "ElectricalPowerMeasurementActiveCurrent",
+    "ElectricalEnergyMeasurementCumulativeEnergyImported",
+    "ElectricalEnergyMeasurementCumulativeEnergyExported",
+    "ThermostatLocalTemperature",
+]
 
 [[mapped]]
-upstream = "src/app/clusters/window-covering-server/window-covering-server.cpp::DownOrClose"
-ours     = "src/clusters/window_covering.rs::WindowCoveringClient::down_or_close"
+upstream = "home-assistant/core/homeassistant/components/matter/switch.py"
+ours     = "src/home/wish.rs::tell"
+schemas  = [
+    "MatterPlug",
+    "MatterPowerToggle",
+    "MatterSwitch",
+]
 
-[[mapped]]
-upstream = "src/app/clusters/window-covering-server/window-covering-server.cpp::StopMotion"
-ours     = "src/clusters/window_covering.rs::WindowCoveringClient::stop_motion"
+# ---- modules that nothing uses on the wire -----------------------------------
+#
+# From the first phase. They keep what they are told in memory and send nothing.
+# The devices in the home are not told anything by them, and a program that
+# wants to talk to a device takes `client` or `home`.
 
-[[mapped]]
-upstream = "src/app/clusters/window-covering-server/window-covering-server.cpp::GoToLiftPercentage"
-ours     = "src/clusters/window_covering.rs::WindowCoveringClient::go_to_lift_percentage"
+[[in_memory_only]]
+ours = "src/acl.rs"
+note = "The rules of a device about who may do what. The hub writes none: a device lets in whoever has added it."
 
-[[mapped]]
-upstream = "src/app/clusters/window-covering-server/window-covering-server.cpp::GoToTiltPercentage"
-ours     = "src/clusters/window_covering.rs::WindowCoveringClient::go_to_tilt_percentage"
+[[in_memory_only]]
+ours = "src/fabric.rs"
+note = "A table of homes. The hub has one, in `store`."
 
-# Network Commissioning (Thread).
+[[in_memory_only]]
+ours = "src/group_key.rs"
+note = "Keys for groups. No message to a group is sent."
 
-[[mapped]]
-upstream = "src/app/clusters/network-commissioning/network-commissioning.cpp::AddOrUpdateThreadNetwork"
-ours     = "src/clusters/network_commissioning.rs::NetworkCommissioningClient::add_thread_network"
+[[in_memory_only]]
+ours = "src/ota.rs"
+note = "The states of an update. No image is fetched or handed over."
 
-[[mapped]]
-upstream = "src/app/clusters/network-commissioning/network-commissioning.cpp::ConnectNetwork"
-ours     = "src/clusters/network_commissioning.rs::NetworkCommissioningClient::connect_network"
+[[in_memory_only]]
+ours = "src/clusters/"
+note = "What seven clusters would remember of a command."
 
-# Transports.
+[[in_memory_only]]
+ours = "src/transport/udp.rs"
+note = "A socket of its own, not the one of `link`."
 
-[[mapped]]
-upstream = "src/transport/raw/UDP.cpp::UDP"
-ours     = "src/transport/udp.rs::UdpTransport"
+[[in_memory_only]]
+ours = "src/transport/ble.rs"
+note = "A queue in memory. There is no Bluetooth in it."
 
-[[mapped]]
-upstream = "src/transport/raw/BLE.cpp::BLEBase"
-ours     = "src/transport/ble.rs::BleTransport"
-
-# Commissioner + controller.
-
-[[mapped]]
-upstream = "src/controller/CHIPDeviceController.cpp::DeviceCommissioner"
-ours     = "src/commissioner.rs::Commissioner"
-
-[[mapped]]
-upstream = "src/controller/CHIPDeviceController.cpp::PairDevice"
-ours     = "src/commissioner.rs::Commissioner::pair_device"
-
-[[mapped]]
-upstream = "src/controller/CHIPDeviceController.cpp::UnpairDevice"
-ours     = "src/commissioner.rs::Commissioner::unpair_device"
-
-[[mapped]]
-upstream = "src/controller/CHIPDeviceController.cpp::ChipDeviceController"
-ours     = "src/controller.rs::Controller"
-
-# Errors.
-
-[[mapped]]
-upstream = "src/lib/core/CHIPError.h::CHIP_ERROR"
-ours     = "src/error.rs::MatterError"
-
-# ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
+# ---- not here ----------------------------------------------------------------
 
 [[unmapped]]
-area     = "src/app/server/Server.cpp (Matter device side, accessory)"
-priority = "phase-1b"
-note     = "cave-home is the commissioner/admin role for Phase 1, not the device role."
+area     = "connectedhomeip/src/transport/raw/BLE.cpp, ble/"
+priority = "next"
+note     = "A new device that is not in the network yet has to be added with another controller first and handed over."
 
 [[unmapped]]
-area     = "src/app/InteractionModelEngine + Read/Write/Subscribe handlers"
-priority = "phase-1b"
-note     = "Phase 1 commissioner sends per-cluster commands directly; subscription/read paths land with the dashboard."
+area     = "connectedhomeip/src/app/clusters/network-commissioning"
+priority = "next"
+note     = "Handing over Wi-Fi or Thread credentials goes with Bluetooth."
 
 [[unmapped]]
-area     = "src/app/icd/ (Intermittently Connected Devices)"
-priority = "phase-1b"
-note     = "Battery-powered sleepy device coordination."
+area     = "Thread border router"
+priority = "next"
+note     = "Devices behind a border router of somebody else are reached over IPv6 as any other; the hub is none itself."
 
 [[unmapped]]
-area     = "src/protocols/bdx/ (Bulk Data Transfer)"
-priority = "phase-1b"
-note     = "Used by OTA image download; Phase 1 OTA simulates the image transport."
+area     = "connectedhomeip/src/app/clusters/ota-provider, protocols/bdx"
+priority = "later"
+note     = "Updates of devices."
 
 [[unmapped]]
-area     = "src/messaging/ExchangeManager (full retry/reliability layer)"
-priority = "phase-1b"
-note     = "Phase 1 uses a minimal exchange wrapper; MRP back-off lands later."
+area     = "connectedhomeip/src/app/clusters/administrator-commissioning-server"
+priority = "later"
+note     = "Handing a device over to another home from the hub."
 
 [[unmapped]]
-area     = "src/lib/dnssd/ (mDNS commissionable/operational advertisement)"
-priority = "phase-1b"
-note     = "Discovery uses BLE advert in Phase 1; mDNS browse depends on cave-home-node-discovery."
+area     = "connectedhomeip/src/credentials/GroupDataProvider.h, groups and scenes on the wire"
+priority = "later"
+note     = "Lamps of a room are told one after the other."
 
 [[unmapped]]
-area     = "src/credentials/attestation_verifier/ (DAC chain validation)"
-priority = "phase-1b"
-note     = "DAC/PAI chain verification against the test PAA roots is stubbed out for Phase 1 dev-mode pairing."
+area     = "connectedhomeip/src/app/icd"
+priority = "later"
+note     = "Devices that sleep for long are subscribed to with a longer interval, and do not check in."
 
 [[unmapped]]
-area     = "src/app/clusters/fan-control"
-priority = "phase-1b"
-note     = "HVAC-adjacent."
+area     = "connectedhomeip/src/credentials/attestation_verifier: revocation, certification declarations"
+priority = "later"
+note     = "Who signs declarations is only checked if its certificate is in the folder. Nothing is fetched from the ledger."
 
 [[unmapped]]
-area     = "src/app/clusters/pump-configuration-and-control"
-priority = "phase-1b"
-note     = "Water/pool pumps."
+area     = "connectedhomeip/src/transport/raw/TCP.cpp"
+priority = "later"
+note     = "Only for cameras and updates."
 
 [[unmapped]]
-area     = "src/app/clusters/operational-state + rvc-operational-state"
-priority = "phase-1b"
-note     = "Vacuum cleaner support."
-
-[[unmapped]]
-area     = "src/app/clusters/refrigerator-and-temperature-controlled-cabinet"
-priority = "phase-2"
-note     = "Smart fridge — not in Charter pillars."
-
-[[unmapped]]
-area     = "src/app/clusters/microwave-oven-control + cook-surface"
-priority = "phase-2"
-note     = "Kitchen appliances — Charter §3 deferral."
-
-[[unmapped]]
-area     = "src/inet/ (non-Linux porting layer)"
+area     = "connectedhomeip/src/app/server"
 priority = "permanent"
-note     = "cave-home is Linux 7.1+ only per ADR-003; tokio + socket2 replace the CHIP InetLayer."
+note     = "The hub is no Matter device."
 
 [[unmapped]]
-area     = "src/platform/ (Zephyr, FreeRTOS, ESP-IDF, NXP, ASR, ...)"
+area     = "connectedhomeip/src/platform, inet, darwin, controller/java"
 priority = "permanent"
-note     = "Embedded RTOS porting layers; cave-home runs on Linux hosts."
+note     = "The hub runs on Linux, with tokio."
 
 [[unmapped]]
-area     = "src/darwin/Framework + java/ (Apple/Android SDK bindings)"
-priority = "permanent"
-note     = "Mobile client bindings; the cave-home mobile app talks to cave-home-portal, not the chip stack."
+area     = "home-assistant/core/homeassistant/components/matter/binary_sensor.py"
+priority = "later"
+note     = "Alarms and faults of appliances, pumps, valves, chargers and details of smoke alarms."
+schemas  = [
+    "LockActuatorEnabledSensor",
+    "SmokeCoAlarmDeviceMutedSensor",
+    "SmokeCoAlarmEndfOfServiceSensor",
+    "SmokeCoAlarmBatteryAlertSensor",
+    "SmokeCoAlarmTestInProgressSensor",
+    "SmokeCoAlarmHardwareFaultAlertSensor",
+    "SmokeCoAlarmInterconnectSmokeAlarmSensor",
+    "SmokeCoAlarmInterconnectCOAlarmSensor",
+    "EnergyEvseChargingStatusSensor",
+    "EnergyEvsePlugStateSensor",
+    "EnergyEvseSupplyStateSensor",
+    "WaterHeaterManagementBoostStateSensor",
+    "PumpFault",
+    "PumpStatusRunning",
+    "DishwasherAlarmInflowError",
+    "DishwasherAlarmDoorError",
+    "ValveConfigurationAndControlValveFault_GeneralFault",
+    "ValveConfigurationAndControlValveFault_Blocked",
+    "ValveConfigurationAndControlValveFault_Leaking",
+    "RefrigeratorAlarmDoorOpen",
+    "WindowCoveringConfigStatusOperational",
+    "ThermostatRemoteSensing_LocalTemperature",
+    "ThermostatRemoteSensing_OutdoorTemperature",
+    "ThermostatRemoteSensing_Occupancy",
+]
 
 [[unmapped]]
-area     = "examples/ + integrations/ (chip-tool, all-clusters-app, lighting-app, ...)"
-priority = "permanent"
-note     = "C++ reference apps; cave-home ships its own commissioner via cavehomectl."
+area     = "home-assistant/core/homeassistant/components/matter/button.py"
+priority = "later"
+note     = "Asking a device to show itself, and the buttons of appliances."
+schemas  = [
+    "IdentifyButton",
+    "OperationalStatePauseButton",
+    "OperationalStateResumeButton",
+    "OperationalStateStartButton",
+    "OperationalStateStopButton",
+    "HepaFilterMonitoringResetButton",
+    "ActivatedCarbonFilterMonitoringResetButton",
+    "SmokeCoAlarmSelfTestRequest",
+    "WaterHeaterManagementCancelBoost",
+    "HeimanSmokeCoAlarmTemporaryMuteRequest",
+]
 
-# ---- upstream_test (C++ tests we conceptually re-port) -----------------------
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/fan.py"
+priority = "later"
+note     = "Fans."
+schemas  = [
+    "MatterFan",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadRoundtrip"
-ours = "src/setup_payload.rs::tests::qr_payload_round_trip"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/number.py"
+priority = "later"
+note     = "Settings with a number."
+schemas  = [
+    "on_level",
+    "power_on_level",
+    "on_transition_time",
+    "off_transition_time",
+    "on_off_transition_time",
+    "EveWeatherAltitude",
+    "ThermostatOccupiedSetback",
+    "EveTemperatureOffset",
+    "TemperatureOffset",
+    "pump_setpoint",
+    "PIROccupiedToUnoccupiedDelay",
+    "OccupancySensingHoldTime",
+    "OccupancySensingPIRUnoccupiedToOccupiedDelay",
+    "OccupancySensingPIRUnoccupiedToOccupiedThreshold",
+    "BooleanStateConfigurationCurrentSensitivityLevel",
+    "ValveConfigurationAndControlDefaultOpenDuration",
+    "MicrowaveOvenControlCookTime",
+    "speaker_setpoint",
+    "AutoRelockTimer",
+    "TemperatureControlTemperatureSetpoint",
+    "InovelliLEDIndicatorIntensityOff",
+    "InovelliLEDIndicatorIntensityOn",
+    "DoorLockWrongCodeEntryLimit",
+    "DoorLockUserCodeTemporaryDisableTime",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestQRCodeSetupPayload.cpp::TestPayloadParseFromQR"
-ours = "src/setup_payload.rs::tests::parses_minimal_qr_payload"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/select.py"
+priority = "later"
+note     = "Settings with a choice."
+schemas  = [
+    "MatterModeSelect",
+    "MatterOvenMode",
+    "MatterLaundryWasherMode",
+    "MatterRefrigeratorAndTemperatureControlledCabinetMode",
+    "MatterRvcCleanMode",
+    "MatterDishwasherMode",
+    "MatterEnergyEvseMode",
+    "MatterDeviceEnergyManagementMode",
+    "MatterStartUpOnOff",
+    "SmokeCOSmokeSensitivityLevel",
+    "TrvTemperatureDisplayMode",
+    "TemperatureControlSelectedTemperatureLevel",
+    "LaundryWasherControlsSpinSpeed",
+    "MatterLaundryWasherNumberOfRinses",
+    "MicrowaveOvenControlSelectedWattIndex",
+    "DoorLockSoundVolume",
+    "PumpConfigurationAndControlOperationMode",
+    "AqaraBooleanStateConfigurationCurrentSensitivityLevel",
+    "AqaraOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
+    "HeimanOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
+    "DoorLockOperatingMode",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_ShortRepresentation"
-ours = "src/setup_payload.rs::tests::parses_manual_pairing_code_short"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/sensor.py"
+priority = "later"
+note     = "Appliances, chargers, energy management, and the clusters single makers have of their own."
+schemas  = [
+    "PowerSourceBatTimeRemaining",
+    "PowerSourceBatChargeState",
+    "PowerSourceBatTimeToFullCharge",
+    "PowerSourceBatReplacementDescription",
+    "EveEnergySensorWatt",
+    "EveEnergySensorVoltage",
+    "EveEnergySensorWattAccumulated",
+    "EveEnergySensorWattCurrent",
+    "EveThermoValvePosition",
+    "EveWeatherPressure",
+    "EveWeatherWeatherTrend",
+    "TotalVolatileOrganicCompoundsSensor",
+    "TotalVolatileOrganicCompoundsSensorLevel",
+    "AirQuality",
+    "NitrogenDioxideSensor",
+    "OzoneConcentrationSensor",
+    "RadonSensor",
+    "HepaFilterCondition",
+    "ActivatedCarbonFilterCondition",
+    "ThirdRealityEnergySensorWatt",
+    "ThirdRealityEnergySensorWattAccumulated",
+    "NeoEnergySensorWatt",
+    "NeoEnergySensorWattAccumulated",
+    "NeoEnergySensorVoltage",
+    "NeoEnergySensorWattCurrent",
+    "SwitchCurrentPosition",
+    "ElectricalPowerMeasurementApparentPower",
+    "ElectricalPowerMeasurementReactivePower",
+    "ElectricalPowerMeasurementRMSVoltage",
+    "ElectricalPowerMeasurementApparentCurrent",
+    "ElectricalPowerMeasurementReactiveCurrent",
+    "ElectricalPowerMeasurementRMSCurrent",
+    "ElectricalMeasurementActivePower",
+    "ElectricalMeasurementRmsVoltage",
+    "ElectricalMeasurementRmsCurrent",
+    "SmokeCOAlarmContaminationState",
+    "SmokeCOAlarmExpiryDate",
+    "OperationalState",
+    "OperationalStateCountdownTime",
+    "OperationalStateCurrentPhase",
+    "OperationalStateOperationalError",
+    "RvcOperationalStateCurrentPhase",
+    "OvenCavityOperationalStateCurrentPhase",
+    "ThermostatPIHeatingDemand",
+    "ThermostatOutdoorTemperature",
+    "RvcOperationalState",
+    "RvcOperationalStateOperationalError",
+    "OvenCavityOperationalState",
+    "TargetPositionLiftPercent100ths",
+    "EnergyEvseFaultState",
+    "EnergyEvseCircuitCapacity",
+    "EnergyEvseMinimumChargeCurrent",
+    "EnergyEvseMaximumChargeCurrent",
+    "EnergyEvseUserMaximumChargeCurrent",
+    "EnergyEvseStateOfCharge",
+    "WaterHeaterManagementTankVolume",
+    "WaterHeaterManagementTankPercentage",
+    "WaterHeaterManagementEstimatedHeatRequired",
+    "ESAState",
+    "ESAOptOutState",
+    "PumpControlMode",
+    "PumpSpeed",
+    "ValveConfigurationAndControlAutoCloseTime",
+    "ServiceAreaEstimatedEndTime",
+    "DoorLockDoorOpenEvents",
+    "DoorLockDoorClosedEvents",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestManualCode.cpp::TestPayloadParser_LongRepresentation"
-ours = "src/setup_payload.rs::tests::parses_manual_pairing_code_long"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/switch.py"
+priority = "later"
+note     = "Settings that are on or off, chargers and mute."
+schemas  = [
+    "MatterMuteToggle",
+    "EveTrvChildLock",
+    "DoorLockEnablePrivacyModeButton",
+    "EnergyEvseChargingSwitch",
+    "EveChildLock",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestBase38.cpp::TestBase38_EncodeDecode"
-ours = "src/setup_payload.rs::tests::base38_round_trip"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/update.py"
+priority = "later"
+note     = "Goes with updates of devices."
+schemas  = [
+    "MatterUpdate",
+]
 
-[[upstream_test]]
-file = "src/setup_payload/tests/TestVerhoeff.cpp::TestVerhoeff"
-ours = "src/setup_payload.rs::tests::verhoeff_known_vectors"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/vacuum.py"
+priority = "later"
+note     = "Vacuum cleaners."
+schemas  = [
+    "MatterVacuumCleaner",
+]
 
-[[upstream_test]]
-file = "src/protocols/secure_channel/tests/TestPASESession.cpp::SecurePairingHandshakeTest"
-ours = "src/pase.rs::tests::pase_handshake_derives_matching_keys"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/valve.py"
+priority = "later"
+note     = "Water valves."
+schemas  = [
+    "MatterValve",
+]
 
-[[upstream_test]]
-file = "src/protocols/secure_channel/tests/TestCASESession.cpp::SecurePairingHandshakeTest"
-ours = "src/case.rs::tests::case_handshake_derives_matching_keys"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/water_heater.py"
+priority = "later"
+note     = "Water heaters."
+schemas  = [
+    "MatterWaterHeater",
+]
 
-[[upstream_test]]
-file = "src/credentials/tests/TestFabricTable.cpp::TestAddNocRoot"
-ours = "src/fabric.rs::tests::add_pending_then_commit_persists_fabric"
+[[unmapped]]
+area     = "home-assistant/core/homeassistant/components/matter/light.py: transitions, RGB"
+priority = "later"
+note     = "A colour is given as hue and saturation, as x and y, or as a temperature. A lamp changes at once."
 
-[[upstream_test]]
-file = "src/credentials/tests/TestFabricTable.cpp::TestDelete"
-ours = "src/fabric.rs::tests::delete_fabric_removes_entry"
+# ---- published vectors of connectedhomeip ------------------------------------
 
-[[upstream_test]]
-file = "src/credentials/tests/TestFabricTable.cpp::TestIterator"
-ours = "src/fabric.rs::tests::iterator_visits_committed_fabrics"
+[[upstream_vectors]]
+file = "src/crypto/tests/SPAKE2P_RFC_test_vectors.h"
+ours = "tests/stack/spake2p.rs::both_sides_get_the_key_of_the_example"
 
-[[upstream_test]]
-file = "src/access/tests/TestAccessControl.cpp::TestAclValidate"
-ours = "src/acl.rs::tests::entry_validate_rejects_no_subjects_for_case"
+[[upstream_vectors]]
+file = "src/credentials/tests/CHIPCert_test_vectors.cpp"
+ours = "tests/stack/certificates.rs::the_other_form_of_a_certificate_is_the_published_one"
 
-[[upstream_test]]
-file = "src/access/tests/TestAccessControl.cpp::TestCheck"
-ours = "src/acl.rs::tests::check_allows_admin_view"
+[[upstream_vectors]]
+file = "credentials/test/attestation"
+ours = "tests/stack/attestation.rs::the_published_chain_holds"
 
-[[upstream_test]]
-file = "src/access/tests/TestAccessControl.cpp::TestCheck_DenyMissingPrivilege"
-ours = "src/acl.rs::tests::check_denies_view_only_doing_operate"
+[[upstream_vectors]]
+file = "src/credentials/tests/TestCertificationDeclaration.cpp"
+ours = "tests/stack/attestation.rs::a_declaration_says_which_products_are_certified"
 
-[[upstream_test]]
-file = "src/credentials/tests/TestGroupDataProvider.cpp::TestKeySets"
-ours = "src/group_key.rs::tests::set_and_get_group_keyset_round_trips"
+[[upstream_vectors]]
+file = "src/crypto/tests/TestChipCryptoPAL.cpp"
+ours = "tests/stack/crypto.rs::a_home_has_the_short_name_of_the_example"
 
-[[upstream_test]]
-file = "src/credentials/tests/TestGroupDataProvider.cpp::TestGroupInfo"
-ours = "src/group_key.rs::tests::set_and_get_group_info_round_trips"
+[[upstream_vectors]]
+file = "src/crypto/tests/TestChipCryptoPAL.cpp"
+ours = "tests/stack/crypto.rs::the_key_of_a_group_comes_from_its_epoch_key"
 
-[[upstream_test]]
-file = "src/app/tests/TestDefaultOTARequestor.cpp::TestQueryImage"
-ours = "src/ota.rs::tests::trigger_immediate_query_records_attempt"
+[[upstream_vectors]]
+file = "src/protocols/secure_channel/tests/TestCASESession.cpp"
+ours = "tests/stack/crypto.rs::a_device_is_called_by_the_name_of_the_example"
 
-[[upstream_test]]
-file = "src/app/tests/TestDefaultOTARequestor.cpp::TestApplyUpdate"
-ours = "src/ota.rs::tests::apply_update_transitions_state"
-
-[[upstream_test]]
-file = "src/app/tests/cluster-objects/TestOnOff.cpp::TestCommandToggle"
-ours = "src/clusters/on_off.rs::tests::toggle_flips_attribute"
-
-[[upstream_test]]
-file = "src/app/tests/cluster-objects/TestLevelControl.cpp::TestMoveToLevel"
-ours = "src/clusters/level_control.rs::tests::move_to_level_records_target"
-
-[[upstream_test]]
-file = "src/app/tests/cluster-objects/TestColorControl.cpp::TestMoveToHueAndSaturation"
-ours = "src/clusters/color_control.rs::tests::move_to_hue_sat_records_target"
-
-[[upstream_test]]
-file = "src/app/tests/cluster-objects/TestThermostat.cpp::TestSetpointRaiseLower"
-ours = "src/clusters/thermostat.rs::tests::setpoint_raise_lower_updates_setpoint"
-
-[[upstream_test]]
-file = "src/app/tests/cluster-objects/TestDoorLock.cpp::TestLockDoor"
-ours = "src/clusters/door_lock.rs::tests::lock_door_transitions_state"
-
-[[upstream_test]]
-file = "src/app/clusters/window-covering-server/tests/TestWindowCovering.cpp::GoToLiftPercentage"
-ours = "src/clusters/window_covering.rs::tests::go_to_lift_percentage_records_target"
-
-[[upstream_test]]
-file = "src/app/tests/network-commissioning/TestNetworkCommissioning.cpp::TestAddThreadNetwork"
-ours = "src/clusters/network_commissioning.rs::tests::add_thread_network_records_dataset"
-
-[[upstream_test]]
-file = "src/controller/tests/TestCommissioner.cpp::TestPairDevice"
-ours = "src/commissioner.rs::tests::pair_device_drives_pase_then_case"
+[[upstream_vectors]]
+file = "src/setup_payload/tests/TestManualCode.cpp"
+ours = "tests/stack/codes.rs::the_digits_say_what_the_reference_implementation_reads_in_them"

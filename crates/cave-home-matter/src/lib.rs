@@ -1,37 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
-//! cave-home-matter — Matter 1.3+ stack.
+//! Matter for the hub: adding devices to a home, and using them.
 //!
-//! Line-by-line port of `src/` from `project-chip/connectedhomeip`
-//! v1.3.0.0 (SHA `5bb5c9e23d532cea40476fc0bd1d3008522792ba`). The
-//! upstream license is Apache-2.0 → permissive, so line-by-line is
-//! the agreed port method per ADR-002.
+//! With the feature `hub`, which is on by default, [`home`] is what a program
+//! takes: it adds a device with the code from its box and keeps it in the
+//! running home. Everything below it works without the rest of cave-home.
 //!
-//! Phase 1 MVP scope (commissioner role):
-//! - [`setup_payload`]  — QR code + manual pairing code parser.
-//! - [`pase`]           — PASE (Spake2+) session establishment.
-//! - [`case`]           — CASE operational session.
-//! - [`fabric`]         — `FabricTable` (households).
-//! - [`acl`]            — `AccessControl` + Privilege.
-//! - [`group_key`]      — `GroupDataProvider` (group keys).
-//! - [`ota`]            — OTA-Requestor cluster client.
-//! - [`clusters`]       — `OnOff`, `LevelControl`, `ColorControl`, Thermostat,
-//!   `DoorLock`, `WindowCovering`, `NetworkCommissioning` clients.
-//! - [`transport`]      — UDP + BLE GATT commissioning transports.
-//! - [`commissioner`]   — `DeviceCommissioner` (pair / unpair).
-//! - [`controller`]     — top-level Controller composition.
-//! - [`error`]          — `MatterError`.
-//! - [`prelude`]        — re-exports for downstream crates.
+//! # From the top to the bottom
 //!
-//! Out of Phase 1 scope: device-side (accessory) Server, full
-//! Interaction Model engine, mDNS browse, DAC chain validation,
-//! BDX, ICD — see `parity.manifest.toml` `[[unmapped]]`.
+//! - [`home`]: the devices as entities, as Home Assistant 2026.5.2 has them.
+//! - [`commissioner`]: how a device gets into the home. [`attestation`] looks
+//!   at who has made it, [`store`] keeps the key of the home and the devices.
+//! - [`discovery`] and [`codes`]: which devices are there, and what the code on
+//!   the box says ([`setup_payload`]).
+//! - [`client`]: read, write, command and subscribe, in the messages of [`im`].
+//! - [`handshake`]: a session with a new device ([`pase`], [`spake2p`]) and
+//!   with one of the home ([`case`], [`identity`]).
+//! - [`link`]: the socket, sessions, and messages that are said again until
+//!   they arrive. [`message`] and [`session`] are what they are made of.
+//! - [`tlv`], [`cert`], [`x509`], [`der`] and [`crypto`]: values, certificates
+//!   and keys. The cryptography itself comes from the crates of `RustCrypto`.
 //!
-//! # UX vocabulary (Charter §6.3, ADR-007)
-//! The user-visible Portal + cavectl surface labels a Matter fabric
-//! as **"Hane"** / **"Ev"** (household), never "fabric"; nodes are
-//! **"Cihaz"** (device); pairing is **"Eşle"**. The internal types
-//! keep the upstream chip vocabulary for line-by-line parity, the
-//! translation lives at the UI layer (`cave-home-portal::admin::matter`).
+//! # What it does not do
+//!
+//! A device has to be in the network of the house when it is added: by cable,
+//! or because another controller has brought it there and shares it. Bluetooth,
+//! handing over Wi-Fi or Thread, groups and updates of devices are missing.
+//! `parity.manifest.toml` has the whole list.
+//!
+//! [`acl`], [`fabric`], [`group_key`], [`ota`], [`clusters`] and [`transport`]
+//! are from the first phase of this crate. They keep what they are told in
+//! memory and send nothing to any device; nothing of the above uses them.
+//!
+//! # Where it comes from
+//!
+//! The behaviour is that of `connectedhomeip` v1.3.0.0, read together with
+//! `rs-matter` and `matter.js` 0.18.2 (all Apache-2.0), and tested with the
+//! published vectors of the first. The structure is our own. `rs-matter` is not
+//! a dependency: its releases need a newer Rust than this project, and they are
+//! made for the side of the device.
+//!
+//! # What people read
+//!
+//! No text for a household has the words of the specification in it (ADR-007):
+//! a fabric is the home, a node is a device.
 
 pub mod acl;
 pub mod attestation;

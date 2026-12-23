@@ -6,12 +6,11 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-matter — Matter 1.3+ stack reimpl; upstream: project-chip/connectedhomeip (Apache-2.0); port method: line-by-line"
+description = "Matter for the hub: adds devices to a home and uses them; upstream: project-chip/connectedhomeip (Apache-2.0)"
 
 [package.metadata.cave-home]
 upstream    = "project-chip/connectedhomeip"
-port-method = "line-by-line"
-phase       = "matter-phase-1"
+port-method = "behaviour, own structure"
 
 # Commit SHA is the verified resolution of the v1.3.0.0 release tag
 # (confirmed against the upstream GitHub release page). A prior pinned SHA
