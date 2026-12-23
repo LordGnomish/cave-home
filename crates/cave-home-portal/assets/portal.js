@@ -382,7 +382,7 @@
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
-    tell("");
+    if (notice.textContent !== body.dataset.moving) tell("");
     const done = outcome(request, end);
     if (form.dataset.moves) waitFor(done);
     return done;
