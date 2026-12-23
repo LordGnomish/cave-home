@@ -57,12 +57,18 @@ async fn every_sensor_says_what_it_measures() -> TestResult {
         ),
     ] {
         let found = house.state(id)?;
-        assert_eq!((found.name(), found.state.as_str()), (name.to_owned(), state));
+        assert_eq!(
+            (found.name(), found.state.as_str()),
+            (name.to_owned(), state)
+        );
         for (attribute, value) in attributes.as_object().into_iter().flatten() {
             assert_eq!(&house.attribute(id, attribute)?, value, "{id} {attribute}");
         }
     }
-    assert_eq!(house.room("sensor.hall_sensor_temperature").as_deref(), Some("Hall"));
+    assert_eq!(
+        house.room("sensor.hall_sensor_temperature").as_deref(),
+        Some("Hall")
+    );
 
     house.bridge.happens(
         "update",
@@ -76,8 +82,13 @@ async fn every_sensor_says_what_it_measures() -> TestResult {
     house.is("binary_sensor.front_door_opening", "on").await?;
     house.is("binary_sensor.hall_sensor_motion", "on").await?;
     // Switched off in the Hue app: nobody knows then.
-    house.bridge.happens("update", json!([{"id": "motion", "type": "motion", "enabled": false}]))?;
-    house.is("binary_sensor.hall_sensor_motion", "unknown").await?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "motion", "type": "motion", "enabled": false}]),
+    )?;
+    house
+        .is("binary_sensor.hall_sensor_motion", "unknown")
+        .await?;
     house.stop().await
 }
 
@@ -97,25 +108,43 @@ async fn a_button_is_an_event_of_the_home() -> TestResult {
     let listener = move |event: &Event| {
         let _ = sender.send(event.data.clone());
     };
-    let _listening = house.home.bus().async_listen_dyn("hue_event", Arc::new(listener));
+    let _listening = house
+        .home
+        .bus()
+        .async_listen_dyn("hue_event", Arc::new(listener));
     let pressed = "event.switch_button_1";
 
     press(&house, "button1", "initial_press")?;
     let event = within(events.recv()).await?.ok_or("no event")?;
-    let device = house.home.entities().get(pressed).and_then(|entity| entity.device_id);
+    let device = house
+        .home
+        .entities()
+        .get(pressed)
+        .and_then(|entity| entity.device_id);
     assert_eq!(
         event,
         json!({"id": "switch_button", "device_id": device, "unique_id": "button1",
             "type": "initial_press", "subtype": 1})
     );
     until("the entity has it as well", || {
-        house.attribute(pressed, "event_type").is_ok_and(|value| value == json!("initial_press"))
+        house
+            .attribute(pressed, "event_type")
+            .is_ok_and(|value| value == json!("initial_press"))
     })
     .await?;
     let first = house.state(pressed)?.state;
     // As Home Assistant writes it: 2026-12-23T10:00:00.123+00:00.
-    assert_eq!((first.len(), first.get(23..)), (29, Some("+00:00")), "{first}");
-    assert!(house.home.states().is_state("event.switch_button_2", "unknown"));
+    assert_eq!(
+        (first.len(), first.get(23..)),
+        (29, Some("+00:00")),
+        "{first}"
+    );
+    assert!(
+        house
+            .home
+            .states()
+            .is_state("event.switch_button_2", "unknown")
+    );
 
     house.bridge.happens(
         "update",
@@ -130,16 +159,30 @@ async fn a_button_is_an_event_of_the_home() -> TestResult {
             "subtype": "clock_wise", "duration": 400, "steps": 30})
     );
     until("the dial has turned", || {
-        house.attribute("event.switch_dial", "steps").is_ok_and(|value| value == json!(30))
+        house
+            .attribute("event.switch_dial", "steps")
+            .is_ok_and(|value| value == json!(30))
     })
     .await?;
 
     // A look at everything finds the old report, and nobody has pressed.
-    house.bridge.happens("update", json!([{"id": "l9", "type": "light"}]))?;
-    let looks = || house.bridge.seen().iter().filter(|r| r.path == "/clip/v2/resource").count();
+    house
+        .bridge
+        .happens("update", json!([{"id": "l9", "type": "light"}]))?;
+    let looks = || {
+        house
+            .bridge
+            .seen()
+            .iter()
+            .filter(|r| r.path == "/clip/v2/resource")
+            .count()
+    };
     let before = looks();
     until("it has looked", || looks() > before).await?;
-    house.bridge.happens("update", json!([{"id": "button1", "type": "button", "metadata": {"control_id": 1}}]))?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "button1", "type": "button", "metadata": {"control_id": 1}}]),
+    )?;
     press(&house, "button2", "short_release")?;
     let event = within(events.recv()).await?.ok_or("no event")?;
     assert_eq!(event["unique_id"], json!("button2"));
@@ -174,7 +217,8 @@ async fn rules_from_a_file_switch_the_lamps() -> TestResult {
       target:
         entity_id: light.lamp_2
 "#;
-    let file = cave_home_automation::rules::from_text(text).map_err(|found| format!("{found:?}"))?;
+    let file =
+        cave_home_automation::rules::from_text(text).map_err(|found| format!("{found:?}"))?;
     for rule in file.rules {
         house.home.automations().add(rule.config)?;
     }
@@ -193,9 +237,9 @@ async fn rules_from_a_file_switch_the_lamps() -> TestResult {
         // The rule can run again when its last run is over.
         until("the rule has run", || {
             let rules = house.home.automations().list();
-            rules.iter().any(|rule| {
-                rule.run_count == times && rule.config.id.contains("button")
-            })
+            rules
+                .iter()
+                .any(|rule| rule.run_count == times && rule.config.id.contains("button"))
         })
         .await?;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

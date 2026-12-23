@@ -11,7 +11,13 @@ use std::time::{Duration, Instant};
 #[tokio::test]
 async fn fifty_lamps_are_in_their_eight_rooms() -> TestResult {
     let house = House::start(house(50, &ROOMS)).await?;
-    let rooms: Vec<String> = house.home.areas().list().into_iter().map(|a| a.name).collect();
+    let rooms: Vec<String> = house
+        .home
+        .areas()
+        .list()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
     assert_eq!(rooms.len(), ROOMS.len(), "{rooms:?}");
     for number in 1..=50 {
         let id = format!("light.lamp_{number}");
@@ -34,7 +40,11 @@ async fn fifty_lamps_are_in_their_eight_rooms() -> TestResult {
     assert_eq!(
         house.attribute("light.buro", "entity_id")?,
         json!([
-            "light.lamp_14", "light.lamp_22", "light.lamp_30", "light.lamp_38", "light.lamp_46",
+            "light.lamp_14",
+            "light.lamp_22",
+            "light.lamp_30",
+            "light.lamp_38",
+            "light.lamp_46",
             "light.lamp_6"
         ])
     );
@@ -53,7 +63,11 @@ async fn a_change_from_outside_is_there_within_a_second() -> TestResult {
         ]),
     )?;
     house.is("light.kitchen", "on").await?;
-    assert!(pressed.elapsed() < Duration::from_secs(1), "{:?}", pressed.elapsed());
+    assert!(
+        pressed.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        pressed.elapsed()
+    );
     assert!(house.home.states().is_state("light.lamp_1", "on"));
     assert_eq!(house.attribute("light.lamp_1", "brightness")?, json!(102));
     assert_eq!(house.attribute("light.kitchen", "brightness")?, json!(102));
@@ -64,11 +78,16 @@ async fn a_change_from_outside_is_there_within_a_second() -> TestResult {
 #[tokio::test]
 async fn a_lamp_without_power_is_not_available() -> TestResult {
     let house = House::start(house(1, &["Kitchen"])).await?;
-    let radio = |status| json!([{"id": "d1-radio", "type": "zigbee_connectivity", "status": status}]);
-    house.bridge.happens("update", radio("connectivity_issue"))?;
+    let radio =
+        |status| json!([{"id": "d1-radio", "type": "zigbee_connectivity", "status": status}]);
+    house
+        .bridge
+        .happens("update", radio("connectivity_issue"))?;
     house.is("light.lamp_1", "unavailable").await?;
     // Nobody asks it for anything.
-    house.light("turn_on", json!({"entity_id": "light.lamp_1"})).await?;
+    house
+        .light("turn_on", json!({"entity_id": "light.lamp_1"}))
+        .await?;
     assert!(house.bridge.commands().is_empty());
     house.bridge.happens("update", radio("connected"))?;
     house.is("light.lamp_1", "off").await?;
@@ -83,7 +102,9 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
         json!([{"id": "d1", "type": "device", "metadata": {"name": "Über dem Tisch"}}]),
     )?;
     until("the new name is there", || {
-        house.state("light.lamp_1").is_ok_and(|state| state.name() == "Über dem Tisch")
+        house
+            .state("light.lamp_1")
+            .is_ok_and(|state| state.name() == "Über dem Tisch")
     })
     .await?;
 
@@ -93,7 +114,9 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
         "update",
         json!([{"id": "r1", "type": "room", "children": [{"rid": "d3", "rtype": "device"}]}]),
     )?;
-    house.bridge.happens("add", json!(group("room", "r9", "Pantry", &[])))?;
+    house
+        .bridge
+        .happens("add", json!(group("room", "r9", "Pantry", &[])))?;
     house.bridge.happens(
         "update",
         json!([{"id": "r9", "type": "room", "children": [lamp_1]}]),
@@ -114,14 +137,23 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
     })
     .await?;
     assert_eq!(house.state("light.kitchen")?.name(), "Cooking");
-    let rooms: Vec<String> = house.home.areas().list().into_iter().map(|a| a.name).collect();
+    let rooms: Vec<String> = house
+        .home
+        .areas()
+        .list()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
     assert_eq!(rooms, ["Hall", "Cooking", "Pantry"]);
 
     house.bridge.happens(
         "delete",
         json!([{"id": "l2", "type": "light"}, {"id": "d2", "type": "device"}]),
     )?;
-    until("the lamp is gone", || house.home.states().get("light.lamp_2").is_none()).await?;
+    until("the lamp is gone", || {
+        house.home.states().get("light.lamp_2").is_none()
+    })
+    .await?;
     assert!(house.home.entities().get("light.lamp_2").is_none());
     house.stop().await
 }
@@ -129,8 +161,12 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
 #[tokio::test]
 async fn a_lamp_and_a_zone_that_are_added_appear() -> TestResult {
     let house = House::start(house(2, &["Kitchen"])).await?;
-    house.bridge.happens("add", json!(lamp(3, "Reading lamp")))?;
-    house.bridge.happens("add", json!(group("zone", "z1", "Evening", &["l1", "l3"])))?;
+    house
+        .bridge
+        .happens("add", json!(lamp(3, "Reading lamp")))?;
+    house
+        .bridge
+        .happens("add", json!(group("zone", "z1", "Evening", &["l1", "l3"])))?;
     house.is("light.evening", "off").await?;
     house.is("light.reading_lamp", "off").await?;
     assert_eq!(house.room("light.reading_lamp"), None);
@@ -151,7 +187,10 @@ async fn what_a_person_has_decided_in_the_home_survives_a_restart() -> TestResul
     home.entities().rename("light.lamp_1", Some("Stove"))?;
     let cellar = home.areas().create("Cellar")?;
     home.entities().set_area("light.lamp_1", Some(&cellar.id))?;
-    let lamp_2 = home.entities().get("light.lamp_2").and_then(|entity| entity.device_id);
+    let lamp_2 = home
+        .entities()
+        .get("light.lamp_2")
+        .and_then(|entity| entity.device_id);
     let lamp_2 = lamp_2.ok_or("the lamp has no device")?;
     home.devices().set_area(&lamp_2, Some(&cellar.id))?;
     within(house.devices.stop()).await?;

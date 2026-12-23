@@ -15,7 +15,11 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     house.bridge.goes_away().await;
     house.is("light.lamp_1", "unavailable").await?;
     house.is("light.kitchen", "unavailable").await?;
-    house.until("the home knows", || house.devices.status() == HueStatus::Away).await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::Away
+        })
+        .await?;
     house.light("turn_on", json!({"entity_id": "all"})).await?;
 
     house.bridge.happens_unheard(
@@ -27,7 +31,9 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     )?;
     let gone = json!([{"id": "l2", "type": "light"}, {"id": "d2", "type": "device"}]);
     house.bridge.happens_unheard("delete", gone)?;
-    house.bridge.happens_unheard("add", json!(lamp(9, "New lamp")))?;
+    house
+        .bridge
+        .happens_unheard("add", json!(lamp(9, "New lamp")))?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_1", "on").await?;
     house.is("light.lamp_3", "off").await?;
@@ -38,7 +44,10 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     })
     .await?;
     // And it hears again what happens.
-    house.bridge.happens("update", json!([{"id": "l3", "type": "light", "on": {"on": true}}]))?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "l3", "type": "light", "on": {"on": true}}]),
+    )?;
     house.is("light.lamp_3", "on").await?;
     house.stop().await
 }
@@ -50,7 +59,11 @@ async fn a_home_that_starts_before_the_bridge_waits_for_it() -> TestResult {
     assert!(house.home.states().is_state("light.lamp_1", "unavailable"));
     house.bridge.goes_away().await;
     house.devices = connect(&house.folder, &house.home, quick())?;
-    house.until("the home knows", || house.devices.status() == HueStatus::Away).await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::Away
+        })
+        .await?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_1", "off").await?;
     house.stop().await
@@ -59,29 +72,56 @@ async fn a_home_that_starts_before_the_bridge_waits_for_it() -> TestResult {
 #[tokio::test]
 async fn an_answer_that_is_none_changes_nothing() -> TestResult {
     let mut house = House::start(house(2, &["Kitchen"])).await?;
-    house.home.entities().rename("light.lamp_1", Some("Stove"))?;
+    house
+        .home
+        .entities()
+        .rename("light.lamp_1", Some("Stove"))?;
     let error = json!({"errors": [{"description": "not now"}], "data": []}).to_string();
     for answer in ["", "<html>", "{\"errors\": [], \"data\": []}", &error] {
         house.bridge.goes_away().await;
         house.is("light.lamp_1", "unavailable").await?;
-        house.bridge.behave(|manners| manners.resources = Some(answer.to_owned()));
+        house
+            .bridge
+            .behave(|manners| manners.resources = Some(answer.to_owned()));
         let before = house.bridge.seen().len();
         house.bridge.comes_back().await?;
         // It asks again and again, and believes none of it.
-        house.until("it has asked", || house.bridge.seen().len() > before + 5).await?;
+        house
+            .until("it has asked", || house.bridge.seen().len() > before + 5)
+            .await?;
         assert!(house.home.states().is_state("light.lamp_1", "unavailable"));
         house.bridge.behave(|manners| manners.resources = None);
         house.is("light.lamp_1", "off").await?;
         assert_eq!(house.state("light.lamp_1")?.name(), "Stove");
     }
-    // A bridge that has only just started and does not know its lamps yet.
+    house.stop().await
+}
+
+/// It says so little for a moment that its lamps seem to be gone.
+#[tokio::test]
+async fn a_bridge_that_has_only_just_started_loses_no_lamp() -> TestResult {
+    let pace = Pace {
+        look_again: Duration::from_secs(3),
+        ..quick()
+    };
+    let mut house = House::start_at(house(2, &["Kitchen"]), pace).await?;
+    house
+        .home
+        .entities()
+        .rename("light.lamp_1", Some("Stove"))?;
     house.bridge.goes_away().await;
     house.is("light.lamp_1", "unavailable").await?;
     let itself = json!({"errors": [], "data": [bridge_itself()]}).to_string();
-    let before = house.bridge.seen().len();
-    house.bridge.behave(|manners| manners.resources = Some(itself));
+    house
+        .bridge
+        .behave(|manners| manners.resources = Some(itself));
     house.bridge.comes_back().await?;
-    house.until("it has asked", || house.bridge.seen().len() > before + 1).await?;
+    house
+        .until("the bridge is back", || {
+            house.devices.status() == HueStatus::Connected
+        })
+        .await?;
+    assert!(house.home.states().is_state("light.lamp_1", "unavailable"));
     house.bridge.behave(|manners| manners.resources = None);
     house.is("light.lamp_1", "off").await?;
     assert_eq!(house.state("light.lamp_1")?.name(), "Stove");
@@ -99,12 +139,20 @@ async fn an_event_that_is_none_does_not_end_the_others() -> TestResult {
     ] {
         house.bridge.says(text);
     }
-    house.bridge.happens("update", json!([{"id": "l1", "type": "light", "on": {"on": true}}]))?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+    )?;
     house.is("light.lamp_1", "on").await?;
 
     // Something it does not know: it looks for itself.
-    house.bridge.happens_unheard("add", json!(lamp(9, "New lamp")))?;
-    house.bridge.happens("update", json!([{"id": "l9", "type": "light", "on": {"on": true}}]))?;
+    house
+        .bridge
+        .happens_unheard("add", json!(lamp(9, "New lamp")))?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "l9", "type": "light", "on": {"on": true}}]),
+    )?;
     house.is("light.new_lamp", "on").await?;
     house.stop().await
 }
@@ -114,16 +162,25 @@ async fn a_slow_bridge_is_waited_for() -> TestResult {
     let mut house = House::start(house(2, &["Kitchen"])).await?;
     house.bridge.goes_away().await;
     house.is("light.lamp_1", "unavailable").await?;
-    house.bridge.behave(|manners| manners.delay = Duration::from_secs(1));
+    house
+        .bridge
+        .behave(|manners| manners.delay = Duration::from_secs(1));
     house.bridge.comes_back().await?;
     // What happens while it is still thinking is not lost either.
     let looks = |house: &House| {
         let seen = house.bridge.seen();
-        seen.iter().filter(|request| request.path == "/clip/v2/resource").count()
+        seen.iter()
+            .filter(|request| request.path == "/clip/v2/resource")
+            .count()
     };
     let before = looks(&house);
-    house.until("it is asked", || looks(&house) > before).await?;
-    house.bridge.happens("update", json!([{"id": "l1", "type": "light", "on": {"on": true}}]))?;
+    house
+        .until("it is asked", || looks(&house) > before)
+        .await?;
+    house.bridge.happens(
+        "update",
+        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+    )?;
     house.is("light.lamp_1", "on").await?;
     house.stop().await
 }
@@ -135,7 +192,10 @@ async fn a_stream_that_has_gone_deaf_is_noticed() -> TestResult {
         ..quick()
     };
     let house = House::start_at(house(1, &["Kitchen"]), pace).await?;
-    house.bridge.happens_unheard("update", json!([{"id": "l1", "type": "light", "on": {"on": true}}]))?;
+    house.bridge.happens_unheard(
+        "update",
+        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+    )?;
     house.is("light.lamp_1", "on").await?;
     house.stop().await
 }
@@ -145,19 +205,31 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
     let mut house = House::start(house(1, &["Kitchen"])).await?;
     house.bridge.behave(|manners| manners.forgotten = true);
     house.bridge.comes_back().await?;
-    house.until("the home knows", || house.devices.status() == HueStatus::PairAgain).await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::PairAgain
+        })
+        .await?;
     house.is("light.lamp_1", "unavailable").await?;
 
     house.bridge.behave(|manners| manners.forgotten = false);
     house.is("light.lamp_1", "off").await?;
     house.bridge.is_replaced().await?;
-    house.until("the home knows", || house.devices.status() == HueStatus::OtherBridge).await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::OtherBridge
+        })
+        .await?;
     house.is("light.lamp_1", "unavailable").await?;
 
     // The person presses the button of the new one.
     within(house.devices.stop()).await?;
     house.bridge.behave(|manners| manners.pressed = true);
-    within(PairedBridge::pair(house.folder.path(), &house.bridge.host())).await??;
+    within(PairedBridge::pair(
+        house.folder.path(),
+        &house.bridge.host(),
+    ))
+    .await??;
     house.devices = connect(&house.folder, &house.home, quick())?;
     house.is("light.lamp_1", "off").await?;
     house.stop().await
@@ -168,15 +240,27 @@ async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
     let house_1 = House::start(house(1, &["Kitchen"])).await?;
     let before = house_1.bridge.seen().len();
     within(house_1.devices.stop()).await?;
-    assert!(house_1.home.states().is_state("light.lamp_1", "unavailable"));
+    assert!(
+        house_1
+            .home
+            .states()
+            .is_state("light.lamp_1", "unavailable")
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(house_1.bridge.seen().len(), before);
     within(house_1.home.stop()).await??;
 
     let house_2 = House::start(house(1, &["Kitchen"])).await?;
     within(house_2.home.stop()).await??;
-    house_2.bridge.happens("update", json!([{"id": "l1", "type": "light", "on": {"on": true}}]))?;
-    house_2.until("it has ended", || house_2.devices.status() == HueStatus::Stopped).await?;
+    house_2.bridge.happens(
+        "update",
+        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+    )?;
+    house_2
+        .until("it has ended", || {
+            house_2.devices.status() == HueStatus::Stopped
+        })
+        .await?;
     within(house_2.devices.stop()).await?;
     Ok(())
 }
@@ -186,7 +270,9 @@ async fn without_a_bridge_there_is_nothing_to_start() -> TestResult {
     let folder = Scratch::new()?;
     let data_dir = folder.path().to_owned();
     let home = Home::start(HomeConfig { data_dir })?;
-    let error = connect(&folder, &home, quick()).err().ok_or("it has started")?;
+    let error = connect(&folder, &home, quick())
+        .err()
+        .ok_or("it has started")?;
     assert!(
         matches!(error.downcast_ref(), Some(StoredError::NotPaired)),
         "{error}"
@@ -198,11 +284,19 @@ async fn without_a_bridge_there_is_nothing_to_start() -> TestResult {
 #[test]
 fn a_person_reads_how_the_bridge_is() {
     for language in Language::ALL {
-        for status in [HueStatus::Away, HueStatus::PairAgain, HueStatus::OtherBridge] {
+        for status in [
+            HueStatus::Away,
+            HueStatus::PairAgain,
+            HueStatus::OtherBridge,
+        ] {
             let text = status.message(language).unwrap_or_default();
             assert!(text.matches('.').count() >= 2, "{status:?}: {text}");
         }
-        for status in [HueStatus::Connecting, HueStatus::Connected, HueStatus::Stopped] {
+        for status in [
+            HueStatus::Connecting,
+            HueStatus::Connected,
+            HueStatus::Stopped,
+        ] {
             assert_eq!(status.message(language), None);
         }
     }

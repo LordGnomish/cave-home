@@ -54,7 +54,10 @@ fn radio(device: &str, number: u8) -> Value {
 /// `d<number>`, with every colour, off.
 pub fn lamp(number: u8, name: &str) -> Vec<Value> {
     let (id, light) = (format!("d{number}"), format!("l{number}"));
-    let services = [(light.clone(), "light"), (format!("{id}-radio"), "zigbee_connectivity")];
+    let services = [
+        (light.clone(), "light"),
+        (format!("{id}-radio"), "zigbee_connectivity"),
+    ];
     vec![
         device(&id, name, "Colour lamp", &services),
         radio(&id, number),
@@ -117,13 +120,18 @@ pub fn house(lamps: u8, rooms: &[&str]) -> Vec<Value> {
 pub fn sensors() -> Vec<Value> {
     let service = |name: &str, kind| (name.to_owned(), kind);
     vec![
-        device("s1", "Hall sensor", "Motion sensor", &[
-            service("motion", "motion"),
-            service("temperature", "temperature"),
-            service("brightness", "light_level"),
-            service("battery", "device_power"),
-            service("s1-radio", "zigbee_connectivity"),
-        ]),
+        device(
+            "s1",
+            "Hall sensor",
+            "Motion sensor",
+            &[
+                service("motion", "motion"),
+                service("temperature", "temperature"),
+                service("brightness", "light_level"),
+                service("battery", "device_power"),
+                service("s1-radio", "zigbee_connectivity"),
+            ],
+        ),
         radio("s1", 101),
         json!({
             "id": "motion", "type": "motion", "owner": {"rid": "s1", "rtype": "device"},
@@ -148,22 +156,32 @@ pub fn sensors() -> Vec<Value> {
             "id": "battery", "type": "device_power", "owner": {"rid": "s1", "rtype": "device"},
             "power_state": {"battery_level": 87, "battery_state": "normal"},
         }),
-        device("s2", "Front door", "Contact sensor", &[
-            service("contact", "contact"),
-            service("s2-radio", "zigbee_connectivity"),
-        ]),
+        device(
+            "s2",
+            "Front door",
+            "Contact sensor",
+            &[
+                service("contact", "contact"),
+                service("s2-radio", "zigbee_connectivity"),
+            ],
+        ),
         radio("s2", 102),
         json!({
             "id": "contact", "type": "contact", "owner": {"rid": "s2", "rtype": "device"},
             "enabled": true,
             "contact_report": {"changed": "2026-12-23T09:00:00Z", "state": "contact"},
         }),
-        device("s3", "Switch", "Dimmer switch", &[
-            service("button1", "button"),
-            service("button2", "button"),
-            service("dial", "relative_rotary"),
-            service("s3-radio", "zigbee_connectivity"),
-        ]),
+        device(
+            "s3",
+            "Switch",
+            "Dimmer switch",
+            &[
+                service("button1", "button"),
+                service("button2", "button"),
+                service("dial", "relative_rotary"),
+                service("s3-radio", "zigbee_connectivity"),
+            ],
+        ),
         radio("s3", 103),
         json!({
             "id": "button1", "type": "button", "owner": {"rid": "s3", "rtype": "device"},
@@ -258,7 +276,10 @@ impl House {
 
     /// The name of the room `entity_id` is in.
     pub fn room(&self, entity_id: &str) -> Option<String> {
-        self.home.entities().area_of(entity_id).map(|area| area.name)
+        self.home
+            .entities()
+            .area_of(entity_id)
+            .map(|area| area.name)
     }
 
     /// Call a service of `light` for `data`.
@@ -290,5 +311,7 @@ pub async fn until(what: &str, is_so: impl Fn() -> bool) -> Result<(), TestError
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    within(waiting).await.map_err(|error| format!("{what}: {error}").into())
+    within(waiting)
+        .await
+        .map_err(|error| format!("{what}: {error}").into())
 }
