@@ -240,6 +240,19 @@ async fn a_trigger_starts_when_the_number_is_reached() -> TestResult {
     Ok(())
 }
 
+/// A text or a list can be repeated, and nothing is nothing however often.
+#[test]
+fn a_text_or_a_list_is_repeated() -> TestResult {
+    check(&[
+        ("2 * 'ab' == 'abab'", Met),
+        ("[1, 2] * 2 == [1, 2, 1, 2]", Met),
+        ("-1 * [1] == []", Met),
+        ("2.0 * 'a' == 'aa'", Error),
+        ("('' * 1000000000) == ''", Met),
+        ("([] * 1000000000) | count == 0", Met),
+    ])
+}
+
 /// The deepest template that is taken from a file is calculated as well, on
 /// the stack of an ordinary thread.
 #[test]

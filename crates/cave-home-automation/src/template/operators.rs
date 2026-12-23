@@ -122,7 +122,8 @@ impl<'t> Writer<'_, 't> {
                     from += 1;
                 }
                 from += 1;
-                if to > from && self.token(to - 1) == Some(Token::Name("recursive")) {
+                let is_word = to > from && self.token(to - 1) == Some(Token::Name("recursive"));
+                if is_word && self.ends_a_value(to - 2) {
                     to -= 1;
                 }
             }
@@ -199,12 +200,19 @@ impl<'t> Writer<'_, 't> {
             _ => return None,
         };
         let before = index.checked_sub(1)?;
-        let is_behind_a_value = match self.token(before)? {
-            Token::Name("if" | "else" | "and" | "or" | "not" | "in" | "is") => self.belongs(before),
-            Token::Sign(sign) => matches!(sign, ')' | ']' | '}'),
-            _ => true,
-        };
-        is_behind_a_value.then_some((operator, 1))
+        self.ends_a_value(before).then_some((operator, 1))
+    }
+
+    /// Whether a value can end with the token at `index`.
+    fn ends_a_value(&self, index: usize) -> bool {
+        match self.token(index) {
+            Some(Token::Name("if" | "else" | "and" | "or" | "not" | "in" | "is")) => {
+                self.belongs(index)
+            }
+            Some(Token::Sign(sign)) => matches!(sign, ')' | ']' | '}'),
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// The tokens from `from` to `to` with every part of them that has none
@@ -404,6 +412,60 @@ impl<'t> Writer<'_, 't> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    /// Pieces of an expression, those that make one more often.
+    const PIECES: &[&str] = &[
+        "a",
+        "b.c",
+        "1",
+        "2.5",
+        "1e-3",
+        "'x'",
+        "f(a)",
+        "[a, b][0]",
+        "(a)",
+        "a",
+        "b",
+        "-",
+        "- ",
+        " + ",
+        " - ",
+        " * ",
+        " / ",
+        " // ",
+        " % ",
+        " ** ",
+        " ~ ",
+        " < ",
+        " <= ",
+        "==",
+        " != ",
+        ">",
+        " in ",
+        " not in ",
+        "not ",
+        " and ",
+        " or ",
+        " if ",
+        " else ",
+        " is odd",
+        " is not odd",
+        " is in [a]",
+        "|abs",
+        "|f(a < b, c=-1)",
+        "(",
+        ")",
+        "[",
+        "]",
+        "{'a': ",
+        "}",
+        ", ",
+        ".a",
+        " ",
+    ];
 
     fn written(template: &str) -> String {
         write(template).map_or_else(|| "too deep".into(), |written| written.template)
@@ -497,6 +559,39 @@ mod tests {
             "{{ a(b=c, d='e')|f[1:2] }}{% set x, y = 1, 2 %}{%- if a -%}",
         ] {
             assert_eq!(written(template), template);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// What the engine can read it can read with calls in it as well.
+        #[test]
+        fn a_template_that_can_be_read_stays_one(
+            pieces in vec(select(PIECES), 0..16),
+            around in select(vec![
+                ("{{ ", " }}"),
+                ("{{-", "-}}"),
+                ("{% if ", " %}{% endif %}"),
+                ("{% set t = ", " -%}"),
+                ("{% for t in ", " %}{% endfor %}"),
+                ("{% for t in a if ", " recursive %}{% endfor %}"),
+            ]),
+        ) {
+            let template = format!("{}{}{}", around.0, pieces.concat(), around.1);
+            let engine = minijinja::Environment::new();
+            // The engine takes `and` for a name where a value has to stand.
+            let is_word = |name: &String| {
+                matches!(name.as_str(), "if" | "else" | "and" | "or" | "not" | "in" | "is")
+            };
+            let is_one = engine
+                .template_from_str(&template)
+                .is_ok_and(|read| !read.undeclared_variables(false).iter().any(is_word));
+            if is_one {
+                let written = written(&template);
+                let read = engine.template_from_str(&written);
+                prop_assert!(read.is_ok(), "{template}\n{written}");
+            }
         }
     }
 

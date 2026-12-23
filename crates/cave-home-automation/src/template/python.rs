@@ -639,8 +639,10 @@ fn repeated(value: &Value, times: &Value) -> Option<Value> {
         return None;
     }
     let list: Vec<Value> = value.try_iter().ok()?.collect();
-    let whole = is_short(list.len()).then(|| vec![list; times].concat())?;
-    Some(Value::from(whole))
+    if list.is_empty() || times == 0 {
+        return Some(Value::from(Vec::<Value>::new()));
+    }
+    is_short(list.len()).then(|| Value::from(vec![list; times].concat()))
 }
 
 /// The things in `value`, or an error if it has none.
