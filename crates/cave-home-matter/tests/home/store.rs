@@ -121,3 +121,15 @@ fn what_is_printed_has_no_key_in_it() -> TestResult {
     assert!(!printed.contains("2, 2, 2, 2"), "{printed}");
     Ok(())
 }
+
+/// A key that cannot be read is not replaced by a new one: the devices would be
+/// lost, and nobody would know why.
+#[test]
+fn a_key_that_cannot_be_read_stays() -> TestResult {
+    let folder = Folder::new()?;
+    let path = folder.path().join(FILE_NAME);
+    std::os::unix::fs::symlink(&path, &path)?;
+    assert!(Store::open(folder.path()).is_err());
+    assert!(path.is_symlink());
+    Ok(())
+}

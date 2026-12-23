@@ -177,7 +177,7 @@ fn a_device_that_contradicts_itself_is_refused() -> TestResult {
         Err(NotGenuine::Certificates)
     );
     // The certificate of the maker says another product than the device.
-    let other = Product::with_middle(0x1234, 0x8000, Some(0x8001), true)?;
+    let other = Product::with_middle(0x1234, 0x8000, Some(0x8001), (true, false))?;
     assert_eq!(
         proof(&other)?.check(&trusted),
         Err(NotGenuine::OtherProduct)
@@ -214,11 +214,14 @@ fn the_papers_of_another_product_are_refused() -> TestResult {
 
 #[test]
 fn a_maker_that_may_not_sign_makes_no_devices() -> TestResult {
-    let product = Product::with_middle(0x1234, 0x8000, None, false)?;
-    assert_eq!(
-        proof(&product)?.check(&Trusted::default()),
-        Err(NotGenuine::Certificates)
-    );
+    // And a device that may is none.
+    for may_sign in [(false, false), (true, true)] {
+        let product = Product::with_middle(0x1234, 0x8000, None, may_sign)?;
+        assert_eq!(
+            proof(&product)?.check(&Trusted::default()),
+            Err(NotGenuine::Certificates)
+        );
+    }
     Ok(())
 }
 

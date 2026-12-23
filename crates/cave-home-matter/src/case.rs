@@ -455,6 +455,26 @@ mod tests {
         Ok(())
     }
 
+    /// Everybody a device has talked to has its certificate. Only the device has
+    /// the key that belongs to it.
+    #[test]
+    fn a_certificate_without_its_key_is_not_enough() -> TestResult {
+        let (home, one, other) = (
+            KeyPair::generate(),
+            KeyPair::generate(),
+            KeyPair::generate(),
+        );
+        let root = Certificate::of_home(&home, 1)?;
+        let us = member(&home, &root, 1, 1)?;
+        let mut they = member(&home, &root, 1, 2)?;
+        they.key = KeyPair::generate();
+        let sealing = ([7; 16], SECOND);
+        let way = (&sealing.0, sealing.1);
+        let shown = show(&they, other.public(), one.public(), None, way)?;
+        assert!(check(&us, one.public(), other.public(), &shown, way).is_err());
+        Ok(())
+    }
+
     /// Another member knows the key of the group as well, and can answer a call
     /// that is not for it. It cannot say that it is the one that was called.
     #[test]

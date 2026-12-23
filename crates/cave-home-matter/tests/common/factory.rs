@@ -138,16 +138,17 @@ fn declaration(maker: u16, product: u16, key: &KeyPair) -> TestResult<Vec<u8>> {
 
 impl Product {
     pub fn new(maker: u16, product: u16) -> TestResult<Self> {
-        Self::with_middle(maker, product, None, true)
+        Self::with_middle(maker, product, None, (true, false))
     }
 
     /// One whose maker's certificate is only for the product `middle_for`, if
-    /// there is one, and says whether the maker may sign others.
+    /// there is one. `may_sign` says whether the maker and the device may sign
+    /// certificates of others.
     pub fn with_middle(
         maker: u16,
         product: u16,
         middle_for: Option<u16>,
-        is_authority: bool,
+        may_sign: (bool, bool),
     ) -> TestResult<Self> {
         let [root, middle, signer, key] = std::array::from_fn(|_| KeyPair::generate());
         let root_name = name("Test Authority", None, None);
@@ -162,9 +163,9 @@ impl Product {
                 (&root_name, &root),
                 &middle_name,
                 middle.public(),
-                is_authority,
+                may_sign.0,
             )?,
-            device: certificate((&middle_name, &middle), &own_name, key.public(), false)?,
+            device: certificate((&middle_name, &middle), &own_name, key.public(), may_sign.1)?,
             signer: certificate((&signer_name, &signer), &signer_name, signer.public(), true)?,
             declaration: declaration(maker, product, &signer)?,
             key,

@@ -235,5 +235,16 @@ async fn a_request_from_before_is_not_taken() -> TestResult {
         "{added:?}"
     );
     assert!(!lamp.is_member());
+
+    let mut memory = lamp.stop().await?;
+    memory.has_old_request = false;
+    memory.signs_for_others = true;
+    let lamp = Device::start(memory, &home.network).await?;
+    let added = home.add(DIGITS).await;
+    assert!(
+        matches!(added, Err(JoinError::NotGenuine(NotGenuine::Signature))),
+        "{added:?}"
+    );
+    assert!(!lamp.is_member());
     Ok(())
 }

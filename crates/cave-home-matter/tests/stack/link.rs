@@ -438,3 +438,18 @@ async fn an_answer_is_confirmed_if_the_device_wants_that() -> TestResult {
     asked.await??;
     Ok(())
 }
+
+/// The numbers of the messages mean something else in every protocol.
+#[tokio::test]
+async fn an_answer_in_another_protocol_is_none() -> TestResult {
+    let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
+    let hub = pair.hub.clone();
+    let asked = tokio::spawn(async move { hub.read(&[AttributePath::ALL]).await });
+    let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
+    call.receive(SOON).await?;
+    // The hub does not say that it wants more, so this is the last message.
+    let report = Value::structure([(4, Some(Value::Bool(true)))]).to_bytes();
+    call.send(0x1234, opcode::REPORT_DATA, report).await?;
+    assert!(asked.await?.is_err());
+    Ok(())
+}

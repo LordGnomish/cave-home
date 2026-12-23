@@ -64,6 +64,8 @@ pub struct Memory {
     latest: u16,
     /// Whether it answers with a request it has made for somebody else.
     pub has_old_request: bool,
+    /// Whether it signs that request for another conversation.
+    pub signs_for_others: bool,
     /// How long whoever talks to it has to wait before he says it again.
     pause_ms: u32,
 }
@@ -137,6 +139,7 @@ impl Memory {
             events: Vec::new(),
             latest: 60,
             has_old_request: false,
+            signs_for_others: false,
             pause_ms: 100,
         })
     }
@@ -862,6 +865,8 @@ impl Shared {
                 let elements =
                     named([(1, Value::Bytes(request(&key)?)), (2, Value::from(nonce))]).to_bytes();
                 self.state.lock().new_key = Some(key);
+                let is_wrong = self.state.lock().memory.signs_for_others;
+                let challenge = if is_wrong { [0; 16] } else { challenge };
                 let signature = product.sign(&elements, &challenge)?;
                 let signature = Value::from(&signature[..]);
                 (5, named([(0, Value::Bytes(elements)), (1, signature)]))

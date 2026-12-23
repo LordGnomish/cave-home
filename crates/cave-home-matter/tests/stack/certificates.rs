@@ -85,6 +85,9 @@ fn a_chain_with_a_wrong_link_is_refused() -> TestResult {
     assert!(check_chain(&node, Some(&published("ICA02")?), &root).is_err());
     assert!(check_chain(&node, Some(&middle), &published("Root02")?).is_err());
     assert!(check_chain(&node, Some(&node), &root).is_err());
+    let mut other_root = root.clone();
+    other_root.not_after += 1;
+    assert!(check_chain(&node, Some(&middle), &other_root).is_err());
     // An authority is no device, and a device no authority.
     assert!(check_chain(&middle, None, &root).is_err());
     assert!(check_chain(&node, Some(&middle), &middle).is_err());
