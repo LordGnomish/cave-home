@@ -346,6 +346,31 @@ async fn a_camera_can_go_by_the_settings_for_all_of_them() -> TestResult {
     house.stop().await
 }
 
+/// So can what it recognises.
+#[tokio::test]
+async fn what_a_camera_recognises_can_be_set_for_all_of_them() -> TestResult {
+    let car = "binary_sensor.front_door_vehicle_detected";
+    let mut things = things();
+    if let Some(camera) = things.cameras.first_mut() {
+        camera["useGlobal"] = json!(true);
+    }
+    let shared = |kind: &str| json!({"globalCameraSettings": {"smartDetectSettings": {"objectTypes": [kind]}}});
+    things.nvr["globalCameraSettings"] = shared("person")["globalCameraSettings"].clone();
+    let house = House::with(things, only).await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    until_it_is(home, PERSON, "off").await?;
+    until_it_is(home, car, "unavailable").await?;
+    mind.protect("update", "nvr", "nvr-1", &shared("vehicle"));
+    until_it_is(home, car, "off").await?;
+    until_it_is(home, PERSON, "unavailable").await?;
+    // From now on it goes by its own settings.
+    let own = json!({"useGlobal": false});
+    mind.protect("update", "camera", "cam-door", &own);
+    until_it_is(home, PERSON, "off").await?;
+    assert_eq!(state(home, car).as_deref(), Some("off"));
+    house.stop().await
+}
+
 #[tokio::test]
 async fn the_household_says_when_a_camera_records() -> TestResult {
     let house = cameras().await?;
