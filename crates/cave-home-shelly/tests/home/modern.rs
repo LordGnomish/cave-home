@@ -358,6 +358,7 @@ impl Inner {
                 Ok(json!({"components": page, "cfg_rev": 11, "offset": offset, "total": total}))
             }
             ("Shelly", "Reboot") => Ok(Value::Null),
+            ("Button", "Trigger") if is_there(&key) => Ok(Value::Null),
             ("Ws", "SetConfig") => {
                 lay_over(&mut self.model.lock().config["ws"], &params["config"]);
                 Ok(json!({"restart_required": true}))

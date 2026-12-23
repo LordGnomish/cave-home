@@ -60,6 +60,10 @@ fn watering() -> Model {
             &none,
             &json!("roses"),
         ),
+        json!({
+            "key": "button:200", "status": {},
+            "config": {"name": "Water now", "meta": {"ui": {"view": "button"}}},
+        }),
     ];
     model.page = 4;
     model
@@ -120,6 +124,14 @@ async fn a_value_is_what_the_household_has_made_of_it() -> TestResult {
     let option = json!({"option": "A little"});
     hub.call("select.select_option", program, option).await?;
     hub.until_it_is(program, "A little").await?;
+    // Nobody knows when it was pressed last.
+    let button = "button.garden_water_now";
+    assert_eq!(hub.state(button).as_deref(), Some("unknown"));
+    hub.call("button.press", button, json!({})).await?;
+    assert_eq!(
+        garden.asked_for("Button.Trigger"),
+        [json!({"id": 200, "event": "single_push"})]
+    );
     let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
     let note = "text.garden_note";
     adapter.set_text(note, "tulips & roses").await?;
@@ -145,6 +157,7 @@ async fn a_value_that_somebody_deletes_is_gone() -> TestResult {
     let hub = Hub::with(vec![garden.told()?])?;
     hub.until_it_is("text.garden_note", "roses").await?;
     garden.is_set_up(|model| {
+        model.components.pop();
         model.components.pop();
     });
     hub.until("the note is gone", |hub| {
