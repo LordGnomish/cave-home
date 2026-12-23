@@ -95,7 +95,9 @@ log, with the first command of step 3:
 
 - *A device … could not sign in*: the user or the password in the lamp is
   wrong. The dashes belong to the password, and it is not the one for your
-  family.
+  family. The log says this once an hour for each lamp, so the line can be from
+  before you have corrected it: with `-o short` in the place of `-o cat` it has
+  the time in front.
 - No such line: the lamp has not found your home. Look at Host and Port, and
   at the *Console* on the page of the lamp, which says what it tries.
 - It signs in and does not appear all the same: *Full Topic*, below *Topic*,
@@ -216,12 +218,11 @@ recorder:
   purge_keep_days: 10
 ```
 
-Everybody who opens the page of your home can read its `name`, also before they
-sign in.
-Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
-`device_class` says what the kitchen has: `shutter` and `blind` go down with *All
-blinds down*. Before anything else closes, a `garage` or something that does not
-say what it is, the page asks.
+The `name` is above every page of your home, also above the one for signing in,
+so whoever opens that can read it. Nobody is followed who has not agreed to it,
+so `followed` is for Ada to say. `device_class` says what the kitchen has:
+`shutter` and `blind` go down with *All blinds down*. Before anything else
+closes, a `garage` or something that does not say what it is, the page asks.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.

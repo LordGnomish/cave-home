@@ -1299,14 +1299,20 @@ impl Limits {
 /// * that there is no room for another retained message
 ///   ([`with_max_retained_messages`](Self::with_max_retained_messages)), once,
 ///   and again when half of the room has been free in between;
+/// * that as many clients are connected as it takes, altogether
+///   ([`with_max_connections`](Self::with_max_connections)) or from one address,
+///   once, and again when half of these connections were free in between;
+/// * that a client was not let in, because its user name or its password is
+///   wrong, with the address it comes from, each time: a device tries again and
+///   again, and whoever keeps the log says how often that is worth a line;
 /// * with a [place on disk](Self::with_storage): that what was saved is damaged
 ///   or cannot be read, that nothing can be saved at the moment, once, and that
 ///   it can again (as information), and that a stop has not waited any longer.
 ///   These lines name the file.
 ///
-/// It does not say so for every message. A line names the client identifier,
-/// escaped and cut off after 64 characters, and neither a topic nor a payload nor
-/// a user name.
+/// None of these comes with every message. The first two name the client
+/// identifier, escaped and cut off after 64 characters. No line has a topic, a
+/// payload, a user name or a password.
 ///
 /// # The program's own clients
 ///
