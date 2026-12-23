@@ -111,6 +111,7 @@ fn reported(domain: Domain, state: &State) -> EntityState {
     let (name, value) = match domain {
         Domain::Light => return light(shown, state),
         Domain::Cover => return cover(shown, state),
+        Domain::MediaPlayer => ("supported_features", number("supported_features")),
         Domain::Climate => ("current_temperature", number("current_temperature")),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit or a state class (frontend 20260429.4,

@@ -177,7 +177,7 @@ mod tests {
             lines.take().len()
         };
         assert_eq!((tell("a"), tell("a"), tell("b")), (1, 0, 1));
-        advance(BETWEEN_LINES - Duration::from_millis(1)).await;
+        advance(Duration::from_millis(59_999)).await;
         assert_eq!((tell("a"), tell("c")), (0, 1));
         advance(Duration::from_millis(1)).await;
         assert_eq!((tell("a"), tell("c")), (1, 0));

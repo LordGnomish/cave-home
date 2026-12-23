@@ -238,7 +238,8 @@ fn furnished() -> (Home, States) {
             "Ding-12",
             Domain::MediaPlayer,
             "bed",
-            Some(EntityState::on_off("playing")),
+            // It has said that it can be switched on and off.
+            Some(EntityState::on_off("playing").with_number("supported_features", 384.0)),
         ),
         (
             "light.silent",

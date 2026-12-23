@@ -10,6 +10,7 @@
 //! EN / DE / TR.
 
 use crate::area::{Domain, Entity};
+use crate::control;
 use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
 use crate::words::{self, Words};
@@ -263,48 +264,84 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
         };
     }
 
-    let (status, active, actions) = render_domain(entity.domain, state, lang);
+    let (status, active) = render_domain(entity.domain, state, lang);
+    let mut kinds = next_actions(entity.domain, state);
+    kinds.retain(|kind| can(entity.domain, state, *kind));
     Tile {
         name: entity.name.clone(),
         status,
         icon: icon_for(entity.domain),
         active,
-        actions,
+        actions: kinds.into_iter().map(|kind| Action { kind }).collect(),
     }
 }
 
-/// Compute the `(status, active, actions)` triple for a reachable device of a
-/// given domain. Split out of [`tile`] to keep each piece readable.
-fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool, Vec<Action>) {
+/// What a device of `domain` in this `state` could be asked for next: whatever
+/// it is not already. This goes by the state alone. [`tile`] has only those the
+/// device can do.
+#[must_use]
+pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
+    if !state.is_known(domain) {
+        return Vec::new();
+    }
+    match domain {
+        Domain::Light | Domain::Switch | Domain::MediaPlayer if is_on(domain, state) => {
+            vec![ActionKind::TurnOff]
+        }
+        Domain::Light | Domain::Switch | Domain::MediaPlayer => vec![ActionKind::TurnOn],
+        Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
+        Domain::Cover => vec![cover(state, Lang::En).2],
+        Domain::Scene => vec![ActionKind::Run],
+        Domain::Climate | Domain::Sensor | Domain::BinarySensor | Domain::Camera => Vec::new(),
+    }
+}
+
+/// `MediaPlayerEntityFeature.TURN_ON` and `TURN_OFF`
+/// (`homeassistant/components/media_player/const.py`, release 2026.5.2).
+const PLAYER_GOES_ON: u32 = 128;
+const PLAYER_GOES_OFF: u32 = 256;
+
+/// Whether a device of `domain` can do `kind`, as it says itself. For a light, a
+/// switch, a lock and a scene there is nothing to say: all of them can.
+fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
+    let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
+    let moves = || control::moves_of_a_cover(state);
+    match (domain, kind) {
+        (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
+        (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
+        (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
+        (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
+        _ => true,
+    }
+}
+
+/// Whether a light, a switch or a player is on.
+fn is_on(domain: Domain, state: &EntityState) -> bool {
+    if domain == Domain::MediaPlayer {
+        // One that is paused is on (Home Assistant, state_active.ts).
+        !["off", "standby"].contains(&&*state.token())
+    } else {
+        state.is_truthy()
+    }
+}
+
+/// What a reachable device of `domain` says about itself, and whether it is
+/// active. Split out of [`tile`] to keep each piece readable.
+fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool) {
     match domain {
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
-            let on = if domain == Domain::MediaPlayer {
-                // One that is paused is on (Home Assistant, state_active.ts).
-                !["off", "standby"].contains(&&*state.token())
-            } else {
-                state.is_truthy()
-            };
-            let status = if on {
-                Phrase::On.text(lang).to_string()
-            } else {
-                Phrase::Off.text(lang).to_string()
-            };
-            let action = if on {
-                ActionKind::TurnOff
-            } else {
-                ActionKind::TurnOn
-            };
-            (status, on, vec![Action { kind: action }])
+            let on = is_on(domain, state);
+            let phrase = if on { Phrase::On } else { Phrase::Off };
+            (phrase.text(lang).to_string(), on)
         }
         Domain::Lock => {
-            let (status, offers) = lock(&state.token(), lang);
-            let actions = offers.iter().map(|&kind| Action { kind }).collect();
+            let (status, _) = lock(&state.token(), lang);
             // A lock counts as "active" (drawing attention) when it is *open*.
-            (status.to_string(), state.token() != "locked", actions)
+            (status.to_string(), state.token() != "locked")
         }
         Domain::Cover => {
-            let (status, open, action) = cover(state, lang);
-            (status.to_string(), open, vec![Action { kind: action }])
+            let (status, open, _) = cover(state, lang);
+            (status.to_string(), open)
         }
         Domain::Climate => {
             // Show the current room temperature, not the mode token.
@@ -313,7 +350,7 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 format_temperature,
             );
             let heating = state.has_state() && !state.state.eq_ignore_ascii_case("off");
-            (status, heating, Vec::new())
+            (status, heating)
         }
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
@@ -329,25 +366,19 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 None if !state.state.is_empty() => state.state.clone(),
                 None => Phrase::Unavailable.text(lang).to_string(),
             };
-            (status, false, Vec::new())
+            (status, false)
         }
         Domain::BinarySensor => {
             let detected = state.is_truthy();
             let [on, off] = on_and_off(state.text("device_class"), lang);
             let status = if detected { on } else { off };
-            (status.to_string(), detected, Vec::new())
+            (status.to_string(), detected)
         }
         Domain::Camera => {
             // Cameras render a live thumbnail; the status line is just "On".
-            (Phrase::On.text(lang).to_string(), true, Vec::new())
+            (Phrase::On.text(lang).to_string(), true)
         }
-        Domain::Scene => (
-            String::new(),
-            false,
-            vec![Action {
-                kind: ActionKind::Run,
-            }],
-        ),
+        Domain::Scene => (String::new(), false),
     }
 }
 

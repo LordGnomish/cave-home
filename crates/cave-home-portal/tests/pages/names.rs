@@ -76,7 +76,9 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         .map(|entity| {
             let state = EntityState::on_off(name)
                 .with_number("value", 7.0)
-                .with_string("unit", name);
+                .with_string("unit", name)
+                // Everything that a cover and a player can say for a button.
+                .with_number("supported_features", 387.0);
             (entity.id.clone(), state)
         })
         .collect();

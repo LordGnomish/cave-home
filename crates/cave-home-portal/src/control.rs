@@ -244,7 +244,7 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
 }
 
 /// `supported_features`, `None` if the device does not say.
-fn features(state: &EntityState) -> Option<u32> {
+pub(crate) fn features(state: &EntityState) -> Option<u32> {
     whole(state.number("supported_features")?)
 }
 

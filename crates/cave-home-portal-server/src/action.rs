@@ -7,7 +7,7 @@
 //!
 //! What a form asks for is only done if the tile of the device has the button
 //! at this moment. So a button on an old page does nothing when the device is
-//! as wanted already.
+//! as wanted already, or has said that it cannot do that.
 
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::refusal::Refusal;
@@ -31,17 +31,24 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Refusal>
     if is_silent(&device, &reported) {
         return Err(Problem::SilentDevice.into());
     }
-    let tile = viewmodel::tile(&device, &reported, Lang::En);
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
     if is_under_way(wanted, &state.state) {
         return Ok(());
     }
-    let has = |kind| tile.actions.iter().any(|action| action.kind == kind);
-    if !has(wanted) {
-        // With the button for the opposite the device is as wanted already:
-        // somebody was faster, or has pressed twice.
-        let is_done = opposite(wanted).is_some_and(has);
-        return is_done.then_some(()).ok_or(Problem::OldPage.into());
+    let next = viewmodel::next_actions(device.domain, &reported);
+    if !next.contains(&wanted) {
+        // When the opposite is next the device is as wanted already: somebody
+        // was faster, or has pressed twice.
+        let is_done = opposite(wanted).is_some_and(|kind| next.contains(&kind));
+        return if is_done {
+            Ok(())
+        } else {
+            Err(Problem::OldPage.into())
+        };
+    }
+    let tile = viewmodel::tile(&device, &reported, Lang::En);
+    if !tile.actions.iter().any(|action| action.kind == wanted) {
+        return Err(Problem::OldPage.into());
     }
     let data = json!({ "entity_id": device.id });
     call(home, &state.domain, service(wanted), data, &device.id).await
@@ -86,7 +93,7 @@ const fn service(kind: ActionKind) -> &'static str {
     }
 }
 
-/// The button a tile has when `kind` has been done.
+/// What is next when `kind` has been done.
 const fn opposite(kind: ActionKind) -> Option<ActionKind> {
     match kind {
         ActionKind::TurnOn => Some(ActionKind::TurnOff),
@@ -112,5 +119,50 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         | ActionKind::TurnOn
         | ActionKind::TurnOff
         | ActionKind::Run => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service;
+    use crate::testing::{Hub, TestResult};
+    use crate::view;
+    use cave_home_portal::area::Domain;
+    use cave_home_portal::viewmodel::{EntityState, next_actions};
+    use std::collections::HashSet;
+
+    /// A part of the home that has yet to be written cannot be asked for
+    /// anything, and a button for it would be there for nobody.
+    #[tokio::test]
+    async fn the_home_has_a_service_for_every_button() -> TestResult {
+        let hub = Hub::new()?;
+        let services = hub.home.services();
+        let mut kinds = HashSet::new();
+        for name in [
+            "light",
+            "switch",
+            "lock",
+            "cover",
+            "climate",
+            "camera",
+            "sensor",
+            "binary_sensor",
+            "scene",
+            "media_player",
+        ] {
+            let domain = view::kind(&format!("{name}.x")).ok_or("no such kind")?;
+            kinds.insert(domain);
+            for state in [
+                "on", "off", "open", "closed", "locked", "unlocked", "jammed",
+            ] {
+                let state = EntityState::on_off(state).with_number("current_temperature", 20.0);
+                for kind in next_actions(domain, &state) {
+                    let service = service(kind);
+                    assert!(services.has_service(name, service), "{name}.{service}");
+                }
+            }
+        }
+        assert_eq!(kinds, HashSet::from(Domain::ALL));
+        Ok(())
     }
 }

@@ -261,7 +261,7 @@ fn a_page_is_not_kept_and_tells_nobody_where_it_was() -> TestResult {
 /// Somebody may have nginx in front of the home. With its usual settings it
 /// keeps back what is less than a page of memory, and an open page would never
 /// hear anything. It lets the stream through at once when an answer asks for
-/// that (ngx_http_proxy_module, `proxy_buffering`).
+/// that (`ngx_http_proxy_module`, `proxy_buffering`).
 #[test]
 fn a_proxy_does_not_keep_the_events_back() -> TestResult {
     let events = serving::EVENT_HEADERS;
