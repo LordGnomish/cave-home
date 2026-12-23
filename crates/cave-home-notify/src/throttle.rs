@@ -5,7 +5,7 @@
 //! rule):
 //!
 //! - [`DedupCache`] collapses *identical* notifications (same topic+title+body,
-//!   the [`DedupKey`](crate::notification::DedupKey)) seen within a window. A
+//!   the [`DedupKey`]) seen within a window. A
 //!   re-fire of the same alert one second later is suppressed; the same alert an
 //!   hour later is allowed through again.
 //! - [`RateLimiter`] is a token bucket *per topic*: a topic refills at a steady
