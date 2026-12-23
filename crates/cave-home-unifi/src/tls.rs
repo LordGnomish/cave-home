@@ -4,9 +4,9 @@
 //! A console has a certificate it has made itself, so no authority known to
 //! this computer has signed it (`UniFi Access` API reference, 2.6). Home
 //! Assistant accepts any for that reason (`verify_ssl` is off unless a person
-//! turns it on, release 2026.5.2). Here the certificate is remembered at the
-//! first connection, or given by a person, and from then on nothing else is
-//! accepted: the password and the key go to that console or to nobody.
+//! turns it on). Here the certificate is remembered at the first connection, or
+//! given by a person, and from then on nothing else is accepted: the password
+//! and the key go to that console or to nobody.
 //!
 //! What a certificate says is not looked at, only that it is the same one, and
 //! that the other end has its private key.

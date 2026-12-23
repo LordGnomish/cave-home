@@ -7,9 +7,10 @@
 # the state of a door from the console and does not use the control and the
 # policy of this crate: with a console, the console decides who may pass.
 #
-# Port method: after the `unifi_access` integration of Home Assistant, release
-# 2026.5.2 (Apache-2.0), and the public interface of Access; policy, timetable
-# and history are our own.
+# Port method: after the `unifi_access` integration of Home Assistant
+# (Apache-2.0) and the public interface of Access; policy, timetable and history
+# are our own. The releases of the sources stand in the
+# parity.manifest.toml of cave-home-unifi.
 
 [crate]
 name             = "cave-home-unifi-access"

@@ -4,10 +4,9 @@
 //! A console says when something begins and when it ends, each time with the id
 //! of the event. Several can go on at once at the same camera, and one event can
 //! be about a person first and about a car as well a moment later. So a camera
-//! sees a person for as long as any event with a person in it goes on. Home
-//! Assistant 2026.5.2 decides it the same way
-//! (`ProtectEventBinarySensor`, `components/unifiprotect/binary_sensor.py`, with
-//! `uiprotect` 10.4.1, MIT).
+//! sees a person for as long as any event with a person in it goes on.
+//! `uiprotect` (MIT) decides it the same way for Home Assistant
+//! (`PublicCamera._detection_state`, `data/public_devices.py`).
 
 use crate::detect::SmartDetectType;
 use std::collections::VecDeque;

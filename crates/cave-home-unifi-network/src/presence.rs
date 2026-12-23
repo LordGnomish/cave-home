@@ -16,7 +16,7 @@ use crate::client::NetworkClient;
 /// How long somebody's phone may be silent before its owner has left, unless
 /// the household says otherwise. A phone that sleeps is silent for minutes.
 ///
-/// It is the default of Home Assistant 2026.5.2 (`DEFAULT_DETECTION_TIME`,
+/// It is the default of Home Assistant (`DEFAULT_DETECTION_TIME`, in
 /// `components/unifi/const.py`).
 pub const AWAY_AFTER: Duration = Duration::from_secs(300);
 
@@ -67,7 +67,7 @@ pub fn presence_of(client: &NetworkClient, now: u64, timeout: u64) -> Presence {
 
 /// Whether the owner of a phone is at home, over time.
 ///
-/// It goes by the rules of Home Assistant 2026.5.2
+/// It goes by the rules of Home Assistant
 /// (`UnifiScannerEntity`, `components/unifi/device_tracker.py`): a phone that is
 /// seen is at home at once and stays there until nothing has been heard of it
 /// for the whole delay. That it has disconnected only starts the delay again,

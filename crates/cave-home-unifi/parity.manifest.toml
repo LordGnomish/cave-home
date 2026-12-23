@@ -4,26 +4,31 @@
 # command line uses, and the adapter that brings the console into the home.
 #
 # Port method: a behavioural reimplementation. What the home gets was read in
-# the source of Home Assistant, release 2026.5.2 (Apache-2.0). How a console
-# speaks is from the documentation of the manufacturer and from three clients
-# under the MIT licence. Nothing is transcribed line by line, and the console in
-# the tests, its family and its house are our own.
+# the source of Home Assistant (Apache-2.0). How a console speaks is from the
+# documentation of the manufacturer and from three clients under the MIT licence.
+# Nothing is transcribed line by line, and the console in the tests, its family
+# and its house are our own.
+#
+# The releases of all of them stand here and nowhere else, for the other three
+# crates cave-home-unifi-* as well. Each was the current one on the day of
+# `ported_at` (Charter §7), and what an earlier one did in another way for the
+# parts below has been followed.
 
 [crate]
 name             = "cave-home-unifi"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/components/{unifi,unifiprotect,unifi_access}"
 port_method      = "behavioural reimplementation (read in the sources below; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-009, ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/{unifi,unifiprotect,unifi_access} (Apache-2.0)",
-    "aiounifi 90 (MIT) — signing in, the messages of Network",
-    "uiprotect 10.4.1 (MIT) — signing in, the messages of Protect",
-    "py-unifi-access 1.3.0 (MIT) — the messages of Access",
+    "home-assistant/core 2026.12.3, homeassistant/components/{unifi,unifiprotect,unifi_access} (Apache-2.0)",
+    "aiounifi 102 (MIT), which that release asks for — signing in, the messages of Network. 105 is out and changes none of it",
+    "uiprotect 25.8.1 (MIT), which that release asks for — signing in, the messages of Protect. 25.9.12 is out and changes none of it",
+    "py-unifi-access 1.6.2 (MIT) — the messages of Access",
     "https://developer.ui.com — Network 11.1.65 and Protect 7.4.119",
-    "https://assets.identity.ui.com/unifi-access/api_reference.pdf — Access",
+    "https://assets.identity.ui.com/unifi-access/api_reference.pdf — Access, with changes up to 4.2.16",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home",
 ]
 ported_at        = "2026-12-23"
@@ -43,7 +48,7 @@ honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
 
 [[mapped]]
 upstream = "aiounifi interfaces/connectivity.py, uiprotect api.py — signing in with a name and a password (console and stand-alone controller), the cookie and the token of every answer, signing in again when the session has ended"
-ours     = "src/auth.rs, src/client.rs. One sign-in for everybody who waits; after a refusal no other try for five minutes"
+ours     = "src/auth.rs, src/client.rs. One sign-in for everybody who waits; after a refusal no other try for five minutes, and a longer pause each time that there were too many. An account with a second factor, a console that cannot look at the password and a site that is not there are told from a wrong password"
 
 [[mapped]]
 upstream = "developer.ui.com — a key instead of a name and a password, in the header X-API-KEY"
@@ -54,16 +59,16 @@ upstream = "The certificate of the console: remembered at the first connection, 
 ours     = "src/tls.rs::ConsoleCertificate. Home Assistant only has a switch for checking it or not"
 
 [[mapped]]
-upstream = "uiprotect data/websocket.py — the binary messages of Protect, packed or not"
-ours     = "src/protect/update.rs::Update"
+upstream = "uiprotect data/websocket.py, data/public_bootstrap.py — the binary messages of Protect, packed or not, and the documented ones, about one camera or several"
+ours     = "src/protect/update.rs::Update, src/home/protect.rs"
 
 [[mapped]]
 upstream = "The streams of the three parts, with limits for time and size, and the silence of a console noticed"
 ours     = "src/ws.rs, src/transport.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/unifi/device_tracker.py::{async_client_allowed_fn,async_client_is_connected_fn,UnifiScannerEntity} — people by their phones, with a delay before they have left"
-ours     = "src/home/network.rs, and Stay in cave-home-unifi-network. Only the phones that the settings name, and nobody by default"
+upstream = "homeassistant/components/unifi/device_tracker.py::{async_client_allowed_fn,async_client_is_connected_fn,UnifiScannerEntity} — people by their phones, with a delay before they have left; coordinator.py::UnifiDataUpdateCoordinator — a look when the console says nothing for half a minute"
+ours     = "src/home/network.rs, src/home/line.rs, and Stay in cave-home-unifi-network. Only the phones that the settings name, and nobody by default"
 
 [[mapped]]
 upstream = "homeassistant/components/unifi/switch.py::async_block_client_control_fn — the network access of one device"
@@ -74,12 +79,12 @@ upstream = "homeassistant/components/unifi/switch.py::async_wlan_control_fn — 
 ours     = "src/home/network.rs. Only the Wi-Fi for guests"
 
 [[mapped]]
-upstream = "homeassistant/components/unifiprotect/event.py::ProtectDeviceRingEventEntity — somebody rings"
-ours     = "src/home/protect.rs"
+upstream = "homeassistant/components/unifiprotect/event.py::ProtectDeviceRingEventEntity — somebody rings, also when that is told when it is over"
+ours     = "src/home/protect.rs. With a key alone Home Assistant has no doorbell, and here a camera that rings is one"
 
 [[mapped]]
-upstream = "homeassistant/components/unifiprotect/binary_sensor.py — movement, and a person, a vehicle or an animal that was recognised"
-ours     = "src/home/protect.rs, and Watch in cave-home-unifi-protect"
+upstream = "homeassistant/components/unifiprotect/binary_sensor.py, uiprotect events/dispatcher.py — movement, and a person, a vehicle or an animal that was recognised, until it is over or for half an hour"
+ours     = "src/home/protect.rs, and Watch in cave-home-unifi-protect. While a camera is set not to say it, the sensor is not available"
 
 [[mapped]]
 upstream = "homeassistant/components/unifiprotect/camera.py::ProtectCamera — a camera, whether it records, and a picture of the moment"
@@ -94,7 +99,7 @@ upstream = "homeassistant/components/unifiprotect/switch.py::ProtectPrivacyModeS
 ours     = "src/home/protect.rs, src/home/memory.rs"
 
 [[mapped]]
-upstream = "developer.ui.com, Protect 7.4 — cameras, streams of devices and events, and a picture with a key"
+upstream = "developer.ui.com — cameras of Protect, streams of devices and events, and a picture with a key"
 ours     = "src/home/protect.rs. This interface does not say when a camera records and has no privacy"
 
 [[mapped]]
@@ -102,7 +107,7 @@ upstream = "homeassistant/components/unifi_access/{button,binary_sensor,event}.p
 ours     = "src/home/access.rs. A door is a lock here and not a button"
 
 [[mapped]]
-upstream = "homeassistant/components/unifi_access/coordinator.py::{_process_door_update,_handle_logs_add,_handle_insights_add} — the messages of the doors"
+upstream = "homeassistant/components/unifi_access/coordinator.py::{_process_door_update,_handle_logs_add,_handle_insights_add,_is_duplicate_access_event,_resolve_hub_door_id} — the messages of the doors, each passage once"
 ours     = "src/home/access.rs, src/access/types.rs"
 
 [[mapped]]

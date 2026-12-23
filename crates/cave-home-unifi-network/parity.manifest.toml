@@ -5,8 +5,9 @@
 # Talking to a console and bringing it into the home is in cave-home-unifi; the
 # list below does not count that.
 #
-# Port method: after the behaviour of the `unifi` integration of Home Assistant,
-# release 2026.5.2 (Apache-2.0), and the public interface of the console.
+# Port method: after the behaviour of the `unifi` integration of Home Assistant
+# (Apache-2.0) and the public interface of the console. The releases of the sources stand in the
+# parity.manifest.toml of cave-home-unifi.
 
 [crate]
 name             = "cave-home-unifi-network"

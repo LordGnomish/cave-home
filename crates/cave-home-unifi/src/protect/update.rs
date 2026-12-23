@@ -2,7 +2,7 @@
 //! The messages on the update stream of Protect.
 //!
 //! The stream is not documented by Ubiquiti. How a message is put together was
-//! read in `uiprotect` 10.4.1 (MIT, `data/websocket.py`): two parts one behind
+//! read in `uiprotect` (MIT, `data/websocket.py`): two parts one behind
 //! the other, each with a header of eight bytes
 //! ([`ProtectPacketHeader`](super::types::ProtectPacketHeader)). The first part
 //! says what has happened to which thing, the second one what is new about it.

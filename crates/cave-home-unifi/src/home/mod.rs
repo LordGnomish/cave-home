@@ -41,7 +41,8 @@
 //! | | `event` | who was let in and who was not; the doorbell |
 //!
 //! Names, unique ids, attributes and classes are those of Home Assistant,
-//! release 2026.5.2, unless the module says otherwise.
+//! unless the module says otherwise. The releases of it and of all other
+//! sources stand in one place, the `parity.manifest.toml` of this crate.
 //!
 //! # Who is followed
 //!
@@ -60,10 +61,9 @@
 //! An `event` that comes back is `unknown` until something happens again, as
 //! everything is that has not reported yet. Home Assistant shows the last time
 //! again; a rule that starts whenever the state of the doorbell changes would
-//! take that for somebody who rings, and a home cannot leave it out yet
-//! (`not_from`). So such a rule needs one condition, for the console that comes
-//! back and for the start of the home:
-//! `{{ states('event.front_door_doorbell') not in ['unknown', 'unavailable'] }}`.
+//! take that for somebody who rings. So such a rule needs one more line below
+//! its `entity_id`, for the console that comes back and for the start of the
+//! home: `not_to: [unavailable, unknown]`.
 //!
 //! # The certificate
 //!

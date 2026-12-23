@@ -14,7 +14,7 @@ pub enum Language {
 }
 
 /// What something about a device is called behind the name of the device:
-/// "Front door Motion". The English names are those of Home Assistant 2026.5.2
+/// "Front door Motion". The English names are those of Home Assistant
 /// (`strings.json` of `unifiprotect` and `unifi_access`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {

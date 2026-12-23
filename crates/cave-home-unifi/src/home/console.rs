@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a console may take to answer (Home Assistant gives it 10 seconds
-/// as well: `components/unifi/hub/api.py`, release 2026.5.2).
+/// as well: `components/unifi/hub/api.py`).
 pub const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 /// One port of the console with the certificate it has to have.

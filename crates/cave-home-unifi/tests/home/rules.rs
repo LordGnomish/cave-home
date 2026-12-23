@@ -14,8 +14,8 @@ const TEXT: &str = r#"
   triggers:
     - trigger: state
       entity_id: event.front_door_doorbell
+      not_to: [unavailable, unknown]
   conditions:
-    - "{{ states('event.front_door_doorbell') not in ['unknown', 'unavailable'] }}"
     - condition: numeric_state
       entity_id: sensor.terrace_light_level
       below: 10

@@ -3,12 +3,13 @@
 //!
 //! With the name and the password of a local account the home hears the same
 //! stream as the pages of the console; it is not documented and was read in
-//! `uiprotect` 10.4.1 (MIT). With an API key it uses the interface that is
+//! `uiprotect` (MIT). With an API key it uses the interface that is
 //! documented (<https://developer.ui.com/protect>), which does not say whether
 //! a camera records and cannot change that or its privacy.
 //!
-//! What is shown is as in Home Assistant 2026.5.2 (`components/unifiprotect`,
-//! Apache-2.0).
+//! What is shown is as in Home Assistant (`components/unifiprotect`,
+//! Apache-2.0). It has the sensors for movement and for what was recognised
+//! from the documented interface only, and no doorbell with a key alone.
 
 use super::console::Station;
 use super::hands::Hands;

@@ -2,9 +2,9 @@
 //! Who is at home by the phones that the settings name, the Wi-Fi for guests,
 //! and the devices a household wants to pause.
 //!
-//! What is shown and when somebody has left is as in Home Assistant 2026.5.2
+//! What is shown and when somebody has left is as in Home Assistant
 //! (`components/unifi`, Apache-2.0); what the console says was read in
-//! `aiounifi` 90 (MIT), because Ubiquiti documents only an interface that says
+//! `aiounifi` (MIT), because Ubiquiti documents only an interface that says
 //! neither when a device was active last nor what changes.
 
 use super::address::MacAddress;

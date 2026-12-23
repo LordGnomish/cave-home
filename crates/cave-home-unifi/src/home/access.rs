@@ -5,9 +5,9 @@
 //! What the console says is in its API reference
 //! (<https://assets.identity.ui.com/unifi-access/api_reference.pdf>); the
 //! messages about the state of a door are not, and were read in
-//! `py-unifi-access` 1.3.0 (MIT). What is shown is as in Home Assistant
-//! 2026.5.2 (`components/unifi_access`, Apache-2.0), with one difference: a
-//! door is a `lock` there is a state of, where Home Assistant has a button.
+//! `py-unifi-access` (MIT). What is shown is as in Home Assistant
+//! (`components/unifi_access`, Apache-2.0), with one difference: a door is a
+//! `lock` there is a state of, where Home Assistant has a button.
 
 use super::console::Gate;
 use super::hands::Hands;
