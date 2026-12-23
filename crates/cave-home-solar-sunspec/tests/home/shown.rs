@@ -240,3 +240,69 @@ async fn the_ids_stay_after_a_restart() -> TestResult {
     adapter.stop().await;
     home.stop().await
 }
+
+/// The model for the strings, each with its power in W and its energy in Wh.
+fn modules(each: &[(u16, u32)]) -> Vec<u16> {
+    let mut values = vec![0; 8 + 20 * each.len()];
+    values[6] = u16::try_from(each.len()).unwrap_or(0);
+    for (module, (power, energy)) in values[8..].chunks_exact_mut(20).zip(each) {
+        module[11] = *power;
+        module[12..14].copy_from_slice(&long(*energy));
+    }
+    values
+}
+
+/// An inverter of Fronius with a battery tells of it as if it were two more
+/// strings: what goes into it, and then what comes out.
+#[tokio::test]
+async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
+    let mut storage = vec![0xFFFF; 24];
+    storage[6] = 55;
+    storage[9] = 3;
+    storage[20] = 0;
+    let sun = [(1500, 90_000), (500, 30_000)];
+    let with_battery = |charging, discharging| {
+        let battery = [(charging, 40_000), (discharging, 35_000)];
+        let strings = modules(&[sun, battery].concat());
+        Chain::new()
+            .who("Fronius", "Gen24", "F-1")
+            .model(103, &inverter(2600, 100_000, RUNNING))
+            .model(160, &strings)
+            .model(124, &storage)
+            .end()
+    };
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &with_battery(0, 700));
+    // One without a battery, and one of somebody else with four strings.
+    let four = [(1, 1000), (2, 2000), (3, 3000), (4, 4000)];
+    let others = Chain::new()
+        .who("Fronius", "Primo", "F-2")
+        .model(103, &inverter(10, 1000, RUNNING))
+        .model(160, &modules(&four))
+        .who("Sunmaker", "Large", "S-4")
+        .model(103, &inverter(10, 1000, RUNNING))
+        .model(160, &modules(&four))
+        .model(124, &storage)
+        .end();
+    device.put(2, BASE, &others);
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1, 2])?])?;
+    home.until_they_are(&[
+        ("sensor.gen24_string_2_power", "500"),
+        ("sensor.gen24_battery_power", "700"),
+        ("sensor.gen24_state_of_charge", "55"),
+        ("sensor.gen24_battery_charging_energy_total", "40"),
+        ("sensor.gen24_battery_discharging_energy_total", "35"),
+        ("sensor.primo_string_4_power", "4"),
+        ("sensor.large_string_4_power", "4"),
+    ])
+    .await?;
+    assert_eq!(home.state("sensor.gen24_string_3_power"), None);
+    assert_eq!(home.state("sensor.primo_battery_power"), None);
+    assert_eq!(home.state("sensor.large_battery_power"), None);
+    device.put(1, BASE, &with_battery(900, 0));
+    home.until_it_is("sensor.gen24_battery_power", "-900")
+        .await?;
+    adapter.stop().await;
+    home.stop().await
+}
