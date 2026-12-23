@@ -7,7 +7,10 @@ use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, NewEntity, OwnEntity, State, color};
 use cave_home_zigbee::home::{Zigbee, device_of, things_of};
-use cave_home_zigbee::mesh::{DEVICES_FILE, Eui64, Mesh, MeshEvent, MeshStatus, NETWORK_FILE};
+use cave_home_zigbee::mesh::{
+    DEVICES_FILE, Eui64, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE,
+};
+use cave_home_zigbee::zcl::data_type::AttributeValue;
 use cave_home_zigbee_stick::devices::Device;
 use cave_home_zigbee_stick::stick::Stick;
 use serde_json::{Value, json};
@@ -1326,6 +1329,10 @@ async fn a_radiator_is_as_warm_as_somebody_wants() -> TestResult {
         .until_it_has(radiator, "temperature", &json!(23.0))
         .await?;
     house.until_it_is("sensor.radiator_battery", "90").await?;
+    // The valve has its own mind about what is too warm.
+    let warm = vec![(0x12, AttributeValue::Int16(3100))];
+    let refused = house.mesh.write(Eui64(VALVE), 1, 0x201, warm).await;
+    assert!(matches!(refused, Err(MeshError::Refused)), "{refused:?}");
     house.stop().await?;
     Ok(())
 }
@@ -1422,6 +1429,11 @@ async fn a_lock_obeys_whoever_knows_its_code() -> TestResult {
     house.until_it_is(simple, "locked").await?;
     // Somebody comes in with a key.
     house.act(DOOR + 1, |lock| lock.set(1, 0x101, 0, &[2]));
+    house.until_it_is(simple, "unlocked").await?;
+    house.act(DOOR + 1, |lock| lock.set(1, 0x101, 0, &[1]));
+    house.until_it_is(simple, "locked").await?;
+    // The bolt is stuck half way: nobody may take that for locked.
+    house.act(DOOR + 1, |lock| lock.set(1, 0x101, 0, &[0]));
     house.until_it_is(simple, "unlocked").await?;
     house.stop().await?;
     Ok(())
