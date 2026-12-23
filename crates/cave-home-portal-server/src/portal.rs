@@ -4,9 +4,9 @@
 use crate::accept::Arrivals;
 use crate::connection;
 use crate::error::PortalError;
-use crate::guests::Guests;
+use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
-use crate::limits::{CONNECTIONS, TIME_TO_FINISH};
+use crate::limits::TIME_TO_FINISH;
 use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
@@ -22,7 +22,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
 use tokio::time::{sleep, timeout};
 
@@ -216,7 +216,7 @@ impl Show {
         };
         let keeper = tokio::spawn(keeper.keep(finishing));
         let (close, closing) = Ending::new();
-        let room = Arc::new(Semaphore::new(CONNECTIONS));
+        let room = Arc::new(Room::new());
         let guests = Guests::default();
         let mut arrivals = Arrivals::new(self.log);
         let mut connections = JoinSet::new();
@@ -225,7 +225,7 @@ impl Show {
             // Whoever comes while there is no room waits at the system, in the
             // queue of the listening socket.
             let arrival = async {
-                let place = room.clone().acquire_owned().await;
+                let place = room.place(|| arrivals.there_is_no_room()).await;
                 let (stream, address) = arrivals.next(|| listener.accept()).await?;
                 Ok((stream, address.ip(), place))
             };
@@ -243,8 +243,11 @@ impl Show {
             // An event is small, and nothing is to wait for a second one.
             let _ = stream.set_nodelay(true);
             let (site, closing) = (self.site.clone(), closing.clone());
+            let room = room.clone();
             connections.spawn(async move {
-                connection::serve(stream, address, site, closing).await;
+                if !connection::is_given_up(&stream).await {
+                    connection::serve(stream, address, site, room, closing).await;
+                }
                 drop((guest, place));
             });
         };

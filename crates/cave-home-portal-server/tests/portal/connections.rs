@@ -5,6 +5,7 @@ use crate::client::Client;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
 use cave_home_hub::ControlError;
 use std::net::{IpAddr, Ipv4Addr};
+use tokio::task::yield_now;
 
 const REQUEST: &str = "GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n";
 
@@ -38,11 +39,32 @@ async fn connected(hub: &Hub, computer: IpAddr, count: usize) -> Result<Vec<Clie
     Ok(clients)
 }
 
-/// All the connections there can be, from two computers.
-async fn a_full_house(hub: &Hub) -> Result<Vec<Client>, TestError> {
+/// All but one of the connections there can be, from two computers.
+async fn nearly_all(hub: &Hub) -> Result<Vec<Client>, TestError> {
     let mut clients = connected(hub, computer(2), OF_ONE_ADDRESS).await?;
-    clients.extend(connected(hub, computer(3), AT_ONCE - OF_ONE_ADDRESS).await?);
+    clients.extend(connected(hub, computer(3), AT_ONCE - OF_ONE_ADDRESS - 1).await?);
     Ok(clients)
+}
+
+/// All the connections there can be. The last one has not asked for anything.
+async fn a_full_house(hub: &Hub) -> Result<Vec<Client>, TestError> {
+    let mut clients = nearly_all(hub).await?;
+    clients.push(Client::connect_from(computer(3), hub.address).await?);
+    Ok(clients)
+}
+
+#[tokio::test]
+async fn while_there_is_a_place_left_a_connection_has_as_many_answers_as_it_wants() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut clients = nearly_all(&hub).await?;
+    for _ in 0..3 {
+        for client in &mut clients {
+            is_served(client).await?;
+        }
+    }
+    assert_eq!(hub.lines.all(), [""; 0]);
+    hub.stop().await
 }
 
 /// A connection is closed with its next answer then, so whoever waits has a
@@ -56,9 +78,13 @@ async fn one_more_than_there_is_room_for_has_the_place_of_the_next_one_that_is_a
     let mut clients = a_full_house(&hub).await?;
     let mut waiting = Client::connect_from(computer(4), hub.address).await?;
     waiting.send(REQUEST).await?;
-    let mut next = clients.pop().ok_or("nobody is there")?;
+    // Whoever says nothing keeps the place, up to the end of its time.
+    while hub.lines.all().is_empty() {
+        yield_now().await;
+    }
     assert!(!waiting.has_heard()?, "there was room for one more");
 
+    let mut next = clients.swap_remove(0);
     next.send(REQUEST).await?;
     let answer = next.answer().await?;
     assert_eq!(answer.status, 404);
@@ -71,25 +97,6 @@ async fn one_more_than_there_is_room_for_has_the_place_of_the_next_one_that_is_a
     let lines = hub.lines.all();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("nobody else can open"), "{lines:?}");
-    hub.stop().await
-}
-
-#[tokio::test]
-async fn while_there_is_room_a_connection_has_as_many_answers_as_it_wants() -> TestResult {
-    let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
-    let mut clients = a_full_house(&hub).await?;
-    drop(clients.pop());
-    // Its place is free as soon as somebody else could have it.
-    let mut last = Client::connect_from(computer(4), hub.address).await?;
-    is_served(&mut last).await?;
-    drop(last);
-    drop(clients.split_off(AT_ONCE / 2));
-    for client in &mut clients {
-        for _ in 0..3 {
-            is_served(client).await?;
-        }
-    }
     hub.stop().await
 }
 

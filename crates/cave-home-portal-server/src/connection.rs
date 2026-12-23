@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One connection of a browser, from its first request to its last answer.
 
+use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
 use crate::site::Site;
+use hyper::header::{CONNECTION, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -12,18 +14,48 @@ use std::convert::Infallible;
 use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::Arc;
-use tokio::io::{AsyncRead, AsyncWrite};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, Interest};
+use tokio::net::TcpStream;
+use tokio::time::{sleep, timeout};
+
+/// Whether the browser has closed the connection before anybody has looked at
+/// it. It may have waited for its turn for long, and its page has told the
+/// reader by now that the button did not work. So it must not work any more.
+pub async fn is_given_up(stream: &TcpStream) -> bool {
+    // tokio takes a new connection for open until it has asked the system,
+    // which it does before the next timer is due.
+    sleep(Duration::from_millis(1)).await;
+    let state = timeout(Duration::ZERO, stream.ready(Interest::READABLE)).await;
+    matches!(state, Ok(Ok(state)) if state.is_read_closed())
+}
 
 /// Answer the requests that come from `address` over `stream` until the
 /// browser closes it, takes too long, or the Portal is `closing`. A request
 /// that is being answered then is answered to the end.
-pub async fn serve<T>(stream: T, address: IpAddr, site: Arc<Site>, mut closing: Ending)
-where
+///
+/// While there is no `room` for anybody else the connection ends with its next
+/// answer, and whoever waits has its place. The browser opens another one when
+/// it needs it, and may have to wait then.
+pub async fn serve<T>(
+    stream: T,
+    address: IpAddr,
+    site: Arc<Site>,
+    room: Arc<Room>,
+    mut closing: Ending,
+) where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let answers = service_fn(move |request| {
-        let site = site.clone();
-        async move { Ok::<_, Infallible>(site.answer(address, request).await) }
+        let (site, room) = (site.clone(), room.clone());
+        async move {
+            let mut answer = site.answer(address, request).await;
+            if room.is_full() {
+                let close = HeaderValue::from_static("close");
+                answer.headers_mut().insert(CONNECTION, close);
+            }
+            Ok::<_, Infallible>(answer)
+        }
     });
     let patient = Patient::new(stream, closing.clone());
     let connection = http1::Builder::new()

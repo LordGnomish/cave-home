@@ -12,7 +12,8 @@ use std::time::Duration;
 
 /// Connections at once. A browser has six to one address at most, so there is
 /// room for twenty that use all of them. One more waits in the queue of the
-/// listening socket (listen(2)) until another one is closed.
+/// listening socket (listen(2)). Meanwhile every connection is closed with its
+/// next answer, so that the one that waits has a place soon.
 pub const CONNECTIONS: usize = 128;
 
 /// Connections of one address at once. One more is closed.
