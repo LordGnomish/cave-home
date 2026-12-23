@@ -2,8 +2,8 @@
 //! Searching for `UniFi` devices.
 //!
 //! Ubiquiti has not published how its devices find each other. The messages
-//! are those of `unifi-discovery` 1.4.0 (Apache-2.0), which Home Assistant
-//! 2026.5.2 uses: a head with version, command and length, then fields with a
+//! are those of `unifi-discovery` (Apache-2.0), which Home Assistant uses, in the
+//! version that `parity.manifest.toml` names: a head with version, command and length, then fields with a
 //! type, a length and a value.
 
 use crate::sighting::mac_of;
@@ -25,6 +25,8 @@ pub struct Reply {
     pub platform: Option<String>,
     /// The long one, from newer devices.
     pub model: Option<String>,
+    /// Its own ones, in every network it is in.
+    pub addresses: Vec<Ipv4Addr>,
     /// Only the consoles answer in this version.
     pub is_console: bool,
 }
@@ -47,6 +49,8 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
         is_console,
         ..Reply::default()
     };
+    let mut for_people = None;
+    let mut announced: Vec<([u8; 6], [u8; 4])> = Vec::new();
     while let Some(([kind, high, low], behind)) = fields.split_first_chunk::<3>() {
         let length = usize::from(u16::from_be_bytes([*high, *low]));
         // One that is cut off ends the reading; the ones before it count.
@@ -57,15 +61,35 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
         let text = || clean(&String::from_utf8_lossy(value));
         match kind {
             0x01 => reply.mac = mac_of(&hex_of(value)),
-            // An address of six bytes, then one of IP.
-            0x02 if reply.mac.is_none() => {
-                reply.mac = value.get(..6).and_then(|mac| mac_of(&hex_of(mac)));
+            // An address of six bytes, then one of IP; the second kind is the
+            // one it wants to be reached at.
+            0x02 | 0x2f => {
+                if let Some((mac, rest)) = value.split_first_chunk::<6>() {
+                    announced.extend(rest.first_chunk::<4>().map(|ip| (*mac, *ip)));
+                }
             }
+            0x06 => for_people = text(),
             0x0b => reply.name = text(),
             0x0c => reply.platform = text(),
             0x14 if reply.model.is_none() => reply.model = text(),
             0x15 => reply.model = text(),
             _ => {}
+        }
+    }
+    // The name for people has spaces where the other one has lines.
+    reply.name = for_people.or(reply.name);
+    if reply.mac.is_none() {
+        let mut macs = announced.iter().map(|(mac, _)| hex_of(mac));
+        reply.mac = macs.find_map(|mac| mac_of(&mac));
+    }
+    // A console names its neighbours and its provider as well. Its own hardware
+    // addresses differ in the last byte only.
+    let own = reply.mac.as_deref().and_then(|mac| mac.get(..10));
+    for (mac, ip) in announced {
+        let ip = Ipv4Addr::from(ip);
+        let is_own = own.is_some() && hex_of(&mac).get(..10) == own;
+        if is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
+            reply.addresses.push(ip);
         }
     }
     Some(reply)
