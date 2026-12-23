@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a strip is in the home.
 
-use crate::strip::{Says, Strip, kitchen, part, television};
+use crate::strip::{Says, Strip, kitchen, part, television, wired_with};
 use crate::support::{Hub, TestResult, impatient, quick};
 use cave_home_hub::State;
 use cave_home_lighting_wled::Lang;
@@ -109,7 +109,7 @@ async fn a_strip_with_several_parts_is_a_light_for_each_and_one_for_all() -> Tes
         json!({
             "friendly_name": "Kitchen Main", "supported_features": 32,
             "supported_color_modes": ["brightness"], "color_mode": "brightness",
-            "brightness": 128,
+            "brightness": 128, "group_entities": ["light.kitchen", "light.kitchen_sink"],
         })
     );
     // Each part has the brightness it has itself.
@@ -243,7 +243,7 @@ async fn a_light_can_show_what_its_strip_can() -> TestResult {
         ),
         (
             5,
-            json!(["rgb"]),
+            json!(["color_temp", "rgb"]),
             "rgb",
             json!([10, 20, 30]),
             Value::Null,
@@ -278,7 +278,7 @@ async fn a_light_can_show_what_its_strip_can() -> TestResult {
         assert_eq!(hub.attribute(id, "color_temp_kelvin"), white, "{bits}");
         let has_limits = hub.attribute(id, "min_color_temp_kelvin") == json!(2000)
             && hub.attribute(id, "max_color_temp_kelvin") == json!(6535);
-        assert_eq!(has_limits, bits & 4 != 0 && bits != 5, "{bits}");
+        assert_eq!(has_limits, bits & 4 != 0, "{bits}");
         // What has no color and no white from warm to cold has nothing to say
         // about that.
         let attributes = hub.attributes(id);
@@ -291,13 +291,97 @@ async fn a_light_can_show_what_its_strip_can() -> TestResult {
             bits == 0,
             "{bits}"
         );
+        // How its lights are connected makes a difference for the last one only.
+        let asked = strip.times("GET /json/cfg");
+        assert_eq!(asked, usize::from(bits == 7), "{bits}");
     }
-    // Without red, green and blue it shows its white.
+    // A white from warm to cold is what it shows when all of its white is on, and
+    // nothing else. Less of it is a color.
+    for (bits, color, mode, rgb) in [
+        (7, [0, 0, 0, 255], "color_temp", [255, 212, 178]),
+        (7, [0, 0, 0, 128], "rgbw", [128, 128, 128]),
+        (7, [255, 255, 255, 255], "rgbw", [255, 255, 255]),
+        (5, [255, 255, 255, 9], "color_temp", [255, 212, 178]),
+        (5, [0, 0, 0, 255], "rgb", [0, 0, 0]),
+    ] {
+        strip.app(|model| {
+            model.info["leds"]["seglc"] = json!([bits]);
+            model.state["seg"][0]["col"][0] = json!(color);
+        });
+        hub.until(&format!("{bits}, {color:?}"), |hub| {
+            hub.attribute(id, "color_mode") == json!(mode)
+                && hub.attribute(id, "rgb_color") == json!(rgb)
+        })
+        .await?;
+        let is_white = mode == "color_temp";
+        let kelvin = hub.attribute(id, "color_temp_kelvin");
+        assert_eq!(kelvin, json!(is_white.then_some(4258)), "{color:?}");
+        let shown = json!((mode == "rgbw").then_some(color));
+        assert_eq!(hub.attribute(id, "rgbw_color"), shown, "{color:?}");
+    }
+    hub.stop().await
+}
+
+/// Where every light has a warm and a cold white of its own, the home can mix
+/// them. The strip is asked for its configuration for that, and only then.
+#[tokio::test]
+async fn a_strip_with_two_whites_shows_both() -> TestResult {
+    let mut model = television();
+    model.info["leds"]["seglc"] = json!([7]);
+    model.state["seg"][0]["col"][0] = json!([10, 20, 30, 40]);
+    model.config["hw"]["led"] = wired_with(28);
+    let strip = Strip::plug_in(model).await?;
+    let hub = Hub::with(&[&strip])?;
+    let id = "light.television";
+    hub.until_it_is(id, "on").await?;
+    let attributes = hub.attributes(id);
+    let shown = |name: &str| attributes.get(name).cloned();
+    assert_eq!(
+        shown("supported_color_modes"),
+        Some(json!(["color_temp", "rgbww"]))
+    );
+    assert_eq!(shown("color_mode"), Some(json!("rgbww")));
+    assert_eq!(shown("rgbww_color"), Some(json!([10, 20, 30, 19, 20])));
+    assert_eq!(shown("rgb_color"), Some(json!([23, 26, 30])));
+    assert_eq!(shown("hs_color"), Some(json!([214.286, 23.333])));
+    assert_eq!(shown("xy_color"), Some(json!([0.285, 0.303])));
+    assert_eq!(shown("color_temp_kelvin"), Some(Value::Null));
+    assert_eq!(shown("rgbw_color"), None);
+    // Somebody has it wired in another way. Now both are as bright as they can be
+    // in the middle.
+    strip.app(|model| {
+        model.config["hw"]["led"]["cb"] = json!(100);
+        model.info["leds"]["lc"] = json!(7);
+    });
+    hub.until_it_has(id, "rgbww_color", json!([10, 20, 30, 39, 40]))
+        .await?;
+    assert_eq!(strip.times("GET /json/cfg"), 2);
+    let data = json!({ "rgbww_color": [1, 2, 3, 50, 100] });
+    hub.call("light.turn_on", id, data).await?;
+    let told = strip.commands().pop().ok_or("nothing")?;
+    assert_eq!(told["seg"][0]["col"], json!([[1, 2, 3, 100]]));
+    assert_eq!(told["seg"][0]["cct"], json!(65));
+    // All of its white is a white from warm to cold here, too.
     strip.app(|model| model.state["seg"][0]["col"][0] = json!([0, 0, 0, 255]));
     hub.until_it_has(id, "color_mode", json!("color_temp"))
         .await?;
-    assert_eq!(hub.attribute(id, "color_temp_kelvin"), json!(4258));
-    assert_eq!(hub.attribute(id, "rgbw_color"), Value::Null);
+    assert_eq!(hub.attribute(id, "rgbww_color"), Value::Null);
+    hub.stop().await
+}
+
+/// It says nothing about its lights. That is no reason for it not to be there.
+#[tokio::test]
+async fn a_strip_that_keeps_its_configuration_to_itself_is_there() -> TestResult {
+    let mut model = television();
+    model.info["leds"]["seglc"] = json!([7]);
+    let strip = Strip::plug_in(model).await?;
+    strip.says("/json/cfg", Says::Text(404, "no such page".to_owned()));
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.television", "on").await?;
+    assert_eq!(
+        hub.attribute("light.television", "supported_color_modes"),
+        json!(["color_temp", "rgbw"])
+    );
     hub.stop().await
 }
 
@@ -446,6 +530,33 @@ async fn a_strip_that_is_updated_is_asked_again_what_it_can_do() -> TestResult {
     assert_eq!(json!(device)["sw_version"], json!("16.0.0"));
     // It was not asked for anything twice that has not changed.
     assert_eq!(strip.times("GET /presets.json"), 1);
+    hub.stop().await
+}
+
+/// It was away for a moment, or somebody has put other files on it. The date of
+/// its presets is the same: it does not know the time.
+#[tokio::test]
+async fn a_strip_that_has_started_again_is_asked_for_everything() -> TestResult {
+    let mut model = television();
+    model.info["uptime"] = json!(5000);
+    let strip = Strip::plug_in(model).await?;
+    let hub = Hub::with(&[&strip])?;
+    let id = "light.television";
+    hub.until_it_is(id, "on").await?;
+    strip.app(|model| {
+        model.info["uptime"] = json!(5001);
+        model.state["bri"] = json!(20);
+    });
+    hub.until_it_has(id, "brightness", json!(20)).await?;
+    let lists = ["/json/eff", "/json/pal", "/presets.json"].map(|page| format!("GET {page}"));
+    assert_eq!(lists.clone().map(|list| strip.times(&list)), [1; 3]);
+    strip.app(|model| {
+        model.info["uptime"] = json!(3);
+        model.presets = json!({ "1": { "n": "Film" } });
+    });
+    hub.until_it_is("select.television_preset", "unknown")
+        .await?;
+    assert_eq!(lists.map(|list| strip.times(&list)), [2; 3]);
     hub.stop().await
 }
 

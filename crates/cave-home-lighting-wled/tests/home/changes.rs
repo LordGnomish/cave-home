@@ -164,6 +164,40 @@ async fn what_is_no_state_changes_nothing() -> TestResult {
     hub.stop().await
 }
 
+/// It had no memory for what it wanted to say. It is asked a moment later, and
+/// left alone if that does not help.
+#[tokio::test]
+async fn a_strip_that_could_not_say_something_is_asked_once() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let pace = Pace {
+        poll: NEVER,
+        heartbeat: NEVER,
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    hub.until_it_is(LIGHT, "on").await?;
+    strip.line(1).await?;
+    let (no_time, question) = (r#"{"error":3}"#, r#"line {"v":true}"#);
+    for brightness in [9, 10] {
+        strip.with(|model| model.state["bri"] = json!(brightness));
+        strip.tell(no_time);
+        hub.until_it_has(LIGHT, "brightness", json!(brightness))
+            .await?;
+    }
+    assert_eq!(strip.times(question), 2);
+    strip.says("line", Says::Text(200, no_time.to_owned()));
+    strip.tell(no_time);
+    strip.is_asked(question, 3).await?;
+    // Its answer was the same once more, and nothing comes of that.
+    strip.app(|model| model.state["bri"] = json!(11));
+    hub.until_it_has(LIGHT, "brightness", json!(11)).await?;
+    strip.is_well();
+    strip.app(|model| model.state["bri"] = json!(12));
+    hub.until_it_has(LIGHT, "brightness", json!(12)).await?;
+    assert_eq!(strip.times(question), 3);
+    hub.stop().await
+}
+
 /// What a strip does not speak of is as it was.
 #[tokio::test]
 async fn a_state_without_the_parts_leaves_them_as_they_are() -> TestResult {

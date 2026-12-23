@@ -5,6 +5,7 @@
 
 use cave_home_lighting_wled::change::{Change, Target, nightlight};
 use cave_home_lighting_wled::message::{Abilities, Message, Names, Nightlight, Presets};
+use cave_home_lighting_wled::white::Wiring;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -25,8 +26,9 @@ fn both() -> Value {
         },
         "info": {
             "ver": "0.15.0", "vid": 2_412_100, "name": "Television", "mac": "00005e005301",
-            "brand": "WLED", "product": "FOSS", "arch": "esp32", "ws": 2,
+            "brand": "WLED", "product": "FOSS", "arch": "ESP32-S3", "ws": 2,
             "fxcount": 187, "palcount": 71, "fs": { "u": 12, "t": 983, "pmt": 1_700_000_000 },
+            "uptime": 4711,
             "leds": { "count": 60, "lc": 1, "seglc": [3, 0, 0, 7], "fps": 40.5 },
         },
     })
@@ -60,6 +62,8 @@ fn every_field_of_the_state_is_read() -> TestResult {
     assert_eq!((shelf.effect, shelf.palette), (9, 6));
     assert_eq!((shelf.speed, shelf.intensity), (11, 12));
     assert_eq!(shelf.temperature, Some(127));
+    assert_eq!(shelf.lights, 0..40);
+    assert_eq!(shelf.abilities, None);
     let other = &strip.parts[&3];
     assert!(!other.on);
     assert_eq!(other.name, None);
@@ -71,19 +75,47 @@ fn every_field_of_the_state_is_read() -> TestResult {
 
 #[test]
 fn every_field_about_the_device_is_read() -> TestResult {
-    let info = report(&both())?.info.ok_or("no info")?;
+    let report = report(&both())?;
+    let (info, strip) = report.info.zip(report.strip).ok_or("half a report")?;
     assert_eq!(info.mac, "00005e005301");
     assert_eq!(info.name, "Television");
     assert_eq!(info.version.as_deref(), Some("0.15.0"));
     assert_eq!(info.brand.as_deref(), Some("WLED"));
     assert_eq!(info.product.as_deref(), Some("FOSS"));
-    assert_eq!(info.hardware.as_deref(), Some("esp32"));
+    assert_eq!(info.hardware.as_deref(), Some("esp32-s3"));
     assert!(info.pushes);
     assert_eq!(info.presets_changed, Some(1_700_000_000));
-    assert_eq!(info.abilities(0), Abilities::of(3));
-    assert_eq!(info.abilities(3), Abilities::of(7));
+    assert_eq!(info.uptime, Some(4711));
+    assert!(!info.is_matrix);
+    assert_eq!(info.abilities(&strip, 0), Abilities::of(3));
+    assert_eq!(info.abilities(&strip, 3), Abilities::of(7));
     // One the list does not have can do what all can do.
-    assert_eq!(info.abilities(9), Abilities::of(1));
+    assert_eq!(info.abilities(&strip, 9), Abilities::of(1));
+    Ok(())
+}
+
+/// Since 16.0.0 each part says it. Before, there was a list, and what is said
+/// about that differs where a part in the middle has been deleted: it has a
+/// place for every number, or one for every part that there is.
+#[test]
+fn what_a_part_can_do_is_said_in_three_ways() -> TestResult {
+    let mut both = both();
+    for (list, own, expected) in [
+        (json!([3, 0, 0, 7]), [None, None], [3, 7]),
+        (json!([3, 7]), [None, None], [3, 7]),
+        (json!([3, 7]), [Some(5), Some(6)], [5, 6]),
+        (Value::Null, [Some(249), None], [1, 1]),
+        (json!([]), [None, None], [1, 1]),
+    ] {
+        both["info"]["leds"]["seglc"] = list;
+        for (part, own) in own.iter().enumerate() {
+            both["state"]["seg"][part]["lc"] = json!(own);
+        }
+        let report = report(&both)?;
+        let (info, strip) = report.info.zip(report.strip).ok_or("half a report")?;
+        let found = [0, 3].map(|id| info.abilities(&strip, id));
+        assert_eq!(found, expected.map(Abilities::of), "{both}");
+    }
     Ok(())
 }
 
@@ -106,12 +138,12 @@ fn what_a_part_can_do_is_in_three_bits() {
 #[test]
 fn a_device_without_a_list_of_abilities_has_colors() -> TestResult {
     let mut both = both();
-    both["info"]["leds"] = json!({ "count": 60, "rgbw": true });
-    let info = report(&both)?.info.ok_or("no info")?;
-    assert_eq!(info.abilities(0), Abilities::of(3));
-    both["info"]["leds"] = json!({ "count": 60, "rgbw": false });
-    let info = report(&both)?.info.ok_or("no info")?;
-    assert_eq!(info.abilities(0), Abilities::of(1));
+    for (has_white, expected) in [(true, 3), (false, 1)] {
+        both["info"]["leds"] = json!({ "count": 60, "rgbw": has_white });
+        let report = report(&both)?;
+        let (info, strip) = report.info.zip(report.strip).ok_or("half a report")?;
+        assert_eq!(info.abilities(&strip, 0), Abilities::of(expected));
+    }
     Ok(())
 }
 
@@ -143,16 +175,30 @@ fn a_part_that_says_little_is_counted_and_on() -> TestResult {
     Ok(())
 }
 
-/// The documentation has them with six digits. Some write them with a `#`.
+/// The documentation has them with six digits or eight, and white behind them.
+/// Some write them with a `#`, and saved looks have them in other forms, too.
 #[test]
-fn a_color_can_be_a_text() -> TestResult {
+fn a_color_has_many_forms() -> TestResult {
     for (color, expected) in [
         (json!(["FFA000", "000000"]), Some([255, 160, 0, 0])),
+        (json!(["FFA00040"]), Some([255, 160, 0, 64])),
         (json!(["#0a141e"]), Some([10, 20, 30, 0])),
+        (json!(["#0a141e28"]), Some([10, 20, 30, 40])),
+        (json!([[9]]), Some([9, 0, 0, 0])),
+        (json!([{ "r": 1, "g": 2, "b": 3 }]), Some([1, 2, 3, 0])),
+        (
+            json!([{ "r": 1, "g": 2, "b": 3, "w": 4 }]),
+            Some([1, 2, 3, 4]),
+        ),
+        // Those that say only a part of it, any color, or a white in Kelvin.
+        (json!([{ "r": 1, "b": 3 }]), None),
+        (json!(["r"]), None),
+        (json!([4000]), None),
         (json!(["FFA0"]), None),
         (json!(["FFA00\u{e9}"]), None),
         (json!(["+FA0+0"]), None),
-        (json!(["r"]), None),
+        (json!([[]]), None),
+        (json!([[1, 2, 3, 4, 5]]), None),
         (json!([]), None),
     ] {
         let state = json!({ "on": true, "bri": 5, "seg": [{ "id": 0, "col": color }] });
@@ -312,8 +358,8 @@ fn a_change_of_the_software_can_be_seen() -> TestResult {
 
 #[test]
 fn effects_that_a_device_does_not_have_are_left_out() -> TestResult {
-    let names =
-        Names::read(br#"["Solid","RSVD","Blink","-","Chase","Chase",7,""]"#).ok_or("no names")?;
+    let names = Names::read(br#"["Solid","RSVD","Blink","-","Chase","Chase",7,"","RSVD 2"]"#)
+        .ok_or("no names")?;
     assert_eq!(names.list(), ["Solid", "Blink", "Chase"]);
     assert_eq!(names.name(0), Some("Solid"));
     assert_eq!(names.name(1), None);
@@ -361,10 +407,17 @@ fn palettes_that_somebody_has_made_are_there_as_well() -> TestResult {
         (Some(200), Some(199))
     );
     assert_eq!(since.name(255), Some("Weather"));
-    assert_eq!(since.name(254), None);
+    // One without a name that can be read.
+    assert_eq!(since.name(254), Some("Usermod 2"));
+    // The number of them counts, and not that of the names. Before 16.0.0 there
+    // were none.
+    let less = json!({ "cpalmax": 10, "umpalcount": 1, "umpalnames": ["Weather", "Tide"] });
+    assert_eq!(palettes(less)?.list(), ["Default", "Sea", "Weather"]);
+    let none = json!({ "umpalcount": 1, "umpalnames": ["Weather"] });
+    assert_eq!(palettes(none)?, built_in);
     // More than there is room for, and a list as long as that.
     let many = palettes(json!({
-        "cpalcount": 4000, "cpalmax": 129, "umpalnames": vec!["x"; 300],
+        "cpalcount": 4000, "cpalmax": 129, "umpalcount": 300, "umpalnames": vec!["x"; 300],
     }))?;
     assert_eq!((many.name(1), many.name(71)), (Some("Sea"), None));
     assert_eq!(
@@ -403,6 +456,8 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
             "7": { "n": "", "win": "T=1" },
             "9": { "n": "Evening" },
             "12": { "n": "Calm", "playlist": { "ps": [] } },
+            // Neither of the two, as somebody has written it.
+            "14": { "n": "One", "playlist": { "ps": 5 } },
             "251": { "n": "Too far" },
             "x": { "n": "No number" },
             "13": 5,
@@ -424,6 +479,47 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
     assert!(Presets::read(b"[]").is_none());
     let none = Presets::read(b"{}").ok_or("no presets")?;
     assert_eq!(none.presets, Names::default());
+    Ok(())
+}
+
+/// Its configuration says which lights have a warm and a cold white of their own,
+/// and whether the strip mixes the two as it is told.
+#[test]
+fn the_white_of_a_part_can_be_mixed() -> TestResult {
+    let light = |start: u32, length: u32, kind: u8| json!({ "start": start, "len": length, "type": kind, "pin": [2] });
+    let read = |more: &[(&str, Value)]| {
+        let mut led = json!({ "cb": 30, "cr": false, "ins": [
+            light(0, 30, 30), light(30, 30, 28), light(60, 9, 45), "?",
+        ]});
+        for (name, value) in more {
+            led[name] = value.clone();
+        }
+        let whole = json!({ "id": { "name": "Shelf" }, "hw": { "led": led } });
+        Wiring::read(whole.to_string().as_bytes()).ok_or("no wiring")
+    };
+    let wiring = read(&[])?;
+    assert_eq!(wiring.blend(), 30);
+    for (lights, expected) in [
+        (0..30, false),
+        (30..60, true),
+        (30..69, true),
+        (29..60, false),
+        (45..46, true),
+        (69..90, false),
+        (0..0, false),
+    ] {
+        assert_eq!(wiring.is_mixed(&lights, false), expected, "{lights:?}");
+    }
+    // Nobody knows where the lights of a matrix are.
+    assert!(!wiring.is_mixed(&(30..60), true));
+    let all = read(&[("ins", json!([light(0, 64, 28), light(64, 64, 32)]))])?;
+    assert!(all.is_mixed(&(0..8), true));
+    // It works the white out from the color, or has nothing connected.
+    assert!(!read(&[("cr", json!(true))])?.is_mixed(&(30..60), false));
+    assert!(!read(&[("ins", json!([]))])?.is_mixed(&(0..8), true));
+    for nothing in ["", "[]", "{}", r#"{"hw":7}"#, r#"{"hw":{"led":[]}}"#] {
+        assert!(Wiring::read(nothing.as_bytes()).is_none(), "{nothing}");
+    }
     Ok(())
 }
 

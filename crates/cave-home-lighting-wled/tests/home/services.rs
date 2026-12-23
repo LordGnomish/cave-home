@@ -44,10 +44,10 @@ async fn on_with_no_light_at_all_is_off() -> TestResult {
     Ok(())
 }
 
-/// A strip takes no longer than 65 seconds, and counts in tenths.
+/// A strip takes no longer than 65.5 seconds, and counts in tenths.
 #[tokio::test]
 async fn a_strip_can_take_its_time_to_go_off() -> TestResult {
-    for (seconds, tenths) in [(65.0, 650), (600.0, 650), (0.25, 2), (0.35, 4)] {
+    for (seconds, tenths) in [(65.0, 650), (600.0, 655), (0.25, 2), (0.35, 4)] {
         let data = json!({ "transition": seconds });
         let off = json!({ "on": false, "tt": tenths, "v": true });
         assert_eq!(told("light.turn_off", TV, data).await?, [off], "{seconds}");
@@ -106,18 +106,23 @@ async fn a_color_is_told_in_the_lights_the_strip_has() -> TestResult {
         let mixed = told(on, TV, data).await?;
         assert_eq!(mixed[0]["seg"][0]["col"], json!([expected]));
     }
-    // One with nothing but white is told how warm that is, and no color.
-    let mut model = television();
-    model.info["leds"]["seglc"] = json!([4]);
-    let strip = Strip::plug_in(model).await?;
-    let hub = Hub::with(&[&strip])?;
-    hub.until_it_is(TV, "on").await?;
-    hub.call(on, TV, json!({ "color_temp_kelvin": 2000 }))
-        .await?;
-    let told = strip.commands();
-    let expected = json!([{ "id": 0, "on": true, "cct": 0 }]);
-    assert_eq!(told[0]["seg"], expected);
-    hub.stop().await
+    // Without lights for it, white is what all colors make together.
+    for bits in [4, 5] {
+        let mut model = television();
+        model.info["leds"]["seglc"] = json!([bits]);
+        let strip = Strip::plug_in(model).await?;
+        let hub = Hub::with(&[&strip])?;
+        hub.until_it_is(TV, "on").await?;
+        hub.call(on, TV, json!({ "color_temp_kelvin": 3000 }))
+            .await?;
+        let told = strip.commands();
+        let part = json!({ "id": 0, "on": true, "col": [[255, 255, 255, 0]], "cct": 56 });
+        assert_eq!(told[0]["seg"], json!([part]), "{bits}");
+        assert_eq!(hub.attribute(TV, "color_mode"), json!("color_temp"));
+        assert_eq!(hub.attribute(TV, "color_temp_kelvin"), json!(2995));
+        hub.stop().await?;
+    }
+    Ok(())
 }
 
 /// Between two numbers it is the even one, as in Home Assistant.

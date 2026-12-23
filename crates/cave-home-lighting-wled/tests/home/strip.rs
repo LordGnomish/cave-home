@@ -42,6 +42,8 @@ pub struct Model {
     pub effects: Value,
     pub palettes: Value,
     pub presets: Value,
+    /// Its configuration, as far as anybody is to read it.
+    pub config: Value,
     pub says: HashMap<&'static str, Says>,
     /// The same for one question each, in this order.
     pub says_once: Vec<(&'static str, Says)>,
@@ -94,6 +96,7 @@ pub fn television() -> Model {
         effects: json!(["Solid", "Blink", "RSVD", "Candle", "Sunrise"]),
         palettes: json!(["Default", "Sea", "Woods"]),
         presets: json!({ "0": {} }),
+        config: json!({ "hw": { "led": wired_with(22) } }),
         says: HashMap::new(),
         says_once: Vec::new(),
         is_verbose: true,
@@ -117,6 +120,13 @@ pub fn kitchen() -> Model {
         "3": { "n": "Party", "playlist": { "ps": [1, 2], "dur": [50] } },
     });
     model
+}
+
+/// The lights of a strip, all of one kind.
+pub fn wired_with(kind: u8) -> Value {
+    json!({ "cct": false, "cr": false, "cb": 0, "ins": [
+        { "start": 0, "len": 60, "pin": [2], "type": kind, "rgbwm": 0 },
+    ]})
 }
 
 /// A part from one light to another.
@@ -388,6 +398,7 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
         "GET /json/eff" => shared.model.lock().effects.to_string(),
         "GET /json/pal" => shared.model.lock().palettes.to_string(),
         "GET /presets.json" => shared.model.lock().presets.to_string(),
+        "GET /json/cfg" => shared.model.lock().config.to_string(),
         _ => return write(&mut stream, 404, "no such page").await,
     };
     write(&mut stream, 200, &answer).await
