@@ -230,7 +230,8 @@ fn new_certificate() -> Result<TlsAcceptor, TestError> {
     let about = rcgen::CertificateParams::new(vec!["access-point.example.com".to_owned()])?;
     let certificate = about.self_signed(&key)?;
     let key = PrivateKeyDer::try_from(key.serialize_der())?;
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(cave_home_freeathome::tls::provider())
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(vec![certificate.der().clone()], key)?;
     Ok(TlsAcceptor::from(Arc::new(config)))

@@ -191,11 +191,12 @@ impl ServerCertVerifier for AccessPointCertificate {
 }
 
 /// What rustls does its arithmetic with: *ring*, which the whole workspace
-/// uses.
+/// uses. For whoever is at the other end in a test as well.
 ///
 /// It is put together here because rustls 0.23.49 has marked every shorter way
 /// to it as deprecated, in favour of a library that needs a C compiler.
-pub(crate) fn provider() -> Arc<CryptoProvider> {
+#[must_use]
+pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         cipher_suites: rustls::crypto::ring::DEFAULT_CIPHER_SUITES.to_vec(),
         kx_groups: rustls::crypto::ring::ALL_KX_GROUPS.to_vec(),

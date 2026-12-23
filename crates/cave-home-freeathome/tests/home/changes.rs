@@ -191,6 +191,12 @@ async fn a_person_can_have_it_in_another_room() -> TestResult {
         .until_has(id, "friendly_name", &json!("Hall lamp"))
         .await?;
     assert_eq!(house.room(id), "Attic");
+    // A lamp is where its device is, also when a person moves that.
+    let lamp = "light.kitchen_ceiling";
+    let device = house.home.entities().get(lamp);
+    let device = device.and_then(|lamp| lamp.device_id).ok_or("no device")?;
+    house.home.devices().set_area(&device, Some(&attic.id))?;
+    assert_eq!(house.room(lamp), "Attic");
     let House {
         point,
         home,
