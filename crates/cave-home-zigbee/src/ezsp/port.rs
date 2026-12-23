@@ -106,11 +106,13 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
     // `NONBLOCK` also means not to wait for a modem at the other end.
     let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let port = rustix::fs::open(path, flags, Mode::empty())?;
-    rustix::termios::ioctl_tiocexcl(&port)?;
-    // That does not keep out who may do everything, and this does. It lasts
-    // until both threads are done with the port.
+    // The lock first: who does not get it leaves the port as it is. It keeps
+    // out programs that ask for it, and the other one all that may not do
+    // everything. Both last until both threads are done with the port.
     rustix::fs::flock(&port, FlockOperation::NonBlockingLockExclusive)?;
-    let mut settings = rustix::termios::tcgetattr(&port)?;
+    let port = Exclusive(port);
+    rustix::termios::ioctl_tiocexcl(&port.0)?;
+    let mut settings = rustix::termios::tcgetattr(&port.0)?;
     settings.make_raw();
     settings.set_speed(SPEED)?;
     settings.control_modes |= ControlModes::CREAD | ControlModes::CLOCAL;
@@ -119,8 +121,8 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
         .set(ControlModes::CRTSCTS, flow_control);
     settings.control_modes &= !ControlModes::CSTOPB;
     settings.input_modes &= !(InputModes::IXON | InputModes::IXOFF | InputModes::IXANY);
-    rustix::termios::tcsetattr(&port, OptionalActions::Now, &settings)?;
-    rustix::termios::tcflush(&port, QueueSelector::IOFlush)?;
+    rustix::termios::tcsetattr(&port.0, OptionalActions::Now, &settings)?;
+    rustix::termios::tcflush(&port.0, QueueSelector::IOFlush)?;
 
     let (line, threads) = tokio::io::duplex(ON_THE_WAY);
     let (to_port, from_port) = tokio::io::split(threads);
@@ -136,15 +138,26 @@ fn open_serial(path: &Path, flow_control: bool) -> io::Result<DuplexStream> {
         .spawn(move || {
             let mut from_port = from_port;
             // Either way the line ends, which is all there is to say.
-            let _ = read_port(&reader, &mut from_port, &reader_runtime, &reader_end);
+            let _ = read_port(&reader.0, &mut from_port, &reader_runtime, &reader_end);
             let _ = reader_runtime.block_on(from_port.shutdown());
         })?;
     std::thread::Builder::new()
         .name("zigbee-write".to_owned())
         .spawn(move || {
-            let _ = write_port(&writer, to_port, &runtime, &writer_end);
+            let _ = write_port(&writer.0, to_port, &runtime, &writer_end);
         })?;
     Ok(line)
+}
+
+/// A serial port nobody else can open. That is a property of the port and not
+/// of who has it open, and may last longer: so it is taken back at the end.
+struct Exclusive(OwnedFd);
+
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        // The only error is that the port has been pulled out.
+        let _ = rustix::termios::ioctl_tiocnxcl(&self.0);
+    }
 }
 
 /// Wait until the port is ready for `what`, or the thread at the other end of

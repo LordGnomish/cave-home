@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
 const PLUG: u64 = 0x0200_0000_0000_00a2;
+const BUTTON: u64 = 0x0200_0000_0000_00a3;
 const CLIMATE: u64 = 0x0200_0000_0000_00b1;
 const DOOR: u64 = 0x0200_0000_0000_00b2;
 
@@ -379,25 +380,66 @@ async fn a_command_that_does_not_arrive_is_an_error() -> TestResult {
     Ok(())
 }
 
+/// The next command of a device.
+async fn command(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<MeshEvent>,
+) -> Result<(Eui64, u8), crate::support::TestError> {
+    hear(events, |event| match event {
+        MeshEvent::Command {
+            address, command, ..
+        } => Some((address, command)),
+        _ => None,
+    })
+    .await
+}
+
 /// The list of devices was lost, and the stick only tells a short address.
 #[tokio::test]
 async fn a_device_nobody_knows_is_asked_who_it_is() -> TestResult {
     let scratch = Scratch::new()?;
     let stick = Stick::new(14).await?;
     let mesh = start(&stick, &scratch).await?;
-    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    add(&stick, &mesh, vec![Device::button(BUTTON)]).await?;
     mesh.stop().await?;
     std::fs::remove_file(scratch.path().join("zigbee-devices.json"))?;
     let mesh = start(&stick, &scratch).await?;
     assert!(mesh.devices().is_empty());
     let (_, mut events) = mesh.subscribe();
     stick.with(|world| {
-        world.act(PLUG, |device| device.set(1, 6, 0, &[1]));
+        world.act(BUTTON, |device| device.press(6, 1, &[]));
+        world.act(BUTTON, |device| device.press(6, 0, &[]));
     });
-    // What it said is not lost.
-    let on = value(&mut events, PLUG, (6, 0)).await?;
-    assert_eq!(on.as_u64(), Some(1));
-    is_so("it is known", || is_set_up(&mesh, PLUG)).await?;
+    // What it said is not lost, although nobody knew who it was.
+    assert_eq!(command(&mut events).await?, (Eui64(BUTTON), 1));
+    assert_eq!(command(&mut events).await?, (Eui64(BUTTON), 0));
+    is_so("it is known", || is_set_up(&mesh, BUTTON)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// The same message can arrive on two ways. It has the same number then.
+#[tokio::test]
+async fn a_button_is_pressed_once_however_often_that_arrives() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::button(BUTTON)]).await?;
+    let (_, mut events) = mesh.subscribe();
+    stick.with(|world| {
+        world.act(BUTTON, |device| {
+            let mut said = device.press(6, 2, &[]);
+            said.extend(said.clone());
+            // And then really pressed twice.
+            said.extend(device.press(6, 2, &[]));
+            said.extend(device.press(6, 1, &[]));
+            said
+        });
+    });
+    let mut heard = Vec::new();
+    while heard.last() != Some(&1) {
+        heard.push(command(&mut events).await?.1);
+    }
+    assert_eq!(heard, [2, 2, 1]);
     mesh.stop().await?;
     Ok(())
 }
