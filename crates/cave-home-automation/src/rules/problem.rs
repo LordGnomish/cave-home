@@ -62,6 +62,12 @@ pub enum ProblemKind {
         old: &'static str,
         new: &'static str,
     },
+    /// `not:` next to `or:` in one block: two conditions, and the dash in
+    /// front of the second is missing.
+    SecondCondition {
+        first: &'static str,
+        second: &'static str,
+    },
     /// A field that has to be there is not.
     Missing { field: &'static str, part: Part },
     /// Neither `above` nor `below`.
@@ -119,8 +125,9 @@ pub enum ProblemKind {
         name: String,
         nearest: Option<&'static str>,
     },
-    /// `float` without the number for the case that there is none.
-    TemplateDefault { name: &'static str },
+    /// A text that a template compares with a number, such as the state of an
+    /// entity. The two have no order, and are never the same.
+    TextWithNumber { text: String },
     /// Home Assistant can do it, a home here cannot.
     NotYet(NotYet),
 }
@@ -211,8 +218,6 @@ pub enum NotYet {
     Target(&'static str),
     /// A template in a field that has to have its value already.
     Template { field: String },
-    /// A list as the state in `is_state`.
-    ListInTemplate { name: &'static str },
     /// `!input`, `!secret`, `!include`.
     Tag(String),
     /// `<<`.
@@ -338,6 +343,10 @@ impl fmt::Display for ProblemKind {
                 f,
                 "`{old}` is the older name of `{new}`; keep one of the two"
             ),
+            Self::SecondCondition { first, second } => write!(
+                f,
+                "`{second}` starts a second condition next to `{first}`; put a dash in front of it"
+            ),
             Self::Missing { field, part } => write!(f, "{part} needs `{field}`"),
             Self::NoLimit { part } => write!(f, "{part} needs `above` or `below`"),
             Self::MissingOneOf { fields, part } => {
@@ -438,9 +447,10 @@ impl ProblemKind {
                 write!(f, "a template cannot use `{name}` here yet")?;
                 did_you_mean(f, *nearest)
             }
-            Self::TemplateDefault { name } => write!(
+            Self::TextWithNumber { text } => write!(
                 f,
-                "`{name}` needs the number to use when there is none, as in `{name}(0)`"
+                "`{text}` is a text, also when it looks like a number; put `| float(0)` behind \
+                 it to compare it with a number"
             ),
             _ => f.write_str(
                 "the template has a mistake in it; check its brackets, quotes and commas",
@@ -575,9 +585,6 @@ impl fmt::Display for NotYet {
             ),
             Self::Template { field } => {
                 write!(f, "a template in `{field}` is not possible yet")
-            }
-            Self::ListInTemplate { name } => {
-                write!(f, "a list in `{name}` is not possible yet")
             }
             Self::Tag(tag) => write!(f, "`{tag}` is not possible yet; write what it stands for"),
             Self::Merge => f.write_str(
