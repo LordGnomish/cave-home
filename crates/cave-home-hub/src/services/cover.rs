@@ -83,14 +83,11 @@ fn features(cover: &Entity) -> u32 {
 /// next time it moves the other way.
 fn toggled(cover: &Entity) -> Cover {
     let (opens, closes) = (cover.is("opening"), cover.is("closing"));
+    let is_open = cover.number("current_position") == Some(100.0);
     let can = cover.features().unwrap_or_else(|| features(cover));
     if can & STOP != 0 && (opens || closes) {
         Cover::Stop
-    } else if cover.is("closed") || closes {
-        Cover::Open
-    } else if opens || cover.number("current_position") == Some(100.0) {
-        Cover::Close
-    } else if cover.was_closing {
+    } else if cover.is("closed") || closes || (cover.was_closing && !is_open) {
         Cover::Open
     } else {
         Cover::Close
