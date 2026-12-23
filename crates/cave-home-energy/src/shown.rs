@@ -216,22 +216,22 @@ impl Board {
         attributes.extend(more);
         let now = (state.unwrap_or("unknown").to_owned(), attributes);
         let known = self.added.remove(&key);
-        let mut added = match known.filter(|added| added.name == name) {
-            Some(added) => added,
-            None => {
-                let entity = NewEntity {
-                    platform: self.platform.to_owned(),
-                    unique_id: unique_id.clone(),
-                    domain: kind.domain().to_owned(),
-                    name: name.clone(),
-                    device: Some(device.clone()),
-                };
-                let id = self.home.add_entity(entity, None)?;
-                Added {
-                    id,
-                    name,
-                    last: None,
-                }
+        let known = known.filter(|added| added.name == name);
+        let mut added = if let Some(added) = known {
+            added
+        } else {
+            let entity = NewEntity {
+                platform: self.platform.to_owned(),
+                unique_id: unique_id.clone(),
+                domain: kind.domain().to_owned(),
+                name: name.clone(),
+                device: Some(device.clone()),
+            };
+            let id = self.home.add_entity(entity, None)?;
+            Added {
+                id,
+                name,
+                last: None,
             }
         };
         if added.last.as_ref() != Some(&now) {

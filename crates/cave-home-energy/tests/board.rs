@@ -34,7 +34,7 @@ async fn only_what_has_changed_is_reported() -> TestResult {
 
     let mut board = Board::new(home.home.clone(), "test");
     assert!(!board.has(&thing));
-    let mut show = |board: &mut Board, device: &DeviceInfo, state| {
+    let show = |board: &mut Board, device: &DeviceInfo, state| {
         board.show(device, &thing, state, Attributes::new())
     };
     let id = show(&mut board, &device, Some("5"))?;
