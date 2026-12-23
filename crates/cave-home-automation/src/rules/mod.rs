@@ -91,6 +91,14 @@
 //! One that a trigger or a wait asks is asked again when what it has looked at
 //! changes, and every minute if it asks for the time.
 //!
+//! # Rules that look at rules
+//!
+//! A rule is an entity (`automation.…`), and each of its runs changes that. A
+//! rule for every change at home (`event_type: state_changed`) is not started
+//! by the runs of rules, unless it names such an entity in `event_data`, and
+//! what follows from a run never starts the same rule again by way of these
+//! entities. In Home Assistant such rules start each other without an end.
+//!
 //! # A rule in two forms
 //!
 //! [`AutomationConfig::plan`] is what the rule says. Its lists hold the parts

@@ -286,3 +286,144 @@ async fn a_rule_asks_who_is_behind_an_event() -> TestResult {
     }
     Ok(())
 }
+
+/// A home with entities for the rules of `text`, and a lamp that is off.
+fn home_with(text: &str) -> Result<Home, Box<dyn std::error::Error>> {
+    let mut home = Home::with(&["test.one", "test.two"])?.with_entities();
+    home.set("light.desk", "off")?;
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    Ok(home)
+}
+
+/// A rule for every change at home runs once for each: that it runs itself is
+/// written into its entity, and is no such change.
+#[tokio::test(start_paused = true)]
+async fn a_rule_for_every_change_runs_once_for_each() -> TestResult {
+    for steps in [
+        "[{ action: test.one }]",
+        "[{ action: test.one }, { delay: 1 }]",
+        "[{ condition: \"{{ false }}\" }]",
+    ] {
+        let text = format!(
+            "- alias: Every\n  mode: parallel\n  triggers: {{ trigger: event, event_type: \
+             state_changed }}\n  actions: {steps}\n- alias: Other\n  mode: parallel\n  triggers: \
+             {{ trigger: event, event_type: state_changed }}\n  actions: {steps}\n"
+        );
+        let home = home_with(&text)?;
+        // What the entities of the two say at first is new, and counts.
+        home.wait(5).await;
+        let runs = || -> Vec<u64> {
+            let rules = home.engine.list().into_iter();
+            rules.map(|rule| rule.run_count).collect()
+        };
+        let before = runs();
+        home.set("light.desk", "on")?;
+        home.wait(5).await;
+        let after = runs();
+        let new: Vec<u64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
+        assert_eq!(new, [1, 1], "{steps}");
+    }
+    Ok(())
+}
+
+/// Turning a rule on and off is a change like that of a lamp. Whoever asks for
+/// the entity of a rule by its name hears of its runs as well.
+#[tokio::test(start_paused = true)]
+async fn a_rule_can_ask_for_the_changes_of_another() -> TestResult {
+    let text = r"
+- alias: Desk
+  triggers: { trigger: event, event_type: go }
+  actions: [{ delay: 1 }]
+- alias: Every
+  mode: queued
+  triggers: { trigger: event, event_type: state_changed }
+  actions: [{ action: test.one }]
+- alias: Named
+  mode: queued
+  triggers:
+    trigger: event
+    event_type: state_changed
+    event_data: { entity_id: automation.desk }
+  actions: [{ action: test.two }]
+";
+    let mut home = home_with(text)?;
+    home.wait(5).await;
+    home.called().await;
+    home.send("go", json!({}));
+    home.wait(5).await;
+    assert_eq!(home.called().await, ["test.two", "test.two"]);
+    let ids: Vec<String> = home
+        .engine
+        .list()
+        .into_iter()
+        .map(|a| a.config.id)
+        .collect();
+    let desk = ids.iter().find(|id| id.starts_with("Desk"));
+    assert!(home.engine.disable(desk.ok_or("the rule is there")?));
+    home.wait(5).await;
+    let mut called = home.called().await;
+    called.sort();
+    assert_eq!(called, ["test.one", "test.two"]);
+    Ok(())
+}
+
+/// Two rules, each for the entity of the other: a run is told to the other
+/// when it begins and when it ends, and what follows from a rule does not
+/// start it again.
+#[tokio::test(start_paused = true)]
+async fn two_rules_that_look_at_each_other_come_to_an_end() -> TestResult {
+    for (more, steps) in [
+        ("", "{ condition: \"{{ true }}\" }"),
+        ("", "{ condition: \"{{ false }}\" }"),
+        ("", "{ delay: 1 }"),
+        (", for: 2", "{ condition: \"{{ false }}\" }"),
+    ] {
+        let text = format!(
+            "- alias: One\n  mode: parallel\n  triggers:\n    - {{ trigger: state, entity_id: \
+             automation.two{more} }}\n    - {{ trigger: event, event_type: go }}\n  actions: \
+             [{{ action: test.one }}, {steps}]\n- alias: Two\n  mode: parallel\n  triggers: {{ \
+             trigger: state, entity_id: automation.one{more} }}\n  actions: [{{ action: test.two \
+             }}, {steps}]\n"
+        );
+        let mut home = home_with(&text)?;
+        home.wait(20).await;
+        home.called().await;
+        home.send("go", json!({}));
+        home.wait(20).await;
+        let called = home.called().await;
+        let count = |name: &str| called.iter().filter(|called| *called == name).count();
+        assert_eq!(count("test.one"), 1, "{steps}: {called:?}");
+        assert!((1..=2).contains(&count("test.two")), "{steps}: {called:?}");
+        home.wait(20).await;
+        assert_eq!(home.called().await, NOTHING);
+    }
+    Ok(())
+}
+
+/// Each rule begins when the one before has ended. However long the row is,
+/// it is gone through to its end.
+#[tokio::test(start_paused = true)]
+async fn a_long_row_of_rules_one_behind_the_other() -> TestResult {
+    const ROW: usize = 400;
+    let rule = |number: usize| {
+        let before = number.saturating_sub(1);
+        format!(
+            "- alias: Row {number}\n  triggers:\n    - {{ trigger: state, entity_id: \
+             automation.row_{before} }}\n  conditions: \"{{{{ trigger.to_state.attributes.current \
+             == 0 and trigger.from_state.attributes.current == 1 }}}}\"\n  actions: [{{ condition: \
+             \"{{{{ true }}}}\" }}]\n"
+        )
+    };
+    let first = "- alias: Row 0\n  triggers: { trigger: event, event_type: go }\n  actions: [{ \
+                 condition: \"{{ true }}\" }]\n";
+    let rules: String = (1..ROW).map(rule).collect();
+    let home = home_with(&(first.to_owned() + &rules))?;
+    home.send("go", json!({}));
+    home.wait(5).await;
+    let rules = home.engine.list();
+    assert_eq!(rules.len(), ROW);
+    assert!(rules.iter().all(|rule| rule.run_count == 1));
+    Ok(())
+}
