@@ -167,8 +167,10 @@ impl ConfigLayer {
             role: Some(NodeRole::Hub),
             components: None,
             data_dir: Some("/var/lib/cave-home".to_string()),
-            bind_addr: Some("0.0.0.0".to_string()),
-            bind_port: Some(8123),
+            // The home's own port is for programs on this computer:
+            // `cavehomectl` looks for the home here.
+            bind_addr: Some("127.0.0.1".to_string()),
+            bind_port: Some(6443),
             // Devices are other machines, so they connect to any address of
             // this computer, and to the port registered for MQTT, where they
             // look for it.

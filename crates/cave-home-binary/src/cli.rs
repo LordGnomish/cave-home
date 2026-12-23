@@ -334,8 +334,11 @@ cave-home run — start your home
     --name <name>        a friendly name for this home (letters, numbers, dashes)
     --role <role>        hub, secondary, or ml (the kind of node this is)
     --data-dir <path>    where to keep your home's data
-    --bind <address>     the network address to listen on
-    --port <number>      the network port to listen on
+    --bind <address>     the network address of your home itself (127.0.0.1
+                         unless you say otherwise: only programs on this
+                         computer reach it)
+    --port <number>      the network port of your home itself (6443 unless you
+                         say otherwise)
     --device-bind <address>
                          the network address your devices connect to (0.0.0.0
                          unless you say otherwise: every address of this

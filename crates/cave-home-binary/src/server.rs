@@ -10,7 +10,8 @@
 //!    [`tokio::sync::Mutex`];
 //! 2. computes the dependency-ordered bring-up plan with the real
 //!    [`orchestration`](cave_home_orchestration) planner;
-//! 3. binds a real TCP listener (`:6443`) and serves the apiserver read path
+//! 3. binds a real TCP listener, the home's own port (127.0.0.1:6443 unless the
+//!    settings say otherwise), and serves the apiserver read path
 //!    ([`crate::apirest`]) over [`crate::http`];
 //! 4. spawns one concurrent supervised task per control-plane component, each
 //!    driving its real decision core on an interval, restarting it on failure
@@ -65,7 +66,8 @@ pub struct RuntimeConfig {
     pub intent: NodeIntent,
     /// This host's identity + address.
     pub node: LocalNode,
-    /// Listen address for the apiserver (e.g. `0.0.0.0`).
+    /// Listen address for the apiserver, the home's own port. On anything but
+    /// a loopback address other computers reach it.
     pub bind_addr: String,
     /// Listen port (K3s apiserver default `6443`).
     pub bind_port: u16,
@@ -82,13 +84,14 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// A server-role config bound on all interfaces at `:6443`.
+    /// A server-role config for the home's own port at 127.0.0.1:6443, where
+    /// the default settings have it too, and without device messaging.
     #[must_use]
     pub fn server(node: LocalNode) -> Self {
         Self {
             intent: NodeIntent::PrimaryHub,
             node,
-            bind_addr: "0.0.0.0".to_string(),
+            bind_addr: "127.0.0.1".to_string(),
             bind_port: 6443,
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
