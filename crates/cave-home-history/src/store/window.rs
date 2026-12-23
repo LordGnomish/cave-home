@@ -37,7 +37,7 @@ pub struct Standing {
 }
 
 /// How a number is counted, as the statistics of Home Assistant do for the
-/// classes of the same names (`sensor/recorder.py`, release 2026.5.2).
+/// classes of the same names (`sensor/recorder.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meter {
     /// It is no meter, but a temperature say.
@@ -261,7 +261,7 @@ pub fn windows_of(
             }
         }
         now = next.and_then(Value::number);
-        if let Some(number) = now {
+        if now.is_some() {
             sum.changes = sum.changes.saturating_add(1);
         }
         if let Some(number) = now.filter(|number| last.is_none() || goes_on(number)) {

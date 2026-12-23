@@ -224,7 +224,7 @@ fn choice(entity_ids: &[&str], kinds: &[&str], globs: &[&str]) -> Choice {
     }
 }
 
-/// The cases of `helpers/entityfilter.py` of Home Assistant, release 2026.5.2.
+/// The cases of `helpers/entityfilter.py` of Home Assistant.
 #[test]
 fn who_is_recorded_is_decided_as_home_assistant_does() {
     let none = Choice::default();

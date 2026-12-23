@@ -253,6 +253,9 @@ pub const OF: char = '#';
 /// The attribute by which a meter says when it began again.
 pub const LAST_RESET: &str = "last_reset";
 
+/// The attribute of an `event` that says what happened: `single`, `double`.
+pub const EVENT_TYPE: &str = "event_type";
+
 /// The id under which the attribute `name` of an entity is kept.
 #[must_use]
 pub fn part(entity_id: &str, name: &str) -> String {
