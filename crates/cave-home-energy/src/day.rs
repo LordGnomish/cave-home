@@ -19,6 +19,12 @@ const SHORTLY: Duration = Duration::minutes(5);
 /// `components/sensor/recorder.py`, release 2026.5.2).
 const BEGUN_AGAIN: f64 = 0.9;
 
+/// So much a counter of a house can have counted since it was heard last, in
+/// kWh: this much at once, and more for each hour. A larger step is no energy.
+/// A meter said 0 for a while, or one of several in a sum was not there.
+const AT_ONCE: f64 = 20.0;
+const EACH_HOUR: f64 = 100.0;
+
 /// A day by the clocks of the house. It can have 23 or 25 hours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Day {
@@ -97,35 +103,57 @@ impl Calendar {
 /// One counter of energy, in kWh.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Counter {
-    /// What it said when counting began, or 0 if it has begun again since.
+    /// What it said when counting began, or 0 if it has begun again since. It
+    /// moves along with steps that are no energy.
     base: f64,
     last: f64,
     /// What it had counted before it began again.
     before: f64,
+    /// When it was heard last, in seconds after 1970.
+    #[serde(default)]
+    heard: i64,
 }
 
 impl Counter {
+    /// One that says `value` when counting begins, which is `now`.
     #[must_use]
-    pub const fn from(value: f64) -> Self {
+    pub const fn from(value: f64, now: OffsetDateTime) -> Self {
         Self {
             base: value,
             last: value,
             before: 0.0,
+            heard: now.unix_timestamp(),
         }
     }
 
-    /// The counter says `value` now.
-    pub fn hear(&mut self, value: f64) {
+    /// The counter says `value` `now`.
+    pub fn hear(&mut self, value: f64, now: OffsetDateTime) {
         if value < 0.0 {
             return;
         }
+        let now = now.unix_timestamp();
+        let away = Duration::seconds(now.saturating_sub(self.heard).max(0));
+        let possible = EACH_HOUR.mul_add(away.as_seconds_f64() / 3600.0, AT_ONCE);
+        self.heard = now;
         if value < BEGUN_AGAIN * self.last {
             self.before += self.last - self.base;
-            self.base = 0.0;
+            self.base = if value > possible { value } else { 0.0 };
             self.last = value;
         } else {
+            let step = value - self.last;
+            if step > possible {
+                self.base += step;
+            }
             self.last = self.last.max(value);
         }
+    }
+
+    /// Another day begins, and the counter `says` this if it is known. If that
+    /// is a little less than before, it is right from now on.
+    fn begin(&mut self, says: Option<f64>) {
+        let less = says.filter(|says| (BEGUN_AGAIN * self.last..self.last).contains(says));
+        let value = less.unwrap_or(self.last);
+        (self.base, self.last, self.before) = (value, value, 0.0);
     }
 
     /// What it has counted since the start.
@@ -169,23 +197,23 @@ impl DaySums {
             .filter(|since| since.counters.keys().eq(values.keys()) && since.began < day.end);
         match since {
             Some(since) if since.began >= day.start => {
-                since.hear(&known);
+                since.hear(&known, now);
                 if all_known {
                     since.heard = now;
                 }
             }
             Some(since) if all_known && since.heard >= day.start - SHORTLY => {
-                for counter in since.counters.values_mut() {
-                    *counter = Counter::from(counter.last);
+                for (name, counter) in &mut since.counters {
+                    counter.begin(known.get(name).copied());
                 }
-                since.hear(&known);
+                since.hear(&known, now);
                 since.began = day.start;
                 since.heard = now;
             }
             _ if all_known => {
                 let counters = known
                     .into_iter()
-                    .map(|(name, value)| (name.clone(), Counter::from(value.max(0.0))))
+                    .map(|(name, value)| (name.clone(), Counter::from(value.max(0.0), now)))
                     .collect();
                 self.0 = Some(Since {
                     began: now,
@@ -214,10 +242,10 @@ impl DaySums {
 }
 
 impl Since {
-    fn hear(&mut self, known: &BTreeMap<&String, f64>) {
+    fn hear(&mut self, known: &BTreeMap<&String, f64>, now: OffsetDateTime) {
         for (name, value) in known {
             if let Some(counter) = self.counters.get_mut(*name) {
-                counter.hear(*value);
+                counter.hear(*value, now);
             }
         }
     }

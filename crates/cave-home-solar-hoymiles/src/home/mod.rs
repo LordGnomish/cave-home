@@ -294,6 +294,8 @@ impl Asker {
             self.put(&info, &said, Some(&inverter.serial))?;
             seen.last = said;
         } else if may_sleep(self.config.site, seen.good_night, now) {
+            // It gets up some time after the sun.
+            seen.good_night.get_or_insert(now);
             // What it had made is in the last thing it has said, or OpenDTU
             // remembers it.
             let mut last = if seen.last.is_empty() {

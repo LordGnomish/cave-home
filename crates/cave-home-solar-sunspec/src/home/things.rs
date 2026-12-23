@@ -61,6 +61,8 @@ pub struct Things {
     /// Whether an inverter among them says that it does nothing: that is how a
     /// day ends.
     pub has_nothing_to_do: bool,
+    /// Whether the device has said all of it, and refused nothing.
+    pub is_whole: bool,
 }
 
 impl Things {
@@ -70,10 +72,13 @@ impl Things {
             language,
             shown: Vec::new(),
             has_nothing_to_do: false,
+            is_whole: true,
         }
     }
 
+    /// A total of 0 is none, whatever the model: the device has not read it.
     fn put(&mut self, part: Part, id: &str, kind: Kind, name: &str, state: Option<String>) {
+        let state = state.filter(|state| kind != Kind::Energy || state != "0");
         self.shown.push(Shown {
             part,
             thing: Thing {
@@ -217,13 +222,14 @@ impl Things {
 impl Shown {
     /// How this is while the inverter sleeps and says nothing: it gives
     /// nothing, and has counted what it had counted before. `None` if nobody
-    /// knows, because this does not sleep.
+    /// knows, because this does not sleep. What it has never said is not known
+    /// at night either.
     pub fn asleep(&self) -> Option<Self> {
         if self.part != Part::Inverter {
             return None;
         }
         let state = match self.thing.kind {
-            Kind::Power | Kind::Current => Some("0".to_owned()),
+            Kind::Power | Kind::Current => self.state.as_ref().map(|_| "0".to_owned()),
             Kind::Word(_) => Some("sleeping".to_owned()),
             Kind::Energy | Kind::Problem => self.state.clone(),
             _ => None,

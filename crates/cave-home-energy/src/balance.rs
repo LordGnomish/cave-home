@@ -19,6 +19,9 @@
 const SKEW: f64 = 100.0;
 /// The same for a day, in kWh.
 const DAY_SKEW: f64 = 0.1;
+/// The part of what a battery gives that can get lost in the inverter it is
+/// behind.
+const LOST: f64 = 0.1;
 
 /// What one part of the house says, in W or in kWh.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,9 +77,10 @@ impl Span {
         }
     }
 
-    fn at_least_nothing(self, answer: Answer) -> Answer {
+    /// `answer`, which may be `lost` below 0, and what the meters are apart.
+    fn at_least_nothing(self, answer: Answer, lost: f64) -> Answer {
         match answer {
-            Answer::Known(value) if value < -self.skew() => Answer::DoesNotAddUp,
+            Answer::Known(value) if value < -self.skew() - lost => Answer::DoesNotAddUp,
             Answer::Known(value) => Answer::Known(value.max(0.0)),
             answer => answer,
         }
@@ -113,7 +117,9 @@ impl House {
     pub fn sun(&self, span: Span) -> Answer {
         let roofs = self.roofs.iter().map(|roof| (roof, 1.0));
         let behind = self.behind_roof(true).map(|battery| (battery, -1.0));
-        span.at_least_nothing(sum(roofs.chain(behind)))
+        let given = self.behind_roof(true).filter_map(|battery| battery.value);
+        let lost = LOST * given.sum::<f64>().max(0.0);
+        span.at_least_nothing(sum(roofs.chain(behind)), lost)
     }
 
     /// What all batteries give. Below 0 they are charged.
@@ -138,7 +144,7 @@ impl House {
         let cars = self.cars.iter().map(|car| (car, -1.0));
         self.grid.as_ref()?;
         let rest = sum(grid.chain(roofs).chain(batteries).chain(cars));
-        Some(span.at_least_nothing(rest))
+        Some(span.at_least_nothing(rest, 0.0))
     }
 
     /// How much sun nobody in the house wants at the moment: what goes to the

@@ -74,6 +74,9 @@ enum Value {
     Fields(Vec<(usize, String, Node)>),
 }
 
+/// No roof has less than this. Whoever writes less means kilowatts.
+const LEAST_WATTS: f64 = 50.0;
+
 /// A block that is not complete.
 struct Open {
     node: Node,
@@ -242,10 +245,11 @@ impl Roofs {
         let root = tree(text)?.ok_or_else(|| problem(1, "there is nothing in the file"))?;
         let known = ["latitude", "longitude", "roofs", "clouds", "production"];
         let house = Block::of(&root, &known)?;
-        let (_, latitude) = house.needed("latitude")?;
+        let (north, latitude) = house.needed("latitude")?;
         let (line, longitude) = house.needed("longitude")?;
-        let wrong = |error: crate::ForecastError| problem(line, error.to_string());
-        let site = Site::new(latitude, longitude).map_err(wrong)?;
+        let wrong = |line| move |error: crate::ForecastError| problem(line, error.to_string());
+        Site::new(latitude, 0.0).map_err(wrong(north))?;
+        let site = Site::new(latitude, longitude).map_err(wrong(line))?;
 
         let missing = || problem(root.line, "`roofs` is missing");
         let roofs = house.get("roofs").ok_or_else(missing)?;
@@ -290,7 +294,11 @@ fn roof(node: &Node) -> Result<PvArray, Problem> {
         "efficiency",
     ];
     let roof = Block::of(node, &known)?;
-    let (_, power) = roof.needed("modules_power")?;
+    let (line, power) = roof.needed("modules_power")?;
+    if (0.0..LEAST_WATTS).contains(&power) {
+        let what = "`modules_power` is in watts: write 6200 for 6.2 kilowatts";
+        return Err(problem(line, what));
+    }
     let (_, declination) = roof.needed("declination")?;
     let (_, azimuth) = roof.needed("azimuth")?;
     let efficiency = roof.number("efficiency")?;

@@ -27,6 +27,10 @@ const PLATFORM: &str = "energy";
 /// devices come one after the other.
 const PATIENCE: time::Duration = time::Duration::minutes(10);
 
+/// How long the powers may not add up before they are not known: when the sun
+/// comes out, one meter says so a few seconds before the other.
+const MOMENT: time::Duration = time::Duration::minutes(1);
+
 /// A sensor for power that goes in two directions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Flow {
@@ -221,6 +225,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
         config,
         sums,
         trouble: None,
+        added_up: BTreeMap::new(),
     };
     loop {
         if keeper.look().is_err() {
@@ -255,6 +260,8 @@ struct Keeper {
     sums: Sums,
     /// Since when something is wrong, and whether the log says so.
     trouble: Option<(OffsetDateTime, bool)>,
+    /// When the powers did add up last, by the unique id of their sensor.
+    added_up: BTreeMap<&'static str, OffsetDateTime>,
 }
 
 /// A sum of the day: its unique id, the counters it is made of, each with the
@@ -330,9 +337,19 @@ impl Keeper {
             ("rest_power", rest),
             ("spare_power", house.to_spare()),
         ] {
-            if let Some(answer) = answer {
-                self.show(id, Kind::Power, &answer, Attributes::new())?;
+            let Some(answer) = answer else {
+                continue;
+            };
+            if answer == Answer::DoesNotAddUp {
+                // One meter may be a few seconds behind the other.
+                let last = self.added_up.get(id);
+                if last.is_some_and(|last| (*last..*last + MOMENT).contains(&now)) {
+                    continue;
+                }
+            } else {
+                self.added_up.insert(id, now);
             }
+            self.show(id, Kind::Power, &answer, Attributes::new())?;
         }
         Ok(())
     }

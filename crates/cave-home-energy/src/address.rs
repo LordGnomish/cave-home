@@ -13,7 +13,7 @@ pub struct Address {
     port: u16,
 }
 
-/// The address is none.
+/// The address is none. The error names the place only.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("`{0}` is not the address of a device in your home — write it like 192.0.2.10")]
 pub struct NoAddress(String);
@@ -42,7 +42,10 @@ impl Address {
             let host = bare.unwrap_or(host).to_ascii_lowercase();
             (port > 0 && !host.is_empty()).then_some(Self { host, port })
         };
-        read().ok_or_else(|| NoAddress(text.chars().take(100).collect()))
+        read().ok_or_else(|| {
+            let place = text.rsplit('@').next().unwrap_or_default();
+            NoAddress(place.chars().take(100).collect())
+        })
     }
 
     /// The name or the number to connect to.

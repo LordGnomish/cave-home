@@ -232,7 +232,7 @@ async fn an_inverter_sleeps_until_it_gets_up() -> TestResult {
     home.clock.pass(hours(9) + hours(1) / 2);
     dtu.has(vec![silent(garage(0.0))]);
     home.until_it_is(POWER, "0").await?;
-    home.clock.pass(hours(7) - hours(1) / 6);
+    home.clock.pass(hours(41) / 6);
     dtu.device.is_asked("GET /api/livedata/status", 10).await?;
     assert_eq!(home.state(POWER).as_deref(), Some("0"));
     assert_eq!(home.state("sensor.garage_dc_power"), None);

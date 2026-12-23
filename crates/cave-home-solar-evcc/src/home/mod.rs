@@ -59,7 +59,7 @@ mod state;
 mod things;
 
 use cave_home_energy::http::{self, Question, ask};
-use cave_home_energy::{Address, Board, Lang, Pace, Pauses, number};
+use cave_home_energy::{Address, Board, Kind, Lang, Pace, Pauses, number};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError, Home, Refused};
 use futures::{SinkExt, StreamExt};
 use state::State;
@@ -309,7 +309,9 @@ impl Listener {
         }
         for shelf in shelves {
             for shown in shelf.shown {
-                if shown.state.is_none() && !self.board.has(&shown.thing) {
+                // A counter that is not read has not begun again.
+                let is_kept = shown.thing.kind != Kind::Energy && self.board.has(&shown.thing);
+                if shown.state.is_none() && !is_kept {
                     continue;
                 }
                 let state = shown.state.as_deref();

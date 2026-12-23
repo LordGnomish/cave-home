@@ -81,6 +81,10 @@ const PLATFORM: &str = "forecast_solar";
 /// How long before an hour what is counted then may have been counted last.
 const SHORTLY: time::Duration = time::Duration::minutes(5);
 
+/// What the sun does is worked out anew after so many seconds, and not at every
+/// look: each time is a change that the home keeps.
+const STEP_S: i64 = 5 * 60;
+
 /// The settings of the forecast.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolarForecastConfig {
@@ -246,12 +250,15 @@ impl Keeper {
         let [Some(today), Some(tomorrow)] = days else {
             return Ok(());
         };
+        // What the sun does is worked out for the last full five minutes.
+        let later = now.unix_timestamp().rem_euclid(STEP_S);
+        let step = (now - time::Duration::seconds(later)).max(today.start);
         let clouds = [
             self.clouds(self.config.roofs.clouds_today.as_ref()),
             self.clouds(self.config.roofs.clouds_tomorrow.as_ref()),
         ];
-        self.forecast(now, [today, tomorrow], &clouds)?;
-        self.really(now, &today, clouds[0].part())
+        self.forecast(step, [today, tomorrow], &clouds)?;
+        self.really([now, step], &today, clouds[0].part())
     }
 
     fn clouds(&self, sensor: Option<&String>) -> Clouds {
@@ -351,7 +358,7 @@ impl Keeper {
     /// What the roofs have really made.
     fn really(
         &mut self,
-        now: OffsetDateTime,
+        [now, step]: [OffsetDateTime; 2],
         day: &Day,
         clouds: Option<f64>,
     ) -> Result<(), Refused> {
@@ -392,7 +399,7 @@ impl Keeper {
             if let Ok(began) = began.format(&Rfc3339) {
                 more.insert("last_reset".to_owned(), json!(began));
             }
-            let expected = clouds.map(|clouds| self.energy(began, now, clouds));
+            let expected = clouds.map(|clouds| self.energy(began, step.max(began), clouds));
             let expected = expected.map(|energy| (energy * 1000.0).round() / 1000.0);
             more.insert("expected".to_owned(), json!(expected));
         } else {

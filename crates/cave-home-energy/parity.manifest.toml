@@ -98,7 +98,7 @@ designed_for = "Everything that comes in goes somewhere; nothing is counted twic
 ours         = "tests/balance.rs"
 
 [[spec_test]]
-designed_for = "Days by the clocks of the house, counters that begin again, were away at midnight, or a clock that is set back"
+designed_for = "Days by the clocks of the house, counters that begin again, say 0 or much less for a while, were away at midnight, or a clock that is set back"
 ours         = "tests/day.rs"
 
 [[spec_test]]
@@ -106,5 +106,5 @@ designed_for = "The balance in a running home whose clock the test holds: noon, 
 ours         = "tests/house.rs"
 
 [[spec_test]]
-designed_for = "Services, what is reported and what not, and answers over HTTP of every kind"
-ours         = "tests/{settings,board,http}.rs"
+designed_for = "Setting a number, what is reported and what not, and answers over HTTP of every kind"
+ours         = "tests/{board,http}.rs"

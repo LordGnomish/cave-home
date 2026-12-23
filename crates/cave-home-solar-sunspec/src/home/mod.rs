@@ -62,16 +62,16 @@ mod chain;
 mod things;
 
 use crate::battery::decode_battery;
-use crate::modbus::{Client, ModbusError};
+use crate::modbus::{Client, ModbusError, Refusal};
 use crate::strings::decode_strings;
 use crate::{decode_inverter, decode_meter, inverter_events};
-use cave_home_energy::{Address, Board, Lang, Pace, tidy};
+use cave_home_energy::{Address, Board, Kind, Lang, Pace, tidy};
 use cave_home_hub::{DeviceInfo, Home, Refused};
 use cave_home_solar_forecast::Site;
 use cave_home_solar_forecast::night::may_sleep;
-use chain::{Found, Identity, Trouble};
+use chain::{Block, Found, Identity, Trouble};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use things::{Shown, Things};
 use thiserror::Error;
@@ -85,6 +85,11 @@ const PLATFORM: &str = "sunspec";
 
 /// So often a device may miss a question before it counts as gone.
 const MISSES: u32 = 2;
+
+/// While a device is missing that was behind a unit before, the unit is asked
+/// for its devices again after so many seconds: a meter can be slower to start
+/// than its inverter.
+const LOOK_AGAIN_S: i64 = 5 * 60;
 
 /// Where devices are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +179,10 @@ struct Unit {
     devices: Vec<Device>,
     /// Whether its models are to be looked for.
     is_new: bool,
+    /// When that was done last, in seconds after 1970.
+    looked: i64,
+    /// The devices that have been there and are not.
+    missing: HashSet<String>,
     /// How often in a row it has not answered while nothing was known of it.
     misses: u32,
     /// Whether the log says that something is wrong with it.
@@ -183,11 +192,13 @@ struct Unit {
 }
 
 impl Unit {
-    const fn new(number: u8) -> Self {
+    fn new(number: u8) -> Self {
         Self {
             number,
             devices: Vec::new(),
             is_new: true,
+            looked: 0,
+            missing: HashSet::new(),
             misses: 0,
             is_said: false,
             is_twice: false,
@@ -207,6 +218,8 @@ struct Device {
     good_night: Option<i64>,
     /// How often in a row it has not answered.
     misses: u32,
+    /// How often in a row it has refused to say a part of it.
+    refusals: u32,
     is_said: bool,
 }
 
@@ -247,9 +260,13 @@ impl Station {
 
     /// Look at one unit once.
     async fn look(&mut self, unit: &mut Unit) -> Result<(), Refused> {
-        if unit.is_new {
+        let since = self.now().saturating_sub(unit.looked).saturating_abs();
+        if unit.is_new || (!unit.missing.is_empty() && since >= LOOK_AGAIN_S) {
+            unit.looked = self.now();
             match chain::find(&self.client, unit.number).await {
                 Ok(found) if found.iter().any(Found::is_understood) => self.meet(unit, found)?,
+                // Those that are known are asked all the same.
+                _ if !unit.is_new => {}
                 Ok(_) => return self.miss_unit(unit, Trouble::Unknown),
                 Err(trouble) => return self.miss_unit(unit, trouble),
             }
@@ -311,6 +328,7 @@ impl Station {
                     last: Vec::new(),
                     good_night: None,
                     misses: 0,
+                    refusals: 0,
                     is_said: false,
                 },
             });
@@ -319,6 +337,10 @@ impl Station {
         for gone in before {
             self.owners.lock().remove(&gone.key);
             self.board.take_away(&format!("{}_", gone.key))?;
+            unit.missing.insert(gone.key);
+        }
+        for device in &unit.devices {
+            unit.missing.remove(&device.key);
         }
         // One that is shown for another place may be gone from there one day.
         unit.is_new = is_elsewhere;
@@ -378,7 +400,8 @@ impl Station {
         Ok(())
     }
 
-    /// Everything the device says.
+    /// Everything the device says. A model next to the inverter that it refuses
+    /// is left out.
     async fn ask(&self, unit: u8, device: &Device) -> Result<Things, ModbusError> {
         let found = &device.found;
         let mut things = Things::new(device.key.clone(), self.language);
@@ -389,24 +412,57 @@ impl Station {
             let events = inverter_events(block.model, &values).map_err(strange)?;
             things.inverter(&says, &events);
         }
+        let mut refused = None;
         if let Some(block) = found.strings() {
-            let values = chain::read(&self.client, unit, block).await?;
-            // Some have fewer strings than they say. The rest is still good.
-            things.strings(&decode_strings(&values).unwrap_or_default());
+            if let Some(values) = self.read(unit, block, &mut refused).await? {
+                // Some have fewer strings than they say. The rest is still good.
+                things.strings(&decode_strings(&values).unwrap_or_default());
+            }
         }
         if let Some(block) = found.meter() {
-            let values = chain::read(&self.client, unit, block).await?;
-            things.meter(&decode_meter(block.model, &values).map_err(strange)?);
+            if let Some(values) = self.read(unit, block, &mut refused).await? {
+                things.meter(&decode_meter(block.model, &values).map_err(strange)?);
+            }
         }
         if let Some(block) = found.battery() {
-            let values = chain::read(&self.client, unit, block).await?;
-            things.battery(&decode_battery(block.model, &values).map_err(strange)?);
+            if let Some(values) = self.read(unit, block, &mut refused).await? {
+                things.battery(&decode_battery(block.model, &values).map_err(strange)?);
+            }
         }
-        Ok(things)
+        things.is_whole = refused.is_none();
+        match refused {
+            Some(why) if things.shown.is_empty() => Err(ModbusError::Refused(why)),
+            _ => Ok(things),
+        }
+    }
+
+    /// The values of `block`, or `None` and in `refused` why the device does
+    /// not say them.
+    async fn read(
+        &self,
+        unit: u8,
+        block: Block,
+        refused: &mut Option<Refusal>,
+    ) -> Result<Option<Vec<u16>>, ModbusError> {
+        match chain::read(&self.client, unit, block).await {
+            Err(ModbusError::Refused(why)) => {
+                *refused = Some(why);
+                Ok(None)
+            }
+            values => values.map(Some),
+        }
     }
 
     fn hear(&mut self, device: &mut Device, said: Things) -> Result<(), Refused> {
         self.show(&device.info, &said.shown)?;
+        device.refusals = if said.is_whole {
+            0
+        } else {
+            device.refusals.saturating_add(1)
+        };
+        if device.refusals >= MISSES {
+            self.take_away_but(&device.key, &said.shown)?;
+        }
         device.good_night = said.has_nothing_to_do.then(|| self.now());
         device.last = said.shown;
         device.misses = 0;
@@ -416,13 +472,23 @@ impl Station {
 
     fn show(&mut self, info: &DeviceInfo, things: &[Shown]) -> Result<(), Refused> {
         for shown in things {
-            if shown.state.is_some() || self.board.has(&shown.thing) {
+            // A counter that is not read has not begun again.
+            let is_kept = shown.thing.kind != Kind::Energy && self.board.has(&shown.thing);
+            if shown.state.is_some() || is_kept {
                 let state = shown.state.as_deref();
                 let more = shown.more.clone();
                 self.board.show(info, &shown.thing, state, more)?;
             }
         }
         Ok(())
+    }
+
+    /// Have everything of the device `key` not available but for `these`.
+    fn take_away_but(&mut self, key: &str, these: &[Shown]) -> Result<(), Refused> {
+        let prefix = format!("{key}_");
+        let is_one = |id: &str| these.iter().any(|shown| shown.thing.unique_id == id);
+        self.board
+            .take_away_if(|id| id.starts_with(&prefix) && !is_one(id))
     }
 
     /// The device has not answered.
@@ -432,14 +498,13 @@ impl Station {
             return Ok(());
         }
         let has_inverter = device.found.inverter().is_some();
-        if has_inverter && may_sleep(self.site, device.good_night, self.now()) {
+        let now = self.now();
+        if has_inverter && may_sleep(self.site, device.good_night, now) {
+            // It gets up some time after the sun.
+            device.good_night.get_or_insert(now);
             let asleep: Vec<Shown> = device.last.iter().filter_map(Shown::asleep).collect();
             self.show(&device.info, &asleep)?;
-            let sleeps = |id: &str| asleep.iter().any(|shown| shown.thing.unique_id == id);
-            let prefix = format!("{}_", device.key);
-            return self
-                .board
-                .take_away_if(|id| id.starts_with(&prefix) && !sleeps(id));
+            return self.take_away_but(&device.key, &asleep);
         }
         self.board.take_away(&format!("{}_", device.key))?;
         // It may come back in another place.

@@ -33,10 +33,11 @@ impl Shown {
     }
 
     /// How this is while the inverter sleeps: it gives nothing, and has made
-    /// what it had made before.
+    /// what it had made before. What it has never said is not known at night
+    /// either.
     pub fn asleep(&self) -> Self {
         let state = match self.thing.kind {
-            Kind::Power | Kind::Current => Some("0".to_owned()),
+            Kind::Power | Kind::Current => self.state.as_ref().map(|_| "0".to_owned()),
             Kind::Energy | Kind::Setting => self.state.clone(),
             _ => None,
         };

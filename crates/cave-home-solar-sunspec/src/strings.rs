@@ -14,6 +14,9 @@ use crate::scale::ScaleFactor;
 
 const HEAD: usize = 8;
 const EACH: usize = 20;
+/// More strings than any inverter has. What a device says beyond them is not
+/// read.
+const MOST_STRINGS: usize = 64;
 
 /// What one string says. `None` is what it does not say.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -37,6 +40,7 @@ pub fn decode_strings(payload: &[u16]) -> Result<Vec<StringReading>, DecodeError
     };
     let (current, voltage, power, energy) = (scale(0)?, scale(1)?, scale(2)?, scale(3)?);
     let count = usize::from(point::uint16(payload, 6)?.unwrap_or(0));
+    let count = count.min(MOST_STRINGS);
     let all = HEAD + EACH * count;
     let strings = payload.get(HEAD..all).ok_or(DecodeError::OutOfBounds {
         offset: all,
