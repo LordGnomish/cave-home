@@ -170,8 +170,9 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"));
         let path = path.join("../cave-home-portal/assets/portal.js");
         let script = std::fs::read_to_string(path)?;
-        let (_, after) = script.split_once("AbortSignal.timeout(").ok_or("no time")?;
-        let (waits, _) = after.split_once(')').ok_or("no time")?;
+        let after = script.split_once("const inTime = ");
+        let waits = after.and_then(|(_, after)| after.split_once(';'));
+        let (waits, _) = waits.ok_or("the script has another name for it")?;
         let waits = Duration::from_millis(waits.parse()?);
         assert!(TIME_FOR_A_DEVICE < waits, "{waits:?}");
         Ok(())

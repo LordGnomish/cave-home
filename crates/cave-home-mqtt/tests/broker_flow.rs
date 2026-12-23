@@ -384,11 +384,25 @@ fn a_persistent_session_queues_qos1_and_qos2_while_offline() {
             deliver("sub", publish("home/b", QoS::AtLeastOnce, Some(2), b"two")),
         ]
     );
-    // The queue has been drained.
+    // §4.4 [MQTT-4.4.0-1]: the client has acknowledged neither, so both come
+    // again on the next connection, with their identifiers and DUP 1.
+    let again = |message: PublishV5| {
+        deliver(
+            "sub",
+            PublishV5 {
+                dup: true,
+                ..message
+            },
+        )
+    };
     assert_eq!(b.network_disconnect("sub"), []);
     assert_eq!(
         b.connect(connect("sub", false, 3600)),
-        [connack("sub", true)]
+        [
+            connack("sub", true),
+            again(publish("home/a", QoS::AtLeastOnce, Some(1), b"one")),
+            again(publish("home/b", QoS::AtLeastOnce, Some(2), b"two")),
+        ]
     );
 }
 
@@ -1091,10 +1105,10 @@ fn a_qos2_publish_is_routed_once_until_its_pubrel() {
     // PUBREL is answered for identifiers and clients the broker never saw.
     assert_eq!(b.handle("pub", pubrel(99)), [pubcomp("pub", 99)]);
     assert_eq!(b.handle("ghost", pubrel(1)), [pubcomp("ghost", 1)]);
-    // The duplicate was counted as received but not sent on.
+    // The repeated PUBLISH is counted neither as received nor as sent.
     assert_eq!(
         (b.metrics().messages_received, b.metrics().messages_sent),
-        (3, 2)
+        (2, 2)
     );
 }
 
@@ -1468,8 +1482,8 @@ fn delayed_dier() -> ConnectV5 {
 #[test]
 fn a_delayed_will_fares_after_a_disconnect_as_it_does_on_connection_loss() {
     // Whatever the broker does with a Will Delay Interval when the
-    // connection is lost (today it publishes at once), it does the same
-    // after a DISCONNECT that leaves the will in place.
+    // connection is lost (without the time, as here, it publishes at once),
+    // it does the same after a DISCONNECT that leaves the will in place.
     let mut lost = watched_broker();
     lost.connect(delayed_dier());
     let on_connection_loss = lost.network_disconnect("dier");
@@ -2163,7 +2177,7 @@ fn a_hook_veto_drops_the_publish_like_an_acl_denial() {
 }
 
 #[test]
-fn the_hook_is_asked_before_the_acl_and_before_duplicate_detection() {
+fn the_hook_is_asked_before_the_acl_and_once_for_a_message_that_is_repeated() {
     let mut auth = Authenticator::default();
     auth.set_anonymous(true);
     auth.allow_any(AclAction::Publish, "open/#");
@@ -2187,7 +2201,6 @@ fn the_hook_is_asked_before_the_acl_and_before_duplicate_detection() {
         recorder.take(),
         [
             "publish c closed/x AtMostOnce retain=false [120]",
-            "publish c open/x ExactlyOnce retain=false [120]",
             "publish c open/x ExactlyOnce retain=false [120]",
         ]
     );
@@ -2226,6 +2239,7 @@ fn prometheus_snapshot_adds_the_gauges_the_counters_do_not_track() {
             messages_received: 2,
             messages_sent: 1,
             messages_dropped: 0,
+            deliveries_dropped: 0,
             bytes_received: 5,
             bytes_sent: 3,
             retained_messages: 0,
@@ -2249,6 +2263,9 @@ mqtt_messages_sent_total 1
 # HELP mqtt_messages_dropped_total PUBLISH packets dropped.
 # TYPE mqtt_messages_dropped_total counter
 mqtt_messages_dropped_total 0
+# HELP mqtt_deliveries_dropped_total Messages dropped on their way to a subscriber.
+# TYPE mqtt_deliveries_dropped_total counter
+mqtt_deliveries_dropped_total 0
 # HELP mqtt_bytes_received_total Payload bytes received.
 # TYPE mqtt_bytes_received_total counter
 mqtt_bytes_received_total 5
