@@ -324,3 +324,58 @@ async fn a_blind_that_goes_on_after_a_stop_can_be_stopped() -> TestResult {
     );
     house.stop().await
 }
+
+/// The stop has not arrived at the blind. Whoever presses again after a while
+/// means it.
+#[tokio::test]
+async fn a_stop_that_got_lost_can_be_repeated() -> TestResult {
+    let house = House::start().await?;
+    house
+        .point
+        .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+    // One says that it moves, and nobody has heard anything of the other.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state("cover.kitchen_blind", "closing").await?;
+    house
+        .call("cover.open_cover", "cover.bedroom_shutter", Value::Null)
+        .await?;
+    let ids = "cover.kitchen_blind, cover.bedroom_shutter";
+    house.call("cover.stop_cover", ids, Value::Null).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+    house.call("cover.stop_cover", ids, Value::Null).await?;
+    for name in ["Kitchen blind", "Bedroom shutter"] {
+        let mut written = house.point.commands(name);
+        written.retain(|(pairing, _)| *pairing == 33);
+        assert_eq!(written.len(), 2, "{name}");
+    }
+    house.stop().await
+}
+
+/// A blind that was not allowed to move stands still.
+#[tokio::test]
+async fn a_refused_move_is_no_move() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    let obeys = |obeys| house.point.behave(|manners| manners.obeys = obeys);
+    let stop = || house.call("cover.stop_cover", id, Value::Null);
+    let count = || house.point.commands("Kitchen blind").len();
+    obeys(crate::point::Obeys::Not);
+    house.refused("cover.open_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 1);
+    // It was on its way already, and that goes on.
+    house.call("cover.open_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Not);
+    house.refused("cover.close_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 4);
+    // Without an answer nobody knows, so it can be stopped.
+    obeys(crate::point::Obeys::Never);
+    house.refused("cover.open_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Silently);
+    stop().await?;
+    assert_eq!(count(), 6);
+    house.stop().await
+}

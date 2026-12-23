@@ -12,6 +12,7 @@
 
 use parking_lot::Mutex;
 use ring::rand::SecureRandom as _;
+use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{
     CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms,
@@ -120,10 +121,14 @@ impl AccessPointCertificate {
 
     /// The access point has taken the name and the password: the certificate
     /// is known for good. Returns it if that is new.
-    pub(crate) fn settle(&self) -> Option<Fingerprint> {
+    ///
+    /// # Errors
+    /// Nobody has seen a certificate yet.
+    pub(crate) fn settle(&self) -> Result<Option<Fingerprint>, NoFingerprint> {
         let mut seen = self.seen.lock();
+        let expected = seen.expected.ok_or(NoFingerprint)?;
         let is_new = !std::mem::replace(&mut seen.is_settled, true);
-        seen.expected.filter(|_| is_new)
+        Ok(is_new.then_some(expected))
     }
 
     /// Somebody tries to connect from here on.
@@ -143,11 +148,13 @@ impl AccessPointCertificate {
     /// The settings of a client that talks to the access point with this
     /// certificate.
     pub(crate) fn client(self: &Arc<Self>) -> Result<ClientConfig, Error> {
-        let config = ClientConfig::builder_with_provider(provider())
+        let mut config = ClientConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(self.clone())
             .with_no_client_auth();
+        // Every connection shows its certificate.
+        config.resumption = Resumption::disabled();
         Ok(config)
     }
 }
