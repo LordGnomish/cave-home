@@ -171,6 +171,8 @@ async fn what_was_kept_of_a_lock_that_is_there_counts() -> TestResult {
     hub.listen(NukiConfig::default()).await?;
     hub.until_it_is(FRONT_DOOR, "unlocked").await?;
     assert_eq!(hub.has("changed_by"), json!(null));
+    let keypad = hub.state("binary_sensor.front_door_keypad_battery");
+    assert_eq!(keypad, None, "it has none");
     hub.stop().await
 }
 
