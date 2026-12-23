@@ -168,7 +168,7 @@ async fn a_stop_does_not_wait_for_a_motor() -> TestResult {
         .until("the order is there", || house.tahoma.orders().len() == 1)
         .await?;
     house.stop().await?;
-    let _ = within(waits).await?;
+    within(waits).await???;
     Ok(())
 }
 
@@ -189,7 +189,7 @@ async fn a_stop_between_an_order_and_its_answer_leaves_nobody_waiting() -> TestR
     tokio::time::sleep(Duration::from_millis(200)).await;
     let House { somfy, home, .. } = house;
     within(somfy.stop()).await?;
-    let _ = within(waits).await?;
+    within(waits).await???;
     within(home.stop()).await??;
     Ok(())
 }
