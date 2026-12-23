@@ -1163,6 +1163,12 @@ mod tests {
                 "--device-port",
                 defaults.device_port.map(|port| port.to_string()),
             ),
+            (
+                "--log-level",
+                defaults
+                    .log_level
+                    .map(|level| format!("{} unless you say", level.as_str())),
+            ),
         ];
         for (option, default) in options {
             let default = default.ok_or_else(|| format!("no default for `{option}`"))?;
@@ -1360,12 +1366,14 @@ mod tests {
         Ok(())
     }
 
-    /// Nothing reads the level so far.
     #[test]
-    fn the_help_says_that_the_level_of_detail_makes_no_difference_yet() -> TestResult {
+    fn the_help_names_every_level_of_detail() -> TestResult {
         for topic in ["run", "server"] {
             let text = about(&help_text(Some(topic)), "--log-level").ok_or("not explained")?;
-            assert!(text.contains("no difference yet"), "{text}");
+            for level in ["error", "warn", "info", "debug", "trace"] {
+                assert!(text.contains(level), "{level}: {text}");
+            }
+            assert!(!text.contains("no difference"), "{text}");
         }
         Ok(())
     }

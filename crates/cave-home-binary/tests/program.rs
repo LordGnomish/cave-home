@@ -129,6 +129,9 @@ fn config_show_names_the_address_and_the_port_of_the_home_itself() -> TestResult
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout)?;
     assert!(text.contains("127.0.0.1:6443"), "{text}");
+    // Warnings and errors of its parts are in the log of the home.
+    let detail = text.lines().find(|line| line.starts_with("Detail:"));
+    assert!(detail.is_some_and(|line| line.ends_with(" warn")), "{text}");
     Ok(())
 }
 
@@ -1496,6 +1499,49 @@ fn the_rules_can_be_checked_while_the_home_runs() -> TestResult {
         assert_eq!(fs::read(data_dir.path().join(COPY))?, copy);
     }
     home.stop()?;
+    Ok(())
+}
+
+// ---- what the parts of the home say ------------------------------------------------------
+
+/// The home core cannot save what it knows, and it says so itself: until the
+/// stop nobody else in the program hears of it.
+#[test]
+fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestResult {
+    let here = Ipv4Addr::LOCALHOST;
+    for level in [None, Some("error"), Some("trace")] {
+        let data_dir = Scratch::new()?;
+        // The first start writes the sign-in for the devices.
+        about_rules(data_dir.path())?;
+        // Names and rooms that others can read are written again.
+        let known = data_dir.path().join(cave_home_hub::FILE_NAME);
+        let nothing = r#"{ "version": 1, "rooms": [], "devices": [], "entities": [] }"#;
+        fs::write(&known, nothing)?;
+        fs::set_permissions(&known, fs::Permissions::from_mode(0o644))?;
+        let mut home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+            let mut command = start_at("run", data_dir.path(), api, devices);
+            if let Some(level) = level {
+                command.args(["--log-level", level]);
+            }
+            with_a_full_disk(&command)
+        })?;
+        home.wait_for("not saved yet")?;
+        let line = "cave-home: the names and rooms are not saved yet: File too large (os error 27)";
+        assert_eq!(home.printed.last().map(String::as_str), Some(line));
+        home.expect_healthy()?;
+
+        // It cannot save them at the stop either.
+        terminate(&home.program)?;
+        while let Ok(line) = home.lines.recv_timeout(WAIT) {
+            home.printed.push(line);
+        }
+        assert_eq!(home.program.wait()?.code(), Some(1), "{level:?}");
+        let said = home
+            .printed
+            .iter()
+            .filter(|line| line.contains("not saved yet"));
+        assert_eq!(said.count(), 1, "{:#?}", home.printed);
+    }
     Ok(())
 }
 
