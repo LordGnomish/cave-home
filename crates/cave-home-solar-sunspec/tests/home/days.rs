@@ -2,7 +2,9 @@
 //! Days in time-lapse: the test holds the clock of the home.
 
 use crate::device::Device;
-use crate::roof::{BASE, RUNNING, SLEEPING, at_pace, berlin, home, look_after, place, roof};
+use crate::roof::{
+    BASE, Chain, RUNNING, SLEEPING, at_pace, berlin, home, inverter, look_after, place, roof,
+};
 use cave_home_automation::rules;
 use cave_home_energy::testing::{Log, TestHome, TestResult, quick, within};
 use cave_home_energy::{Energy, EnergyConfig, Flow, Grid, Pace, Roof};
@@ -108,6 +110,39 @@ async fn an_inverter_that_has_said_good_night_is_not_missed() -> TestResult {
     // It sleeps for longer than any night.
     home.clock.pass(hours(25));
     home.until_it_is(POWER, "unavailable").await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// The panels give nothing at night. What the battery does in the meantime
+/// nobody knows, and nobody says that it is 0.
+#[tokio::test]
+async fn a_battery_does_not_sleep_with_its_inverter() -> TestResult {
+    let mut battery = vec![0xFFFF; 24];
+    battery[6] = 80;
+    battery[9] = 3;
+    battery[20] = 0;
+    let chain = Chain::new()
+        .who("Sunmaker", "Hybrid", "H-1")
+        .model(103, &inverter(0, 42_000, SLEEPING))
+        .model(124, &battery)
+        .end();
+    let mut device = Device::plug_in().await?;
+    device.put(1, BASE, &chain);
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    let charge = "sensor.hybrid_state_of_charge";
+    home.until_it_is(charge, "80").await?;
+    // Ten in the evening.
+    home.clock.pass(hours(9));
+    device.unplug().await;
+    home.until_it_is(charge, "unavailable").await?;
+    home.until_they_are(&[
+        ("sensor.hybrid_battery_status", "unavailable"),
+        ("sensor.hybrid_ac_power", "0"),
+        ("sensor.hybrid_total_energy", "42"),
+    ])
+    .await?;
     adapter.stop().await;
     home.stop().await
 }
