@@ -1,0 +1,42 @@
+# cave-home-files — parity manifest.
+#
+# How the parts of a home create their files in the data folder. First-party:
+# there is no upstream for it, and nothing was ported.
+
+[crate]
+name             = "cave-home-files"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "open(2), chown(2), inode(7) — who a new file belongs to, who may give one away, and whose permissions count",
+    "docs/CHARTER.md §6.3 — a household is not asked to repair the owner of a file",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 3 entries under [[mapped]], 1 under [[unmapped]].
+fill_ratio          = 0.75
+fill_ratio_basis    = "3 [[mapped]] of 4 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # the [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.75 / (0.75 + (1-0.75)*(1-1.00))
+
+[[mapped]]
+spec = "A new file in the data folder is for its owner only, from the moment it exists, and belongs to whoever the folder belongs to: a home that somebody runs by hand as root leaves nothing behind that the service cannot read"
+ours = "src/lib.rs::create"
+
+[[mapped]]
+spec = "The same for a folder below it"
+ours = "src/lib.rs::create_folder"
+
+[[mapped]]
+spec = "Whether whoever a folder belongs to can read a file in it, by owner, group and permissions, for a command that a person runs as root to ask that"
+ours = "src/lib.rs::is_readable_for_the_owner_of"
+
+[[unmapped]]
+name     = "Replacing a file: written under another name, brought to the disk, renamed"
+priority = "low"
+note     = "cave-home-hub, cave-home-portal-server, cave-home-hue and cave-home-binary have the same few lines for it, each with its own words for what goes wrong. They can move here one at a time."
