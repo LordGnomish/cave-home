@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Lines, Read};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::sleep;
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -245,6 +245,7 @@ async fn a_device_joins_with_its_code() -> TestResult {
         &["zigbee", "join", "--code", wrong, "--address", &address],
     )?;
     assert!(why.contains("compare it with the label"), "{why}");
+    let begin = Instant::now();
     let mut joining = join(code)?;
     joining.wait_for("The device with this code can join")?;
     let key = stick.with(|world| world.keys.get(&LAMP).cloned());
@@ -256,8 +257,9 @@ async fn a_device_joins_with_its_code() -> TestResult {
     assert!(!stick.with(|world| world.join(Device::plug(PLUG))));
     assert!(stick.with(|world| world.join(lamp)));
     joining.wait_for("light.colour_lamp")?;
-    // It was for this one, and is over.
+    // It was for this one, and is over long before the four minutes are.
     joining.wait_for("One device has joined")?;
+    assert!(begin.elapsed() < Duration::from_secs(120));
     let printed = home.stop().await?;
     let is_told = |line: &String| line.replace(' ', "").contains("83FED340");
     assert!(!printed.iter().any(is_told), "{printed:#?}");
