@@ -41,6 +41,7 @@
 //! | `string_1_power`, `string_1_energy`, `string_1_voltage`, `string_1_current`, … | 160 |
 //! | `meter_power`, `meter_consumed`, `meter_produced` | 201 to 204, 211 to 214 |
 //! | `battery_charge`, `battery_power`, `battery_status`, `battery_problem` | 802, 713, 124 |
+//! | `battery_energy`, `battery_return_energy` | 160 of an inverter of Fronius: what came out of its battery, and what went into it |
 //!
 //! What a device has never said is not in the home. `problem` has the attribute
 //! `problems`, a list. The power of a battery is above 0 when it gives; that of
@@ -418,10 +419,13 @@ impl Station {
             things.inverter(&says, &events);
         }
         let mut refused = None;
+        let mut flows = None;
         if let Some(block) = found.strings() {
             if let Some(values) = self.read(unit, block, &mut refused).await? {
                 // Some have fewer strings than they say. The rest is still good.
-                things.strings(&decode_strings(&values).unwrap_or_default());
+                let mut strings = decode_strings(&values).unwrap_or_default();
+                flows = found.flows_among(&mut strings);
+                things.strings(&strings);
             }
         }
         if let Some(block) = found.meter() {
@@ -431,7 +435,12 @@ impl Station {
         }
         if let Some(block) = found.battery() {
             if let Some(values) = self.read(unit, block, &mut refused).await? {
-                things.battery(&decode_battery(block.model, &values).map_err(strange)?);
+                let mut says = decode_battery(block.model, &values).map_err(strange)?;
+                if let Some(flows) = &flows {
+                    says.power_w = says.power_w.or_else(|| flows.power_w());
+                    things.flows(flows);
+                }
+                things.battery(&says);
             }
         }
         things.is_whole = refused.is_none();

@@ -5,6 +5,7 @@
 //! inverters, meters and batteries of its Fronius integration
 //! (`components/fronius/{sensor.py,strings.json}`, release 2026.5.2).
 
+use super::chain::Flows;
 use crate::battery::{BatteryReading, ChargeState};
 use crate::strings::StringReading;
 use crate::{InverterReading, MeterReading, OperatingState};
@@ -194,6 +195,17 @@ impl Things {
         }
     }
 
+    /// What went into the battery and came out of it.
+    pub fn flows(&mut self, flows: &Flows) {
+        for (id, name, flow) in [
+            ("battery_energy", BATTERY_GIVEN, &flows.given),
+            ("battery_return_energy", BATTERY_TAKEN, &flows.taken),
+        ] {
+            let energy = flow.energy_wh.map(|energy| energy / 1000.0);
+            self.value(Part::Battery, id, Kind::Energy, name, energy);
+        }
+    }
+
     pub fn battery(&mut self, says: &BatteryReading) {
         use Part::Battery as Of;
         self.value(
@@ -286,5 +298,15 @@ const CONSUMED: Name = Name::new("Energy consumed", "Energie bezogen", "Alınan 
 const PRODUCED: Name = Name::new("Energy produced", "Energie eingespeist", "Verilen enerji");
 const CHARGE: Name = Name::new("State of charge", "Ladestand", "Doluluk");
 const BATTERY_POWER: Name = Name::new("Battery power", "Batterieleistung", "Batarya gücü");
+const BATTERY_GIVEN: Name = Name::new(
+    "Battery discharging energy total",
+    "Energie aus der Batterie gesamt",
+    "Bataryadan alınan toplam enerji",
+);
+const BATTERY_TAKEN: Name = Name::new(
+    "Battery charging energy total",
+    "Energie in die Batterie gesamt",
+    "Bataryaya giden toplam enerji",
+);
 const BATTERY_STATUS: Name = Name::new("Battery status", "Batteriestatus", "Batarya durumu");
 const BATTERY_PROBLEM: Name = Name::new("Battery problem", "Batterieproblem", "Batarya sorunu");
