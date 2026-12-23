@@ -102,7 +102,7 @@ ours     = "src/services/mod.rs::checked, src/services/target.rs::Target::{read,
 
 [[mapped]]
 upstream = "homeassistant/helpers/target.py::{TargetSelection,async_extract_referenced_entity_ids,SelectedEntities.log_missing} — a call is for entities, rooms (area_id) and devices (device_id) together; what is named and missing is said"
-ours     = "src/services/target.rs::Target::found, src/services/mod.rs::asked. Other than there, what is there and only of another kind is not said to be missing, and a room that a call names by its name is said with its id"
+ours     = "src/services/target.rs::Target::found, src/services/mod.rs::asked. Other than there, what is there and only of another kind is not said to be missing, a room that a call names by its name is said with its id, and a call for rooms, devices or `all` that finds nobody who can be reached is a line in the log"
 
 [[mapped]]
 upstream = "homeassistant/components/light/__init__.py::{LIGHT_TURN_ON_SCHEMA,LIGHT_TURN_OFF_SCHEMA,preprocess_turn_on_alternatives,process_turn_on_params,filter_turn_on_params,filter_turn_off_params,async_handle_light_on_service,async_handle_light_off_service,async_handle_toggle_service} — a brightness, a step of it, a colour in eight ways, effect, transition, flash; the colour converted into a way the light knows, what it cannot do left out; a brightness of 0 switches off"
@@ -391,7 +391,7 @@ designed_for = "Services of other crates: for entities, rooms and devices; for t
 ours         = "tests/home/own_services.rs, src/service/fields.rs::tests"
 
 [[spec_test]]
-designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found, and says so only when it is asked; the general services in a room, and what each kind of device is told; a rule from the text of a file for a room, and that it goes on behind what cannot do it; what a call says in the log"
+designed_for = "Targets: entities, rooms and devices, each alone, several and all together; what is not there; what cannot do it, named and found, and says so only when it is asked; the general services in a room, and what each kind of device is told; a rule from the text of a file for a room, and that it goes on behind what cannot do it; what a call says in the log, also one that reaches nobody"
 ours         = "tests/home/targets.rs, tests/log.rs"
 
 [[spec_test]]

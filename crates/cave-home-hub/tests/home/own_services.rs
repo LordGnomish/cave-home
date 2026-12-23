@@ -522,15 +522,19 @@ async fn a_helper_reports_its_state_by_itself() -> TestResult {
 async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
     let kitchen = Kitchen::new()?;
     let on = EntityService::new("timer", "turn_on", Whom::Domain("timer"), |fields| {
+        fields.get("rings").map(Field::yes_or_no).transpose()?;
         fields.get("duration").map(Field::duration).transpose()
     });
     let (ask, mut noted) = notes();
-    let _on = kitchen.home.add_service(on.takes(&["duration"]), ask)?;
+    let on = on.takes(&["duration", "rings"]);
+    let _on = kitchen.home.add_service(on, ask)?;
     let minute = Some(Duration::from_secs(60));
     for (name, value, expected) in [
         // How bright is for the lamps in the kitchen.
         ("brightness", json!(7), None),
         ("duration", json!(60), minute),
+        // Nobody else in any home takes that.
+        ("rings", json!(true), None),
     ] {
         let mut data = json!({ "area_id": "kitchen" });
         data[name] = value;
@@ -538,12 +542,22 @@ async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
         let both = ["timer.egg", "timer.tea"].map(|id| (id.to_owned(), false, expected));
         assert_eq!(noted.all(), both, "{name}");
     }
-    let soon = json!({ "area_id": "kitchen", "duration": "soon" });
-    let refused = kitchen.call("homeassistant.turn_on", soon).await;
-    let said = refused.err().map(|error| error.to_string());
-    let expected = "service validation error: timer.turn_on takes seconds, or a time like \
-                    `00:01:30`, for `duration`";
-    assert_eq!(said.as_deref(), Some(expected));
+    // Nor does anybody take it like this. What else can be told how long, a siren,
+    // is not in the kitchen.
+    for (name, expected) in [
+        (
+            "duration",
+            "light.turn_on does not take `duration`; timer.turn_on takes seconds, or a time like \
+             `00:01:30`, for `duration`",
+        ),
+        ("rings", "timer.turn_on takes `true` or `false` for `rings`"),
+    ] {
+        let mut soon = json!({ "area_id": "kitchen" });
+        soon[name] = json!("soon");
+        let refused = kitchen.call("homeassistant.turn_on", soon).await;
+        let said = refused.err().map(|error| error.to_string());
+        assert_eq!(said, Some(format!("service validation error: {expected}")));
+    }
     assert_eq!(noted.all(), []);
     Ok(())
 }

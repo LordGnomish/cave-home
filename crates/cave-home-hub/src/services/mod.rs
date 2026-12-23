@@ -19,6 +19,7 @@
 //! - Of those that are found through a room or a device, whatever cannot do it
 //!   is left out without a word: whoever opens the covers of a room does not
 //!   mean its lamps. That a device itself says so when it is asked is the same.
+//!   If there is no cover at all that can be reached, the log says so.
 //! - Something a service does not take, a value it cannot use or no target at
 //!   all is an error; there has been no call then.
 //! - The devices are asked at the same time. If one of them could not be, the
@@ -130,6 +131,13 @@ const fn plain(
         takes: &[],
         needs,
         read,
+    }
+}
+
+impl Service {
+    /// Whether it takes the field `name`, besides whom it is for.
+    fn knows(&self, name: &str) -> bool {
+        self.takes.iter().any(|group| group.contains(&name))
     }
 }
 
@@ -335,6 +343,14 @@ struct Waiting {
     answer: Answer,
 }
 
+/// Somebody whom a call is for, and the way to it.
+struct Reached {
+    entity: Entity,
+    /// Whether the call names it.
+    is_named: bool,
+    control: Option<Arc<dyn Control>>,
+}
+
 /// The entities that `call` is for, each with what it is asked for.
 fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Waiting>> {
     let refused = |why: String| invalid(offer.domain, offer.name, &why);
@@ -345,45 +361,21 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
-    let mut found = target.found(home);
-    let wanted = found.entities.take();
-    let wanted = wanted.unwrap_or_else(|| home.everything());
-    let (mut there, mut of_others) = (Vec::new(), Vec::new());
-    for (id, is_named) in wanted {
-        let known = home.known.read().entities.get(&id);
-        let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
-        if is_of_others {
-            of_others.extend(is_named.then_some(id));
-        } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
-            there.push((entity, is_named, control));
-        } else {
-            found.missing.extend(is_named.then_some(id));
-        }
-    }
-    if !of_others.is_empty() {
-        tracing::warn!(
-            target: "cave_home_hub",
-            "{}.{} is not for {}",
-            offer.domain,
-            offer.name,
-            of_others.join(", ")
-        );
-    }
-    found.say(offer.domain, offer.name);
     let mut asked = Vec::new();
-    for (entity, is_named, control) in there {
+    for one in there(home, offer, &target) {
+        let (entity, is_named) = (one.entity, one.is_named);
         let features = entity.features();
         let features = features.unwrap_or_else(|| (offer.features)(&entity.state.attributes));
         let mut needs = offer.needs.iter();
         let can = offer.needs.is_empty() || needs.any(|needs| features & needs == *needs);
         let id = entity.id.clone();
-        let one = Asked {
+        let asks = Asked {
             entity,
             is_named,
             context: call.context.clone(),
             wants_answer: call.return_response,
         };
-        if let Some(answer) = can.then(|| ask(one, control)).flatten() {
+        if let Some(answer) = can.then(|| ask(asks, one.control)).flatten() {
             asked.push(Waiting {
                 id,
                 is_named,
@@ -395,6 +387,47 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
         }
     }
     Ok(asked)
+}
+
+/// Whoever `offer` is for and `target` stands for, if it can be reached. The log
+/// says who of those that are named is not among them, and if there is nobody at
+/// all.
+fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
+    let (domain, name) = (offer.domain, offer.name);
+    let mut found = target.found(home);
+    let wanted = found.entities.take();
+    let wanted = wanted.unwrap_or_else(|| home.everything());
+    let (mut there, mut of_others) = (Vec::new(), Vec::new());
+    for (id, is_named) in wanted {
+        let known = home.known.read().entities.get(&id);
+        let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
+        if is_of_others {
+            of_others.extend(is_named.then_some(id));
+        } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
+            there.push(Reached {
+                entity,
+                is_named,
+                control,
+            });
+        } else {
+            found.missing.extend(is_named.then_some(id));
+        }
+    }
+    if !of_others.is_empty() {
+        let others = of_others.join(", ");
+        tracing::warn!(target: "cave_home_hub", "{domain}.{name} is not for {others}");
+    }
+    found.say(domain, name);
+    let places = found.places();
+    let is_said = !of_others.is_empty() || !found.is_whole();
+    if there.is_empty() && !is_said && !places.is_empty() {
+        tracing::warn!(
+            target: "cave_home_hub",
+            "{domain}.{name} for {places}: there is no `{}` that can be reached",
+            offer.whom.domain()
+        );
+    }
+    there
 }
 
 impl Inner {

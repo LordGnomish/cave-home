@@ -97,6 +97,13 @@ pub enum Whom {
 }
 
 impl Whom {
+    /// The domain that all of these have.
+    pub(crate) const fn domain(self) -> &'static str {
+        match self {
+            Self::Domain(domain) | Self::Platform { domain, .. } => domain,
+        }
+    }
+
     /// Whether the entity `known` is one of these.
     pub(crate) fn has(self, known: &RegistryEntry) -> bool {
         match self {
