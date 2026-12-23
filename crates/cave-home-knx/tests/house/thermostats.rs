@@ -220,9 +220,17 @@ climate:
     interface.says("6/0/7", Payload::Small(0))?;
     hub.until_it_has("climate.office", "hvac_action", json!("idle"))
         .await?;
+    // It does that already, so there is nothing to say.
+    let heat = json!({ "hvac_mode": "heat" });
+    hub.call("climate.set_hvac_mode", "climate.office", heat)
+        .await?;
     let off = json!({ "hvac_mode": "off" });
     hub.call("climate.set_hvac_mode", "climate.office", off)
         .await?;
+    assert_eq!(
+        interface.command().await?,
+        ("6/0/6".to_owned(), Payload::Small(0))
+    );
     hub.until_it_is("climate.office", "off").await?;
     hub.stop().await
 }

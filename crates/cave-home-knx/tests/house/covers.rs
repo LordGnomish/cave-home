@@ -6,7 +6,7 @@ use crate::hub::{Changes, Hub};
 use crate::interface::Interface;
 use crate::support::{TestError, TestResult};
 use cave_home_knx::Payload;
-use cave_home_knx::knxip::Transport;
+use cave_home_knx::knxip::{Status, Transport};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -186,6 +186,14 @@ async fn somebody_at_the_wall_comes_first() -> TestResult {
         })
         .await?;
     }
+    // Somebody stops it before it is there.
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", DOWN).await?;
+    interface.says("3/1/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    tokio::time::sleep(Duration::from_millis(600)).await;
     // The next thing the hub says is what it is asked for now, and no stop.
     hub.call("cover.close_cover", "cover.shutter", json!({}))
         .await?;
@@ -283,5 +291,16 @@ async fn calls_that_are_none() -> TestResult {
     hub.call("cover.set_cover_position", "cover.awning", position)
         .await?;
     command(&interface, "3/3/1", byte(64)).await?;
+    // Without the bus nobody is asked, and nothing waits for later.
+    interface.behaves(|conduct| conduct.refuses = Some(Status::NoMoreConnections));
+    interface.hangs_up();
+    hub.until_it_is("cover.awning", "unavailable").await?;
+    hub.call("cover.open_cover", "cover.awning", json!({}))
+        .await?;
+    interface.behaves(|conduct| conduct.refuses = None);
+    hub.until_it_is("cover.awning", "unknown").await?;
+    hub.call("cover.close_cover", "cover.awning", json!({}))
+        .await?;
+    command(&interface, "3/3/1", byte(0)).await?;
     hub.stop().await
 }

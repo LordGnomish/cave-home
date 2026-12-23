@@ -204,8 +204,7 @@ impl Thing for BinarySensor {
         let heard = self.value.hear(telegram);
         if heard.news() {
             self.source = Some(telegram.source);
-            let is_on = self.is_on() == Some(true);
-            self.reset_at = self.reset_after.filter(|_| is_on).map(|time| now + time);
+            self.reset_at = self.reset_after.map(|time| now + time);
         }
         heard
     }
