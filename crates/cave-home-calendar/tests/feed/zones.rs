@@ -41,6 +41,13 @@ fn names_of_zones() -> TestResult {
         ("Europe/Kiev", "2027-07-01T06:00:00+00:00"),
         ("W. Europe Standard Time", "2027-07-01T07:00:00+00:00"),
         ("Turkey Standard Time", "2027-07-01T06:00:00+00:00"),
+        // Names that Windows has only had since 2026.
+        ("Alberta Standard Time", "2027-07-01T15:00:00+00:00"),
+        ("Central Asia Standard Time", "2027-07-01T03:00:00+00:00"),
+        (
+            "/example.org/a/b/America/Argentina/Ushuaia",
+            "2027-07-01T12:00:00+00:00",
+        ),
         (
             "/example.org/20260101_1/America/New_York",
             "2027-07-01T13:00:00+00:00",
@@ -151,6 +158,15 @@ fn a_name_with_a_comma() -> TestResult {
         start(
             &zone,
             "\"(UTC+01:00) Amsterdam, Berlin\"",
+            "20270701T090000"
+        )?,
+        "2027-07-01T07:00:00+00:00"
+    );
+    // Some programs write it there all the same.
+    assert_eq!(
+        start(
+            &zone,
+            "\"(UTC+01:00) Amsterdam\\, Berlin\"",
             "20270701T090000"
         )?,
         "2027-07-01T07:00:00+00:00"

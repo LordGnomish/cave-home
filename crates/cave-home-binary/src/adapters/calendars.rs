@@ -228,6 +228,19 @@ calendar of the choir:
         Ok(())
     }
 
+    /// Whoever has only slipped in the name of the section does not want the home
+    /// to forget its calendars.
+    #[test]
+    fn a_slip_in_the_name_of_the_section() -> TestResult {
+        for text in [
+            "calender:\n  - {name: Bins, file: a.ics}\n",
+            "calendars: []\n",
+        ] {
+            assert_eq!(read(text)?.0, None, "{text}");
+        }
+        Ok(())
+    }
+
     /// What is wrong is told by line, and an address in none of the lines.
     #[test]
     fn mistakes_about_calendars_are_told() -> TestResult {

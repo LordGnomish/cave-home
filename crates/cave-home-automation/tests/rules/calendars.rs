@@ -41,7 +41,7 @@ impl Calendars for Family {
         let event = |(name, start, end): Row| CalendarEvent {
             start,
             end,
-            said: Map::from_iter([("summary".to_owned(), json!(name))]),
+            said: Map::from_iter([("summary".to_owned(), json!(name))]).into(),
         };
         Some(rows.map(event).collect())
     }
@@ -429,5 +429,36 @@ async fn a_calendar_that_takes_long() -> TestResult {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert_eq!(said(), Some(true));
+    Ok(())
+}
+
+/// A calendar that fails at the first question.
+struct Fails(Family, Mutex<bool>);
+
+impl Calendars for Fails {
+    fn events(
+        &self,
+        entity_id: &str,
+        from: OffsetDateTime,
+        to: OffsetDateTime,
+    ) -> Option<Vec<CalendarEvent>> {
+        let has_failed = std::mem::replace(
+            &mut *self.1.lock().unwrap_or_else(PoisonError::into_inner),
+            true,
+        );
+        assert!(has_failed, "the first question fails");
+        self.0.events(entity_id, from, to)
+    }
+}
+
+/// The rule is asked again a minute later.
+#[tokio::test(start_paused = true)]
+async fn a_calendar_that_fails_once() -> TestResult {
+    let (mut home, family, _) = home(START)?;
+    family.has(&[("Choir", TEN, ELEVEN)]);
+    let fails = Fails(family, Mutex::new(false));
+    home.states.set_calendars(Some(Arc::new(fails)));
+    home.wait(3700).await;
+    assert_eq!(said(&mut home).await.len(), 1);
     Ok(())
 }

@@ -213,3 +213,22 @@ async fn how_certain_an_event_is() -> TestResult {
     rig.stop().await?;
     Ok(())
 }
+
+/// An answer has a limit as a whole, and not only by the number of its events.
+#[tokio::test]
+async fn an_answer_that_is_too_long() -> TestResult {
+    let long = "a".repeat(16_000);
+    let event = format!(
+        "BEGIN:VEVENT\nSUMMARY:a\nDESCRIPTION:{long}\nDTSTART:20270105T000000\n\
+         DURATION:P1D\nRRULE:FREQ=MINUTELY\nEND:VEVENT"
+    );
+    let start = datetime!(2027-01-07 5:00 UTC);
+    let rig = Rig::with_file(start, "UTC", &text(&event), "[]").await?;
+    let told = ask(&rig, json!({ "duration": 60 }))
+        .await
+        .err()
+        .ok_or("it was answered")?;
+    assert!(told.contains("ask for a shorter time"), "{told}");
+    rig.stop().await?;
+    Ok(())
+}
