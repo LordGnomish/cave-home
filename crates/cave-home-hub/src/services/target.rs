@@ -145,7 +145,7 @@ fn is_word(given: &Value, word: &str) -> bool {
 }
 
 /// The entity ids in `given`, each of them once.
-fn entity_ids(given: &Value) -> Result<Vec<String>, String> {
+pub fn entity_ids(given: &Value) -> Result<Vec<String>, String> {
     let named: Vec<&str> = match given {
         Value::String(text) => text.split(',').map(str::trim).collect(),
         Value::Array(list) => list
