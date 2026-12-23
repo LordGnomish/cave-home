@@ -82,6 +82,9 @@ mod tests {
             let text = char::from(*character).to_string();
             assert_eq!(what_counts(&text), text);
         }
+        // The capital of i is İ on a Turkish keyboard, and the small I is ı. No
+        // password has one of them, and the other letters are the same there.
+        assert!(!CHARACTERS.contains(&b'i'));
         // Another alphabet, and signs, are no slip of a phone.
         for text in ["ä", "а", "ı", "3.", "_", "acde/fhjk"] {
             assert_eq!(what_counts(text), text);
