@@ -412,6 +412,16 @@ impl Config {
                 found.problem(&item.place, what);
                 return;
             }
+            let to = |name: &str| {
+                let one = self.messages.iter().find(|one| one.name == name);
+                one.map(Messages::names)
+            };
+            if is_in_itself(&messages.name, &messages.names(), to) {
+                let name = &messages.name;
+                let what =
+                    format!("`notify.{name}` writes to itself, perhaps through another group");
+                found.problem(&item.place, what);
+            }
             self.messages.push(messages);
         }
     }

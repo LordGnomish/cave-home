@@ -63,6 +63,11 @@ impl Messages {
         Some(Self { name: name?, to })
     }
 
+    /// The actions it calls, without `notify.`
+    pub fn names(&self) -> Vec<String> {
+        self.to.iter().map(|(action, _)| action.clone()).collect()
+    }
+
     /// What `data` is for the one that adds `more` to it. What the message says
     /// itself goes before that.
     fn with(data: &Map<String, Value>, more: &Map<String, Value>) -> Map<String, Value> {
@@ -104,9 +109,18 @@ impl Messages {
         }
     }
 
-    /// Offer the action in `home`.
-    pub fn offer(self, home: &Home) {
+    /// Offer the action in `home`. Returns whether it does: one that is there
+    /// already stays, because somebody waits for what comes that way.
+    pub fn offer(self, home: &Home) -> bool {
         let name = self.name.clone();
+        if home.services().has_service(NOTIFY, &name) {
+            tracing::warn!(
+                target: "cave_home_groups",
+                "there is `notify.{name}` already, so the group of people with this name gets no \
+                 messages; give it another `name`"
+            );
+            return false;
+        }
         let own = Arc::new(self);
         let services = Arc::downgrade(home.services());
         let check = move |data: &Value| {
@@ -134,6 +148,7 @@ impl Messages {
         let check = Arc::new(check);
         home.services()
             .register(NOTIFY, &name, handler, Some(check), SupportsResponse::None);
+        true
     }
 }
 

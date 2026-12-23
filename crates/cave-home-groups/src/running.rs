@@ -32,7 +32,8 @@ pub struct Groups {
     running: Arc<Running>,
     /// Hears of every change as long as it is there.
     listener: Option<ListenerHandle>,
-    /// The actions for messages that they offer.
+    /// The actions for messages that they offer. One that somebody else offers
+    /// is not among them.
     messages: Vec<String>,
 }
 
@@ -78,11 +79,9 @@ impl Groups {
             watched: Mutex::default(),
             next: Mutex::default(),
         });
-        let names = config.messages.iter().map(|one| one.name.clone());
-        let messages: Vec<String> = names.collect();
-        for one in config.messages.clone() {
-            one.offer(home);
-        }
+        let messages = config.messages.iter();
+        let messages = messages.filter(|one| (*one).clone().offer(home));
+        let messages: Vec<String> = messages.map(|one| one.name.clone()).collect();
         let mut config = Some(config);
         let mut listener = None;
         running.in_turn(|| {

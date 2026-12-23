@@ -3,7 +3,7 @@
 //! `on` or `off`, or `home` or `not_home` if all of them are people
 //! (`components/group/{entity,registry}.py`).
 
-use super::{Member, Mode, Shown, is_true};
+use super::{Member, Mode, Shown, is_known, is_true};
 use cave_home_hub::{Attributes, State};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,10 +120,20 @@ pub struct Old {
     pub is_made: bool,
 }
 
+/// What a group has seen of one member.
+#[derive(Debug, Clone, Copy)]
+struct Sight {
+    is_on: bool,
+    is_assumed: bool,
+    /// Nobody knows whether this one is there, open or on. A lamp or a plug
+    /// counts as off then.
+    says_nothing: bool,
+}
+
 /// What such a group has seen of its members.
 #[derive(Debug, Default)]
 pub struct Seen {
-    members: BTreeMap<String, (bool, bool)>,
+    members: BTreeMap<String, Sight>,
     /// Which words for on there are among them.
     on: BTreeSet<String>,
     is_assumed: bool,
@@ -146,8 +156,13 @@ impl Seen {
             state.state == pair.0
         };
         let is_assumed = is_true(state.attributes.get("assumed_state"));
-        self.members
-            .insert(state.entity_id.clone(), (is_on, is_assumed));
+        let has_words = words.is_some() || state.domain == "group";
+        let sight = Sight {
+            is_on,
+            is_assumed,
+            says_nothing: has_words && !is_known(state),
+        };
+        self.members.insert(state.entity_id.clone(), sight);
     }
 
     fn all_anew(&mut self, members: &[Member]) {
@@ -171,7 +186,7 @@ impl Seen {
         }
         if !self.members.is_empty() {
             let is_new_assumed = new.map(|new| is_true(new.attributes.get("assumed_state")));
-            let assumed = self.members.values().map(|(_, is_assumed)| *is_assumed);
+            let assumed = self.members.values().map(|sight| sight.is_assumed);
             self.is_assumed = match is_new_assumed {
                 Some(true) => true,
                 Some(false) if !self.is_assumed => false,
@@ -196,6 +211,11 @@ impl Seen {
     }
 
     fn word(&self, old: &Old) -> Option<String> {
+        // Other than in Home Assistant: a family of whom nothing is known is not
+        // away, and a door that cannot be reached is not locked.
+        if self.members.values().all(|sight| sight.says_nothing) {
+            return None;
+        }
         let only = self.on.first()?;
         let on = match old.words {
             _ if self.on.len() == 1 && old.words.is_none() => only.as_str(),
@@ -203,7 +223,7 @@ impl Seen {
             None => "on",
         };
         let off = old.words.map_or("off", |(_, off)| off);
-        let is_on = old.mode.of(self.members.values().map(|(is_on, _)| *is_on));
+        let is_on = old.mode.of(self.members.values().map(|sight| sight.is_on));
         Some(if is_on { on } else { off }.to_owned())
     }
 }
