@@ -88,6 +88,10 @@ mod tests {
         let whose = People::WHOSE;
         let who_needs_it = People::WHO_NEEDS_IT;
         let of_the_sign_in = [
+            SignInError::Folder {
+                folder: path(),
+                reason: reason(),
+            },
             SignInError::Unreadable {
                 whose,
                 path: path(),
