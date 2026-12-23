@@ -135,15 +135,8 @@ automation:
 ## What your home keeps
 
 It knows where somebody is, and not where they were. Nothing of it is in a file:
-the history leaves people and their devices out by itself. It does
-have the numbers of the zones, so in a home with one person it shows when that
-person was in a zone. If you do not want that, leave the zones out as well:
-
-```yaml
-recorder:
-  exclude:
-    domains: [zone]
-```
+the history of your home leaves people, their devices and the zones out by
+itself.
 
 Whoever does not want to be followed any longer gets `followed: false`, and your
 home knows nothing about them from its next start on.
