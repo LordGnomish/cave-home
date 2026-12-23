@@ -12,15 +12,18 @@ mod home;
 mod html;
 mod live;
 mod names;
+mod other_names;
 mod other_pages;
+mod room;
 mod serving;
+mod sign_out;
 mod vocabulary;
 
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::moment::Moment;
-use cave_home_portal::page::{DeviceSignIn, DeviceView, HomeView, Pages};
+use cave_home_portal::page::{DeviceSignIn, DeviceView, HomeView, Pages, RoomView};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
 use cave_home_portal::viewmodel::EntityState;
@@ -39,13 +42,13 @@ const DEVICE_SIGN_IN: DeviceSignIn<'static> = DeviceSignIn {
 
 type States = HashMap<String, EntityState>;
 
-/// The page of one device, with another one that belongs to it.
+/// The page of one device in a room, with another one that belongs to it.
 fn page_of_a_device(
     domain: Domain,
     state: Option<EntityState>,
     lang: Lang,
 ) -> Result<html::Element, String> {
-    let device = Entity::new("a.b", "Ding-1", domain, None::<String>);
+    let device = Entity::new("a.b", "Ding-1", domain, Some("living"));
     let other = Entity::new("sensor.b", "Ding-2", Domain::Sensor, None::<String>);
     let mut states: States = state
         .into_iter()
@@ -69,7 +72,40 @@ fn page_of_a_device(
         changed: Some(changed),
         others: &[other],
         states: &states,
+        rooms: &[Area::new("living", "Zimmer-A", "sofa")],
     }))
+}
+
+/// The page of the room `id`.
+fn page_of_a_room(
+    home: &Home,
+    states: &States,
+    id: &str,
+    lang: Lang,
+) -> Result<html::Element, String> {
+    let theme = Theme::default_in(lang);
+    html::document(&pages(&theme, lang).room(&RoomView {
+        room: home.area(id).ok_or("no such room")?,
+        devices: &home.entities_in(id),
+        states,
+    }))
+}
+
+/// The page of a room that asks before it closes everything.
+fn page_with_a_question(lang: Lang) -> Result<html::Element, String> {
+    let mut home = Home::new();
+    home.add_area(Area::new("living", "Zimmer-A", "sofa"));
+    let mut states = States::new();
+    for (id, name, class) in [
+        ("cover.a", "Ding-1", "blind"),
+        ("cover.b", "Ding-2", "garage"),
+        ("cover.c", "Ding-3", "window"),
+    ] {
+        home.add_entity(Entity::new(id, name, Domain::Cover, Some("living")));
+        let state = EntityState::on_off("open").with_string("device_class", class);
+        states.insert(id.to_owned(), state);
+    }
+    page_of_a_room(&home, &states, "living", lang)
 }
 
 /// A light and a cover that can do everything, in every state that shows

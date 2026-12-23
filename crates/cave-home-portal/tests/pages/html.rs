@@ -13,15 +13,16 @@ use std::collections::HashSet;
 const VOID: [&str; 3] = ["input", "link", "meta"];
 
 /// Elements that hold words, and what may stand between the words.
-const HOLDS_WORDS: [&str; 13] = [
+const HOLDS_WORDS: [&str; 14] = [
     "a", "bdi", "button", "code", "dt", "h1", "h2", "h3", "label", "option", "p", "span", "strong",
+    "summary",
 ];
 const BETWEEN_WORDS: [&str; 8] = [
     "a", "bdi", "button", "code", "label", "span", "strong", "svg",
 ];
 
 /// Elements a person can operate.
-const CONTROLS: [&str; 5] = ["a", "button", "input", "label", "select"];
+const CONTROLS: [&str; 6] = ["a", "button", "input", "label", "select", "summary"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
@@ -273,7 +274,8 @@ impl Element {
             "head" => ["link", "meta", "script", "title"].contains(&name),
             "title" => false,
             _ if HOLDS_WORDS.contains(&parent) => BETWEEN_WORDS.contains(&name),
-            _ => !["dd", "dt", "li", "option"].contains(&name),
+            "details" => !["dd", "dt", "li", "option"].contains(&name),
+            _ => !["dd", "dt", "li", "option", "summary"].contains(&name),
         };
         if !fits {
             return Err(format!("a <{name}> in a <{parent}>"));
@@ -285,8 +287,15 @@ impl Element {
         if name == "form" && around.contains(&"form") {
             return Err("a form in a form".to_owned());
         }
+        if name == "details" {
+            // Without a summary a browser makes one up, in its own language.
+            let parts: Vec<bool> = self.elements().map(|one| one.name == "summary").collect();
+            if parts.first() != Some(&true) || parts[1..].contains(&true) {
+                return Err("a <details> has one summary, and it is the first".to_owned());
+            }
+        }
         let only_elements = [
-            "body", "dl", "form", "head", "html", "main", "ol", "select", "ul",
+            "body", "details", "dl", "form", "head", "html", "main", "ol", "select", "ul",
         ];
         let has_text = self
             .children
@@ -338,6 +347,12 @@ fn the_reader_refuses_what_a_browser_would_repair() -> Result<(), String> {
         "<select><p></p></select>",
         "<div><option></option></div>",
         "<option><b></b></option>",
+        "<details></details>",
+        "<details>text</details>",
+        "<details><p></p><summary></summary></details>",
+        "<details><summary></summary><summary></summary></details>",
+        "<summary><button></button></summary>",
+        "<div><summary></summary></div>",
         "<form><div><form></form></div></form>",
         "<div/>",
         "text",

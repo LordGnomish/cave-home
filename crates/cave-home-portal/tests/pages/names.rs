@@ -7,7 +7,7 @@ use crate::{DEVICE_SIGN_IN, States, TestResult, pages};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages};
+use cave_home_portal::page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages, RoomView};
 use cave_home_portal::serving::Address;
 use cave_home_portal::theme::{Mode, Theme};
 use cave_home_portal::view_mode::ViewMode;
@@ -129,8 +129,62 @@ fn device_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::erro
         changed: None,
         others: &others,
         states: &states,
+        rooms: &[Area::new(name, name, name)],
     });
     Ok(html::document(&page)?)
+}
+
+/// The page of a room where every name and value is `name`. It has two blinds
+/// and a door, so that it asks before it closes them.
+fn room_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Error>> {
+    let room = Area::new(name, name, name);
+    let cover = |class: &str| {
+        EntityState::on_off("open")
+            .with_string("device_class", class)
+            .with_number("supported_features", 3.0)
+    };
+    let mut states = States::new();
+    let mut devices = Vec::new();
+    for (number, class) in ["blind", "shade", "door", name].into_iter().enumerate() {
+        let id = format!("{number}{name}");
+        states.insert(id.clone(), cover(class));
+        devices.push(Entity::new(id, name, Domain::Cover, Some(name)));
+    }
+    let theme = Theme::new(name, Mode::Light, "#336699").map_err(|error| format!("{error:?}"))?;
+    let page = Pages {
+        theme: &theme,
+        lang,
+        form_token: name,
+    }
+    .room(&RoomView {
+        room: &room,
+        devices: &devices.iter().collect::<Vec<_>>(),
+        states: &states,
+    });
+    Ok(html::document(&page)?)
+}
+
+#[test]
+fn a_name_is_text_on_the_page_of_a_room_too() -> TestResult {
+    let plain = shape(&room_page_with("Lampe", Lang::Tr)?);
+    for name in unusual() {
+        let page = room_page_with(&name, Lang::Tr).map_err(|error| format!("{name:?}: {error}"))?;
+        assert_eq!(shape(&page), plain, "{name:?} changed the page");
+        assert_eq!(page.only("h1")?.words(), name);
+        assert_eq!(page.only("title")?.words(), format!("{name} – {name}"));
+        // What would close besides the blinds.
+        let asked = page.only("main")?.all_with_class("question");
+        let named = asked.first().ok_or("no question")?.all("bdi");
+        assert_eq!(named.len(), 2);
+        assert!(named.iter().all(|one| one.words() == name));
+        let fields = page.all("input").into_iter();
+        let mut fields = fields.filter(|one| one.get("name") == Some("name"));
+        let field = fields.next().ok_or("no field for the name")?;
+        assert_eq!(field.get("value"), Some(&*name));
+        let address = Address::Room(name.clone());
+        assert_eq!(Address::of(&address.path()), Some(address));
+    }
+    Ok(())
 }
 
 #[test]
@@ -142,9 +196,18 @@ fn a_name_is_text_on_the_page_of_a_device_too() -> TestResult {
         assert_eq!(shape(&page), plain, "{name:?} changed the page");
         assert_eq!(page.only("h1")?.words(), name);
         assert_eq!(page.only("title")?.words(), format!("{name} – {name}"));
-        let effect = page.all("option")[0];
+        let lists = page.all("select");
+        let [effects, rooms] = lists.as_slice() else {
+            return Err("other lists".into());
+        };
+        let effect = effects.all("option")[0];
         assert_eq!(
             (effect.words().as_str(), effect.get("value")),
+            (&*name, Some(&*name))
+        );
+        let room = rooms.all("option")[1];
+        assert_eq!(
+            (room.words().as_str(), room.get("value")),
             (&*name, Some(&*name))
         );
         for heading in page.all("h3") {
@@ -190,7 +253,8 @@ fn a_name_does_not_turn_the_text_around_it() -> TestResult {
     let name = "abc\u{202e}def";
     let home = page_with(name, Lang::Tr)?;
     let device = device_page_with(name, Lang::Tr)?;
-    for (page, at_least) in [(home, 20), (device, 12)] {
+    let room = room_page_with(name, Lang::Tr)?;
+    for (page, at_least) in [(home, 20), (device, 12), (room, 7)] {
         let mut names = 0;
         for element in page.only("body")?.everything() {
             for child in &element.children {

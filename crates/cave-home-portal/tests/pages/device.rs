@@ -1036,6 +1036,7 @@ fn the_page_has_the_device_and_what_belongs_to_it() -> TestResult {
             changed: None,
             others: &others,
             states: &states,
+            rooms: &[],
         };
         let page = html::document(&pages(&theme, lang).device(&view))?;
         assert_eq!(
@@ -1081,6 +1082,7 @@ fn the_page_has_the_device_and_what_belongs_to_it() -> TestResult {
         changed: None,
         others: &[],
         states: &states,
+        rooms: &[],
     };
     let page = html::document(&pages(&theme, Lang::En).device(&view))?;
     assert_eq!(page.all("section").len(), 1);
@@ -1109,6 +1111,7 @@ fn the_event_for_the_page_is_its_part_about_the_device() {
             changed: Some(moment),
             others: &[],
             states: &states,
+            rooms: &[],
         };
         let panel = pages.panel(&device, Some(&lamp_state), Some(moment));
         let around = format!("aria-labelledby=\"device\">{panel}</section>");
@@ -1162,6 +1165,18 @@ fn a_page_has_one_address_and_an_address_one_page() {
             "/device/a%20b%2F%C3%BC%3F%23%25%0A",
             "/events?page=/device/a%20b%2F%C3%BC%3F%23%25%0A",
         ),
+        (
+            Address::Room("wohn_zimmer".to_owned()),
+            "/room/wohn_zimmer",
+            "/room/wohn_zimmer",
+            "/events?page=/room/wohn_zimmer",
+        ),
+        (
+            Address::Room("ü/a".to_owned()),
+            "/room/%C3%BC%2Fa",
+            "/room/%C3%BC%2Fa",
+            "/events?page=/room/%C3%BC%2Fa",
+        ),
     ] {
         assert_eq!(address.path(), path);
         assert_eq!(address.forms(), forms);
@@ -1184,6 +1199,11 @@ fn a_page_has_one_address_and_an_address_one_page() {
         "/devices/a",
         "device/a",
         "//device/a",
+        "/room",
+        "/room/",
+        "/room/a/b",
+        "/rooms/a",
+        "/room//device/a",
     ] {
         assert_eq!(Address::of(other), None, "{other:?}");
     }

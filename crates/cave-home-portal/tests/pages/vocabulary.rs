@@ -4,7 +4,7 @@
 use crate::html::{self, Element};
 use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
-    pages,
+    page_of_a_room, page_with_a_question, pages,
 };
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
@@ -56,6 +56,10 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         html::document(&pages.sign_in(Entry::First { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Wrong { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Later { name: "Ding" }))?,
+        html::document(&pages.sign_out())?,
+        page_of_a_room(&home, &states, "living", lang)?,
+        page_of_a_room(&home, &states, "spare", lang)?,
+        page_with_a_question(lang)?,
     ];
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);
@@ -101,7 +105,9 @@ fn vocabulary(lang: Lang) -> Vec<&'static str> {
 /// `text` without what the home itself is called and measures.
 fn without_names(text: &str) -> String {
     let mut text = text.to_owned();
-    for name in ["Ding-", "Zimmer-A", "Zimmer-B", "21°", "4.2 kW", "4,2 kW"] {
+    for name in [
+        "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "4.2 kW", "4,2 kW",
+    ] {
         text = text.replace(name, "");
     }
     for fact in [
@@ -144,7 +150,7 @@ fn every_control_says_what_it_is_for() -> TestResult {
             let labels = page.all("label");
             for control in page.everything() {
                 let named = match control.name.as_str() {
-                    "a" | "button" => !control.words().trim().is_empty(),
+                    "a" | "button" | "summary" => !control.words().trim().is_empty(),
                     "input" | "select" if control.get("type") != Some("hidden") => labels
                         .iter()
                         .any(|label| label.get("for") == control.get("id")),

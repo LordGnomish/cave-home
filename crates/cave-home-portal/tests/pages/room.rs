@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The page of a room, and the buttons for everything of one kind at once.
+
+use crate::html::Element;
+use crate::{FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room};
+use cave_home_portal::area::{Area, Domain, Entity, Home};
+use cave_home_portal::label::Lang;
+use cave_home_portal::serving::{self, field};
+use cave_home_portal::theme::Theme;
+use cave_home_portal::together::{Together, is_blind};
+use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::words;
+
+/// The value of the hidden field `name` in a form.
+fn hidden<'a>(form: &'a Element, name: &str) -> Option<&'a str> {
+    let inputs = form.all("input").into_iter();
+    let mut inputs = inputs.filter(|one| one.get("type") == Some("hidden"));
+    inputs.find(|one| one.get("name") == Some(name))?.get("value")
+}
+
+/// The forms that are for everything of one kind, with their words.
+fn for_all(page: &Element) -> Vec<(Together, &Element)> {
+    let forms = page.all("form").into_iter();
+    forms
+        .filter_map(|form| Some((Together::from_word(hidden(form, field::ACTION)?)?, form)))
+        .collect()
+}
+
+/// A cover that can be closed, of a class of Home Assistant or of none.
+fn cover(class: Option<&str>) -> EntityState {
+    let cover = EntityState::on_off("open").with_number("supported_features", 3.0);
+    match class {
+        Some(class) => cover.with_string("device_class", class),
+        None => cover,
+    }
+}
+
+/// A home with one room, and so many lights, blinds and garage doors in it.
+fn home_with(lights: usize, blinds: usize, doors: usize) -> (Home, States) {
+    let mut home = Home::new();
+    home.add_area(Area::new("a", "Zimmer-A", "sofa"));
+    let mut states = States::new();
+    let kinds = [
+        ("light", Domain::Light, lights, EntityState::on_off("off")),
+        ("cover", Domain::Cover, blinds, cover(Some("shutter"))),
+        ("cover", Domain::Cover, doors, cover(Some("garage"))),
+    ];
+    let mut number = 0;
+    for (kind, domain, count, state) in kinds {
+        for _ in 0..count {
+            number += 1;
+            let id = format!("{kind}.{number}");
+            let name = format!("Ding-{number}");
+            home.add_entity(Entity::new(&*id, name, domain, Some("a")));
+            states.insert(id, state.clone());
+        }
+    }
+    (home, states)
+}
+
+#[test]
+fn a_room_has_a_page_with_everything_in_it() -> TestResult {
+    let (home, states) = furnished();
+    for lang in Lang::ALL {
+        let page = page_of_a_room(&home, &states, "living", lang)?;
+        let brand = Theme::default_in(lang).brand;
+        assert_eq!(page.only("h1")?.words(), "Zimmer-A");
+        assert_eq!(page.only("title")?.words(), format!("Zimmer-A – {brand}"));
+        let back = page.only("header")?.only("a")?;
+        assert_eq!(back.get("href"), Some(serving::HOME));
+        assert_eq!(back.words(), brand);
+        // The scene of the room is there as well, and nothing of another room.
+        let places: Vec<_> = page.all("li").iter().map(|li| li.get("id")).collect();
+        assert_eq!(
+            places,
+            [
+                "light.a", "light.b", "switch.a", "lock.a", "lock.b", "cover.a", "scene.a"
+            ]
+            .map(|id| format!("devices-{id}"))
+            .each_ref()
+            .map(|id| Some(id.as_str()))
+        );
+        for place in page.all("li") {
+            let form = place.only("form")?;
+            let back = format!("/room/living#{}", place.get("id").unwrap_or_default());
+            assert_eq!(form.get("action"), Some(&*back));
+        }
+        let body = page.only("body")?;
+        assert_eq!(body.get("data-events"), Some("/events?page=/room/living"));
+    }
+    Ok(())
+}
+
+/// A screen reader goes from heading to heading, and no step is left out.
+#[test]
+fn the_headings_of_a_room_are_its_name_and_its_devices() -> TestResult {
+    let (home, states) = furnished();
+    let page = page_of_a_room(&home, &states, "bed", Lang::De)?;
+    let headings: Vec<(&str, String)> = page
+        .everything()
+        .into_iter()
+        .filter(|one| ["h1", "h2", "h3"].contains(&&*one.name))
+        .map(|one| (&*one.name, one.words()))
+        .collect();
+    assert_eq!(headings[0], ("h1", "Zimmer-B".to_owned()));
+    let devices = words::DEVICES.text(Lang::De);
+    assert_eq!(headings[1], ("h2", devices.to_owned()));
+    assert!(headings[2..].iter().all(|(name, _)| *name == "h3"));
+    // The page says it to a screen reader only.
+    assert!(page.only("h2")?.has_class("unseen"));
+    Ok(())
+}
+
+#[test]
+fn a_room_with_nothing_in_it_says_how_that_changes() -> TestResult {
+    let (home, states) = furnished();
+    for lang in Lang::ALL {
+        let page = page_of_a_room(&home, &states, "spare", lang)?;
+        assert_eq!(page.only("h1")?.words(), "Zimmer-C");
+        assert_eq!(page.all("li").len(), 0);
+        let says = words::EMPTY_ROOM.text(lang);
+        assert!(page.only("main")?.words().contains(says), "{says:?}");
+        // It can still get another name.
+        page.only("form")?;
+    }
+    Ok(())
+}
+
+/// Every room on the page of the home leads to its own page. What is in no room
+/// has none.
+#[test]
+fn a_room_on_the_home_leads_to_its_page() -> TestResult {
+    let (home, states) = furnished();
+    let page = page_of(&home, &states, Lang::En)?;
+    let mut rooms = Vec::new();
+    for heading in page.all("h2") {
+        let link = heading.all("a").first().and_then(|a| a.get("href"));
+        rooms.push((heading.words(), link));
+    }
+    let expected = [
+        ("Favourites", None),
+        ("Scenes", None),
+        ("Zimmer-A", Some("/room/living")),
+        ("Zimmer-B", Some("/room/bed")),
+        ("Other", None),
+    ];
+    assert_eq!(rooms, expected.map(|(name, link)| (name.to_owned(), link)));
+    Ok(())
+}
+
+/// One lamp has a button of its own. For two of a kind there is one for both.
+/// Doors alone have none: nobody closes a garage by "All blinds down".
+#[test]
+fn there_is_a_button_for_everything_of_a_kind() -> TestResult {
+    use Together::{BlindsDown, EverythingClosed, LightsOff};
+    let cases: [((usize, usize, usize), &[Together]); 9] = [
+        ((0, 0, 0), &[]),
+        ((1, 0, 0), &[]),
+        ((2, 0, 0), &[LightsOff]),
+        ((0, 1, 0), &[]),
+        ((0, 2, 0), &[BlindsDown]),
+        ((1, 1, 0), &[]),
+        ((0, 1, 1), &[BlindsDown, EverythingClosed]),
+        ((0, 0, 2), &[]),
+        ((3, 2, 1), &[LightsOff, BlindsDown, EverythingClosed]),
+    ];
+    for ((lights, blinds, doors), expected) in cases {
+        let (home, states) = home_with(lights, blinds, doors);
+        let what = format!("{lights} lights, {blinds} blinds, {doors} doors");
+        for (page, address) in [
+            (page_of(&home, &states, Lang::En)?, serving::ACTION),
+            (page_of_a_room(&home, &states, "a", Lang::En)?, "/room/a"),
+        ] {
+            let forms = for_all(&page);
+            let offered: Vec<Together> = forms.iter().map(|(what, _)| *what).collect();
+            assert_eq!(offered, expected, "{what}");
+            for (_, form) in forms {
+                assert_eq!(form.get("method"), Some("post"));
+                let back = format!("{address}#together");
+                assert_eq!(form.get("action"), Some(&*back), "{what}");
+                assert_eq!(hidden(form, field::TOKEN), Some(FORM_TOKEN));
+                assert_eq!(hidden(form, field::ENTITY), None);
+                assert_eq!(form.only("button")?.get("type"), Some("submit"));
+            }
+            let place = page.by_id("together");
+            assert_eq!(place.is_some(), !expected.is_empty(), "{what}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_button_for_all_says_what_it_does() -> TestResult {
+    let (home, states) = home_with(2, 2, 0);
+    for lang in Lang::ALL {
+        let page = page_of(&home, &states, lang)?;
+        let said: Vec<String> = for_all(&page).iter().map(|(_, one)| one.words()).collect();
+        let expected = [words::LIGHTS_OFF, words::BLINDS_DOWN].map(|one| one.text(lang));
+        assert_eq!(said, expected);
+    }
+    Ok(())
+}
+
+/// Whoever presses "All blinds down" does not mean the garage. The button asks
+/// first, and says what else would close.
+#[test]
+fn a_door_does_not_close_without_a_question() -> TestResult {
+    let (mut home, mut states) = home_with(0, 2, 1);
+    home.add_entity(Entity::new("cover.x", "Tor", Domain::Cover, Some("a")));
+    states.insert("cover.x".to_owned(), cover(Some("gate")));
+    for lang in Lang::ALL {
+        for page in [
+            page_of(&home, &states, lang)?,
+            page_of_a_room(&home, &states, "a", lang)?,
+        ] {
+            let place = page.by_id("together").ok_or("no buttons")?;
+            let question = place.only("details")?;
+            assert_eq!(question.get("open"), None);
+            let asks = question.only("summary")?.words();
+            assert_eq!(asks, words::BLINDS_DOWN.text(lang));
+            let says = words::CLOSE_THESE_TOO.text(lang);
+            assert!(question.words().contains(says), "{says:?}");
+            // Only what is no blind has a name here.
+            let names: Vec<String> = question.all("bdi").iter().map(|one| one.words()).collect();
+            assert_eq!(names, ["Ding-3", "Tor"]);
+            // The answer that leaves the doors alone comes first, and there is
+            // no other way to either of them.
+            let answers = for_all(question);
+            let answers: Vec<_> = answers.iter().map(|(what, one)| (*what, one.words()));
+            let answers: Vec<_> = answers.collect();
+            let only = words::ONLY_BLINDS.text(lang).to_owned();
+            let all = words::EVERYTHING_CLOSED.text(lang).to_owned();
+            assert_eq!(
+                answers,
+                [
+                    (Together::BlindsDown, only),
+                    (Together::EverythingClosed, all)
+                ]
+            );
+            assert_eq!(for_all(&page).len(), 2);
+        }
+    }
+    let (home, states) = home_with(0, 2, 0);
+    let page = page_of(&home, &states, Lang::En)?;
+    let place = page.by_id("together").ok_or("no buttons")?;
+    assert_eq!(place.all("details").len(), 0, "there is nothing to ask");
+    Ok(())
+}
+
+/// What Home Assistant knows besides a blind can hurt somebody when it closes,
+/// or should stay open. A cover that has not said what it is, is a blind: most
+/// of them are.
+#[test]
+fn a_blind_is_what_covers_a_window() {
+    for (class, is_one) in [
+        (None, true),
+        (Some("blind"), true),
+        (Some("curtain"), true),
+        (Some("shade"), true),
+        (Some("shutter"), true),
+        (Some("awning"), false),
+        (Some("damper"), false),
+        (Some("door"), false),
+        (Some("garage"), false),
+        (Some("gate"), false),
+        (Some("window"), false),
+        (Some("portcullis"), false),
+    ] {
+        assert_eq!(is_blind(&cover(class)), is_one, "{class:?}");
+    }
+}
+
+/// A cover that only opens has no part in it, and neither has one that does
+/// not answer.
+#[test]
+fn only_what_can_close_counts() -> TestResult {
+    let only_opens = cover(Some("garage")).with_number("supported_features", 1.0);
+    for other in [Some(only_opens), Some(EntityState::unavailable()), None] {
+        let (mut home, mut states) = home_with(0, 2, 0);
+        home.add_entity(Entity::new("cover.x", "Tor", Domain::Cover, Some("a")));
+        if let Some(state) = &other {
+            states.insert("cover.x".to_owned(), state.clone());
+        }
+        let page = page_of_a_room(&home, &states, "a", Lang::En)?;
+        let offered: Vec<Together> = for_all(&page).iter().map(|(what, _)| *what).collect();
+        assert_eq!(offered, [Together::BlindsDown], "{other:?}");
+        assert_eq!(page.all("bdi").iter().filter(|b| b.words() == "Tor").count(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_word_for_everything_is_no_word_for_a_device() {
+    for what in Together::ALL {
+        assert_eq!(Together::from_word(what.word()), Some(what));
+        let of_a_tile = cave_home_portal::viewmodel::ActionKind::from_word(what.word());
+        assert_eq!(of_a_tile, None);
+    }
+    assert_eq!(Together::from_word("turn_off"), None);
+    assert_eq!(Together::from_word(""), None);
+}

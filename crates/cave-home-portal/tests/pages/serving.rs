@@ -3,7 +3,10 @@
 //! whether page, style sheet and script fit together.
 
 use crate::html::{self, Element};
-use crate::{States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, pages};
+use crate::{
+    States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
+    page_with_a_question, pages,
+};
 use cave_home_portal::area::{Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
@@ -17,7 +20,7 @@ use std::time::Duration;
 type Pages = Vec<(&'static str, Element)>;
 
 /// The pages with devices on them.
-const LIVE: [&str; 3] = ["home", "start", "device"];
+const LIVE: [&str; 4] = ["home", "start", "device", "room"];
 
 fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
@@ -33,6 +36,10 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
         ("wrong entry", html::document(&pages.sign_in(wrong))?),
         ("later entry", html::document(&pages.sign_in(later))?),
         ("problem", html::document(&pages.problem(Problem::Hub))?),
+        ("sign-out", html::document(&pages.sign_out())?),
+        ("room", page_of_a_room(&home, &states, "living", Lang::En)?),
+        ("room", page_of_a_room(&home, &states, "spare", Lang::En)?),
+        ("room", page_with_a_question(Lang::En)?),
     ];
     for (domain, state) in devices_with_a_page() {
         pages.push(("device", page_of_a_device(domain, state, Lang::En)?));
