@@ -81,6 +81,14 @@ impl Adapter for Announced {
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Settings> {
         let written = reading.section("mqtt", settings);
+        // Who says no means it, also next to a slip.
+        let says_no = |node: &Node| {
+            let wish = node.field("discovery").map(Node::to_bool);
+            matches!(wish, Some(Ok(false)))
+        };
+        if reading.is_in_doubt("mqtt") && reading.whatever_counts("mqtt").iter().any(says_no) {
+            return None;
+        }
         // A home without the section has them all the same.
         let (is_wanted, settings) = written.unwrap_or_else(|| (true, Settings::default()));
         is_wanted.then_some(settings)
