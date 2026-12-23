@@ -7,6 +7,7 @@
 
 use crate::version::BuildInfo;
 use cave_home_backup::{About, Backup, BackupError, RecoveryKey, Restore, check as check_copy};
+use std::fmt::Write as _;
 use std::io::{BufRead, ErrorKind, Write};
 use std::path::Path;
 
@@ -160,10 +161,12 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         size(restored.contents.bytes())
     );
     if let Some(aside) = restored.kept_aside {
-        said.push_str(&format!(
-            "\nThe home that was there before is in {}. Delete it when everything works.",
-            aside.display()
-        ));
+        let aside = aside.display();
+        // Writing to a text does not fail.
+        let _ = write!(
+            said,
+            "\nThe home that was there before is in {aside}. Delete it when everything works."
+        );
     }
     Ok(said)
 }

@@ -306,3 +306,86 @@ impl Copying<'_> {
         added.map_err(failed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Order;
+    use crate::{About, BackupError, RecoveryKey};
+    use jiff::Timestamp;
+    use rustix::io::Errno;
+    use std::io::{self, Read, Write};
+    use std::path::Path;
+
+    /// A disk with room for so many bytes, and then an error.
+    struct Disk {
+        room: usize,
+        then: Errno,
+    }
+
+    impl Write for Disk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let taken = bytes.len().min(self.room);
+            self.room -= taken;
+            if taken == 0 && !bytes.is_empty() {
+                return Err(self.then.into());
+            }
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn write(out: &mut dyn Write, mut from: impl Read) -> Result<(), BackupError> {
+        let about = About {
+            program: "1.0.0".to_owned(),
+            home: "Our home".to_owned(),
+        };
+        let order = Order {
+            about: &about,
+            made: Timestamp::UNIX_EPOCH,
+            locks: &[RecoveryKey::make().lock()],
+            place: Path::new("/stick"),
+            scratch: Path::new("/none"),
+        };
+        let parts = |copying: &mut super::Copying<'_>| {
+            copying.file(Path::new("a"), 0o600, 200_000, &mut from)
+        };
+        order.write(out, parts).map(drop)
+    }
+
+    /// Wherever the disk is full, also in the very last bytes.
+    #[test]
+    fn a_disk_without_room_is_said_wherever_that_is() -> Result<(), BackupError> {
+        let mut whole = Vec::new();
+        write(&mut whole, io::repeat(1))?;
+        for room in (0..whole.len()).step_by(9_973).chain([whole.len() - 1]) {
+            let result = |then| write(&mut Disk { room, then }, io::repeat(1)).err();
+            let full = result(Errno::NOSPC);
+            assert!(
+                matches!(full, Some(BackupError::Full { .. })),
+                "{room}: {full:?}"
+            );
+            // FAT32 has no files of four gigabytes.
+            let large = result(Errno::FBIG);
+            assert!(
+                matches!(large, Some(BackupError::TooLarge { .. })),
+                "{large:?}"
+            );
+            let away = result(Errno::IO);
+            assert!(matches!(away, Some(BackupError::Place { .. })), "{away:?}");
+        }
+        Ok(())
+    }
+
+    /// A part that promises more than it has does not make a copy with a hole.
+    #[test]
+    fn a_file_that_ends_too_early_is_an_error() {
+        let error = write(&mut Vec::new(), io::repeat(1).take(199_999)).err();
+        assert!(
+            matches!(error, Some(BackupError::Unreadable { .. })),
+            "{error:?}"
+        );
+    }
+}
