@@ -288,8 +288,11 @@ async fn a_device_without_a_value_is_told_once() -> TestResult {
          value at the moment"
     );
     hub.until_it_is("sensor.roof", "unknown").await?;
+    // Something else is wrong with this one.
+    interface.says("6/0/1", Payload::Bytes(vec![1]))?;
     interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
     hub.until_it_is("sensor.roof", "21.0").await?;
-    assert_eq!(log.count("Roof"), 1, "{:?}", log.lines());
+    assert_eq!(log.count("no value"), 1, "{:?}", log.lines());
+    assert_eq!(log.count("of another kind"), 1, "{:?}", log.lines());
     hub.stop().await
 }

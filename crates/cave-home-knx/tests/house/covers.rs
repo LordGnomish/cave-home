@@ -555,17 +555,19 @@ async fn somebody_with_the_same_address() -> TestResult {
 /// Nobody is there to stop it later.
 #[tokio::test]
 async fn the_hub_stops_a_blind_before_it_ends() -> TestResult {
-    let (interface, mut hub) = closed("").await?;
+    let (interface, mut hub) = closed("light: {name: Lamp, address: 1/0/1}\n").await?;
     interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(100));
     let half = json!({ "position": 50 });
     let knx = hub.knx.take().ok_or("no adapter")?;
     let call = hub.call("cover.set_cover_position", "cover.shutter", half);
+    // This one waits, and is nothing that has to be said at the end.
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
     let end = async {
         // The command to go up is on its way.
         tokio::time::sleep(Duration::from_millis(50)).await;
         knx.stop().await;
     };
-    let (_, ()) = tokio::join!(call, end);
+    let (_, _, ()) = tokio::join!(call, lamp, end);
     command(&interface, "3/0/1", UP).await?;
     command(&interface, "3/1/1", UP).await?;
     interface.is_free().await?;
