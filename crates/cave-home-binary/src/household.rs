@@ -45,8 +45,9 @@ use tokio::time::sleep;
 /// MQTT.
 const USUAL_PORT: u16 = 1883;
 
-/// How often the home looks whether this computer has another address. That
-/// is a question to the system, and nothing goes into the network.
+/// How often the home looks whether this computer has another address or
+/// another time zone. Those are questions to the system, and nothing goes into
+/// the network.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
 /// Where the page of the home is, and where its files are.
@@ -558,6 +559,7 @@ impl Household {
             () = ends_by_itself(&mut messaging) => {}
             ended = &mut page => shown = Some(ended),
             () = whereabouts.follow(on_the_page) => {}
+            () = follow_the_time_zone(home.as_ref()) => {}
         }
 
         let _ = close.send(());
@@ -596,6 +598,32 @@ async fn ends_by_itself(messaging: &mut Option<Messaging>) {
     match messaging {
         Some(messaging) => messaging.ends_by_itself().await,
         None => std::future::pending().await,
+    }
+}
+
+/// Have the home, if the node has one, go by the time zone of its computer also
+/// when somebody puts that right, and say so. Its clock and its rules follow at
+/// once. The helpers, the energy and the forecast for the roof have read it at
+/// their start and keep it. This does not end.
+async fn follow_the_time_zone(home: Option<&Home>) {
+    let Some(home) = home else {
+        return std::future::pending().await;
+    };
+    let clock = home.clock();
+    loop {
+        sleep(LOOK_AGAIN).await;
+        if clock.refresh_zone() {
+            let now = clock.now();
+            let there = clock.zone().map(|zone| format!(" in {zone}"));
+            log_line(&format!(
+                "the time zone of this computer has changed: it is {:02}:{:02} now{}, and your \
+                 rules go by that — start your home again so that schedules and what it counts by \
+                 the day do too",
+                now.hour(),
+                now.minute(),
+                there.unwrap_or_default()
+            ));
+        }
     }
 }
 

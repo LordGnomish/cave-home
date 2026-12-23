@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until, timeout};
 
 use super::Clock;
-use super::zone::Zone;
+use super::zone::{UnknownZone, Zone};
 
 /// The two things a computer knows about time.
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +44,14 @@ impl Hands {
         }
     }
 
+    /// The time zone of the computer as it is now, `None` if it has none.
+    pub fn zone(&self) -> Option<Zone> {
+        match self {
+            Self::System(_) => Zone::system(),
+            Self::Test(turned) => Some(turned.turns.lock().zone.clone()),
+        }
+    }
+
     /// Waits until the clock has been [running](Reading::running) for `time`,
     /// however it is set in the meantime.
     pub async fn sleep_until(&self, time: Duration) {
@@ -63,17 +71,18 @@ pub(super) struct Turned {
     passes: Notify,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Turns {
     /// What the clock would have shown when it began.
     start: OffsetDateTime,
     /// How much time the test has let pass.
     passed: Duration,
+    zone: Zone,
 }
 
 impl Turned {
     fn read(&self) -> Reading {
-        let Turns { start, passed } = *self.turns.lock();
+        let Turns { start, passed, .. } = *self.turns.lock();
         let running = self.began.elapsed() + passed;
         Reading {
             shown: start + running,
@@ -121,16 +130,17 @@ impl TestClock {
             turns: Mutex::new(Turns {
                 start: moment.to_offset(UtcOffset::UTC),
                 passed: Duration::ZERO,
+                zone: Zone::utc(),
             }),
             passes: Notify::new(),
         }))
     }
 
     /// The clock that is turned here, in UTC until it gets a zone
-    /// ([`Clock::in_zone`]).
+    /// ([`Clock::in_zone`], or [`set_zone`](Self::set_zone)).
     #[must_use]
     pub fn clock(&self) -> Clock {
-        Clock::new(Hands::Test(self.0.clone()), Zone::utc())
+        Clock::of_a_computer(Hands::Test(self.0.clone()))
     }
 
     /// Let `time` pass. Whoever has waited for this long goes on.
@@ -144,5 +154,15 @@ impl TestClock {
     pub fn set(&self, moment: OffsetDateTime) {
         let mut turns = self.0.turns.lock();
         turns.start = moment.to_offset(UtcOffset::UTC) - self.0.began.elapsed() - turns.passed;
+    }
+
+    /// Give the computer of the clock the time zone `name`, as somebody who puts
+    /// that right: nobody is told ([`Clock::refresh_zone`]).
+    ///
+    /// # Errors
+    /// There is no such name.
+    pub fn set_zone(&self, name: &str) -> Result<(), UnknownZone> {
+        self.0.turns.lock().zone = Zone::named(name)?;
+        Ok(())
     }
 }

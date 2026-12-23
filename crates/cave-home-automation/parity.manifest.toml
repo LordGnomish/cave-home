@@ -300,7 +300,7 @@ ours     = "src/automation/triggers.rs::Trigger::Lasting, src/automation/watch.r
 
 [[mapped]]
 upstream = "homeassistant/util/dt.py::{get_time_zone,now,utcnow}"
-ours     = "src/clock/mod.rs::Clock"
+ours     = "src/clock/mod.rs::Clock — there the zone stands in the settings alone; here a home without one there goes by that of its computer, also when somebody puts that right"
 
 [[mapped]]
 upstream = "homeassistant/util/dt.py::{parse_time,parse_time_expression,find_next_time_expression_time}"

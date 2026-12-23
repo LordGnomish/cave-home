@@ -188,8 +188,8 @@ spec = "Every adapter is entered in one table: how its sections are read, how it
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
 [[mapped]]
-spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before. A section that the home does not know is a line, and one that looks like a slip is a mistake"
-ours = "src/configuration/{mod,home}.rs"
+spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
+ours = "src/configuration/{mod,home}.rs, src/household.rs::follow_the_time_zone"
 
 [[mapped]]
 spec = "A mistake in `configuration.yaml` never stops the home and takes nothing away that worked: the section is as it was when it was last all right, from <data folder>/configuration.last-good.yaml, which has the names of the secrets and not the secrets, and says in which file the rules are if they have one of their own; without that the home starts without it, and in `homeassistant` the fields that are right count. A file in which nobody can tell where a section begins is what it was before as a whole. Everything a person has to change is a line with the file, the line in it and what to write instead, never with a secret; so is a file that other users of the computer can change, and `secrets.yaml` if they can read it"

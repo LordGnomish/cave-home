@@ -143,7 +143,7 @@ impl Moments {
     /// none for a clock that does not know its place.
     pub(super) fn next(&self, moment: OffsetDateTime, face: &Face) -> Option<OffsetDateTime> {
         match self {
-            Self::Shown(times) => times.next(moment, &face.zone),
+            Self::Shown(times) => times.next(moment, face.zone()),
             Self::BySun(time) => time.next(moment, face),
         }
     }

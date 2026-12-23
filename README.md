@@ -170,9 +170,9 @@ sudo systemctl restart cave-home
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
-Rules by the clock go by the time zone of the computer the home runs on, and
-rules by the sun need to know where the home is: the next part says how to
-write down both.
+Rules by the clock go by the time zone of the computer the home runs on, from
+the moment on at which you change it there, and rules by the sun need to know
+where the home is: the next part says how to write down both.
 
 Not possible yet, for example: an action for a floor or a label. The home says
 so instead of leaving something out.
