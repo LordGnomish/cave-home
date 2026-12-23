@@ -500,6 +500,10 @@ case("alarm with a number for a code", "alarm_control_panel", A | {"code": 1234}
 case("alarm with nothing it can do", "alarm_control_panel", A | {"sup_feat": []}, call("alarm_control_panel.alarm_disarm", EA))
 case("alarm with a template and no code", "alarm_control_panel", A | {"cmd_tpl": "{{ action }}/{{ code }}/{{ value }}"}, call("alarm_control_panel.alarm_disarm", EA))
 case("update with a class that is none", "update", U | {"dev_cla": "hardware"})
+for kind, config in {"valve": {"cmd_t": "c", "dev_cla": "gas"}, "update": {"stat_t": "u", "dev_cla": "firmware"}, "humidifier": {"cmd_t": "c", "hum_cmd_t": "h", "dev_cla": "dehumidifier"}}.items():
+    case(f"called by its class, {kind}", kind, config | {"uniq_id": "k", "dev": {"ids": "d", "name": "Box"}})
+case("vacuum that knows rooms and has no id", "vacuum", B | {"clean_segments_command_topic": "r/rooms"})
+case("vacuum that knows rooms", "vacuum", B | {"clean_segments_command_topic": "r/rooms", "uniq_id": "k"}, say("r", {"state": "docked"}))
 case("update without a word to start it, asked", "update", {"name": "Lamp", "stat_t": "u", "cmd_t": "u/set"}, say("u", {"installed_version": 1, "latest_version": 2.5, "in_progress": "yes"}), say("u", {"in_progress": False}), call("update.install", EU))
 case("update that says how far it is", "update", U, say("u", {"installed_version": 1, "latest_version": 2, "update_percentage": 40.5}), say("u", {"in_progress": False, "update_percentage": 50}), say("u", {"installed_version": None}), say("u", {"release_url": "https://example.com/a", "title": 5}), say("u", {"release_url": "ftp://example.com"}), say("u", {"in_progress": "maybe"}))
 case("text that is not waited for", "text", X | {"opt": True}, call("text.set_value", ET, value="a"), say("x", "b"))
