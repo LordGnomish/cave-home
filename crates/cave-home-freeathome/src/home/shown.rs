@@ -184,7 +184,7 @@ impl Shown {
                     for entity in self.entities.values_mut() {
                         let (device, own) = &mut entity.spots;
                         if [&*device, &*own].contains(&&Some(spot.clone())) {
-                            // Nowhere it can still be, so it is placed anew.
+                            // As if it had been nowhere, so it is placed anew.
                             (*device, *own) = (None, None);
                         }
                     }
@@ -211,6 +211,7 @@ impl Shown {
                 && entity.device == thing.device
                 && target == thing.target.as_ref()
         });
+        let is_known = self.entities.contains_key(&key);
         if !is_as_before {
             self.add(&key, thing)?;
         }
@@ -218,12 +219,13 @@ impl Shown {
         let Some(entity) = self.entities.get_mut(&key) else {
             return Ok(());
         };
-        let has_moved = entity.spots != spots;
-        entity.spots = spots;
+        let (device, own) = std::mem::replace(&mut entity.spots, spots);
         let id = entity.id.clone();
         entity.show(&self.home, thing)?;
-        if has_moved {
-            self.place(&id, thing)?;
+        // The home has put a new device into its room itself.
+        let device_has_moved = is_known && device != thing.device_spot;
+        if device_has_moved || own != thing.spot {
+            self.place(&id, thing, device_has_moved, own != thing.spot)?;
         }
         Ok(())
     }
@@ -287,19 +289,32 @@ impl Shown {
         Ok(())
     }
 
-    /// Have the device of `entity_id` in the room it is in, and the entity in
-    /// one of its own if that is another one: a unit in the cellar switches
-    /// lamps all over the house.
-    fn place(&self, entity_id: &str, thing: &Thing) -> Result<(), Refused> {
-        let device_room = self.room(thing.device_spot.as_ref())?;
-        let room = self.room(thing.spot.as_ref())?;
-        let entity = self.home.entities().get(entity_id);
-        if let Some(device) = entity.and_then(|entity| entity.device_id) {
-            let room = device_room.as_deref();
-            self.home.devices().set_area(&device, room)?;
+    /// Have the device of `entity_id` in the room it is in if it has moved, and
+    /// the entity in one of its own if that is another one: a unit in the
+    /// cellar switches lamps all over the house. One that has not moved itself
+    /// stays where it is, also if a person has put it there.
+    fn place(
+        &self,
+        entity_id: &str,
+        thing: &Thing,
+        device_has_moved: bool,
+        has_moved: bool,
+    ) -> Result<(), Refused> {
+        let Some(entity) = self.home.entities().get(entity_id) else {
+            return Ok(());
+        };
+        let device = entity.device_id.unwrap_or_default();
+        if device_has_moved {
+            let room = self.room(thing.device_spot.as_ref())?;
+            self.home.devices().set_area(&device, room.as_deref())?;
         }
-        let own = room.filter(|room| device_room.as_ref() != Some(room));
-        self.home.entities().set_area(entity_id, own.as_deref())?;
+        if has_moved || entity.area_id.is_none() {
+            let device = self.home.devices().get(&device);
+            let around = device.and_then(|device| device.area_id);
+            let room = self.room(thing.spot.as_ref())?;
+            let own = room.filter(|room| around.as_ref() != Some(room));
+            self.home.entities().set_area(entity_id, own.as_deref())?;
+        }
         Ok(())
     }
 

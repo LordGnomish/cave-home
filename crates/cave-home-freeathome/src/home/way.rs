@@ -260,7 +260,8 @@ impl Way {
 }
 
 impl Target {
-    /// What to write for `wish`, and where.
+    /// What to write for `wish`, and where. Whether there is such a datapoint
+    /// says [`Way::write`].
     fn command(&self, wish: &Wish) -> Result<(Pairing, Value), ControlError> {
         use Function as F;
         let part = |percent: u8| Value::Percent(percent.min(100));
@@ -313,20 +314,15 @@ impl Target {
             (F::Trigger, Wish::Press) => (Pairing::TimedStartStop, Value::Bool(true)),
             _ => return Err(ControlError::NotSupported),
         };
-        let has_input = self.inputs.iter().any(|(pairing, _)| *pairing == command.0);
-        has_input
-            .then_some(command)
-            .ok_or(ControlError::NotSupported)
+        Ok(command)
     }
 }
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            let can_dim = matches!(
-                self.target.function,
-                Function::DimmingActuator | Function::ColorTemperatureActuator
-            );
+            let mut inputs = self.target.inputs.iter();
+            let can_dim = inputs.any(|(pairing, _)| *pairing == Pairing::SetBrightness);
             let wish = match command {
                 Command::TurnOn { brightness, .. } => brightness
                     .filter(|_| can_dim)
