@@ -1046,7 +1046,7 @@ mod tests {
             "act_power": 1.0, "aprt_power": 2.0, "pf": 0.5, "voltage": 230.0, "current": 0.1,
         });
         let data = json!({"total_act_energy": 1000.0, "total_act_ret_energy": 0.0});
-        let one = ("em1:0", json!({"name": null}), status.clone());
+        let one = ("em1:0", json!({"name": null}), status);
         let counts = ("em1data:0", json!({}), data);
         assert_eq!(
             told(&[one.clone(), counts]),
