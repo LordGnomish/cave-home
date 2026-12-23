@@ -11,14 +11,14 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::{DefaultGuard, set_default, set_global_default};
 use tracing::{Metadata, Subscriber};
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
@@ -48,6 +48,7 @@ pub struct Scratch(PathBuf);
 
 impl Scratch {
     pub fn new() -> io::Result<Self> {
+        everybody_listens();
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let name = format!("cave-home-esphome-test-{}-{number}", std::process::id());
         let path = std::env::temp_dir().join(name);
@@ -228,6 +229,19 @@ impl Changes {
     }
 }
 
+/// Have somebody listen to the log on every thread, whoever comes first.
+///
+/// Whether anybody listens to a line is remembered for the whole process when
+/// the line is reached for the first time. On a thread without a log that
+/// would be no, also for the tests that look at it.
+fn everybody_listens() {
+    static ONCE: Once = Once::new();
+    // It fails if there is one already, which is as good.
+    ONCE.call_once(|| {
+        let _ = set_global_default(Log::default());
+    });
+}
+
 /// What the adapter writes into the log.
 #[derive(Clone, Default)]
 pub struct Log {
@@ -239,6 +253,7 @@ impl Log {
     /// The log of this thread, for as long as the guard lives. A test has one
     /// thread, and the adapter runs on it.
     pub fn new() -> (Self, DefaultGuard) {
+        everybody_listens();
         let log = Self::default();
         let guard = set_default(log.clone());
         (log, guard)

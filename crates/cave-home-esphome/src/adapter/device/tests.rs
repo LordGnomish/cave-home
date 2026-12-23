@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::set_default;
+use tracing::subscriber::{set_default, set_global_default};
 use tracing::{Metadata, Subscriber};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
@@ -65,6 +65,7 @@ struct Bench {
 
 impl Bench {
     fn new(name: &str, key: Option<Key>) -> Result<Self, TestError> {
+        everybody_listens();
         let folder = format!("cave-home-esphome-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         // Left over from an earlier process with the same number, if at all.
@@ -414,6 +415,19 @@ async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
     bench.end().await
 }
 
+/// Have somebody listen to the log on every thread, whoever comes first.
+///
+/// Whether anybody listens to a line is remembered for the whole process when
+/// the line is reached for the first time. On a thread without a log that
+/// would be no, also for the tests that look at it.
+fn everybody_listens() {
+    static ONCE: Once = Once::new();
+    // It fails if there is one already, which is as good.
+    ONCE.call_once(|| {
+        let _ = set_global_default(Log::default());
+    });
+}
+
 /// The log of this thread, one line for each sentence.
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
@@ -458,6 +472,7 @@ impl Subscriber for Log {
 /// The hub tries again and again, and the log is for people.
 #[tokio::test(start_paused = true)]
 async fn the_log_says_each_reason_once() -> TestResult {
+    everybody_listens();
     let log = Log::default();
     let _listening = set_default(log.clone());
     let mut bench = Bench::new("log", None)?;

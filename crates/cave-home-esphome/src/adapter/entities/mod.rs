@@ -386,6 +386,17 @@ mod tests {
         Ok(())
     }
 
+    /// Older devices do not say whether a door can stop. It can.
+    #[test]
+    fn an_old_door_can_be_stopped() {
+        let listed = Listed::Cover(ListEntitiesCoverResponse::default());
+        let stop = Wish::Cover(CoverWish::Stop);
+        for (minor, is_possible) in [(7, true), (8, false)] {
+            let door = Thing::new(listed.clone(), Version(1, minor));
+            assert_eq!(door.message(&stop).is_ok(), is_possible, "1.{minor}");
+        }
+    }
+
     /// The door was closing when the connection was gone, and has been stopped
     /// half way. One press opens it again.
     #[test]
