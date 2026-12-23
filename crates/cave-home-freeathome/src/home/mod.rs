@@ -55,8 +55,7 @@ pub struct FreeAtHomeConfig {
     pub certificate: Option<Fingerprint>,
     /// The data folder. The certificate is remembered there in [`FILE_NAME`].
     pub data_dir: PathBuf,
-    /// The language of the names that a sensor or a wall switch gets, and of
-    /// the sentences about the connection.
+    /// The language of the names that a sensor or a wall switch gets.
     pub language: Lang,
     /// How often and how soon something is done.
     pub pace: Pace,
@@ -154,7 +153,7 @@ pub enum FreeAtHomeStatus {
 
 impl FreeAtHomeStatus {
     /// What is the matter and what to do about it, `None` if there is nothing
-    /// to do.
+    /// to do. The connection itself says none of this in the log.
     #[must_use]
     pub const fn message(self, language: Lang) -> Option<&'static str> {
         let texts = match self {

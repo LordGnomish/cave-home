@@ -30,7 +30,7 @@ pub struct Link {
 }
 
 enum Talk {
-    Tunnel(Tunnel),
+    Tunnel(Box<Tunnel>),
     Routing(Routing),
 }
 
@@ -121,7 +121,7 @@ impl Link {
                         hears_all: false,
                         buffer: vec![0; DATAGRAM],
                     },
-                    talk: Talk::Tunnel(Tunnel::new(own, times, Instant::now())),
+                    talk: Talk::Tunnel(Box::new(Tunnel::new(own, times, Instant::now()))),
                 }
             }
             Way::Tcp { host, port } => {
@@ -140,7 +140,7 @@ impl Link {
                         inbox: Vec::new(),
                         outbox: Vec::new(),
                     },
-                    talk: Talk::Tunnel(Tunnel::new(Endpoint::TCP, times, Instant::now())),
+                    talk: Talk::Tunnel(Box::new(Tunnel::new(Endpoint::TCP, times, Instant::now()))),
                 }
             }
             Way::Routing {

@@ -23,7 +23,8 @@ pub struct PresenceConfig {
     /// How far around that place somebody is at home, in metres.
     pub radius: f64,
     /// The other zones. One that is called `Home` takes the place of the one
-    /// around the home.
+    /// around the home. There is to be only one of them: with a second one nobody
+    /// can tell the two apart, because somebody's state is the name of a zone.
     pub zones: Vec<Zone>,
     /// The phones, and whatever else people carry, that are
     /// [reported](crate::Presence::report) here. Devices that another adapter
@@ -113,7 +114,7 @@ pub struct Phone {
     pub id: String,
     pub name: String,
     /// How long it can be out of the network and count as there. A phone that
-    /// sleeps is not gone.
+    /// sleeps is not gone. It cannot be nothing at all.
     pub consider_home: Duration,
 }
 
@@ -153,6 +154,10 @@ impl PresenceConfig {
         }
         all_different(self.phones.iter().map(|phone| &phone.id))?;
         all_different(self.people.iter().map(|person| &person.id))?;
+        let restless = |phone: &&Phone| phone.consider_home.is_zero();
+        if let Some(phone) = self.phones.iter().find(restless) {
+            return Err(PresenceError::NeverAtHome(phone.id.clone()));
+        }
         let devices = self.people.iter().flat_map(|person| &person.devices);
         for device in devices {
             let is_device = device

@@ -234,6 +234,9 @@ corrected, that part of the file is as it was before.
 
 - **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
   with its address, and a press on its button when the command asks for it.
+- **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
+  join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
+  real stick yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
