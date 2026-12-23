@@ -6,7 +6,7 @@ use super::disk::{Disk, Folder};
 use super::hot::Hot;
 use super::log::{LOG, Log, Op, Reading, UNFINISHED, log_name, read_log};
 use super::segment::{DAY, Segment, Unreadable, read_name};
-use super::value::{Change, Description, Value};
+use super::value::{Change, Description, LAST_RESET, Move, Value, split};
 use super::{HistoryError, Settings};
 use parking_lot::{Mutex, RwLock};
 use std::collections::BTreeMap;
@@ -68,6 +68,18 @@ impl View {
         self.hot.len + self.frozen.as_ref().map_or(0, |frozen| frozen.len)
     }
 
+    pub fn move_entity(&mut self, it: &Move) {
+        self.hot.move_entity(it);
+        if let Some(frozen) = &mut self.frozen {
+            Arc::make_mut(frozen).move_entity(it);
+        }
+        for (id, (at, description)) in std::mem::take(&mut self.entities) {
+            if let Some(id) = it.now(&id) {
+                self.describe(&id, at, &description);
+            }
+        }
+    }
+
     fn describe(&mut self, id: &Arc<str>, at: i64, description: &Arc<Description>) {
         let known = self.entities.get(id);
         if known.is_none_or(|(before, _)| *before <= at) {
@@ -86,6 +98,9 @@ pub struct Unfinished {
     pub left: BTreeMap<u64, String>,
     /// Logs that are damaged.
     pub damaged_logs: Vec<u64>,
+    /// Entities that have another id and are under the earlier one in some
+    /// file yet.
+    pub moves: Vec<Move>,
 }
 
 /// The history of a home on its disk.
@@ -160,7 +175,7 @@ impl History {
         }
         view.segments = found.segments;
         let mut newest = view.segments.last().map_or(0, |last| last.about.written_at);
-        let mut record = 0;
+        let (mut record, mut moves) = (0, Vec::new());
         for (number, op) in in_order(found.records, &mut record) {
             match op {
                 Op::State { entity, at, value } => {
@@ -176,6 +191,10 @@ impl History {
                     view.describe(&entity, at, &description);
                     view.hot.describe(&entity, at, description, number);
                 }
+                Op::Move(it) => {
+                    view.move_entity(&it);
+                    moves.push(it);
+                }
                 Op::Shift { first, by } => {
                     view.hot.shift(first, by);
                     newest = newest.saturating_add(by);
@@ -186,7 +205,7 @@ impl History {
         for (number, size) in found.logs {
             log.add_file(number, size);
         }
-        Ok(Self {
+        let history = Self {
             disk,
             settings: settings.clone(),
             sizes,
@@ -197,10 +216,14 @@ impl History {
             unfinished: Mutex::new(Unfinished {
                 left: found.left,
                 damaged_logs: found.damaged_logs,
+                moves,
                 ..Unfinished::default()
             }),
             known_until: AtomicI64::new(newest),
-        })
+        };
+        // If the disk does not take it, the tidying tries again.
+        let _ = history.finish_moves(&mut history.unfinished.lock());
+        Ok(history)
     }
 
     /// Take `changes` into memory, from where they can be read at once.
@@ -280,10 +303,12 @@ impl History {
     /// because the home was off, or will be. They stay unknown until something
     /// is [recorded](Self::record) again.
     pub fn break_off(&self, at: i64) {
-        let entities = self.entities().into_iter();
-        let is_known = |entity: &super::Entity| self.state_at(&entity.entity_id, at).is_some();
-        let changes = entities.filter(is_known).map(|entity| Change {
-            entity_id: entity.entity_id,
+        let known = self.view.read().entities.clone();
+        // When a meter began again stays true.
+        let is_known =
+            |id: &Arc<str>| split(id).1 != Some(LAST_RESET) && self.state_at(id, at).is_some();
+        let changes = known.into_keys().filter(is_known).map(|entity_id| Change {
+            entity_id,
             at,
             value: Value::Nothing,
             description: None,

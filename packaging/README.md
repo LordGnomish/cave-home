@@ -39,6 +39,10 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
   of the home that needs more than the network, a Zigbee stick for example,
   has to open the unit for it (`PrivateDevices=`, `DeviceAllow=`).
 
+Every change on main is built and tried as well. Its version has the time and the
+commit in it, `0.0.0+20261223133634.a8adfbd`, so `apt install` takes it as an
+update; `trial/versions.sh` proves the order.
+
 A release: set the version in the workspace `Cargo.toml`, then push the tag
 `v<version>`. The workflow `release.yml` builds and tries both packages and
 puts them on a draft release. With the file `SHA256SUMS` beside a package,

@@ -20,9 +20,10 @@ pub enum Trouble {
     WrongPassword,
     /// It has another name than the one that was written down.
     OtherName,
-    /// It is another device than the one that was written down, or than the
-    /// one that was at this address before.
+    /// It is another device than the one that was written down.
     OtherDevice,
+    /// It is another device than the one that was at this address before.
+    Replaced,
     /// The home reaches the same device at another address already.
     Twice,
     /// It does not say which device it is.
@@ -51,6 +52,7 @@ impl Trouble {
                 | Self::WrongPassword
                 | Self::OtherName
                 | Self::OtherDevice
+                | Self::Replaced
                 | Self::Twice
                 | Self::Nameless
                 | Self::TooMany
@@ -95,8 +97,13 @@ impl Trouble {
                 "has another name than the one you gave for it; check its address and its name"
             }
             Self::OtherDevice => {
-                "is not the device that belongs there, so your home leaves it alone; check the \
-                 address of the device"
+                "has another MAC address than the one you gave for it, so your home leaves it \
+                 alone; check its address, and the MAC address if you have replaced the device"
+            }
+            Self::Replaced => {
+                "is another device than the one that was there before, so your home leaves it \
+                 alone; check the address of the device, or start your home again if you have \
+                 replaced it"
             }
             Self::Twice => {
                 "is a device that your home reaches at another address already; one of the two is \

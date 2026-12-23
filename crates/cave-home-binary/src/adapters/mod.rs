@@ -17,12 +17,14 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod esphome;
 mod history;
 mod hue;
 mod knx;
 mod messages;
 mod presence;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -45,6 +47,8 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<esphome::Esphome>(),
+    entry::<vacuums::Robots>(),
     entry::<messages::Messages>(),
 ];
 

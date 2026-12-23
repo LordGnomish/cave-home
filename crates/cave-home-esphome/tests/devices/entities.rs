@@ -442,6 +442,81 @@ async fn what_a_person_removes_comes_back_with_the_device() -> TestResult {
     hub.stop().await
 }
 
+/// The one thing that is off while the device sleeps is what says whether the
+/// device is there.
+#[tokio::test]
+async fn a_device_that_sleeps_is_not_there() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut setup = station()
+        .with(&ListEntitiesSwitchResponse {
+            key: 1,
+            name: "Pump".into(),
+            ..ListEntitiesSwitchResponse::default()
+        })
+        .being(&SwitchStateResponse {
+            key: 1,
+            state: true,
+            device_id: 0,
+        })
+        .with(&ListEntitiesBinarySensorResponse {
+            key: 2,
+            name: "Status".into(),
+            is_status_binary_sensor: true,
+            ..ListEntitiesBinarySensorResponse::default()
+        });
+    setup.info.has_deep_sleep = true;
+    let node = setup.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    let (pump, status) = (
+        "switch.weather_station_pump",
+        "binary_sensor.weather_station_status",
+    );
+    hub.until_it_is(pump, "on").await?;
+    hub.until_it_is(status, "on").await?;
+    let (setup, address) = node.goes().await?;
+    hub.until_it_is(status, "off").await?;
+    assert_eq!(hub.state(pump).as_deref(), Some("on"));
+    let _node = setup.plug_in_at(address).await?;
+    hub.until_it_is(status, "on").await?;
+    hub.stop().await
+}
+
+/// It slept, and somebody has set it up anew in the meantime: what it said then
+/// was about something else.
+#[tokio::test]
+async fn a_device_that_is_another_one_after_a_sleep() -> TestResult {
+    let scratch = Scratch::new()?;
+    let level = ListEntitiesSensorResponse {
+        key: 1,
+        name: "Level".into(),
+        unit_of_measurement: "cm".into(),
+        ..ListEntitiesSensorResponse::default()
+    };
+    let mut setup = station().with(&level).being(&SensorStateResponse {
+        key: 1,
+        state: 80.0,
+        ..SensorStateResponse::default()
+    });
+    setup.info.has_deep_sleep = true;
+    let node = setup.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    let id = "sensor.weather_station_level";
+    hub.until_it_is(id, "80.0").await?;
+    let (mut setup, address) = node.goes().await?;
+    setup.states.clear();
+    setup.things = vec![
+        ListEntitiesSensorResponse {
+            unit_of_measurement: "m".into(),
+            ..level
+        }
+        .body(),
+    ];
+    let _node = setup.plug_in_at(address).await?;
+    hub.until_it_is(id, "unknown").await?;
+    assert_eq!(hub.attributes(id)["unit_of_measurement"], json!("m"));
+    hub.stop().await
+}
+
 /// A person removes the plug of one device, and that of another one gets its
 /// id. From then on the first device says nothing about it any more.
 #[tokio::test]
