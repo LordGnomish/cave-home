@@ -157,9 +157,9 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
 fn no_args(rest: &[String], cmd: Command) -> Result<Command, ParseError> {
     if let Some(extra) = rest.first() {
         // A trailing help flag is still help-friendly.
-        if extra == "-h" || extra == "--help" {
+        if is_help_flag(extra) {
             return Ok(Command::Help {
-                topic: command_topic(&cmd),
+                topic: command_topic(&cmd).map(str::to_string),
             });
         }
         return Err(ParseError::UnexpectedArgument(extra.clone()));
@@ -167,14 +167,20 @@ fn no_args(rest: &[String], cmd: Command) -> Result<Command, ParseError> {
     Ok(cmd)
 }
 
-fn command_topic(cmd: &Command) -> Option<String> {
-    let t = match cmd {
-        Command::Status => "status",
-        Command::Version => "version",
-        Command::Run { .. } => "run",
-        _ => return None,
-    };
-    Some(t.to_string())
+fn is_help_flag(arg: &str) -> bool {
+    arg == "-h" || arg == "--help"
+}
+
+/// The page of the help that explains `cmd`, for the commands without
+/// arguments of their own.
+const fn command_topic(cmd: &Command) -> Option<&'static str> {
+    match cmd {
+        Command::Status => Some("status"),
+        Command::Version => Some("version"),
+        Command::ConfigCheck | Command::ConfigShow => Some("config"),
+        Command::NodeList => Some("node"),
+        _ => None,
+    }
 }
 
 fn parse_run(rest: &[String]) -> Result<Command, ParseError> {
@@ -273,6 +279,9 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
     };
     match sub.as_str() {
         "list" => no_args(tail, Command::NodeList),
+        "join" if tail.first().is_some_and(|arg| is_help_flag(arg)) => Ok(Command::Help {
+            topic: Some("node".to_string()),
+        }),
         "join" => {
             let invite = tail
                 .first()
@@ -291,7 +300,7 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|a| a == "-h" || a == "--help") {
+    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
         return Ok(Command::Help {
             topic: Some("backup".to_string()),
         });
@@ -304,7 +313,7 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|a| a == "-h" || a == "--help") {
+    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
         return Ok(Command::Help {
             topic: Some("restore".to_string()),
         });
@@ -335,38 +344,109 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
     })
 }
 
-/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
-/// the top-level overview. Pure: returns the string, never prints.
-#[must_use]
-pub fn help_text(topic: Option<&str>) -> String {
-    match topic {
-        Some("run") => "\
-cave-home run — start your home
+// What the pages of the commands that start something say about their options.
+// The text begins right after the quote, or the first line loses its indent.
 
-  This keeps your home running: lights, automations, cameras, and the
-  dashboard. Leave it running.
-
-  Options:
-    --name <name>        a friendly name for this home (letters, numbers, dashes)
-    --role <role>        hub, secondary, or ml (the kind of node this is)
-    --data-dir <path>    where to keep your home's data
-    --bind <address>     the network address of your home itself (127.0.0.1
+const NAME: &str =
+    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+";
+const KIND_AND_DATA: &str =
+    "    --role <role>        hub, secondary, or ml (the kind of node this is)
+    --data-dir <path>    where to keep your home's data (/var/lib/cave-home
+                         unless you say otherwise)
+";
+const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
                          unless you say otherwise: only programs on this
                          computer reach it)
     --port <number>      the network port of your home itself (6443 unless you
                          say otherwise)
-    --device-bind <address>
+";
+const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
                          the network address your devices connect to (0.0.0.0
                          unless you say otherwise: every address of this
                          computer)
     --device-port <number>
                          the network port your devices connect to (1883 unless
                          you say otherwise)
-    --log-level <level>  how much detail to record (error, warn, info, debug, trace)
-    --plan               show which parts would start, in which order, and
+    --log-level <level>  how much detail to record (error, warn, info, debug,
+                         trace); it makes no difference yet
+";
+
+/// The end of the pages of `agent` and `etcd`, which open no port for the
+/// devices and write nothing.
+const NO_DIFFERENCE: &str =
+    "  The other options of `cave-home server` are accepted and make no difference
+  here: `--role`, `--data-dir`, `--device-bind`, `--device-port` and
+  `--log-level`.
+";
+
+/// The page of a command that starts something in a K3s-style role. Who looks
+/// for one of them knows what these words mean; the page of `run` is the one
+/// for the household.
+fn role_page(role: ServeRole) -> String {
+    match role {
+        ServeRole::Server => format!(
+            "\
+cave-home server — start your home as a server node
+
+  This is `cave-home run` under the name for people who know clusters;
+  `cave-home serve` is one more name for it. It starts the apiserver, on the
+  port of your home itself, the control plane, the parts of a worker node
+  and, unless the role is ml, the port for your devices. What the apiserver
+  holds is not written to disk yet: it is gone when the program ends.
+
+  Options:
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}"
+        ),
+        ServeRole::Agent => format!(
+            "\
+cave-home agent — start the parts of a worker node
+
+  It does not join another home yet. It starts the parts of a worker node
+  and an apiserver of its own, which no other node knows.
+
+  Options:
+{NAME}{OWN_PORT}
+{NO_DIFFERENCE}"
+        ),
+        ServeRole::Etcd => format!(
+            "\
+cave-home etcd — start a server node without the port for your devices
+
+  It is not a datastore of its own yet: it starts what `cave-home server`
+  starts, without the port for your devices.
+
+  Options:
+{NAME}{OWN_PORT}
+{NO_DIFFERENCE}"
+        ),
+    }
+}
+
+/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
+/// the top-level overview. Pure: returns the string, never prints.
+#[must_use]
+pub fn help_text(topic: Option<&str>) -> String {
+    match topic {
+        Some("run") => format!(
+            "\
+cave-home run — start your home
+
+  This keeps your home running until you press Ctrl-C: leave it running.
+
+  Your devices can connect to your home and reach one another through it.
+  They need the name and the password in the file device-sign-in.txt: the
+  first start puts it in the data folder. Automations, cameras, voice
+  control and the dashboard are not ready yet.
+
+  Options:
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
                          start nothing
 "
-        .to_string(),
+        ),
+        Some("server" | "serve") => role_page(ServeRole::Server),
+        Some("agent") => role_page(ServeRole::Agent),
+        Some("etcd") => role_page(ServeRole::Etcd),
         Some("status") => "\
 cave-home status — see how your home is doing
 
@@ -380,7 +460,10 @@ cave-home status — see how your home is doing
 cave-home config — work with your home's settings
 
   config check   make sure the settings are valid (changes nothing)
-  config show    print the settings the way your home actually sees them
+  config show    print the settings
+
+  Both are about the settings your home has when you start it without
+  options: there is no file for settings yet.
 "
         .to_string(),
         Some("node") => "\
