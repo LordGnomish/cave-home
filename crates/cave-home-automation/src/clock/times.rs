@@ -9,7 +9,7 @@ use super::zone::Zone;
 
 /// A day of the week, `mon` to `sun` (`WEEKDAYS` in `const.py`, release
 /// 2026.5.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Weekday {
     Mon,

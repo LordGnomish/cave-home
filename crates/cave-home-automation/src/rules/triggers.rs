@@ -2,6 +2,7 @@
 //! The triggers of a rule, and of a step that waits for one.
 
 use crate::automation::Trigger;
+use crate::clock::{LAST_HOUR, LAST_MINUTE};
 use crate::event_bus::{EVENT_HASS_START, EVENT_HASS_STOP, EVENT_STATE_REPORTED, MATCH_ALL};
 use crate::state::valid_entity_id;
 
@@ -14,15 +15,19 @@ use super::values::number;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine reacts to.
-const KINDS: [&str; 4] = ["state", "numeric_state", "event", "template"];
-
-/// The other general kinds of Home Assistant. Nothing here looks at the clock
-/// or says that the home starts, and the rest needs parts of a home that
-/// rules do not reach yet. The kinds with a dot (`light.turned_on`) belong to
-/// them as well.
-const OTHER_KINDS: [&str; 13] = [
+const KINDS: [&str; 6] = [
+    "state",
+    "numeric_state",
     "time",
     "time_pattern",
+    "event",
+    "template",
+];
+
+/// The other general kinds of Home Assistant. Nothing here says that the home
+/// starts, and the rest needs parts of a home that rules do not reach yet. The
+/// kinds with a dot (`light.turned_on`) belong to them as well.
+const OTHER_KINDS: [&str; 11] = [
     "homeassistant",
     "sun",
     "zone",
@@ -54,11 +59,10 @@ const NO_EFFECT: &[&str] = &["alias", "id"];
 
 const STATE: Shape = Shape {
     part: Part::Trigger(Some("state")),
-    fields: &["trigger", "entity_id", "from", "to", "enabled"],
+    fields: &["trigger", "entity_id", "from", "to", "for", "enabled"],
     older: OLDER,
     no_effect: NO_EFFECT,
     not_yet: &[
-        ("for", NotYet::Lasting),
         ("attribute", NotYet::Attribute),
         ("not_from", NotYet::Except { field: "not_from" }),
         ("not_to", NotYet::Except { field: "not_to" }),
@@ -68,15 +72,30 @@ const STATE: Shape = Shape {
 
 const NUMERIC_STATE: Shape = Shape {
     part: Part::Trigger(Some("numeric_state")),
-    fields: &["trigger", "entity_id", "above", "below", "enabled"],
+    fields: &["trigger", "entity_id", "above", "below", "for", "enabled"],
     older: OLDER,
     no_effect: NO_EFFECT,
     not_yet: &[
-        ("for", NotYet::Lasting),
         ("attribute", NotYet::Attribute),
         ("value_template", NotYet::CalculatedNumber),
         ("variables", NotYet::Variables),
     ],
+};
+
+const TIME: Shape = Shape {
+    part: Part::Trigger(Some("time")),
+    fields: &["trigger", "at", "weekday", "enabled"],
+    older: OLDER,
+    no_effect: NO_EFFECT,
+    not_yet: &[("variables", NotYet::Variables)],
+};
+
+const TIME_PATTERN: Shape = Shape {
+    part: Part::Trigger(Some("time_pattern")),
+    fields: &["trigger", "hours", "minutes", "seconds", "enabled"],
+    older: OLDER,
+    no_effect: NO_EFFECT,
+    not_yet: &[("variables", NotYet::Variables)],
 };
 
 const EVENT: Shape = Shape {
@@ -92,10 +111,10 @@ const EVENT: Shape = Shape {
 
 const TEMPLATE: Shape = Shape {
     part: Part::Trigger(Some("template")),
-    fields: &["trigger", "value_template", "enabled"],
+    fields: &["trigger", "value_template", "for", "enabled"],
     older: OLDER,
     no_effect: NO_EFFECT,
-    not_yet: &[("for", NotYet::Lasting), ("variables", NotYet::Variables)],
+    not_yet: &[("variables", NotYet::Variables)],
 };
 
 /// The two limits of a number, those that are set.
@@ -132,13 +151,17 @@ impl Reader<'_> {
         match self.word(spot)? {
             "state" => self.state_trigger(node, triggers),
             "numeric_state" => self.numeric_state_trigger(node, triggers),
+            "time" => self.time_trigger(node, triggers),
+            "time_pattern" => self.time_pattern_trigger(node, triggers),
             "event" => self.event_trigger(node, triggers),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
+                let milliseconds = self.lasting(&given);
                 let field = self.need(&given, "value_template")?;
                 let value_template = self.template(field.into(), "value_template")?;
                 self.spend(spot.at, 1)?;
-                triggers.push(Trigger::Template { value_template });
+                let trigger = Trigger::Template { value_template };
+                triggers.push(that_lasts(trigger, milliseconds?));
                 Ok(())
             }
             kind if OTHER_KINDS.contains(&kind) || valid_entity_id(kind) => {
@@ -161,6 +184,7 @@ impl Reader<'_> {
         let given = self.given(node, &STATE);
         let entity_ids = self.need(&given, "entity_id");
         let entity_ids = entity_ids.and_then(|field| self.entity_ids(field.into()));
+        let milliseconds = self.lasting(&given);
         if node.field("attribute").is_some() {
             // `from` and `to` are values of the attribute then, of any kind.
             return Ok(());
@@ -168,6 +192,7 @@ impl Reader<'_> {
         let from = self.side(&given, "from");
         let to = self.side(&given, "to");
         let (entity_ids, from, to) = (entity_ids?, from?, to?);
+        let milliseconds = milliseconds?;
         let pairs = entity_ids
             .len()
             .saturating_mul(from.len())
@@ -176,11 +201,12 @@ impl Reader<'_> {
         for entity_id in &entity_ids {
             for from in &from {
                 for to in &to {
-                    triggers.push(Trigger::State {
+                    let trigger = Trigger::State {
                         entity_id: entity_id.clone(),
                         from: from.clone(),
                         to: to.clone(),
-                    });
+                    };
+                    triggers.push(that_lasts(trigger, milliseconds));
                 }
             }
         }
@@ -202,17 +228,7 @@ impl Reader<'_> {
     /// One state or several. `on` and `off` without quotes, which YAML 1.1
     /// reads as yes and no, are the states a person means by them.
     pub(super) fn states(&mut self, spot: Spot<'_>) -> Read<Vec<String>> {
-        let Value::List(items) = &spot.node.value else {
-            return Ok(vec![self.state(spot)?]);
-        };
-        if items.is_empty() {
-            return Err(self.empty(spot));
-        }
-        let states = items
-            .iter()
-            .filter_map(|item| self.state(spot.item(item)).ok())
-            .collect();
-        Ok(only_once(states))
+        Ok(only_once(self.one_or_more(spot, Self::state)?))
     }
 
     fn state(&mut self, spot: Spot<'_>) -> Read<String> {
@@ -236,17 +252,55 @@ impl Reader<'_> {
         let entity_ids = self.need(&given, "entity_id");
         let entity_ids = entity_ids.and_then(|field| self.entity_ids(field.into()));
         let limits = self.limits(&given);
-        let (entity_ids, (above, below)) = (entity_ids?, limits?);
+        let milliseconds = self.lasting(&given);
+        let (entity_ids, (above, below), milliseconds) = (entity_ids?, limits?, milliseconds?);
         self.spend(given.at, entity_ids.len())?;
-        triggers.extend(
-            entity_ids
-                .into_iter()
-                .map(|entity_id| Trigger::NumericState {
-                    entity_id,
-                    above,
-                    below,
-                }),
-        );
+        triggers.extend(entity_ids.into_iter().map(|entity_id| {
+            let trigger = Trigger::NumericState {
+                entity_id,
+                above,
+                below,
+            };
+            that_lasts(trigger, milliseconds)
+        }));
+        Ok(())
+    }
+
+    /// Each time in `at` is a trigger, on every day or on those of `weekday`.
+    fn time_trigger(&mut self, node: &Node, triggers: &mut Vec<Trigger>) -> Read<()> {
+        let given = self.given(node, &TIME);
+        let times = self.need(&given, "at").and_then(|field| {
+            self.one_or_more(field.into(), |reader, spot| reader.time_of_day(spot, "at"))
+        });
+        let weekday = given.get("weekday");
+        let weekday = weekday.map(|field| self.weekdays(field.into()));
+        let (times, weekday) = (only_once(times?), weekday.transpose()?);
+        self.spend(given.at, times.len())?;
+        triggers.extend(times.into_iter().map(|at| match weekday.clone() {
+            Some(weekday) => Trigger::Weekly { at, weekday },
+            None => Trigger::Time { at },
+        }));
+        Ok(())
+    }
+
+    fn time_pattern_trigger(&mut self, node: &Node, triggers: &mut Vec<Trigger>) -> Read<()> {
+        let given = self.given(node, &TIME_PATTERN);
+        self.need_one(&given, &["hours", "minutes", "seconds"])?;
+        let mut hand = |name, last| {
+            let field = given.get(name);
+            let pattern = field.map(|field| self.pattern(field.into(), last));
+            pattern.transpose()
+        };
+        let hours = hand("hours", LAST_HOUR);
+        let minutes = hand("minutes", LAST_MINUTE);
+        let seconds = hand("seconds", LAST_MINUTE);
+        let (hours, minutes, seconds) = (hours?, minutes?, seconds?);
+        self.spend(given.at, 1)?;
+        triggers.push(Trigger::TimePattern {
+            hours,
+            minutes,
+            seconds,
+        });
         Ok(())
     }
 
@@ -350,5 +404,17 @@ impl Reader<'_> {
             }
         }
         self.json(spot).map(Some)
+    }
+}
+
+/// `trigger`, once it has lasted for `milliseconds`, if that is any time at
+/// all.
+fn that_lasts(trigger: Trigger, milliseconds: u64) -> Trigger {
+    if milliseconds == 0 {
+        return trigger;
+    }
+    Trigger::Lasting {
+        trigger: Box::new(trigger),
+        milliseconds,
     }
 }
