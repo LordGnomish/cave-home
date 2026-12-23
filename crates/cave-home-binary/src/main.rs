@@ -24,6 +24,7 @@ use cave_home_binary::log;
 use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
+use cave_home_binary::orders;
 use cave_home_binary::pairing;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
@@ -92,6 +93,13 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
             Err(code) => code,
         },
+        Command::Order { to, words, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => {
+                let folder = Path::new(&cfg.data_dir);
+                say(orders::give(folder, to, words, |line| println!("{line}")))
+            }
+            Err(code) => code,
+        },
         Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
             Err(code) => code,
@@ -154,7 +162,13 @@ fn not_ready(sentence: &str) -> ExitCode {
 fn check_config(flags: &ConfigLayer) -> ExitCode {
     let is_the_service = flags.data_dir.is_none();
     let started = if is_the_service {
-        of_the_household()
+        of_the_household().and_then(|cfg| {
+            let refused = options::refused_port(&cfg, options::first_port());
+            refused.map_or(Ok(cfg), |refused| {
+                eprintln!("cave-home: in {}: {refused}", options::PATH);
+                Err(ExitCode::FAILURE)
+            })
+        })
     } else {
         resolve(Some(flags))
     };

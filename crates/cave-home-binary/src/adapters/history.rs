@@ -5,7 +5,8 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section: the recorder sees to that.
+//! kept, whatever stands in the section, and neither is a password: the recorder
+//! sees to that. Which texts are passwords is known here before they say so.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
@@ -47,6 +48,8 @@ impl Adapter for History {
         let sections = ["recorder", "history"].map(|name| reading.section(name, settings));
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         settings.history.zone = zone_of(home);
+        let passwords = super::helpers::passwords(reading);
+        settings.exclude.entity_ids.extend(passwords);
         Some(settings)
     }
 
@@ -278,6 +281,19 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
         Ok(())
     }
 
+    /// The state of such a text is the password itself.
+    #[test]
+    fn a_password_is_not_written_down() -> TestResult {
+        let text = "recorder: {exclude: {entities: [sensor.attic]}}\n\
+                    input_text: {code: {mode: password}, note: {}}\n";
+        let settings = History::read(&mut home_with(text)?, &HomeSettings::default());
+        assert_eq!(
+            settings.ok_or("it does not remember")?.exclude.entity_ids,
+            words(&["input_text.code", "sensor.attic"])
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_mistake_is_told_and_nothing_is_written_down() -> TestResult {
         let text = "recorder: {purge_keep_days: 0, include: {entity_globs: ''}, \
@@ -309,6 +325,7 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
             devices: None,
             address: String::new(),
             hiding: Arc::default(),
+            orders: crate::orders::Orders::default(),
             memory: Memory::default(),
         };
         let lamp = with.home.add_entity(

@@ -25,6 +25,7 @@ use crate::log::{hide, log_line};
 use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig};
 use crate::network::{Addresses, Host, Known, Place};
+use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
@@ -33,7 +34,7 @@ use cave_home_portal_server::{
 };
 use std::future::Future;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
@@ -179,6 +180,7 @@ impl PreparedHousehold {
         let mut household = Household {
             messaging: devices.map(Devices::start),
             home: None,
+            counter: None,
             adapters: Adapters::default(),
             page: None,
             whereabouts,
@@ -193,18 +195,33 @@ impl PreparedHousehold {
         for line in settings.lines() {
             log_line(&line);
         }
+        let orders = Orders::default();
         let with = With {
             home: home.clone(),
             folder: core.folder.clone(),
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
+            orders: orders.clone(),
             hiding: settings.hiding.clone(),
             // The page can be given a clone of it as well.
             memory: Memory::default(),
         };
+        household.counter = match Counter::open(&core.folder, orders) {
+            Ok(counter) => Some(counter),
+            Err(reason) => {
+                log_line(&format!(
+                    "commands such as `cave-home zigbee join` do not reach your home: there can \
+                     be no `{}` in {} ({reason})",
+                    orders::FILE_NAME,
+                    core.folder.display()
+                ));
+                None
+            }
+        };
         household.adapters = Adapters::start(core.parts, with).await;
         let copy = settings.to_keep();
         let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
+        household.adapters.rules_are_there();
         if let Some(line) = copy.keep(&core.folder, rules) {
             log_line(&line);
         }
@@ -265,7 +282,10 @@ impl Devices {
             self.sign_in.is_new(),
             self.sign_in.path(),
         ));
-        log_line(&where_devices_connect(&self.place));
+        log_line(&where_devices_connect(
+            &self.place,
+            "the password from that file",
+        ));
         messaging
     }
 }
@@ -317,17 +337,28 @@ impl Page {
 /// last.
 #[derive(Default)]
 struct Whereabouts {
-    devices: Option<(SocketAddr, Known)>,
+    /// Also the file with the sign-in of the devices.
+    devices: Option<(SocketAddr, Known, PathBuf)>,
     page: Option<(SocketAddr, Known)>,
 }
 
 impl Whereabouts {
     fn of(devices: Option<&Devices>, page: Option<&Page>) -> io::Result<Self> {
-        let known = |listener: &TcpListener, place: &Place| {
-            io::Result::Ok((listener.local_addr()?, Known::new(place.clone())))
+        // The log says the place, whatever has happened since it was found.
+        let known = |place: &Place, listens_at| {
+            let (now, is_sure) = Place::now(listens_at);
+            Known::new(place.clone(), is_sure && now == *place)
         };
-        let devices = devices.map(|devices| known(&devices.listener, &devices.place));
-        let page = page.map(|page| known(&page.listener, &page.place));
+        let devices = devices.map(|devices| {
+            let listens_at = devices.listener.local_addr()?;
+            let known = known(&devices.place, listens_at);
+            let file = devices.sign_in.path().to_owned();
+            io::Result::Ok((listens_at, known, file))
+        });
+        let page = page.map(|page| {
+            let listens_at = page.listener.local_addr()?;
+            io::Result::Ok((listens_at, known(&page.place, listens_at)))
+        });
         Ok(Self {
             devices: devices.transpose()?,
             page: page.transpose()?,
@@ -339,7 +370,7 @@ impl Whereabouts {
     async fn follow(mut self, on_the_page: Option<HubAddress>) {
         loop {
             sleep(LOOK_AGAIN).await;
-            let moved = self.look(Place::of, Addresses::others_than, log_line);
+            let moved = self.look(Place::now, Addresses::others_than, is_still_here, log_line);
             if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
                 on_the_page.is_now(address);
             }
@@ -347,43 +378,80 @@ impl Whereabouts {
     }
 
     /// Look once. `find` says where others reach what listens at an address, and
-    /// `others` which more addresses it is open on.
+    /// whether that is sure; `others` which more addresses it is open on; and
+    /// `is_here` whether this computer has an address.
     /// Returns what the page has to say from now on, if that is news.
     fn look(
         &mut self,
-        find: impl Fn(SocketAddr) -> Place,
+        find: impl Fn(SocketAddr) -> (Place, bool),
         others: impl Fn(SocketAddr) -> Vec<Ipv4Addr>,
+        is_here: impl Fn(IpAddr) -> bool,
         mut say: impl FnMut(&str),
     ) -> Option<String> {
-        let news = |port: &mut Option<(SocketAddr, Known)>| {
-            let (listens_at, known) = port.as_mut()?;
-            known
-                .is_now(find(*listens_at))
-                .then(|| known.place().clone())
-        };
-        let devices = news(&mut self.devices);
-        let page = news(&mut self.page);
-        if let Some(place) = &devices {
-            say(&where_devices_connect(place));
+        let mut for_devices = None;
+        if let Some((listens_at, known, file)) = &mut self.devices {
+            let (now, is_sure) = find(*listens_at);
+            if let Some(before) = known.is_now(now, is_sure) {
+                let place = known.place();
+                let password = format!("the password in {}", file.display());
+                match before.host {
+                    Host::Address(before) if !is_here(before) => {
+                        say(&devices_have_to_know(place, before, &password));
+                    }
+                    _ => say(&where_devices_connect(place, &password)),
+                }
+                for_devices = Some(what_a_device_needs(place));
+            }
         }
-        if let (Some(place), Some((listens_at, _))) = (&page, &self.page) {
-            say(&where_the_page_is(place, &others(*listens_at)));
+        let mut for_the_page = None;
+        if let Some((listens_at, known)) = &mut self.page {
+            let (now, is_sure) = find(*listens_at);
+            if let Some(before) = known.is_now(now, is_sure) {
+                let place = known.place();
+                let line = where_the_page_is(place, &others(*listens_at));
+                match before.host {
+                    Host::Address(address) if !is_here(address) => say(&format!(
+                        "{line}; it is no longer at http://{before}, and everybody signs in once \
+                         more"
+                    )),
+                    _ => say(&line),
+                }
+                for_the_page = Some(place.host.to_string());
+            }
         }
         if self.devices.is_some() {
-            devices.as_ref().map(what_a_device_needs)
+            for_devices
         } else {
-            page.map(|place| place.host.to_string())
+            for_the_page
         }
     }
 }
 
+/// Whether this computer has `address`. It can have several, one of a cable and
+/// one of Wi-Fi for example, and is found at each. Nobody hears of the question:
+/// only an address of its own can be that of a socket (bind(2)).
+fn is_still_here(address: IpAddr) -> bool {
+    UdpSocket::bind((address, 0)).is_ok()
+}
+
 /// Where the devices of the home connect. The words are those on the page of a
-/// device with Tasmota.
-fn where_devices_connect(place: &Place) -> String {
+/// device with Tasmota. `password` says where the password is.
+fn where_devices_connect(place: &Place, password: &str) -> String {
     let Place { host, port } = place;
     format!(
         "your devices can connect to {place} — in the settings of a device with Tasmota: Host \
-         {host}, Port {port}, User {USER_NAME}, and the password from that file"
+         {host}, Port {port}, User {USER_NAME}, and {password}"
+    )
+}
+
+/// What to do now that the devices of the home connect at `place` and no longer
+/// at the address `before`.
+fn devices_have_to_know(place: &Place, before: IpAddr, password: &str) -> String {
+    let Place { host, port } = place;
+    format!(
+        "this computer has another address in your network, {host} instead of {before}: your \
+         devices do not find your home until you enter it — in the settings of a device with \
+         Tasmota: Host {host}, Port {port}, User {USER_NAME}, and {password}"
     )
 }
 
@@ -444,6 +512,8 @@ fn start_home(prepared: PreparedHome) -> Home {
 pub struct Household {
     messaging: Option<Messaging>,
     home: Option<Home>,
+    /// Where commands reach the home.
+    counter: Option<Counter>,
     adapters: Adapters,
     page: Option<Portal>,
     whereabouts: Whereabouts,
@@ -463,6 +533,7 @@ impl Household {
         let Self {
             mut messaging,
             home,
+            counter,
             adapters,
             page,
             whereabouts,
@@ -488,6 +559,9 @@ impl Household {
         };
         if let Some(home) = &home {
             automations::rest(home);
+        }
+        if let Some(counter) = counter {
+            counter.close().await;
         }
         adapters.stop().await;
         let saved = stop_home(home).await;
@@ -545,7 +619,6 @@ async fn stop_home(home: Option<Home>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::IpAddr;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -564,10 +637,13 @@ mod tests {
     ) -> Result<Whereabouts, std::net::AddrParseError> {
         let port = |port| {
             let listens_at = SocketAddr::new("0.0.0.0".parse()?, port);
-            Ok((listens_at, Known::new(at("hub", port))))
+            Ok((listens_at, Known::new(at("hub", port), false)))
         };
         Ok(Whereabouts {
-            devices: devices.map(port).transpose()?,
+            devices: devices
+                .map(port)
+                .transpose()?
+                .map(|(listens_at, known)| (listens_at, known, "/data/devices.txt".into())),
             page: Some(port(page)?),
         })
     }
@@ -584,8 +660,13 @@ mod tests {
             let mut said = Vec::new();
             let tunnel = Ipv4Addr::new(198, 51, 100, 2);
             let mut look = |host: &str| {
-                let find = |listens_at: SocketAddr| at(host, listens_at.port());
-                whereabouts.look(find, |_| vec![tunnel], |line| said.push(line.to_owned()))
+                let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
+                whereabouts.look(
+                    find,
+                    |_| vec![tunnel],
+                    |_| false,
+                    |line| said.push(line.to_owned()),
+                )
             };
             assert_eq!(look("hub"), None);
             assert_eq!(look("192.0.2.7").as_deref(), Some(expected));
@@ -600,9 +681,92 @@ mod tests {
                 let line = said.pop().ok_or("nothing about the devices")?;
                 let entries = format!("Host 192.0.2.7, Port {port}, User home");
                 assert!(line.contains(&entries), "{line}");
+                assert!(
+                    line.ends_with("the password in /data/devices.txt"),
+                    "{line}"
+                );
+                assert!(!line.contains("instead of"), "{line}");
             }
             assert_eq!(said, Vec::<String>::new());
         }
+        Ok(())
+    }
+
+    /// The router has given the hub another address, weeks after the start.
+    #[test]
+    fn a_change_names_both_addresses_and_what_to_do() -> TestResult {
+        let mut whereabouts = without_an_address(Some(1883), 8123)?;
+        let mut said = Vec::new();
+        for host in ["192.0.2.7", "192.0.2.20"] {
+            said.clear();
+            let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
+            whereabouts.look(
+                find,
+                |_| vec![],
+                |_| false,
+                |line| said.push(line.to_owned()),
+            );
+        }
+        let [devices, page] = &said[..] else {
+            return Err(format!("{said:?}").into());
+        };
+        assert!(
+            devices.contains("192.0.2.20 instead of 192.0.2.7"),
+            "{devices}"
+        );
+        assert!(
+            devices.contains("Host 192.0.2.20, Port 1883, User home"),
+            "{devices}"
+        );
+        assert!(
+            devices.ends_with("the password in /data/devices.txt"),
+            "{devices}"
+        );
+        assert!(page.contains("is at http://192.0.2.20:8123 "), "{page}");
+        assert!(
+            page.contains("no longer at http://192.0.2.7:8123"),
+            "{page}"
+        );
+        Ok(())
+    }
+
+    /// A hub on Wi-Fi gets a cable as well. The lamps still find it at the
+    /// address they have.
+    #[test]
+    fn an_address_that_is_still_there_is_not_called_gone() -> TestResult {
+        let mut whereabouts = without_an_address(Some(1883), 8123)?;
+        let mut said = Vec::new();
+        for host in ["192.0.2.7", "192.0.2.20"] {
+            said.clear();
+            let find = |listens_at: SocketAddr| (at(host, listens_at.port()), true);
+            whereabouts.look(
+                find,
+                |_| vec![],
+                |_| true,
+                |line| said.push(line.to_owned()),
+            );
+        }
+        let [devices, page] = &said[..] else {
+            return Err(format!("{said:?}").into());
+        };
+        assert!(
+            devices.contains("can connect to 192.0.2.20:1883"),
+            "{devices}"
+        );
+        assert!(page.contains("is at http://192.0.2.20:8123 "), "{page}");
+        for line in &said {
+            for gone in ["instead of", "no longer", "do not find", "192.0.2.7"] {
+                assert!(!line.contains(gone), "`{gone}`: {line}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn this_computer_knows_which_addresses_it_has() -> TestResult {
+        assert!(is_still_here("127.0.0.1".parse()?));
+        // One for documentation, which nobody has (RFC 5737).
+        assert!(!is_still_here("192.0.2.7".parse()?));
         Ok(())
     }
 

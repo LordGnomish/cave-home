@@ -286,9 +286,12 @@ pub fn default_for(filter: &str, value: &Value, given: &Given) -> Answer {
     if value.is_undefined() {
         return Err(Error::new(ErrorKind::UndefinedError, filter.to_owned()));
     }
-    given
-        .get("default")
-        .ok_or_else(|| error(format!("`{filter}` got {value:?} and no default")))
+    given.get("default").ok_or_else(|| {
+        error(format!(
+            "`{filter}` got a {} that is no number, and no default",
+            value.kind()
+        ))
+    })
 }
 
 /// # Upstream: `homeassistant/helpers/template/extensions/type_cast.py::forgiving_float`
@@ -405,8 +408,14 @@ pub fn absolute(value: &Value) -> Answer {
     match Number::of(value) {
         Some(Number::Whole(whole)) => Ok(Number::Whole(whole.saturating_abs()).into()),
         Some(Number::Real(real)) => Ok(Value::from(real.abs())),
-        None => dates::absolute(value).ok_or_else(|| error(format!("{value:?} is no number"))),
+        None => dates::absolute(value).ok_or_else(|| no_number(value)),
     }
+}
+
+/// The value itself is in none of these errors: they end in the log, and it is
+/// what an entity has said.
+fn no_number(value: &Value) -> Error {
+    error(format!("a {} is no number", value.kind()))
 }
 
 /// Why two values do not go together.
@@ -538,7 +547,7 @@ fn minus(signs: u32, value: &Value) -> Answer {
             negative
         });
     }
-    let number = Number::of(value).ok_or_else(|| error(format!("{value:?} is no number")))?;
+    let number = Number::of(value).ok_or_else(|| no_number(value))?;
     let number = match number {
         number if signs % 2 == 0 => number,
         Number::Whole(whole) => Number::Whole(whole.checked_neg().ok_or_else(too_large)?),

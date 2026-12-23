@@ -238,6 +238,7 @@ pub enum Expected {
     Offset,
     /// The id of a zone.
     Zone,
+    Calendar,
     Latitude,
     Longitude,
     Metres,
@@ -605,6 +606,7 @@ impl fmt::Display for Expected {
                  before"
             }
             Self::Zone => "the id of a zone, such as `zone.home`",
+            Self::Calendar => "the id of a calendar, such as `calendar.family`",
             Self::Latitude => "a number from -90 to 90, with a point and no comma",
             Self::Longitude => "a number from -180 to 180, with a point and no comma",
             Self::Metres => "a number of metres",

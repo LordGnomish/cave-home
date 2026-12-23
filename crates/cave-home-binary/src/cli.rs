@@ -50,6 +50,13 @@ pub enum Command {
         address: String,
         flags: Box<ConfigLayer>,
     },
+    /// Give the home that runs an order: `words`, for the part `to`
+    /// ([`crate::orders`]).
+    Order {
+        to: &'static str,
+        words: Vec<String>,
+        flags: Box<ConfigLayer>,
+    },
     /// Take what the home remembers about `id` out of its files.
     HistoryRemove { id: String, flags: Box<ConfigLayer> },
     /// Have what the home remembers about `from` go on under the name `to`.
@@ -188,6 +195,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
         "hue" => parse_hue(rest),
+        "zigbee" => parse_zigbee(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
@@ -373,6 +381,62 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
     }
+}
+
+/// What a person wants of the Zigbee network. The words are for the adapter in
+/// the home that runs, which knows whether they are right.
+fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "zigbee action (join, devices, remove or new-network)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("zigbee".to_string()),
+    };
+    let sub = sub.as_str();
+    if is_help_flag(sub) {
+        return Ok(help());
+    }
+    if !matches!(sub, "join" | "devices" | "remove" | "new-network") {
+        return Err(ParseError::UnknownCommand(format!("zigbee {sub}")));
+    }
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let (mut code, mut address, mut entity, mut agreed) = (None, None, None, None);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--code" if sub == "join" => code = Some(take(&mut it, arg)?),
+            "--address" if sub == "join" => address = Some(take(&mut it, arg)?),
+            "--forget-devices" if sub == "new-network" => agreed = Some(arg.clone()),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other if sub == "remove" && entity.is_none() => entity = Some(other.to_string()),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    let missing = match (sub, &code, &address, &entity) {
+        ("join", Some(_), None, _) => {
+            Some("device has this code: `--address` with the address on the label")
+        }
+        ("join", None, Some(_), _) => {
+            Some("code the device with this address has: `--code` with the code on the label")
+        }
+        ("remove", _, _, None) => Some("device: `cave-home zigbee devices` shows them"),
+        _ => None,
+    };
+    if let Some(what) = missing {
+        return Err(ParseError::MissingArgument(what));
+    }
+    let words = [Some(sub.to_string()), code, address, entity, agreed];
+    Ok(Command::Order {
+        to: "zigbee",
+        words: words.into_iter().flatten().collect(),
+        flags: Box::new(flags),
+    })
 }
 
 fn parse_history(rest: &[String]) -> Result<Command, ParseError> {
@@ -791,6 +855,39 @@ cave-home hue pair <address> — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about Zigbee devices.
+const ZIGBEE_PAGE: &str = "\
+cave-home zigbee — let Zigbee devices join your home, or remove them
+
+  Your home needs a Zigbee stick for them, and the settings of your home say
+  where it is. The home has to run while you use these commands, and they are
+  for the user it runs as: if the system started your home, put `sudo` in
+  front.
+
+  zigbee join              let new devices join for 4 minutes. Reset the
+                           device, as its manual says, and wait: this shows
+                           what has joined, and what it is called in a rule.
+                           Ctrl-C ends it earlier.
+  zigbee devices           show your Zigbee devices, and which of them cannot
+                           be reached
+  zigbee remove <device>   remove a device and everything that belongs to it.
+                           One of its names is enough, light.porch for example
+  zigbee new-network       begin again, if your stick is broken or has the
+                           network of another home. It says first what you lose
+
+  Options:
+    --code <code>        only with join: let one device in, with the code on
+                         its label
+    --address <address>  only with join, and with a code: the address of the
+                         device, 16 digits from 0 to F on the same label
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  If a device does not join: bring it closer to the stick, keep the stick away
+  from other plugs with a cable, and reset the device once more. One that was
+  in another home does not join before it is reset.
+";
+
 /// The page about what the home remembers.
 const HISTORY_PAGE: &str = "\
 cave-home history — change what your home remembers
@@ -837,6 +934,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
@@ -885,6 +983,9 @@ cave-home — your home, in one place
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
     hue pair           make your Hue bridge a part of your home
+    zigbee join        let a Zigbee device join your home
+    zigbee devices     show your Zigbee devices
+    zigbee remove      remove a Zigbee device
     history remove     take a device out of what your home remembers
     history rename     have that go on under another name
     config show        show how your home is started
@@ -1293,6 +1394,86 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_wants_of_zigbee_goes_to_the_home() -> TestResult {
+        let order = |words: &[&str], data_dir: Option<&str>| {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            flags.data_dir = data_dir.map(str::to_string);
+            Command::Order {
+                to: "zigbee",
+                words: argv(words),
+                flags: Box::new(flags),
+            }
+        };
+        let cases: [(&[&str], Command); 7] = [
+            (&["join"], order(&["join"], None)),
+            (
+                &["join", "--data-dir", "/srv/ch"],
+                order(&["join"], Some("/srv/ch")),
+            ),
+            (
+                &["join", "--address", "00a1", "--code", "83 fe"],
+                order(&["join", "83 fe", "00a1"], None),
+            ),
+            (&["devices"], order(&["devices"], None)),
+            (
+                &["remove", "light.porch"],
+                order(&["remove", "light.porch"], None),
+            ),
+            (&["new-network"], order(&["new-network"], None)),
+            (
+                &["new-network", "--forget-devices"],
+                order(&["new-network", "--forget-devices"], None),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let line = [&["zigbee"], arguments].concat();
+            assert_eq!(parse(&argv(&line))?, expected, "{line:?}");
+        }
+        let topic = Some("zigbee".to_string());
+        for line in [&["zigbee", "--help"][..], &["zigbee", "join", "-h"]] {
+            let topic = topic.clone();
+            assert_eq!(parse(&argv(line))?, Command::Help { topic });
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_order_for_zigbee_is_complete_and_has_nothing_else() {
+        let refused = |arguments: &[&str]| parse(&argv(&[&["zigbee"], arguments].concat())).err();
+        for arguments in [
+            &[][..],
+            &["remove"],
+            &["join", "--code", "83 fe"],
+            &["join", "--address", "00a1"],
+        ] {
+            let error = refused(arguments);
+            assert!(
+                matches!(error, Some(ParseError::MissingArgument(_))),
+                "{arguments:?}: {error:?}"
+            );
+        }
+        assert_eq!(
+            refused(&["leave"]),
+            Some(ParseError::UnknownCommand("zigbee leave".to_string()))
+        );
+        for (arguments, flag) in [
+            (["devices", "--code"], "--code"),
+            (["join", "--forget-devices"], "--forget-devices"),
+        ] {
+            assert_eq!(
+                refused(&arguments),
+                Some(ParseError::UnknownFlag(flag.to_string()))
+            );
+        }
+        for arguments in [&["join", "lamp"][..], &["remove", "a", "lamp"]] {
+            assert_eq!(
+                refused(arguments),
+                Some(ParseError::UnexpectedArgument("lamp".to_string()))
+            );
+        }
+    }
+
+    #[test]
     fn node_list_and_join_parse() -> TestResult {
         assert_eq!(parse(&argv(&["node", "list"]))?, Command::NodeList);
         assert_eq!(
@@ -1534,6 +1715,7 @@ mod tests {
             "check-automations",
             "check-config",
             "hue",
+            "zigbee",
             "config",
             "version",
         ] {
@@ -1777,7 +1959,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 21] = [
+        let commands: [(&[&str], &str); 23] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1785,6 +1967,8 @@ mod tests {
             (&["check-config"], "check-config"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["zigbee"], "zigbee"),
+            (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -1829,6 +2013,7 @@ mod tests {
             Some("check-automations"),
             Some("check-config"),
             Some("hue"),
+            Some("zigbee"),
             Some("server"),
             Some("agent"),
             Some("etcd"),

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the helpers are worth, in a file.
 
-use crate::support::{Lived, Scratch, TestResult, config, for_entity, monday, until};
+use crate::support::{Lived, Scratch, TestError, TestResult, config, for_entity, monday, until};
 use cave_home_helpers::{FILE_NAME, Helpers, HelpersError};
 use serde_json::{Value, json};
 use std::fs;
@@ -211,6 +211,37 @@ async fn a_lost_file_takes_nothing_out_of_the_home() -> TestResult {
     assert_eq!(lived.state("counter.c"), there());
     let lived = lived.restart("", DAY * 2).await?;
     assert_eq!(lived.state("counter.c"), None);
+    lived.stop().await
+}
+
+/// There is a mistake in a section, and nobody knows what it said before. That is
+/// no reason to take anything out of the home, however long it lasts.
+#[tokio::test]
+async fn what_nobody_could_read_is_not_gone() -> TestResult {
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+    let lived = Lived::new(HOME)?;
+    set(&lived).await?;
+    let without = || -> Result<_, TestError> {
+        let mut config = config("")?;
+        for section in ["input_boolean", "counter"] {
+            config.is_not_read(section);
+        }
+        Ok(config)
+    };
+    // While the program runs, everything goes on.
+    lived.helpers.reload(without()?)?;
+    assert_eq!(lived.state("input_boolean.a").as_deref(), Some("on"));
+    assert_eq!(lived.state("input_text.note"), None);
+    let mut lived = lived;
+    for _ in 0..3 {
+        lived.hands.pass(DAY * 5);
+        lived = lived.restart_with(without()?).await?;
+        for id in ["input_boolean.a", "counter.c"] {
+            assert_eq!(lived.state(id).as_deref(), Some("unavailable"), "{id}");
+        }
+    }
+    let lived = lived.restart(HOME, DAY).await?;
+    assert_eq!(lived.state("input_boolean.a").as_deref(), Some("on"));
     lived.stop().await
 }
 
