@@ -153,6 +153,7 @@ pub const fn bucket_start(t: i64, window: i64) -> i64 {
 mod tests {
     use super::*;
     use crate::sample::SampleError;
+    use std::cmp::Ordering;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -293,8 +294,14 @@ mod tests {
     fn downsample_last_picks_latest_in_each_bucket() -> TestResult {
         let series = Series::sorted(vec![s(0, 1.0)?, s(10, 2.0)?, s(70, 3.0)?]);
         let down = downsample(&series, 60, Aggregator::Last);
-        assert_eq!(down.samples()[0].value(), 2.0);
-        assert_eq!(down.samples()[1].value(), 3.0);
+        assert_eq!(
+            down.samples()[0].value().partial_cmp(&2.0),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            down.samples()[1].value().partial_cmp(&3.0),
+            Some(Ordering::Equal)
+        );
         Ok(())
     }
 }

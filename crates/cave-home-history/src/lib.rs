@@ -8,11 +8,11 @@
 //! detects gaps where a sensor went quiet, tracks how long things were *on* or
 //! *home*, and phrases all of it in grandma-friendly EN / DE / TR.
 //!
-//! # Scope (Phase 1 MVP — pure logic, std-only)
+//! # The calculation
 //!
-//! Implemented, real and tested here. Everything operates on **in-memory
-//! slices** with **caller-supplied timestamps and "now"** — there is no clock,
-//! no network and no storage in this crate:
+//! The first part depends on nothing but the standard library. Everything in
+//! it operates on **in-memory slices** with **caller-supplied timestamps and
+//! "now"**: no clock, no network, no storage.
 //!
 //! - [`sample`] — the [`Sample`] / [`Series`] model and [`SeriesKey`].
 //! - [`aggregate`] — fixed-window downsampling with mean / min / max / sum /
@@ -26,13 +26,15 @@
 //!   duration-in-state.
 //! - [`label`] — localised chart phrasing (Charter §6.3, ADR-007).
 //!
-//! # Deferred to Phase 1b (see `parity.manifest.toml` `[[unmapped]]`, ADR-023)
+//! # The history of the home
 //!
-//! The **on-disk storage engine** is storage/IO-bound and is not in this crate:
-//! the write-ahead log + columnar/LSM segment files, the write path and
-//! compaction, a query interface, the InfluxDB/Prometheus-style ingestion
-//! endpoints, and cave-home-core recorder integration. That layer *feeds* this
-//! pure engine the slices it reasons over.
+//! - `store` (feature `store`) — what has happened, on the disk, through
+//!   restarts and power cuts, and the questions about it.
+//! - `recorder` (feature `recorder`) — the task that hears of every change in
+//!   the running home of cave-home-hub and writes it down.
+//!
+//! Both features are on unless a crate turns them off
+//! (`default-features = false`), which leaves the calculation.
 //!
 //! # Example
 //!
@@ -60,10 +62,14 @@ pub mod aggregate;
 pub mod decimate;
 pub mod label;
 mod num;
+#[cfg(feature = "recorder")]
+pub mod recorder;
 pub mod retention;
 pub mod sample;
 pub mod state_history;
 pub mod stats;
+#[cfg(feature = "store")]
+pub mod store;
 
 pub use aggregate::{Aggregator, bucket_start, downsample};
 pub use decimate::{lttb, min_max};

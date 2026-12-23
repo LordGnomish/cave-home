@@ -23,11 +23,13 @@ devices — and wants them on a sovereign, OSS, cloud-free box.
 
 **Pre-alpha.** Charter is draft, ADR-001 is draft, ADR-002 (Apache-2.0)
 is accepted. There is a first program, `cave-home`: one process with an
-MQTT broker for the devices of a household, a home core that follows the
-household's rules, and a small K3s-class control plane, which runs its
-workloads in a simulated container runtime. Most of the other crates in this
-workspace are libraries with tests of their own that the program does not
-use yet.
+MQTT broker, a home core that knows the devices of a household and follows
+its rules, support for lamps, plugs and switches with Tasmota, a page for
+the phones of the family, and a small K3s-class control plane, which runs
+its workloads in a simulated container runtime. It is tested with simulated
+devices; no real one has been connected to it yet. Most of the other crates
+in this workspace are libraries with tests of their own that the program
+does not use yet.
 
 Start with:
 
@@ -36,37 +38,69 @@ Start with:
 - [`docs/adr/ADR-002-license-decision.md`](docs/adr/ADR-002-license-decision.md) — Apache-2.0 + clean-room mandate for GPL upstreams.
 - [`docs/upstream/REFERENCES.md`](docs/upstream/REFERENCES.md) — the upstream stack and per-upstream port method.
 
-### Try it from a checkout
+### From a fresh box to the first lamp
 
-On Linux, with the stable Rust toolchain:
+You need a computer with Linux that stays on, a phone, and a lamp, a plug or
+a switch with [Tasmota](https://tasmota.github.io/docs/), all in the network
+of your home. There is no release yet, so you build the program once, on that
+computer.
+
+**1. Build it.** On Debian, Ubuntu or Raspberry Pi OS (the second and the
+third line are for a computer without Rust):
 
 ```sh
-cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
+sudo apt install build-essential curl git
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+git clone https://github.com/LordGnomish/cave-home.git
+cd cave-home
+cargo build --release --bin cave-home
 ```
 
-This starts the home and keeps it running until you press Ctrl-C. It
-opens two ports:
+**2. Start it**, now and whenever the computer starts:
 
-- **127.0.0.1:6443**, the home's own port, for programs on this computer
-  such as `cargo run --bin cavehomectl -- get nodes`. It does not ask for
-  a sign-in yet: whoever reaches it can change the home. Think of that
-  before you open it to other computers with `--bind`.
-- **0.0.0.0:1883**, the port for the devices, on every address of this
-  computer: MQTT 3.1.1 and 5.0, not encrypted. Devices sign in with the
-  name and the password in the file `device-sign-in.txt`, which the first
-  start creates in the data folder. `--device-bind 127.0.0.1` keeps this
-  port to this computer as well.
+```sh
+sudo install -m 755 target/release/cave-home /usr/local/bin/
+sudo install -m 644 packaging/systemd/cave-home.service /etc/systemd/system/
+sudo systemctl enable --now cave-home
+```
 
-What it cannot do yet: there is no dashboard, and devices are not paired:
-they only reach one another through the home. It follows the rules you write
-for it, but no device takes part in them yet. Some commands are not ready
-either, `status` and `backup` among them:
-`cargo run --bin cave-home -- help` marks them.
+**3. Open its page.** The first line of these two shows where it is,
+`http://192.0.2.7:8123` for example, and what a device needs. The second one
+shows the name and the password for your family. Open the page on the phone
+and sign in; the phone stays signed in.
+
+```sh
+sudo journalctl -u cave-home -o cat --no-pager
+sudo cat /var/lib/cave-home/portal-sign-in.txt
+```
+
+**4. Add the lamp.** It has a web page of its own. Enter this under
+*Configuration*, *Configure MQTT*, and save. A few seconds later the lamp is on
+the page of your home, with a button.
+
+| Field | What to enter |
+| ----- | ------------- |
+| Host | the address of your computer, `192.0.2.7` for example |
+| Port | `1883` |
+| User | `home` |
+| Password | the one that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows |
+| Topic | a word that no other device has, `porch` for example |
+
+The page and the connection of the devices are **not encrypted yet**: keep the
+ports 8123 and 1883 inside the network of your home. Everything your home
+knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
+(`names-and-rooms.json`) and your rules. Copy that folder to have a backup.
 
 ### Write the first rule
 
-What your home does by itself stands in the file `automations.yaml` in the
-data folder. It is written as in Home Assistant:
+What your home does by itself stands in `automations.yaml` in the data folder,
+`/var/lib/cave-home/automations.yaml`. It is written as in Home Assistant. In a
+rule every device has a name that never changes, and this shows yours:
+
+```sh
+sudo cave-home devices
+```
 
 ```yaml
 - alias: "The switch at the door turns the porch light on and off"
@@ -83,15 +117,19 @@ data folder. It is written as in Home Assistant:
 
 Whenever `switch.door` goes from off to on, the home toggles `light.porch`.
 With `from: "off"` nothing happens when the switch only comes back after a
-power cut. The names with a dot are how the home calls its devices. Once it
-knows a device, you find its name as `entity_id` in `names-and-rooms.json`, in
-the data folder as well.
+power cut. A lamp that cannot be dimmed is a `switch` for your home, and its
+action is `switch.toggle`.
 
-The home reads the file when it starts. Look for mistakes first; the home can
+A rule can be for a whole room: with `area_id: kitchen` in the place of
+`entity_id: light.porch` it is for every light in the kitchen. The rooms stand
+in `names-and-rooms.json` in the data folder, each with its `id`.
+
+The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:
 
 ```sh
-cargo run --bin cave-home -- check-automations --data-dir "$HOME/cave-home-data"
+sudo cave-home check-automations
+sudo systemctl restart cave-home
 ```
 
 - A mistake never stops the home. Its log says what to change, with the line
@@ -104,12 +142,34 @@ cargo run --bin cave-home -- check-automations --data-dir "$HOME/cave-home-data"
 
 Rules by the clock go by the time zone of the computer the home runs on.
 
-Not everything Home Assistant can do is possible yet. There are no rules by
-the sun, and an action is aimed at devices and not at a room, for example. The
-home says what it cannot do instead of leaving it out. The parity manifest of
-the reader has
-[the whole list](crates/cave-home-automation/parity.manifest.toml), under
+Not possible yet, for example: rules by the sun, an action for a floor or a
+label. The home says so instead of leaving something out.
+[The whole list](crates/cave-home-automation/parity.manifest.toml) is under
 `[[unmapped]]`, with what each part needs.
+
+### Try it from a checkout
+
+This starts a home in a terminal, until you press Ctrl-C:
+
+```sh
+cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
+```
+
+It opens three ports, and `--portal-bind`, `--device-bind` and `--bind` say on
+which address of the computer:
+
+- **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
+- **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
+  sign-in. Devices without Tasmota can use it to reach one another; the home
+  does not know them yet.
+- **127.0.0.1:6443**, the home's own port, for programs on this computer such
+  as `cargo run --bin cavehomectl -- get nodes`. It does not ask for a sign-in
+  yet: whoever reaches it can change the home. Think of that before you open
+  it to other computers.
+
+There are no cameras and no voice control yet, and some commands are not
+ready, `status` and `backup` among them: `cargo run --bin cave-home -- help`
+marks them.
 
 ---
 

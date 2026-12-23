@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::mpsc::error::TryRecvError;
 
-const ON: Command = Command::TurnOn { brightness: None };
+const ON: Command = Command::ON;
 
 static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
 static NOT_SUPPORTED: ControlError = ControlError::NotSupported;
@@ -71,8 +71,8 @@ async fn a_button_asks_the_device_and_leads_back_home() -> TestResult {
         let answer = press(&mut browser, id, action).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{id} {action}: {answer:?}");
     }
-    assert_eq!(lamp_asked.try_recv(), Ok(Command::TurnOff));
-    assert_eq!(fan_asked.try_recv(), Ok(Command::TurnOff));
+    assert_eq!(lamp_asked.try_recv(), Ok(Command::OFF));
+    assert_eq!(fan_asked.try_recv(), Ok(Command::OFF));
     assert_eq!(fan_asked.try_recv(), Ok(ON));
     for asked in [&mut lamp_asked, &mut fan_asked] {
         assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
