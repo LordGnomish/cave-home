@@ -40,7 +40,10 @@
 //! # Commands
 //!
 //! They are the services of the home. A call returns when the interface has said
-//! that everything was on the bus. Without a connection nothing waits for later.
+//! that everything was on the bus. One telegram is on its way at a time. While
+//! others wait, a newer value for the same address takes the place of an older one,
+//! and what nobody waits for any more is not sent. Steps and scenes all count.
+//! Without a connection nothing waits for later.
 //!
 //! # What only the log says
 //!
