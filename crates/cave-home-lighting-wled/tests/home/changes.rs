@@ -169,13 +169,13 @@ async fn a_state_without_the_parts_leaves_them_as_they_are() -> TestResult {
     let strip = Strip::plug_in(kitchen()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is("light.kitchen_main", "on").await?;
-    strip.line(1).await?;
-    let mut changes = Changes::of(&hub.home);
+    strip.app(|model| model.state["ps"] = json!(2));
+    hub.until_it_is("select.kitchen_preset", "Dinner").await?;
+    let before = hub.shown();
     strip.tell(r#"{"state":{"on":true,"bri":9}}"#);
     hub.until_it_has("light.kitchen_main", "brightness", json!(9))
         .await?;
-    assert_eq!(hub.state("light.kitchen").as_deref(), Some("on"));
-    assert_eq!(changes.so_far("light.kitchen_sink").len(), 0);
+    assert_eq!(hub.shown(), before);
     hub.stop().await
 }
 

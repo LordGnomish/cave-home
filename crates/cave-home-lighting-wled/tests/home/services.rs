@@ -255,7 +255,7 @@ async fn an_effect_can_be_for_all_strips() -> TestResult {
         call(hub.home.clone(), "wled.effect".to_owned(), data)
     };
     blink(json!({ "entity_id": "none" })).await?;
-    assert!(tv.commands().is_empty());
+    assert_eq!(tv.commands().len(), 0);
     let room = hub.home.areas().create("Kitchen")?;
     let devices = hub.home.devices().list().into_iter();
     let mut devices = devices.filter(|device| device.name.as_deref() == Some("Kitchen"));
@@ -265,7 +265,7 @@ async fn an_effect_can_be_for_all_strips() -> TestResult {
     for id in ["light.kitchen", "light.kitchen_sink"] {
         assert_eq!(hub.attribute(id, "effect"), json!("Blink"), "{id}");
     }
-    assert!(tv.commands().is_empty());
+    assert_eq!(tv.commands().len(), 0);
     blink(json!({ "entity_id": "all" })).await?;
     assert_eq!(hub.attribute(TV, "effect"), json!("Blink"));
     hub.stop().await
@@ -320,7 +320,7 @@ async fn what_a_strip_cannot_do_is_said_before_anything_is_done() -> TestResult 
         let why = hub.refused(service, id, data).await?;
         assert!(why.contains(expected) && why.contains(id), "{why}");
     }
-    assert!(strip.commands().is_empty());
+    assert_eq!(strip.commands().len(), 0);
     // One that can is asked all the same, and one that is not there is left
     // out.
     let several = "light.kitchen_sink, light.attic";

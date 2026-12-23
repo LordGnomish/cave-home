@@ -65,6 +65,7 @@ pub fn quick() -> Pace {
     Pace {
         poll: Duration::from_millis(20),
         first_pause: Duration::from_millis(10),
+        again: [Duration::from_millis(10), Duration::from_millis(30)],
         longest_pause: Duration::from_millis(80),
         ..Pace::default()
     }

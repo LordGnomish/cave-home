@@ -6,11 +6,11 @@
 //! wants to know, unless there is a doubt that the strip is there at all.
 
 use super::entities::{Known, Thing};
-use super::orders::{Answer, NotDone, Order, Way, Wish};
+use super::orders::{Answer, NotDone, Order, Task, Way};
 use super::way::{Again, Line, NoAnswer, Question, REPORT, ask};
 use super::{Address, LOG, Pace, Places};
 use crate::Lang;
-use crate::change::{Change, Target, preset};
+use crate::change::Target;
 use crate::message::{Info, Message, Names, Presets, Report, Strip};
 use cave_home_hub::{Attributes, Home, NewEntity, OwnEntity, Refused};
 use futures::future::BoxFuture;
@@ -94,16 +94,9 @@ struct Entity {
 
 /// Something the strip is to do.
 struct Waiting {
-    thing: Thing,
     task: Task,
     /// Everybody who waits for it.
     answers: Vec<oneshot::Sender<Answer>>,
-}
-
-#[derive(Clone, Copy)]
-enum Task {
-    Change(Change),
-    Preset(u8),
 }
 
 /// A question that is on its way.
@@ -205,25 +198,7 @@ impl Device {
     /// Look after the strip until `stopped` says something or is gone, or the
     /// home has stopped.
     pub async fn run(self, mut wishes: mpsc::Receiver<Order>, mut stopped: watch::Receiver<()>) {
-        let pace = self.pace;
-        let now = Instant::now();
-        let mut work = Work {
-            device: self,
-            seen: None,
-            effects: Lesson::new(pace.first_pause),
-            palettes: Lesson::new(pace.first_pause),
-            presets: Lesson::new(pace.first_pause),
-            entities: BTreeMap::new(),
-            waiting: VecDeque::new(),
-            asked: None,
-            line: LineTo::Closed(now),
-            line_pause: pace.first_pause,
-            is_here: false,
-            in_doubt: true,
-            look_at: Some(now),
-            pause: pace.first_pause,
-            told: None,
-        };
+        let mut work = Work::new(self, Instant::now());
         tokio::select! {
             biased;
             _ = stopped.changed() => {}
@@ -235,6 +210,28 @@ impl Device {
 }
 
 impl Work {
+    /// Nothing is known about the strip yet.
+    fn new(device: Device, now: Instant) -> Self {
+        let pause = device.pace.first_pause;
+        Self {
+            device,
+            seen: None,
+            effects: Lesson::new(pause),
+            palettes: Lesson::new(pause),
+            presets: Lesson::new(pause),
+            entities: BTreeMap::new(),
+            waiting: VecDeque::new(),
+            asked: None,
+            line: LineTo::Closed(now),
+            line_pause: pause,
+            is_here: false,
+            in_doubt: true,
+            look_at: Some(now),
+            pause,
+            told: None,
+        }
+    }
+
     /// Everything the strip and the home want of each other. It ends when the
     /// home has stopped.
     async fn go_on(&mut self, wishes: &mut mpsc::Receiver<Order>) -> Refused {
@@ -317,7 +314,7 @@ impl Work {
         let address = self.device.address.clone();
         self.asked = next.map(|(errand, question)| Asked {
             errand,
-            answer: Box::pin(ask(address, question)),
+            answer: Box::pin(ask(address, question, self.device.pace.again)),
         });
     }
 
@@ -475,6 +472,8 @@ impl Work {
             }
             Errand::Palettes => {
                 let names = answer.ok().and_then(|text| Names::read(&text));
+                let info = self.seen.as_ref().map(|(info, _)| info);
+                let names = names.zip(info).map(|(names, info)| info.palettes(names));
                 self.palettes.learned(names, now, pace);
                 self.show()
             }
@@ -535,9 +534,10 @@ impl Work {
             self.presets.is_now(presets, now);
         }
         let strip = match (report.strip, known_strip) {
-            (Some(strip), Some(known)) if !strip.names_parts => Some(Strip {
-                parts: known.parts,
-                ..strip
+            (Some(strip), Some(known)) if !strip.is_whole => Some(Strip {
+                on: strip.on,
+                brightness: strip.brightness,
+                ..known
             }),
             (strip, known) => strip.or(known),
         };
@@ -562,19 +562,15 @@ impl Work {
         let entities = known.entities(&device.address.to_string(), device.language);
         for (thing, entity) in &mut self.entities {
             if !entities.contains_key(thing) {
-                entity.hide(device)?;
+                entity.hide()?;
             }
         }
         for (thing, entity) in entities {
-            let way = Way {
-                thing,
-                orders: device.orders.clone(),
-            };
             let before = self.entities.remove(&thing);
             let mut entity = match before {
                 Some(before) if before.added == entity || before.is_removed() => before,
                 before => Entity {
-                    own: device.add(&entity, &way)?,
+                    own: device.add(&entity, thing)?,
                     added: entity,
                     shown: before.and_then(|before| before.shown),
                 },
@@ -582,9 +578,6 @@ impl Work {
             let state = known.state(thing);
             if let Some((state, attributes)) = state.as_ref().filter(|_| entity.shown != state) {
                 unless_stopped(entity.own.report(state, attributes.clone()))?;
-                if let Some(id) = entity.own.id() {
-                    device.places.add(&id, way);
-                }
             }
             entity.shown = state;
             self.entities.insert(thing, entity);
@@ -648,7 +641,7 @@ impl Work {
         self.palettes.start_over();
         self.presets.start_over();
         let mut entities = self.entities.values_mut();
-        let hidden = entities.try_for_each(|entity| entity.hide(&self.device));
+        let hidden = entities.try_for_each(Entity::hide);
         // They are added again when it is back: it can be in the home by
         // another address in the meantime.
         self.entities.retain(|_, entity| entity.is_removed());
@@ -672,11 +665,8 @@ impl Work {
             .seen
             .as_ref()
             .map(|seen| known(seen, &self.effects, &self.palettes, &self.presets));
-        let task = match (known.filter(|_| is_shown), wish) {
-            (None, _) => Err(NotDone::NoAnswer),
-            (Some(known), Wish::Light(wanted)) => known.change(thing, &wanted).map(Task::Change),
-            (Some(known), Wish::Choose(name)) => known.choose(thing, &name).map(Task::Preset),
-        };
+        let known = known.filter(|_| is_shown);
+        let task = known.map_or(Err(NotDone::NoAnswer), |known| known.task(thing, &wish));
         let task = match task {
             Ok(task) => task,
             Err(why) => {
@@ -689,27 +679,14 @@ impl Work {
         let mut answers = Vec::new();
         let before = std::mem::take(&mut self.waiting);
         for mut earlier in before {
-            let is_covered = match (&task, &earlier.task) {
-                (Task::Change(later), Task::Change(change)) => {
-                    earlier.thing == thing && later.covers(change)
-                }
-                // What is saved can be a part of a look, or a command that does
-                // something else the second time
-                // (<https://kno.wled.ge/features/presets/#how-to-use>).
-                _ => false,
-            };
-            if is_covered {
+            if task.covers(&earlier.task) {
                 answers.append(&mut earlier.answers);
             } else {
                 self.waiting.push_back(earlier);
             }
         }
         answers.push(answer);
-        self.waiting.push_back(Waiting {
-            thing,
-            task,
-            answers,
-        });
+        self.waiting.push_back(Waiting { task, answers });
     }
 
     /// The next thing the strip is to do, for those who wait for it, and when it
@@ -725,21 +702,15 @@ impl Work {
             if waiting.answers.iter().all(oneshot::Sender::is_closed) {
                 continue;
             }
-            let is_one = strip.parts.len() == 1;
-            let again = match waiting.task {
-                Task::Preset(_) => Again::Unheard,
-                Task::Change(_) => Again::Lost,
-            };
-            let body = match (waiting.task, waiting.thing) {
-                (Task::Preset(id), _) => preset(id),
-                (Task::Change(_), Thing::Part(id)) if !strip.parts.contains_key(&id) => {
-                    answer_all(waiting.answers, &Err(NotDone::PartIsGone));
+            let Waiting { task, answers } = waiting;
+            if let Task::Change(Target::Part(id), _) = task {
+                if !strip.parts.contains_key(&id) {
+                    answer_all(answers, &Err(NotDone::PartIsGone));
                     continue;
                 }
-                (Task::Change(change), Thing::Part(id)) => change.body(Target::Part(id), is_one),
-                (Task::Change(change), _) => change.body(Target::Strip, is_one),
-            };
-            return Some((waiting.answers, body.to_string(), again));
+            }
+            let body = task.body(strip.parts.len() == 1).to_string();
+            return Some((answers, body, task.again()));
         }
         None
     }
@@ -775,22 +746,18 @@ impl Work {
 }
 
 impl Device {
-    fn add(&self, entity: &NewEntity, way: &Way) -> Result<OwnEntity, Refused> {
-        // The home has no service for a choice; that of the adapter goes
-        // there by itself.
-        let is_light = matches!(way.thing, Thing::Strip | Thing::Part(_));
-        let control = is_light.then(|| Arc::new(way.clone()) as _);
-        self.home.add(entity.clone(), control)
+    fn add(&self, entity: &NewEntity, thing: Thing) -> Result<OwnEntity, Refused> {
+        let orders = self.orders.clone();
+        let way = Way { thing, orders };
+        self.places.add(&entity.unique_id, way.clone());
+        self.home.add(entity.clone(), Some(Arc::new(way)))
     }
 }
 
 impl Entity {
     /// Have it in the home as something that is not there.
-    fn hide(&mut self, device: &Device) -> Result<(), Refused> {
+    fn hide(&mut self) -> Result<(), Refused> {
         if self.shown.take().is_some() {
-            if let Some(id) = self.own.id() {
-                device.places.remove(&id);
-            }
             unless_stopped(self.own.set_available(false))?;
         }
         Ok(())
@@ -806,10 +773,10 @@ impl Entity {
 /// An error only if the home has stopped. Anything else is about one entity that
 /// somebody has removed, and the others stay as they are.
 fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
-    match told {
-        Err(Refused::Stopped) => Err(Refused::Stopped),
+    told.or_else(|refused| match refused {
+        Refused::Stopped => Err(refused),
         _ => Ok(()),
-    }
+    })
 }
 
 /// Everything a strip has said.
@@ -857,5 +824,162 @@ async fn until(moment: Option<Instant>) {
     match moment {
         Some(moment) => sleep_until(moment).await,
         None => pending().await,
+    }
+}
+
+/// The rules by the clock, at moments that the test chooses. What a strip and a
+/// home make of them together is in `tests/home`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_hub::{Event, HomeConfig};
+    use parking_lot::Mutex;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::net::TcpListener;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const MAC: &str = "00005e005301";
+
+    /// A strip in a home of its own, with a task that nobody has started.
+    struct Bench {
+        work: Work,
+        /// Nobody asks for anything.
+        _wishes: mpsc::Receiver<Order>,
+        folder: PathBuf,
+    }
+
+    impl Bench {
+        fn new(address: Address) -> Result<Self, Box<dyn std::error::Error>> {
+            /// Tells the folders of one test process apart.
+            static NUMBER: AtomicU32 = AtomicU32::new(0);
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let name = format!("cave-home-wled-device-{}-{number}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&folder);
+            let data_dir = folder.clone();
+            let (orders, wishes) = mpsc::channel(1);
+            let device = Device {
+                address,
+                place: 0,
+                home: Home::start(HomeConfig { data_dir })?,
+                language: Lang::En,
+                pace: Pace::default(),
+                places: Arc::default(),
+                orders,
+            };
+            Ok(Self {
+                work: Work::new(device, Instant::now()),
+                _wishes: wishes,
+                folder,
+            })
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// What a strip says that is well.
+    fn well() -> Bytes {
+        let part = json!({ "id": 0, "start": 0, "stop": 60, "on": true });
+        let state = json!({ "on": true, "bri": 9, "seg": [part] });
+        let info = json!({ "mac": MAC, "name": "Shelf" });
+        let report = json!({ "state": state, "info": info });
+        report.to_string().into()
+    }
+
+    /// The time from `now` to `moment`, in seconds.
+    fn after(now: Instant, moment: Option<Instant>) -> Option<u64> {
+        Some(moment?.duration_since(now).as_secs())
+    }
+
+    #[tokio::test]
+    async fn a_strip_that_was_back_is_asked_soon_when_it_is_gone_again() -> TestResult {
+        let mut bench = Bench::new("192.0.2.10".parse()?)?;
+        let (work, now) = (&mut bench.work, Instant::now());
+        for pause in [1, 2, 4, 8, 16, 30, 30] {
+            work.looked(Err(NoAnswer::Nobody), now)?;
+            assert_eq!(after(now, work.look_at), Some(pause));
+        }
+        work.looked(Ok(well()), now)?;
+        assert!(work.is_here);
+        // Once is nothing yet.
+        for pause in [1, 1, 2, 4] {
+            work.looked(Err(NoAnswer::Nobody), now)?;
+            assert_eq!(after(now, work.look_at), Some(pause));
+        }
+        Ok(())
+    }
+
+    /// The line is opened again after pauses that grow, unless it was a good one
+    /// or the strip was gone in the meantime.
+    #[tokio::test]
+    async fn a_line_that_was_good_is_opened_again_soon() -> TestResult {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address: Address = listener.local_addr()?.to_string().parse()?;
+        let strip = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let _ = tokio_tungstenite::accept_async(stream).await;
+            }
+        });
+        let mut bench = Bench::new(address.clone())?;
+        let (work, now) = (&mut bench.work, Instant::now());
+        let patience = Duration::from_secs(30);
+        for (lasts, pause) in [(0, 1), (1, 2), (59, 4), (60, 1), (0, 2), (0, 4)] {
+            let line = Line::open(address.clone(), patience).await;
+            work.opened(Some(line.ok_or("no line")?), now);
+            let end = now + Duration::from_secs(lasts);
+            work.close_line(end);
+            let LineTo::Closed(at) = work.line else {
+                return Err("it is open".into());
+            };
+            assert_eq!(after(end, Some(at)), Some(pause), "{lasts}");
+            // The strip need not be gone.
+            assert_eq!(work.look_at, Some(end));
+        }
+        work.goes(Trouble::Silent, now)?;
+        work.close_line(now);
+        let LineTo::Closed(at) = work.line else {
+            return Err("it is open".into());
+        };
+        assert_eq!(after(now, Some(at)), Some(1));
+        strip.abort();
+        Ok(())
+    }
+
+    /// Whoever has the other address of the strip has it in the home as soon as
+    /// this one gives it up, and must not find it hidden afterwards.
+    #[tokio::test]
+    async fn nothing_is_given_up_before_it_is_hidden() -> TestResult {
+        let mut bench = Bench::new("192.0.2.10".parse()?)?;
+        let (work, now) = (&mut bench.work, Instant::now());
+        work.effects.is_tried = true;
+        work.palettes.is_tried = true;
+        work.presets.is_tried = true;
+        work.looked(Ok(well()), now)?;
+        let (home, places) = (work.device.home.clone(), work.device.places.clone());
+        assert!(home.states().is_state("light.shelf", "on"));
+        let free_when_hidden = Arc::new(Mutex::new(Vec::new()));
+        let _listening = {
+            let (free, places) = (free_when_hidden.clone(), places.clone());
+            home.bus().async_listen_dyn(
+                "state_changed",
+                Arc::new(move |event: &Event| {
+                    if event.data["new_state"]["state"] == json!("unavailable") {
+                        free.lock().push(places.take(MAC, 1));
+                    }
+                }),
+            )
+        };
+        work.goes(Trouble::Silent, now)?;
+        // The light, its speed and its intensity.
+        assert_eq!(*free_when_hidden.lock(), [false; 3]);
+        assert!(places.take(MAC, 1));
+        Ok(())
     }
 }

@@ -419,6 +419,41 @@ async fn a_command_that_is_lost_on_the_way_is_sent_again() -> TestResult {
     hub.stop().await
 }
 
+/// Somebody has pulled the plug by mistake and put it back at once. The strip
+/// has heard nothing of the first try, so a saved look goes out again as well.
+#[tokio::test]
+async fn a_command_reaches_a_strip_that_has_just_started_again() -> TestResult {
+    let mut strip = Strip::plug_in(kitchen()).await?;
+    let pace = Pace {
+        again: [Duration::from_secs(1), Duration::from_secs(3)],
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&strip], pace)?;
+    let (main, presets) = ("light.kitchen_main", "select.kitchen_preset");
+    hub.until_it_is(main, "on").await?;
+    for (service, id, data) in [
+        ("light.turn_off", main, json!({})),
+        (
+            "select.select_option",
+            presets,
+            json!({ "option": "Dinner" }),
+        ),
+    ] {
+        let told = strip.commands().len();
+        strip.unplug().await;
+        let mut data = data;
+        data["entity_id"] = json!(id);
+        let command = tokio::spawn(call(hub.home.clone(), service.to_owned(), data));
+        // Nobody is there for the first try.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        strip.plug_in_again().await?;
+        within("the command", command).await???;
+        assert_eq!(strip.commands().len(), told + 1);
+    }
+    assert_eq!(hub.state(presets).as_deref(), Some("Dinner"));
+    hub.stop().await
+}
+
 /// What is saved can be a command that does something else the second time: on
 /// if it was off, or a little brighter. If the strip may have heard it, it is
 /// not sent again.

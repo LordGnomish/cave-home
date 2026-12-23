@@ -6,8 +6,10 @@
 //! there is nobody then who takes an order.
 
 use super::entities::Thing;
+use super::way::Again;
+use crate::change::{Change, Target, nightlight, preset};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
-use std::num::NonZeroU8;
+use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 
@@ -24,10 +26,6 @@ pub enum NotDone {
     CannotDoThat,
     #[error("this part of the light strip is not there any more")]
     PartIsGone,
-    #[error("it has no colors")]
-    NoColors,
-    #[error("its white cannot be made warmer or colder")]
-    OneWhite,
     #[error("it has no effect with the name `{0}`")]
     NoEffect(String),
     #[error("it has no palette with the name `{0}`")]
@@ -40,40 +38,77 @@ pub enum NotDone {
 
 impl From<NotDone> for ControlError {
     fn from(why: NotDone) -> Self {
-        Self::Unreachable(why.to_string())
+        match why {
+            NotDone::CannotDoThat => Self::NotSupported,
+            NotDone::PartIsGone
+            | NotDone::NoEffect(_)
+            | NotDone::NoPalette(_)
+            | NotDone::NoOption(_) => Self::Unsuitable(why.to_string()),
+            NotDone::NoAnswer | NotDone::NotTaken | NotDone::Busy | NotDone::Ended => {
+                Self::Unreachable(why.to_string())
+            }
+        }
     }
 }
 
-/// A color somebody has asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Color {
-    Rgb([u8; 3]),
-    Rgbw([u8; 4]),
-    /// White, in Kelvin.
-    White(u16),
-}
-
-/// How a light is to be, in the words of the home. What is `None` stays as it
-/// is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Wanted {
-    pub on: bool,
-    pub brightness: Option<NonZeroU8>,
-    pub color: Option<Color>,
-    pub effect: Option<String>,
+/// An effect and what it is made of. What is `None` stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    pub name: Option<String>,
     pub palette: Option<String>,
     pub speed: Option<u8>,
     pub intensity: Option<u8>,
-    /// In tenths of a second.
-    pub transition: Option<u16>,
 }
 
 /// Something the home wants.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Wish {
-    Light(Wanted),
-    /// One of the names to choose from.
-    Choose(String),
+    /// What it can want of every device of this kind.
+    Command(Command),
+    Effect(Effect),
+}
+
+/// Something the strip is to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Task {
+    /// It is to be like this, or a part of it.
+    Change(Target, Change),
+    /// It is to show what is saved under this number, or go through it.
+    Preset(u8),
+    Nightlight(bool),
+}
+
+impl Task {
+    /// The message for it. `is_alone` says that the strip has one part.
+    pub fn body(&self, is_alone: bool) -> Value {
+        match self {
+            Self::Change(target, change) => change.body(*target, is_alone),
+            Self::Preset(id) => preset(*id),
+            Self::Nightlight(on) => nightlight(*on),
+        }
+    }
+
+    /// Whether nothing of `earlier` is left once this has been done too.
+    pub fn covers(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (Self::Change(target, change), Self::Change(before, earlier)) => {
+                target == before && change.covers(earlier)
+            }
+            (Self::Nightlight(_), Self::Nightlight(_)) => true,
+            // What is saved can be a part of a look, or a command that does
+            // something else the second time
+            // (<https://kno.wled.ge/features/presets/#how-to-use>).
+            _ => false,
+        }
+    }
+
+    /// When it may go out once more.
+    pub const fn again(&self) -> Again {
+        match self {
+            Self::Preset(_) => Again::Unheard,
+            Self::Change(..) | Self::Nightlight(_) => Again::Lost,
+        }
+    }
 }
 
 pub type Answer = Result<(), NotDone>;
@@ -110,17 +145,6 @@ impl Way {
 
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        Box::pin(async move {
-            let wanted = match command {
-                Command::TurnOn(on) => Wanted {
-                    on: true,
-                    brightness: on.brightness,
-                    ..Wanted::default()
-                },
-                Command::TurnOff(_) => Wanted::default(),
-                _ => return Err(ControlError::NotSupported),
-            };
-            Ok(self.ask(Wish::Light(wanted)).await?)
-        })
+        Box::pin(async move { Ok(self.ask(Wish::Command(command)).await?) })
     }
 }

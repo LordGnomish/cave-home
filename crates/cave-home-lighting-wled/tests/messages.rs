@@ -423,7 +423,7 @@ fn presets_and_playlists_are_told_apart() -> TestResult {
     assert_eq!(presets.playlists.id("Party"), Some(2));
     assert!(Presets::read(b"[]").is_none());
     let none = Presets::read(b"{}").ok_or("no presets")?;
-    assert!(none.presets.list().is_empty());
+    assert_eq!(none.presets, Names::default());
     Ok(())
 }
 

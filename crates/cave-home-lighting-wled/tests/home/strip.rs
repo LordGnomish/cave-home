@@ -162,6 +162,14 @@ impl Model {
         json!({ "state": self.state, "info": self.info }).to_string()
     }
 
+    /// What it tells the lines before it answers a command, if it does that.
+    fn on_its_way(&mut self) -> Option<String> {
+        let brightness = self.tells_first?;
+        self.tells = false;
+        self.change(&json!({ "bri": brightness }));
+        Some(self.report())
+    }
+
     /// What it says now on `path`, if that is not the usual.
     fn says_now(&mut self, path: &str) -> Option<Says> {
         let once = self.says_once.iter().position(|(on, _)| *on == path);
@@ -298,6 +306,12 @@ impl Strip {
         self.shared.lines.borrow().1
     }
 
+    /// Everything it was asked for, in this order.
+    pub fn asked(&self) -> Vec<String> {
+        let asked = self.shared.asked.lock();
+        asked.iter().map(|(what, _)| what.clone()).collect()
+    }
+
     /// How often it was asked for `what`, `GET /json/si` say.
     pub fn times(&self, what: &str) -> usize {
         let asked = self.shared.asked.lock();
@@ -411,15 +425,7 @@ async fn command(shared: &Shared, body: &Value) -> Option<String> {
     let mut answers = shared.answers.subscribe();
     answers.wait_for(|answers| *answers).await.ok()?;
     shared.at_once.lock().0 -= 1;
-    let on_its_way = {
-        let mut model = shared.model.lock();
-        let first = model.tells_first;
-        first.map(|brightness| {
-            model.tells = false;
-            model.change(&json!({ "bri": brightness }));
-            model.report()
-        })
-    };
+    let on_its_way = shared.model.lock().on_its_way();
     if let Some(report) = on_its_way {
         let _ = shared.news.send(report);
         // The lines have said it when this goes on.

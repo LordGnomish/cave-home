@@ -19,7 +19,6 @@ adr         = "ADR-014, ADR-035"
 # what a strip says and understands, and has no network.
 default = ["home"]
 home = [
-    "dep:cave-home-automation",
     "dep:cave-home-hub",
     "dep:futures",
     "dep:http-body-util",
@@ -36,9 +35,8 @@ home = [
 serde      = "1"
 serde_json = "1"
 
-# The running home, and what a service of it is made of.
-cave-home-automation = { path = "../cave-home-automation", optional = true }
-cave-home-hub        = { path = "../cave-home-hub", optional = true }
+# The running home.
+cave-home-hub = { path = "../cave-home-hub", optional = true }
 futures     = { version = "0.3", optional = true }
 parking_lot = { version = "0.12", optional = true }
 thiserror   = { version = "2", optional = true }
@@ -53,6 +51,8 @@ hyper-util     = { version = "0.1", default-features = false, features = ["tokio
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
 
 [dev-dependencies]
+# The rules of a household, from the text of its file.
+cave-home-automation = { path = "../cave-home-automation" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [[test]]

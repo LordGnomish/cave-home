@@ -21,44 +21,53 @@
 //!
 //! # What the home gets
 //!
-//! | entity | unique id | when |
+//! What Home Assistant has, release 2026.5.2, with the same unique ids: the MAC
+//! address of the strip, `00005e005301` say, and what stands in the table.
+//!
+//! | entity | behind the MAC address | when |
 //! |---|---|---|
-//! | `light`, a part of the strip | MAC address `_` number: `00005e005301_0` | always |
-//! | `light`, the whole strip | the MAC address | it has several parts |
-//! | `select`, the saved looks | MAC address `_preset` | there are some |
-//! | `select`, the lists of looks | MAC address `_playlist` | there are some |
+//! | `light`, a part of the strip | `_0`, `_1` … | always |
+//! | `light`, the whole strip | nothing | it has several parts |
+//! | `select`, the palette of a part | `_palette_0` … | the strip has palettes |
+//! | `number`, how fast the effect of a part is, from 0 to 255 | `_speed_0` … | always |
+//! | `number`, how much there is of it, from 0 to 255 | `_intensity_0` … | always |
+//! | `select`, the saved looks | `_preset` | there are some |
+//! | `select`, the lists of looks | `_playlist` | there are some |
+//! | `switch`, the night light | `_nightlight` | always |
 //!
 //! They are called like the strip, with the name of the part behind it. A strip
 //! with one part is one light, and its brightness is that of the part and the
 //! strip together. A part, a preset or a playlist that is gone is not available
 //! and keeps its name and its room: many households have looks that divide the
-//! strip in another way.
+//! strip in another way. What somebody removes from the home stays away until
+//! the adapter starts again.
 //!
-//! A light has the attributes of Home Assistant (`supported_color_modes`,
-//! `color_mode`, `brightness`, `rgb_color`, `rgbw_color`, `color_temp_kelvin`
-//! with its limits, `effect`, `effect_list`), and `palette`, `palette_list`,
-//! `speed` and `intensity`, for which Home Assistant has entities. A choice has
-//! `options`.
+//! The night light belongs to no device, and so it is in no room until somebody
+//! places it: whoever switches on everything in a room does not want its light to
+//! fade away. How long it takes and how bright it is at the end is in its
+//! attributes, and is set in the app.
 //!
 //! # Services
 //!
-//! `light.turn_on`, `light.turn_off` and `light.toggle` of the home work with
-//! brightness. For the rest there are these, for as long as the adapter runs:
+//! They are those of the home. `light.turn_on` takes a brightness, a color in any
+//! form, an effect and a transition, `select.select_option` a palette or a saved
+//! look, `number.set_value` a speed or an intensity. A palette, a speed or an
+//! intensity does not switch the light on.
 //!
-//! | service | takes, next to `entity_id` |
-//! |---|---|
-//! | `wled.turn_on` | `brightness` or `brightness_pct`; `rgb_color`, `rgbw_color` or `color_temp_kelvin`; `effect`, `palette`, `speed`, `intensity`; `transition` in seconds |
-//! | `wled.turn_off` | `transition` |
-//! | `wled.select_option` | `option` |
+//! As long as the adapter runs there is also `wled.effect`, for the lights of
+//! parts, with one or more of `effect`, `palette`, `speed` and `intensity`: the
+//! strip hears all of it in one message.
 //!
 //! # States and commands
 //!
 //! Only the strip says how it is: over its WebSocket, in its answer to a
 //! command, and where it has no WebSocket whenever it is asked, once a second.
-//! A command goes out when the one before has been answered. Of those that wait
-//! the ones that a later one covers are left out, and whoever wanted them hears
-//! what became of the later one. A command that a strip did not take is an
-//! error of the service call.
+//! A command goes out when the one before has been answered, and before anything
+//! the home wants to know. Of those that wait the ones that a later one covers
+//! are left out, and whoever wanted them hears what became of the later one; a
+//! saved look is never left out. A command that is lost on the way, or for which
+//! the strip has no time, goes out again twice. One that a strip did not take is
+//! an error of the service call.
 //!
 //! A strip that does not answer twice is not available, and is asked again
 //! after pauses that grow.
@@ -74,12 +83,12 @@ mod way;
 pub use address::{Address, NoAddress};
 
 use crate::Lang;
-use cave_home_hub::Home;
+use cave_home_hub::service::ServiceHandle;
+use cave_home_hub::{Home, Refused};
 use device::Device;
 use orders::Way;
 use parking_lot::Mutex;
-use services::Services;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -108,6 +117,9 @@ pub struct WledConfig {
 pub struct Pace {
     /// For an answer; three times as long for the file with the presets.
     pub answer: Duration,
+    /// Before a command that was lost on the way goes out once more, and before
+    /// it does for the last time. All of it is within the time for the answer.
+    pub again: [Duration; 2],
     /// Until a strip that tells of changes by itself and says nothing is asked
     /// whether it is still there.
     pub heartbeat: Duration,
@@ -124,6 +136,7 @@ impl Default for Pace {
     fn default() -> Self {
         Self {
             answer: Duration::from_secs(5),
+            again: [Duration::from_millis(100), Duration::from_millis(300)],
             heartbeat: Duration::from_secs(10),
             poll: Duration::from_secs(1),
             first_pause: Duration::from_secs(1),
@@ -139,9 +152,14 @@ impl Pace {
 }
 
 /// Why the adapter has not started.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("there is nothing the light strips could run on")]
-pub struct NoRuntime;
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum NotStarted {
+    /// It was not called on a tokio runtime.
+    #[error("there is nothing the light strips could run on")]
+    NoRuntime,
+    #[error(transparent)]
+    Home(#[from] Refused),
+}
 
 /// The strips of a home, from the start to the stop.
 ///
@@ -152,7 +170,8 @@ pub struct Wled {
     stop: watch::Sender<()>,
     /// One task for each strip.
     running: Vec<JoinHandle<()>>,
-    services: Services,
+    /// `wled.effect`, which goes with it.
+    effect: ServiceHandle,
 }
 
 impl Wled {
@@ -160,14 +179,15 @@ impl Wled {
     /// stopped. It does not wait for them: a strip without power comes into the
     /// home when it has some.
     ///
-    /// It runs on the tokio runtime this is called on.
+    /// It runs on the tokio runtime this is called on. Stop the one before first:
+    /// when that stops, it says of all its strips that they are not available.
     ///
     /// # Errors
-    /// There is no such runtime.
-    pub fn start(config: WledConfig, home: &Home) -> Result<Self, NoRuntime> {
-        let runtime = Handle::try_current().map_err(|_| NoRuntime)?;
+    /// There is no such runtime, or the home has stopped.
+    pub fn start(config: WledConfig, home: &Home) -> Result<Self, NotStarted> {
+        let runtime = Handle::try_current().map_err(|_| NotStarted::NoRuntime)?;
         let places = Arc::<Places>::default();
-        let services = Services::register(home.services().clone(), &places);
+        let effect = services::offer(home, &places)?;
         let (stop, stopped) = watch::channel(());
         let mut seen = HashSet::new();
         let addresses = config.devices.into_iter();
@@ -191,7 +211,7 @@ impl Wled {
         Ok(Self {
             stop,
             running,
-            services,
+            effect,
         })
     }
 
@@ -203,9 +223,9 @@ impl Wled {
         let Self {
             stop,
             running,
-            services,
+            effect,
         } = self;
-        drop(services);
+        drop(effect);
         // Nobody hears it if all have ended already.
         let _ = stop.send(());
         for strip in running {
@@ -216,26 +236,22 @@ impl Wled {
     }
 }
 
-/// What the strips and the services of the adapter share.
+/// What the strips and the service of the adapter share.
 #[derive(Default)]
 struct Places {
-    /// The way to each entity that is available, by its id.
-    ways: Mutex<BTreeMap<String, Way>>,
+    /// The way to each entity, by its unique id.
+    ways: Mutex<HashMap<String, Way>>,
     /// By which address each strip is in the home, by its MAC address.
     owners: Mutex<HashMap<String, usize>>,
 }
 
 impl Places {
-    fn add(&self, entity_id: &str, way: Way) {
-        self.ways.lock().insert(entity_id.to_owned(), way);
+    fn add(&self, unique_id: &str, way: Way) {
+        self.ways.lock().insert(unique_id.to_owned(), way);
     }
 
-    fn remove(&self, entity_id: &str) {
-        self.ways.lock().remove(entity_id);
-    }
-
-    fn way(&self, entity_id: &str) -> Option<Way> {
-        self.ways.lock().get(entity_id).cloned()
+    fn way(&self, unique_id: &str) -> Option<Way> {
+        self.ways.lock().get(unique_id).cloned()
     }
 
     /// Have the strip with this MAC address in the home by the address `place`.

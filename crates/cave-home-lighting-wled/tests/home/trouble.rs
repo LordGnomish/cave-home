@@ -38,7 +38,7 @@ async fn ten_strips_lose_their_power_together_and_come_back() -> TestResult {
     hub.call("light.turn_on", "light.strip_7", json!({}))
         .await?;
     assert_eq!(hub.state("light.strip_7").as_deref(), Some("on"));
-    assert!(strips[0].commands().is_empty());
+    assert_eq!(strips[0].commands().len(), 0);
     hub.stop().await
 }
 
@@ -275,7 +275,8 @@ async fn a_strip_with_two_addresses_is_in_the_home_once() -> TestResult {
 #[tokio::test]
 async fn a_strip_that_is_not_there_is_asked_less_and_less() -> TestResult {
     let strip = Strip::plug_in(television()).await?;
-    strip.says("/json/si", Says::Text(503, String::new()));
+    // One that is only busy would be asked again at once.
+    strip.says("/json/si", Says::Text(404, String::new()));
     let hub = Hub::with(&[&strip])?;
     // 10, 20 and 40 milliseconds, and then 80 each time.
     tokio::time::sleep(Duration::from_millis(400)).await;

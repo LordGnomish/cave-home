@@ -16,7 +16,7 @@ pub enum Target {
 /// How a strip or a part of it is to be. What is `None` stays as it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Change {
-    pub on: bool,
+    pub on: Option<bool>,
     pub brightness: Option<u8>,
     /// Red, green, blue and white.
     pub color: Option<[u8; 4]>,
@@ -45,16 +45,16 @@ impl Change {
         whole.insert("v".to_owned(), json!(true));
         put(&mut whole, "tt", self.transition);
         let Target::Part(id) = target else {
-            whole.insert("on".to_owned(), json!(self.on));
+            put(&mut whole, "on", self.on);
             put(&mut whole, "bri", self.brightness);
             return Value::Object(whole);
         };
         let mut part = Map::new();
         part.insert("id".to_owned(), json!(id));
-        part.insert("on".to_owned(), json!(self.on));
+        put(&mut part, "on", self.on);
         if is_alone {
-            whole.insert("on".to_owned(), json!(self.on));
-            if !self.on {
+            put(&mut whole, "on", self.on);
+            if self.on == Some(false) {
                 return Value::Object(whole);
             }
             put(&mut whole, "bri", self.brightness);
@@ -79,7 +79,8 @@ impl Change {
         const fn sets<T>(this: Option<&T>, earlier: Option<&T>) -> bool {
             this.is_some() || earlier.is_none()
         }
-        sets(self.brightness.as_ref(), earlier.brightness.as_ref())
+        sets(self.on.as_ref(), earlier.on.as_ref())
+            && sets(self.brightness.as_ref(), earlier.brightness.as_ref())
             && sets(self.color.as_ref(), earlier.color.as_ref())
             && sets(self.temperature.as_ref(), earlier.temperature.as_ref())
             && sets(self.effect.as_ref(), earlier.effect.as_ref())
@@ -93,6 +94,13 @@ impl Change {
 #[must_use]
 pub fn preset(id: u8) -> Value {
     json!({ "ps": id, "v": true })
+}
+
+/// The message that starts the night light or ends it. How long it takes and how
+/// bright it is at the end is as somebody has set it in the app.
+#[must_use]
+pub fn nightlight(on: bool) -> Value {
+    json!({ "nl": { "on": on }, "v": true })
 }
 
 fn put<T: serde::Serialize>(fields: &mut Map<String, Value>, name: &str, value: Option<T>) {

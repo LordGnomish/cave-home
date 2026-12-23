@@ -2,10 +2,12 @@
 //! What only the log can say: one sentence each time it begins.
 
 use crate::strip::{Says, Strip, television};
-use crate::support::{Hub, TestError, TestResult, within};
+use crate::support::{Hub, TestError, TestResult, quick, within};
+use cave_home_lighting_wled::home::Pace;
 use parking_lot::Mutex;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Notify;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -97,7 +99,7 @@ async fn a_strip_without_power_is_named_each_time_it_begins() -> TestResult {
             )
         );
         // It is asked again and again, and nothing more is said.
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         strip.plug_in_again().await?;
         let line = log.line(2 * time + 2).await?;
         assert_eq!(line, format!("the light strip at {place} is there now"));
@@ -153,8 +155,13 @@ async fn a_strip_with_two_addresses_is_named_once() -> TestResult {
     let (log, _listening) = Log::new();
     let one = Strip::plug_in(television()).await?;
     let other = Strip::plug_in(television()).await?;
-    // One that is written twice is one address.
-    let hub = Hub::with(&[&one, &one])?;
+    // One that is written twice is one address. It is asked once: then it tells
+    // of changes by itself.
+    let pace = Pace {
+        poll: Duration::from_secs(3600),
+        ..quick()
+    };
+    let hub = Hub::at_pace(&[&one, &one], pace)?;
     hub.until_it_is("light.television", "on").await?;
     one.line(1).await?;
     assert_eq!(one.times("GET /json/si"), 1);

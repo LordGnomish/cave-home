@@ -29,10 +29,6 @@ pub const REPORT: usize = 256 * 1024;
 /// The most there can be before the answer itself.
 const HEAD: usize = 16 * 1024;
 
-/// The pauses before a question goes out once more. What a small computer has no
-/// room for now, a connection or an answer, it has a moment later.
-const PAUSES: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(300)];
-
 /// Why there is no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoAnswer {
@@ -69,10 +65,16 @@ pub struct Question {
     pub again: Again,
 }
 
-/// The answer of the strip at `address` to `question`.
-pub async fn ask(address: Address, question: Question) -> Result<Bytes, NoAnswer> {
+/// The answer of the strip at `address` to `question`, which goes out once more
+/// after each of the `pauses` if it was lost. What a small computer has no room
+/// for now, a connection or an answer, it has a moment later.
+pub async fn ask(
+    address: Address,
+    question: Question,
+    pauses: [Duration; 2],
+) -> Result<Bytes, NoAnswer> {
     let asking = async {
-        let mut pauses = PAUSES.into_iter();
+        let mut pauses = pauses.into_iter();
         loop {
             let answer = exchange(&address, &question).await;
             let goes_again = match &answer {

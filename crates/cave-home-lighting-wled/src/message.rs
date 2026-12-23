@@ -14,6 +14,7 @@
 
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 /// The highest number a preset can have.
 const LAST_PRESET: u64 = 250;
@@ -26,6 +27,14 @@ const LONGEST: usize = 64;
 
 /// The names a device has for effects it does not have.
 const NOT_THERE: [&str; 2] = ["RSVD", "-"];
+
+/// The numbers of the palettes that somebody has made, and of those that came
+/// with an add-on. The first one has the last number, and so on downwards. Before
+/// 16.0.0 there were no add-ons with palettes, and others had their numbers
+/// (<https://kno.wled.ge/interfaces/json-api/#palettes>).
+const OWN_PALETTES: RangeInclusive<u8> = 72..=200;
+const ADDED_PALETTES: RangeInclusive<u8> = 201..=255;
+const OWN_PALETTES_BEFORE: RangeInclusive<u8> = 246..=255;
 
 /// The error of a device that has no memory left for an answer at the moment
 /// (<https://kno.wled.ge/interfaces/websocket/#sending-commands>).
@@ -63,11 +72,24 @@ pub struct Strip {
     pub preset: Option<u8>,
     /// The playlist it goes through.
     pub playlist: Option<u8>,
+    pub nightlight: Option<Nightlight>,
     /// Its parts, which WLED calls segments, by their numbers.
     pub parts: BTreeMap<u8, Part>,
-    /// Whether it has said which parts it has. If it has not, `parts` is empty
-    /// and says nothing.
-    pub names_parts: bool,
+    /// Whether it has said which parts it has, as it always does. If it has not,
+    /// only `on` and `brightness` say something.
+    pub is_whole: bool,
+}
+
+/// The light on a strip that fades away, and how it does that when it is
+/// started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Nightlight {
+    /// Whether it is fading.
+    pub on: bool,
+    /// How long that takes.
+    pub minutes: u8,
+    /// How bright the strip is at the end.
+    pub brightness: u8,
 }
 
 /// How a part of a strip is.
@@ -108,6 +130,8 @@ pub struct Info {
     pub effects_version: String,
     /// Another one means that its palettes may be others.
     pub palettes_version: String,
+    /// The palettes that are not in its list.
+    more_palettes: BTreeMap<u8, String>,
     each: Vec<Abilities>,
     all: Abilities,
 }
@@ -185,8 +209,19 @@ impl Strip {
             brightness: byte(fields.get("bri")?)?,
             preset: id("ps"),
             playlist: id("pl"),
+            nightlight: fields.get("nl").and_then(Nightlight::read),
             parts: read,
-            names_parts: fields.contains_key("seg"),
+            is_whole: fields.contains_key("seg"),
+        })
+    }
+}
+
+impl Nightlight {
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            on: value.get("on")?.as_bool()?,
+            minutes: byte(value.get("dur")?)?,
+            brightness: byte(value.get("tbri")?)?,
         })
     }
 }
@@ -206,19 +241,12 @@ impl Part {
             return None;
         }
         let value = |name, default| fields.get(name).and_then(byte).unwrap_or(default);
-        let color = fields.get("col").and_then(|colors| {
-            let color = colors.get(0)?.as_array()?;
-            let mut bytes = [0; 4];
-            for (byte_of, value) in bytes.iter_mut().zip(color) {
-                *byte_of = byte(value).unwrap_or(0);
-            }
-            Some(bytes)
-        });
+        let first = fields.get("col").and_then(|colors| colors.get(0));
         let part = Self {
             name: fields.get("n").and_then(line),
             on: fields.get("on").and_then(Value::as_bool).unwrap_or(true),
             brightness: value("bri", u8::MAX),
-            color,
+            color: first.and_then(color),
             effect: value("fx", 0),
             palette: value("pal", 0),
             speed: value("sx", 0),
@@ -263,6 +291,7 @@ impl Info {
                 .and_then(|files| files.get("pmt")?.as_u64()),
             effects_version: version("fxcount"),
             palettes_version: version("palcount"),
+            more_palettes: more_palettes(fields),
             each: each
                 .into_iter()
                 .flatten()
@@ -278,6 +307,38 @@ impl Info {
     pub fn abilities(&self, id: u8) -> Abilities {
         self.each.get(usize::from(id)).copied().unwrap_or(self.all)
     }
+
+    /// All palettes of a device whose list of them is `built_in`.
+    #[must_use]
+    pub fn palettes(&self, built_in: Names) -> Names {
+        let Names(mut palettes) = built_in;
+        for (id, name) in &self.more_palettes {
+            palettes.entry(*id).or_insert_with(|| name.clone());
+        }
+        Names(palettes)
+    }
+}
+
+/// The palettes that a device has and its list has not. Those that somebody has
+/// made have no names; they are called as in Home Assistant (`Device`,
+/// `models.py`, python-wled 0.22.0).
+fn more_palettes(fields: &Map<String, Value>) -> BTreeMap<u8, String> {
+    let has_ranges = fields.contains_key("cpalmax");
+    let own = if has_ranges {
+        OWN_PALETTES
+    } else {
+        OWN_PALETTES_BEFORE
+    };
+    let count = fields.get("cpalcount").and_then(number).unwrap_or(0);
+    let mut palettes: BTreeMap<u8, String> = own
+        .rev()
+        .zip(1..=count)
+        .map(|(id, place)| (id, format!("Custom {place}")))
+        .collect();
+    let added = fields.get("umpalnames").and_then(Value::as_array);
+    let added = ADDED_PALETTES.rev().zip(added.into_iter().flatten());
+    palettes.extend(added.filter_map(|(id, name)| Some((id, line(name)?))));
+    palettes
 }
 
 /// Things of a device that have a number and a name: its effects, its
@@ -287,11 +348,13 @@ pub struct Names(BTreeMap<u8, String>);
 
 impl Names {
     /// The effects or palettes in `text`: a list, in which each one has its
-    /// place for a number.
+    /// place for a number. A small device without palettes has `null` there.
     #[must_use]
     pub fn read(text: &[u8]) -> Option<Self> {
-        let Ok(Value::Array(names)) = serde_json::from_slice(text) else {
-            return None;
+        let names = match serde_json::from_slice(text).ok()? {
+            Value::Array(names) => names,
+            Value::Null => Vec::new(),
+            _ => return None,
         };
         let names = (0..=u8::MAX).zip(&names).filter_map(|(id, name)| {
             let name = line(name)?;
@@ -413,7 +476,7 @@ fn line(value: &Value) -> Option<String> {
 /// Whether `mark` cannot be seen and says in which direction the text behind it
 /// runs, also behind the end of a name
 /// (<https://www.unicode.org/reports/tr9/#Directional_Formatting_Characters>).
-fn turns_text(mark: char) -> bool {
+const fn turns_text(mark: char) -> bool {
     matches!(
         mark,
         '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
@@ -433,6 +496,24 @@ pub(crate) fn whole(number: f64) -> u16 {
         }
     }
     low
+}
+
+/// Red, green, blue and white in `value`, a list of numbers or a text of three
+/// times two digits.
+fn color(value: &Value) -> Option<[u8; 4]> {
+    if let Some(text) = value.as_str() {
+        let digits = text.strip_prefix('#').unwrap_or(text);
+        if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+        return Some([red, green, blue, 0]);
+    }
+    let mut color = [0; 4];
+    for (part, value) in color.iter_mut().zip(value.as_array()?) {
+        *part = byte(value).unwrap_or(0);
+    }
+    Some(color)
 }
 
 /// The number in `value`.

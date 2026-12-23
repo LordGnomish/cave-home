@@ -508,8 +508,11 @@ async fn a_strip_is_there_as_soon_as_it_was_asked_for_everything_once() -> TestR
     strip.with(|model| model.presets = json!({ "1": { "n": "Film" } }));
     let hub = Hub::at_pace(&[&strip], impatient())?;
     hub.until_it_is("light.television", "on").await?;
-    assert_eq!(strip.times("GET /json/eff"), 1);
-    assert_eq!(strip.times("GET /json/pal"), 1);
+    let lists = ["GET /json/eff", "GET /json/pal", "GET /presets.json"];
+    let mut asked = strip.asked();
+    asked.retain(|what| lists.contains(&what.as_str()));
+    asked.truncate(lists.len());
+    assert_eq!(asked, lists);
     assert_eq!(
         hub.state("select.television_preset").as_deref(),
         Some("unknown")
