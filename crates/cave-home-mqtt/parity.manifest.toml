@@ -66,7 +66,7 @@ honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified
 fill_ratio_basis        = "3.1.1+5.0 codec + routable broker core (QoS 0/1/2, retained, persistent sessions, LWT, ACL) + TCP/TLS/WS runtime + metrics/hooks/bridge-core"
 fill_ratio_full_spec    = 0.55
 test_port_ratio         = 0.0     # clean-room: tests are designed from spec, not ported
-test_count              = 735     # 442 unit/integration + 293 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
+test_count              = 777     # 470 unit/integration + 307 behind feature `runtime` (framing + e2e socket tests; CI runs them in the workspace step, where cave-home-binary enables the feature, and in a second step of its check / clippy / test jobs that names it)
 tdd_pairs               = 10      # failing-test commit precedes each impl commit
 
 [[spec_section]]
@@ -164,8 +164,20 @@ spec = "MQTT §3.3.1.3 Retained messages (store, filter-match delivery, zero-len
 ours = "src/broker/retain.rs::RetainedStore"
 
 [[spec_section]]
+spec = "How many retained messages are kept (no section: neither standard limits them): 10 000 and 16 MiB by default, as many as wait for one client; at the limit a message on a new topic is published and not kept, one on a topic that has one takes its place (MQTT §3.3.1.3 [MQTT-3.3.1-5]), and the publisher is answered as usual (5.0 §3.4.2.1); counted in the metrics, one line in the log"
+ours = "src/broker/retain.rs::RetainedStore::{set_limits,apply_until,is_full} + src/limits.rs::RetainedLimits + src/broker/mod.rs::Broker::{set_retained_limits,take_full_retained,retain} + src/metrics.rs::BrokerMetrics::retained_dropped; Server::with_max_retained_messages / with_max_retained_bytes, src/runtime/log.rs (feature `runtime`)"
+
+[[spec_section]]
 spec = "MQTT §3.1.3.5/§3.1.3.6 username/password auth + topic ACL"
 ours = "src/broker/auth.rs::Authenticator"
+
+[[spec_section]]
+spec = "What a client may hear (MQTT 5.0 §5.4.2, non-normative: who may do what is up to the server): a topic rule about subscribing is asked for the filter of a SUBSCRIBE (0x87, §3.9.3) and for the topic of every message, live, retained or a Will; who may not hear it is no matching subscriber (0x10, §3.4.2.1); a session that is continued under another user name is sent what that user may hear"
+ours = "src/broker/mod.rs::Broker::{may,on_subscribe,route_publish,connect} + src/broker/outgoing.rs::Outgoing::keep_for"
+
+[[spec_section]]
+spec = "The Will of a CONNECT is checked before it is accepted: the Will Topic is a Topic Name (MQTT 5.0 §3.1.3.3, §4.7.1 [MQTT-4.7.0-1], §4.7.3 [MQTT-4.7.3-1]; 3.1.1 §3.1.3.2), and the topic rules let the client publish there; CONNACK 0x90 and 0x87 (5.0 §3.2.2.2), 0x05 for the second one in 3.1.1 (§3.2.2.3)"
+ours = "src/broker/mod.rs::Broker::admit_will; src/v311/inbound.rs for the Will Topic of a 3.1.1 client"
 
 [[spec_section]]
 spec = "MQTT §4.1/§4.3/§3.1.2.11 session state, QoS 1/2 flow bookkeeping in both directions; MQTT 5.0 §4.3.3 [MQTT-4.3.3-10]: a QoS 2 message that is sent again before its PUBREL is acknowledged and otherwise not there"
@@ -212,6 +224,10 @@ ours = "src/broker/mod.rs::Broker"
 [[spec_section]]
 spec = "MQTT §2.1.4 packet framing over byte streams; TCP/TLS/WebSocket §6 listeners"
 ours = "src/runtime/{frame.rs,mod.rs,outbox.rs,tls.rs,ws.rs} (feature `runtime`)"
+
+[[spec_section]]
+spec = "Who waits for whom inside the server (no section): what is done with the broker is done at once and under a lock that is not awaited, so a call that is begun and not finished holds up nobody; connections and programs give the others their turn"
+ours = "src/runtime/mod.rs::Hub::{enter,handle} + src/runtime/local.rs (feature `runtime`)"
 
 [[spec_section]]
 spec = "MQTT 3.1.1 clients on the TCP/TLS/WebSocket listeners: protocol version from the first frame, 3.1.1 frames in and out, close on protocol violation, MQTT-over-WebSocket §6 [MQTT-6.0.0-1] [MQTT-6.0.0-2]"
@@ -352,12 +368,20 @@ designed_for = "MQTT §4.7/§4.8.2 topic-name/filter validation, +/# matching, $
 ours         = "src/broker/topic.rs::tests::*"
 
 [[spec_test]]
-designed_for = "MQTT §3.3.1.3 retained store: filter-match delivery, zero-length clear, last-write-wins"
+designed_for = "MQTT §3.3.1.3 retained store: filter-match delivery, zero-length clear, last-write-wins; the limits on number and memory to the byte, for a new topic and for one that is there, and the count of what is kept next to a plain list in 20 000 steps"
 ours         = "src/broker/retain.rs::tests::*"
+
+[[spec_test]]
+designed_for = "How many retained messages the broker keeps, without sockets: 10 000 and one more, and room again after one is removed or has expired; 1 MiB pictures up to the limit on the memory; messages that get longer; a Will; the answer to the publisher; everything that is kept for a client that subscribes to all of it, at QoS 0, 1 and 2, with 40 000 topics published; limits that are set, and lowered; who is named first when there is no room, and when again"
+ours         = "tests/retained.rs::*"
 
 [[spec_test]]
 designed_for = "MQTT §3.1.3.5 auth + ACL: credential verification, anonymous gate, ordered first-match topic rules"
 ours         = "src/broker/auth.rs::tests::*"
+
+[[spec_test]]
+designed_for = "What a client may hear, with filters that lie above a rule: a live message at every QoS, a retained one, a Will; a rule that allows one level; what the publisher is told and what the metrics count; a session that is continued under another user name, after a lost connection and by a takeover, with messages under way, received, and waiting; clients inside the process hear everything. The Will of a CONNECT: topics that are no Topic Name, and every kind of topic that is one; a topic where the client may not publish; the sign-in comes first; a connected client with the same identifier is not touched"
+ours         = "tests/sessions/{topic_rules,will_checked}.rs, src/broker/outgoing.rs::tests::nothing_is_left_of_a_message_that_is_not_for_the_new_user"
 
 [[spec_test]]
 designed_for = "MQTT §3.x broker router: QoS 0/1/2 both-direction round-trips, retained delivery, persistent-session resume, LWT publish/suppress, ACL denial, takeover, No Local, ping"
@@ -446,12 +470,16 @@ designed_for = "Peak resident memory while a client does not read: 64 MiB of mes
 ours         = "tests/runtime_memory_unread_publish.rs, tests/runtime_memory_unread_pingresp_tcp.rs, tests/runtime_memory_unread_pingresp_websocket.rs (+ tests/unread/mod.rs)"
 
 [[spec_test]]
-designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; messages that have expired; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
+designed_for = "The sessions of devices over TCP, 5.0 and 3.1.1, their packets in bytes: 100 messages under way and one more with every PUBACK, a Receive Maximum of 1, 70 000 messages next to a silent device; PUBREL and PUBLISH with DUP 1 after a lost connection, also when more waits than the queue of the connection holds; 10 000 messages that wait for a device that is away or silent; the line in the log, its client identifier and what is not in it; sessions that end after their interval, with a DISCONNECT, and when too many are stored or too much in them; DISCONNECT 0x82; a Will that arrives after its delay, when the session ends, or not at all; a Will that is refused with its CONNECT, 0x90 and 0x87 in 5.0 and 0x05 or no answer in 3.1.1; messages that have expired; the retained messages of 50 000 topics, of which 10 000 are kept and sent to one subscriber, and their line in the log; the settings; a stop with sessions stored. With a paused clock: the one timer, to the moment, with one, two and no listeners"
 ours         = "tests/runtime_sessions/*, src/runtime/timer.rs::tests::*, src/runtime/log.rs::tests::*"
 
 [[spec_test]]
-designed_for = "Peak resident memory for messages at QoS 1 that nobody acknowledges: 64 messages of 1 MiB for a silent device, 200 000 small ones for one that is away, 2000 for each of 100 devices that are away; the growth stays within the limits of the sessions"
-ours         = "tests/runtime_memory_session_large.rs, tests/runtime_memory_session_small.rs, tests/runtime_memory_sessions.rs (+ tests/kept/mod.rs)"
+designed_for = "Peak resident memory for messages at QoS 1 that nobody acknowledges: 64 messages of 1 MiB for a silent device, 200 000 small ones for one that is away, 2000 for each of 100 devices that are away; and for 64 retained messages of 1 MiB; the growth stays within the limits"
+ours         = "tests/runtime_memory_session_large.rs, tests/runtime_memory_session_small.rs, tests/runtime_memory_sessions.rs, tests/runtime_memory_retained.rs (+ tests/kept/mod.rs)"
+
+[[spec_test]]
+designed_for = "Nobody waits for a call that is begun and left: a publish and a subscribe of a client inside the process that are polled once, when the turn of their task is used up, while others go on; a stop that is polled once and dropped; a hook that panics. Nobody has the machine for himself: a program that publishes or subscribes in a loop, and 100 000 packets in one WebSocket message, of 5.0 and 3.1.1, whose answers are written in between"
+ours         = "tests/runtime_turns.rs::*"
 
 # ---- MQTT 3.1.1 on the server side (default build) -----------------------
 

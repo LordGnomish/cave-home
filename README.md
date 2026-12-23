@@ -102,10 +102,12 @@ cargo run --bin cave-home -- check-automations --data-dir "$HOME/cave-home-data"
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
+Rules by the clock go by the time zone of the computer the home runs on.
+
 Not everything Home Assistant can do is possible yet. There are no rules by
-the clock or the sun, nothing waits until a state has lasted (`for`), and an
-action is aimed at devices and not at a room, for example. The home says what
-it cannot do instead of leaving it out. The parity manifest of the reader has
+the sun, and an action is aimed at devices and not at a room, for example. The
+home says what it cannot do instead of leaving it out. The parity manifest of
+the reader has
 [the whole list](crates/cave-home-automation/parity.manifest.toml), under
 `[[unmapped]]`, with what each part needs.
 

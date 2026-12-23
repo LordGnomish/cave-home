@@ -14,7 +14,8 @@
 //! - Whoever shows the home: [`Home::states`], [`Home::entities`],
 //!   [`Home::devices`], [`Home::areas`] and the events of [`Home::bus`]. What
 //!   a person wants of a device is a call of [`Home::services`].
-//! - What the home does by itself: [`Home::automations`].
+//! - What the home does by itself: [`Home::automations`], by the clock of the
+//!   home ([`Home::clock`]).
 //!
 //! Names, rooms and entity ids survive a restart, in one file in the data
 //! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
@@ -93,6 +94,7 @@ pub use views::{Areas, Devices, Entities, States};
 
 // What the interface is made of, so that an adapter needs no other crate.
 pub use cave_home_automation::automation::{Automation, AutomationConfig};
+pub use cave_home_automation::clock::{Clock, TestClock, UnknownZone};
 pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
 };

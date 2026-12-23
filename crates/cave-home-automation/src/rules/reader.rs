@@ -397,6 +397,25 @@ impl Reader<'_> {
         Err(self.tell(given.at, missing))
     }
 
+    /// Whether there is one of `names`, or more.
+    pub(super) fn need_one(
+        &mut self,
+        given: &Given<'_>,
+        names: &'static [&'static str],
+    ) -> Read<()> {
+        if names.iter().any(|name| given.get(name).is_some()) {
+            return Ok(());
+        }
+        if names.iter().any(|name| given.meant.contains(name)) {
+            return Err(Findings::told_before());
+        }
+        let missing = ProblemKind::MissingOneOf {
+            fields: names,
+            part: given.part,
+        };
+        Err(self.tell(given.at, missing))
+    }
+
     /// Whether `enabled: false` turns this part off. It is left out then,
     /// whatever else it says.
     pub(super) fn is_off(&mut self, node: &Node) -> bool {
@@ -430,6 +449,26 @@ impl Reader<'_> {
             self.empty(spot);
         }
         items
+    }
+
+    /// What `read` finds in a list, which cannot be empty, or in the one thing
+    /// that stands there.
+    pub(super) fn one_or_more<'n, T>(
+        &mut self,
+        spot: Spot<'n>,
+        read: impl Fn(&mut Self, Spot<'n>) -> Read<T>,
+    ) -> Read<Vec<T>> {
+        let Value::List(items) = &spot.node.value else {
+            return Ok(vec![read(self, spot)?]);
+        };
+        if items.is_empty() {
+            return Err(self.empty(spot));
+        }
+        // What is wrong with one says nothing about the next.
+        let items = items.iter();
+        Ok(items
+            .filter_map(|item| read(self, spot.item(item)).ok())
+            .collect())
     }
 
     pub(super) fn empty(&mut self, spot: Spot<'_>) -> Told {
@@ -569,11 +608,11 @@ impl Reader<'_> {
     }
 }
 
-/// `texts` without those that have been there before.
-pub(super) fn only_once(texts: Vec<String>) -> Vec<String> {
+/// `items` without those that have been there before.
+pub(super) fn only_once<T: Ord + Clone>(items: Vec<T>) -> Vec<T> {
     let mut seen = BTreeSet::new();
-    texts
+    items
         .into_iter()
-        .filter(|text| seen.insert(text.clone()))
+        .filter(|item| seen.insert(item.clone()))
         .collect()
 }

@@ -28,7 +28,7 @@ impl Hub {
             // The moment can move in the meantime. An error would mean that
             // the sender is gone, and it is in `self`.
             if in_time(next, due.changed()).await.is_none() {
-                self.enter(|_| ()).await;
+                self.enter(|_| ());
             }
         }
     }
@@ -62,11 +62,7 @@ mod tests {
     }
 
     /// `client_id` connects, for a session that is kept for `seconds`.
-    async fn connected(
-        hub: &Hub,
-        client_id: &str,
-        seconds: u32,
-    ) -> Result<Registration, &'static str> {
+    fn connected(hub: &Hub, client_id: &str, seconds: u32) -> Result<Registration, &'static str> {
         let connect = ConnectV5 {
             client_id: client_id.to_owned(),
             clean_start: false,
@@ -77,14 +73,14 @@ mod tests {
             password: None,
         };
         let (outbox, _inbox) = outbox(1 << 20);
-        let accepted = hub.connect(connect, &outbox, Limits::DEFAULT).await;
+        let accepted = hub.connect(connect, &outbox, Limits::DEFAULT);
         accepted.ok_or("the CONNECT was refused")
     }
 
     /// `client_id` connects and loses its connection.
-    async fn away(hub: &Hub, client_id: &str, seconds: u32) -> TestResult {
-        let registration = connected(hub, client_id, seconds).await?;
-        hub.enter(|state| state.disconnect(&registration)).await;
+    fn away(hub: &Hub, client_id: &str, seconds: u32) -> TestResult {
+        let registration = connected(hub, client_id, seconds)?;
+        hub.enter(|state| state.disconnect(&registration));
         Ok(())
     }
 
@@ -100,8 +96,8 @@ mod tests {
     }
 
     /// How many sessions there are. The broker is not told the time by this.
-    async fn sessions(hub: &Hub) -> usize {
-        hub.state.lock().await.broker.session_count()
+    fn sessions(hub: &Hub) -> usize {
+        hub.state().broker.session_count()
     }
 
     #[tokio::test(start_paused = true)]
@@ -109,7 +105,7 @@ mod tests {
         let hub = hub();
         let start = Instant::now();
         for (client_id, seconds) in [("a", 30), ("b", 10), ("c", 3600), ("d", u32::MAX)] {
-            away(&hub, client_id, seconds).await?;
+            away(&hub, client_id, seconds)?;
         }
         let timer = tokio::spawn({
             let hub = hub.clone();
@@ -123,18 +119,18 @@ mod tests {
             // At this moment, and not at one a little later at which somebody
             // has looked.
             assert_eq!(start.elapsed(), seconds * SECOND);
-            assert_eq!(sessions(&hub).await, left);
+            assert_eq!(sessions(&hub), left);
         }
         // The last one has no end, and the timer waits for something new.
         assert_eq!(*due.borrow(), None);
         sleep(1000 * 3600 * SECOND).await;
-        assert_eq!(sessions(&hub).await, 1);
+        assert_eq!(sessions(&hub), 1);
         let start = Instant::now();
-        away(&hub, "e", 5).await?;
+        away(&hub, "e", 5)?;
         until(&mut due, Option::is_some).await?;
         until(&mut due, Option::is_none).await?;
         assert_eq!(start.elapsed(), 5 * SECOND);
-        assert_eq!(sessions(&hub).await, 1);
+        assert_eq!(sessions(&hub), 1);
         timer.abort();
         Ok(())
     }
@@ -148,19 +144,19 @@ mod tests {
             async move { hub.keep_time().await }
         });
         let start = Instant::now();
-        away(&hub, "a", 100).await?;
+        away(&hub, "a", 100)?;
         sleep(SECOND).await;
-        away(&hub, "b", 10).await?;
+        away(&hub, "b", 10)?;
         sleep(SECOND).await;
         // "b" is back before its moment has come.
-        let registration = connected(&hub, "b", 10).await?;
+        let registration = connected(&hub, "b", 10)?;
         sleep(20 * SECOND).await;
-        assert_eq!(sessions(&hub).await, 2);
-        hub.enter(|state| state.disconnect(&registration)).await;
+        assert_eq!(sessions(&hub), 2);
+        hub.enter(|state| state.disconnect(&registration));
         let mut due = hub.due.subscribe();
         until(&mut due, |due| *due == Some(start + 100 * SECOND)).await?;
         assert_eq!(start.elapsed(), 32 * SECOND);
-        assert_eq!(sessions(&hub).await, 1);
+        assert_eq!(sessions(&hub), 1);
         timer.abort();
         Ok(())
     }
@@ -180,11 +176,11 @@ mod tests {
         sleep(SECOND).await;
         // The first one waits for news, and nobody else.
         assert_eq!(hub.due.receiver_count(), 1);
-        away(&hub, "a", 10).await?;
+        away(&hub, "a", 10)?;
         first.abort();
         assert!(first.await.is_err_and(|error| error.is_cancelled()));
         sleep(11 * SECOND).await;
-        assert_eq!(sessions(&hub).await, 0);
+        assert_eq!(sessions(&hub), 0);
         assert_eq!(hub.due.receiver_count(), 1);
 
         second.abort();
@@ -192,11 +188,11 @@ mod tests {
         assert_eq!(hub.due.receiver_count(), 0);
         // Without a listener nobody waits, and whoever does something with the
         // broker tells it the time.
-        away(&hub, "b", 10).await?;
+        away(&hub, "b", 10)?;
         sleep(20 * SECOND).await;
-        assert_eq!(sessions(&hub).await, 1);
-        connected(&hub, "c", 0).await?;
-        assert_eq!(sessions(&hub).await, 1);
+        assert_eq!(sessions(&hub), 1);
+        connected(&hub, "c", 0)?;
+        assert_eq!(sessions(&hub), 1);
         Ok(())
     }
 }
