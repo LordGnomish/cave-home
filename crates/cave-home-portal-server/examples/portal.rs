@@ -9,7 +9,8 @@
 //! program says which file has the sign-in. With `empty` as a third argument
 //! the home has no device yet.
 //!
-//! The lamps and the plug do what the page asks for. What else happens at home
+//! The lamps, the plug, the blind and the garage door do what the page asks for:
+//! a lamp at once, and the other two take their time. What else happens at home
 //! is a line on the standard input:
 //!
 //! | line | what happens |
@@ -19,17 +20,23 @@
 //! | `lose light.sofa` | the lamp has no power any more |
 //! | `add switch Fan` | a new plug is there |
 //! | `rename light.sofa Reading lamp` | somebody gives the lamp another name |
+//! | `room light.sofa Attic` | the lamp is in another room, a new one perhaps |
 //! | `remove light.sofa` | the lamp has left the home |
 //! | `stop` | the program ends, as with Ctrl-D |
 
+use cave_home_hub::command::{Color, Cover, TurnOn};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, HomeConfig, NewEntity,
 };
 use cave_home_portal_server::{DeviceAccess, Log, PortalConfig, PreparedPortal};
+use serde_json::json;
 use std::error::Error;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader, stdin};
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 
 /// A device: its kind, name, state and attributes.
 type Device = (&'static str, &'static str, &'static str, &'static str);
@@ -41,11 +48,27 @@ const ROOMS: [(&str, &[Device]); 3] = [
         &[
             ("light", "Ceiling", "on", "{}"),
             ("light", "Sofa", "off", "{}"),
+            // It can do everything there is a control for.
+            (
+                "light",
+                "Floor lamp",
+                "on",
+                r#"{"supported_color_modes":["color_temp","hs"],"supported_features":4,
+                    "min_color_temp_kelvin":2000,"max_color_temp_kelvin":6500,
+                    "effect_list":["Candle","Fireplace","Sunset"],
+                    "color_mode":"hs","hs_color":[28,82],"brightness":153}"#,
+            ),
+            (
+                "cover",
+                "Blind",
+                "open",
+                r#"{"device_class":"blind","current_position":60,"current_tilt_position":50}"#,
+            ),
             (
                 "sensor",
                 "Temperature",
                 "21.4",
-                "{\"unit_of_measurement\":\"°C\"}",
+                r#"{"unit_of_measurement":"°C"}"#,
             ),
         ],
     ),
@@ -54,65 +77,224 @@ const ROOMS: [(&str, &[Device]); 3] = [
         &[
             ("light", "Worktop", "off", "{}"),
             ("switch", "Coffee machine", "off", "{}"),
-            ("sensor", "Power", "0.4", "{\"unit_of_measurement\":\"kW\"}"),
+            ("sensor", "Power", "0.4", r#"{"unit_of_measurement":"kW"}"#),
         ],
     ),
     (
         "Hall",
         &[
             ("light", "Stairs", "unavailable", "{}"),
-            ("binary_sensor", "Front door", "off", "{}"),
+            (
+                "binary_sensor",
+                "Front door",
+                "off",
+                r#"{"device_class":"door"}"#,
+            ),
+            (
+                "cover",
+                "Garage door",
+                "closed",
+                r#"{"device_class":"garage","supported_features":11}"#,
+            ),
+            (
+                "binary_sensor",
+                "Hall motion",
+                "off",
+                r#"{"device_class":"motion"}"#,
+            ),
+            (
+                "sensor",
+                "Hall temperature",
+                "18.6",
+                r#"{"unit_of_measurement":"°C"}"#,
+            ),
+            (
+                "sensor",
+                "Hall battery",
+                "87",
+                r#"{"unit_of_measurement":"%"}"#,
+            ),
         ],
     ),
 ];
 
+/// What these three are parts of: one small box on the wall.
+const ONE_BOX: [&str; 3] = ["Hall motion", "Hall temperature", "Hall battery"];
+
+/// How long a blind needs for a twentieth of its way.
+const A_LITTLE: Duration = Duration::from_millis(300);
+
 /// A device that does what it is asked for.
-struct Obedient {
+struct Obedient(Arc<Known>);
+
+/// What such a device knows.
+struct Known {
     home: Home,
     id: OnceLock<String>,
+    /// How often it was asked to move. Whoever moves it stops when there is a
+    /// newer wish.
+    wishes: AtomicU32,
+}
+
+impl Known {
+    /// Say how it is: `state`, and what `change` does to what it said before.
+    fn report(
+        &self,
+        state: &str,
+        change: impl FnOnce(&mut Attributes),
+    ) -> Result<(), ControlError> {
+        let id = self.id.get().map_or("", String::as_str);
+        let before = self.home.states().get(id);
+        let mut attributes = before.map(|state| state.attributes).unwrap_or_default();
+        change(&mut attributes);
+        let reported = self.home.report(id, state, attributes);
+        reported.map_err(|error| ControlError::Unreachable(error.to_string()))
+    }
+
+    fn shine(&self, wanted: TurnOn) -> Result<(), ControlError> {
+        self.report("on", |says| {
+            let can_dim = says.contains_key("supported_color_modes");
+            let level = wanted.brightness.map_or(153, u8::from);
+            if can_dim && (wanted.brightness.is_some() || !says.contains_key("brightness")) {
+                says.insert("brightness".to_owned(), json!(level));
+            }
+            let looks = match wanted.color {
+                Some(Color::Hs(hue, saturation)) => {
+                    Some(("hs", "hs_color", json!([hue, saturation])))
+                }
+                Some(Color::Kelvin(kelvin)) => {
+                    Some(("color_temp", "color_temp_kelvin", json!(kelvin)))
+                }
+                _ => None,
+            };
+            if let Some((mode, name, value)) = looks {
+                says.insert("color_mode".to_owned(), json!(mode));
+                says.insert(name.to_owned(), value);
+                says.remove("effect");
+            }
+            if let Some(effect) = wanted.effect {
+                says.insert("effect".to_owned(), json!(effect));
+            }
+        })
+    }
+
+    /// Where a part of a cover is, from 0 to 100.
+    fn place(&self, part: &str) -> u64 {
+        let id = self.id.get().map_or("", String::as_str);
+        let state = self.home.states().get(id);
+        let place = state
+            .as_ref()
+            .and_then(|state| state.attributes.get(part)?.as_u64());
+        let is_closed = state.is_some_and(|state| state.state == "closed");
+        place.unwrap_or(if is_closed { 0 } else { 100 })
+    }
+
+    fn is_at(&self, place: u64, moves: Option<&str>) -> Result<(), ControlError> {
+        let rests = if place == 0 { "closed" } else { "open" };
+        self.report(moves.unwrap_or(rests), |says| {
+            // A garage door does not say how far it is open.
+            if says.contains_key("current_position") {
+                says.insert("current_position".to_owned(), json!(place));
+            }
+        })
+    }
+
+    fn cover(self: Arc<Self>, wanted: Cover) -> Result<(), ControlError> {
+        let end = match wanted {
+            Cover::Open => 100,
+            Cover::Close => 0,
+            Cover::Position(percent) => u64::from(percent.get()),
+            Cover::Stop | Cover::StopTilt => {
+                self.wishes.fetch_add(1, Ordering::SeqCst);
+                return self.is_at(self.place("current_position"), None);
+            }
+            // Slats are quick.
+            Cover::OpenTilt => return self.turn(100),
+            Cover::CloseTilt => return self.turn(0),
+            Cover::TiltPosition(percent) => return self.turn(percent.get()),
+        };
+        let wish = self.wishes.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut place = self.place("current_position");
+        let moves = if end > place { "opening" } else { "closing" };
+        self.is_at(place, Some(moves))?;
+        tokio::spawn(async move {
+            while place != end {
+                sleep(A_LITTLE).await;
+                if self.wishes.load(Ordering::SeqCst) != wish {
+                    return;
+                }
+                place = if end > place {
+                    (place + 5).min(end)
+                } else {
+                    place.saturating_sub(5).max(end)
+                };
+                let moves = (place != end).then_some(moves);
+                let _ = self.is_at(place, moves);
+            }
+        });
+        Ok(())
+    }
+
+    fn turn(&self, slats: u8) -> Result<(), ControlError> {
+        let id = self.id.get().map_or("", String::as_str);
+        let state = self.home.states().get(id).map(|state| state.state);
+        self.report(&state.unwrap_or_default(), |says| {
+            says.insert("current_tilt_position".to_owned(), json!(slats));
+        })
+    }
 }
 
 impl Control for Obedient {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
-        let state = match command {
-            Command::TurnOn(_) => "on",
-            Command::TurnOff(_) => "off",
-            _ => return Box::pin(std::future::ready(Err(ControlError::NotSupported))),
-        };
-        let id = self.id.get().map_or("", String::as_str);
-        let reported = self.home.report(id, state, Attributes::new());
-        let done = reported.map_err(|error| ControlError::Unreachable(error.to_string()));
-        Box::pin(std::future::ready(done))
+        Box::pin(async move {
+            match command {
+                Command::TurnOn(wanted) => self.0.shine(wanted),
+                Command::TurnOff(_) => self.0.report("off", |_| {}),
+                Command::Cover(wanted) => self.0.clone().cover(wanted),
+                _ => Err(ControlError::NotSupported),
+            }
+        })
     }
 }
 
 /// Add a device. Returns its id.
 fn add(home: &Home, domain: &str, name: &str) -> Result<String, Box<dyn Error>> {
-    let device = Arc::new(Obedient {
+    let known = Arc::new(Known {
         home: home.clone(),
         id: OnceLock::new(),
+        wishes: AtomicU32::new(0),
+    });
+    let one_box = ONE_BOX.contains(&name).then(|| DeviceInfo {
+        identifiers: vec![("example".to_owned(), "box in the hall".to_owned())],
+        ..DeviceInfo::default()
     });
     let entity = NewEntity {
         platform: "example".to_owned(),
         unique_id: format!("{domain} {name}"),
         domain: domain.to_owned(),
         name: name.to_owned(),
-        device: None,
+        device: one_box,
     };
-    let id = home.add_entity(entity, Some(device.clone()))?;
-    let _ = device.id.set(id.clone());
+    let id = home.add_entity(entity, Some(Arc::new(Obedient(known.clone()))))?;
+    let _ = known.id.set(id.clone());
     Ok(id)
+}
+
+/// Have the device `id` in the room called `room`. It is there already when the
+/// folder is not new.
+fn place(home: &Home, id: &str, room: &str) -> Result<(), Box<dyn Error>> {
+    let known = home.areas().list().into_iter();
+    let known = known.into_iter().find(|area| area.name == room);
+    let area = known.map_or_else(|| home.areas().create(room), Ok)?;
+    home.entities().set_area(id, Some(&area.id))?;
+    Ok(())
 }
 
 fn furnish(home: &Home) -> Result<(), Box<dyn Error>> {
     for (room, devices) in ROOMS {
-        // They are there already when the folder is not new.
-        let rooms = home.areas().list().into_iter();
-        let known = rooms.into_iter().find(|area| area.name == room);
-        let area = known.map_or_else(|| home.areas().create(room), Ok)?;
         for (domain, name, state, attributes) in devices {
             let id = add(home, domain, name)?;
-            home.entities().set_area(&id, Some(&area.id))?;
+            place(home, &id, room)?;
             home.report(&id, state, serde_json::from_str(attributes)?)?;
         }
     }
@@ -135,6 +317,7 @@ fn happens(home: &Home, line: &str) -> Result<(), Box<dyn Error>> {
             home.report(&id, "off", Attributes::new())?;
         }
         "rename" => drop(home.entities().rename(which, Some(rest))?),
+        "room" => place(home, which, rest)?,
         "remove" => home.remove_entity(which)?,
         _ => return Err("see the top of examples/portal.rs".into()),
     }
@@ -150,6 +333,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let portal = PreparedPortal::prepare(PortalConfig {
         data_dir: data_dir.clone().into(),
+        name: None,
         device_sign_in: DeviceAccess {
             address: "192.0.2.10".to_owned(),
             name: "home".to_owned(),

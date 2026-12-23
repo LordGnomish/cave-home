@@ -1,0 +1,61 @@
+[package]
+name              = "cave-home-shelly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-shelly — Shelly devices of all generations in the home, over the network of the house: relays, dimmers, blinds, plugs, meters, thermostats and battery sensors"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core (shelly) + home-assistant-libs/aioshelly + the API documentation of Shelly"
+# What a device says is from its documentation and from aioshelly, how it looks
+# in a home from Home Assistant, both Apache-2.0. Nothing is transcribed line by
+# line but the tables that name their source.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/shelly"
+
+[package.metadata.upstream.aioshelly]
+repo    = "home-assistant-libs/aioshelly"
+release = "13.25.0"
+subpath = "aioshelly"
+
+[dependencies]
+# The running home, and its way of making ids from names.
+cave-home-hub = { path = "../cave-home-hub" }
+# The file with the last words is for its owner only.
+cave-home-files = { path = "../cave-home-files" }
+futures     = "0.3"
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+tokio       = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing     = "0.1"
+# The password for a device of the first generation goes out in base64 (RFC 7617).
+base64 = "0.22"
+# The password for all others is answered with SHA-256 (RFC 7616).
+sha2   = "0.10"
+# HTTP to one address in the house: no TLS, no proxy of the system and no
+# redirects, which a larger client brings along.
+http-body-util = "0.1"
+hyper          = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util     = { version = "0.1", default-features = false, features = ["tokio"] }
+# When a button was pressed, as Home Assistant writes it.
+time = { version = "0.3", features = ["formatting", "macros"] }
+# The version cave-home-mqtt has.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+# Rules from the text of a file.
+cave-home-automation = { path = "../cave-home-automation" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

@@ -13,7 +13,7 @@
 //!
 //! A speed of 0 is off.
 
-use super::{Choose, Kind, Service, byte, plain};
+use super::{Choose, Kind, Service, always, byte, plain};
 use crate::Command;
 use crate::command::{Direction, Fan, Percent};
 use crate::feature::fan::{DIRECTION, OSCILLATE, PRESET_MODE, SET_SPEED, TURN_OFF, TURN_ON};
@@ -29,7 +29,9 @@ pub const FAN: Kind = Kind {
             needs: &[TURN_ON],
             read: on,
         },
-        plain("turn_off", &[TURN_OFF], |_| Ok(always(Fan::Off))),
+        plain("turn_off", &[TURN_OFF], |_| {
+            Ok(always(Command::Fan(Fan::Off)))
+        }),
         plain("toggle", &[TURN_OFF, TURN_ON], |_| {
             Ok(Box::new(|fan| {
                 Ok(Command::Fan(if fan.is("on") { Fan::Off } else { ON }))
@@ -39,7 +41,11 @@ pub const FAN: Kind = Kind {
             name: "set_percentage",
             takes: &[&["percentage"]],
             needs: &[SET_SPEED],
-            read: |fields| Ok(always(at(fields.need("percentage")?.percent()?))),
+            read: |fields| {
+                Ok(always(Command::Fan(at(fields
+                    .need("percentage")?
+                    .percent()?))))
+            },
         },
         Service {
             name: "increase_speed",
@@ -60,7 +66,7 @@ pub const FAN: Kind = Kind {
             read: |fields| {
                 let mode = fields.need("preset_mode")?.text()?;
                 Ok(Box::new(move |fan| {
-                    let mode = fan.one_of("preset_modes", "preset_mode", &mode)?;
+                    let mode = fan.one_of_any("preset_modes", "preset_mode", &mode)?;
                     Ok(Command::Fan(Fan::Preset(mode)))
                 }))
             },
@@ -71,7 +77,7 @@ pub const FAN: Kind = Kind {
             needs: &[OSCILLATE],
             read: |fields| {
                 let oscillating = fields.need("oscillating")?.yes_or_no()?;
-                Ok(always(Fan::Oscillate(oscillating)))
+                Ok(always(Command::Fan(Fan::Oscillate(oscillating))))
             },
         },
         Service {
@@ -85,7 +91,7 @@ pub const FAN: Kind = Kind {
                     Some("reverse") => Direction::Reverse,
                     _ => return Err(field.takes("`forward` or `reverse`")),
                 };
-                Ok(always(Fan::Direction(direction)))
+                Ok(always(Command::Fan(Fan::Direction(direction))))
             },
         },
     ],
@@ -96,11 +102,6 @@ const ON: Fan = Fan::On {
     speed: None,
     preset: None,
 };
-
-/// Whatever the fan does at the moment.
-fn always(command: Fan) -> Choose {
-    Box::new(move |_| Ok(Command::Fan(command.clone())))
-}
 
 const fn at(speed: Percent) -> Fan {
     if speed.get() == 0 {
@@ -117,7 +118,7 @@ fn on(fields: Fields<'_>) -> Result<Choose, String> {
     let preset = fields.get("preset_mode").map(Field::text).transpose()?;
     Ok(Box::new(move |fan| {
         let preset = preset.as_deref();
-        let preset = preset.map(|mode| fan.one_of("preset_modes", "preset_mode", mode));
+        let preset = preset.map(|mode| fan.one_of_any("preset_modes", "preset_mode", mode));
         let preset = preset.transpose()?;
         let speed = speed.filter(|_| fan.can(SET_SPEED));
         if speed.is_some_and(|speed| speed.get() == 0) {

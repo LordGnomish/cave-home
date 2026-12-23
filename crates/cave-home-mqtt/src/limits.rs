@@ -1,6 +1,9 @@
+//! How much there may be of everything.
+//!
 //! How much of what repeats the decoders take in one control packet
-//! ([`DecodeLimits`]), and how much the broker keeps: in its sessions
-//! ([`SessionLimits`]), and of retained messages ([`RetainedLimits`]).
+//! ([`DecodeLimits`]); how much the broker keeps in its sessions
+//! ([`SessionLimits`]) and of retained messages ([`RetainedLimits`]); and how many
+//! connections the listeners take ([`ConnectionLimits`]).
 //!
 //! # One control packet
 //!
@@ -37,6 +40,12 @@
 //! there are is up to everybody who publishes. The standards set no limit here
 //! either. What happens at the limit of this implementation is in
 //! [`broker::retain`](crate::broker::retain).
+//!
+//! # The connections
+//!
+//! Every network connection takes a file descriptor and two tasks, whether or
+//! not anything is said on it. The numbers belong to the listeners; the broker
+//! core knows of no connections.
 
 /// The most properties in one property block unless set otherwise: 256.
 ///
@@ -137,10 +146,41 @@ pub const DEFAULT_MAX_STORED_SESSIONS: usize = 1000;
 /// 1500 messages.
 pub const DEFAULT_MAX_STORED_BYTES: usize = 256 * 1024 * 1024;
 
-/// What the broker keeps in its sessions at most
-/// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
-/// The first four limits are for each client, and the last two for all clients
-/// together that are away.
+/// How many subscriptions a session may have unless set otherwise: 4096.
+///
+/// A program that shows the whole home and subscribes to every single thing
+/// needs ten for each of two hundred devices, 2000. This is twice that. With
+/// every message the broker looks at every subscription, so an endless number
+/// would be felt by everybody.
+pub const DEFAULT_MAX_SUBSCRIPTIONS: usize = 4096;
+
+/// How much memory the subscriptions of a session may take unless set otherwise:
+/// 1 MiB.
+///
+/// A topic filter can have 65 535 bytes, and 4096 of these would be 256 MiB for
+/// one client. With 1 MiB they can have 190 bytes each, which is far more than
+/// topics have.
+pub const DEFAULT_MAX_SUBSCRIPTION_BYTES: usize = 1024 * 1024;
+
+/// How many messages at `QoS` 2 a client may leave unreleased unless set
+/// otherwise: 65 535, as many as there are packet identifiers.
+///
+/// Of each the broker keeps the packet identifier from the PUBLISH to the PUBREL,
+/// in memory and on disk. That is two bytes: 128 KiB for a client that leaves all
+/// of them, where the messages that wait for one may take 16 MiB. A lower number
+/// has to be told to the clients (5.0 §3.2.2.3.3), and those of version 3.1.1
+/// cannot be told; some of them send everything they have at once, and would lose
+/// their connection for it. A home gains little by that, so this is the number a
+/// client may count on when it is told nothing. Whoever wants a lower one leaves
+/// enough for a round trip on the network: 1000, for example.
+pub const DEFAULT_RECEIVE_MAXIMUM: u16 = u16::MAX;
+
+/// What the broker keeps in its sessions at most.
+///
+/// It is told with
+/// [`Broker::set_session_limits`](crate::broker::Broker::set_session_limits).
+/// The limits on what is stored are for all clients together that are away, and
+/// the others for each client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionLimits {
     /// The most messages at `QoS` 1 and 2 that are under way to the client at a
@@ -168,6 +208,20 @@ pub struct SessionLimits {
     /// those that were under way when the client left among them. Above it the
     /// session ends that takes the most.
     pub max_stored_bytes: usize,
+    /// The most subscriptions a session has. One more is refused, with 0x97,
+    /// Quota exceeded (5.0 §3.9.3), or 0x80, Failure (3.1.1 §3.9.3).
+    pub max_subscriptions: usize,
+    /// The most memory these take together, in bytes: 32 for each, its topic
+    /// filter, and 32 for the allocation of that.
+    pub max_subscription_bytes: usize,
+    /// The most messages at `QoS` 2 a client leaves unreleased on one
+    /// connection (Receive Maximum, 5.0 §3.2.2.3.3). Its connection ends with one
+    /// more, with 0x93, Receive Maximum exceeded (5.0 §3.3.4), or without a
+    /// packet (3.1.1 §4.8). 0 is taken as 1.
+    ///
+    /// Whoever drives the broker core tells the client: the listeners do, with
+    /// the CONNACK.
+    pub receive_maximum: u16,
 }
 
 impl SessionLimits {
@@ -179,6 +233,9 @@ impl SessionLimits {
         max_waiting_bytes: DEFAULT_MAX_WAITING_BYTES,
         max_stored_sessions: DEFAULT_MAX_STORED_SESSIONS,
         max_stored_bytes: DEFAULT_MAX_STORED_BYTES,
+        max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
+        max_subscription_bytes: DEFAULT_MAX_SUBSCRIPTION_BYTES,
+        receive_maximum: DEFAULT_RECEIVE_MAXIMUM,
     };
 }
 
@@ -203,8 +260,10 @@ pub const DEFAULT_MAX_RETAINED_MESSAGES: usize = DEFAULT_MAX_WAITING_MESSAGES;
 /// room for the last picture of a camera.
 pub const DEFAULT_MAX_RETAINED_BYTES: usize = DEFAULT_MAX_WAITING_BYTES;
 
-/// How many retained messages the broker keeps at most
-/// ([`Broker::set_retained_limits`](crate::broker::Broker::set_retained_limits)).
+/// How many retained messages the broker keeps at most.
+///
+/// It is told with
+/// [`Broker::set_retained_limits`](crate::broker::Broker::set_retained_limits).
 /// What happens at the limit is in [`broker::retain`](crate::broker::retain).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetainedLimits {
@@ -226,6 +285,46 @@ impl RetainedLimits {
 }
 
 impl Default for RetainedLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How many network connections there are at a time unless set otherwise: 512.
+///
+/// Two hundred devices have one each, and once more when they have lost it and
+/// the server has not noticed; a hundred are left for the apps. Linux gives a
+/// program 1024 file descriptors unless it asks for more (`RLIMIT_NOFILE`), and
+/// the hub needs some of them for other things.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 512;
+
+/// How many of them come from one address unless set otherwise: 256, half of all.
+///
+/// Whatever one device does, there is room for the others. It is not less because
+/// a whole home can have one address: behind a second router, or when the hub runs
+/// in a container.
+pub const DEFAULT_MAX_CONNECTIONS_PER_ADDRESS: usize = DEFAULT_MAX_CONNECTIONS / 2;
+
+/// How many network connections the listeners of a server have at a time, all of
+/// them together. What happens above that is said at
+/// `runtime::Server::with_max_connections`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConnectionLimits {
+    /// The most connections. 0 is taken as 1.
+    pub max_connections: usize,
+    /// The most connections from one address. 0 is taken as 1.
+    pub max_per_address: usize,
+}
+
+impl ConnectionLimits {
+    /// The limits of a server that has not been given others.
+    pub const DEFAULT: Self = Self {
+        max_connections: DEFAULT_MAX_CONNECTIONS,
+        max_per_address: DEFAULT_MAX_CONNECTIONS_PER_ADDRESS,
+    };
+}
+
+impl Default for ConnectionLimits {
     fn default() -> Self {
         Self::DEFAULT
     }

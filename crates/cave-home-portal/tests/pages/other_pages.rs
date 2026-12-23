@@ -107,6 +107,44 @@ fn a_wrong_entry_says_what_to_do_and_keeps_the_name() -> TestResult {
     Ok(())
 }
 
+/// The browser shows nothing but that it waits for an answer then. So the page
+/// says it before.
+#[test]
+fn a_wrong_entry_after_some_others_says_that_the_next_one_can_take_longer() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let entry = Entry::WrongAgain { name: "home" };
+        let page = html::document(&pages(&theme, lang).sign_in(entry))?;
+        let message = message(&page).ok_or("no message")?;
+        let [wrong, slow] = [words::WRONG_ENTRY, words::SLOW_ENTRY].map(|says| says.text(lang));
+        assert_eq!(message.words(), format!("{wrong} {slow}"));
+        let password = field(&page, serving::field::PASSWORD)?;
+        assert_eq!(password.get("aria-describedby"), message.get("id"));
+        assert_eq!(password.get("aria-invalid"), Some("true"));
+    }
+    Ok(())
+}
+
+/// Nobody has looked at the password. A browser that keeps nothing never gets
+/// any further, and only its owner can change that.
+#[test]
+fn an_entry_that_did_not_arrive_as_it_should_says_what_to_try() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        for (entry, says) in [
+            (Entry::Failed { name: "home" }, words::FAILED),
+            (Entry::NoCookie { name: "home" }, words::NO_COOKIE_ENTRY),
+        ] {
+            let page = html::document(&pages(&theme, lang).sign_in(entry))?;
+            let message = message(&page).ok_or("no message")?;
+            assert_eq!(message.words(), says.text(lang));
+            let password = field(&page, serving::field::PASSWORD)?;
+            assert_eq!(password.get("aria-invalid"), None);
+        }
+    }
+    Ok(())
+}
+
 /// The entry was not looked at, so no field says that something is wrong with
 /// it.
 #[test]
@@ -160,7 +198,7 @@ fn a_problem_has_a_name_a_next_step_and_a_way_back() -> TestResult {
 #[test]
 fn a_problem_is_answered_as_one() {
     let numbers = Problem::ALL.map(Problem::status);
-    assert_eq!(numbers, [404, 403, 404, 503, 500]);
+    assert_eq!(numbers, [404, 403, 404, 503, 503, 404, 409, 422, 500]);
 }
 
 #[test]

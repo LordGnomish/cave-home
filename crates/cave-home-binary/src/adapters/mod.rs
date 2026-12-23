@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Everything that brings devices and services into the home: how each adapter
+//! reads its section of `configuration.yaml`, how it starts and stops, and in
+//! which order.
+//!
+//! **An adapter is entered here**, with an [`Adapter`] in a file of its own and a
+//! line in [`ALL`]. What a person writes for it stands in a page of its own below
+//! `docs/devices/`. Everything else is the same for all of them:
+//!
+//! - They start one after the other, before the rules and the page: whoever
+//!   follows what happens first, then who is there, then the devices. The next one
+//!   waits for it, so that the rules find everything there is, but not longer than
+//!   its time ([`Patience`]). None of them waits for a bridge that is away.
+//! - One that cannot start is a line in the log, and the others go on. If it may
+//!   work later ([`NotNow::Later`]), it is tried again, with pauses that grow up
+//!   to [`LONGEST_PAUSE`].
+//! - They stop the other way round, before the home does. What one of them has not
+//!   done in its time is left.
+
+mod energy;
+mod esphome;
+mod evcc;
+mod forecast;
+mod history;
+mod house;
+mod hue;
+mod knx;
+mod messages;
+mod opendtu;
+mod presence;
+mod sunspec;
+mod tasmota;
+mod vacuums;
+
+use crate::Component;
+use crate::configuration::{HomeSettings, Reading};
+use crate::log::log_line;
+use crate::messaging::Clients;
+use cave_home_configuration::Configuration;
+use cave_home_hub::{BoxFuture, Home};
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout_at};
+
+/// Every adapter, in the order in which they start.
+const ALL: &[Entry] = &[
+    entry::<history::History>(),
+    entry::<presence::WhoIsThere>(),
+    entry::<tasmota::Tasmota>(),
+    entry::<hue::Hue>(),
+    entry::<knx::Knx>(),
+    entry::<sunspec::Inverters>(),
+    entry::<evcc::Wallboxes>(),
+    entry::<opendtu::Microinverters>(),
+    entry::<esphome::Esphome>(),
+    entry::<vacuums::Robots>(),
+    // These two look at the sensors of all the others.
+    entry::<forecast::Forecast>(),
+    entry::<energy::Balance>(),
+    entry::<messages::Messages>(),
+];
+
+/// How long the home waits for one adapter, at its start and at its stop. Each of
+/// them has pauses of its own that are shorter.
+const EACH: Duration = Duration::from_secs(10);
+
+/// How long it waits for all of them. The system that has started the home ends it
+/// a minute after it has asked it to stop, and by then everything has to be saved.
+const TOGETHER: Duration = Duration::from_secs(20);
+
+/// What one of them gets also when others have taken all of that.
+const AT_LEAST: Duration = Duration::from_secs(1);
+
+/// The pause before an adapter that could not start is tried again. The next one
+/// is twice as long.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+
+/// A part of the home that brings something into it.
+trait Adapter: 'static {
+    /// What the log calls it: `your KNX installation`.
+    const NAME: &'static str;
+
+    /// Without this part of the plan ([`crate::bootstrap`]) it does not start.
+    const COMPONENT: Component = Component::Integrations;
+
+    /// What stands in its sections.
+    type Settings: Send + Sync + 'static;
+
+    /// It while it runs.
+    type Running: Send + 'static;
+
+    /// Reads its sections. `None` is a home without it.
+    fn read(reading: &mut Reading, home: &HomeSettings) -> Option<Self::Settings>;
+
+    /// Starts it. It does not wait for a device that is away: that is for the
+    /// adapter to do while it runs.
+    fn start(
+        settings: &Self::Settings,
+        with: &With,
+    ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
+
+    fn stop(running: Self::Running) -> impl Future<Output = ()> + Send;
+}
+
+/// Why an adapter does not run.
+#[derive(Debug)]
+pub enum NotNow {
+    /// It never will as things are, for this reason.
+    Never(String),
+    /// It is to be tried again. The reason is told once, if there is one: that
+    /// nobody has paired a bridge yet is none.
+    Later(Option<String>),
+}
+
+/// What an adapter is started with.
+pub struct With {
+    pub home: Home,
+    /// The data folder.
+    pub folder: PathBuf,
+    /// The way to the devices that speak MQTT, if this node has one.
+    pub devices: Option<Clients>,
+    /// The address of this computer for the phones of the family.
+    pub address: String,
+    /// It takes the secrets out of what is told.
+    pub hiding: Arc<Configuration>,
+}
+
+/// An adapter in the list of all of them.
+struct Entry {
+    component: Component,
+    read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
+}
+
+const fn entry<A: Adapter>() -> Entry {
+    Entry {
+        component: A::COMPONENT,
+        read: |reading, home| {
+            let settings = A::read(reading, home)?;
+            Some(Box::new(Ready::<A> {
+                settings,
+                running: None,
+            }))
+        },
+    }
+}
+
+/// An adapter that has read its sections, whichever it is.
+pub trait Part: Send {
+    fn name(&self) -> &'static str;
+    fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
+    /// Does nothing if it does not run.
+    fn stop(&mut self) -> BoxFuture<'_, ()>;
+}
+
+struct Ready<A: Adapter> {
+    settings: A::Settings,
+    running: Option<A::Running>,
+}
+
+impl<A: Adapter> Part for Ready<A> {
+    fn name(&self) -> &'static str {
+        A::NAME
+    }
+
+    fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
+        Box::pin(async {
+            self.running = Some(A::start(&self.settings, with).await?);
+            Ok(())
+        })
+    }
+
+    fn stop(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async {
+            if let Some(running) = self.running.take() {
+                A::stop(running).await;
+            }
+        })
+    }
+}
+
+/// Has every adapter read its sections, those of parts that `is_there` does not
+/// know as well: what is wrong is wrong. Returns those that this home has, in the
+/// order in which they start.
+pub fn read(
+    reading: &mut Reading,
+    home: &HomeSettings,
+    is_there: impl Fn(Component) -> bool,
+) -> Vec<Box<dyn Part>> {
+    let mut parts = Vec::new();
+    for entry in ALL {
+        let part = (entry.read)(reading, home);
+        parts.extend(part.filter(|_| is_there(entry.component)));
+    }
+    parts
+}
+
+/// The adapters of a home that runs.
+#[derive(Default)]
+pub struct Adapters(Vec<Running>);
+
+struct Running {
+    name: &'static str,
+    /// Used to end it.
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+/// The time the adapters have at the start of the home or at its stop.
+struct Patience(Instant);
+
+impl Patience {
+    /// It begins now.
+    fn begin() -> Self {
+        Self(Instant::now() + TOGETHER)
+    }
+
+    /// Until when the next one has time.
+    fn next(&self) -> Instant {
+        let now = Instant::now();
+        self.0.min(now + EACH).max(now + AT_LEAST)
+    }
+}
+
+impl Adapters {
+    /// Starts `parts`, one after the other.
+    pub async fn start(parts: Vec<Box<dyn Part>>, with: With) -> Self {
+        let (with, patience) = (Arc::new(with), Patience::begin());
+        let mut adapters = Self::default();
+        for part in parts {
+            let (stop, stopped) = oneshot::channel();
+            let (tried, first) = oneshot::channel();
+            let name = part.name();
+            let task = tokio::spawn(look_after(part, with.clone(), stopped, tried));
+            adapters.0.push(Running { name, stop, task });
+            // Whatever has come of it, the next one can start.
+            let _ = timeout_at(patience.next(), first).await;
+        }
+        adapters
+    }
+
+    /// Stops them, the last one first, and waits until none of them runs any
+    /// more, or has had its time.
+    pub async fn stop(self) {
+        let patience = Patience::begin();
+        for Running {
+            name,
+            stop,
+            mut task,
+        } in self.0.into_iter().rev()
+        {
+            let _ = stop.send(());
+            if timeout_at(patience.next(), &mut task).await.is_err() {
+                log_line(&format!("{name} did not end in time, and is left as it is"));
+                task.abort();
+            }
+        }
+    }
+}
+
+/// Has `part` run from now on until somebody says `stop`. It says when it has
+/// `tried` to start for the first time.
+async fn look_after(
+    mut part: Box<dyn Part>,
+    with: Arc<With>,
+    mut stop: oneshot::Receiver<()>,
+    tried: oneshot::Sender<()>,
+) {
+    let mut tried = Some(tried);
+    let mut pause = FIRST_PAUSE;
+    let mut told = None;
+    loop {
+        let started = part.start(&with).await;
+        if let Some(line) = about(part.name(), &started, &mut told) {
+            log_line(&with.hiding.without_secrets(&line));
+        }
+        if let Some(tried) = tried.take() {
+            let _ = tried.send(());
+        }
+        match started {
+            Ok(()) => break,
+            Err(NotNow::Never(_)) => return,
+            Err(NotNow::Later(_)) => {}
+        }
+        tokio::select! {
+            _ = &mut stop => return,
+            () = sleep(pause) => pause = (pause * 2).min(LONGEST_PAUSE),
+        }
+    }
+    let _ = stop.await;
+    part.stop().await;
+}
+
+/// The line about the adapter `name` when it has `started`, or has not, if there
+/// is something new to say. `told` is the reason that somebody has read last.
+fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) -> Option<String> {
+    match started {
+        Ok(()) => told.take().map(|_| format!("{name} works now")),
+        Err(NotNow::Never(why)) => Some(format!("your home starts without {name}: {why}")),
+        Err(NotNow::Later(None)) => None,
+        Err(NotNow::Later(Some(why))) => {
+            let before = told.replace(why.clone());
+            (before.as_ref() != Some(why))
+                .then(|| format!("your home starts without {name}, and tries it again: {why}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_hub::HomeConfig;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, PoisonError};
+    use tokio::time::advance;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What has happened, and when, in seconds from the start of the test.
+    #[derive(Clone)]
+    struct Diary {
+        begin: Instant,
+        lines: Arc<Mutex<Vec<(u64, String)>>>,
+    }
+
+    impl Diary {
+        fn new() -> Self {
+            Self {
+                begin: Instant::now(),
+                lines: Arc::default(),
+            }
+        }
+
+        fn note(&self, what: &str) {
+            let line = (self.begin.elapsed().as_secs(), what.to_owned());
+            let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+            lines.push(line);
+        }
+
+        fn take(&self) -> Vec<(u64, String)> {
+            let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut lines)
+        }
+    }
+
+    /// A part that does what a test wants.
+    struct Actor {
+        name: &'static str,
+        diary: Diary,
+        /// What comes of each start, the last one first. None is a good one.
+        starts: Vec<NotNow>,
+        /// How long a start and a stop take.
+        slow: Duration,
+        runs: bool,
+    }
+
+    impl Part for Actor {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn start<'p>(&'p mut self, _: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
+            Box::pin(async {
+                self.diary.note(&format!("{} tries", self.name));
+                sleep(self.slow).await;
+                self.starts.pop().map_or(Ok(()), Err)?;
+                self.diary.note(&format!("{} runs", self.name));
+                self.runs = true;
+                Ok(())
+            })
+        }
+
+        fn stop(&mut self) -> BoxFuture<'_, ()> {
+            Box::pin(async {
+                assert!(self.runs, "{} was never started", self.name);
+                self.diary.note(&format!("{} stops", self.name));
+                sleep(self.slow).await;
+                self.diary.note(&format!("{} has stopped", self.name));
+            })
+        }
+    }
+
+    /// A home in a folder of its own, which is removed when the test is over.
+    struct Place(With);
+
+    impl Place {
+        fn new() -> Result<Self, Box<dyn std::error::Error>> {
+            /// Tells the folders of one test process apart.
+            static NUMBER: AtomicU32 = AtomicU32::new(0);
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let name = format!("cave-home-adapters-{}-{number}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&folder);
+            let data_dir = folder.clone();
+            Ok(Self(With {
+                home: Home::start(HomeConfig { data_dir })?,
+                folder,
+                devices: None,
+                address: String::new(),
+                hiding: Arc::default(),
+            }))
+        }
+
+        fn with(&self) -> With {
+            With {
+                home: self.0.home.clone(),
+                folder: self.0.folder.clone(),
+                devices: None,
+                address: String::new(),
+                hiding: Arc::default(),
+            }
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0.folder);
+        }
+    }
+
+    fn actor(name: &'static str, diary: &Diary) -> Actor {
+        Actor {
+            name,
+            diary: diary.clone(),
+            starts: Vec::new(),
+            slow: Duration::ZERO,
+            runs: false,
+        }
+    }
+
+    fn expect(diary: &Diary, expected: &[(u64, &str)]) {
+        let lines = diary.take();
+        let lines: Vec<(u64, &str)> = lines.iter().map(|(at, what)| (*at, &**what)).collect();
+        assert_eq!(lines, expected);
+    }
+
+    /// It is tried every minute, and nobody wants to read that every minute.
+    #[test]
+    fn a_reason_is_told_once_and_that_it_works_to_whoever_has_read_it() {
+        let later = |why: &str| Err(NotNow::Later(Some(why.to_owned())));
+        let without =
+            |why: &str| format!("your home starts without your bridge, and tries it again: {why}");
+        let works = || "your bridge works now".to_owned();
+        let mut told = None;
+        for (started, expected) in [
+            // Nobody has paired one yet.
+            (Err(NotNow::Later(None)), None),
+            (Ok(()), None),
+            (later("it is away"), Some(without("it is away"))),
+            (later("it is away"), None),
+            (later("it is new"), Some(without("it is new"))),
+            (Ok(()), Some(works())),
+            (Ok(()), None),
+            (later("it is new"), Some(without("it is new"))),
+            (
+                Err(NotNow::Never("it is a toaster".to_owned())),
+                Some("your home starts without your bridge: it is a toaster".to_owned()),
+            ),
+        ] {
+            assert_eq!(about("your bridge", &started, &mut told), expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn they_start_one_after_the_other_and_stop_the_other_way_round() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let slow = Duration::from_secs(2);
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                slow,
+                ..actor("a", &diary)
+            }),
+            Box::new(actor("b", &diary)),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        expect(
+            &diary,
+            &[(0, "a tries"), (2, "a runs"), (2, "b tries"), (2, "b runs")],
+        );
+        adapters.stop().await;
+        expect(
+            &diary,
+            &[
+                (2, "b stops"),
+                (2, "b has stopped"),
+                (2, "a stops"),
+                (4, "a has stopped"),
+            ],
+        );
+        Ok(())
+    }
+
+    /// A bridge that does not answer holds up nobody, and one that cannot start
+    /// is asked again with pauses that grow.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_cannot_start_stops_no_other_and_is_tried_again() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let later = || NotNow::Later(Some("the port is taken".to_owned()));
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                slow: Duration::from_secs(60),
+                ..actor("slow", &diary)
+            }),
+            Box::new(Actor {
+                starts: vec![NotNow::Never("no such thing".to_owned())],
+                ..actor("never", &diary)
+            }),
+            Box::new(Actor {
+                starts: vec![NotNow::Later(None), later(), later(), later()],
+                ..actor("later", &diary)
+            }),
+            Box::new(actor("last", &diary)),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        // It has waited for the first one as long as it waits for anybody.
+        expect(
+            &diary,
+            &[
+                (0, "slow tries"),
+                (10, "never tries"),
+                (10, "later tries"),
+                (10, "last tries"),
+                (10, "last runs"),
+            ],
+        );
+        for _ in 0..30 {
+            advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+        expect(
+            &diary,
+            &[
+                (11, "later tries"),
+                (13, "later tries"),
+                (17, "later tries"),
+                (25, "later tries"),
+                (25, "later runs"),
+            ],
+        );
+        // The slow one is still at its start: it gets its time, and no more.
+        adapters.stop().await;
+        let lines = diary.take();
+        let lines: Vec<&str> = lines.iter().map(|(_, what)| &**what).collect();
+        assert_eq!(
+            lines,
+            [
+                "last stops",
+                "last has stopped",
+                "later stops",
+                "later has stopped"
+            ]
+        );
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_pauses_do_not_grow_without_end() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let starts = (0..12).map(|_| NotNow::Later(None)).collect();
+        let parts: Vec<Box<dyn Part>> = vec![Box::new(Actor {
+            starts,
+            ..actor("a", &diary)
+        })];
+        let adapters = Adapters::start(parts, place.with()).await;
+        for _ in 0..600 {
+            advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+        let tries: Vec<u64> = diary.take().iter().map(|(at, _)| *at).collect();
+        let pauses: Vec<u64> = tries.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60, 0]);
+        // One that waits for its next try is not waited for.
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed(), Duration::ZERO);
+        Ok(())
+    }
+
+    /// After a power cut the router is not there yet, and five of them ask it for
+    /// something. And the system does not wait for more than a minute when the
+    /// home is to stop.
+    #[tokio::test(start_paused = true)]
+    async fn many_that_are_slow_have_a_time_together() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = (0..5)
+            .map(|_| {
+                let slow = Duration::from_secs(40);
+                Box::new(Actor {
+                    slow,
+                    ..actor("slow", &diary)
+                }) as Box<dyn Part>
+            })
+            .collect();
+        let adapters = Adapters::start(parts, place.with()).await;
+        let tries = [0, 10, 20, 21, 22].map(|at| (at, "slow tries"));
+        expect(&diary, &tries);
+        assert_eq!(diary.begin.elapsed().as_secs(), 23);
+        // All of them run in the end.
+        sleep(Duration::from_secs(60)).await;
+        diary.take();
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed().as_secs(), 23);
+        let stops = [83, 93, 103, 104, 105].map(|at| (at, "slow stops"));
+        expect(&diary, &stops);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_does_not_wait_for_ever() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(actor("a", &diary)),
+            Box::new(Actor {
+                slow: Duration::from_millis(2900),
+                ..actor("b", &diary)
+            }),
+        ];
+        let mut adapters = Adapters::start(parts, place.with()).await;
+        // From now on it hangs.
+        let hangs = tokio::spawn(std::future::pending::<()>());
+        let before = std::mem::replace(&mut adapters.0[1].task, hangs);
+        diary.take();
+        let begin = Instant::now();
+        adapters.stop().await;
+        assert_eq!(begin.elapsed(), EACH);
+        let lines = diary.take();
+        assert!(
+            lines.iter().any(|(_, line)| line == "a has stopped"),
+            "{lines:?}"
+        );
+        before.await?;
+        Ok(())
+    }
+}

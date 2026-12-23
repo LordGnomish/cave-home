@@ -5,7 +5,15 @@
 //! is at home and when, and is not for it: a line says what has happened and
 //! which client it is about, without a topic, a payload or a user name.
 
+use crate::storage::Found;
 use std::fmt::{self, Display, Formatter};
+use std::io;
+use std::net::IpAddr;
+
+tokio::task_local! {
+    /// The address the connection comes from that a task serves.
+    pub(super) static FROM: IpAddr;
+}
 
 /// As much of a client identifier as is written, in characters. A server has
 /// to take identifiers of up to 23 (5.0 and 3.1.1 `[MQTT-3.1.3-5]`), and
@@ -29,6 +37,103 @@ pub(super) fn no_room_for_retained(client_id: &str) {
         client = %Client(client_id),
         "too many retained messages are kept: there was no room for one of this client, \
          and there is none for new topics until others are removed"
+    );
+}
+
+/// There are as many connections as the server takes.
+pub(super) fn too_many_connections(limit: usize) {
+    tracing::warn!(
+        limit,
+        "as many devices are connected as your home takes: others are turned away until some leave"
+    );
+}
+
+/// There are as many connections from `address` as the server takes.
+pub(super) fn too_many_from(address: IpAddr, limit: usize) {
+    tracing::warn!(
+        %address,
+        limit,
+        "as many devices are connected from one address as your home takes: others from there \
+         are turned away until some leave"
+    );
+}
+
+/// What there was on disk when the server was started. Nothing is said when that
+/// is what one expects.
+pub(super) fn found(file: &str, found: &Found) {
+    match found {
+        Found::Nothing | Found::Whole => {}
+        Found::CutOff => tracing::warn!(
+            file,
+            "the end of what was saved is damaged, most likely because the power failed: \
+             what your devices have said in the last minutes before that may be missing"
+        ),
+        Found::Damaged {
+            kept_as: Some(kept_as),
+        } => tracing::warn!(
+            file,
+            kept_as,
+            "a part of what was saved is damaged: what your devices have said after that is \
+             missing until they say it again, and the old file has been kept"
+        ),
+        Found::Damaged { kept_as: None } => tracing::warn!(
+            file,
+            "a part of what was saved is damaged: what your devices have said after that is \
+             missing until they say it again"
+        ),
+        Found::Unreadable {
+            error,
+            kept_as: Some(kept_as),
+        } => tracing::warn!(
+            file,
+            kept_as,
+            %error,
+            "what your devices have said before the restart could not be read: your home \
+             starts without it, and the old file has been kept"
+        ),
+        Found::Unreadable {
+            error,
+            kept_as: None,
+        } => tracing::warn!(
+            file,
+            %error,
+            "what your devices have said before the restart could not be read: your home \
+             starts without it"
+        ),
+    }
+}
+
+/// The disk has failed for the first time.
+pub(super) fn cannot_be_saved(file: &str, error: &io::Error) {
+    tracing::warn!(
+        file,
+        %error,
+        "what your devices say cannot be saved at the moment: your home goes on and tries \
+         again, but after a restart it would not know what has happened since"
+    );
+}
+
+/// The disk works again.
+pub(super) fn saved_again() {
+    tracing::info!("what your devices say is saved again");
+}
+
+/// The server has been stopped, and the disk is not done.
+pub(super) fn not_saved_in_time() {
+    tracing::warn!(
+        "saving what your devices have said takes too long: after the restart the last \
+         minutes may be missing"
+    );
+}
+
+/// A device was not let in. What it has said is in no line: a password with one
+/// wrong letter is nearly the right one, and the user name may be the password
+/// in the wrong field.
+pub(super) fn not_let_in() {
+    let address = FROM.try_with(|address| format!(" at {}", address.to_canonical()));
+    tracing::warn!(
+        "a device{} could not sign in to your home: its user name or its password is wrong",
+        address.unwrap_or_default()
     );
 }
 

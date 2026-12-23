@@ -2,7 +2,7 @@
 //! The services of `climate` (`components/climate/__init__.py` of Home
 //! Assistant 2026.5.2).
 
-use crate::support::{OneDevice, TestResult};
+use crate::support::{OneDevice, TestResult, add, attributes, call, entity, notes, room};
 use cave_home_hub::command::{Climate, Command, HvacMode, Percent, Temperature};
 use cave_home_hub::feature::climate::{
     FAN_MODE, PRESET_MODE, SWING_HORIZONTAL_MODE, SWING_MODE, TARGET_HUMIDITY, TARGET_TEMPERATURE,
@@ -306,6 +306,85 @@ async fn a_service_is_for_what_the_device_has_said_it_can_do() -> TestResult {
     Ok(())
 }
 
+/// One of two has no temperature to set, or no single one. That is an error
+/// before anybody is asked, and the other one is not either.
+#[tokio::test]
+async fn nobody_is_asked_if_one_that_is_named_cannot_do_it() -> TestResult {
+    let mut heater = OneDevice::new("climate")?;
+    heater.says("heat", &json!({ "supported_features": TARGET_TEMPERATURE }))?;
+    let (control, mut others) = notes();
+    let air = heater
+        .home
+        .add_entity(entity("climate", "2", "Air"), control)?;
+    for can in [FAN_MODE, TARGET_TEMPERATURE_RANGE] {
+        let looks = attributes([("supported_features", json!(can))]);
+        heater.home.report(&air, "fan_only", looks)?;
+        let data = json!({ "entity_id": [heater.id, air], "temperature": 20 });
+        let answer = call(&heater.home, "climate.set_temperature", data).await;
+        let error = answer.err().ok_or("it was not refused")?;
+        assert_eq!(error.to_string(), "climate.air: the device cannot do that");
+        assert!(heater.asked.try_recv().is_err(), "{can}");
+        assert!(others.try_recv().is_err(), "{can}");
+    }
+    Ok(())
+}
+
+/// In the living room are a heater and an air conditioner that keeps between
+/// two temperatures, from 18 on. Whoever wants 16 there for the night means the
+/// heater.
+#[tokio::test]
+async fn what_takes_no_single_temperature_is_left_out_of_a_room() -> TestResult {
+    let (_scratch, home) = room("living_room")?;
+    let looks = json!({ "supported_features": TARGET_TEMPERATURE, "min_temp": 5, "max_temp": 30 });
+    let (heater, mut asked) = add(&home, "climate.heater", "heat", &looks)?;
+    let looks =
+        json!({ "supported_features": TARGET_TEMPERATURE_RANGE, "min_temp": 18, "max_temp": 30 });
+    let (cooler, mut other) = add(&home, "climate.cooler", "heat_cool", &looks)?;
+    for degrees in [21.0, 16.0] {
+        let data = json!({ "area_id": "living_room", "temperature": degrees });
+        call(&home, "climate.set_temperature", data).await?;
+        assert_eq!(asked.try_recv()?, Command::Climate(to(degrees, None)));
+        assert!(other.try_recv().is_err());
+        // By its name it is an error, and not one about the degrees.
+        let data = json!({ "entity_id": cooler, "temperature": degrees });
+        let answer = call(&home, "climate.set_temperature", data).await;
+        let said = answer.err().map(|error| error.to_string());
+        let cannot = "climate.cooler: the device cannot do that";
+        assert_eq!(said.as_deref(), Some(cannot), "{degrees}");
+    }
+    // The other way round.
+    let data = json!({ "area_id": "living_room", "target_temp_low": 19, "target_temp_high": 29 });
+    call(&home, "climate.set_temperature", data).await?;
+    assert_eq!(other.try_recv()?, Command::Climate(between(19.0, 29.0)));
+    assert!(asked.try_recv().is_err());
+    // One that takes a temperature, and not this one, is meant as well.
+    let data = json!({ "area_id": "living_room", "temperature": 31 });
+    let answer = call(&home, "climate.set_temperature", data).await;
+    let said = answer.err().map(|error| error.to_string());
+    let beyond = format!("{heater}: the device takes 5 to 30 for `temperature`");
+    assert_eq!(said, Some(beyond));
+    Ok(())
+}
+
+/// A heater that has never said which modes it has does not have this one.
+#[tokio::test]
+async fn what_has_no_modes_is_left_out_of_a_room() -> TestResult {
+    let (_scratch, home) = room("bedroom")?;
+    let looks = json!({ "hvac_modes": ["off", "cool"] });
+    let (_, mut asked) = add(&home, "climate.cooler", "off", &looks)?;
+    let looks = json!({ "supported_features": TARGET_TEMPERATURE });
+    let (heater, mut other) = add(&home, "climate.heater", "heat", &looks)?;
+    let cool = json!({ "area_id": "bedroom", "hvac_mode": "cool" });
+    call(&home, "climate.set_hvac_mode", cool).await?;
+    let expected = Command::Climate(Climate::Mode(HvacMode::Cool));
+    assert_eq!(asked.try_recv()?, expected);
+    assert!(other.try_recv().is_err());
+    let cool = json!({ "entity_id": heater, "hvac_mode": "cool" });
+    let answer = call(&home, "climate.set_hvac_mode", cool).await;
+    assert!(answer.is_err(), "{answer:?}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_device_without_limits_has_the_usual_ones() -> TestResult {
     let mut heater = OneDevice::new("climate")?;
@@ -340,6 +419,7 @@ async fn a_device_goes_on_in_a_mode_it_has() -> TestResult {
     for (modes, expected) in [
         (json!(["off", "dry"]), Some(HvacMode::Dry)),
         (json!(["cool", "off"]), Some(HvacMode::Cool)),
+        (json!(["fan_only", "off"]), Some(HvacMode::FanOnly)),
         (
             json!(["off", "cool", "heat", "heat_cool"]),
             Some(HvacMode::HeatCool),

@@ -167,7 +167,7 @@ mod tests {
         i.current_soc = 80.0;
         let p = plan(i)?;
         assert_eq!(p.outcome, PlanOutcome::AlreadyMet);
-        assert_eq!(p.energy_needed_kwh, 0.0);
+        assert!(p.energy_needed_kwh.abs() < f64::EPSILON);
 
         i.current_soc = 90.0;
         assert_eq!(plan(i)?.outcome, PlanOutcome::AlreadyMet);
@@ -180,7 +180,7 @@ mod tests {
         let p = plan(base())?;
         assert_eq!(p.outcome, PlanOutcome::SunWillMakeIt);
         assert!((p.energy_needed_kwh - 18.0).abs() < 1e-9);
-        assert_eq!(p.grid_topup_kwh, 0.0);
+        assert!(p.grid_topup_kwh.abs() < f64::EPSILON);
         Ok(())
     }
 

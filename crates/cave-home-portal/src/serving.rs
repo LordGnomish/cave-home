@@ -5,25 +5,53 @@
 //! | request | answer |
 //! |---|---|
 //! | `GET` [`HOME`] | [`Pages::home`], with [`PAGE_HEADERS`] |
-//! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or [`Pages::problem`] with [`Problem::status`] |
-//! | `GET` [`EVENTS`] | the events of [`crate::live`], with [`EVENT_HEADERS`] |
+//! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or what is below for a form that leads to nothing |
+//! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
+//! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
+//! | `GET` [`Address::Room`] | [`Pages::room`], with [`PAGE_HEADERS`] |
+//! | `POST` [`Address::Room`] with the fields of [`ACTION`] | `303 See Other` to the same address, or as for [`ACTION`] |
+//! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], and [`field::TOKEN`] | the same, for everything in the home or in the room |
+//! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
+//! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
+//! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
+//! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
+//! | `GET` [`Address::events`] | the events for that page |
 //! | `GET` [`SIGN_IN`] | [`Pages::sign_in`], with [`PAGE_HEADERS`] |
-//! | `POST` [`SIGN_IN`] with [`field::NAME`], [`field::PASSWORD`], [`field::TOKEN`] | `303 See Other` to [`HOME`], or [`Pages::sign_in`] again |
+//! | `POST` [`SIGN_IN`] with [`field::NAME`], [`field::PASSWORD`], [`field::TOKEN`] | `303 See Other` to [`HOME`], or back to [`SIGN_IN`], where [`Pages::sign_in`] says once what was wrong |
 //! | `GET` of an address [`file()`] knows | the file, with [`File::headers`]; without a sign-in, the page for signing in needs them too |
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
-//! Other`, from [`HOME`], [`ACTION`] and [`EVENTS`] alike: the script of the
-//! page follows and opens the sign-in. It makes no difference whether a form
-//! comes from the script or from the browser itself; the answer is the same.
+//! Other`, from [`HOME`], [`ACTION`], [`EVENTS`] and every [`Address`] alike:
+//! the script of the page follows and opens the sign-in.
 //!
+//! No page is the answer to a form that a browser sends by itself: nobody could
+//! go back to it later, because the browser would have to send the form once
+//! more. When it leads to nothing the answer is `303 See Other` to the page the
+//! form is from, at [`Problem::place`] if there is one, and that page says once
+//! why ([`Pages::refused`]). There is one exception. A browser that keeps no
+//! cookies cannot be told on the next page why it is not signed in, so it gets
+//! that page as the answer, with `403 Forbidden`.
+//!
+//! The script of a page is told at once, with [`Pages::problem`] and
+//! [`Problem::status`]. A browser that shows the answer to a form itself asks
+//! for `text/html`, and the script for anything (`Accept`).
+//!
+//! [`Together`]: crate::together::Together
+//! [`Pages::device`]: crate::page::Pages::device
+//! [`Pages::room`]: crate::page::Pages::room
+//! [`Pages::sign_out`]: crate::page::Pages::sign_out
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
+//! [`Pages::refused`]: crate::page::Pages::refused
+//! [`Problem::place`]: crate::page::Problem::place
 //! [`Problem::status`]: crate::page::Problem::status
 
-use crate::palette::{Colour, Palette};
+use crate::palette::{Colour, Palette, WHITES};
 use crate::theme::{Mode, Theme};
 use std::borrow::Cow;
+use std::fmt::Write;
 
 /// The page of the home.
 pub const HOME: &str = "/";
@@ -37,18 +65,184 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The page for signing out, and where its forms go.
+pub const SIGN_OUT: &str = "/sign-out";
+
+/// The word that gives a device or a room another name, in
+/// [`field::ACTION`].
+pub const RENAME: &str = "rename";
+
+/// The id of the part of a page that has the form for [`RENAME`].
+pub const NAMES: &str = "names";
+
+/// How many characters a name can have that somebody writes on a page. A name
+/// that a device has given itself may be longer.
+pub const LONGEST_NAME: usize = 100;
+
+/// In front of the id of a device.
+const DEVICE: &str = "/device/";
+
+/// In front of the id of a room.
+const ROOM: &str = "/room/";
+
+/// In the address of the events, in front of the page they are for.
+const FOR_THE_PAGE: &str = "page=";
+
+/// Where a page with devices on it is.
+///
+/// Its forms go to it as well, except for those of the home, and lead back to
+/// it. An id is in it with a `%` and two digits for every byte that an address
+/// does not have as it is (RFC 3986, section 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    /// [`HOME`]. Its forms go to [`ACTION`].
+    Home,
+    /// The page of the device with this id.
+    Device(String),
+    /// The page of the room with this id.
+    Room(String),
+}
+
+impl Address {
+    /// The page at `path`, `None` if there is none that has devices.
+    #[must_use]
+    pub fn of(path: &str) -> Option<Self> {
+        if path == HOME {
+            return Some(Self::Home);
+        }
+        let (page, id): (fn(String) -> Self, _) = match path.strip_prefix(DEVICE) {
+            Some(id) => (Self::Device, id),
+            None => (Self::Room, path.strip_prefix(ROOM)?),
+        };
+        let id = decoded(id)?;
+        (!id.is_empty()).then(|| page(id))
+    }
+
+    /// The page that asks for its events with `query`, the part of the address
+    /// behind the `?`.
+    #[must_use]
+    pub fn of_events(query: Option<&str>) -> Option<Self> {
+        query.map_or(Some(Self::Home), |query| {
+            Self::of(query.strip_prefix(FOR_THE_PAGE)?)
+        })
+    }
+
+    /// The path of the page.
+    #[must_use]
+    pub fn path(&self) -> String {
+        match self {
+            Self::Home => HOME.to_owned(),
+            Self::Device(id) => format!("{DEVICE}{}", encoded(id)),
+            Self::Room(id) => format!("{ROOM}{}", encoded(id)),
+        }
+    }
+
+    /// Where the forms of the page go.
+    #[must_use]
+    pub fn forms(&self) -> String {
+        match self {
+            Self::Home => ACTION.to_owned(),
+            Self::Device(_) | Self::Room(_) => self.path(),
+        }
+    }
+
+    /// Where the page gets its events from.
+    #[must_use]
+    pub fn events(&self) -> String {
+        match self {
+            Self::Home => EVENTS.to_owned(),
+            Self::Device(_) | Self::Room(_) => {
+                format!("{EVENTS}?{FOR_THE_PAGE}{}", self.path())
+            }
+        }
+    }
+}
+
+/// `id` as a part of an address.
+fn encoded(id: &str) -> String {
+    let mut encoded = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            // Writing to a string does not fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+/// The id behind a part of an address, `None` if it is not written the way
+/// [`encoded`] writes it: one page has one address.
+fn decoded(part: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(part.len());
+    let mut rest = part.bytes();
+    while let Some(byte) = rest.next() {
+        bytes.push(if byte == b'%' {
+            let mut digit = || char::from(rest.next()?).to_digit(16);
+            let (high, low) = (digit()?, digit()?);
+            u8::try_from(16 * high + low).ok()?
+        } else {
+            byte
+        });
+    }
+    let id = String::from_utf8(bytes).ok()?;
+    (encoded(&id) == part).then_some(id)
+}
+
 /// The names of the fields in the forms.
 pub mod field {
     /// The id of the device.
     pub const ENTITY: &str = "entity";
-    /// What to do, as [`crate::viewmodel::ActionKind::from_word`] reads it.
+    /// What to do: one of the actions of a tile
+    /// ([`crate::viewmodel::ActionKind::from_word`]), or something else that the
+    /// page of a device offers ([`crate::control::Wish::read`]).
     pub const ACTION: &str = "action";
+    /// How much, or which one: for what the page of a device offers.
+    pub const VALUE: &str = "value";
     /// The form token the server gave with the page.
     pub const TOKEN: &str = "token";
-    /// The name of the person who signs in.
+    /// The name of the person who signs in, or another one for a device or a
+    /// room.
     pub const NAME: &str = "name";
+    /// The id of the room a device is to be in, empty for none.
+    pub const ROOM: &str = "room";
+    /// The name of a room that is to be made for a device, if it is not empty.
+    pub const NEW_ROOM: &str = "new-room";
+    /// Whether what belongs to the same device goes to that room as well. A
+    /// form without this field means that it does not.
+    pub const OTHERS: &str = "others";
     /// The password of the person who signs in.
     pub const PASSWORD: &str = "password";
+}
+
+/// Where somebody can sign out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignOut {
+    /// In the browser that asks for it.
+    Here,
+    /// In every browser there is.
+    Everywhere,
+}
+
+impl SignOut {
+    /// Both of them, in the order of the page.
+    pub const ALL: [Self; 2] = [Self::Here, Self::Everywhere];
+
+    /// The word for it in a form ([`field::ACTION`]).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Here => "here",
+            Self::Everywhere => "everywhere",
+        }
+    }
+
+    /// What `word` from a form asks for.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.word() == word)
+    }
 }
 
 /// A header: name and value.
@@ -175,6 +369,7 @@ pub(crate) fn colours_address(theme: &Theme) -> String {
 fn colours(accent: Colour) -> (String, String) {
     let variables = |mode| {
         let look = Palette::new(accent, mode);
+        let [warm, white, cold] = WHITES;
         [
             ("page", look.page),
             ("tile", look.tile),
@@ -186,6 +381,9 @@ fn colours(accent: Colour) -> (String, String) {
             ("quiet", look.quiet),
             ("accent", look.accent),
             ("on-accent", look.on_accent),
+            ("warm", warm),
+            ("white", white),
+            ("cold", cold),
         ]
         .map(|(name, colour)| format!("--{name}: {colour};"))
         .join(" ")

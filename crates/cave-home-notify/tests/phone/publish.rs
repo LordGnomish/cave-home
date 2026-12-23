@@ -75,6 +75,19 @@ async fn one_message_as_json() -> TestResult {
     assert_eq!(sent["tags"], json!(["car"]));
     assert_eq!(sent["sequence_id"], "garage");
     assert_eq!(sent["actions"][0]["headers"]["X-A"], "b");
+    // Some programs write down what they do not have.
+    let nothing = json!({
+        "topic": "anna", "message": null, "title": null, "priority": null, "tags": null,
+        "click": null, "actions": null, "markdown": null, "delay": null, "attach": null,
+    });
+    let sent = json(hub.post("anna", "/")?.body(nothing.to_string())).await?;
+    assert_eq!(sent["message"], "triggered");
+    assert!(sent["tags"].is_null() && sent["actions"].is_null());
+    let button = json!({ "action": "view", "label": "a", "url": "https://example.org",
+                         "clear": null, "headers": null, "body": null });
+    let body = json!({ "topic": "anna", "actions": [button] });
+    let sent = json(hub.post("anna", "/")?.body(body.to_string())).await?;
+    assert_eq!(sent["actions"][0]["clear"], false);
     for (body, code) in [
         ("{", 40017),
         ("[]", 40017),
@@ -169,7 +182,7 @@ async fn a_message_that_is_not_kept() -> TestResult {
     .await?;
     assert!(sent["expires"].is_null());
     assert_eq!(phone.message().await?["message"], "psst");
-    assert!(hub.poll("anna", "/anna/json?poll=1").await?.is_empty());
+    assert_eq!(hub.poll("anna", "/anna/json?poll=1").await?.len(), 0);
     Ok(())
 }
 
@@ -198,7 +211,7 @@ async fn what_cannot_be_a_message() -> TestResult {
     }
     let request = hub.post("anna", "/anna")?.body(vec![0xff, 0xfe]);
     assert_eq!(refused(request).await?, (400, 40011));
-    assert!(hub.poll("anna", "/anna/json?poll=1").await?.is_empty());
+    assert_eq!(hub.poll("anna", "/anna/json?poll=1").await?.len(), 0);
     // The header of RFC 9218 with the same name is about the request.
     let request = hub
         .post("anna", "/anna")?

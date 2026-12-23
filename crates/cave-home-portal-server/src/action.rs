@@ -12,10 +12,11 @@
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::view;
 use cave_home_hub::{ControlError, HassError, Home};
+use cave_home_portal::area::Entity;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
-use cave_home_portal::viewmodel::{self, ActionKind};
-use serde_json::json;
+use cave_home_portal::viewmodel::{self, ActionKind, EntityState};
+use serde_json::{Value, json};
 use tokio::time::timeout;
 
 /// Do what `word` says with the device `id`: both come from a form.
@@ -26,10 +27,10 @@ use tokio::time::timeout;
 pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
-    let tile = viewmodel::tile(&device, &reported, Lang::En);
-    if tile.status == Phrase::Unavailable.text(Lang::En) {
+    if is_silent(&device, &reported) {
         return Err(Problem::SilentDevice);
     }
+    let tile = viewmodel::tile(&device, &reported, Lang::En);
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
     if is_under_way(wanted, &state.state) {
         return Ok(());
@@ -42,14 +43,34 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem>
         return is_done.then_some(()).ok_or(Problem::OldPage);
     }
     let data = json!({ "entity_id": device.id });
+    call(home, &state.domain, service(wanted), data, &device.id).await
+}
+
+/// Ask the device `id` for a service of its `domain`, which gets `data`.
+///
+/// # Errors
+/// [`Problem::SilentDevice`] and [`Problem::Hub`]
+pub async fn call(
+    home: &Home,
+    domain: &str,
+    service: &str,
+    data: Value,
+    id: &str,
+) -> Result<(), Problem> {
     let services = home.services();
-    let call = services.call(&state.domain, service(wanted), Some(data), None, false);
+    let call = services.call(domain, service, Some(data), None, false);
     match timeout(TIME_FOR_A_DEVICE, call).await {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(error)) if is_out_of_reach(&error, &device.id) => Err(Problem::SilentDevice),
+        Ok(Err(error)) if is_out_of_reach(&error, id) => Err(Problem::SilentDevice),
         Ok(Err(_)) => Err(Problem::Hub),
         Err(_) => Err(Problem::SilentDevice),
     }
+}
+
+/// Whether nobody knows how `device` is, and its tile has no button.
+pub fn is_silent(device: &Entity, reported: &EntityState) -> bool {
+    let tile = viewmodel::tile(device, reported, Lang::En);
+    tile.status == Phrase::Unavailable.text(Lang::En)
 }
 
 /// The service behind a button, in the domain of its device.
@@ -77,18 +98,20 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
     }
 }
 
-/// Whether a device in `state` is doing what `kind` asks for. The words are
-/// those of Home Assistant for a lock and a cover.
+/// Whether a lock in `state` is doing what `kind` asks for, in the words of Home
+/// Assistant. Its tile has no button then. A door or a blind on its way has the
+/// one that sends it back.
 fn is_under_way(kind: ActionKind, state: &str) -> bool {
-    let states: &[&str] = match kind {
-        ActionKind::Open => &["opening"],
-        ActionKind::Close => &["closing"],
-        ActionKind::Lock => &["locking"],
+    match kind {
+        ActionKind::Lock => state == "locking",
         // A lock that opens the door as well is unlocked by that.
-        ActionKind::Unlock => &["unlocking", "opening"],
-        ActionKind::TurnOn | ActionKind::TurnOff | ActionKind::Run => &[],
-    };
-    states.contains(&state)
+        ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
+        ActionKind::Open
+        | ActionKind::Close
+        | ActionKind::TurnOn
+        | ActionKind::TurnOff
+        | ActionKind::Run => false,
+    }
 }
 
 /// Whether `error` says that there is no way to the device `id`. A service of

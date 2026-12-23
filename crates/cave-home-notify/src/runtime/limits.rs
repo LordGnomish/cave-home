@@ -27,14 +27,16 @@ pub struct Limits {
     /// How long the hub waits for the next word of a request, and for a device
     /// that does not read what it asked for.
     pub patience: Duration,
-    /// After which pause a device that listens hears that the hub is there.
+    /// After which pause a device that listens hears that the hub is there. One
+    /// that does not confirm it for as long again is gone, and its place is free.
     pub keepalive: Duration,
     /// The messages a topic keeps. They are gone after twelve hours as well,
     /// and when there is more than 1 MiB of them.
     pub kept_messages: usize,
     /// The messages of a topic that wait for their time.
     pub waiting_messages: usize,
-    /// How long another server has for a message.
+    /// How long another server has for a message. After a try it has twice as long,
+    /// and after another one four times.
     pub delivery_patience: Duration,
     /// The pause after a message that another server has not taken. Each
     /// further one is twice as long, up to ten minutes.

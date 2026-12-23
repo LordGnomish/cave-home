@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The thread that writes, and the one that keeps order.
 
+use super::attributes::kept;
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
-use super::{Numbers, Stop, steady, wall};
-use crate::store::{Change, Description, History, Number, Value};
+use super::{Numbers, Order, steady, wall};
+use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
@@ -53,7 +54,7 @@ impl Writer {
     }
 
     /// Write until somebody says stop, or nobody can say it any more.
-    pub fn run(mut self, orders: &Receiver<Stop>, every: Duration) {
+    pub fn run(mut self, orders: &Receiver<Order>, every: Duration) {
         let (to_tidier, tidier) = start_tidier(&self.history);
         let mut last_order = steady() - TIDY_EVERY;
         let mut said = 0;
@@ -62,7 +63,11 @@ impl Writer {
             let saved = self.write();
             self.trouble.hear(&saved);
             match order {
-                Ok(stop) => break Some(stop),
+                Ok(Order::Stop(answer)) => break Some(answer),
+                Ok(Order::Move(from, to, answer)) => {
+                    // Nobody waits for it any more if that fails.
+                    drop(answer.send(self.move_history(&from, to.as_deref())));
+                }
                 Err(RecvTimeoutError::Disconnected) => break None,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -110,6 +115,25 @@ impl Writer {
         self.trouble.hear(&self.history.begin());
     }
 
+    /// Have the history of `from` go on under `to`, or take it out.
+    pub fn move_history(&mut self, from: &str, to: Option<&str>) -> io::Result<()> {
+        for (id, known) in std::mem::take(&mut self.known) {
+            let (entity, name) = split(&id);
+            if entity != from {
+                // What was known of the earlier one with that id is not of
+                // this one.
+                self.known.entry(id).or_insert(known);
+            } else if let Some(to) = to {
+                let id = name.map_or_else(|| to.to_owned(), |name| part(to, name));
+                self.known.insert(id.into(), known);
+            }
+        }
+        match to {
+            Some(to) => self.history.rename(from, to),
+            None => self.history.remove(from),
+        }
+    }
+
     /// The time of the last state.
     fn last(&self) -> i64 {
         let times = self.known.values().map(|known| known.at);
@@ -134,7 +158,7 @@ impl Writer {
             );
         }
         let reports = self.inbox.take();
-        let changes: Vec<Change> = reports.into_iter().filter_map(|r| self.change(r)).collect();
+        let changes: Vec<Change> = reports.into_iter().flat_map(|r| self.changes(r)).collect();
         let lost = self.history.record(&changes);
         let recorded = changes.len() - lost;
         self.numbers
@@ -143,6 +167,35 @@ impl Writer {
         self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
         self.history.know_until(self.dating.date(steady()));
         self.history.save()
+    }
+
+    /// What `report` changes about the entity and its attributes.
+    fn changes(&mut self, mut report: Report) -> Vec<Change> {
+        let parts = std::mem::take(&mut report.parts);
+        let (id, steady) = (report.entity_id.clone(), report.steady);
+        let name = report.description.name.clone();
+        let mut changes: Vec<Change> = self.change(report).into_iter().collect();
+        for (part_name, unit) in kept(&id) {
+            let told = parts.iter().find(|(name, _)| *name == part_name);
+            let value = told.map_or(Value::Nothing, |(_, value)| value.clone());
+            let part_id: Arc<str> = part(&id, part_name).into();
+            let known = self.known.get(&part_id);
+            let was_there = known.is_some_and(|known| {
+                let is_known = |value: &Value| *value != Value::Nothing;
+                known.value.as_ref().is_some_and(is_known)
+            });
+            if value == Value::Nothing && (!was_there || part_name == LAST_RESET) {
+                continue;
+            }
+            let description = Arc::new(Description {
+                name: name.clone().or_else(|| known?.description.name.clone()),
+                unit: unit.map(Arc::from),
+                ..Description::default()
+            });
+            let at = self.dating.date(steady);
+            changes.extend(self.told(part_id, at, value, description));
+        }
+        changes
     }
 
     /// What `report` changes, `None` if the state is the same.
@@ -154,6 +207,29 @@ impl Writer {
             mut description,
             ..
         } = report;
+        let says_nothing = matches!(state.as_deref(), None | Some("unavailable" | "unknown"));
+        if let Some(known) = self.known.get(&entity_id).filter(|_| says_nothing) {
+            // It has no unit then, and will have the same one again.
+            let mut same = (*known.description).clone();
+            if description.name.is_some() {
+                same.name.clone_from(&description.name);
+            }
+            description = Arc::new(same);
+        }
+        let value = state.map_or(Value::Nothing, |state| {
+            value(&entity_id, state, &description)
+        });
+        self.told(entity_id, at, value, description)
+    }
+
+    /// The change to `value` at the time `at`, `None` if it is that already.
+    fn told(
+        &mut self,
+        entity_id: Arc<str>,
+        at: i64,
+        value: Value,
+        description: Arc<Description>,
+    ) -> Option<Change> {
         let is_new = !self.known.contains_key(&entity_id);
         let known = self
             .known
@@ -163,20 +239,8 @@ impl Writer {
                 description: description.clone(),
                 at: self.first,
             });
-        let says_nothing = matches!(state.as_deref(), None | Some("unavailable" | "unknown"));
-        if says_nothing && !is_new {
-            // It has no unit then, and will have the same one again.
-            let mut same = (*known.description).clone();
-            if description.name.is_some() {
-                same.name.clone_from(&description.name);
-            }
-            description = Arc::new(same);
-        }
         let is_described = !is_new && known.description == description;
         known.description = description.clone();
-        let value = state.map_or(Value::Nothing, |state| {
-            value(&entity_id, state, &description)
-        });
         // In the order in which it happened, whatever the clock does.
         let at = at.max(known.at + 1);
         if known.value.as_ref() == Some(&value) {
@@ -223,12 +287,12 @@ fn value(entity_id: &str, state: Arc<str>, description: &Description) -> Value {
 }
 
 /// The time of the home, and whether something may go because of its age.
-type Order = (i64, bool);
+type Tidying = (i64, bool);
 
 /// The thread that keeps the files in order, so that the writing does not
 /// wait for that. Without it nothing is lost, but the files get many.
-fn start_tidier(history: &Arc<History>) -> (SyncSender<Order>, Option<JoinHandle<()>>) {
-    let (sender, orders) = sync_channel::<Order>(1);
+fn start_tidier(history: &Arc<History>) -> (SyncSender<Tidying>, Option<JoinHandle<()>>) {
+    let (sender, orders) = sync_channel::<Tidying>(1);
     let history = history.clone();
     let tidy = move || {
         let mut trouble = Trouble::default();

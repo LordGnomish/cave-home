@@ -8,6 +8,47 @@ use cave_home_portal::label::Lang;
 use cave_home_portal::words;
 use serde_json::{Value, json};
 
+/// It is above every page and in the title of its tab.
+#[tokio::test]
+async fn every_page_has_the_name_of_the_home() -> TestResult {
+    for (name, language, shown) in [
+        (Some("Villa Çınar & Co"), "de", "Villa Çınar &amp; Co"),
+        (Some("  Villa\n"), "en", "Villa"),
+        // Nothing that somebody could see is no name.
+        (Some(" \t "), "tr", "Evimiz"),
+        (Some(""), "en", "Our home"),
+        (None, "de", "Unser Zuhause"),
+    ] {
+        let folder = Scratch::new()?;
+        let hub = Hub::start_called(name, folder.path()).await?;
+        let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
+        let room = hub.home.areas().create("Attic")?.id;
+        let mut browser = hub.signed_in(language).await?;
+        let home = browser.get("/").await?.body;
+        for part in ["<title>", "<h1 dir=\"auto\">"] {
+            assert!(home.contains(&format!("{part}{shown}</")), "{home}");
+        }
+        let entrance = hub.browser(language).get("/sign-in").await?.body;
+        let problem = browser.get("/attic").await?.body;
+        let gone = browser.get("/device/light.none").await?.body;
+        let way_out = browser.get("/sign-out").await?.body;
+        for page in [entrance, problem, gone, way_out] {
+            for part in [" – ", "<bdi>"] {
+                assert!(page.contains(&format!("{part}{shown}</")), "{page}");
+            }
+        }
+        // On these the link to the home is called like it.
+        for address in [format!("/device/{lamp}"), format!("/room/{room}")] {
+            let page = browser.get(&address).await?.body;
+            for part in [" – ", "<span dir=\"auto\">"] {
+                assert!(page.contains(&format!("{part}{shown}</")), "{page}");
+            }
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// The tile of the device `id` in the first place it has on `page`.
 fn tile<'a>(page: &'a str, id: &str) -> Result<&'a str, TestError> {
     let start = format!("data-entity=\"{id}\">");
@@ -136,51 +177,6 @@ fn measured() -> Vec<Row> {
             None,
         ),
         (
-            "sensor",
-            "61.96",
-            json!({ "unit_of_measurement": "%" }),
-            Some("62 %"),
-            None,
-        ),
-        (
-            "sensor",
-            "3",
-            json!({ "unit_of_measurement": "kW" }),
-            Some("3 kW"),
-            None,
-        ),
-        (
-            "sensor",
-            "0.045",
-            json!({ "unit_of_measurement": "kWh" }),
-            Some("0.045 kWh"),
-            None,
-        ),
-        (
-            "sensor",
-            "1E3",
-            json!({ "state_class": "measurement" }),
-            Some("1000"),
-            None,
-        ),
-        // Not everything in digits is a number: the version of a program, the
-        // number of a key. It is one with a unit or a state class (Home
-        // Assistant, frontend, `isNumericFromAttributes`).
-        ("sensor", "14.10", nothing(), Some("14.10"), None),
-        ("sensor", "0004123456", nothing(), Some("0004123456"), None),
-        ("sensor", "-4.25", nothing(), Some("-4.25"), None),
-        (
-            "sensor",
-            "007",
-            json!({ "unit_of_measurement": "" }),
-            Some("007"),
-            None,
-        ),
-        ("sensor", "Rain", nothing(), Some("Rain"), None),
-        // A number to a computer, and none to a person.
-        ("sensor", "nan", nothing(), Some("nan"), None),
-        ("sensor", "Infinity", nothing(), Some("Infinity"), None),
-        (
             "binary_sensor",
             "on",
             json!({ "device_class": "window" }),
@@ -217,12 +213,42 @@ fn measured() -> Vec<Row> {
     ]
 }
 
+/// What a sensor reports with a unit, a state class or neither, and what its
+/// tile says.
+fn sensors() -> Vec<Row> {
+    let row = |state, attributes, says| ("sensor", state, attributes, Some(says), None);
+    let unit = |unit: &str| json!({ "unit_of_measurement": unit });
+    let measured = || json!({ "state_class": "measurement" });
+    let nothing = || json!({});
+    vec![
+        row("61.96", unit("%"), "62 %"),
+        row("3", unit("kW"), "3 kW"),
+        row("0.045", unit("kWh"), "0.045 kWh"),
+        row("1E3", measured(), "1000"),
+        // Not everything in digits is a number: the version of a program, the
+        // number of a key. It is one with a unit or a state class (Home
+        // Assistant, frontend, `isNumericFromAttributes`).
+        row("14.10", nothing(), "14.10"),
+        row("0004123456", nothing(), "0004123456"),
+        row("-4.25", nothing(), "-4.25"),
+        row("007", unit(""), "007"),
+        row("Rain", nothing(), "Rain"),
+        // A number to a computer, and none to a person. A thermometer that has
+        // lost its probe has a unit all the same.
+        row("nan", nothing(), "nan"),
+        row("nan", unit("°C"), "nan"),
+        row("Infinity", nothing(), "Infinity"),
+        row("-inf", measured(), "-inf"),
+    ]
+}
+
 #[tokio::test]
 async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut rows = reports();
     rows.extend(measured());
+    rows.extend(sensors());
     let mut ids = Vec::new();
     for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
         let name = format!("Thing {number}");
@@ -288,8 +314,12 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let page = browser.get("/").await?.body;
     let headings: Vec<&str> = page
         .split("</h2>")
-        .filter_map(|part| part.rsplit_once("<span dir=\"auto\">"))
-        .filter_map(|(_, heading)| heading.strip_suffix("</span>"))
+        .filter_map(|part| part.rsplit_once(" dir=\"auto\">"))
+        // A room has a page, and its name leads there.
+        .filter_map(|(_, heading)| {
+            let of_a_room = heading.strip_suffix("</a>");
+            of_a_room.or_else(|| heading.strip_suffix("</span>"))
+        })
         .collect();
     assert!(headings.contains(&"Küche"), "{headings:?}");
     assert!(headings.contains(&"Büro"), "{headings:?}");
@@ -298,7 +328,7 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let room = |name: &str| {
         let sections = page.split("<section");
         let mut rooms = sections.filter(|section| section.contains("class=\"room\""));
-        rooms.find(|section| section.contains(&format!(">{name}</span>")))
+        rooms.find(|section| section.contains(&format!(" dir=\"auto\">{name}</")))
     };
     let has = |name: &str, id: &str| {
         room(name).is_some_and(|room| room.contains(&format!("data-entity=\"{id}\"")))
@@ -366,6 +396,56 @@ async fn a_home_without_a_device_says_how_the_first_one_gets_in() -> TestResult 
         for fact in ["192.0.2.7", "lamps", "lamp-password.txt"] {
             assert!(page.contains(&format!("<bdi>{fact}</bdi>")), "{page}");
         }
+    }
+    hub.stop().await
+}
+
+/// The router came later than the hub, or has given it another address.
+#[tokio::test]
+async fn a_home_that_has_moved_says_where_the_first_device_finds_it() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.signed_in("en").await?;
+    hub.portal.hub_address().is_now("192.0.2.20".to_owned());
+    let page = browser.get("/").await?.body;
+    assert!(page.contains("<bdi>192.0.2.20</bdi>"), "{page}");
+    assert!(!page.contains("192.0.2.7"), "{page}");
+    hub.stop().await
+}
+
+/// A hub can have several addresses, one of a tunnel for example, and knows
+/// which one it goes out with. Whoever has the page open knows one that is in
+/// use in the home, and the lamp is there as well.
+#[tokio::test]
+async fn the_first_device_finds_the_hub_where_the_reader_has_found_it() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let browser = hub.signed_in("en").await?;
+    let as_typed = browser.head("GET /");
+    for (typed, address) in [
+        ("192.0.2.50:8123", "192.0.2.50"),
+        ("192.0.2.50", "192.0.2.50"),
+        ("[2001:db8::5]:8123", "2001:db8::5"),
+        // A lamp may not know the names a phone knows, and the computer itself
+        // is somewhere else for it.
+        ("hub.example.org:8123", "192.0.2.7"),
+        ("localhost:8123", "192.0.2.7"),
+        ("127.0.0.1:8123", "192.0.2.7"),
+        ("[::1]:8123", "192.0.2.7"),
+        ("0.0.0.0:8123", "192.0.2.7"),
+        ("192.0.2.500", "192.0.2.7"),
+        ("", "192.0.2.7"),
+    ] {
+        let host = as_typed
+            .lines()
+            .find(|line| line.starts_with("Host: "))
+            .ok_or("no host")?;
+        let request = as_typed.replace(host, &format!("Host: {typed}")) + "\r\n";
+        let page = browser.clone().ask(&request).await?.body;
+        assert!(
+            page.contains(&format!("<bdi>{address}</bdi>")),
+            "{typed}: {page}"
+        );
     }
     hub.stop().await
 }

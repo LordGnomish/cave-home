@@ -4,14 +4,14 @@
 //!
 //! The SysAP `fhapi` WebSocket pushes a JSON object keyed by SysAP UUID. Each
 //! value carries the datapoints that changed (keyed `serial/channel/datapoint`
-//! → wire value) plus added/removed device serials. We flatten that into a list
-//! of typed [`FreeAtHomeEvent`]s and silently drop addresses that don't parse,
+//! → wire value), the serials of devices that came and went, and under
+//! `devices` whatever has something new about it
+//! (<https://developer.eu.mybuildings.abb.com/fah_local/concepts>). We flatten
+//! that into a list of typed [`FreeAtHomeEvent`]s and drop what doesn't parse,
 //! so one bad key never sinks an otherwise-good frame.
 
-use std::collections::BTreeMap;
-
 use cave_home_free_home::{ChannelId, DatapointId, DeviceSerial};
-use serde::Deserialize;
+use serde_json::Value as Json;
 
 use crate::error::Result;
 
@@ -75,9 +75,24 @@ pub enum FreeAtHomeEvent {
     DeviceAdded(DeviceSerial),
     /// A device left the SysAP.
     DeviceRemoved(DeviceSerial),
+    /// Something about a device is new besides its values: its name, its room,
+    /// whether it answers.
+    DeviceChanged(DeviceSerial),
+    /// It has said something that nobody understands. Whoever wants to be sure
+    /// asks for the configuration.
+    Unreadable,
 }
 
 impl FreeAtHomeEvent {
+    /// Whether something is new that is only known after a look at everything.
+    #[must_use]
+    pub const fn asks_for_a_look(&self) -> bool {
+        matches!(
+            self,
+            Self::DeviceAdded(_) | Self::DeviceChanged(_) | Self::Unreadable
+        )
+    }
+
     /// Borrow the inner [`DatapointUpdate`] if this is one.
     pub const fn as_datapoint_update(&self) -> Option<&DatapointUpdate> {
         match self {
@@ -85,17 +100,6 @@ impl FreeAtHomeEvent {
             _ => None,
         }
     }
-}
-
-/// The per-SysAP body of a WebSocket frame.
-#[derive(Debug, Default, Deserialize)]
-struct WsBody {
-    #[serde(default)]
-    datapoints: BTreeMap<String, String>,
-    #[serde(rename = "devicesAdded", default)]
-    devices_added: Vec<String>,
-    #[serde(rename = "devicesRemoved", default)]
-    devices_removed: Vec<String>,
 }
 
 /// Split a `serial/channel/datapoint` address into typed ids.
@@ -114,31 +118,48 @@ pub fn parse_datapoint_address(addr: &str) -> Option<(DeviceSerial, ChannelId, D
 
 /// Parse a raw WebSocket text frame into a flat list of events.
 pub fn parse_ws_frame(json: &str) -> Result<Vec<FreeAtHomeEvent>> {
-    let frame: BTreeMap<String, WsBody> = serde_json::from_str(json)?;
+    let frame: Json = serde_json::from_str(json)?;
     let mut events = Vec::new();
-    for body in frame.values() {
-        for (addr, value) in &body.datapoints {
-            if let Some((serial, channel, datapoint)) = parse_datapoint_address(addr) {
-                events.push(FreeAtHomeEvent::DatapointUpdate(DatapointUpdate::new(
-                    serial,
-                    channel,
-                    datapoint,
-                    value.clone(),
-                )));
+    for (_, body) in entries(&frame) {
+        for (address, value) in entries(&body["datapoints"]) {
+            let value = match value {
+                Json::String(text) => text.clone(),
+                Json::Number(number) => number.to_string(),
+                _ => continue,
+            };
+            if let Some((serial, channel, datapoint)) = parse_datapoint_address(address) {
+                let update = DatapointUpdate::new(serial, channel, datapoint, value);
+                events.push(FreeAtHomeEvent::DatapointUpdate(update));
             }
         }
-        for serial in &body.devices_added {
-            if let Ok(s) = DeviceSerial::parse(serial) {
-                events.push(FreeAtHomeEvent::DeviceAdded(s));
-            }
-        }
-        for serial in &body.devices_removed {
-            if let Ok(s) = DeviceSerial::parse(serial) {
-                events.push(FreeAtHomeEvent::DeviceRemoved(s));
-            }
-        }
+        let serials = |name: &str| {
+            let list = body[name].as_array().into_iter().flatten();
+            list.filter_map(Json::as_str)
+                .filter_map(|serial| DeviceSerial::parse(serial).ok())
+                .collect::<Vec<_>>()
+        };
+        events.extend(
+            serials("devicesAdded")
+                .into_iter()
+                .map(FreeAtHomeEvent::DeviceAdded),
+        );
+        events.extend(
+            serials("devicesRemoved")
+                .into_iter()
+                .map(FreeAtHomeEvent::DeviceRemoved),
+        );
+        let changed = entries(&body["devices"]).filter_map(|(serial, _)| {
+            let serial = DeviceSerial::parse(serial).ok()?;
+            Some(FreeAtHomeEvent::DeviceChanged(serial))
+        });
+        events.extend(changed);
     }
     Ok(events)
+}
+
+/// The names and values in `json`, none if it has none.
+fn entries(json: &Json) -> impl Iterator<Item = (&String, &Json)> {
+    json.as_object().into_iter().flatten()
 }
 
 #[cfg(test)]
@@ -224,6 +245,19 @@ mod tests {
         assert!(evs.iter().any(
             |e| matches!(e, FreeAtHomeEvent::DeviceRemoved(s) if s.as_str() == "ABB700C99999")
         ));
+    }
+
+    #[test]
+    fn what_is_new_about_a_device_is_told() {
+        let json = r#"{ "u": {
+            "devices": { "ABB700C12345": { "displayName": "Lamp" }, "?": {} },
+            "datapoints": { "ABB700C12345/ch0000/odp0000": null }
+        } }"#;
+        let evs = parse_ws_frame(json).expect("parse");
+        let [FreeAtHomeEvent::DeviceChanged(serial)] = &evs[..] else {
+            panic!("{evs:?}");
+        };
+        assert_eq!(serial.as_str(), "ABB700C12345");
     }
 
     #[test]

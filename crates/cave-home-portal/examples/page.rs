@@ -12,8 +12,11 @@
 //! |---|---|
 //! | `home` | the home |
 //! | `start` | the home without a device |
-//! | `sign-in`, `wrong-entry`, `later-entry` | the page for signing in |
-//! | `problem-1` … `problem-5` | the pages for when something went wrong |
+//! | `room` | the living room |
+//! | `refused-1` … `refused-9` | the living room after a form that led to nothing |
+//! | `sign-in`, `wrong-entry`, `wrong-again`, `later-entry`, `failed-entry`, `no-cookie` | the page for signing in |
+//! | `sign-out` | the page for signing out |
+//! | `problem-1` … `problem-9` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
 //! | `file` | the file whose address is given instead of a language |
 //! | `headers` | the headers a page is sent with; it needs no language |
@@ -25,7 +28,7 @@ use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, RoomView};
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::ViewMode;
@@ -208,10 +211,15 @@ fn printed(arguments: &[String]) -> Option<String> {
         _ => return None,
     };
     let theme = Theme::default_in(lang);
+    let problem = |number: &str| {
+        let number: usize = number.parse().ok()?;
+        Problem::ALL.get(number.checked_sub(1)?).copied()
+    };
     let pages = Pages {
         theme: &theme,
         lang,
         form_token: "example",
+        refused: what.strip_prefix("refused-").and_then(problem),
     };
     let home = if what == "start" {
         Home::new()
@@ -241,6 +249,11 @@ fn printed(arguments: &[String]) -> Option<String> {
                 password_file: "device-sign-in.txt",
             },
         }),
+        room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
+            room: home.area("living")?,
+            devices: &home.entities_in("living"),
+            states: &states,
+        }),
         "event" => home
             .entities()
             .iter()
@@ -248,11 +261,12 @@ fn printed(arguments: &[String]) -> Option<String> {
             .map(|entity| live::device_changed(&pages, entity, states.get(&entity.id)))
             .collect(),
         "sign-in" => pages.sign_in(Entry::First { name: "family" }),
-        "wrong-entry" => pages.sign_in(Entry::Wrong { name: "Ayşe" }),
-        "later-entry" => pages.sign_in(Entry::Later { name: "Ayşe" }),
-        problem => {
-            let number: usize = problem.strip_prefix("problem-")?.parse().ok()?;
-            pages.problem(*Problem::ALL.get(number.checked_sub(1)?)?)
-        }
+        "wrong-entry" => pages.sign_in(Entry::Wrong { name: "family" }),
+        "wrong-again" => pages.sign_in(Entry::WrongAgain { name: "family" }),
+        "later-entry" => pages.sign_in(Entry::Later { name: "family" }),
+        "failed-entry" => pages.sign_in(Entry::Failed { name: "family" }),
+        "no-cookie" => pages.sign_in(Entry::NoCookie { name: "family" }),
+        "sign-out" => pages.sign_out(),
+        other => pages.problem(problem(other.strip_prefix("problem-")?)?),
     })
 }

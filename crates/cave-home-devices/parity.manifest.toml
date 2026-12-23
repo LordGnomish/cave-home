@@ -159,7 +159,7 @@ designed_for = "The five kinds of light, on and off; color and white of one ligh
 ours         = "tests/tasmota/lights.rs"
 
 [[spec_test]]
-designed_for = "Devices that go and come back with and without a goodbye; the restart of the hub; messages that got lost; an entity that somebody has removed"
+designed_for = "Devices that go and come back with and without a goodbye; the restart of the hub; messages that got lost; an entity that somebody has removed, also if something else has its entity id since"
 ours         = "tests/tasmota/away.rs"
 
 [[spec_test]]

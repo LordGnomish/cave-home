@@ -2,18 +2,22 @@
 //! Every word a page shows is from the vocabulary of its language.
 
 use crate::html::{self, Element};
-use crate::{DEVICE_SIGN_IN, States, TestResult, furnished, page_of, pages};
+use crate::{
+    DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
+    page_of_a_room, page_with_a_question, pages,
+};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
-use cave_home_portal::page::{Entry, Problem};
+use cave_home_portal::page::{Entry, Pages, Problem};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
 /// The attributes a person gets to read or to hear.
-const READ_BY_PEOPLE: [&str; 8] = [
+const READ_BY_PEOPLE: [&str; 9] = [
     "alt",
     "aria-label",
     "aria-description",
+    "aria-valuetext",
     "data-back",
     "data-failed",
     "data-lost",
@@ -51,10 +55,22 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_of(&Home::new(), &States::new(), lang)?,
         html::document(&pages.sign_in(Entry::First { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Wrong { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::WrongAgain { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Later { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::Failed { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::NoCookie { name: "Ding" }))?,
+        html::document(&pages.sign_out())?,
+        page_of_a_room(&home, &states, "living", lang)?,
+        page_of_a_room(&home, &states, "spare", lang)?,
+        page_with_a_question(lang)?,
     ];
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);
+        let refused = Some(problem);
+        all.push(html::document(&Pages { refused, ..pages }.sign_out())?);
+    }
+    for (domain, state) in devices_with_a_page() {
+        all.push(page_of_a_device(domain, state, lang)?);
     }
     Ok(all)
 }
@@ -94,7 +110,9 @@ fn vocabulary(lang: Lang) -> Vec<&'static str> {
 /// `text` without what the home itself is called and measures.
 fn without_names(text: &str) -> String {
     let mut text = text.to_owned();
-    for name in ["Ding-", "Zimmer-A", "Zimmer-B", "21°", "4.2 kW", "4,2 kW"] {
+    for name in [
+        "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "4.2 kW", "4,2 kW",
+    ] {
         text = text.replace(name, "");
     }
     for fact in [
@@ -137,8 +155,8 @@ fn every_control_says_what_it_is_for() -> TestResult {
             let labels = page.all("label");
             for control in page.everything() {
                 let named = match control.name.as_str() {
-                    "a" | "button" => !control.words().trim().is_empty(),
-                    "input" if control.get("type") != Some("hidden") => labels
+                    "a" | "button" | "summary" => !control.words().trim().is_empty(),
+                    "input" | "select" if control.get("type") != Some("hidden") => labels
                         .iter()
                         .any(|label| label.get("for") == control.get("id")),
                     _ => continue,

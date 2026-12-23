@@ -53,9 +53,9 @@ use crate::{DataFolder, HomeError};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
@@ -219,45 +219,50 @@ impl HomeFile {
 
     /// See whether files can be created in the folder.
     fn try_folder(&self) -> io::Result<()> {
-        self.create_unfinished()?;
-        fs::remove_file(self.unfinished())
-    }
-
-    /// The name the file has while it is written.
-    fn unfinished(&self) -> PathBuf {
-        self.folder.path().join(format!(".{FILE_NAME}.unfinished"))
-    }
-
-    /// A new, empty file under that name, for its owner only. What an
-    /// interrupted write has left there is removed.
-    fn create_unfinished(&self) -> io::Result<File> {
-        let path = self.unfinished();
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
+        let unfinished = unfinished(&self.folder, FILE_NAME);
+        create_anew(&unfinished)?;
+        fs::remove_file(unfinished)
     }
 
     fn write(&self, stored: &Stored) -> io::Result<()> {
-        let mut content = serde_json::to_vec_pretty(stored)?;
-        content.push(b'\n');
-        let mut file = self.create_unfinished()?;
-        let written = file
-            .write_all(&content)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(self.unfinished(), &self.path));
-        if let Err(error) = written {
-            let _ = fs::remove_file(self.unfinished());
-            return Err(error);
-        }
-        // The new name is on the disk as well.
-        self.folder.sync()
+        write_whole(&self.folder, FILE_NAME, serde_json::to_vec_pretty(stored)?)
     }
+}
+
+/// Have `content` in the file `name` in `folder`, which is there in full at
+/// every moment.
+///
+/// # Errors
+/// It could not be written. The one of before is there in most cases.
+pub fn write_whole(folder: &DataFolder, name: &str, mut content: Vec<u8>) -> io::Result<()> {
+    content.push(b'\n');
+    let unfinished = unfinished(folder, name);
+    let mut file = create_anew(&unfinished)?;
+    let written = file
+        .write_all(&content)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&unfinished, folder.path().join(name)));
+    if let Err(error) = written {
+        let _ = fs::remove_file(unfinished);
+        return Err(error);
+    }
+    // The new name is on the disk as well.
+    folder.sync()
+}
+
+/// Where the file `name` in `folder` is while it is written.
+fn unfinished(folder: &DataFolder, name: &str) -> PathBuf {
+    folder.path().join(format!(".{name}.unfinished"))
+}
+
+/// A new, empty file at `path`, for its owner only. What an interrupted write
+/// has left there is removed.
+fn create_anew(path: &Path) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    cave_home_files::create(path)
 }
 
 /// What the file at `path` holds, and whether it has permissions for other

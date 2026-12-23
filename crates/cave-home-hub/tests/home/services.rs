@@ -395,6 +395,37 @@ async fn the_error_names_all_devices_that_could_not_be_asked() -> TestResult {
     Ok(())
 }
 
+/// The general services as well, whatever kinds of devices those are.
+#[tokio::test]
+async fn a_general_service_names_all_devices_that_could_not_be_asked() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    for (domain, name) in [("light", "b"), ("switch", "plug"), ("light", "a")] {
+        home.add_entity(entity(domain, name, name), Some(Arc::new(Broken)))?;
+    }
+    let away = |id: &str| format!("{id}: the device cannot be reached: its cable is out");
+    for (ids, expected) in [
+        (vec!["switch.plug"], vec!["switch.plug"]),
+        (
+            vec!["switch.plug", "light.b", "light.a"],
+            vec!["light.a", "light.b", "switch.plug"],
+        ),
+    ] {
+        let data = json!({ "entity_id": ids });
+        let failed = call(&home, "homeassistant.turn_off", data).await;
+        let said = failed.err().map(|error| error.to_string());
+        let expected: Vec<String> = expected.into_iter().map(away).collect();
+        assert_eq!(said, Some(expected.join("; ")));
+    }
+    // One is out of reach, and the other one takes no colour.
+    let data = json!({ "entity_id": ["light.a", "switch.plug"], "color_name": "red" });
+    let failed = call(&home, "homeassistant.turn_on", data).await;
+    let said = failed.err().map(|error| error.to_string());
+    let expected = away("light.a") + "; switch.turn_on does not take `color_name`";
+    assert_eq!(said, Some(expected));
+    Ok(())
+}
+
 /// A device that has been asked when another one has been too.
 struct Together(Arc<Barrier>);
 
@@ -481,6 +512,123 @@ async fn the_general_services_pass_the_call_on_to_the_domains() -> TestResult {
     Ok(())
 }
 
+const SERVICES: &[&str] = &[
+    "alarm_control_panel.alarm_arm_away",
+    "alarm_control_panel.alarm_arm_home",
+    "alarm_control_panel.alarm_arm_night",
+    "alarm_control_panel.alarm_arm_vacation",
+    "alarm_control_panel.alarm_disarm",
+    "alarm_control_panel.alarm_trigger",
+    "automation.toggle",
+    "automation.trigger",
+    "automation.turn_off",
+    "automation.turn_on",
+    "button.press",
+    "climate.set_fan_mode",
+    "climate.set_humidity",
+    "climate.set_hvac_mode",
+    "climate.set_preset_mode",
+    "climate.set_swing_horizontal_mode",
+    "climate.set_swing_mode",
+    "climate.set_temperature",
+    "climate.toggle",
+    "climate.turn_off",
+    "climate.turn_on",
+    "cover.close_cover",
+    "cover.close_cover_tilt",
+    "cover.open_cover",
+    "cover.open_cover_tilt",
+    "cover.set_cover_position",
+    "cover.set_cover_tilt_position",
+    "cover.stop_cover",
+    "cover.stop_cover_tilt",
+    "cover.toggle",
+    "cover.toggle_cover_tilt",
+    "date.set_value",
+    "datetime.set_value",
+    "fan.decrease_speed",
+    "fan.increase_speed",
+    "fan.oscillate",
+    "fan.set_direction",
+    "fan.set_percentage",
+    "fan.set_preset_mode",
+    "fan.toggle",
+    "fan.turn_off",
+    "fan.turn_on",
+    "homeassistant.toggle",
+    "homeassistant.turn_off",
+    "homeassistant.turn_on",
+    "humidifier.set_humidity",
+    "humidifier.set_mode",
+    "humidifier.toggle",
+    "humidifier.turn_off",
+    "humidifier.turn_on",
+    "lawn_mower.dock",
+    "lawn_mower.pause",
+    "lawn_mower.start_mowing",
+    "light.toggle",
+    "light.turn_off",
+    "light.turn_on",
+    "lock.lock",
+    "lock.open",
+    "lock.unlock",
+    "media_player.clear_playlist",
+    "media_player.join",
+    "media_player.media_next_track",
+    "media_player.media_pause",
+    "media_player.media_play",
+    "media_player.media_play_pause",
+    "media_player.media_previous_track",
+    "media_player.media_seek",
+    "media_player.media_stop",
+    "media_player.play_media",
+    "media_player.repeat_set",
+    "media_player.select_sound_mode",
+    "media_player.select_source",
+    "media_player.shuffle_set",
+    "media_player.toggle",
+    "media_player.turn_off",
+    "media_player.turn_on",
+    "media_player.unjoin",
+    "media_player.volume_down",
+    "media_player.volume_mute",
+    "media_player.volume_set",
+    "media_player.volume_up",
+    "number.set_value",
+    "scene.turn_on",
+    "select.select_first",
+    "select.select_last",
+    "select.select_next",
+    "select.select_option",
+    "select.select_previous",
+    "siren.toggle",
+    "siren.turn_off",
+    "siren.turn_on",
+    "switch.toggle",
+    "switch.turn_off",
+    "switch.turn_on",
+    "text.set_value",
+    "time.set_value",
+    "update.install",
+    "vacuum.clean_spot",
+    "vacuum.locate",
+    "vacuum.pause",
+    "vacuum.return_to_base",
+    "vacuum.set_fan_speed",
+    "vacuum.start",
+    "vacuum.stop",
+    "valve.close_valve",
+    "valve.open_valve",
+    "valve.set_valve_position",
+    "valve.stop_valve",
+    "valve.toggle",
+    "water_heater.set_away_mode",
+    "water_heater.set_operation_mode",
+    "water_heater.set_temperature",
+    "water_heater.turn_off",
+    "water_heater.turn_on",
+];
+
 #[tokio::test]
 async fn these_are_the_services_of_a_home() -> TestResult {
     let scratch = Scratch::new()?;
@@ -491,62 +639,6 @@ async fn these_are_the_services_of_a_home() -> TestResult {
         .flat_map(|(domain, services)| services.keys().map(move |name| format!("{domain}.{name}")))
         .collect();
     names.sort();
-    let expected = [
-        "button.press",
-        "climate.set_fan_mode",
-        "climate.set_humidity",
-        "climate.set_hvac_mode",
-        "climate.set_preset_mode",
-        "climate.set_swing_horizontal_mode",
-        "climate.set_swing_mode",
-        "climate.set_temperature",
-        "climate.toggle",
-        "climate.turn_off",
-        "climate.turn_on",
-        "cover.close_cover",
-        "cover.close_cover_tilt",
-        "cover.open_cover",
-        "cover.open_cover_tilt",
-        "cover.set_cover_position",
-        "cover.set_cover_tilt_position",
-        "cover.stop_cover",
-        "cover.stop_cover_tilt",
-        "cover.toggle",
-        "cover.toggle_cover_tilt",
-        "fan.decrease_speed",
-        "fan.increase_speed",
-        "fan.oscillate",
-        "fan.set_direction",
-        "fan.set_percentage",
-        "fan.set_preset_mode",
-        "fan.toggle",
-        "fan.turn_off",
-        "fan.turn_on",
-        "homeassistant.toggle",
-        "homeassistant.turn_off",
-        "homeassistant.turn_on",
-        "light.toggle",
-        "light.turn_off",
-        "light.turn_on",
-        "lock.lock",
-        "lock.open",
-        "lock.unlock",
-        "number.set_value",
-        "scene.turn_on",
-        "select.select_first",
-        "select.select_last",
-        "select.select_next",
-        "select.select_option",
-        "select.select_previous",
-        "switch.toggle",
-        "switch.turn_off",
-        "switch.turn_on",
-        "valve.close_valve",
-        "valve.open_valve",
-        "valve.set_valve_position",
-        "valve.stop_valve",
-        "valve.toggle",
-    ];
-    assert_eq!(names, expected);
+    assert_eq!(names, SERVICES);
     Ok(())
 }

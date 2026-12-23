@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which request is answered with what (`cave_home_portal::serving`).
 
-use crate::action;
+mod device;
+mod room;
+mod sign_out;
+
 use crate::answer::{self, Answer};
+use crate::asked::{self, Done};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
+use crate::message::Message;
 use crate::origin::Origins;
 use crate::sessions::{Cookie, Sessions, SignedIn};
-use crate::settings::DeviceAccess;
+use crate::settings::HubAddress;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
@@ -17,26 +22,27 @@ use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
-use cave_home_portal::serving::{self, field};
+use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
 use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
-use hyper::header::HOST;
-use hyper::{Method, Request, StatusCode};
-use std::net::IpAddr;
+use hyper::header::{ACCEPT, HOST};
+use hyper::{HeaderMap, Method, Request, StatusCode};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// The page for signing in with the name that everybody has.
-const FIRST: Entry<'_> = Entry::First {
-    name: People::USER_NAME,
-};
-
 /// The pages of one home.
 pub struct Site {
+    /// What the home is called, if it has a name.
+    pub name: Option<String>,
     pub sign_in: SignIn,
-    pub device_sign_in: DeviceAccess,
+    /// What a person enters in a device: the address of the hub, which can
+    /// change, the name, and the name of the file with the password.
+    pub hub_address: HubAddress,
+    pub device_name: String,
+    pub password_file: String,
     pub home: Home,
     pub sessions: Sessions,
     pub streams: Arc<Streams>,
@@ -47,7 +53,13 @@ pub struct Site {
 /// Whoever has sent a request, as far as it says.
 struct Reader {
     lang: Lang,
+    /// How the pages look, with the name of the home.
+    theme: Theme,
     cookies: Vec<Cookie>,
+    /// What the page has to say about the form before.
+    message: Option<Message>,
+    /// Whether the browser shows the answer, and not the script of a page.
+    sees_the_answer: bool,
 }
 
 impl Site {
@@ -56,27 +68,62 @@ impl Site {
         let Some(host) = host(&request).map(str::to_owned) else {
             return answer::nothing(StatusCode::BAD_REQUEST);
         };
+        let (path, headers) = (request.uri().path(), request.headers());
+        let lang = language::of_reader(headers);
+        let message = has_forms(path).then(|| Message::of(headers, path));
+        let message = message.flatten();
         let reader = Reader {
-            lang: language::of_reader(request.headers()),
-            cookies: Cookie::of(request.headers()),
+            lang,
+            theme: self.theme(lang),
+            cookies: Cookie::of(headers),
+            message,
+            sees_the_answer: is_for_a_page(headers),
         };
-        let path = request.uri().path();
         match *request.method() {
             // hyper leaves out the body of an answer to `HEAD`.
-            Method::GET | Method::HEAD => match path {
-                serving::HOME => self.home(reader),
-                serving::SIGN_IN => self.entrance(&reader),
-                serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
-                path => serving::file(path)
-                    .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
-            },
+            Method::GET | Method::HEAD => {
+                let answer = match path {
+                    serving::HOME => self.home(&reader, &host),
+                    serving::SIGN_IN => self.entrance(&reader),
+                    serving::SIGN_OUT => self.way_out(&reader),
+                    serving::EVENTS => match Address::of_events(request.uri().query()) {
+                        Some(page) => self.events(reader, page, request.method() == Method::HEAD),
+                        None => reader.problem(Problem::NoPage),
+                    },
+                    path => match Address::of(path) {
+                        Some(Address::Device(id)) => self.device(&reader, &id),
+                        Some(Address::Room(id)) => self.room(&reader, &id),
+                        _ => serving::file(path)
+                            .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
+                    },
+                };
+                if message.is_none() {
+                    return answer;
+                }
+                // Whatever the answer is, that was the time to say it.
+                answer::with_cookie(answer, &Message::no_cookie(path))
+            }
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
-                serving::ACTION => self.action(reader, &host, request).await,
-                _ => reader.problem(Problem::NoPage),
+                serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
+                serving::ACTION => self.action(reader, &host, request, Address::Home).await,
+                path => match Address::of(path) {
+                    Some(page @ (Address::Device(_) | Address::Room(_))) => {
+                        self.action(reader, &host, request, page).await
+                    }
+                    _ => reader.problem(Problem::NoPage),
+                },
             },
             _ => reader.problem(Problem::NoPage),
         }
+    }
+
+    fn theme(&self, lang: Lang) -> Theme {
+        let mut theme = Theme::default_in(lang);
+        if let Some(name) = &self.name {
+            theme.brand.clone_from(name);
+        }
+        theme
     }
 
     /// The page for signing in. Whoever is in already is led home: this address
@@ -85,7 +132,9 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        reader.entrance(StatusCode::OK, FIRST)
+        let name = People::USER_NAME;
+        let entry = reader.message.and_then(Message::entry);
+        reader.entrance(StatusCode::OK, entry.unwrap_or(Entry::First { name }))
     }
 
     /// Who comes with these cookies, `None` if nobody is signed in with one of
@@ -94,30 +143,31 @@ impl Site {
         self.sessions.find(cookies, SystemTime::now())
     }
 
-    /// The page of the home.
-    fn home(&self, reader: Reader) -> Answer {
-        let Some(signed_in) = self.find(reader.cookies) else {
+    /// The page of the home, for somebody who has found it at `host`.
+    fn home(&self, reader: &Reader, host: &str) -> Answer {
+        let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
         let view = View::of(&self.home);
-        let lang = reader.lang;
-        let html = Pages {
-            theme: &Theme::default_in(lang),
-            lang,
-            form_token: &signed_in.cookie.form_token(),
-        }
-        .home(&HomeView {
+        let hub_address = self.hub_address.get();
+        let token = signed_in.cookie.form_token();
+        let html = reader.pages(&token).home(&HomeView {
             home: &view.home,
-            dashboard: &auto_dashboard(&view.home, lang),
+            dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
             device_sign_in: DeviceSignIn {
-                address: &self.device_sign_in.address,
-                name: &self.device_sign_in.name,
-                password_file: &self.device_sign_in.password_file,
+                address: &found_at(host, &hub_address),
+                name: &self.device_name,
+                password_file: &self.password_file,
             },
         });
-        let answer = answer::page(StatusCode::OK, html);
+        self.kept(answer::page(StatusCode::OK, html), &signed_in)
+    }
+
+    /// `answer`, and with it now and then the cookie, so that the browser keeps
+    /// it.
+    fn kept(&self, answer: Answer, signed_in: &SignedIn) -> Answer {
         if self.sessions.renew(signed_in.id) {
             let cookie = signed_in.cookie.for_somebody_signed_in();
             return answer::with_cookie(answer, &cookie);
@@ -125,8 +175,8 @@ impl Site {
         answer
     }
 
-    /// The stream of an open page, or only its headers.
-    fn events(&self, reader: Reader, is_for_the_head: bool) -> Answer {
+    /// The stream of the open page `page`, or only its headers.
+    fn events(&self, reader: Reader, page: Address, is_for_the_head: bool) -> Answer {
         let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
@@ -143,25 +193,36 @@ impl Site {
         }
         let token = signed_in.cookie.form_token();
         let events = Events::new(stream, self.home.clone(), reader.lang, token);
-        answer::events(Some(events))
+        answer::events(Some(events.of_page(page)))
     }
 
-    /// Somebody has pressed the button of a device.
-    async fn action(&self, reader: Reader, host: &str, request: Request<Incoming>) -> Answer {
+    /// Somebody has pressed a button on `page`, or has set or named something
+    /// there.
+    async fn action(
+        &self,
+        reader: Reader,
+        host: &str,
+        request: Request<Incoming>,
+        page: Address,
+    ) -> Answer {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
+        let path = page.path();
         if !self.origins.is_home(request.headers(), host) {
-            return reader.problem(Problem::OldPage);
+            return reader.refused(Problem::OldPage, &path);
         }
         let Some(form) = form(request, &[signed_in.cookie]).await else {
-            return reader.problem(Problem::OldPage);
+            return reader.refused(Problem::OldPage, &path);
         };
-        let device = form.field(field::ENTITY).unwrap_or_default();
-        let word = form.field(field::ACTION).unwrap_or_default();
-        match action::carry_out(&self.home, device, word).await {
-            Ok(()) => answer::see_other(serving::HOME),
-            Err(problem) => reader.problem(problem),
+        match asked::carry_out(&self.home, &page, &form).await {
+            Ok(done) => {
+                if done == Done::Named {
+                    self.streams.home_has_changed();
+                }
+                answer::see_other(&path)
+            }
+            Err(problem) => reader.refused(problem, &path),
         }
     }
 
@@ -181,22 +242,24 @@ impl Site {
         }
         let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
-            return if self.find(reader.cookies.clone()).is_some() {
-                answer::see_other(serving::HOME)
-            } else {
-                reader.entrance(StatusCode::FORBIDDEN, FIRST)
-            };
+            if self.find(reader.cookies.clone()).is_some() {
+                return answer::see_other(serving::HOME);
+            }
+            // A browser that keeps no cookies would not bring the message to
+            // the next page either, so this one has it.
+            if reader.cookies.is_empty() {
+                let name = People::USER_NAME;
+                return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
+            }
+            return answer::sign_in_once_more(Message::Failed);
         };
-        let name = form.field(field::NAME).unwrap_or_default();
         let password = form.field(field::PASSWORD).unwrap_or_default();
         let is_right = || sign_in::is_right(&self.sign_in, password);
         match self.tries.look_at(address, is_right).await {
             Tried::Right => {}
-            Tried::Wrong => return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name }),
-            Tried::NotNow => {
-                let later = Entry::Later { name };
-                return answer::not_now(reader.entrance(StatusCode::TOO_MANY_REQUESTS, later));
-            }
+            Tried::Wrong => return answer::sign_in_once_more(Message::Wrong),
+            Tried::WrongAgain => return answer::sign_in_once_more(Message::WrongAgain),
+            Tried::NotNow => return answer::sign_in_once_more(Message::Later),
         }
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
@@ -216,16 +279,40 @@ impl Site {
 }
 
 impl Reader {
+    /// The pages for this reader. Every page is made here, so that none of them
+    /// is without the name of the home. Its forms have `form_token`.
+    const fn pages<'a>(&'a self, form_token: &'a str) -> Pages<'a> {
+        Pages {
+            theme: &self.theme,
+            lang: self.lang,
+            form_token,
+            refused: match self.message {
+                Some(Message::Refused(problem)) => Some(problem),
+                _ => None,
+            },
+        }
+    }
+
+    /// The answer to a form that has led to nothing because of `problem`: back
+    /// to the `page` it is from, which says so then, or for the script the page
+    /// about the problem ([`serving`](cave_home_portal::serving)).
+    fn refused(&self, problem: Problem, page: &str) -> Answer {
+        if !self.sees_the_answer {
+            return self.problem(problem);
+        }
+        let back = problem.place().map_or_else(
+            || answer::see_other(page),
+            |place| answer::see_other(&format!("{page}#{place}")),
+        );
+        answer::with_cookie(back, &Message::Refused(problem).cookie(page))
+    }
+
     /// The page for signing in. Its form belongs to the cookie of the browser,
     /// or to a new one if it has none.
     fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
         let page = |cookie: &Cookie| {
-            let pages = Pages {
-                theme: &Theme::default_in(self.lang),
-                lang: self.lang,
-                form_token: &cookie.form_token(),
-            };
-            answer::page(status, pages.sign_in(entry))
+            let html = self.pages(&cookie.form_token()).sign_in(entry);
+            answer::page(status, html)
         };
         if let Some(cookie) = self.cookies.first() {
             return page(cookie);
@@ -238,13 +325,8 @@ impl Reader {
 
     /// The page about `what`.
     fn problem(&self, what: Problem) -> Answer {
-        let pages = Pages {
-            theme: &Theme::default_in(self.lang),
-            lang: self.lang,
-            // It has no form.
-            form_token: "",
-        };
-        answer::problem(what, pages.problem(what))
+        // It has no form.
+        answer::problem(what, self.pages("").problem(what))
     }
 }
 
@@ -257,6 +339,24 @@ async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
     is_ours.then_some(form)
 }
 
+/// Whether there is a page at `path` that somebody can come back to from a
+/// form.
+fn has_forms(path: &str) -> bool {
+    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path) || Address::of(path).is_some()
+}
+
+/// Whether a browser with these `headers` will show the answer. It asks for a
+/// page then, and for the script of one it asks for anything (WHATWG Fetch,
+/// "fetching", `Accept`).
+fn is_for_a_page(headers: &HeaderMap) -> bool {
+    let mut accepted = headers.get_all(ACCEPT).iter();
+    accepted.any(|types| {
+        types
+            .to_str()
+            .is_ok_and(|types| types.contains("text/html"))
+    })
+}
+
 /// The home that `request` is for, as the browser names it. Every request has
 /// to say that once (RFC 9112, section 3.2).
 fn host<B>(request: &Request<B>) -> Option<&str> {
@@ -265,17 +365,58 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     hosts.next().is_none().then_some(host)
 }
 
+/// Where a device finds the hub, when somebody has the page open at `host`:
+/// there as well, if that is an address of the network. `known` is what the hub
+/// itself takes for its address, perhaps with a port, and is right for a name,
+/// which a device may not know, and for a browser on the hub.
+fn found_at(host: &str, known: &str) -> String {
+    // `2001:db8::7` has colons, and no port.
+    let port = match known.rsplit_once(':') {
+        Some((_, port)) if known.parse::<IpAddr>().is_err() => port.parse().ok(),
+        _ => None,
+    };
+    let address = host.parse().map(|host: SocketAddr| host.ip());
+    let address = address.or_else(|_| host.trim_matches(['[', ']']).parse());
+    match address {
+        Ok(address) if !address.is_loopback() && !address.is_unspecified() => port.map_or_else(
+            || address.to_string(),
+            |port| SocketAddr::new(address, port).to_string(),
+        ),
+        _ => known.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Reader;
+    use super::{Reader, found_at};
     use crate::testing::{Hub, TestResult};
     use cave_home_portal::label::Lang;
+    use cave_home_portal::serving::Address;
     use hyper::StatusCode;
     use std::collections::BTreeMap;
     use std::thread;
     use std::time::{Duration, UNIX_EPOCH};
     use tokio::runtime::Handle;
     use tokio::time::advance;
+
+    /// The page has no line of its own for a port that a device does not take by
+    /// itself.
+    #[test]
+    fn a_port_for_the_devices_stays_with_the_address() {
+        for (host, known, expected) in [
+            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.50:1884"),
+            ("[2001:db8::5]:8123", "192.0.2.7:1884", "[2001:db8::5]:1884"),
+            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::5]:1884"),
+            ("192.0.2.50:8123", "2001:db8::7", "192.0.2.50"),
+            ("hub:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            // The hub does not know its address.
+            ("192.0.2.50:8123", "raspberrypi", "192.0.2.50"),
+            ("192.0.2.50:8123", "raspberrypi:1884", "192.0.2.50:1884"),
+            ("localhost:8123", "raspberrypi:1884", "raspberrypi:1884"),
+        ] {
+            assert_eq!(found_at(host, known), expected);
+        }
+    }
 
     /// Somebody signs in anew at the very moment at which another page of the
     /// same browser opens its stream.
@@ -294,8 +435,14 @@ mod tests {
             let held = site.streams.hold();
             let page = threads.spawn(|| {
                 let _runtime = runtime.enter();
-                let lang = Lang::En;
-                site.events(Reader { lang, cookies }, false).status()
+                let reader = Reader {
+                    lang: Lang::En,
+                    theme: site.theme(Lang::En),
+                    cookies,
+                    message: None,
+                    sees_the_answer: false,
+                };
+                site.events(reader, Address::Home, false).status()
             });
             // It is waiting for the stream once it has used its session.
             while used() == before {

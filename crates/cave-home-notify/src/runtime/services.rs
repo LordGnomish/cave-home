@@ -17,12 +17,13 @@ use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, se
 use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{HassError, HassResult, SupportsResponse};
-use cave_home_hub::{Attributes, Home, NewEntity, Refused};
+use cave_home_hub::{AreaEntry, Attributes, Home, NewEntity, Refused};
 use futures_util::future::join_all;
 use parking_lot::Mutex;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 use time::OffsetDateTime;
@@ -77,6 +78,8 @@ pub struct Speaker {
     pace: Mutex<RateLimiter>,
     /// What was said lately, if the home is not to say it again.
     said: Option<Mutex<DedupCache>>,
+    /// The number for the next message to several people.
+    shared: AtomicU64,
     /// What the log has said about things a phone cannot show.
     left_out: Mutex<BTreeSet<String>>,
 }
@@ -119,6 +122,7 @@ impl Speaker {
             began: Instant::now(),
             pace: Mutex::new(RateLimiter::new(AT_ONCE, EVERY)),
             said: (no_repeats_within > 0).then(|| Mutex::new(DedupCache::new(no_repeats_within))),
+            shared: AtomicU64::new(0),
             left_out: Mutex::default(),
         });
         for listed in &speaker.people {
@@ -128,6 +132,17 @@ impl Speaker {
             speaker.register(name, None);
         }
         speaker.register_send_message();
+        for Listed { person, .. } in &speaker.people {
+            let room = person.room.as_deref();
+            if let Some(room) = room.filter(|room| speaker.room(room).is_none()) {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "there is no room `{room}` in your home yet — {} has the messages for it as \
+                     soon as there is",
+                    person.name
+                );
+            }
+        }
         Ok(speaker)
     }
 
@@ -169,7 +184,7 @@ impl Speaker {
                 let done = async {
                     let speaker = there(&speaker)?;
                     let wish = Wish::of(&call.data)?;
-                    let to = speaker.entities(call.data.get("entity_id"))?;
+                    let to = speaker.entities(&call.data)?;
                     speaker.tell(&to, &wish).await
                 };
                 done.await.map_err(|why| invalid(SEND_MESSAGE, &why))?;
@@ -177,12 +192,13 @@ impl Speaker {
             }
         });
         let schema = |data: &Value| -> HassResult<Value> {
-            let known = ["message", "title", "entity_id"];
+            let known = ["message", "title", "entity_id", "area_id"];
             let checked = checked(data, &known).and_then(|data| {
-                if data.get("entity_id").is_some() {
+                let is_given = |name| data.get(name).is_some_and(|value| !value.is_null());
+                if is_given("entity_id") || is_given("area_id") {
                     Ok(data)
                 } else {
-                    Err("needs an `entity_id`".to_owned())
+                    Err("needs an `entity_id` or an `area_id`".to_owned())
                 }
             });
             checked.map_err(|why| invalid(SEND_MESSAGE, &why))
@@ -223,7 +239,7 @@ impl Speaker {
                 return Err(format!("has nobody `{name}`"));
             }
         }
-        Ok(names)
+        Ok(once(names))
     }
 
     fn everybody(&self) -> Vec<String> {
@@ -231,12 +247,22 @@ impl Speaker {
         ids.collect()
     }
 
-    /// The people whose entities `given` names. One that is not there is left
-    /// out, and the log names it, as with every service for entities.
-    fn entities(&self, given: Option<&Value>) -> Result<Vec<String>, String> {
-        let ids = given
-            .and_then(texts)
-            .ok_or("takes entities for `entity_id`")?;
+    /// The people whose entities `data` names, or that are in the rooms it
+    /// names. What is not there is left out, and the log names it, as with every
+    /// service for entities.
+    fn entities(&self, data: &Value) -> Result<Vec<String>, String> {
+        let given = |name: &str| {
+            let given = data.get(name).filter(|value| !value.is_null());
+            let given = given.map(|value| {
+                texts(value).ok_or_else(|| format!("takes one or more names for `{name}`"))
+            });
+            given.transpose().map(Option::unwrap_or_default)
+        };
+        let mut ids = given("entity_id")?;
+        // `none` is the word for no room, as it is for no entity.
+        for room in given("area_id")?.iter().filter(|room| *room != "none") {
+            ids.extend(self.in_room(room));
+        }
         let mut people: Vec<String> = Vec::new();
         for id in ids {
             let id = id.to_lowercase();
@@ -254,19 +280,48 @@ impl Speaker {
                     Vec::new()
                 }
             };
-            for person in more {
-                if !people.contains(&person) {
-                    people.push(person);
-                }
-            }
+            people.extend(more);
         }
-        Ok(people)
+        Ok(once(people))
+    }
+
+    /// The room with the name or the id `room`.
+    fn room(&self, room: &str) -> Option<AreaEntry> {
+        let areas = self.home.areas();
+        let has_name = |area: &AreaEntry| area.name.to_lowercase() == room.to_lowercase();
+        areas
+            .get(room)
+            .or_else(|| areas.list().into_iter().find(has_name))
+    }
+
+    /// The entities of the people, and of the family, that are in the room `room`.
+    fn in_room(&self, room: &str) -> Vec<String> {
+        let entities = self.people.iter();
+        let entities = entities.map(|listed| (&listed.entity, listed.person.room.as_deref()));
+        let entities = entities.chain([(&self.family, None)]);
+        let is_there = |(entity, from_file): &(&String, Option<&str>)| {
+            let area = self.home.entities().area_of(entity);
+            let area = area.or_else(|| self.room(from_file.as_deref()?));
+            area.is_some_and(|area| area.id == room)
+        };
+        let found: Vec<String> = entities
+            .filter(is_there)
+            .map(|(entity, _)| entity.clone())
+            .collect();
+        if found.is_empty() {
+            tracing::warn!(
+                target: "cave_home_notify",
+                "a message was for the room `{room}`, and none of your people is in it"
+            );
+        }
+        found
     }
 
     /// Give everybody in `to` the message, each their own. If one of them
     /// cannot have it, the others have it all the same.
     async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
-        let told = to.iter().map(|person| self.tell_one(person, wish));
+        let shared = (to.len() > 1).then(|| self.shared.fetch_add(1, Ordering::Relaxed));
+        let told = to.iter().map(|person| self.tell_one(person, wish, shared));
         let told: Result<Vec<()>, String> = join_all(told).await.into_iter().collect();
         told?;
         if to.len() == self.people.len() {
@@ -275,14 +330,8 @@ impl Speaker {
         Ok(())
     }
 
-    async fn tell_one(&self, person: &str, wish: &Wish) -> Result<(), String> {
-        let tick = self.began.elapsed().as_secs();
-        if !self.pace.lock().take(person, tick) {
-            return Err(format!(
-                "has too many messages for `{person}` at once; a rule may be running in circles"
-            ));
-        }
-        if self.was_said(person, wish, tick) {
+    async fn tell_one(&self, person: &str, wish: &Wish, shared: Option<u64>) -> Result<(), String> {
+        if !self.may_say(person, wish)? {
             tracing::info!(
                 target: "cave_home_notify",
                 "`{person}` was told the same a moment ago and is not told again"
@@ -290,7 +339,7 @@ impl Speaker {
             return Ok(());
         }
         let (message, answers) = self.written(person, wish, now())?;
-        let published = self.post.publish(message, answers).await;
+        let published = self.post.publish_to_several(message, answers, shared).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
         if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
             self.note(&listed.entity);
@@ -298,15 +347,56 @@ impl Speaker {
         Ok(())
     }
 
-    fn was_said(&self, person: &str, wish: &Wish, tick: u64) -> bool {
-        let (Some(said), Ok(topic)) = (&self.said, Topic::new(person)) else {
-            return false;
-        };
+    const fn data<'a>(&'a self, person: &'a str, wish: &'a Wish) -> Data<'a> {
+        Data {
+            fields: &wish.data,
+            person,
+            left_out: &self.left_out,
+        }
+    }
+
+    /// Whether `person` is told `wish`, or was told the same a moment ago. What
+    /// they are not told costs nothing, and what they cannot be told now was not
+    /// said.
+    ///
+    /// # Errors
+    /// They have had too many.
+    fn may_say(&self, person: &str, wish: &Wish) -> Result<bool, String> {
+        let tick = self.began.elapsed().as_secs();
+        let topic = Topic::new(person).map_err(|error| error.to_string())?;
+        let tag = self.data(person, wish).text("tag");
+        // What takes a message away has the same words for each of them.
+        let is_clear = wish.text == CLEAR && tag.is_some();
+        // The same words, louder, are another message.
+        let name = tag.as_deref().map(sequence).unwrap_or_default() + "\0";
+        let all = format!("{name}{}\0{}", wish.text, Value::Object(wish.data.clone()));
         let title = wish.title.clone().unwrap_or_default();
-        let notification = Notification::new(topic, title, wish.text.clone(), tick);
-        let mut said = said.lock();
-        said.prune(tick);
-        !said.admit(&notification)
+        let notification = Notification::new(topic, title, all, tick);
+        let mut said = self.said.as_ref().map(Mutex::lock);
+        if !is_clear
+            && said
+                .as_ref()
+                .is_some_and(|said| said.is_repeat(&notification))
+        {
+            return Ok(false);
+        }
+        if !self.pace.lock().take(person, tick) {
+            return Err(format!(
+                "has too many messages for `{person}` at once; a rule may be running in circles"
+            ));
+        }
+        if let Some(said) = &mut said {
+            if tag.is_some() {
+                // The phone does not show it any more.
+                said.forget(|key| key.topic() == person && key.body().starts_with(&name));
+            }
+            if !is_clear {
+                said.prune(tick);
+                said.admit(&notification);
+            }
+        }
+        drop(said);
+        Ok(true)
     }
 
     /// The state of a notify entity is the time of its last message.
@@ -327,11 +417,7 @@ impl Speaker {
         now: u64,
     ) -> Result<(Message, Vec<Answer>), String> {
         let id = || secrets::id().map_err(|error| format!("could not make up an id ({error})"));
-        let data = Data {
-            fields: &wish.data,
-            person,
-            left_out: &self.left_out,
-        };
+        let data = self.data(person, wish);
         let tag = data.text("tag");
         let mut message = Message::new(id()?, Event::Message, person, now);
         message.expires = Some(now + KEPT_FOR);
@@ -464,6 +550,17 @@ fn texts(value: &Value) -> Option<Vec<String>> {
             Some(parts.map(str::to_owned).collect())
         }
     }
+}
+
+/// `names` in their order, each of them once.
+fn once(names: Vec<String>) -> Vec<String> {
+    let mut once: Vec<String> = Vec::with_capacity(names.len());
+    for name in names {
+        if !once.contains(&name) {
+            once.push(name);
+        }
+    }
+    once
 }
 
 /// `text`, or as much of it as `most` bytes hold.

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Why there is no connection to a device, in words for the household.
+
+/// Why a connection has not come about, or has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// Nothing at this address takes a connection.
+    Unreachable,
+    /// It has not answered in time.
+    Silent,
+    /// It has closed the connection without a word.
+    Closed,
+    /// It speaks to nobody without its key, and there is none.
+    NeedsKey,
+    /// It has another key.
+    WrongKey,
+    /// It has no key, and there is one for it. The home does not go on without
+    /// it: whoever wrote the key down relies on it.
+    HasNoKey,
+    WrongPassword,
+    /// It has another name than the one that was written down.
+    OtherName,
+    /// It is another device than the one that was written down.
+    OtherDevice,
+    /// It is another device than the one that was at this address before.
+    Replaced,
+    /// The home reaches the same device at another address already.
+    Twice,
+    /// It does not say which device it is.
+    Nameless,
+    /// What is there does not speak this protocol.
+    NoSuchDevice,
+    /// It has said something that cannot be read.
+    Garbled,
+    /// One message is longer than any device sends.
+    TooLong,
+    /// It lists more things than there is room for.
+    TooMany,
+    TooOld,
+    TooNew,
+}
+
+impl Trouble {
+    /// Whether it lasts until a person has changed something. There is no
+    /// hurry to try again then.
+    pub const fn waits_for_somebody(self) -> bool {
+        matches!(
+            self,
+            Self::NeedsKey
+                | Self::WrongKey
+                | Self::HasNoKey
+                | Self::WrongPassword
+                | Self::OtherName
+                | Self::OtherDevice
+                | Self::Replaced
+                | Self::Twice
+                | Self::Nameless
+                | Self::TooMany
+                | Self::TooOld
+                | Self::TooNew
+        )
+    }
+
+    /// Whether it is about what the device has said, rather than about the
+    /// network between the two.
+    pub const fn is_of_the_device(self) -> bool {
+        !matches!(self, Self::Unreachable | Self::Silent | Self::Closed)
+    }
+
+    /// What the log says about the device at `host`: what is the matter, and
+    /// what to do.
+    pub fn sentence(self, host: &str) -> String {
+        let what = match self {
+            Self::Unreachable => "cannot be reached; check that it has power and Wi-Fi",
+            Self::Silent => "does not answer; check that it has power and Wi-Fi",
+            Self::Closed => {
+                "ends the connection as soon as it begins; check that your home has the right key \
+                 for it, and that not too many others are connected to it"
+            }
+            Self::NeedsKey => {
+                "only speaks to those who have its key; copy the key from the settings of the \
+                 device"
+            }
+            Self::WrongKey => {
+                "has another key than your home has for it; copy the key from the settings of the \
+                 device once more"
+            }
+            Self::HasNoKey => {
+                "has no key, but your home has one for it, so the two do not speak; give the \
+                 device its key, or remove the one your home has"
+            }
+            Self::WrongPassword => {
+                "has another password than your home has for it; copy the password from the \
+                 settings of the device once more"
+            }
+            Self::OtherName => {
+                "has another name than the one you gave for it; check its address and its name"
+            }
+            Self::OtherDevice => {
+                "has another MAC address than the one you gave for it, so your home leaves it \
+                 alone; check its address, and the MAC address if you have replaced the device"
+            }
+            Self::Replaced => {
+                "is another device than the one that was there before, so your home leaves it \
+                 alone; check the address of the device, or start your home again if you have \
+                 replaced it"
+            }
+            Self::Twice => {
+                "is a device that your home reaches at another address already; one of the two is \
+                 enough"
+            }
+            Self::Nameless => {
+                "does not say which device it is, by its MAC address, so your home cannot show it"
+            }
+            Self::NoSuchDevice => "is no ESPHome device; check the address",
+            Self::Garbled => "says something your home does not understand; restart the device",
+            Self::TooLong => {
+                "sends more at once than your home can take; restart the device, and update its \
+                 software if that does not help"
+            }
+            Self::TooMany => "can do more things than your home has room for",
+            Self::TooOld => "has software that is too old for your home; update it",
+            Self::TooNew => {
+                "has software that is newer than your home understands; update your home"
+            }
+        };
+        format!("the device at `{host}` {what}")
+    }
+}

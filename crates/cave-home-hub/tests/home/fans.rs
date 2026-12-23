@@ -2,7 +2,7 @@
 //! The services of `fan` (`components/fan/__init__.py` and `util/percentage.py`
 //! of Home Assistant 2026.5.2).
 
-use crate::support::{OneDevice, TestError, TestResult};
+use crate::support::{OneDevice, TestError, TestResult, add, call, room};
 use cave_home_hub::command::{Command, Direction, Fan, Percent};
 use cave_home_hub::feature::fan::{
     DIRECTION, OSCILLATE, PRESET_MODE, SET_SPEED, TURN_OFF, TURN_ON,
@@ -86,6 +86,58 @@ async fn a_fan_is_switched_and_set() -> TestResult {
     fan.says("off", &everything())?;
     let command = fan.asks("toggle", &json!({})).await?;
     assert_eq!(command, Command::Fan(on(None, None)));
+    // One that only goes on and off is not asked for a speed.
+    fan.says("off", &json!({ "supported_features": TURN_ON }))?;
+    let command = fan.asks("turn_on", &json!({ "percentage": 40 })).await?;
+    assert_eq!(command, Command::Fan(on(None, None)));
+    Ok(())
+}
+
+/// The purifier in the bedroom has a mode for the night. The fan next to it has
+/// speeds, the one in the window can go on and off, and neither has any mode:
+/// nobody wants them to blow at night.
+#[tokio::test]
+async fn a_fan_without_modes_is_left_out_of_a_room() -> TestResult {
+    let (_scratch, home) = room("bedroom")?;
+    let switched = TURN_ON | TURN_OFF;
+    let looks =
+        json!({ "supported_features": switched | PRESET_MODE, "preset_modes": ["night", "auto"] });
+    let (_, mut asked) = add(&home, "fan.purifier", "on", &looks)?;
+    let looks = json!({ "supported_features": switched | SET_SPEED, "percentage_step": 25 });
+    let (_, mut ceiling) = add(&home, "fan.ceiling", "off", &looks)?;
+    let looks = json!({ "supported_features": switched });
+    let (_, mut window) = add(&home, "fan.window", "off", &looks)?;
+    let night = || Some("night".to_owned());
+    for (service, expected) in [
+        ("fan.set_preset_mode", Fan::Preset("night".to_owned())),
+        (
+            "fan.turn_on",
+            Fan::On {
+                speed: None,
+                preset: night(),
+            },
+        ),
+    ] {
+        let data = json!({ "area_id": "bedroom", "preset_mode": "night" });
+        call(&home, service, data).await?;
+        assert_eq!(asked.try_recv()?, Command::Fan(expected), "{service}");
+        for id in ["fan.ceiling", "fan.window"] {
+            let data = json!({ "entity_id": id, "preset_mode": "night" });
+            let answer = call(&home, service, data).await;
+            let said = answer.err().map(|error| error.to_string());
+            let cannot = format!("{id}: the device cannot do that");
+            assert_eq!(said, Some(cannot), "{service}");
+        }
+    }
+    // One that has modes, and not this one, is meant as well.
+    let data = json!({ "area_id": "bedroom", "preset_mode": "storm" });
+    let answer = call(&home, "fan.set_preset_mode", data).await;
+    let said = answer.err().map(|error| error.to_string());
+    let modes = "fan.purifier: the device takes `night`, `auto` for `preset_mode`";
+    assert_eq!(said.as_deref(), Some(modes));
+    for others in [&mut asked, &mut ceiling, &mut window] {
+        assert!(others.try_recv().is_err());
+    }
     Ok(())
 }
 
@@ -104,9 +156,14 @@ async fn faster_and_slower_go_by_the_speeds_a_fan_has() -> TestResult {
         (json!(null), json!(100.0 / 3.0), json!({}), 33, 0),
         // Between two of them.
         (json!(40), json!(25.0), json!({}), 75, 25),
-        // As many as there are percent, if the fan does not say.
+        // Only one.
+        (json!(0), json!(100.0), json!({}), 100, 0),
+        (json!(100), json!(100.0), json!({}), 100, 0),
+        // As many as there are percent, if the fan does not say, or nonsense.
         (json!(50), json!(null), json!({}), 51, 49),
         (json!(50), json!(1.0), json!({}), 51, 49),
+        (json!(50), json!(0), json!({}), 51, 49),
+        (json!(50), json!(-25.0), json!({}), 51, 49),
         (
             json!(50),
             json!(25.0),

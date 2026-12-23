@@ -5,7 +5,10 @@
 //! What goes out waits in a file of its own for each way, so that nothing is
 //! lost while the internet is away or the hub starts again, and so that one
 //! server that does not answer holds up no other. The messages of one way go
-//! out one after the other. A message that was on its way when the hub was
+//! out one after the other, in their order while the server cannot be reached.
+//! One that the server has trouble with goes behind the others, and is tried
+//! again after pauses of its own. If a newer one has taken its place meanwhile it
+//! does not go out any more. A message that was on its way when the hub was
 //! stopped goes out again: it may arrive twice, and does not get lost.
 
 mod send;
@@ -18,7 +21,7 @@ use super::settings::{Person, Settings};
 use super::{KEPT_FOR, now, server};
 use crate::{Channel, Notification, Priority, Subscriber, Topic, route};
 use parking_lot::Mutex;
-use send::{Failure, Sender};
+use send::{Failure, Sender, Then};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs;
@@ -27,7 +30,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until};
 
 /// The names of the files with what waits begin with this.
 const FILES: &str = "notifications-outbox-";
@@ -36,8 +39,8 @@ const FILES: &str = "notifications-outbox-";
 /// this name.
 const IPHONES: &str = "upstream-base-url";
 
-/// How many messages wait for one way. When there are more, the oldest one is
-/// given up.
+/// How many messages wait for one way. When there are more, one that the server
+/// has had trouble with is given up, and the oldest if there is none.
 const MOST: usize = 200;
 
 /// The longest pause between two attempts.
@@ -52,6 +55,13 @@ const WAKE_FOR: u64 = 10 * 60;
 struct Parcel {
     until: u64,
     message: Arc<Message>,
+    /// How often the server has had trouble with it. If it has, the others go
+    /// first.
+    #[serde(skip)]
+    tries: u32,
+    /// When it is tried again.
+    #[serde(skip)]
+    not_before: Option<Instant>,
 }
 
 /// One line in the file of a way.
@@ -70,7 +80,8 @@ struct Lane {
     waiting: Arc<Mutex<VecDeque<Parcel>>>,
     journal: Journal,
     added: Notify,
-    patience: Duration,
+    /// The messages for several people that have come last. Each is there once.
+    shared: Mutex<VecDeque<u64>>,
     first_pause: Duration,
 }
 
@@ -126,8 +137,10 @@ impl Ways {
         })
     }
 
-    /// Send `message` on its ways. It waits for nothing.
-    pub fn take(&self, message: &Arc<Message>) {
+    /// Send `message` on its ways. It waits for nothing. `shared` is the same
+    /// for the messages that say the same to several people at once: a way that
+    /// two of them take has it once, as that of the first.
+    pub fn take(&self, message: &Arc<Message>, shared: Option<u64>) {
         if message.event != Event::Message {
             return;
         }
@@ -139,10 +152,13 @@ impl Ways {
             .with_priority(priority.unwrap_or_default());
         let plan = route(&notification, &self.takers);
         for name in plan.recipients() {
-            if let Some(lane) = self.lanes.iter().find(|lane| lane.name == name) {
+            let lane = self.lanes.iter().find(|lane| lane.name == name);
+            if let Some(lane) = lane.filter(|lane| lane.is_new(shared)) {
                 lane.add(Parcel {
                     until: now() + KEPT_FOR,
                     message: Arc::new(self.for_others(message)),
+                    tries: 0,
+                    not_before: None,
                 });
             }
         }
@@ -157,6 +173,8 @@ impl Ways {
                     &code,
                     message.time,
                 )),
+                tries: 0,
+                not_before: None,
             });
         }
     }
@@ -220,6 +238,9 @@ impl Lane {
         for line in journal::read(&path)? {
             // One that is not whole was being written when the power failed.
             match serde_json::from_str(&line) {
+                // It can be there twice, when it came while the file was
+                // written anew.
+                Ok(Line::Added(parcel)) if has(&waiting, &parcel) => {}
                 Ok(Line::Added(parcel)) => waiting.push_back(parcel),
                 Ok(Line::Done(id)) => remove(&mut waiting, &id),
                 Err(_) => {}
@@ -240,7 +261,8 @@ impl Lane {
             waiting,
             journal: Journal::begin(path, "the messages that are to go out", contents)?,
             added: Notify::new(),
-            patience: limits.delivery_patience,
+            shared: Mutex::default(),
+
             first_pause: limits.first_pause,
         })
     }
@@ -251,12 +273,31 @@ impl Lane {
         }
     }
 
+    /// Whether nothing with the number `shared` has come yet.
+    fn is_new(&self, shared: Option<u64>) -> bool {
+        const LAST: usize = 100;
+        let Some(number) = shared else {
+            return true;
+        };
+        let mut last = self.shared.lock();
+        if last.contains(&number) {
+            return false;
+        }
+        last.push_back(number);
+        if last.len() > LAST {
+            last.pop_front();
+        }
+        true
+    }
+
     fn add(&self, parcel: Parcel) {
         let mut waiting = self.waiting.lock();
         self.write(&Line::Added(parcel.clone()));
         waiting.push_back(parcel);
+        // One the server does not take goes before one it has not seen.
         let too_many = if waiting.len() > MOST {
-            waiting.pop_front()
+            let hard = waiting.iter().position(|parcel| parcel.tries > 0);
+            waiting.remove(hard.unwrap_or(0))
         } else {
             None
         };
@@ -278,6 +319,22 @@ impl Lane {
         drop(waiting);
     }
 
+    /// The server has taken `parcel`: what came before it and has the same name
+    /// would take its place, and does not go out any more.
+    fn replaced(&self, parcel: &Parcel) {
+        let mut waiting = self.waiting.lock();
+        let (id, name) = (&parcel.message.id, parcel.message.sequence());
+        let at = waiting.iter().position(|it| it.message.id == *id);
+        let older = waiting.iter().take(at.unwrap_or(0));
+        let older = older.filter(|it| it.message.sequence() == name);
+        let older: Vec<String> = older.map(|it| it.message.id.clone()).collect();
+        for id in older {
+            remove(&mut waiting, &id);
+            self.write(&Line::Done(id));
+        }
+        drop(waiting);
+    }
+
     fn give_up(&self, parcel: &Parcel, why: &str) {
         if self.name == IPHONES {
             tracing::error!(
@@ -295,67 +352,326 @@ impl Lane {
         }
     }
 
+    /// The next one to be sent: the first that is new, or else the one that has
+    /// waited for its next try for longest.
+    fn next(&self, now: Instant) -> Next {
+        let waiting = self.waiting.lock();
+        let new = waiting.iter().find(|parcel| parcel.tries == 0);
+        let next = new.or_else(|| waiting.iter().min_by_key(|parcel| parcel.not_before));
+        let next = next.cloned();
+        drop(waiting);
+        let Some(parcel) = next else {
+            return Next::Nothing;
+        };
+        match parcel.not_before {
+            Some(time) if time > now => Next::NotBefore(time),
+            _ => Next::Send(parcel),
+        }
+    }
+
+    /// The server has had trouble with `parcel`: it has to wait, and the others
+    /// go first.
+    fn put_behind(&self, parcel: &Parcel, now: Instant) {
+        let mut waiting = self.waiting.lock();
+        let id = &parcel.message.id;
+        // It may have been given up meanwhile because there are too many.
+        if let Some(parcel) = waiting.iter_mut().find(|it| it.message.id == *id) {
+            parcel.not_before = Some(now + pause(self.first_pause, parcel.tries));
+            parcel.tries += 1;
+        }
+    }
+
+    /// Whether the server has trouble with none of those that wait.
+    fn is_smooth(&self) -> bool {
+        self.waiting.lock().iter().all(|parcel| parcel.tries == 0)
+    }
+
     /// Send what waits, one after the other, for ever.
     async fn run(self: Arc<Self>) {
-        let mut pause = self.first_pause;
-        let mut has_failed = false;
+        // How often in a row nothing was taken.
+        let mut in_vain = 0;
+        let mut said = Said::default();
         loop {
-            let first = self.waiting.lock().front().cloned();
-            let Some(parcel) = first else {
-                self.added.notified().await;
-                continue;
+            let parcel = match self.next(Instant::now()) {
+                Next::Send(parcel) => parcel,
+                Next::NotBefore(time) => {
+                    tokio::select! {
+                        () = self.added.notified() => {}
+                        () = sleep_until(time) => {}
+                    }
+                    continue;
+                }
+                Next::Nothing => {
+                    self.added.notified().await;
+                    continue;
+                }
             };
             if parcel.until <= now() {
                 self.done(&parcel);
                 self.give_up(&parcel, "it has waited for too long");
                 continue;
             }
-            // A server has its time for all of it together.
-            let sent = timeout(2 * self.patience, self.sender.send(&parcel.message)).await;
-            let sent = sent.unwrap_or_else(|_| Err(Failure::later("it does not answer")));
-            match sent {
-                Ok(()) => {
-                    self.done(&parcel);
-                    pause = self.first_pause;
-                    if has_failed {
-                        // A warning, although it is none: whoever has read
-                        // that there is a problem is to read this too.
-                        tracing::warn!(
-                            target: "cave_home_notify",
-                            "messages by `{}` go out again",
-                            self.name
-                        );
-                    }
-                    has_failed = false;
+            let sent = self.sender.send(&parcel.message, parcel.tries).await;
+            let Err(Failure { why, then }) = sent else {
+                in_vain = 0;
+                if self.sender.replaces() {
+                    self.replaced(&parcel);
                 }
-                Err(Failure { why, wait: None }) => {
+                self.done(&parcel);
+                said.goes(&self.name, self.is_smooth());
+                continue;
+            };
+            match then {
+                Then::GiveUp => {
+                    in_vain = 0;
                     self.done(&parcel);
                     self.give_up(&parcel, &why);
-                    pause = self.first_pause;
                 }
-                Err(Failure {
-                    why,
-                    wait: Some(wait),
-                }) => {
-                    if !has_failed {
-                        tracing::warn!(
-                            target: "cave_home_notify",
-                            "messages by `{}` have to wait: {why} — they are kept and tried again",
-                            self.name
-                        );
-                    }
-                    has_failed = true;
-                    sleep(pause.max(wait).min(LONGEST_PAUSE)).await;
-                    pause = LONGEST_PAUSE.min(pause * 2);
+                Then::AllWait(asked) => {
+                    said.all_wait(&self.name, &why);
+                    sleep(waits(pause(self.first_pause, in_vain), asked)).await;
+                    in_vain += 1;
+                }
+                Then::OthersFirst => {
+                    in_vain = 0;
+                    said.one_waits(&self.name, &why);
+                    self.put_behind(&parcel, Instant::now());
+                    // One that has trouble with all of them is not to have them
+                    // all at once.
+                    sleep(self.first_pause).await;
                 }
             }
         }
     }
 }
 
+/// What a way has to do next.
+#[derive(Debug)]
+enum Next {
+    Send(Parcel),
+    /// All that wait have been tried, and none is to be tried before this.
+    NotBefore(Instant),
+    Nothing,
+}
+
+/// What the log has said about a way, and nobody has to read twice. All of it is
+/// a warning, also that something works again: whoever has read that there is a
+/// problem is to read this too.
+#[derive(Debug, Default)]
+struct Said {
+    /// Why all messages have to wait.
+    all_wait: Option<String>,
+    /// That a single one has to.
+    one_waits: bool,
+}
+
+impl Said {
+    fn all_wait(&mut self, name: &str, why: &str) {
+        if self.all_wait.as_deref() != Some(why) {
+            tracing::warn!(
+                target: "cave_home_notify",
+                "messages by `{name}` have to wait: {why} — they are kept and tried again"
+            );
+            self.all_wait = Some(why.to_owned());
+        }
+    }
+
+    fn one_waits(&mut self, name: &str, why: &str) {
+        if !self.one_waits {
+            tracing::warn!(
+                target: "cave_home_notify",
+                "a message by `{name}` has to wait: {why} — it is kept and tried again, and the \
+                 others go first"
+            );
+            self.one_waits = true;
+        }
+    }
+
+    /// A message has gone out. `is_smooth` if there is none any more that a
+    /// server has trouble with.
+    fn goes(&mut self, name: &str, is_smooth: bool) {
+        if self.all_wait.take().is_some() {
+            tracing::warn!(target: "cave_home_notify", "messages by `{name}` go out again");
+        }
+        if is_smooth && std::mem::take(&mut self.one_waits) {
+            tracing::warn!(target: "cave_home_notify", "`{name}` takes every message again");
+        }
+    }
+}
+
+/// The pause after a try that comes after `before` others. Each is twice as long
+/// as the one before.
+fn pause(first: Duration, before: u32) -> Duration {
+    let times = 2_u32.saturating_pow(before);
+    LONGEST_PAUSE.min(first.saturating_mul(times))
+}
+
+/// How long to wait when it is the turn of `pause`, and the server has asked for
+/// `asked`.
+fn waits(pause: Duration, asked: Duration) -> Duration {
+    pause.max(asked).min(LONGEST_PAUSE)
+}
+
+fn has(waiting: &VecDeque<Parcel>, parcel: &Parcel) -> bool {
+    let id = &parcel.message.id;
+    waiting.iter().any(|other| other.message.id == *id)
+}
+
 /// Take the first parcel with the message `id` out of `waiting`.
 fn remove(waiting: &mut VecDeque<Parcel>, id: &str) {
     if let Some(at) = waiting.iter().position(|parcel| parcel.message.id == id) {
         waiting.remove(at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::settings::{Kind, Way};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A folder for one test.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A lane in which nothing is sent, with the messages `ids` in it.
+    fn lane(name: &str, ids: &[String]) -> Result<(Lane, Scratch), Box<dyn std::error::Error>> {
+        let folder = format!("cave-home-lane-{}-{name}", std::process::id());
+        let scratch = Scratch(std::env::temp_dir().join(folder));
+        std::fs::create_dir_all(&scratch.0)?;
+        let way = Way {
+            name: name.to_owned(),
+            kind: Kind::Webhook {
+                address: "http://127.0.0.1:9/".to_owned(),
+            },
+            certificate: None,
+            secret: None,
+        };
+        let limits = Limits::default();
+        let sender = Sender::new(&way, limits.delivery_patience)?;
+        let lane = Lane::open(&scratch.0, name, sender, &limits)?;
+        for id in ids {
+            lane.add(parcel(id)?);
+        }
+        Ok((lane, scratch))
+    }
+
+    fn parcel(id: &str) -> serde_json::Result<Parcel> {
+        let message = json!({ "id": id, "time": 1, "event": "message", "topic": "ben" });
+        serde_json::from_value(json!({ "until": u32::MAX, "message": message }))
+    }
+
+    fn next(lane: &Lane, at: Instant) -> Option<String> {
+        match lane.next(at) {
+            Next::Send(parcel) => Some(parcel.message.id.clone()),
+            Next::NotBefore(_) | Next::Nothing => None,
+        }
+    }
+
+    /// Those a server has trouble with take turns, after all others, and each
+    /// has pauses of its own.
+    #[tokio::test]
+    async fn messages_that_a_server_chokes_on_take_turns() -> TestResult {
+        let ids = ["a", "b", "c"].map(str::to_owned);
+        let (lane, _scratch) = lane("turns", &ids)?;
+        let (began, first) = (Instant::now(), lane.first_pause);
+        let mut now = began;
+        for expected in ["a", "b", "c"] {
+            assert_eq!(next(&lane, now).as_deref(), Some(expected));
+            lane.put_behind(&parcel(expected)?, now);
+            now += first / 10;
+        }
+        // They have to wait for their turn, and one that is new has not.
+        assert_eq!(next(&lane, now), None);
+        assert!(!lane.is_smooth());
+        now = began + 2 * first;
+        for expected in ["a", "b"] {
+            assert_eq!(next(&lane, now).as_deref(), Some(expected));
+            lane.put_behind(&parcel(expected)?, now);
+        }
+        lane.add(parcel("d")?);
+        assert_eq!(next(&lane, now).as_deref(), Some("d"));
+        lane.done(&parcel("d")?);
+        assert_eq!(next(&lane, now).as_deref(), Some("c"));
+        lane.done(&parcel("c")?);
+        // The second pause is twice as long.
+        assert_eq!(next(&lane, now + first), None);
+        assert_eq!(next(&lane, now + 2 * first).as_deref(), Some("a"));
+        for id in ["a", "b"] {
+            lane.done(&parcel(id)?);
+        }
+        assert!(lane.is_smooth());
+        Ok(())
+    }
+
+    /// Only what is older and has the same name goes, also in the file.
+    #[tokio::test]
+    async fn a_newer_message_takes_the_place_of_older_ones() -> TestResult {
+        let named = |id: &str, name: &str| {
+            let message = json!({
+                "id": id, "time": 1, "event": "message", "topic": "ben", "sequence_id": name,
+            });
+            serde_json::from_value::<Parcel>(json!({ "until": u32::MAX, "message": message }))
+        };
+        let (lane, scratch) = lane("names", &["a".to_owned()])?;
+        for (id, name) in [
+            ("b", "door"),
+            ("c", "gate"),
+            ("d", "door"),
+            ("e", "door"),
+            ("f", "door"),
+        ] {
+            lane.add(named(id, name)?);
+        }
+        lane.replaced(&named("e", "door")?);
+        let left = |lane: &Lane| -> Vec<String> {
+            let waiting = lane.waiting.lock();
+            waiting.iter().map(|it| it.message.id.clone()).collect()
+        };
+        assert_eq!(left(&lane), ["a", "c", "e", "f"]);
+        lane.journal.close();
+        let lines = journal::read(&scratch.0.join(format!("{FILES}names.jsonl")))?;
+        let done = lines.iter().filter(|line| line.contains("done")).count();
+        assert_eq!(done, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pause_is_twice_the_last_one() {
+        let seconds = Duration::from_secs;
+        let pauses = [0, 1, 2, 6, 7, 1000].map(|before| pause(seconds(5), before));
+        assert_eq!(pauses, [5, 10, 20, 320, 600, 600].map(seconds));
+    }
+
+    /// With too many of them, one that has been tried goes, and else the oldest.
+    #[tokio::test]
+    async fn one_that_has_been_tried_is_given_up_first() -> TestResult {
+        let ids: Vec<String> = (0..MOST).map(|number| number.to_string()).collect();
+        let (lane, _scratch) = lane("many", &ids)?;
+        lane.put_behind(&parcel("7")?, Instant::now());
+        lane.add(parcel("new")?);
+        let is_there = |id: &str| lane.waiting.lock().iter().any(|it| it.message.id == id);
+        assert!(is_there("0") && !is_there("7") && is_there("new"));
+        lane.add(parcel("newer")?);
+        assert!(!is_there("0") && is_there("1") && is_there("newer"));
+        Ok(())
+    }
+
+    /// A server can ask for more time than usual, and not for a day.
+    #[test]
+    fn a_server_is_given_the_time_it_asks_for() {
+        let seconds = Duration::from_secs;
+        assert_eq!(waits(seconds(5), seconds(0)), seconds(5));
+        assert_eq!(waits(seconds(5), seconds(30)), seconds(30));
+        assert_eq!(waits(seconds(40), seconds(30)), seconds(40));
+        assert_eq!(waits(seconds(5), seconds(86_400)), seconds(600));
     }
 }

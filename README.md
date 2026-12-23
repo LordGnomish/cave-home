@@ -75,6 +75,9 @@ sudo journalctl -u cave-home -o cat --no-pager
 sudo cat /var/lib/cave-home/portal-sign-in.txt
 ```
 
+If another program has one of the ports, the log says so: put the option for
+another one into the file `/etc/default/cave-home`, which explains itself.
+
 **4. Add the lamp.** It has a web page of its own. Enter this under
 *Configuration*, *Configure MQTT*, and save. A few seconds later the lamp is on
 the page of your home, with a button.
@@ -87,10 +90,22 @@ the page of your home, with a button.
 | Password | the one that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows |
 | Topic | a word that no other device has, `porch` for example |
 
+**If the lamp does not appear** within a minute, look at the last lines of the
+log, with the first command of step 3:
+
+- *A device … could not sign in*: the user or the password in the lamp is
+  wrong. The dashes belong to the password, and it is not the one for your
+  family.
+- No such line: the lamp has not found your home. Look at Host and Port, and
+  at the *Console* on the page of the lamp, which says what it tries.
+- It signs in and does not appear all the same: *Full Topic*, below *Topic*,
+  has to be `%prefix%/%topic%/`, as it is in a new lamp.
+
 The page and the connection of the devices are **not encrypted yet**: keep the
 ports 8123 and 1883 inside the network of your home. Everything your home
 knows is in `/var/lib/cave-home`: the two sign-ins, the names of your devices
-(`names-and-rooms.json`) and your rules. Copy that folder to have a backup.
+(`names-and-rooms.json`) and your rules.
+[Save a copy of it](docs/install.md#save-your-home) now and then.
 
 ### Write the first rule
 
@@ -102,6 +117,12 @@ rule every device has a name that never changes, and this shows yours:
 sudo cave-home devices
 ```
 
+This opens the file. Ctrl-O and Enter save it, and Ctrl-X leaves it:
+
+```sh
+sudo nano /var/lib/cave-home/automations.yaml
+```
+
 ```yaml
 - alias: "The switch at the door turns the porch light on and off"
   triggers:
@@ -110,19 +131,21 @@ sudo cave-home devices
       from: "off"
       to: "on"
   actions:
-    - action: light.toggle
+    - action: homeassistant.toggle
       target:
         entity_id: light.porch
 ```
 
 Whenever `switch.door` goes from off to on, the home toggles `light.porch`.
 With `from: "off"` nothing happens when the switch only comes back after a
-power cut. A lamp that cannot be dimmed is a `switch` for your home, and its
-action is `switch.toggle`.
+power cut. A lamp that cannot be dimmed is a `switch` for your home, and
+`homeassistant.toggle` is for both. Other actions are for one kind alone:
+`light.turn_on` with a brightness for a `light`, `switch.turn_on` for a
+`switch`.
 
-A rule can be for a whole room: with `area_id: kitchen` in the place of
-`entity_id: light.porch` it is for every light in the kitchen. The rooms stand
-in `names-and-rooms.json` in the data folder, each with its `id`.
+A rule can be for a whole room: with `light.toggle` and `area_id: kitchen` in
+the place of `entity_id: light.porch` it is for every light in the kitchen. The
+rooms stand in `names-and-rooms.json` in the data folder, each with its `id`.
 
 The home reads the file when it starts. Look for mistakes first, the home can
 keep running meanwhile:
@@ -140,12 +163,70 @@ sudo systemctl restart cave-home
   shows.
 - When a rule cannot do its work later on, the log says that too.
 
-Rules by the clock go by the time zone of the computer the home runs on.
+Rules by the clock go by the time zone of the computer the home runs on, and
+rules by the sun need to know where the home is: the next part says how to
+write down both.
 
-Not possible yet, for example: rules by the sun, an action for a floor or a
-label. The home says so instead of leaving something out.
+Not possible yet, for example: an action for a floor or a label. The home says
+so instead of leaving something out.
 [The whole list](crates/cave-home-automation/parity.manifest.toml) is under
 `[[unmapped]]`, with what each part needs.
+
+### Say what is in your home
+
+Lamps with Tasmota and the rules need nothing more. Everything else stands in
+`configuration.yaml` in the data folder, as in Home Assistant, and all of it
+can be left out:
+
+```yaml
+homeassistant:
+  latitude: 48.21
+  longitude: 16.37
+  time_zone: Europe/Vienna
+
+automation: !include automations.yaml
+
+zone:
+  - name: School
+    latitude: 48.2203
+    longitude: 16.3561
+    radius: 120
+
+person:
+  - name: Ada
+    followed: true
+
+knx:
+  tunneling:
+    host: 192.0.2.20
+  cover:
+    - name: Kitchen
+      move_long_address: 2/0/1
+
+recorder:
+  purge_keep_days: 10
+```
+
+Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
+`recorder` has the home remember what happens, and never where somebody was.
+`!include`, its four relatives for a whole folder and `!secret` work as in Home
+Assistant.
+
+```sh
+sudo cave-home check-config
+sudo systemctl restart cave-home
+```
+
+The first command says what to change, with the file and the line, and what
+your home does not know yet. A mistake never stops the home: until it is
+corrected, that part of the file is as it was before.
+
+- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
+  with its address, and a press on its button when the command asks for it.
+- **Messages to the phones** of the family have a file of their own,
+  [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
+- **Everything else** that can be in your home has
+  [a page](docs/devices/README.md) which says what to write.
 
 ### Try it from a checkout
 
@@ -160,12 +241,13 @@ which address of the computer:
 
 - **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
-  sign-in. Devices without Tasmota can use it to reach one another; the home
-  does not know them yet.
+  sign-in. [Which devices](docs/devices/README.md) the home knows there, and
+  what to write for the others, is on a page of its own. Any other device can
+  use it to reach its own kind.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `cargo run --bin cavehomectl -- get nodes`. It does not ask for a sign-in
-  yet: whoever reaches it can change the home. Think of that before you open
-  it to other computers.
+  as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
+  there. It does not ask for a sign-in yet: whoever reaches it can change the
+  home. Think of that before you open it to other computers.
 
 There are no cameras and no voice control yet, and some commands are not
 ready, `status` and `backup` among them: `cargo run --bin cave-home -- help`

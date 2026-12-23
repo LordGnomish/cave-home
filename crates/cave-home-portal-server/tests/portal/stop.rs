@@ -11,6 +11,7 @@ use serde_json::json;
 use std::net::UdpSocket;
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
@@ -139,7 +140,10 @@ async fn a_device_that_does_not_answer_holds_up_no_stop() -> TestResult {
     });
     within(asked.recv()).await?.ok_or("nobody was asked")?;
     let address = hub.address;
+    let begun = Instant::now();
     hub.stop().await?;
+    let took = begun.elapsed();
+    assert!(took >= Duration::from_secs(5), "{took:?}");
     TcpListener::bind(address).await?;
     let answer = within(pressed).await??;
     assert!(answer.is_err(), "the stop has waited for it: {answer:?}");

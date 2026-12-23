@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The end, in any order.
+
+use crate::TestResult;
+use crate::device::{DIGITS, Device, Memory, at};
+use crate::support::{Folder, House, until};
+use cave_home_matter::home::{Matter, MatterConfig};
+use cave_home_matter::store::FILE_NAME;
+use cave_home_matter::tlv::Value;
+use std::time::{Duration, Instant};
+
+const LAMP: &str = "light.example_lamp";
+
+#[tokio::test]
+async fn a_stop_leaves_the_devices_in_the_home() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let home = house.home.clone();
+    let begin = Instant::now();
+    house.matter.stop().await;
+    assert!(begin.elapsed() < Duration::from_secs(5));
+    assert!(home.states().is_state(LAMP, "unavailable"));
+    // The lamp was told, and does not call for somebody who is not there.
+    until(|| !lamp.is_watched()).await?;
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    assert!(home.states().is_state(LAMP, "unavailable"));
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_home_can_end_first() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    house.home.stop().await?;
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    tokio::time::timeout(Duration::from_secs(10), house.matter.stop()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_that_is_dropped_ends_as_well() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let House { home, matter, .. } = house;
+    drop(matter);
+    until(|| home.states().is_state(LAMP, "unavailable")).await?;
+    until(|| !lamp.is_watched()).await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Somebody stops the hub while a device is being looked for.
+#[tokio::test]
+async fn a_stop_does_not_wait_for_a_device_that_is_not_there() -> TestResult {
+    let house = House::new().await?;
+    let missing = house.matter.add(DIGITS);
+    let cut = tokio::time::timeout(Duration::from_millis(100), missing).await;
+    assert!(cut.is_err());
+    let begin = Instant::now();
+    house.stop().await?;
+    assert!(begin.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_starts_with_a_damaged_key() -> TestResult {
+    let folder = Folder::new()?;
+    std::fs::write(folder.path().join(FILE_NAME), b"broken")?;
+    let home = cave_home_hub::Home::start(cave_home_hub::HomeConfig {
+        data_dir: folder.path().to_owned(),
+    })?;
+    let started = Matter::start(MatterConfig::new(folder.path()), home.clone()).await;
+    let error = started.err().ok_or("it has started")?.to_string();
+    assert!(error.contains(FILE_NAME), "{error}");
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_devices_can_be_added_at_the_same_time() -> TestResult {
+    let house = House::new().await?;
+    let one = Device::start(Memory::lamp()?, &house.network).await?;
+    let (first, second) = tokio::join!(house.matter.add(DIGITS), house.matter.add(DIGITS));
+    // There is one device with these digits: one of the two gets it.
+    assert!(first.is_ok() != second.is_ok(), "{first:?} {second:?}");
+    assert!(one.is_member());
+    let other = Device::start(Memory::lamp()?, &house.network).await?;
+    house.matter.add(DIGITS).await?;
+    assert!(other.is_member());
+    assert_eq!(house.entities(), [LAMP, "light.example_lamp_2"]);
+    Ok(())
+}

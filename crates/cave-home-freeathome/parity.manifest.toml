@@ -1,36 +1,159 @@
 # cave-home-freeathome — parity manifest.
 #
-# This crate is the REAL ABB/Busch-Jaeger free@home SysAP transport (the wire
-# layer the cave-home-free-home decision core deferred per ADR-011): fhapi v1
-# REST client (spec-compliant dotted datapoint/device paths, uuid-scoped),
-# WebSocket event stream with reconnect/backoff, SysAP discovery, and the
-# state cache the decision core reads. Verified end-to-end against wiremock
-# and an in-process WS server.
+# A free@home system in the home: the client of the local API (fhapi v1) and the
+# adapter that brings the devices into cave-home-hub (ADR-011, ADR-035).
 #
-# Port method: spec-based, first-party clean-room over the published fhapi v1
-# OpenAPI surface. No upstream source was copied.
+# Port method: written from the vendor's public documentation, and from how
+# three MIT projects and Home Assistant (Apache-2.0) behave. Nothing is
+# transcribed line by line. No real access point has been connected yet.
 
 [crate]
 name             = "cave-home-freeathome"
-upstream_repo    = "ABB free@home local fhapi v1 (developer.eu.mybuildings.abb.com OpenAPI spec — semantics only, first-party clean-room)"
-port_method      = "spec-based"
-upstream_license = "Apache-2.0"
-ported_at        = "2026-06-07"
+upstream_repo    = "ABB free@home local API v1 (public documentation) + local-abbfreeathome 3.14.1 and local-abbfreeathome-hass (MIT) + home-assistant/core 2026.5.2 (Apache-2.0)"
+port_method      = "spec-based and behavioural reimplementation"
+upstream_license = "MIT AND Apache-2.0"
+spec_sources     = [
+    "https://developer.eu.mybuildings.abb.com/fah_local — signing in, the model of the data, the WebSocket, the values of switches, dimmers, blinds and thermostats",
+    "local-abbfreeathome 3.14.1 (MIT) — api.py, freeathome.py, device.py, floorplan.py, const.py, channels/",
+    "local-abbfreeathome-hass, main on 2026-12-23 (MIT) — custom_components/abbfreeathome_ci: cover, climate, light, switch, lock, button, event, sensor, binary_sensor",
+    "lion-and-bear/freeathome-local-api-client, main on 2026-12-23 (MIT) — src/model, src/system-access-point.ts",
+    "home-assistant/core 2026.5.2 (Apache-2.0) — components/{cover,climate,light,lock,event,button}/__init__.py, util/color.py",
+]
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 
 [ratios]
-fill_ratio          = 0.60
-fill_ratio_basis    = "fhapi v1 REST (configuration, devicelist, device/datapoint get+put with spec-compliant dotted paths), WS eventstream + reconnect/backoff, SysAP discovery, auth header handling, typed error mapping, state cache — implemented and covered by 97+ tests incl. wiremock + WS e2e; pairing/commissioning and the full parameter surface grow with the free-home decision core"
-test_port_ratio     = 0.0   # tests designed from the fhapi v1 spec
-adr_justified_ratio = 1.00  # measured: every [[unmapped]] entry carries both priority and note
-honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified)); every gap below is ADR-justified
+# An estimate: 24 of the about 35 kinds of channel the MIT integration knows,
+# and all of the interface but virtual devices.
+fill_ratio          = 0.65
+fill_ratio_basis    = "configuration, commands, WebSocket, the certificate, reconnecting; switches, dimmers, covers, thermostats, sensors, doors, triggers, wall switches with names and rooms; tested against an access point written for the tests"
+test_port_ratio     = 0.0   # tests designed from the documentation
+adr_justified_ratio = 1.00  # every [[unmapped]] entry carries both priority and note
+honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
+
+[[mapped]]
+spec = "Requests to /fhapi/v1/api/rest with HTTP Basic: configuration, devicelist, device, datapoint read and write; the answers `values` and `result`; limits on time and size"
+ours = "src/client.rs, src/rest.rs, src/auth.rs, src/config.rs"
+
+[[mapped]]
+spec = "The WebSocket /fhapi/v1/api/ws: datapoints, devices, devicesAdded, devicesRemoved; a ping after silence"
+ours = "src/client.rs::Events, src/event.rs"
+
+[[mapped]]
+spec = "The certificate of the access point: the first one is remembered, or a given one; nobody else gets the password"
+ours = "src/tls.rs, src/home/stored.rs"
+
+[[mapped]]
+spec = "A connection that is made again with growing pauses, everything asked for again, what is said meanwhile put on top, repeated values told from presses"
+ours = "src/home/connection.rs, src/reconnect.rs"
+
+[[mapped]]
+spec = "Channels as entities with the domains, classes, units and attributes of Home Assistant"
+ours = "src/home/things.rs, src/home/words.rs"
+
+[[mapped]]
+spec = "Names, floors and rooms; devices that come, go, move, are renamed or do not answer"
+ours = "src/home/shown.rs"
+
+[[mapped]]
+spec = "Commands: one at a time for each thing and the newest behind it, four at once for the whole house"
+ours = "src/home/way.rs"
+
+[[mapped]]
+spec = "What a light, a switch, a cover, a thermostat, a door opener and a button are asked for by the services of the home"
+ours = "src/home/way.rs"
+
+# ---- differences to the integration for Home Assistant ----------------------
+
+[[deviation]]
+area = "A connection that is lost"
+note = "There the last states stay. Here the things are unavailable when the first new attempt fails, as for the other devices of this home. A wall switch keeps the time of its last press, so that no automation takes the return for a press."
+
+[[deviation]]
+area = "A device that does not answer"
+note = "There a repair issue appears after five minutes. Here its things are unavailable."
+
+[[deviation]]
+area = "States before a device has said anything"
+note = "There an unknown switch or thermostat is off. Here it is unknown."
+
+[[deviation]]
+area = "Stopping a blind"
+note = "There `1` is written, the documentation says `0`, and so does this crate. A blind that has been told to move can be stopped before it has said that it moves, and several stops within three seconds are one: a second stop is a step of the slats."
+
+[[deviation]]
+area = "Slats"
+note = "There they only take a position. Here they can be opened and closed as well, which is 0 and 100."
+
+[[deviation]]
+area = "Brightness"
+note = "There a brightness is cut to whole percent, here it is rounded, so that each percent a lamp has said comes back as it went."
+
+[[deviation]]
+area = "Virtual devices"
+note = "There they are taken for devices the user provides. Here they are things like all others: what somebody else provides can be switched."
+
+[[deviation]]
+area = "Events"
+note = "The door bell has the type `ring` only, not `activated` as well, and does not ring when the ringing ends. The event for a requested position of a blind is left out."
+
+[[deviation]]
+area = "Names"
+note = "Home Assistant puts the name of the device in front of that of the entity. Here an entity has the name of its channel, and a sensor or a wall switch what it is behind it."
+
+# ---- unmapped ----------------------------------------------------------------
 
 [[unmapped]]
-area     = "Device pairing / commissioning flows (fhapi virtual-device registration)"
+area     = "Starting scenes"
+priority = "permanent"
+note     = "The vendor's documentation says that the local API cannot do it: a scene is linked with a switch in the app. A Trigger channel is a button."
+
+[[unmapped]]
+area     = "Colours, fans and air conditioners, heating and cooling valves, air quality, energy, media players, forced positions, blocking a movement detector, LEDs of wall switches, dry-contact and M-Wire inputs"
 priority = "phase-2"
-note     = "Read/write/event transport is real and e2e-tested; commissioning is an additive REST surface consumed once the free-home decision core models it."
+note     = "Functions the table in cave-home-free-home does not know are left out."
 
 [[unmapped]]
-area     = "Live-SysAP integration test (real hardware)"
-priority = "deferred"
-note     = "wiremock + in-process WS cover the wire contract; a hardware test needs a physical SysAP and is not CI-runnable."
+area     = "Virtual devices of our own (PUT virtualdevice)"
+priority = "phase-2"
+note     = "Showing things of this home in the free@home app is another direction."
+
+[[unmapped]]
+area     = "Finding the access point in the network, and more than one of them in a home"
+priority = "phase-2"
+note     = "The address is given. A second access point would need its own prefix for what is missing."
+
+[[unmapped]]
+area     = "A test with a real access point"
+priority = "phase-2"
+note     = "The access point of the tests is written from the documentation. How a real one behaves when it starts, what it says when the local API is off, and whether its certificate changes with an update is not known."
+
+# ---- spec_test ---------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "The client: every request, a refused command, a wrong password, the WebSocket"
+ours         = "tests/home/client.rs"
+
+[[spec_test]]
+designed_for = "A house of two floors and thirty devices: every entity with its state, name and room; strange devices"
+ours         = "tests/home/plan.rs, tests/home/house.rs"
+
+[[spec_test]]
+designed_for = "Lamps, covers, thermostats, sensors, doors, wall switches: how they look and what they take"
+ours         = "tests/home/lights.rs, covers.rs, thermostats.rs, sensors.rs, walls.rs"
+
+[[spec_test]]
+designed_for = "Commands: failures, several things, two people at once, a slider"
+ours         = "tests/home/commands.rs, tests/home/slider.rs"
+
+[[spec_test]]
+designed_for = "Devices that come, go, move and are renamed; an access point that starts again, is slow, silent, broken or another one"
+ours         = "tests/home/changes.rs, away.rs, trouble.rs, trust.rs"
+
+[[spec_test]]
+designed_for = "Rules from the text of an automations.yaml: the blinds close when the wind rises"
+ours         = "tests/home/rules.rs"
+
+[[spec_test]]
+designed_for = "The end in every order"
+ours         = "tests/home/ending.rs"

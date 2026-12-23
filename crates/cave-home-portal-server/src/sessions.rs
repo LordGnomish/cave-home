@@ -18,9 +18,10 @@
 //!
 //! # The end of a session
 //!
-//! A session ends when it has not been used for [`LONGEST_ABSENCE`], when there
-//! are [`SESSIONS`] others that were used more recently, and when its browser
-//! signs in again. A page that is open uses it all the time.
+//! A session ends when somebody signs out, when it has not been used for
+//! [`LONGEST_ABSENCE`], when there are [`SESSIONS`] others that were used more
+//! recently, and when its browser signs in again. A page that is open uses it
+//! all the time.
 //!
 //! While the hub runs it measures that with a clock that only goes forward.
 //! For a session that was not used since the start it needs the calendar, and
@@ -30,11 +31,10 @@
 //! yet counts as today, and by the calendar alone nobody is signed out for
 //! good before the hub has run for a while ([`Sessions::end_unused`]).
 
-use crate::hex;
 use crate::limits::{LONGEST_ABSENCE, LONGEST_COOKIE, SESSIONS};
+use crate::{cookies, hex};
 use cave_home_sign_in::random;
 use hyper::HeaderMap;
-use hyper::header::COOKIE;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -68,14 +68,9 @@ impl Cookie {
         random().map(Self)
     }
 
-    /// Those of a request. There may be more than one, because another program
-    /// on the same computer can have given the browser one of the same name.
+    /// Those of a request.
     pub fn of(headers: &HeaderMap) -> Vec<Self> {
-        let values = headers.get_all(COOKIE).iter();
-        values
-            .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
-            .filter_map(|pair| pair.trim_ascii().strip_prefix(NAME.as_bytes()))
-            .filter_map(|rest| rest.strip_prefix(b"="))
+        cookies::values(headers, NAME)
             .filter_map(|value| hex::decode(value).map(Self))
             .collect()
     }
@@ -91,6 +86,12 @@ impl Cookie {
     pub fn for_somebody_signed_in(&self) -> String {
         let seconds = LONGEST_COOKIE.as_secs();
         format!("{}; Max-Age={seconds}", self.for_a_visitor())
+    }
+
+    /// The header `Set-Cookie` for somebody who has signed out: the browser
+    /// drops the cookie.
+    pub fn for_nobody() -> String {
+        format!("{NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
     }
 
     /// What the forms on the pages for this browser send back. It is a hash of
@@ -254,6 +255,12 @@ impl Sessions {
         self.changed.notify_one();
     }
 
+    /// End every session.
+    pub fn end_all(&self) {
+        self.open.lock().clear();
+        self.changed.notify_one();
+    }
+
     /// Whether the browser of the session `id` is to be given its cookie once
     /// more, which it is then.
     pub fn renew(&self, id: Id) -> bool {
@@ -319,7 +326,7 @@ fn seconds(time: SystemTime) -> u64 {
 mod tests {
     //! The clock is paused and moves when a test says so.
 
-    use super::{Cookie, Id, RENEWAL, Sessions};
+    use super::{Cookie, Id, RENEWAL, Sessions, seconds};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
     use crate::testing::{TestError, TestResult};
     use hyper::HeaderMap;
@@ -522,6 +529,24 @@ mod tests {
         assert!(is_in_on(day(20_010), &sessions, &cookie));
         let used: Vec<u64> = sessions.to_keep(&[], day(20_010)).into_values().collect();
         assert_eq!(used, [20_010 * DAY.as_secs()]);
+        Ok(())
+    }
+
+    /// The dates in the file may be anything, also some that are to come.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_came_since_the_start_was_there_more_recently_than_the_others() -> TestResult {
+        let before = none();
+        let mut cookies = Vec::new();
+        let mut kept = BTreeMap::new();
+        for number in 0..SESSIONS {
+            let cookie = begun(&before)?;
+            kept.insert(before.id(&cookie), seconds(day(100)) + number as u64);
+            cookies.push(cookie);
+        }
+        let sessions = started(&kept);
+        assert!(is_in_on(day(1), &sessions, &cookies[0]));
+        let ended = sessions.begin(&Cookie::new()?, &[]);
+        assert_eq!(ended, [before.id(&cookies[1])]);
         Ok(())
     }
 

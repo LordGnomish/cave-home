@@ -3,13 +3,21 @@
 //! (`helpers/target.py` and `entity_service_call` in `helpers/service.py` of
 //! Home Assistant 2026.5.2).
 
-use crate::support::{Scratch, TestError, TestResult, device, entity, has_run, notes};
+use crate::support::{
+    Scratch, TestError, TestResult, add, call, device, entity, has_run, notes, room,
+};
 use cave_home_automation::rules;
-use cave_home_hub::command::{Command, Cover};
-use cave_home_hub::feature::cover;
-use cave_home_hub::{Attributes, HassError, Home};
+use cave_home_hub::command::{Command, Cover, Fan, Percent, Siren, TurnOff, TurnOn};
+use cave_home_hub::feature::{climate, cover, fan, light, siren};
+use cave_home_hub::service::{EntityService, Whom};
+use cave_home_hub::{Attributes, BoxFuture, Control, ControlError, Event, HassError, Home};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::future::ready;
+use std::num::NonZeroU8;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// A home in which something happens, and who has been asked for what.
@@ -141,6 +149,49 @@ async fn a_call_is_for_entities_rooms_and_devices_and_all_of_them_together() -> 
 
 /// A room or a device that is not there is a line in the log, like an entity,
 /// and the call goes on for the others.
+/// However somebody has written it, whoever listens reads it in one form: lists
+/// of what is there.
+#[tokio::test]
+async fn the_event_of_a_call_says_whom_it_is_for() -> TestResult {
+    let mut house = House::new()?;
+    let (sender, heard) = channel();
+    let _listening = house.home.bus().async_listen_dyn(
+        "call_service",
+        Arc::new(move |event: &Event| {
+            let _ = sender.send(event.data["service_data"].clone());
+        }),
+    );
+    for (given, expected) in [
+        (
+            json!({ "entity_id": "Light.Stove, light.stove" }),
+            json!({ "entity_id": ["light.stove"] }),
+        ),
+        (json!({ "entity_id": "ALL" }), json!({ "entity_id": "all" })),
+        (json!({ "entity_id": "none" }), json!({ "entity_id": [] })),
+        (json!({ "area_id": "none" }), json!({ "entity_id": [] })),
+        (json!({ "area_id": "hall" }), json!({ "area_id": ["hall"] })),
+        (json!({ "device_id": "x" }), json!({ "device_id": ["x"] })),
+        (
+            json!({ "entity_id": [], "area_id": "hall", "device_id": ["x"] }),
+            json!({ "area_id": ["hall"], "device_id": ["x"] }),
+        ),
+        (
+            json!({ "entity_id": "light.stove", "area_id": "hall" }),
+            json!({ "entity_id": ["light.stove"], "area_id": ["hall"] }),
+        ),
+    ] {
+        house.call("light.turn_off", given.clone()).await?;
+        assert_eq!(heard.try_iter().collect::<Vec<_>>(), [expected], "{given}");
+    }
+    // A general service, and the one it has passed the call on to.
+    let given = json!({ "entity_id": "Light.Stove, light.stove" });
+    let expected = json!({ "entity_id": ["light.stove"] });
+    house.call("homeassistant.turn_off", given).await?;
+    let heard: Vec<Value> = heard.try_iter().collect();
+    assert_eq!(heard, [expected.clone(), expected]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_is_not_there_is_left_out() -> TestResult {
     let mut house = House::new()?;
@@ -200,6 +251,45 @@ async fn what_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
     Ok(())
 }
 
+/// A device that cannot do what it is asked for, and says so only then.
+struct Unable;
+
+impl Control for Unable {
+    fn command(&self, _: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async { Err(ControlError::NotSupported) })
+    }
+}
+
+/// The same for a device that has not said beforehand what it cannot do. The
+/// others have been asked by then.
+#[tokio::test]
+async fn a_device_that_says_that_it_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
+    let mut house = House::new()?;
+    let unable = entity("cover", "2", "awning");
+    let awning = house.home.add_entity(unable, Some(Arc::new(Unable)))?;
+    house.home.entities().set_area(&awning, Some("kitchen"))?;
+    house.home.report(&awning, "open", Attributes::new())?;
+    for target in [
+        json!({ "area_id": "kitchen" }),
+        json!({ "entity_id": "all" }),
+        json!({ "area_id": "kitchen", "entity_id": "cover.blind" }),
+    ] {
+        let asked = house.call("cover.stop_cover", target.clone()).await?;
+        assert_eq!(asked, ["cover.blind"], "{target}");
+    }
+    let named = json!({ "entity_id": [awning, "cover.blind"] });
+    let failed = house.call("cover.stop_cover", named).await;
+    let said = failed.err().map(|error| error.to_string());
+    let cannot = "cover.awning: the device cannot do that";
+    assert_eq!(said.as_deref(), Some(cannot));
+    assert_eq!(
+        house.asked(),
+        [] as [&str; 0],
+        "it was asked with the others"
+    );
+    Ok(())
+}
+
 /// The general services find what can be switched in a room by themselves.
 #[tokio::test]
 async fn a_general_service_is_for_rooms_as_well() -> TestResult {
@@ -223,6 +313,236 @@ async fn a_general_service_is_for_rooms_as_well() -> TestResult {
         let asked = house.call("homeassistant.turn_on", json!({ "area_id": room }));
         assert!(asked.await?.is_empty(), "{room}");
     }
+    Ok(())
+}
+
+/// The kitchen is to be at 40 % in the evening, and to go off slowly at night.
+/// Its lamp can do both. The lamp over the sink cannot be dimmed and hangs on a
+/// plug, and is switched with it: how bright and how slowly is not for a plug.
+#[tokio::test]
+async fn a_general_service_tells_each_kind_what_it_takes() -> TestResult {
+    let (_scratch, home) = room("kitchen")?;
+    let looks =
+        json!({ "supported_color_modes": ["brightness"], "supported_features": light::TRANSITION });
+    let (_, mut lamp) = add(&home, "light.table", "off", &looks)?;
+    let (_, mut plug) = add(&home, "switch.sink", "off", &json!({}))?;
+    let looks = json!({ "supported_features": fan::TURN_ON | fan::TURN_OFF | fan::SET_SPEED });
+    let (_, mut hood) = add(&home, "fan.hood", "off", &looks)?;
+    let (_, mut blind) = add(&home, "cover.blind", "open", &json!({}))?;
+    let slowly = Some(Duration::from_secs(3));
+    let on = |speed: Option<u8>| Fan::On {
+        speed: speed.and_then(Percent::new),
+        preset: None,
+    };
+    let bright = |level| {
+        Command::TurnOn(TurnOn {
+            brightness: NonZeroU8::new(level),
+            ..TurnOn::default()
+        })
+    };
+    let off = Command::TurnOff(TurnOff {
+        transition: slowly,
+        flash: None,
+    });
+    for (service, mut data, of_the_lamp, of_the_plug, of_the_hood) in [
+        (
+            "homeassistant.turn_on",
+            json!({ "brightness_pct": 40 }),
+            bright(102),
+            Command::ON,
+            on(None),
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "transition": 3 }),
+            off,
+            Command::OFF,
+            Fan::Off,
+        ),
+        // Each of them has one of its own.
+        (
+            "homeassistant.turn_on",
+            json!({ "brightness": 7, "percentage": 25 }),
+            bright(7),
+            Command::ON,
+            on(Some(25)),
+        ),
+    ] {
+        data["area_id"] = json!("kitchen");
+        call(&home, service, data.clone()).await?;
+        assert_eq!(lamp.try_recv()?, of_the_lamp, "{service} {data}");
+        assert_eq!(plug.try_recv()?, of_the_plug, "{service} {data}");
+        assert_eq!(
+            hood.try_recv()?,
+            Command::Fan(of_the_hood),
+            "{service} {data}"
+        );
+        // It has no service of that name.
+        assert!(blind.try_recv().is_err(), "{service} {data}");
+    }
+    // Whoever names the plug says that it is to be dimmed, which it cannot be.
+    let named = json!({ "area_id": "kitchen", "entity_id": "switch.sink", "brightness_pct": 40 });
+    let answer = call(&home, "homeassistant.turn_on", named).await;
+    let said = answer.err().map(|error| error.to_string());
+    let refused = "service validation error: switch.turn_on does not take `brightness_pct`";
+    assert_eq!(said.as_deref(), Some(refused));
+    assert!(lamp.try_recv().is_ok() && hood.try_recv().is_ok());
+    assert!(plug.try_recv().is_err());
+    Ok(())
+}
+
+/// The living room goes on for the evening. The scenes that stand in it are other
+/// evenings, the script has something of its own to do, and nobody wants to hear
+/// the sirens. All of them go on when somebody names them. In Home Assistant they
+/// go on with the room.
+#[tokio::test]
+async fn what_has_an_effect_of_its_own_goes_on_only_by_its_name() -> TestResult {
+    let (_scratch, home) = room("living_room")?;
+    let (_, mut lamp) = add(&home, "light.table", "off", &json!({}))?;
+    let (_, mut plug) = add(&home, "switch.shelf", "off", &json!({}))?;
+    let (_, mut film) = add(&home, "scene.film", "unknown", &json!({}))?;
+    let (_, mut party) = add(&home, "scene.party", "unknown", &json!({}))?;
+    let sounds = json!({ "supported_features": siren::TURN_ON | siren::TURN_OFF });
+    let (_, mut window) = add(&home, "siren.window", "off", &sounds)?;
+    let (_, mut door) = add(&home, "siren.door", "off", &sounds)?;
+    add(&home, "script.tea", "off", &json!({}))?;
+    // The scripts are somebody else's.
+    let (sender, scripts) = channel();
+    let offer = |name| {
+        let sender = sender.clone();
+        let service = EntityService::new("script", name, Whom::Domain("script"), |_| Ok(()));
+        home.add_service(service, move |asked, ()| {
+            let _ = sender.send((name, asked.entity.id));
+            ready(Ok(None))
+        })
+    };
+    let _offered = (offer("turn_on")?, offer("turn_off")?, offer("toggle")?);
+
+    let there = |mut data: Value| {
+        data["area_id"] = json!("living_room");
+        data
+    };
+    for (service, more, both) in [
+        ("turn_on", json!({}), Command::ON),
+        ("turn_on", json!({ "brightness_pct": 30 }), Command::ON),
+        ("toggle", json!({}), Command::ON),
+        ("turn_off", json!({}), Command::OFF),
+    ] {
+        let general = format!("homeassistant.{service}");
+        call(&home, &general, there(more)).await?;
+        let is_off = both == Command::OFF;
+        assert_eq!(plug.try_recv()?, both, "{service}");
+        assert!(lamp.try_recv().is_ok(), "{service}");
+        assert!(
+            film.try_recv().is_err() && party.try_recv().is_err(),
+            "{service}"
+        );
+        // They are quiet when everything goes off, and the script ends.
+        let quiet = is_off.then_some(Command::Siren(Siren::Off));
+        for siren in [&mut window, &mut door] {
+            assert_eq!(siren.try_recv().ok(), quiet, "{service}");
+        }
+        let ended = is_off.then(|| ("turn_off", "script.tea".to_owned()));
+        assert_eq!(scripts.try_recv().ok(), ended, "{service}");
+    }
+
+    let named = json!({ "entity_id": ["scene.film", "siren.door", "script.tea"] });
+    call(&home, "homeassistant.turn_on", there(named)).await?;
+    assert_eq!(film.try_recv()?, Command::Activate(None));
+    assert!(matches!(door.try_recv()?, Command::Siren(Siren::On { .. })));
+    assert_eq!(scripts.try_recv()?, ("turn_on", "script.tea".to_owned()));
+    assert_eq!(
+        (lamp.try_recv()?, plug.try_recv()?),
+        (Command::ON, Command::ON)
+    );
+    // The other ones in the room are not meant by that.
+    assert!(party.try_recv().is_err() && window.try_recv().is_err());
+    Ok(())
+}
+
+/// A field that nobody in the room takes is a slip, and then nobody is asked.
+#[tokio::test]
+async fn a_general_service_refuses_what_nobody_takes() -> TestResult {
+    let (_scratch, home) = room("kitchen")?;
+    let (_, mut plug) = add(&home, "switch.sink", "off", &json!({}))?;
+    let kitchen = |name: &str, value: Value| {
+        let mut data = json!({ "area_id": "kitchen" });
+        data[name] = value;
+        data
+    };
+    // There is only the plug yet.
+    let answer = call(
+        &home,
+        "homeassistant.turn_on",
+        kitchen("brightness_pct", json!(40)),
+    );
+    let answer = answer.await;
+    assert!(
+        matches!(answer, Err(HassError::ServiceValidationError(_))),
+        "{answer:?}"
+    );
+    let (_, mut lamp) = add(&home, "light.table", "off", &json!({}))?;
+    let slip = kitchen("brightnes", json!(7));
+    let answer = call(&home, "homeassistant.turn_on", slip).await;
+    let said = answer.err().map(|error| error.to_string());
+    let refused = "service validation error: light.turn_on does not take `brightnes`; \
+                   switch.turn_on does not take `brightnes`";
+    assert_eq!(said.as_deref(), Some(refused));
+    assert!(lamp.try_recv().is_err() && plug.try_recv().is_err());
+    // So bright is no lamp. That is no reason to leave the plug off.
+    let slip = kitchen("brightness_pct", json!(400));
+    let answer = call(&home, "homeassistant.turn_on", slip).await;
+    let said = answer.err().map(|error| error.to_string());
+    let refused = "service validation error: light.turn_on takes 0 to 100 for `brightness_pct`";
+    assert_eq!(said.as_deref(), Some(refused));
+    assert!(lamp.try_recv().is_err());
+    assert_eq!(plug.try_recv()?, Command::ON);
+    Ok(())
+}
+
+/// Three steps for a room, in each of which is somebody who cannot do it. The
+/// next step has its turn every time.
+#[tokio::test]
+async fn a_rule_goes_on_behind_what_is_only_found_and_cannot_do_it() -> TestResult {
+    let (_scratch, home) = room("bedroom")?;
+    let looks = json!({ "supported_features": climate::TARGET_TEMPERATURE_RANGE, "min_temp": 18 });
+    let (_, mut cooler) = add(&home, "climate.cooler", "off", &looks)?;
+    let looks = json!({ "supported_features": fan::TURN_ON | fan::SET_SPEED });
+    let (_, mut hood) = add(&home, "fan.ceiling", "off", &looks)?;
+    let (_, mut plug) = add(&home, "switch.radio", "on", &json!({}))?;
+    let (_, mut lamp) = add(&home, "light.bed", "on", &json!({}))?;
+    let text = r#"
+- id: night
+  triggers:
+    - trigger: state
+      entity_id: switch.radio
+      to: "off"
+  actions:
+    - action: climate.set_temperature
+      target:
+        area_id: bedroom
+      data:
+        temperature: 16
+    - action: fan.turn_on
+      target:
+        area_id: bedroom
+      data:
+        preset_mode: night
+    - action: homeassistant.turn_off
+      target:
+        area_id: bedroom
+      data:
+        transition: 3
+"#;
+    let file = rules::from_text(text).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        home.automations().add(rule.config)?;
+    }
+    home.report("switch.radio", "off", Attributes::new())?;
+    has_run(&home, "night", 1).await?;
+    assert_eq!(lamp.try_recv()?, Command::OFF);
+    assert_eq!(plug.try_recv()?, Command::OFF);
+    assert!(cooler.try_recv().is_err() && hood.try_recv().is_err());
     Ok(())
 }
 

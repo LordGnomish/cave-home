@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The pages a household opens: the home, the sign-in, and the one for when
-//! something went wrong.
+//! The pages a household opens: the home, a room, a device, signing in and out,
+//! and the one for when something went wrong.
 //!
 //! Everything here makes a text from what is known. Nothing is read and
 //! nothing is sent; [`crate::serving`] says what a server does with it.
 //!
 //! Every page works without a script. A button is a form that says which
 //! device and what to do, and after it the browser is back at the tile it
-//! belongs to. The script of the home's page (assets/portal.js) only saves
-//! loading the page again: it takes the changes from [`crate::live`].
+//! belongs to. The script (assets/portal.js) of the pages with devices on them
+//! only saves loading the page again: it takes the changes from
+//! [`crate::live`].
 //!
 //! The script is for Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later.
 //! That is every iPad since the iPad Air and the iPad mini 2 of 2013, an
@@ -21,20 +22,29 @@
 //! right to left does not turn what is next to it: `dir="auto"` where the name
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
-use crate::area::{Domain, Entity, Home};
+mod device;
+mod names;
+mod room;
+mod sign_out;
+
+use crate::area::{Area, Domain, Entity, Home};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
-use crate::html::Markup;
+use crate::html::{Attribute, Markup};
 use crate::icon;
 use crate::label::{Lang, Phrase};
 use crate::live;
-use crate::serving::{self, field};
+use crate::serving::{self, Address, field};
 use crate::theme::{Mode, Theme};
+use crate::together::Kinds;
 use crate::view_mode::ViewMode;
-use crate::viewmodel::{self, EntityState};
+use crate::viewmodel::{self, EntityState, Tile};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 use std::fmt::Write;
+
+pub use device::DeviceView;
+pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
 /// found faster by looking.
@@ -58,6 +68,10 @@ pub struct Pages<'a> {
     /// the page: it must not be anything that opens the home by itself, like
     /// the value of the cookie of a sign-in.
     pub form_token: &'a str,
+    /// Why the form this reader has just sent has led to nothing, if it has.
+    /// The page they are back on says it. That it says it once is for the
+    /// server to see to.
+    pub refused: Option<Problem>,
 }
 
 /// What the page of the home shows.
@@ -97,16 +111,32 @@ pub enum Entry<'a> {
         /// The name to sign in with. It is in its field already.
         name: &'a str,
     },
-    /// With a password that is not right. The name is there again, the
-    /// password is not.
+    /// With a password that was not right.
     Wrong {
-        /// The name as it was typed.
+        /// The name to sign in with.
         name: &'a str,
     },
-    /// While too many others are signing in. Nobody has looked at the name and
-    /// the password. The page is sent with `429 Too Many Requests`.
+    /// The same after some others, so that the next try has to wait.
+    WrongAgain {
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// While too many others were signing in. Nobody has looked at the
+    /// password.
     Later {
-        /// The name as it was typed.
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// With a form that is not from a page this browser has. Nobody has looked
+    /// at the password.
+    Failed {
+        /// The name to sign in with.
+        name: &'a str,
+    },
+    /// The same, and without the cookie that came with the page. It may be a
+    /// browser that keeps none.
+    NoCookie {
+        /// The name to sign in with.
         name: &'a str,
     },
 }
@@ -123,17 +153,30 @@ pub enum Problem {
     NoDevice,
     /// The device of a form does not answer.
     SilentDevice,
+    /// Something was to be done to everything of a kind, and not all of it has
+    /// answered. The others have done it.
+    NotAll,
+    /// The room of a form or of an address does not exist (any more).
+    NoRoom,
+    /// Another room has the name a room was to get.
+    RoomExists,
+    /// A room was to get a name without a letter or a digit.
+    RoomWithoutName,
     /// Anything else.
     Hub,
 }
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
         Self::SilentDevice,
+        Self::NotAll,
+        Self::NoRoom,
+        Self::RoomExists,
+        Self::RoomWithoutName,
         Self::Hub,
     ];
 
@@ -142,9 +185,11 @@ impl Problem {
     #[must_use]
     pub const fn status(self) -> u16 {
         match self {
-            Self::NoPage | Self::NoDevice => 404,
+            Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
-            Self::SilentDevice => 503,
+            Self::RoomExists => 409,
+            Self::RoomWithoutName => 422,
+            Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
     }
@@ -156,7 +201,32 @@ impl Problem {
             Self::OldPage => (words::OLD_PAGE, words::OLD_PAGE_NEXT),
             Self::NoDevice => (words::NO_DEVICE, words::NO_DEVICE_NEXT),
             Self::SilentDevice => (words::SILENT_DEVICE, words::SILENT_DEVICE_NEXT),
+            Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
+            Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
+            Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
+            Self::RoomWithoutName => (words::ROOM_NEEDS_A_NAME, words::OTHER_NAME_NEXT),
             Self::Hub => (words::HUB_PROBLEM, words::HUB_PROBLEM_NEXT),
+        }
+    }
+
+    /// What to try next, for somebody who is back on the page of the form.
+    /// Nobody has to go anywhere from there: the page is a new one.
+    const fn next_here(self) -> Words {
+        match self {
+            Self::OldPage => words::OLD_PAGE_AGAIN,
+            Self::NoDevice => words::NO_DEVICE_AGAIN,
+            Self::NoRoom => words::OTHER_ROOM_NEXT,
+            other => other.words().1,
+        }
+    }
+
+    /// The id of the part of a page where somebody can put it right, if that is
+    /// not where they were.
+    #[must_use]
+    pub const fn place(self) -> Option<&'static str> {
+        match self {
+            Self::NoRoom | Self::RoomExists | Self::RoomWithoutName => Some(serving::NAMES),
+            _ => None,
         }
     }
 }
@@ -164,12 +234,14 @@ impl Problem {
 /// The class of a section with a room.
 const ROOM: Option<&str> = Some("room");
 
-/// A part of the home's page: a heading and the devices under it.
+/// A part of a page: a heading and the devices under it.
 struct Section<'a> {
     id: String,
     class: Option<&'static str>,
     heading: &'a str,
     icon: Option<&'a str>,
+    /// The id of the room this is, if the heading leads to its page.
+    room: Option<&'a str>,
     devices: Vec<&'a Entity>,
 }
 
@@ -186,7 +258,8 @@ impl Pages<'_> {
     pub fn home(&self, view: &HomeView<'_>) -> String {
         let dashboard = view.dashboard.for_mode(view.mode);
         let sections = sections(view.home, &dashboard, self.lang);
-        self.document(&self.theme.brand, true, |body| {
+        let address = Address::Home;
+        self.document(&self.theme.brand, Some(&address), |body| {
             body.element("header", &[], |header| {
                 header.text_in("h1", &[ANY_DIRECTION], &self.theme.brand);
             });
@@ -194,23 +267,65 @@ impl Pages<'_> {
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
                 } else {
+                    let kinds = Kinds::among(view.home.entities(), view.states);
+                    self.together(main, &kinds, &address);
                     self.links(main, &sections);
                     for section in &sections {
-                        self.section(main, section, view.states);
+                        self.section(main, section, view.states, &address);
                     }
                 }
             });
-            body.element("footer", &[], |footer| {
-                let still = words::STANDS_STILL.text(self.lang);
-                footer.text_in("p", &[("class", "still")], still);
-            });
-            // The script puts a text into these two. A screen reader says
-            // what changes in them, once it is done with what it is saying.
-            for (id, class) in [("spoken", "unseen"), ("notice", "notice")] {
-                let attributes = [("id", id), ("class", class), ("role", "status")];
-                body.text_in("div", &attributes, "");
-            }
+            self.below(body, &address);
         })
+    }
+
+    /// The links at the top of a page: to the home, and to `room` if what the
+    /// page is about is in one.
+    fn ways_back(&self, body: &mut Markup, room: Option<&Area>) {
+        body.element("header", &[], |header| {
+            let label = words::WAY_BACK.text(self.lang);
+            header.element("nav", &[("aria-label", label)], |nav| {
+                nav.element("a", &[("href", serving::HOME)], |a| {
+                    a.drawing(icon::drawing("house", false));
+                    a.text_in("span", &[ANY_DIRECTION], &self.theme.brand);
+                });
+                if let Some(room) = room {
+                    let name = shown(&room.name, words::ROOM_WITHOUT_NAME.text(self.lang));
+                    let path = Address::Room(room.id.clone()).path();
+                    nav.text_in("a", &[("href", &path), ANY_DIRECTION], name);
+                }
+            });
+        });
+    }
+
+    /// What is at the end of a page with devices on it. The way out is at the
+    /// end of the home alone.
+    fn below(&self, body: &mut Markup, address: &Address) {
+        body.element("footer", &[], |footer| {
+            let still = words::STANDS_STILL.text(self.lang);
+            footer.text_in("p", &[("class", "still")], still);
+            if *address == Address::Home {
+                let link = [("href", serving::SIGN_OUT)];
+                footer.text_in("a", &link, words::SIGN_OUT.text(self.lang));
+            }
+        });
+        // The script puts a text into these two. A screen reader says what
+        // changes in them, once it is done with what it is saying.
+        let spoken = [("id", "spoken"), ("class", "unseen"), ("role", "status")];
+        body.text_in("div", &spoken, "");
+        let why = self.why();
+        let role = why.as_ref().map_or("status", |_| "alert");
+        let notice = [("id", "notice"), ("class", "notice"), ("role", role)];
+        body.text_in("div", &notice, &why.unwrap_or_default());
+    }
+
+    /// Why the form before has led to nothing ([`Pages::refused`]): what
+    /// somebody notices, and what to try next.
+    fn why(&self) -> Option<String> {
+        let problem = self.refused?;
+        let sentences = [problem.words().0, problem.next_here()];
+        let [what, next] = sentences.map(|words| words.text(self.lang));
+        Some(format!("{what}. {next}"))
     }
 
     /// The tile of one device, the way it is in the page of the home. `state`
@@ -218,7 +333,7 @@ impl Pages<'_> {
     #[must_use]
     pub fn tile(&self, entity: &Entity, state: Option<&EntityState>) -> String {
         let mut markup = Markup::default();
-        self.tile_in(&mut markup, entity, state, None);
+        self.tile_in(&mut markup, entity, state, serving::ACTION);
         markup.finish()
     }
 
@@ -248,17 +363,21 @@ impl Pages<'_> {
                 ("autocomplete", "current-password"),
                 ("required", ""),
             ];
-            let (value, message) = match entry {
-                Entry::First { name } => (name, None),
-                Entry::Wrong { name } => (name, Some(words::WRONG_ENTRY)),
-                Entry::Later { name } => (name, Some(words::LATER_ENTRY)),
+            let (value, message): (_, &[Words]) = match entry {
+                Entry::First { name } => (name, &[]),
+                Entry::Wrong { name } => (name, &[words::WRONG_ENTRY]),
+                Entry::WrongAgain { name } => (name, &[words::WRONG_ENTRY, words::SLOW_ENTRY]),
+                Entry::Later { name } => (name, &[words::LATER_ENTRY]),
+                Entry::Failed { name } => (name, &[words::FAILED]),
+                Entry::NoCookie { name } => (name, &[words::NO_COOKIE_ENTRY]),
             };
             name.push(("value", value));
-            if let Some(message) = message {
+            if !message.is_empty() {
                 let attributes = [("id", MESSAGE), ("class", "wrong"), ("role", "alert")];
-                main.text_in("p", &attributes, says(message));
+                let sentences: Vec<_> = message.iter().map(|words| says(*words)).collect();
+                main.text_in("p", &attributes, &sentences.join(" "));
             }
-            if let Entry::Wrong { .. } = entry {
+            if let Entry::Wrong { .. } | Entry::WrongAgain { .. } = entry {
                 password.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
             }
             let form = [("method", "post"), ("action", serving::SIGN_IN)];
@@ -290,7 +409,7 @@ impl Pages<'_> {
 
     /// A page with one card in the middle and the name of the home above it.
     fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
-        self.document(title, false, |body| {
+        self.document(title, None, |body| {
             body.element("header", &[("class", "brand")], |header| {
                 name_in(header, &self.theme.brand);
             });
@@ -298,22 +417,36 @@ impl Pages<'_> {
         })
     }
 
-    /// A whole document. `live` is for the page that has the script.
-    fn document(&self, title: &str, live: bool, content: impl FnOnce(&mut Markup)) -> String {
+    /// A whole document. One with an address has devices on it, and the script.
+    fn document(
+        &self,
+        title: &str,
+        address: Option<&Address>,
+        content: impl FnOnce(&mut Markup),
+    ) -> String {
         let mut document = Markup::default();
         document.element("html", &[("lang", self.lang.tag())], |html| {
-            html.element("head", &[], |head| self.head(head, title, live));
+            html.element("head", &[], |head| {
+                self.head(head, title, address.is_some());
+            });
+            let Some(address) = address else {
+                html.element("body", &[], content);
+                return;
+            };
+            let (events, forms) = (address.events(), address.forms());
             let patience = live::PATIENCE.as_secs().to_string();
             let says = |words: Words| words.text(self.lang);
             let connection = [
                 ("data-connection", "none"),
-                ("data-events", serving::EVENTS),
+                ("data-script", "none"),
+                ("data-events", &*events),
+                ("data-forms", &*forms),
                 ("data-patience", &*patience),
                 ("data-lost", says(words::LOST)),
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
             ];
-            html.element("body", if live { &connection } else { &[] }, content);
+            html.element("body", &connection, content);
         });
         format!("<!doctype html>{}", document.finish())
     }
@@ -376,17 +509,29 @@ impl Pages<'_> {
         main: &mut Markup,
         section: &Section<'_>,
         states: &HashMap<String, EntityState>,
+        address: &Address,
     ) {
+        let forms = address.forms();
         let mut attributes = vec![("aria-labelledby", &*section.id)];
         if let Some(class) = section.class {
             attributes.push(("class", class));
         }
         main.element("section", &attributes, |part| {
-            part.element("h2", &[("id", &section.id)], |h2| {
+            let mut heading = vec![("id", &*section.id)];
+            if let Address::Room(_) = address {
+                // The name of the room is above it already.
+                heading.push(("class", "unseen"));
+            }
+            part.element("h2", &heading, |h2| {
                 if let Some(icon) = section.icon {
                     h2.drawing(icon::drawing(icon, false));
                 }
-                h2.text_in("span", &[ANY_DIRECTION], section.heading);
+                if let Some(room) = section.room {
+                    let page = Address::Room(room.to_owned()).path();
+                    h2.text_in("a", &[("href", &page), ANY_DIRECTION], section.heading);
+                } else {
+                    h2.text_in("span", &[ANY_DIRECTION], section.heading);
+                }
             });
             // A list without its bullets is no list for some screen readers,
             // unless it says that it is one.
@@ -394,32 +539,29 @@ impl Pages<'_> {
                 for entity in &section.devices {
                     let place = format!("{}-{}", section.id, anchor(&entity.id));
                     let attributes = [("id", &*place), ("data-entity", &*entity.id)];
+                    let action = format!("{forms}#{place}");
                     list.element("li", &attributes, |li| {
-                        self.tile_in(li, entity, states.get(&entity.id), Some(&place));
+                        self.tile_in(li, entity, states.get(&entity.id), &action);
                     });
                 }
             });
         });
     }
 
-    /// One tile. `place` is the id of the element around it, for a browser
-    /// that loads the page again after a button and has to find it.
+    /// One tile. Its forms go to `action`. On a page that has the id of the
+    /// element around the tile, for a browser that loads the page again after a
+    /// button and has to find it.
     fn tile_in(
         &self,
         markup: &mut Markup,
         entity: &Entity,
         state: Option<&EntityState>,
-        place: Option<&str>,
+        action: &str,
     ) {
         let unknown = EntityState::unavailable();
         let state = state.unwrap_or(&unknown);
-        let silent = !state.is_known(entity.domain);
         let tile = viewmodel::tile(entity, state, self.lang);
         let name = shown(&tile.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
-        let action = place.map_or_else(
-            || serving::ACTION.to_owned(),
-            |place| format!("{}#{place}", serving::ACTION),
-        );
         let hidden_fields = |form: &mut Markup, action: &str| {
             hidden(form, field::ENTITY, &entity.id);
             hidden(form, field::ACTION, action);
@@ -436,7 +578,7 @@ impl Pages<'_> {
             let attributes = [
                 ("class", "tile scene"),
                 ("method", "post"),
-                ("action", &*action),
+                ("action", action),
             ];
             markup.element("form", &attributes, |form| {
                 hidden_fields(form, run.kind.word());
@@ -450,36 +592,19 @@ impl Pages<'_> {
             return;
         }
 
-        let class = match (silent, tile.active) {
-            (true, _) => "tile silent",
-            (false, true) => "tile on",
-            (false, false) => "tile",
-        };
-        let mut attributes = vec![("class", class)];
-        if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
-            // Somebody who listens to the page does not want to hear every
-            // tenth of a degree.
-            attributes.push(("data-measures", "yes"));
-        }
-        markup.element("div", &attributes, |div| {
+        markup.element("div", &looks(entity, state, &tile), |div| {
             icon(div);
             div.element("div", &[("class", "about")], |about| {
-                about.text_in("h3", &[ANY_DIRECTION], name);
-                let mut status = tile.status;
-                if entity.domain == Domain::Climate && !silent && state.has_state() {
-                    // The temperature alone does not say whether it is on.
-                    let phrase = if tile.active { Phrase::On } else { Phrase::Off };
-                    status = format!("{status} · {}", phrase.text(self.lang));
-                }
-                if !status.is_empty() {
-                    about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);
-                }
-                if let (true, Some(hint)) = (silent, hint(entity.domain)) {
-                    about.text_in("p", &[("class", "hint")], hint.text(self.lang));
-                }
+                // It leads to the page of the device from everywhere on the
+                // tile but the button.
+                let page = Address::Device(entity.id.clone()).path();
+                about.element("h3", &[], |h3| {
+                    h3.text_in("a", &[("href", &page), ANY_DIRECTION], name);
+                });
+                self.status(about, entity, state, &tile);
             });
             for one in &tile.actions {
-                let attributes = [("method", "post"), ("action", &*action)];
+                let attributes = [("method", "post"), ("action", action)];
                 div.element("form", &attributes, |form| {
                     hidden_fields(form, one.kind.word());
                     form.element("button", &[("type", "submit")], |button| {
@@ -494,6 +619,23 @@ impl Pages<'_> {
                 });
             }
         });
+    }
+
+    /// What a device says about itself, and what to try if it does not.
+    fn status(&self, about: &mut Markup, entity: &Entity, state: &EntityState, tile: &Tile) {
+        let silent = !state.is_known(entity.domain);
+        let mut status = tile.status.clone();
+        if entity.domain == Domain::Climate && !silent && state.has_state() {
+            // The temperature alone does not say whether it is on.
+            let phrase = if tile.active { Phrase::On } else { Phrase::Off };
+            status = format!("{status} · {}", phrase.text(self.lang));
+        }
+        if !status.is_empty() {
+            about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);
+        }
+        if let (true, Some(hint)) = (silent, hint(entity.domain)) {
+            about.text_in("p", &[("class", "hint")], hint.text(self.lang));
+        }
     }
 
     /// The page of a home that has no device yet: how the first one gets in.
@@ -544,6 +686,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: ROOM,
             heading: shown(&view.title, without_name),
             icon: Some(&view.icon),
+            room: view.room.as_deref(),
             devices: found(&known, view.cards.iter().flat_map(devices_of)),
         })
         .collect();
@@ -568,6 +711,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: None,
             heading: Phrase::Favorites.text(lang),
             icon: None,
+            room: None,
             devices: favourites,
         },
         Section {
@@ -575,6 +719,7 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             class: Some("scenes"),
             heading: Phrase::Scenes.text(lang),
             icon: None,
+            room: None,
             devices: found(&known, &dashboard.scenes),
         },
     ];
@@ -641,6 +786,23 @@ const fn hint(domain: Domain) -> Option<Words> {
         Domain::Lock | Domain::Sensor | Domain::BinarySensor => Some(words::CHECK_BATTERY),
         Domain::Scene => None,
     }
+}
+
+/// The attributes of the tile of a device: how it looks, and whether it only
+/// measures. Somebody who listens to the page does not want to hear every
+/// tenth of a degree.
+fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'static>> {
+    let silent = !state.is_known(entity.domain);
+    let class = match (silent, tile.active) {
+        (true, _) => "tile silent",
+        (false, true) => "tile on",
+        (false, false) => "tile",
+    };
+    let mut attributes = vec![("class", class)];
+    if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
+        attributes.push(("data-measures", "yes"));
+    }
+    attributes
 }
 
 /// A field of a form that nobody sees.

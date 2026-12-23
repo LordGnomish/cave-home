@@ -72,23 +72,24 @@
 
 use crate::backlog::{Backlog, Waits};
 use crate::broker::expiry::set_time_left;
+use crate::broker::kept::{Clock, KeptMessage, KeptProgress, Pressing};
 use crate::limits::SessionLimits;
 use crate::memory;
 use crate::v5::codec::publish_len;
 use crate::v5::packet::PublishV5;
 use crate::v5::property::Property;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::size_of;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Instant;
 
-/// What is outstanding for a packet identifier that is in use, and the number
-/// of its message in the order in which this began.
+/// What is outstanding for a packet identifier that is in use.
 #[derive(Clone, Copy, Debug)]
 enum Step {
-    /// PUBACK or PUBREC, for the PUBLISH.
+    /// PUBACK or PUBREC, for the PUBLISH of the message with this number.
     Acknowledgement(u64),
-    /// PUBCOMP, for the PUBREL.
+    /// PUBCOMP, for the PUBREL; they are numbered in the order of the PUBREC
+    /// packets.
     Completion(u64),
 }
 
@@ -138,6 +139,11 @@ pub(super) const PLACE_WAITING: usize =
 fn memory_waiting(message: &PublishV5) -> usize {
     PLACE_WAITING + memory::text(&message.topic) + memory::publish(message)
 }
+
+/// So much further on the packet identifiers begin after a start: 65 536 divided
+/// by the golden ratio. So also the starts that follow end up far from each other
+/// and from the first one, where half a round would be back after two.
+const FURTHER: u16 = 40_503;
 
 /// What a client takes on its present network connection. It names these
 /// numbers in its CONNECT, and they last as long as the connection.
@@ -200,6 +206,19 @@ impl Quota {
     }
 }
 
+/// What has changed since it was last taken note of for the place on disk
+/// ([`Outgoing::take_message`]).
+#[derive(Debug, Default)]
+struct News {
+    /// The numbers of the messages that are new, or that are done with and were
+    /// taken note of before. One that is both is not here: nobody knows of it.
+    messages: BTreeSet<u64>,
+    /// What is under way has changed.
+    progress: bool,
+    /// How soon it has to be on disk, once somebody has not asked yet.
+    pressing: Option<Pressing>,
+}
+
 /// What is on its way to one client ([module documentation](self)).
 #[derive(Debug, Default)]
 pub struct Outgoing {
@@ -207,7 +226,8 @@ pub struct Outgoing {
     /// identifier.
     waiting: Backlog<Waiting>,
     /// The messages whose PUBLISH has been sent and is not acknowledged, in
-    /// the order they were sent.
+    /// the order they were sent: that is the order in which they came, and they
+    /// keep their numbers.
     sent: BTreeMap<u64, Sent>,
     /// The memory count of these.
     sent_bytes: usize,
@@ -218,8 +238,7 @@ pub struct Outgoing {
     under_way: HashMap<u16, Step>,
     /// The packet identifier that was given out last.
     last_id: u16,
-    /// The number that was given out last, for the order of `sent` and
-    /// `released`.
+    /// The number that was given out last, for the order of `released`.
     last_number: u64,
     /// `None` while the client is away.
     quota: Option<Quota>,
@@ -229,6 +248,8 @@ pub struct Outgoing {
     /// How many messages have been dropped and not been asked for yet
     /// ([`Self::take_dropped`]).
     dropped: u64,
+    /// `None` when nobody keeps it.
+    news: Option<News>,
 }
 
 impl Outgoing {
@@ -259,8 +280,10 @@ impl Outgoing {
     /// Of a message whose PUBREL is outstanding only the packet identifier is
     /// left. The client has the message, and the exchange is completed.
     pub fn keep_for(&mut self, may_hear: impl Fn(&str) -> bool) {
-        self.waiting
+        let gone = self
+            .waiting
             .retain(|waiting| may_hear(&waiting.message.topic));
+        self.are_gone(gone);
         let sent = self.sent.iter();
         let gone: Vec<u64> = sent
             .filter(|(_, sent)| !may_hear(&sent.message.topic))
@@ -317,14 +340,24 @@ impl Outgoing {
             )
         });
         let bytes = memory_waiting(&message);
-        self.waiting.push(Waiting { message, expires }, bytes);
+        let number = self.waiting.push(Waiting { message, expires }, bytes);
+        if let Some(news) = &mut self.news {
+            news.messages.insert(number);
+            // One for a client that is there is on its way in a moment.
+            let pressing = match self.quota {
+                Some(_) => Pressing::Later,
+                None => Pressing::Soon,
+            };
+            news.pressing = news.pressing.max(Some(pressing));
+        }
     }
 
     /// Delete the messages that wait and whose time is over at `now`. When none
     /// is left, there is room again.
     pub fn drop_expired(&mut self, now: Option<Instant>) {
         if let Some(now) = now {
-            self.waiting.drop_expired(now);
+            let gone = self.waiting.drop_expired(now);
+            self.are_gone(gone);
         }
         self.full &= self.waiting.len() > 0;
     }
@@ -340,7 +373,8 @@ impl Outgoing {
             && (self.waiting.len() > limits.max_waiting_messages
                 || self.waiting.bytes() > limits.max_waiting_bytes)
         {
-            self.waiting.drop_one();
+            let dropped = self.waiting.drop_one().map(|(number, ..)| number);
+            self.are_gone(dropped);
             self.dropped += 1;
             self.full = true;
         }
@@ -384,11 +418,13 @@ impl Outgoing {
         }
         // There is one: fewer than all places are in use, 65 535 at most.
         let packet_id = self.next_id()?;
-        let number = self.next_number();
-        let Waiting {
-            mut message,
-            expires,
-        } = self.waiting.pop()?;
+        let (
+            number,
+            Waiting {
+                mut message,
+                expires,
+            },
+        ) = self.waiting.pop()?;
         message.packet_id = Some(packet_id);
         set_time_left(&mut message.properties, expires, now);
         if let Some(quota) = &mut self.quota {
@@ -403,6 +439,7 @@ impl Outgoing {
         };
         self.sent.insert(number, sent);
         self.sent_bytes += bytes;
+        self.has_moved();
         Some(message)
     }
 
@@ -423,7 +460,8 @@ impl Outgoing {
             if intake.takes(message) {
                 return;
             }
-            self.waiting.pop();
+            let dropped = self.waiting.pop().map(|(number, _)| number);
+            self.are_gone(dropped);
             self.dropped += 1;
         }
     }
@@ -469,6 +507,7 @@ impl Outgoing {
         if let Some(&Step::Completion(number)) = self.under_way.get(&packet_id) {
             self.under_way.remove(&packet_id);
             self.released.remove(&number);
+            self.has_moved();
         }
     }
 
@@ -489,6 +528,8 @@ impl Outgoing {
             if let Some(quota) = &mut self.quota {
                 quota.free(number, sent.bytes);
             }
+            self.are_gone([number]);
+            self.has_moved();
         }
     }
 
@@ -505,6 +546,157 @@ impl Outgoing {
             self.last_id = self.last_id.checked_add(1).unwrap_or(1);
             (!self.under_way.contains_key(&self.last_id)).then_some(self.last_id)
         })
+    }
+
+    // ---- The place on disk -----------------------------------------------
+
+    /// Somebody keeps it from now on, or nobody does.
+    pub(super) fn keep(&mut self, kept: bool) {
+        if !kept {
+            self.news = None;
+        } else if self.news.is_none() {
+            self.all_is_new();
+        }
+    }
+
+    /// Nothing of it is on disk.
+    pub(super) fn all_is_new(&mut self) {
+        let sent = self.sent.keys().copied();
+        self.news = Some(News {
+            messages: sent.chain(self.waiting.numbers()).collect(),
+            progress: true,
+            pressing: None,
+        });
+    }
+
+    /// The messages with these numbers are done with.
+    fn are_gone(&mut self, numbers: impl IntoIterator<Item = u64>) {
+        let Some(news) = &mut self.news else {
+            return;
+        };
+        for number in numbers {
+            // One nobody has taken note of yet is forgotten.
+            if !news.messages.remove(&number) {
+                news.messages.insert(number);
+            }
+            news.pressing = news.pressing.max(Some(Pressing::Later));
+        }
+    }
+
+    /// What is under way has changed.
+    fn has_moved(&mut self) {
+        if let Some(news) = &mut self.news {
+            news.progress = true;
+            news.pressing = news.pressing.max(Some(Pressing::Later));
+        }
+    }
+
+    /// How soon that has to be on disk which has changed since this was last
+    /// asked; `None` when nothing has.
+    pub(super) fn take_pressing(&mut self) -> Option<Pressing> {
+        self.news.as_mut()?.pressing.take()
+    }
+
+    /// Take note of one message that is new or done with, by its number, with
+    /// `clock` for its expiry.
+    pub(super) fn take_message(&mut self, clock: &Clock) -> Option<(u64, Option<KeptMessage>)> {
+        let number = self.news.as_mut()?.messages.pop_first()?;
+        let sent = self.sent.get(&number);
+        let sent = sent.map(|sent| (&sent.message, sent.expires));
+        let waiting = self.waiting.get(number);
+        let waiting = waiting.map(|waiting| (&waiting.message, waiting.expires));
+        let message = sent.or(waiting).map(|(message, expires)| KeptMessage {
+            message: PublishV5 {
+                packet_id: None,
+                ..message.clone()
+            },
+            expires: expires.map(|expires| clock.date(expires)),
+        });
+        Some((number, message))
+    }
+
+    /// Whether what is under way has changed since it was last taken note of.
+    pub(super) fn take_moved(&mut self) -> bool {
+        let news = self.news.as_mut();
+        news.is_some_and(|news| std::mem::take(&mut news.progress))
+    }
+
+    /// What is under way.
+    pub(super) fn progress(&self) -> KeptProgress {
+        let sent = self.sent.iter();
+        KeptProgress {
+            last_id: self.last_id,
+            under_way: sent
+                .filter_map(|(&number, sent)| Some((number, sent.message.packet_id?)))
+                .collect(),
+            released: self.released().collect(),
+            ..KeptProgress::default()
+        }
+    }
+
+    /// What was on its way when it was taken note of last. `messages` that are
+    /// under way in `progress` have been sent, and the others wait unless their
+    /// time is over.
+    ///
+    /// The next packet identifier is [`FURTHER`] on. The client may have been sent
+    /// others after the last one that is known here, and take a new message for
+    /// one of those.
+    pub(super) fn restored(
+        progress: &KeptProgress,
+        mut messages: BTreeMap<u64, KeptMessage>,
+        clock: &Clock,
+    ) -> Self {
+        let mut outgoing = Self {
+            last_id: progress.last_id.wrapping_add(FURTHER),
+            ..Self::default()
+        };
+        let next = messages.keys().next_back().map_or(0, |last| last + 1);
+        for &(number, packet_id) in &progress.under_way {
+            let is_free = packet_id != 0 && !outgoing.under_way.contains_key(&packet_id);
+            let Some(kept) = messages.remove(&number).filter(|_| is_free) else {
+                continue;
+            };
+            let message = PublishV5 {
+                packet_id: Some(packet_id),
+                ..kept.message
+            };
+            let step = Step::Acknowledgement(number);
+            outgoing.under_way.insert(packet_id, step);
+            let bytes = memory_under_way(&message);
+            outgoing.sent_bytes += bytes;
+            let expires = kept.expires.map(|date| clock.moment(date));
+            let sent = Sent {
+                message,
+                expires,
+                bytes,
+            };
+            outgoing.sent.insert(number, sent);
+        }
+        for &packet_id in &progress.released {
+            if packet_id != 0 && !outgoing.under_way.contains_key(&packet_id) {
+                let number = outgoing.next_number();
+                outgoing.released.insert(number, packet_id);
+                outgoing
+                    .under_way
+                    .insert(packet_id, Step::Completion(number));
+            }
+        }
+        let mut news = News::default();
+        for (number, kept) in messages {
+            if kept.expires.is_some_and(|date| date <= clock.calendar) {
+                news.messages.insert(number);
+                news.pressing = Some(Pressing::Later);
+                continue;
+            }
+            let expires = kept.expires.map(|date| clock.moment(date));
+            let message = kept.message;
+            let bytes = memory_waiting(&message);
+            outgoing.waiting.go_on_at(number);
+            outgoing.waiting.push(Waiting { message, expires }, bytes);
+        }
+        outgoing.waiting.go_on_at(next);
+        outgoing.news = Some(news);
+        outgoing
     }
 }
 
