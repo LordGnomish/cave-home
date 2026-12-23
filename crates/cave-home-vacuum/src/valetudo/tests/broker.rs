@@ -727,7 +727,11 @@ async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
         .until("it is asked again", |_| robot.times(interface) > asked)
         .await?;
     house
-        .until("it is one", |house| count(house) == (29, 1))
+        .until("it is one", |house| {
+            let name = ("mqtt".to_owned(), "upstairs".to_owned());
+            let devices = house.home.devices().list();
+            count(house) == (29, 1) && devices[0].identifiers.contains(&name)
+        })
         .await?;
     assert_eq!(robot.times(stream), opened);
     robot.switch_off().await;
