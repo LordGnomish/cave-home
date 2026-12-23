@@ -31,6 +31,32 @@ impl Kept {
         }
     }
 
+    /// [`load`](Self::load) where nobody waits for the disk.
+    pub async fn loaded<T>(self) -> (Self, T)
+    where
+        T: DeserializeOwned + Default + Send + 'static,
+    {
+        self.elsewhere(Self::load).await
+    }
+
+    /// [`save`](Self::save) where nobody waits for the disk.
+    pub async fn saved(self, value: impl Serialize + Send + 'static) -> Self {
+        let (kept, ()) = self.elsewhere(move |kept| kept.save(&value)).await;
+        kept
+    }
+
+    async fn elsewhere<T: Default + Send + 'static>(
+        mut self,
+        work: impl FnOnce(&mut Self) -> T + Send + 'static,
+    ) -> (Self, T) {
+        let work = move || {
+            let done = work(&mut self);
+            (self, done)
+        };
+        let done = tokio::task::spawn_blocking(work).await;
+        done.unwrap_or_else(|_| (Self::new(None), T::default()))
+    }
+
     /// What was kept, or the beginning of something new if there is nothing or
     /// if it cannot be read.
     pub fn load<T: DeserializeOwned + Default>(&mut self) -> T {

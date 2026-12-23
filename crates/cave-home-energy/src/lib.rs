@@ -83,4 +83,4 @@ pub use house::{Battery, Car, Energy, EnergyConfig, EnergyError, Flow, Grid, Roo
 pub use kept::Kept;
 pub use pace::{Pace, Pauses};
 pub use set::{Allowed, NotDone, Places, Settable, Settings, Wish};
-pub use shown::{Board, Kind, Lang, Name, Thing, number, on_off, read_number, tidy};
+pub use shown::{Board, Kind, Lang, Name, Thing, moment, number, on_off, read_number, tidy};

@@ -5,6 +5,8 @@
 use cave_home_hub::{Attributes, DeviceInfo, Home, NewEntity, Refused};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 
 /// The language of the names an adapter gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -133,6 +135,13 @@ pub fn number(value: f64) -> Option<String> {
     // Not `-0`.
     let rounded = if rounded == 0.0 { 0.0 } else { rounded };
     rounded.is_finite().then(|| rounded.to_string())
+}
+
+/// A moment as a state has it, in UTC.
+#[must_use]
+pub fn moment(moment: OffsetDateTime) -> Option<String> {
+    let format = format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]+00:00");
+    moment.to_offset(UtcOffset::UTC).format(format).ok()
 }
 
 /// `on` or `off`.
@@ -301,9 +310,18 @@ pub fn tidy(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, number, read_number, tidy};
+    use super::{Kind, moment, number, read_number, tidy};
     use cave_home_hub::Attributes;
     use serde_json::json;
+    use time::macros::datetime;
+
+    #[test]
+    fn a_moment_is_written_in_utc() {
+        assert_eq!(
+            moment(datetime!(2021-06-21 13:05:59.9 +2)).as_deref(),
+            Some("2021-06-21T11:05:59+00:00")
+        );
+    }
 
     #[test]
     fn a_number_has_no_more_places_than_it_needs() {

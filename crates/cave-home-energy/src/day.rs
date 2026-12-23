@@ -55,6 +55,19 @@ impl Calendar {
         Self(zone)
     }
 
+    /// `moment` as the clocks of the house show it.
+    #[must_use]
+    pub fn local(&self, moment: OffsetDateTime) -> OffsetDateTime {
+        let offset = Timestamp::from_second(moment.unix_timestamp())
+            .ok()
+            .map(|moment| self.0.to_offset(moment).seconds())
+            .and_then(|seconds| UtcOffset::from_whole_seconds(seconds).ok());
+        // Nobody lives where one of these fails: the year 9999.
+        offset
+            .and_then(|offset| moment.checked_to_offset(offset))
+            .unwrap_or(moment)
+    }
+
     /// The day `moment` is in, or the one that many days later. `None` at the
     /// end of the calendar.
     #[must_use]

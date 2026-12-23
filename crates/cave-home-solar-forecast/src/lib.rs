@@ -68,6 +68,9 @@
 
 pub mod array;
 pub mod forecast;
+#[cfg(feature = "home")]
+pub mod home;
+pub mod hours;
 pub mod irradiance;
 pub mod label;
 pub mod night;

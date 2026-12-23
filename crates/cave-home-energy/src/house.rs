@@ -214,9 +214,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
         .bus()
         .async_listen_dyn("state_changed", Arc::new(listener));
     let (settle, look) = (config.settle, config.look);
-    let mut kept = Kept::new(config.file.clone());
-    let sums;
-    (kept, sums) = blocking(kept, Kept::load).await;
+    let (mut kept, sums) = Kept::new(config.file.clone()).loaded().await;
     let mut keeper = Keeper {
         calendar: Calendar::of(home.clock()),
         board: Board::new(home, PLATFORM),
@@ -229,8 +227,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
             // The home has stopped.
             break;
         }
-        let sums = keeper.sums.clone();
-        (kept, ()) = blocking(kept, move |kept| kept.save(&sums)).await;
+        kept = kept.saved(keeper.sums.clone()).await;
         let next = Instant::now() + look;
         tokio::select! {
             biased;
@@ -246,21 +243,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
         }
     }
     let _ = keeper.board.take_away("");
-    let sums = keeper.sums;
-    blocking(kept, move |kept| kept.save(&sums)).await;
-}
-
-/// Do something with the file where nobody waits for the disk.
-async fn blocking<T: Default + Send + 'static>(
-    mut kept: Kept,
-    work: impl FnOnce(&mut Kept) -> T + Send + 'static,
-) -> (Kept, T) {
-    let work = move || {
-        let done = work(&mut kept);
-        (kept, done)
-    };
-    let done = tokio::task::spawn_blocking(work).await;
-    done.unwrap_or_else(|_| (Kept::new(None), T::default()))
+    kept.saved(keeper.sums).await;
 }
 
 /// The sums of the day, by the unique id of their sensor.
