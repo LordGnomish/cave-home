@@ -6,7 +6,7 @@
 //! ([`Pump::learn`]), asks it what to write next ([`Pump::next_write`]) and
 //! says what became of that ([`Pump::written`]). Nothing in here waits.
 
-use super::entities::{About, Drawer, PLATFORM, Shown, Thing, wishes};
+use super::entities::{About, Drawer, History, PLATFORM, Shown, Thing, remember, wishes};
 use super::extra::{self, ExtraHeat, Record, Records, seconds};
 use super::looks::in_language;
 use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
@@ -22,8 +22,16 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 /// After this a device that has taken something and says something else means
-/// that.
-const SETTLED: Duration = Duration::from_secs(60);
+/// that. A maker is asked for it for longer than a minute.
+const SETTLED: Duration = Duration::from_secs(3 * 60);
+
+/// A value the device has taken and may not say yet.
+struct Taken {
+    value: Value,
+    /// What it may still say meanwhile: how it was before that.
+    before: Vec<Value>,
+    until: Instant,
+}
 
 /// One value to be written.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +91,9 @@ pub struct Pump {
     current: Option<Job>,
     last_write: Option<Instant>,
     /// What it has taken, until it says so itself.
-    taken: BTreeMap<Point, (Value, Instant)>,
+    taken: BTreeMap<Point, Taken>,
+    /// How its circuits were when they were on.
+    history: History,
     /// More heat, until everything is as before.
     record: Option<Record>,
     /// Not before this another try of the way back, after one that failed.
@@ -107,6 +117,7 @@ impl Pump {
             current: None,
             last_write: None,
             taken: BTreeMap::new(),
+            history: History::new(),
             record,
             back_from: None,
             back_pause,
@@ -132,10 +143,16 @@ impl Pump {
         self.readings = readings;
         let now = Instant::now();
         let readings = &self.readings;
-        self.taken.retain(|point, (taken, until)| {
-            let is_said = value(readings, *point).is_some_and(|says| says.is_as_good_as(taken));
-            !is_said && now < *until
+        self.taken.retain(|point, taken| {
+            // Anything else than how it was is news: that it is done, or that
+            // somebody has set it at the device.
+            let is_old = value(readings, *point).is_none_or(|says| {
+                let mut before = taken.before.iter();
+                before.any(|before| says.is_as_good_as(before)) && !says.is_as_good_as(&taken.value)
+            });
+            is_old && now < taken.until
         });
+        remember(&mut self.history, &self.readings);
         self.is_there = true;
         self.mind_the_way_back();
         self.show()
@@ -184,9 +201,11 @@ impl Pump {
                 self.enough_heat(answer);
                 return;
             }
-            (thing, Wish::Command(command)) => wishes(&self.readings, thing, &command)
-                .map(|wishes| self.job(wishes, now))
-                .map_err(NotDone::from),
+            (thing, Wish::Command(command)) => {
+                wishes(&self.as_it_will_be(), &self.history, thing, &command)
+                    .map(|wishes| self.job(wishes, now))
+                    .map_err(NotDone::from)
+            }
             (_, Wish::MoreHeat(_)) => Err(NotDone::CannotDoThat),
         };
         match begun {
@@ -264,9 +283,21 @@ impl Pump {
     /// Whether `point` is `wanted` already, by what the device has taken last or
     /// says.
     fn is_so(&self, point: Point, wanted: &Value) -> bool {
-        let taken = self.taken.get(&point).map(|(taken, _)| taken);
+        let taken = self.taken.get(&point).map(|taken| &taken.value);
         let now = taken.or_else(|| self.says(point));
         now.is_some_and(|now| now.is_as_good_as(wanted))
+    }
+
+    /// What the device says, with what it has taken and does not say yet.
+    /// Whatever is decided goes by this, and what is shown does not.
+    fn as_it_will_be(&self) -> Readings {
+        let mut readings = self.readings.clone();
+        for (point, taken) in &self.taken {
+            if let Some(reading) = readings.get_mut(point) {
+                reading.value = Some(taken.value.clone());
+            }
+        }
+        readings
     }
 
     /// The seconds since 1970, by the clock of the home.
@@ -276,7 +307,7 @@ impl Pump {
 
     fn more_heat(&mut self, wish: MoreHeat, now: Instant) -> Result<Option<Job>, NotDone> {
         let usual = self.place.usual;
-        let raised = extra::plan(&self.readings, usual, wish, self.record.as_ref())?;
+        let raised = extra::plan(&self.as_it_will_be(), usual, wish, self.record.as_ref())?;
         let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
         let lasts = seconds(wish.lasts.unwrap_or(usually));
         // What is on its way back is wanted warm once more. If that is being
@@ -378,7 +409,7 @@ impl Pump {
         };
         let now = self.time();
         let is_over = record.is_over(now);
-        record.forget_what_was_changed(&self.readings);
+        record.forget_what_was_changed(&self.as_it_will_be());
         let raised = std::mem::take(&mut record.raised);
         let is_empty = raised.is_empty();
         let changed = Record { raised, ..record };
@@ -441,8 +472,21 @@ impl Pump {
         };
         let write = job.writes.pop_front();
         if let (Ok(()), Some(Write { point, value })) = (answer, write) {
+            let mut before = Vec::from_iter(self.says(point).cloned());
+            if let Some(earlier) = self.taken.remove(&point) {
+                before.extend(earlier.before);
+                before.push(earlier.value);
+            }
+            before.dedup();
             let until = Instant::now() + SETTLED;
-            self.taken.insert(point, (value, until));
+            self.taken.insert(
+                point,
+                Taken {
+                    value,
+                    before,
+                    until,
+                },
+            );
         }
         if answer.is_ok() && !job.writes.is_empty() {
             self.jobs.push_front(job);
