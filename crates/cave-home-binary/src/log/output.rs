@@ -5,7 +5,8 @@
 //! An output can stop taking lines, and nobody finds out before the next one: a
 //! terminal in which somebody has pressed Ctrl-S, or a pipe whose reader looks at
 //! something. Whoever has something to say does not wait for that. The lines wait,
-//! up to [`MOST`] of them, and what comes then is left out and counted.
+//! up to [`MOST`] of them. What comes then is left out and counted, until there is
+//! room for more than a line about that ([`ROOM_AGAIN`]).
 
 use std::collections::VecDeque;
 use std::io;
@@ -15,6 +16,9 @@ use std::time::Duration;
 
 /// How many lines wait. A home says so many in weeks.
 const MOST: usize = 1000;
+
+/// How many still wait when others can join them again.
+const ROOM_AGAIN: usize = MOST / 2;
 
 /// The lines that have not been written yet.
 pub struct Output {
@@ -62,7 +66,12 @@ impl Output {
     /// `line` is to be written. This does not wait for that.
     pub fn put(&self, line: String) {
         let mut waiting = self.waiting();
-        if waiting.lines.len() >= MOST {
+        let most = if waiting.missing > 0 {
+            ROOM_AGAIN
+        } else {
+            MOST
+        };
+        if waiting.lines.len() >= most {
             waiting.missing += 1;
             return;
         }
