@@ -243,6 +243,27 @@ async fn a_camera_goes_and_comes_back_and_changes() -> TestResult {
     house.stop().await
 }
 
+/// Somebody gives a camera away, and the console still knows it for a while.
+#[tokio::test]
+async fn a_camera_that_the_console_has_let_go_is_not_available() -> TestResult {
+    let house = cameras().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let says = |data: &Value| mind.protect("update", "camera", "cam-yard", data);
+    until_it_is(home, "binary_sensor.yard_motion", "off").await?;
+    says(&json!({"isAdopted": false}));
+    for id in [
+        "camera.yard",
+        "binary_sensor.yard_motion",
+        "select.yard_recording_mode",
+    ] {
+        until_it_is(home, id, "unavailable").await?;
+    }
+    says(&json!({"isAdopted": true}));
+    until_it_is(home, "camera.yard", "idle").await?;
+    until_it_is(home, "binary_sensor.yard_motion", "off").await?;
+    house.stop().await
+}
+
 #[tokio::test]
 async fn a_new_camera_appears_and_one_that_was_taken_away_is_gone() -> TestResult {
     let house = cameras().await?;
