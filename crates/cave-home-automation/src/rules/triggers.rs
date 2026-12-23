@@ -43,8 +43,9 @@ const OTHER_KINDS: [&str; 9] = [
 
 /// Events no rule here ever gets: the bus keeps the first from those who
 /// listen to everything, the second is that everything itself, and nothing
-/// sends the others.
-const SILENT_EVENTS: [&str; 7] = [
+/// sends the others, which <https://www.home-assistant.io/docs/configuration/events/>
+/// describes. Whoever begins to send one of them takes it off the list.
+const SILENT_EVENTS: [&str; 25] = [
     EVENT_STATE_REPORTED,
     MATCH_ALL,
     EVENT_HASS_START,
@@ -52,6 +53,24 @@ const SILENT_EVENTS: [&str; 7] = [
     "homeassistant_started",
     "homeassistant_final_write",
     "homeassistant_close",
+    "area_registry_updated",
+    "automation_reloaded",
+    "category_registry_updated",
+    "component_loaded",
+    "core_config_updated",
+    "data_entry_flow_progressed",
+    "device_registry_updated",
+    "entity_registry_updated",
+    "floor_registry_updated",
+    "label_registry_updated",
+    "logbook_entry",
+    "repairs_issue_registry_updated",
+    "scene_reloaded",
+    "script_started",
+    "themes_updated",
+    "user_added",
+    "user_removed",
+    "user_updated",
 ];
 
 const OLDER: &[(&str, &str)] = &[("platform", "trigger")];

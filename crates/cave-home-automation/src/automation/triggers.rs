@@ -321,35 +321,35 @@ fn numeric_state_trigger_matches(
         return Ok(false);
     }
     if let Some(s) = sm.and_then(|sm| sm.get(entity_id)) {
-        return is_within(&s.state, above, below).ok_or_else(|| {
-            HassError::ConditionError(format!(
-                "entity {entity_id} state '{}' is not numeric",
-                s.state
-            ))
-        });
+        return is_within(entity_id, &s.state, above, below);
     }
-    payload_state(event, "new_state")
-        .and_then(|state| is_within(state, above, below))
-        .ok_or_else(|| {
-            HassError::ConditionError(format!("entity {entity_id} new state is not numeric"))
-        })
+    let state = payload_state(event, "new_state").ok_or_else(|| {
+        HassError::ConditionError(format!("entity {entity_id} new state is not numeric"))
+    })?;
+    is_within(entity_id, state, above, below)
 }
 
-/// Whether `state` is a number strictly inside the bounds; without a bound
-/// it never is. An entity that is not there, `unavailable` or `unknown`, is
-/// inside no bounds. `None` for anything else that is not a number.
+/// Whether `state`, that of `entity_id`, is a number strictly inside the
+/// bounds; without a bound it never is. An entity that is not there,
+/// `unavailable` or `unknown`, is inside no bounds. Anything else that is not a
+/// number is an error.
 ///
 /// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
-pub(crate) fn is_within(state: &str, above: Option<f64>, below: Option<f64>) -> Option<bool> {
+pub(crate) fn is_within(
+    entity_id: &str,
+    state: &str,
+    above: Option<f64>,
+    below: Option<f64>,
+) -> HassResult<bool> {
     if matches!(state, STATE_UNAVAILABLE | STATE_UNKNOWN) {
-        return Some(false);
+        return Ok(false);
     }
-    let value = state.parse::<f64>().ok()?;
-    Some(
-        above.is_none_or(|a| is_above(value, a))
-            && below.is_none_or(|b| is_below(value, b))
-            && (above.is_some() || below.is_some()),
-    )
+    let value = state.parse::<f64>().map_err(|_| {
+        HassError::ConditionError(format!("entity {entity_id} state '{state}' is not numeric"))
+    })?;
+    Ok(above.is_none_or(|a| is_above(value, a))
+        && below.is_none_or(|b| is_below(value, b))
+        && (above.is_some() || below.is_some()))
 }
 
 /// Recursive "expected is a subset of actual" check for `event_data`

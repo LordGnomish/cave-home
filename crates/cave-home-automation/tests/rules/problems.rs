@@ -752,6 +752,55 @@ fn triggers_that_are_not_possible_yet() {
     check(&cases, told_of_trigger);
 }
 
+/// Of the events that Home Assistant describes
+/// (<https://www.home-assistant.io/docs/configuration/events/>) a home here
+/// sends a few. A rule that waits for one of the others would wait for ever.
+#[test]
+fn events_that_nothing_sends() {
+    for sent in [
+        "state_changed",
+        "call_service",
+        "service_registered",
+        "service_removed",
+        "automation_triggered",
+        "gate_opened",
+    ] {
+        let text = format!("trigger: event\nevent_type: {sent}");
+        assert_eq!(told_of_trigger(&text), "1 rules");
+    }
+    for silent in [
+        "area_registry_updated",
+        "automation_reloaded",
+        "category_registry_updated",
+        "component_loaded",
+        "core_config_updated",
+        "data_entry_flow_progressed",
+        "device_registry_updated",
+        "entity_registry_updated",
+        "floor_registry_updated",
+        "homeassistant_close",
+        "homeassistant_final_write",
+        "homeassistant_start",
+        "homeassistant_started",
+        "homeassistant_stop",
+        "label_registry_updated",
+        "logbook_entry",
+        "repairs_issue_registry_updated",
+        "scene_reloaded",
+        "script_started",
+        "state_reported",
+        "themes_updated",
+        "user_added",
+        "user_removed",
+        "user_updated",
+    ] {
+        assert_eq!(
+            told_of_trigger(&format!("trigger: event\nevent_type: {silent}")),
+            format!("line 5, rule \"A\": reacting to the event `{silent}` is not possible yet")
+        );
+    }
+}
+
 #[test]
 fn conditions_that_are_not_possible_yet() {
     for kind in ["trigger", "device", "light.is_on"] {
