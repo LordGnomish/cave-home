@@ -192,11 +192,13 @@ fn a_section_that_is_a_whole_file_has_its_text() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "automation: !include automations.yaml\nscript: {tea: 1}\nscene: !include scenes.yaml\n",
+            "automation: !include automations.yaml\nscript: {tea: 1}\nscene: !include scenes.yaml\n\
+             wled: !include wled.yaml\n",
         ),
         ("automations.yaml", rules),
         ("scenes.yaml", "- !include one.yaml\n"),
         ("one.yaml", "name: Evening\n"),
+        ("wled.yaml", "- &one {speed: 1}\n- <<: *one\n"),
     ])?;
     let home = folder.read()?;
     let file = |name: &str| Ok::<_, crate::support::TestError>(section(&home, name)?.file.clone());
@@ -205,7 +207,10 @@ fn a_section_that_is_a_whole_file_has_its_text() -> TestResult {
     assert_eq!(automations.path, folder.path().join("automations.yaml"));
     assert!(automations.is_plain);
     assert_eq!(file("script")?, None);
-    assert!(!file("scene")?.ok_or("no file")?.is_plain);
+    // Not every reader knows `!include`, and not every one `<<`.
+    for name in ["scene", "wled"] {
+        assert!(!file(name)?.ok_or("no file")?.is_plain, "{name}");
+    }
     Ok(())
 }
 
@@ -366,6 +371,50 @@ fn a_file_that_is_included_again_and_again_counts_each_time() -> TestResult {
         ),
         "{told}"
     );
+    Ok(())
+}
+
+/// A file counts with its text, also where that is comments alone: it is kept.
+#[test]
+fn many_long_files_are_too_much_even_with_nothing_in_them() -> TestResult {
+    let folder = Folder::with(&[("configuration.yaml", "x: !include_dir_list notes\n")])?;
+    let notes = format!("#{}\n", " ".repeat(1024 * 1024 - 2));
+    for number in 0..15 {
+        folder.write(&format!("notes/{number}.yaml"), &notes)?;
+    }
+    assert_eq!(shown(content(&folder.read()?, "x")?), "[]");
+    folder.write("notes/one more.yaml", &notes)?;
+    let problems = Configuration::read(folder.path());
+    let problems = problems.err().ok_or("it is all right")?;
+    assert_eq!(
+        crate::support::told(&problems),
+        "configuration.yaml, line 1: with everything it repeats written out, this is too much to \
+         read; include or repeat less"
+    );
+    Ok(())
+}
+
+/// What a file has in it counts from where it is included.
+#[test]
+fn blocks_in_a_file_and_around_it_are_counted_together() -> TestResult {
+    let deep =
+        |inner: &str, depth: usize| format!("{}{inner}{}", "[".repeat(depth), "]".repeat(depth));
+    let folder = Folder::with(&[("part.yaml", &deep("end", 40))])?;
+    // The sections are a block as well.
+    for (around, is_right) in [(23, true), (24, false)] {
+        let text = format!("x: {}\n", deep("!include part.yaml", around));
+        folder.write("configuration.yaml", &text)?;
+        let home = folder.read()?;
+        if is_right {
+            assert_eq!(shown(content(&home, "x")?), deep("end", 63));
+        } else {
+            assert_eq!(
+                mistakes(&home, "x")?,
+                "part.yaml, line 1: too many blocks stand inside one another here; up to 64 are \
+                 read"
+            );
+        }
+    }
     Ok(())
 }
 

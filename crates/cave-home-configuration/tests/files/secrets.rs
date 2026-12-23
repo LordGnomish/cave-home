@@ -96,11 +96,12 @@ fn a_secret_is_in_no_message_and_in_no_debug_output() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "x:\n  port: !secret port\n  list: !secret list\n  spare: !env_var CARGO_PKG_NAME\n",
+            "x:\n  port: !secret port\n  list: !secret list\n  spare: !env_var CARGO_PKG_NAME\n  \
+             door: !secret door\n",
         ),
         (
             "secrets.yaml",
-            "port: rain-8-teapot\nlist: [snow-3-kettle]\n",
+            "port: rain-8-teapot\nlist: [snow-3-kettle]\ndoor: {code: hail-5-lamp}\n",
         ),
     ])?;
     let home = folder.read()?;
@@ -110,19 +111,25 @@ fn a_secret_is_in_no_message_and_in_no_debug_output() -> TestResult {
     let port = block.take("port", |node| node.to_whole(1..=65_535));
     assert_eq!(port, None);
     assert_eq!(block.take("list", |node| node.to_whole(1..=65_535)), None);
+    // Of a secret with fields every one is secret.
+    let door = block.field("door").ok_or("no door")?;
+    let door = door.value.block("a door", &found).ok_or("no block")?;
+    assert_eq!(door.take("code", |node| node.to_whole(1..=9_999)), None);
     let (problems, _) = found.finish();
     assert_eq!(
         crate::support::told(&problems),
         "configuration.yaml, line 2: `port` needs a whole number from 1 to 65535, not what is in \
          the secret `port`\n\
          configuration.yaml, line 3: `list` needs a whole number from 1 to 65535, not what is in \
-         the secret `list`"
+         the secret `list`\n\
+         configuration.yaml, line 5: `code` needs a whole number from 1 to 9999, not what is in \
+         the secret `door`"
     );
     let everything = format!(
         "{home:?} {node:?} {problems:?} {folder:?}",
         folder = folder.path()
     );
-    for secret in ["teapot", "kettle"] {
+    for secret in ["teapot", "kettle", "lamp"] {
         assert!(!everything.contains(secret), "{everything}");
     }
     // In a text for another reader only if it asks for them.
@@ -164,6 +171,8 @@ fn secrets_are_taken_out_of_the_words_of_others() -> TestResult {
         // Other numbers that begin like it stay as they are.
         ("code 471, line 4710", "code the secret code, line 4710"),
         ("a b c d", "the secret lines"),
+        // And so does a word that only begins like a long one.
+        ("rain-8-teatime at 5", "rain-8-teatime at 5"),
         ("nothing of them", "nothing of them"),
         ("", ""),
     ] {
@@ -224,15 +233,16 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "x: [!secret name, !env_var CARGO_PKG_NAME, !env_var CARGO_PKG_VERSION_PATCH]\n",
+            "x: [!secret name, !env_var CARGO_PKG_NAME, !env_var CARGO_PKG_RUST_VERSION]\n",
         ),
         (
             "secrets.yaml",
-            "name: Home\nfloor: 1\nunit: °C\ncode: 47 11\n",
+            "name: home\nfloor: 1\nunit: °C\ncode: 47 11\n",
         ),
     ])?;
     let home = folder.read()?;
-    let patch = std::env::var("CARGO_PKG_VERSION_PATCH")?;
+    let port = std::env::var("CARGO_PKG_RUST_VERSION")?;
+    assert!((3..8).contains(&port.len()), "{port}");
     for (words, expected) in [
         (
             "your home has 1 rule and 21 °C",
@@ -243,7 +253,7 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
             "cave-home-configuration has begun",
             "the environment variable CARGO_PKG_NAME has begun",
         ),
-        (&patch, &patch),
+        (&port, &port),
     ] {
         assert_eq!(home.without_secrets(words), expected);
     }

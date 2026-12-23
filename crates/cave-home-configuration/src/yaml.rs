@@ -606,11 +606,7 @@ impl Builder<'_, '_> {
             ..
         }) = self.open.last_mut()
         {
-            for field in blocks.into_iter().flatten() {
-                if !taken.iter().any(|earlier| earlier.name == field.name) {
-                    taken.push(field);
-                }
-            }
+            taken.extend(blocks.into_iter().flatten());
         }
         if self.is_a_section() {
             self.begin_a_section();

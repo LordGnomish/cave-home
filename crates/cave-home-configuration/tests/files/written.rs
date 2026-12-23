@@ -154,7 +154,7 @@ fn what_is_written_reads_the_same() -> TestResult {
 fn a_section_can_be_one_value_or_none() -> TestResult {
     let folder = Folder::with(&[(
         "configuration.yaml",
-        "a: word\nb: \"on\"\nc:\nd: {}\ne: []\n",
+        "a: word\nb: \"on\"\nc:\nd: {}\ne: []\nf: ---\ng: ... and so on\n",
     )])?;
     let home = folder.read()?;
     for (name, expected) in [
@@ -163,6 +163,9 @@ fn a_section_can_be_one_value_or_none() -> TestResult {
         ("c", "\n"),
         ("d", "{}\n"),
         ("e", "[]\n"),
+        // Three dashes at the beginning of a line would start a second text.
+        ("f", "\"---\"\n"),
+        ("g", "\"... and so on\"\n"),
     ] {
         assert_eq!(content(&home, name)?.written(Secrets::Open).text, expected);
     }
