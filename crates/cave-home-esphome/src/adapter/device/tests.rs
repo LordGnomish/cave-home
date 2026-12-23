@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What takes time: pauses, a device that says nothing, one that is slow. The
+//! clock stands still here and moves on when everybody waits, so that an hour
+//! takes no time. The network is a pipe.
+
+use super::{Claims, Device, Dial, Directory};
+use crate::adapter::channel::Channel;
+use crate::adapter::line::Refusal;
+use crate::adapter::wish::Wish;
+use crate::adapter::{DeviceConfig, Key};
+use crate::messages::{
+    DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, FromDevice, HelloRequest,
+    HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest, ListEntitiesSwitchResponse,
+    Numbered, PingRequest, PingResponse, SubscribeStatesRequest, SwitchCommandRequest,
+    SwitchStateResponse,
+};
+use cave_home_hub::{Home, HomeConfig};
+use futures::FutureExt;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, timeout};
+
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+type TestResult = Result<(), TestError>;
+
+const PLUG: &str = "switch.plug";
+
+/// An attempt to connect, and who decides what becomes of it. One that nobody
+/// decides about has failed.
+type Attempt = oneshot::Sender<DuplexStream>;
+
+struct Pipes(mpsc::UnboundedSender<Attempt>);
+
+impl Dial for Pipes {
+    type Stream = DuplexStream;
+
+    async fn dial(&self) -> io::Result<DuplexStream> {
+        let (attempt, decided) = oneshot::channel();
+        let gone = |()| io::Error::from(io::ErrorKind::ConnectionRefused);
+        self.0.send(attempt).map_err(|_| gone(()))?;
+        decided.await.map_err(|_| gone(()))
+    }
+}
+
+/// The task of one device, and a home for it.
+struct Bench {
+    home: Home,
+    folder: PathBuf,
+    directory: Arc<Directory>,
+    attempts: mpsc::UnboundedReceiver<Attempt>,
+    stop: watch::Sender<()>,
+    running: JoinHandle<()>,
+}
+
+impl Bench {
+    fn new(name: &str, key: Option<Key>) -> Result<Self, TestError> {
+        let folder = format!("cave-home-esphome-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        // Left over from an earlier process with the same number, if at all.
+        let _ = std::fs::remove_dir_all(&folder);
+        let home = Home::start(HomeConfig {
+            data_dir: folder.clone(),
+        })?;
+        let (sender, attempts) = mpsc::unbounded_channel();
+        let directory = Arc::new(Directory::default());
+        let config = DeviceConfig {
+            key,
+            ..DeviceConfig::new("plug.example.com")
+        };
+        let claims = Arc::new(Claims::default());
+        let device = Device::new(
+            0,
+            config,
+            Pipes(sender),
+            home.clone(),
+            directory.clone(),
+            claims,
+        );
+        let (stop, stopped) = watch::channel(());
+        Ok(Self {
+            home,
+            folder,
+            directory,
+            attempts,
+            stop,
+            running: tokio::spawn(device.run(stopped)),
+        })
+    }
+
+    async fn attempt(&mut self) -> Result<Attempt, TestError> {
+        Ok(self.attempts.recv().await.ok_or("nobody tries any more")?)
+    }
+
+    /// The seconds until the next attempt, which fails.
+    async fn pause(&mut self) -> Result<u64, TestError> {
+        let began = Instant::now();
+        drop(self.attempt().await?);
+        Ok(began.elapsed().as_secs())
+    }
+
+    /// The device takes the next attempt.
+    async fn connection(&mut self) -> Result<Channel<DuplexStream>, TestError> {
+        taken(self.attempt().await?).await
+    }
+
+    /// The same, and the device has introduced itself and says that it is on.
+    async fn plug(&mut self, sleeps: bool) -> Result<Channel<DuplexStream>, TestError> {
+        let mut channel = self.connection().await?;
+        introduce(&mut channel, sleeps).await?;
+        Ok(channel)
+    }
+
+    fn state(&self) -> Option<String> {
+        Some(self.home.states().get(PLUG)?.state)
+    }
+
+    async fn end(self) -> TestResult {
+        drop(self.stop);
+        self.running.await?;
+        self.home.stop().await?;
+        let _ = std::fs::remove_dir_all(&self.folder);
+        Ok(())
+    }
+}
+
+/// The device takes the attempt. This is its side of the connection.
+async fn taken(attempt: Attempt) -> Result<Channel<DuplexStream>, TestError> {
+    let (ours, theirs) = duplex(1024);
+    attempt.send(theirs).map_err(|_| "it has been given up")?;
+    let channel = Channel::open(ours, None, |_| Ok(())).await;
+    channel.map_err(|trouble| format!("{trouble:?}").into())
+}
+
+/// The next message, by its number.
+async fn next(channel: &mut Channel<DuplexStream>) -> Result<u32, TestError> {
+    let frame = channel.next().await;
+    Ok(frame
+        .map_err(|trouble| format!("{trouble:?}"))?
+        .message_type)
+}
+
+async fn say(channel: &mut Channel<DuplexStream>, message: &impl Numbered) -> TestResult {
+    let said = channel.send(vec![message.body()]).await;
+    said.map_err(|trouble| format!("{trouble:?}").into())
+}
+
+async fn introduce(channel: &mut Channel<DuplexStream>, has_deep_sleep: bool) -> TestResult {
+    loop {
+        match next(channel).await? {
+            HelloRequest::NUMBER => {
+                let hello = HelloResponse {
+                    api_version_major: 1,
+                    api_version_minor: 14,
+                    ..HelloResponse::default()
+                };
+                say(channel, &hello).await?;
+            }
+            DeviceInfoRequest::NUMBER => {
+                let info = DeviceInfoResponse {
+                    name: "plug".to_owned(),
+                    mac_address: "00:00:5E:00:53:30".to_owned(),
+                    has_deep_sleep,
+                    ..DeviceInfoResponse::default()
+                };
+                say(channel, &info).await?;
+            }
+            ListEntitiesRequest::NUMBER => {
+                let switch = ListEntitiesSwitchResponse {
+                    key: 1,
+                    ..ListEntitiesSwitchResponse::default()
+                };
+                say(channel, &switch).await?;
+                say(channel, &ListEntitiesDoneResponse {}).await?;
+            }
+            SubscribeStatesRequest::NUMBER => {
+                let on = SwitchStateResponse {
+                    key: 1,
+                    state: true,
+                    device_id: 0,
+                };
+                return say(channel, &on).await;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_pauses_grow_up_to_a_minute() -> TestResult {
+    let mut bench = Bench::new("pauses", None)?;
+    let mut pauses = Vec::new();
+    for _ in 0..10 {
+        pauses.push(bench.pause().await?);
+    }
+    assert_eq!(pauses, [0, 2, 3, 6, 10, 19, 34, 60, 60, 60]);
+
+    // It has been there for a short time: that does not count yet.
+    let plug = bench.plug(false).await?;
+    drop(plug);
+    assert_eq!(bench.pause().await?, 60);
+    // It has been there for a minute. The hub tries again at once, and then
+    // with short pauses.
+    let mut plug = bench.plug(false).await?;
+    for _ in 0..6 {
+        sleep(Duration::from_secs(10)).await;
+        say(&mut plug, &PingRequest {}).await?;
+    }
+    drop(plug);
+    assert_eq!([bench.pause().await?, bench.pause().await?], [0, 2]);
+    bench.end().await
+}
+
+/// It may be starting, and it may never answer.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_lasts_a_minute() -> TestResult {
+    let mut bench = Bench::new("attempt", None)?;
+    let began = Instant::now();
+    let _undecided = bench.attempt().await?;
+    drop(bench.attempt().await?);
+    assert_eq!(began.elapsed().as_secs(), 62);
+    bench.end().await
+}
+
+/// Somebody has to enter another key first.
+#[tokio::test(start_paused = true)]
+async fn there_is_no_hurry_when_the_key_is_wrong() -> TestResult {
+    let mut bench = Bench::new("key", Some(Key::from([1; 32])))?;
+    let mut attempt = bench.attempt().await?;
+    for _ in 0..3 {
+        // It speaks in the clear.
+        let mut channel = taken(attempt).await?;
+        say(&mut channel, &HelloResponse::default()).await?;
+        let began = Instant::now();
+        attempt = bench.attempt().await?;
+        assert_eq!(began.elapsed().as_secs(), 60);
+    }
+    bench.end().await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_says_nothing_any_more_is_given_up() -> TestResult {
+    let mut bench = Bench::new("quiet", None)?;
+    let mut plug = bench.plug(false).await?;
+    let began = Instant::now();
+    let mut asked = Vec::new();
+    while let Ok(number) = next(&mut plug).await {
+        assert_eq!(number, PingRequest::NUMBER);
+        asked.push(began.elapsed().as_secs());
+        assert_eq!(bench.state().as_deref(), Some("on"));
+    }
+    // The first look is after 20 seconds, and there was something before it.
+    assert_eq!(asked, [40, 60, 80, 100, 120]);
+    assert_eq!(began.elapsed().as_secs(), 130);
+    drop(bench.attempt().await?);
+    assert_eq!(bench.state().as_deref(), Some("unavailable"));
+    bench.end().await
+}
+
+/// It answers, late, and has nothing else to say for a day.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_answers_stays() -> TestResult {
+    let mut bench = Bench::new("answers", None)?;
+    let mut plug = bench.plug(false).await?;
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(24 * 60 * 60) {
+        assert_eq!(next(&mut plug).await?, PingRequest::NUMBER);
+        sleep(Duration::from_secs(15)).await;
+        say(&mut plug, &PingResponse {}).await?;
+    }
+    assert_eq!(bench.state().as_deref(), Some("on"));
+    assert!(bench.attempts.try_recv().is_err());
+    bench.end().await
+}
+
+/// It restarts, after an update say.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
+    let mut bench = Bench::new("goodbye", None)?;
+    for _ in 0..3 {
+        let mut plug = bench.plug(false).await?;
+        say(&mut plug, &DisconnectRequest {}).await?;
+        while next(&mut plug).await.is_ok() {}
+        let began = Instant::now();
+        let attempt = bench.attempt().await?;
+        assert_eq!(began.elapsed().as_secs(), 5);
+        assert_eq!(bench.state().as_deref(), Some("unavailable"));
+        introduce(&mut taken(attempt).await?, false).await?;
+    }
+    bench.end().await
+}
+
+/// It is awake for some seconds in ten minutes. The hub tries often enough to
+/// find it.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
+    let mut bench = Bench::new("sleeps", None)?;
+    let mut plug = bench.plug(true).await?;
+    say(&mut plug, &DisconnectRequest {}).await?;
+    while next(&mut plug).await.is_ok() {}
+    let began = Instant::now();
+    let mut last = began;
+    while began.elapsed() < Duration::from_secs(600) {
+        // Nobody answers. The attempt ends by itself.
+        let mut undecided = bench.attempt().await?;
+        assert!(last.elapsed().as_secs() <= 10, "{:?}", last.elapsed());
+        last = Instant::now();
+        undecided.closed().await;
+        assert_eq!(last.elapsed().as_secs(), 5);
+        assert_eq!(bench.state().as_deref(), Some("on"));
+    }
+    let way = bench.directory.get(PLUG).ok_or("no plug")?;
+    let refused = way.ask(Wish::TurnOff).await;
+    let asleep = Refusal::Unreachable("it is asleep and wakes up by itself");
+    assert_eq!(refused, Err(asleep));
+    let _plug = bench.plug(true).await?;
+    bench.end().await
+}
+
+/// Each byte is there in time, and all of them together are not.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_is_too_slow_is_given_up() -> TestResult {
+    let mut bench = Bench::new("slow", None)?;
+    let (mut ours, theirs) = duplex(1024);
+    let attempt = bench.attempt().await?;
+    attempt.send(theirs).map_err(|_| "it has been given up")?;
+    let began = Instant::now();
+    // A hello of 100 bytes.
+    let mut bytes = [&[0, 100, 2, 0x1a, 98][..], &[b'x'; 98]]
+        .concat()
+        .into_iter();
+    for byte in bytes.by_ref() {
+        if ours.write_all(&[byte]).await.is_err() {
+            break;
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+    // The last byte can go out in the moment in which the hub gives up.
+    assert!([30, 31].contains(&began.elapsed().as_secs()));
+    assert!(bytes.len() > 70);
+    bench.end().await
+}
+
+/// It lists one thing each second and does not come to an end.
+#[tokio::test(start_paused = true)]
+async fn an_introduction_has_an_end() -> TestResult {
+    let mut bench = Bench::new("introduction", None)?;
+    let mut channel = bench.connection().await?;
+    let hello = HelloResponse {
+        api_version_major: 1,
+        api_version_minor: 14,
+        ..HelloResponse::default()
+    };
+    say(&mut channel, &hello).await?;
+    let began = Instant::now();
+    for key in 1.. {
+        let switch = ListEntitiesSwitchResponse {
+            key,
+            ..ListEntitiesSwitchResponse::default()
+        };
+        if say(&mut channel, &switch).await.is_err() {
+            break;
+        }
+        sleep(Duration::from_secs(1)).await;
+    }
+    assert!([60, 61].contains(&began.elapsed().as_secs()));
+    bench.end().await
+}
+
+/// A garage that opens a minute after somebody has pressed the button opens
+/// for nobody.
+#[tokio::test(start_paused = true)]
+async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
+    let mut bench = Bench::new("given-up", None)?;
+    let mut plug = bench.plug(false).await?;
+    // Until the home has heard that it is on.
+    sleep(Duration::from_secs(1)).await;
+    let way = bench.directory.get(PLUG).ok_or("no plug")?;
+    assert_eq!(
+        way.ask(Wish::TurnOn { brightness: None }).now_or_never(),
+        None
+    );
+    way.ask(Wish::TurnOff).await?;
+    let frame = plug
+        .next()
+        .await
+        .map_err(|trouble| format!("{trouble:?}"))?;
+    let off = SwitchCommandRequest {
+        key: 1,
+        ..SwitchCommandRequest::default()
+    };
+    assert_eq!((frame.message_type, frame.payload), off.body());
+    bench.end().await
+}
+
+/// It takes in nothing any more. Whoever wants something is told so.
+#[tokio::test(start_paused = true)]
+async fn nobody_waits_for_ever_for_a_device_that_does_not_read() -> TestResult {
+    let mut bench = Bench::new("reads-nothing", None)?;
+    let _plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let way = bench.directory.get(PLUG).ok_or("no plug")?;
+    let gone = Refusal::Unreachable("it is not connected to your home");
+    let refused = timeout(Duration::from_secs(60), async {
+        loop {
+            if let Err(refused) = way.ask(Wish::TurnOff).await {
+                return refused;
+            }
+        }
+    });
+    assert_eq!(refused.await?, gone);
+    drop(bench.attempt().await?);
+    assert_eq!(way.ask(Wish::TurnOff).await, Err(gone));
+    bench.end().await
+}
+
+/// The device hears that the hub goes, and need not answer.
+#[tokio::test(start_paused = true)]
+async fn the_hub_says_goodbye() -> TestResult {
+    let mut bench = Bench::new("farewell", None)?;
+    let mut plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let began = Instant::now();
+    let device = async {
+        assert_eq!(next(&mut plug).await?, DisconnectRequest::NUMBER);
+        Ok::<_, TestError>(plug)
+    };
+    let (ended, plug) = tokio::join!(bench.end(), device);
+    ended?;
+    assert_eq!(began.elapsed().as_secs(), 1);
+    drop(plug?);
+    Ok(())
+}
+
+/// A device that asks for the time, and one that asks whether the hub is there.
+#[tokio::test(start_paused = true)]
+async fn the_hub_answers_what_a_device_asks() -> TestResult {
+    let mut bench = Bench::new("asks", None)?;
+    let mut plug = bench.plug(false).await?;
+    say(&mut plug, &PingRequest {}).await?;
+    assert_eq!(next(&mut plug).await?, PingResponse::NUMBER);
+    say(&mut plug, &crate::messages::GetTimeRequest {}).await?;
+    let frame = plug
+        .next()
+        .await
+        .map_err(|trouble| format!("{trouble:?}"))?;
+    assert_eq!(frame.message_type, 37);
+    // `epoch_seconds`, after the beginning of 2026.
+    let [0x0d, seconds @ ..] = &*frame.payload else {
+        return Err(format!("{:?}", frame.payload).into());
+    };
+    let seconds = u32::from_le_bytes(seconds.try_into()?);
+    assert!(seconds > 1_767_225_600, "{seconds}");
+    // What it says is of no use to the hub, and does no harm.
+    assert_eq!(FromDevice::read(29, b"")?, FromDevice::Other(29));
+    plug.send(vec![(29, vec![1, 2, 3])])
+        .await
+        .map_err(|_| "it has gone")?;
+    say(&mut plug, &PingRequest {}).await?;
+    assert_eq!(next(&mut plug).await?, PingResponse::NUMBER);
+    bench.end().await
+}

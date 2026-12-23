@@ -260,3 +260,45 @@ pub fn message(
     };
     Ok(command.body())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{COLOR_TEMPERATURE, DIMMABLE, ON_OFF, RGB, WHITE, hue_and_saturation, mode_name};
+    use serde_json::json;
+
+    /// The numbers are those of `colorsys` in Python, rounded as Home
+    /// Assistant does it.
+    #[test]
+    fn a_color_has_a_hue() {
+        for (rgb, expected) in [
+            ([255, 0, 0], json!([0.0, 100.0])),
+            ([0, 255, 0], json!([120.0, 100.0])),
+            ([0, 0, 255], json!([240.0, 100.0])),
+            ([255, 128, 0], json!([30.118, 100.0])),
+            ([255, 0, 128], json!([329.882, 100.0])),
+            ([10, 20, 30], json!([210.0, 66.667])),
+            ([77, 13, 201], json!([260.426, 93.532])),
+            ([64, 64, 64], json!([0.0, 0.0])),
+            ([0, 0, 0], json!([0.0, 0.0])),
+        ] {
+            assert_eq!(json!(hue_and_saturation(rgb)), expected, "{rgb:?}");
+        }
+    }
+
+    /// A mode that nobody knows yet is the known one with the most of its
+    /// abilities.
+    #[test]
+    fn a_new_mode_is_like_an_old_one() {
+        const NEW: i32 = 1 << 9;
+        for (mode, expected) in [
+            (0, None),
+            (ON_OFF | NEW, Some("onoff")),
+            (DIMMABLE | NEW, Some("brightness")),
+            (DIMMABLE | RGB | COLOR_TEMPERATURE, Some("rgb")),
+            (DIMMABLE | RGB | WHITE | NEW, Some("rgbw")),
+            (DIMMABLE | WHITE | COLOR_TEMPERATURE, Some("white")),
+        ] {
+            assert_eq!(mode_name(mode), expected, "{mode}");
+        }
+    }
+}

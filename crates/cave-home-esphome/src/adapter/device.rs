@@ -395,3 +395,6 @@ impl Pulse {
         is_quiet
     }
 }
+
+#[cfg(test)]
+mod tests;
