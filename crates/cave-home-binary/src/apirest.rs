@@ -84,6 +84,11 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
     }
 }
 
+/// How much memory the object takes that `req` is about, if it is about one.
+pub(crate) fn weight_of_object(reg: &Registry, req: &HttpRequest) -> usize {
+    path::parse(&req.path).map_or(0, |rp| reg.weight_of(&rp.gvr(), &rp.namespace, &rp.name))
+}
+
 /// What is at `path` besides the objects: how the home is, its version, and
 /// what there is to ask for.
 fn document(reg: &Registry, path: &str) -> Option<HttpResponse> {
@@ -663,7 +668,7 @@ fn metrics_response(reg: &Registry) -> HttpResponse {
 }
 
 /// Render a `Status` failure object as its canonical JSON string.
-fn status_body(status: &Status) -> String {
+pub(crate) fn status_body(status: &Status) -> String {
     failure(status.code, status.reason.as_str(), &status.message)
 }
 
@@ -697,7 +702,7 @@ pub(crate) fn refusal(code: u16, why: &str) -> HttpResponse {
 }
 
 /// Render a `Status` failure object as its HTTP response.
-fn status_response(status: &Status) -> HttpResponse {
+pub(crate) fn status_response(status: &Status) -> HttpResponse {
     HttpResponse::json(status.code, status_body(status))
 }
 

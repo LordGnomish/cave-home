@@ -4,21 +4,33 @@
 //!
 //! Behavioural reference: the watch of the Kubernetes API ("Efficient detection
 //! of changes"). An event is one line, `{"type":…,"object":…}`. The registry
-//! keeps what has happened, and what comes after the `resourceVersion` of the
-//! request is told.
+//! keeps what has happened for a while, and what comes after the
+//! `resourceVersion` of the request is told. Without one, or with 0, it begins
+//! with what is there.
+//!
+//! Whoever asks for what is not kept any more hears `410 Gone`. If that happens
+//! while a watch goes on, because its reader was too slow, it ends with an event
+//! of the type `ERROR` that says the same. Then the objects have to be listed
+//! again.
 
+use super::answer::counted;
+use super::guests::{Guest, Guests};
+use super::limits::SMALL;
 use super::{flips, has_flipped};
+use crate::apirest::status_body;
 use crate::http::HttpRequest;
 use crate::server::SharedRegistry;
-use cave_home_apiserver_rs::json::{Value, obj};
+use cave_home_apiserver_rs::json::Value;
 use cave_home_apiserver_rs::path::{self, ResourcePath};
-use cave_home_apiserver_rs::registry::{WatchEvent, WatchEventKind};
+use cave_home_apiserver_rs::registry::{WatchEventKind, WatchPosition};
+use cave_home_apiserver_rs::status::Status;
 use hyper::body::Bytes;
 use std::future::Future;
+use std::net::IpAddr;
 use std::pin::Pin;
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll};
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, watch as flag};
+use tokio::sync::watch as flag;
 use tokio::time::sleep;
 
 /// How often a watch looks for changes.
@@ -29,9 +41,22 @@ type Next = Pin<Box<dyn Future<Output = Option<(Bytes, Changes)>> + Send>>;
 
 /// An open watch.
 pub struct Watch {
-    next: Option<Next>,
+    goes_on: GoesOn,
     /// It is free for somebody else when this is dropped.
-    place: Option<OwnedSemaphorePermit>,
+    place: Option<Guest>,
+}
+
+/// What comes next in a watch.
+enum GoesOn {
+    With(Box<Changes>),
+    Looks(Next),
+    Ended,
+}
+
+/// Whose bytes the events of a watch are, while nobody has read them.
+pub struct Reader {
+    pub from: IpAddr,
+    pub answers: Guests,
 }
 
 impl Watch {
@@ -55,32 +80,46 @@ impl Watch {
             registry: registry.clone(),
             of,
             after: after.and_then(|after| after.parse().ok()).unwrap_or(0),
-            known: Vec::new().into_iter(),
+            position: None,
+            reader: None,
+            is_over: false,
             closing: closing.clone(),
         };
         Some(Self {
-            next: Some(Box::pin(changes.next())),
+            goes_on: GoesOn::With(Box::new(changes)),
             place: None,
         })
     }
 
-    /// The same watch, which has `place` until it ends.
-    pub fn at(self, place: OwnedSemaphorePermit) -> Self {
-        Self {
-            place: Some(place),
-            ..self
+    /// The same watch, which has `place` until it ends, for `reader`.
+    ///
+    /// # Errors
+    /// Nobody knows any more what has happened since the version it is to begin
+    /// with.
+    pub async fn begins(mut self, place: Guest, reader: Reader) -> Result<Self, Status> {
+        if let GoesOn::With(changes) = &mut self.goes_on {
+            changes.find_the_beginning().await?;
+            changes.reader = Some(reader);
         }
+        self.place = Some(place);
+        Ok(self)
     }
 
-    /// The next event, `None` when the port closes.
+    /// The next event, `None` when the port closes, and after an error.
     pub fn poll_next(&mut self, context: &mut Context<'_>) -> Poll<Option<Bytes>> {
-        let Some(next) = &mut self.next else {
-            return Poll::Ready(None);
+        let mut next = match std::mem::replace(&mut self.goes_on, GoesOn::Ended) {
+            GoesOn::With(changes) => Box::pin(changes.next()),
+            GoesOn::Looks(next) => next,
+            GoesOn::Ended => return Poll::Ready(None),
         };
-        let next = ready!(next.as_mut().poll(context));
-        let (event, rest) = next.unzip();
-        self.next = rest.map(|rest| Box::pin(rest.next()) as Next);
-        if self.next.is_none() {
+        let Poll::Ready(found) = next.as_mut().poll(context) else {
+            self.goes_on = GoesOn::Looks(next);
+            return Poll::Pending;
+        };
+        let (event, rest) = found.unzip();
+        if let Some(rest) = rest {
+            self.goes_on = GoesOn::With(Box::new(rest));
+        } else {
             self.place = None;
         }
         Poll::Ready(event)
@@ -92,61 +131,90 @@ struct Changes {
     registry: SharedRegistry,
     /// What it is about: one object, those of a namespace, or all of a kind.
     of: ResourcePath,
-    /// The `resourceVersion` of the last change that was looked at.
+    /// The `resourceVersion` of the request.
     after: u64,
-    /// Changes nobody has been told of yet.
-    known: std::vec::IntoIter<WatchEvent>,
+    /// What has been told, `None` before the beginning.
+    position: Option<WatchPosition>,
+    reader: Option<Reader>,
+    /// Something was lost, and that has been told.
+    is_over: bool,
     closing: flag::Receiver<bool>,
 }
 
 impl Changes {
-    async fn next(mut self) -> Option<(Bytes, Self)> {
-        loop {
-            if has_flipped(&self.closing) {
-                return None;
-            }
-            while let Some(event) = self.known.next() {
-                self.after = self.after.max(event.resource_version);
-                if self.is_about(&event) {
-                    return Some((line(&event), self));
-                }
-            }
-            let registry = self.registry.lock().await;
-            let changes = registry.watch_since(&self.of.gvr(), self.after);
-            drop(registry);
-            let changes = changes.unwrap_or_default();
-            if changes.is_empty() {
-                tokio::select! {
-                    () = flips(&self.closing) => {}
-                    () = sleep(EVERY) => {}
-                }
-            }
-            self.known = changes.into_iter();
-        }
+    async fn find_the_beginning(&mut self) -> Result<WatchPosition, Status> {
+        let registry = self.registry.lock().await;
+        let position = registry.watch_from(&self.of.gvr(), self.after)?;
+        drop(registry);
+        self.position = Some(position);
+        Ok(position)
     }
 
-    /// Whether `event` is about what is watched.
-    fn is_about(&self, event: &WatchEvent) -> bool {
+    async fn next(mut self) -> Option<(Bytes, Self)> {
+        while !self.is_over && !has_flipped(&self.closing) {
+            match self.look().await {
+                Ok(Some(event)) => return Some((event, self)),
+                Ok(None) => tokio::select! {
+                    () = flips(&self.closing) => {}
+                    () = sleep(EVERY) => {}
+                },
+                Err(status) => {
+                    self.is_over = true;
+                    return Some((line("ERROR", &status_body(&status)).into(), self));
+                }
+            }
+        }
+        None
+    }
+
+    /// The next event, if there is one and there is room for it. It is made
+    /// while nobody else has the registry, so there is one at a time that is not
+    /// counted yet.
+    async fn look(&mut self) -> Result<Option<Bytes>, Status> {
+        let mut position = match self.position {
+            Some(position) => position,
+            None => self.find_the_beginning().await?,
+        };
+        let registry = self.registry.lock().await;
+        let is_about = |object: &Value| self.is_about(object);
+        let next = registry.watch_next(&self.of.gvr(), &mut position, is_about)?;
+        let event = next.map(|(kind, object)| line(name_of(kind), &object.to_json_string()));
+        let guest = match (&event, &self.reader) {
+            (Some(event), Some(reader)) if event.len() > SMALL => {
+                let Some(guest) = reader.answers.take(reader.from, event.len()) else {
+                    // It is told when somebody has read something else.
+                    return Ok(None);
+                };
+                Some(guest)
+            }
+            _ => None,
+        };
+        drop(registry);
+        self.position = Some(position);
+        Ok(event.map(|event| counted(event, guest)))
+    }
+
+    /// Whether `object` is what is watched.
+    fn is_about(&self, object: &Value) -> bool {
         let is = |path: &str, expected: &str| {
-            let value = event.object.pointer(path).and_then(Value::as_str);
+            let value = object.pointer(path).and_then(Value::as_str);
             expected.is_empty() || value == Some(expected)
         };
         is("metadata.namespace", &self.of.namespace) && is("metadata.name", &self.of.name)
     }
 }
 
-/// `event` as a line.
-fn line(event: &WatchEvent) -> Bytes {
-    let kind = match event.kind {
+const fn name_of(kind: WatchEventKind) -> &'static str {
+    match kind {
         WatchEventKind::Added => "ADDED",
         WatchEventKind::Modified => "MODIFIED",
         WatchEventKind::Deleted => "DELETED",
-    };
-    let event = obj([
-        ("type", Value::from(kind)),
-        ("object", event.object.clone()),
-    ]);
-    (event.to_json_string() + "\n").into()
+    }
+}
+
+/// An event of this `kind` as a line. `object` is JSON.
+fn line(kind: &str, object: &str) -> Vec<u8> {
+    format!("{{\"object\":{object},\"type\":\"{kind}\"}}\n").into_bytes()
 }
 
 #[cfg(test)]
@@ -155,6 +223,7 @@ mod tests {
     use crate::node::LocalNode;
     use crate::server::seeded_registry;
     use cave_home_apiserver_rs::gvk::GroupVersionResource;
+    use cave_home_apiserver_rs::json::obj;
     use hyper::Request;
     use std::future::poll_fn;
     use tokio::time::timeout;
@@ -240,6 +309,67 @@ mod tests {
             }
             assert_eq!(told, expected, "{target}");
         }
+        Ok(())
+    }
+
+    /// What `watch` tells next, or that it tells nothing for a while.
+    async fn next(watch: &mut Watch) -> Result<String, TestError> {
+        let event = timeout(10 * EVERY, poll_fn(|context| watch.poll_next(context))).await?;
+        let event = event.ok_or("the watch is over")?;
+        Ok(String::from_utf8(event.to_vec())?)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_that_was_left_behind_says_so_and_ends() -> TestResult {
+        let registry = registry();
+        let (_close, closing) = flag::channel(false);
+        let watch = watch("GET", "/api/v1/nodes?watch=true", &registry, &closing)?;
+        let mut watch = watch.ok_or("no watch")?;
+        assert!(next(&mut watch).await?.contains("hub-01"));
+        let mut registry = registry.lock().await;
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        for _ in 0..=registry.limits().events {
+            registry.patch_merge(&nodes, "", "hub-01", &Value::object())?;
+        }
+        drop(registry);
+        let error = Value::parse(&next(&mut watch).await?)?;
+        let says = |path: &str| error.pointer(path).cloned();
+        assert_eq!(says("type"), Some("ERROR".into()));
+        assert_eq!(says("object.kind"), Some("Status".into()));
+        assert_eq!(says("object.reason"), Some("Expired".into()));
+        assert_eq!(says("object.code"), Some(Value::Number(410.0)));
+        assert!(poll_fn(|context| watch.poll_next(context)).await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_large_event_waits_until_there_is_room_for_it() -> TestResult {
+        let registry = registry();
+        let note = obj([("note", "x".repeat(SMALL).into())]);
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        let mut objects = registry.lock().await;
+        objects.patch_merge(&nodes, "", "hub-01", &note)?;
+        drop(objects);
+        let (_close, closing) = flag::channel(false);
+        let watch = watch("GET", "/api/v1/nodes?watch=true", &registry, &closing)?;
+        let from: IpAddr = "127.0.0.1".parse()?;
+        let answers = Guests::of(2 * SMALL, from);
+        let reader = Reader {
+            from,
+            answers: answers.clone(),
+        };
+        let place = Guests::of(1, from).welcome(from).ok_or("no place")?;
+        let watch = watch.ok_or("no watch")?.begins(place, reader).await;
+        let mut watch = watch?;
+        let unread = answers.take(from, 2 * SMALL).ok_or("no room")?;
+        assert!(next(&mut watch).await.is_err(), "there is no room");
+        drop(unread);
+        let event = poll_fn(|context| watch.poll_next(context)).await;
+        assert!(event.as_ref().is_some_and(|event| event.len() > SMALL));
+        // It counts for as long as it is there.
+        assert!(answers.take(from, SMALL).is_none());
+        drop(event);
+        assert!(answers.take(from, 2 * SMALL).is_some());
         Ok(())
     }
 }

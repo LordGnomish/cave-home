@@ -1288,9 +1288,9 @@ mod tests {
                 .map_err(|_| format!("component {id} did not stop within 1s"))?;
         }
 
-        let log = stop_log.lock().await;
+        let log = stop_log.lock().await.clone();
         assert_eq!(
-            *log,
+            log,
             vec!["c", "b", "a"],
             "components must stop in reverse bring-up order"
         );
