@@ -47,6 +47,20 @@ http:
   https_only: true
 ```
 
+Somebody may have read the password of your family before that, and the one of your
+devices too. So make a new one for the page now. These lines do it, and show it: the
+name stays the same, and each phone signs in once more.
+
+```sh
+sudo systemctl stop cave-home
+sudo rm /var/lib/cave-home/portal-sign-in.txt
+sudo systemctl start cave-home
+sleep 5; sudo cat /var/lib/cave-home/portal-sign-in.txt
+```
+
+When your devices connect encrypted only (see [Devices](#devices)), the same goes for
+`device-sign-in.txt`. Every device then needs the new password.
+
 ## A certificate from the internet
 
 With a domain name every phone trusts your home by itself. A program such as
@@ -98,6 +112,7 @@ homeassistant:
   external_url: https://home.example.org
 ```
 
+- Name the address of the proxy alone, and not your whole network.
 - The proxy has to send `X-Forwarded-For`, `X-Forwarded-Proto` and, if it changes
   `Host`, `X-Forwarded-Host`. Then the pauses after wrong passwords are for the one who
   was wrong, and not for everybody.

@@ -10,9 +10,10 @@
 //! Over HTTPS the cookies of the home have a name that begins with `__Host-` or
 //! `__Secure-` and are `Secure` (draft-ietf-httpbis-rfc6265bis, section 4.1.3). A
 //! browser takes such a cookie from an encrypted page only. The names are changed
-//! here, on the way in and on the way out, and one of ours without that beginning
-//! does not count: it was sent over a plain connection some time, where others can
-//! read it, or was put there by somebody else.
+//! here, on the way in and on the way out, but for that of a session, which is known by
+//! both ([`crate::sessions`]). One of ours without that beginning does not count: it
+//! was sent over a plain connection some time, where others can read it, or was put
+//! there by somebody else. Nor does one with it on a plain connection.
 //!
 //! # Origin
 //!
@@ -25,6 +26,7 @@ use crate::entrance::{Entrance, Known, Plain};
 use crate::forwarded;
 use crate::guests::counted_as;
 use crate::language;
+use crate::sessions::{ENCRYPTED_NAME, NAME, Way};
 use crate::settings::Log;
 use crate::site::Site;
 use crate::words;
@@ -77,19 +79,10 @@ struct Caller {
     /// Whether nobody between them and the home can read along, or, behind a proxy,
     /// between them and the proxy.
     is_encrypted: bool,
-    proxy: Proxy,
+    /// Whether a proxy of the household says so, and sees to the encryption.
+    is_for_a_proxy: bool,
     /// The home as they name it.
     host: String,
-}
-
-/// Whether a proxy of the household has brought a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Proxy {
-    None,
-    /// It does not say how somebody has come to it.
-    Silent,
-    /// It does, and sees to the encryption.
-    Speaks,
 }
 
 /// The way to the pages of a home.
@@ -99,6 +92,7 @@ pub struct Door {
     log: Log,
     said_name: Quiet,
     said_proxy: Quiet,
+    said_silent: Quiet,
 }
 
 /// When the log was told of something last.
@@ -127,6 +121,7 @@ impl Door {
             log,
             said_name: Quiet::default(),
             said_proxy: Quiet::default(),
+            said_silent: Quiet::default(),
         }
     }
 
@@ -153,17 +148,21 @@ impl Door {
         if let Ok(host) = HeaderValue::from_str(&caller.host) {
             headers.insert(HOST, host);
         }
-        if caller.is_encrypted {
-            bring_in(headers);
-            if headers.get_all(ORIGIN).iter().any(is_plain) {
-                headers.insert(ORIGIN, HeaderValue::from_static("null"));
-            }
+        bring_in(headers, caller.is_encrypted);
+        if caller.is_encrypted && headers.get_all(ORIGIN).iter().any(is_plain) {
+            headers.insert(ORIGIN, HeaderValue::from_static("null"));
         }
+        let way = if caller.is_encrypted {
+            Way::Encrypted
+        } else {
+            Way::Plain
+        };
+        request.extensions_mut().insert(way);
         let address = counted_as(caller.address);
         let mut answer = self.site.answer(address, request).await;
         if caller.is_encrypted {
             send_out(answer.headers_mut());
-            let is_vouched_for = caller.proxy == Proxy::Speaks || known.is_vouched_for;
+            let is_vouched_for = caller.is_for_a_proxy || known.is_vouched_for;
             if let Some(remembers) = self.entrance.remembers_https.filter(|_| is_vouched_for) {
                 let value = if remembers { REMEMBERS } else { FORGETS };
                 let value = HeaderValue::from_static(value);
@@ -185,22 +184,27 @@ impl Door {
         let mut caller = Caller {
             address: peer.address,
             is_encrypted: peer.is_encrypted,
-            proxy: Proxy::None,
+            is_for_a_proxy: false,
             host,
         };
         let proxies = &self.entrance.proxies;
-        if proxies.iter().any(|proxy| proxy.has(peer.address)) {
+        // Every proxy says for whom it asks. Without that it is somebody who has its
+        // address, or lives in its network, and opens the page.
+        let is_forwarded = headers.contains_key(forwarded::FOR);
+        if is_forwarded && proxies.iter().any(|proxy| proxy.has(peer.address)) {
             let said = forwarded::read(headers, peer.address, proxies);
             caller.address = said.address;
-            caller.proxy = Proxy::Silent;
             if let Some(is_encrypted) = said.is_encrypted {
                 caller.is_encrypted = is_encrypted;
-                caller.proxy = Proxy::Speaks;
+                caller.is_for_a_proxy = true;
+            } else if self.is_led_on() && !peer.is_encrypted && self.said_silent.is_over() {
+                let line = words::silent_proxy(peer.address.to_canonical());
+                self.log.line(&line);
             }
             if let Some(host) = said.host {
                 caller.host = host;
             }
-        } else if headers.contains_key(forwarded::FOR) && self.said_proxy.is_over() {
+        } else if is_forwarded && self.said_proxy.is_over() {
             let line = words::unknown_proxy(peer.address.to_canonical());
             self.log.line(&line);
         }
@@ -255,9 +259,7 @@ impl Door {
         let path = request.uri().path();
         let is_needed_before =
             path == serving::TRUST || path == serving::TRUST_FILE || is_part_of_a_page(path);
-        // A proxy that does not say how somebody came may lead back to itself.
-        let stays = caller.is_encrypted || caller.proxy == Proxy::Silent;
-        if stays || !self.is_led_on() || is_needed_before {
+        if caller.is_encrypted || !self.is_led_on() || is_needed_before {
             return None;
         }
         let is_a_look = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -335,26 +337,39 @@ fn is_plain(origin: &HeaderValue) -> bool {
     beginning.is_some_and(|beginning| beginning.eq_ignore_ascii_case(scheme))
 }
 
-/// Give the cookies of an encrypted request the names that the pages know, and take
-/// out those that look like ours and are not from an encrypted page.
-fn bring_in(headers: &mut HeaderMap) {
+/// Give the cookies of a request the names that the pages know, and take out those of
+/// ours that do not belong to the way on which it has come.
+fn bring_in(headers: &mut HeaderMap, is_encrypted: bool) {
     let lines: Vec<HeaderValue> = headers.get_all(COOKIE).iter().cloned().collect();
     headers.remove(COOKIE);
     for line in lines {
         let pairs = line.as_bytes().split(|byte| *byte == b';');
-        let pairs = pairs.filter_map(|pair| {
-            let pair = pair.trim_ascii();
-            let prefixes = [FOR_ALL, FOR_A_PART].map(str::as_bytes);
-            let ours = |pair: &[u8]| pair.starts_with(OURS.as_bytes());
-            let inside = prefixes
-                .into_iter()
-                .find_map(|prefix| pair.strip_prefix(prefix).filter(|inside| ours(inside)));
-            inside.or_else(|| (!ours(pair)).then_some(pair))
-        });
+        let pairs = pairs.filter_map(|pair| cookie_in(pair.trim_ascii(), is_encrypted));
         let line = pairs.collect::<Vec<_>>().join(&b"; "[..]);
         if let Ok(line) = HeaderValue::from_bytes(&line) {
             headers.append(COOKIE, line);
         }
+    }
+}
+
+/// `pair`, a name and a value, as the pages get it, `None` if it does not count.
+fn cookie_in(pair: &[u8], is_encrypted: bool) -> Option<&[u8]> {
+    let is_ours = |pair: &[u8]| pair.starts_with(OURS.as_bytes());
+    let prefixes = [FOR_ALL, FOR_A_PART].map(str::as_bytes);
+    let mut inside = prefixes
+        .into_iter()
+        .filter_map(|prefix| pair.strip_prefix(prefix));
+    let Some(inside) = inside.find(|inside| is_ours(inside)) else {
+        return (!is_encrypted || !is_ours(pair)).then_some(pair);
+    };
+    let name = |pair: &[u8]| pair.split(|byte| *byte == b'=').next().map(<[u8]>::to_vec);
+    if !is_encrypted {
+        None
+    } else if name(inside).as_deref() == Some(NAME.as_bytes()) {
+        // That of a session is known by its whole name, and has only one.
+        (name(pair).as_deref() == Some(ENCRYPTED_NAME.as_bytes())).then_some(pair)
+    } else {
+        Some(inside)
     }
 }
 

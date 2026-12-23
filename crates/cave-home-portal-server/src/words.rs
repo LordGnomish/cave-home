@@ -92,6 +92,14 @@ pub fn unknown_proxy(proxy: impl Display) -> String {
     )
 }
 
+/// The page is there over HTTPS only, and `proxy` does not say how somebody came to it.
+pub fn silent_proxy(proxy: impl Display) -> String {
+    format!(
+        "the proxy {proxy} does not say whether others can read along when somebody opens the page \
+         of your home, so the page does not open there; have the proxy send `X-Forwarded-Proto`"
+    )
+}
+
 /// Every browser has been signed out, because none has come for so many
 /// `days`, by the date of the hub.
 pub fn nobody_came_for(days: impl Display) -> String {
@@ -111,7 +119,7 @@ mod tests {
     use super::{
         NO_ROOM, button_did_not_work, could_not_sign_in, does_not_know, has_two_names,
         list_cannot_be_changed, list_cannot_be_saved, list_is_damaged, nobody_came_for,
-        page_is_gone, unknown_proxy, was_not_shown,
+        page_is_gone, silent_proxy, unknown_proxy, was_not_shown,
     };
     use crate::error::PortalError;
     use crate::sign_in::People;
@@ -169,6 +177,7 @@ mod tests {
             does_not_know(VALUE),
             was_not_shown(VALUE),
             unknown_proxy(VALUE),
+            silent_proxy(VALUE),
             nobody_came_for(VALUE),
             page_is_gone(VALUE),
         ];
