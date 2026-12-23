@@ -16,6 +16,8 @@ const ATTEMPTS: usize = 20;
 /// `cave-home run` on 127.0.0.1. It is ended when this is dropped.
 pub struct Program {
     process: Child,
+    /// Where the home's own port is.
+    pub own: SocketAddr,
     /// The lines it prints. There are no more when it has ended.
     lines: UnboundedReceiver<String>,
     /// Those that have been read.
@@ -83,6 +85,7 @@ impl Program {
         });
         Ok(Self {
             process,
+            own: (Ipv4Addr::LOCALHOST, ports[0]).into(),
             lines,
             printed: Vec::new(),
         })
@@ -120,14 +123,6 @@ impl Program {
             .find_map(|word| word.strip_prefix("http://"))
             .ok_or("no address")?;
         Ok(address.parse()?)
-    }
-
-    /// The home's own port.
-    pub fn own_address(&self) -> Result<SocketAddr, TestError> {
-        let line = self.said("apiserver listening on")?;
-        let mut words = line.split_whitespace();
-        let address = words.find_map(|word| word.parse().ok());
-        address.ok_or_else(|| format!("no address in: {line}").into())
     }
 
     /// What a person enters in a device with Tasmota.

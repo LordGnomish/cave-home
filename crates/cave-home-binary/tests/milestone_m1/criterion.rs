@@ -50,8 +50,8 @@ async fn a_lamp_pairs_the_page_shows_it_and_a_rule_toggles_it() -> TestResult {
     let page = phone.home().await?;
     assert_eq!(tiles(&page), []);
     let access = home.for_devices()?;
-    let host = access.broker.ip().to_string();
-    for fact in [&*host, &*access.sign_in.name, "device-sign-in.txt"] {
+    let place = access.broker.to_string();
+    for fact in [&*place, &*access.sign_in.name, "device-sign-in.txt"] {
         assert!(page.contains(&format!(">{fact}<")), "{fact}: {page}");
     }
 
@@ -132,7 +132,7 @@ async fn a_lamp_pairs_the_page_shows_it_and_a_rule_toggles_it() -> TestResult {
     }
     assert_eq!(lamp.commands_so_far(), []);
 
-    let own = home.own_address()?;
+    let own = home.own;
     said.extend(home.stop().await?);
     page.wait_for_the_end().await?;
     lamp.wait_for_the_end().await?;

@@ -190,11 +190,13 @@ struct Started {
 }
 
 impl Started {
-    /// `cave-home server` with its data in `data_dir`, on 127.0.0.1.
+    /// `cave-home server` with its data in `data_dir`, on 127.0.0.1. It also
+    /// says what happens under the hood.
     fn server(data_dir: &Path) -> Result<Self, TestError> {
         for _ in 0..ATTEMPTS {
             let (port, device_port) = free_ports()?;
             let mut program = server(data_dir, port, device_port)
+                .args(["--log-level", "info"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()?;
@@ -538,7 +540,6 @@ impl Home {
         terminate(&self.program)?;
         self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
-        self.wait_for("apiserver drained")?;
         self.wait_for("home stopped cleanly")?;
         let status = self.program.wait()?;
         assert!(status.success(), "{status}");
@@ -688,6 +689,56 @@ fn run_starts_the_home_and_keeps_it_running_until_it_is_told_to_stop() -> TestRe
     assert!(first.contains("Starting your home"), "{first}");
     for word in UNDER_THE_HOOD {
         assert!(!first.to_ascii_lowercase().contains(word), "{first}");
+    }
+    Ok(())
+}
+
+/// Everything a person reads, for a home that starts for the first time, and
+/// for one that has started before. It is about what to do next, in the words
+/// of the home, and fits on one screen.
+#[test]
+fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
+    let (here, data_dir) = (Ipv4Addr::LOCALHOST, Scratch::new()?);
+    let file = |name: &str| data_dir.path().join(name).display().to_string();
+    for sign_in in ["a new sign-in", "the sign-in"] {
+        let mut home = Home::start_at("run", data_dir.path(), here, here)?;
+        home.wait_for("the page of your home is at")?;
+        let page = home.printed.last().and_then(|line| {
+            let words = line.split_whitespace();
+            words
+                .into_iter()
+                .find(|word| word.starts_with("http://127.0.0.1:"))
+        });
+        let page = page.ok_or("no address")?.to_owned();
+        let devices = home.devices;
+        let expected = [
+            "Starting your home (Ctrl-C to stop)…".to_owned(),
+            format!("{sign_in} for your devices is in {}", file(FILE_NAME)),
+            format!(
+                "your devices can connect to {devices} — in the settings of a device with \
+                 Tasmota: Host {}, Port {}, User home, and the password from that file",
+                devices.ip(),
+                devices.port()
+            ),
+            format!("{KEPT} {}", file(cave_home_hub::FILE_NAME)),
+            format!(
+                "your home follows no rules yet: it looks for them in {}",
+                file(RULES)
+            ),
+            format!("{sign_in} for your family is in {}", file(FAMILY)),
+            format!("the page of your home is at {page} — only this computer can open it"),
+            "the page of your home is closed".to_owned(),
+            SAVED.to_owned(),
+            "your devices are disconnected".to_owned(),
+            "home stopped cleanly".to_owned(),
+        ];
+        let printed = home.stop()?;
+        let mut printed = printed.iter().map(String::as_str);
+        assert_eq!(printed.next(), Some(&*expected[0]));
+        let lines: Vec<&str> = printed
+            .map(|line| line.strip_prefix("cave-home: ").unwrap_or(line))
+            .collect();
+        assert_eq!(lines, expected[1..]);
     }
     Ok(())
 }
