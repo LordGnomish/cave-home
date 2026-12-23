@@ -124,6 +124,23 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_line_is_one_line_whatever_the_topic_is() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("odd").await?;
+    for name in ["a\nb".to_owned(), "x".repeat(5000)] {
+        let topic = format!("homeassistant/switch/{name}/config");
+        device.say(&topic, "{").await?;
+    }
+    for line in log.take(2).await? {
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.len() < 400, "{line}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
 async fn it_is_said_again_when_it_begins_again() -> TestResult {
     let scratch = Scratch::new()?;
     let (log, _guard) = Log::new();

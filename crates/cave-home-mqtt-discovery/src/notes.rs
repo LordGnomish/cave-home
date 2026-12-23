@@ -9,6 +9,16 @@ use std::fmt::Display;
 /// announces a thousand things nobody can use does not fill the disk with it.
 const MOST: usize = 256;
 
+/// The most characters of a topic in a line.
+const LONGEST: usize = 200;
+
+/// `topic` as it stands in a line. Whoever announces something can write what
+/// they like there, a line break too.
+fn on_one_line(topic: &str) -> String {
+    let plain = |c: char| if c.is_control() { ' ' } else { c };
+    topic.chars().map(plain).take(LONGEST).collect()
+}
+
 #[derive(Default)]
 pub struct Notes {
     /// What was said about what, until it is no longer so.
@@ -19,11 +29,11 @@ pub struct Notes {
 impl Notes {
     /// Say once that `what` is not shown because of `why`.
     pub fn say(&mut self, what: &str, why: &impl Display) {
-        let why = why.to_string();
-        if self.said.get(what) == Some(&why) {
+        let (what, why) = (on_one_line(what), why.to_string());
+        if self.said.get(&what) == Some(&why) {
             return;
         }
-        if self.said.len() >= MOST && !self.said.contains_key(what) {
+        if self.said.len() >= MOST && !self.said.contains_key(&what) {
             if !self.is_full {
                 self.is_full = true;
                 tracing::warn!(
@@ -37,12 +47,12 @@ impl Notes {
             target: "cave_home_mqtt_discovery",
             "the device at `{what}` cannot be shown in your home as it introduces itself: {why}"
         );
-        self.said.insert(what.to_owned(), why);
+        self.said.insert(what, why);
     }
 
     /// `what` is not so any more, and is said again if it begins once more.
     pub fn forget(&mut self, what: &str) {
-        self.said.remove(what);
+        self.said.remove(&on_one_line(what));
         self.is_full = self.is_full && self.said.len() >= MOST;
     }
 
