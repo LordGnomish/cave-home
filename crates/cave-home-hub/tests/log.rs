@@ -257,6 +257,22 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         (
             "homeassistant.turn_on",
             json!({ "area_id": "attic" }),
+            &["homeassistant.turn_on: the room `attic` missing or not available"],
+        ),
+        // Once, and not for each kind of device in the kitchen.
+        (
+            "homeassistant.toggle",
+            json!({ "area_id": ["attic", "kitchen"], "device_id": "x1" }),
+            &["homeassistant.toggle: the room `attic`, the device `x1` missing or not available"],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": "none" }),
+            &["homeassistant.turn_on is for no entity"],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({}),
             &["homeassistant.turn_on is for no entity"],
         ),
         // The covers of the kitchen are not told of the lamp.
@@ -313,6 +329,11 @@ fn what_is_there_is_not_said_to_be_missing() -> TestResult {
                 "light.turn_off: the room `KITCHEN` is `kitchen` in a call",
                 "light.turn_off: the room `attic` missing or not available",
             ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "Kitchen" }),
+            &["homeassistant.turn_off: the room `Kitchen` is `kitchen` in a call"],
         ),
     ];
     expect(&home, &lines, calls)?;
