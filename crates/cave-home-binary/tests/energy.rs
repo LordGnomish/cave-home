@@ -259,6 +259,10 @@ const RULES: &str = r#"
     - trigger: numeric_state
       entity_id: sensor.solar_power_to_spare
       above: 1500
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.estimated_energy_production_today
+      above: -1
   actions:
     - action: select.select_option
       target:
@@ -394,8 +398,12 @@ energy:
     .await?;
     let said = program.stop().await?;
     assert!(!said.contains(PASSWORD), "{said}");
-    // The rules have found the sensors of the balance at the first start.
-    for id in ["sensor.solar_power_to_spare", "sensor.solar_energy_today"] {
+    // The rules have found the sensors of the balance and the forecast at the first start.
+    for id in [
+        "sensor.solar_power_to_spare",
+        "sensor.solar_energy_today",
+        "sensor.estimated_energy_production_today",
+    ] {
         let unknown = format!("does not know `{id}`");
         assert!(!said.contains(&unknown), "{said}");
     }

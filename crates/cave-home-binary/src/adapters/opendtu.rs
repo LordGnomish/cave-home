@@ -49,7 +49,7 @@ impl Adapter for Microinverters {
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Vec<OpenDtuConfig> {
     let mut configs = Vec::new();
     let mut addresses = Addresses::default();
-    for node in section.items() {
+    for node in house::devices(section) {
         let Some(block) = house::block(node, "an OpenDTU", section.found) else {
             continue;
         };
