@@ -681,9 +681,9 @@ async fn something_remembered_that_cannot_be_is_no_damage() -> TestResult {
             "light.desk",
         ),
         (
-            "one twice",
-            with("switch.tasmota_2", "light.tasmota").replace("lamp-2", "lamp-1"),
-            "light.tasmota",
+            "one twice, of which the last counts",
+            with("switch.tasmota_2", "light.night").replace("lamp-2", "lamp-1"),
+            "light.night",
         ),
     ] {
         let scratch = Scratch::new()?;

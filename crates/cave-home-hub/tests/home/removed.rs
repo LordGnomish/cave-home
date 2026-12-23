@@ -203,6 +203,37 @@ fn a_device_that_is_back_is_not_put_where_its_adapter_suggests() -> TestResult {
     Ok(())
 }
 
+/// Its adapter knows a device by one thing at a time: what tells it from others
+/// of its platform, or its address, which another platform knows as well.
+#[test]
+fn a_device_is_known_again_by_any_of_its_identities() -> TestResult {
+    let mac = ("mac".to_owned(), "00:00:5e:00:53:01".to_owned());
+    let by_both = DeviceInfo {
+        connections: vec![mac.clone()],
+        ..device("lamp")
+    };
+    let by_address = DeviceInfo {
+        connections: vec![mac],
+        ..DeviceInfo::default()
+    };
+    for known_by in [device("lamp"), by_address] {
+        let scratch = Scratch::new()?;
+        let home = scratch.home()?;
+        let with = |device: &DeviceInfo| NewEntity {
+            device: Some(device.clone()),
+            ..lamp("Lamp")
+        };
+        let light = home.add(with(&by_both), None)?;
+        let (_, device) = known(&home, &light)?;
+        home.devices().rename(&device.id, Some("Big lamp"))?;
+        light.remove()?;
+        let light = home.add(with(&known_by), None)?;
+        let (_, device) = known(&home, &light)?;
+        assert_eq!(device.name_by_user.as_deref(), Some("Big lamp"));
+    }
+    Ok(())
+}
+
 /// One light of a lamp goes and the other one stays, and with it the lamp.
 #[test]
 fn a_device_that_has_stayed_is_as_it_is() -> TestResult {

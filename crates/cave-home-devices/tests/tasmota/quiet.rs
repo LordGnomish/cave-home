@@ -7,7 +7,7 @@
 //! simulated device would answer in real time.
 
 use crate::log::Log;
-use crate::support::{Scratch, TestError, TestResult, broker, within};
+use crate::support::{Changes, Scratch, TestError, TestResult, broker, within};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::Home;
 use cave_home_mqtt::packet::QoS;
@@ -50,9 +50,28 @@ impl Silence {
         })
     }
 
-    async fn says(&self, topic: &str, payload: &'static str) -> TestResult {
+    async fn says(&self, topic: &str, payload: &str) -> TestResult {
         let publisher = self.ear.publisher();
+        let payload = payload.to_owned();
         publisher.publish(topic, payload, QoS::AtMostOnce).await?;
+        Ok(())
+    }
+
+    /// The lamp says who it is and everything else it would be asked for, with
+    /// `report` at the end.
+    async fn introduce(&mut self, report: &str) -> TestResult {
+        for (topic, payload) in [
+            (
+                "stat/lamp/STATUS5",
+                r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#,
+            ),
+            ("stat/lamp/RESULT", r#"{"DeviceName":"Reading lamp"}"#),
+            ("stat/lamp/STATUS", r#"{"Status":{"Module":1}}"#),
+            ("tele/lamp/STATE", report),
+        ] {
+            self.says(topic, payload).await?;
+        }
+        self.questions().await?;
         Ok(())
     }
 
@@ -162,19 +181,9 @@ async fn after_a_last_will_it_is_asked_for_a_while_who_is_there() -> TestResult 
     let id = "switch.reading_lamp";
     for (last_will, keeps_its_topic) in [("Offline", true), ("", false)] {
         let mut home = Silence::new().await?;
-        for (topic, payload) in [
-            ("tele/lamp/LWT", "Online"),
-            (
-                "stat/lamp/STATUS5",
-                r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#,
-            ),
-            ("stat/lamp/RESULT", r#"{"DeviceName":"Reading lamp"}"#),
-            ("stat/lamp/STATUS", r#"{"Status":{"Module":1}}"#),
-            ("tele/lamp/STATE", r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#),
-        ] {
-            home.says(topic, payload).await?;
-        }
-        home.questions().await?;
+        home.says("tele/lamp/LWT", "Online").await?;
+        home.introduce(r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#)
+            .await?;
         assert!(home.home.states().is_state(id, "on"));
 
         home.says("tele/lamp/LWT", last_will).await?;
@@ -191,10 +200,35 @@ async fn after_a_last_will_it_is_asked_for_a_while_who_is_there() -> TestResult 
         let times = if keeps_its_topic { times.len() } else { 0 };
         assert_eq!(home.questions().await?.len(), times, "after {last_will:?}");
         assert!(home.home.states().is_state(id, "unavailable"));
+        // A regular report is one, and has its outputs in it: that is asked for
+        // everything else, and does not say who it is.
+        let report = r#"{"Uptime":"0T00:10:00","POWER":"ON"}"#;
+        home.says("tele/lamp/STATE", report).await?;
+        assert_eq!(home.questions().await?.len(), 4 * 6, "after {last_will:?}");
+        assert!(home.home.states().is_state(id, "unavailable"));
+        assert_eq!(log.lines().len(), 1, "{:?}", log.lines());
+        log.forget();
         home.stop().await?;
     }
-    assert_eq!(log.lines(), [""; 0]);
     Ok(())
+}
+
+/// The last thing a lamp has said before it goes can arrive behind its last
+/// will. It is not about the other one with this topic, which is still there
+/// and dark.
+#[tokio::test(start_paused = true)]
+async fn what_was_said_in_doubt_is_not_about_whoever_answers() -> TestResult {
+    let mut home = Silence::new().await?;
+    let is_dark = r#"{"Uptime":"0T00:05:00","POWER":"OFF"}"#;
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.introduce(is_dark).await?;
+    let mut changes = Changes::of(&home.home);
+    home.says("tele/lamp/LWT", "Offline").await?;
+    home.says("stat/lamp/POWER", "ON").await?;
+    home.introduce(is_dark).await?;
+    let states = changes.so_far("switch.reading_lamp");
+    assert_eq!(states, ["unavailable", "unknown", "off"]);
+    home.stop().await
 }
 
 /// What was kept is fetched once more when messages got lost. A last will that

@@ -39,9 +39,9 @@ pub struct Device {
     pub obeys: bool,
     /// Whether it says who it is and nothing else when it is asked.
     pub is_taciturn: bool,
-    /// Whether it takes its time for an answer, so that one from another
-    /// device comes before it.
-    pub is_slow: bool,
+    /// How long it takes for an answer. One from another device at its topic
+    /// comes first then.
+    pub takes: Duration,
 }
 
 /// A lamp on a relay.
@@ -59,7 +59,7 @@ pub fn lamp() -> Device {
         is_kept: true,
         obeys: true,
         is_taciturn: false,
-        is_slow: false,
+        takes: Duration::ZERO,
     }
 }
 
@@ -323,8 +323,8 @@ async fn live(
                     return Ok(device);
                 };
                 let message = wire.take_in(packet).await?;
-                if device.is_slow {
-                    sleep(Duration::from_millis(100)).await;
+                if !device.takes.is_zero() {
+                    sleep(device.takes).await;
                 }
                 let name = message.topic.rsplit('/').next().unwrap_or_default();
                 let answers = device.answer(name, &message.payload);

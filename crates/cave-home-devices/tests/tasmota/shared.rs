@@ -9,6 +9,7 @@ use crate::support::{Changes, Hub, Scratch, TestError, TestResult};
 use cave_home_hub::State;
 use futures::future::try_join_all;
 use serde_json::json;
+use std::time::Duration;
 
 /// A lamp at the porch, which is off.
 fn porch() -> Device {
@@ -56,11 +57,19 @@ async fn works(hub: &Hub, lamp: &mut Plugged, like: &Device) -> TestResult {
         .await
 }
 
-/// The two lamps, of which the one that is slow answers after the other one: it
-/// is that one the home takes for the device at their topic.
+/// Long enough for an answer to come after that of another lamp.
+const SLOW: Duration = Duration::from_millis(100);
+
+/// The two lamps, of which one is slow. The home takes the other one for the
+/// device at their topic.
 fn two_lamps(is_second_slow: bool) -> [Device; 2] {
-    [(porch(), !is_second_slow), (garden(), is_second_slow)]
-        .map(|(device, is_slow)| Device { is_slow, ..device })
+    let (mut first, mut second) = (porch(), garden());
+    if is_second_slow {
+        second.takes = SLOW;
+    } else {
+        first.takes = SLOW;
+    }
+    [first, second]
 }
 
 /// Both of them are at the porch, the log says so, and they have answered
@@ -133,7 +142,7 @@ async fn a_name_goes_with_the_lamp_it_belongs_to() -> TestResult {
     let third = Device {
         address: "00:00:5E:00:53:0C".to_owned(),
         name: "Shelf".to_owned(),
-        is_slow: true,
+        takes: SLOW,
         ..porch()
     };
     let _others = at_one_topic(&hub, &log, &[porch(), garden()]).await?;

@@ -34,6 +34,12 @@ impl Log {
         lines.clone()
     }
 
+    /// Begin with an empty one.
+    pub fn forget(&self) {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.clear();
+    }
+
     /// Wait until there are `count` lines, and return the last one.
     pub async fn line(&self, count: usize) -> Result<String, crate::support::TestError> {
         within("a line in the log", async {

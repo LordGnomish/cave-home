@@ -215,7 +215,6 @@ impl Devices {
                 place.starts_over(now);
             }
         }
-        self.places.retain(|_, place| !place.is_over());
         let place = self.places.get_mut(topic);
         place.map_or(Ok(()), |place| place.is_taken_by(Some(address)))
     }
