@@ -1,38 +1,29 @@
-//! `cave-home-lighting-wled` — WLED light control brain for cave-home (ADR-014).
+//! `cave-home-lighting-wled` — light strips with WLED in cave-home (ADR-014).
 //!
-//! This crate is the **logic** that turns "make the living-room warm white at
-//! 60%" into a validated WLED device state, and turns a device state back into
-//! a sentence a household understands. It models the WLED JSON API `state`
-//! object (colours, segments, effects, palettes, nightlight), provides a pure
-//! validated command layer, and renders everything to grandma-friendly EN / DE
-//! / TR (Charter §6.3, ADR-007).
+//! Two parts. The first one is what a strip says and understands, without a
+//! network:
 //!
-//! # Clean-room (Charter §6.1 / ADR-014)
+//! - [`message`] — what a strip says: how it is, what it is, its effects,
+//!   palettes, presets and playlists.
+//! - [`change`] — what it is told.
+//! - [`color`], [`segment`], [`state`], [`command`] — a model of the state for
+//!   somebody who works one out: colors, white from warm to cold, segments, the
+//!   nightlight, commands that are checked against their limits.
+//! - [`effect`], [`label`], [`command::headline`] — words for the household in
+//!   English, German and Turkish.
 //!
-//! Implemented strictly from the **public WLED JSON API documentation**; WLED
-//! firmware source was **not** read or ported. The spec sources are recorded in
-//! `parity.manifest.toml`.
+//! The second one is `home`, behind the feature `home`, which is on by
+//! default: the adapter that puts strips into the running home (ADR-035). A
+//! strip has a light for each of its segments there, follows what somebody
+//! does in the app, and is switched by the services of the home and by its
+//! automations.
 //!
-//! # Scope (Phase 1 MVP)
+//! # Clean room (Charter §6.1 / ADR-014)
 //!
-//! Implemented, real and tested here:
-//! - [`color`] — [`Rgb`] / [`Rgbw`], HSV↔RGB, Kelvin→RGB white approximation.
-//! - [`segment`] — the WLED [`Segment`] model (colour slots, effect, palette,
-//!   speed/intensity, orientation flags).
-//! - [`state`] — the device [`State`] object with [`state::Nightlight`], with
-//!   std-only JSON round-trip ([`state::State::to_json`] /
-//!   [`state::State::from_json`]).
-//! - [`effect`] — curated registries of documented built-in effects/palettes
-//!   with friendly localised names.
-//! - [`command`] — the pure, validated [`Command`] layer + the
-//!   [`command::headline`] one-liner.
-//! - [`label`] — the [`Lang`] enum + colour/brightness wording.
-//!
-//! The real-device **transports** (HTTP/JSON, WebSocket, UDP realtime —
-//! DDP/E1.31/DRGB), mDNS discovery, the full 100+ effect/palette enumeration,
-//! and cave-home-core integration are network/hardware-bound and deferred to
-//! Phase 1b — every one is enumerated in `parity.manifest.toml` `[[unmapped]]`
-//! with an ADR-014 disposition.
+//! The messages are from the public documentation of WLED and from nothing
+//! else; its source was not read. `SOURCES.md` lists the pages, and what was
+//! read in Home Assistant about the behaviour in the home.
+//! `parity.manifest.toml` says what is missing.
 //!
 //! # Example
 //!

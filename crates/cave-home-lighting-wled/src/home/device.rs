@@ -180,7 +180,7 @@ impl<T: Default> Lesson<T> {
     }
 
     /// The strip was away: it may be another one now.
-    fn forget(&mut self) {
+    fn start_over(&mut self) {
         self.version = None;
         self.at = None;
         self.is_tried = false;
@@ -566,9 +566,9 @@ impl Work {
         for waiting in std::mem::take(&mut self.waiting) {
             answer_all(waiting.answers, &Err(NotDone::NoAnswer));
         }
-        self.effects.forget();
-        self.palettes.forget();
-        self.presets.forget();
+        self.effects.start_over();
+        self.palettes.start_over();
+        self.presets.start_over();
         // They are added again when it is back: it can be in the home by
         // another address in the meantime.
         let mut entities = std::mem::take(&mut self.entities).into_values();
