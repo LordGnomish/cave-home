@@ -523,17 +523,16 @@ mod tests {
         ])
     }
 
-    /// Input that is not a number yields the default argument, or `0.0`
-    /// when none is given. (Upstream documents an error for the
-    /// no-default case; this crate has always returned `0.0`.)
+    /// Input that is not a number yields the default argument as it is, and
+    /// is an error when none is given.
     #[test]
     fn template_float_filter_falls_back_for_non_numeric_input() -> TestResult {
         assert_renders(&[
-            ("{{ 'abc' | float }}", "0.0"),
             ("{{ 'abc' | float(9.5) }}", "9.5"),
-            ("{{ 'abc' | float(2) }}", "2.0"),
+            ("{{ 'abc' | float(2) }}", "2"),
+            ("{{ 'abc' | float('none') }}", "none"),
+            ("{{ 'abc' | float(none) }}", "None"),
             ("{{ '' | float(1.5) }}", "1.5"),
-            ("{{ none | float }}", "0.0"),
             ("{{ none | float(2.5) }}", "2.5"),
             ("{{ [1.5] | float(4.0) }}", "4.0"),
             ("{{ states('sensor.ghost') | float(7.0) }}", "7.0"),
@@ -546,6 +545,24 @@ mod tests {
                 "18.5",
             ),
         ])
+    }
+
+    #[test]
+    fn template_number_filters_without_a_default_want_a_number() -> TestResult {
+        let sm = climate_machine()?;
+        for src in [
+            "{{ 'abc' | float }}",
+            "{{ none | float }}",
+            "{{ 'abc' | int }}",
+            "{{ none | int }}",
+            "{{ 'abc' | round }}",
+            "{{ none | round }}",
+            "{{ nobody | float(1) }}",
+        ] {
+            let rendered = Template::new(src, sm.clone()).render(&Value::Null);
+            assert!(rendered.is_err(), "{src}: {rendered:?}");
+        }
+        Ok(())
     }
 
     /// `nan` and `inf` are valid float spellings (in Rust as in Python's
@@ -606,15 +623,15 @@ mod tests {
         ])
     }
 
-    /// `int`, `round`, `abs` and the comparison operators are the engine's
-    /// own and already take floats; pinned so that stays visible here.
+    /// `int`, `round`, `abs` and the comparison operators take floats, and
+    /// `round` without places gives a whole number.
     #[test]
     fn template_builtin_numeric_filters_accept_floats() -> TestResult {
         assert_renders(&[
             ("{{ 3.7 | int }}", "3"),
             ("{{ (-3.7) | int }}", "-3"),
             ("{{ '3.7' | int }}", "3"),
-            ("{{ 3.7 | round }}", "4.0"),
+            ("{{ 3.7 | round }}", "4"),
             ("{{ 3.14159 | round(2) }}", "3.14"),
             ("{{ (-3.7) | abs }}", "3.7"),
             ("{{ 3.7 > 3 }}", "True"),
@@ -624,7 +641,7 @@ mod tests {
             ),
             (
                 "{{ state_attr('climate.living_room', 'temperature') | round }}",
-                "22.0",
+                "22",
             ),
             (
                 "{{ state_attr('climate.living_room', 'temperature') | int }}",

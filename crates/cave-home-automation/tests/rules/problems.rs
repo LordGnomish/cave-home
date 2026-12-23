@@ -891,16 +891,15 @@ fn templates_that_cannot_be_used() {
         "{{ states('sensor.a') in ['a | b', 'c'] and not states('light.a') is none }}",
         "{# now() #}{{ 'now() | nope' == states('sensor.a') }}",
         "{% for i in range(3) %}{{ i }}{% endfor %}",
+        "{{ has_value('sensor.a') and is_number(states('sensor.a')) }}",
     ] {
         assert_eq!(tell(good), "1 rules", "{good}");
     }
     for (template, name) in [
-        ("{{ has_value('sensor.a') }}", "has_value"),
         ("{{ trigger.from_state.state == 'idle' }}", "trigger"),
         ("{{ now().hour < 9 }}", "now"),
         ("{{ states('sensor.a') > today_at('05:50') }}", "today_at"),
         ("{{ states('light.a') | bool }}", "bool"),
-        ("{{ states('sensor.a') | is_number }}", "is_number"),
         ("{{ states('sensor.a') is match('x') }}", "match"),
         (
             "{{ states.cover.skylight.state == 'open' }}",

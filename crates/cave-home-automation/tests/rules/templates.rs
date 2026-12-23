@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Templates give the answers they give in Home Assistant. Each answer here is
+//! the one of release 2026.5.2, which was asked with the same states.
+
+use cave_home_automation::automation::{Condition, Trigger};
+use serde_json::json;
+
+use crate::support::{Home, NOTHING, TestResult, call, rule};
+use Answer::{Error, Met, NotMet};
+
+/// What becomes of a condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Met,
+    NotMet,
+    /// Not met either, and the log says why.
+    Error,
+}
+
+/// A cellar, a room, and sensors that are gone, new, or no number.
+fn home() -> Result<Home, Box<dyn std::error::Error>> {
+    let home = Home::with(&["notify.me"])?;
+    home.set_with("sensor.cellar", "40", &[("limit", json!(65))])?;
+    for (id, state) in [
+        ("sensor.room", "20.5"),
+        ("sensor.half", "2.5"),
+        ("sensor.gone", "unavailable"),
+        ("sensor.words", "idle"),
+        ("sensor.time", "06:40"),
+        ("sensor.spaces", " 7 "),
+        ("binary_sensor.door", "on"),
+        ("light.stairs", "on"),
+    ] {
+        home.set(id, state)?;
+    }
+    Ok(home)
+}
+
+/// Asks every template of `cases`, and shows all that answer something else.
+fn check(cases: &[(&str, Answer)]) -> TestResult {
+    let home = home()?;
+    let mut others = Vec::new();
+    for (inside, expected) in cases {
+        let condition = Condition::Template {
+            value_template: format!("{{{{ {inside} }}}}"),
+        };
+        let answer = match condition.evaluate(&home.states) {
+            Ok(true) => Met,
+            Ok(false) => NotMet,
+            Err(_) => Error,
+        };
+        if answer != *expected {
+            others.push(format!("{inside}: {answer:?}, not {expected:?}"));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
+    Ok(())
+}
+
+/// A state is a text, also when it looks like a number. In Python it is neither
+/// above nor below a number: asking for it is an error, on either side, in a
+/// chain and in a list.
+#[test]
+fn a_text_and_a_number_have_no_order() -> TestResult {
+    check(&[
+        ("states('sensor.cellar') > 65", Error),
+        ("states('sensor.cellar') < 65", Error),
+        ("states('sensor.gone') > 65", Error),
+        ("65 < states('sensor.cellar')", Error),
+        ("1 < states('sensor.cellar') < 65", Error),
+        ("states('sensor.cellar') is gt 65", Error),
+        ("[states('sensor.cellar'), 65] | max > 1", Error),
+        (
+            "[states('sensor.cellar'), 65] | sort | first == '40'",
+            Error,
+        ),
+        ("states('sensor.cellar') == 40", NotMet),
+        ("states('sensor.cellar') != 40", Met),
+        ("states('sensor.cellar') == '40'", Met),
+        ("states('sensor.time') > '05:50'", Met),
+        ("states('sensor.cellar') | float(0) < 65", Met),
+        ("40 in states('sensor.cellar')", Error),
+        ("'4' in states('sensor.cellar')", Met),
+        ("is_state('binary_sensor.door', 'on') > 0", Met),
+    ])
+}
+
+/// A lamp without a brightness is not darker than another one.
+#[test]
+fn nothing_is_less_than_no_number() -> TestResult {
+    check(&[
+        ("state_attr('sensor.cellar', 'litres') < 100", Error),
+        ("state_attr('sensor.nowhere', 'limit') < 100", Error),
+        ("none < 100", Error),
+        ("none == none", Met),
+        ("state_attr('sensor.cellar', 'limit') > 60", Met),
+        ("state_attr('sensor.cellar', 'litres') is none", Met),
+    ])
+}
+
+/// A sensor that is gone has no value. It gets the one the template gives for
+/// that case, as it is, or the condition ends in an error.
+#[test]
+fn a_missing_value_is_no_0() -> TestResult {
+    check(&[
+        ("states('sensor.gone') | float(none) < 3", Error),
+        ("states('sensor.gone') | float(none) is none", Met),
+        ("states('sensor.gone') | float('none') == 'none'", Met),
+        ("states('sensor.cellar') | float('none') == 40", Met),
+        ("states('sensor.gone') | float < 3", Error),
+        ("states('sensor.gone') | float(0) < 3", Met),
+        ("state_attr('sensor.gone', 'litres') | int < 40", Error),
+        ("state_attr('sensor.gone', 'litres') | int(0) < 40", Met),
+        ("states('sensor.gone') | int < 40", Error),
+        ("states('sensor.room') | int == 20", Met),
+        ("states('sensor.spaces') | float(0) == 7", Met),
+        ("states('sensor.gone') | int(default=5) == 5", Met),
+    ])
+}
+
+/// `round` reads a state by itself. From the middle it goes to the even side,
+/// and without places it gives a whole number.
+#[test]
+fn a_number_is_rounded_to_the_even_side() -> TestResult {
+    check(&[
+        ("states('sensor.room') | round == 20", Met),
+        ("states('sensor.half') | round == 2", Met),
+        ("3.5 | round == 4", Met),
+        ("states('sensor.cellar') | round > 30", Met),
+        ("states('sensor.gone') | round > 30", Error),
+        ("states('sensor.gone') | round(1, default=0) == 0", Met),
+        ("2.675 | round(2) == 2.67", Met),
+        ("20.25 | round(1) == 20.2", Met),
+        ("states('sensor.room') | float(0) | round > 20", NotMet),
+        ("20.21 | round(1, 'ceil') == 20.3", Met),
+        ("20.29 | round(1, 'floor') == 20.2", Met),
+        ("20.3 | round(1, 'half') == 20.5", Met),
+        ("1250 | round(-2) == 1200", Met),
+        ("4.0 | round is integer", Met),
+    ])
+}
+
+/// A sensor that is gone counts as 0 here, and nothing can be divided by that.
+/// What a division gives has the sign of the second number.
+#[test]
+fn what_is_divided_by_0_is_nothing() -> TestResult {
+    check(&[
+        ("5 / 0 > 1", Error),
+        (
+            "states('sensor.cellar') | float(0) / states('sensor.gone') | float(0) > 5",
+            Error,
+        ),
+        ("5 // 0 > 1", Error),
+        ("5 % 0 == 0", Error),
+        ("-7 // 2 == -4", Met),
+        ("-7 % 3 == 2", Met),
+        ("7 / 2 == 3.5", Met),
+        ("6 / 3 * 2 == 4", Met),
+    ])
+}
+
+/// Two things that are both so are 2.
+#[test]
+fn yes_counts_as_1() -> TestResult {
+    check(&[
+        (
+            "is_state('binary_sensor.door', 'on') + is_state('light.stairs', 'on') > 1",
+            Met,
+        ),
+        ("-is_state('binary_sensor.door', 'on') == -1", Met),
+        ("true == 1", Met),
+        ("[true, 2] | sum == 3", Met),
+    ])
+}
+
+/// A `-` stands in front of a value with its arguments, not of its name.
+#[test]
+fn a_sign_belongs_to_what_stands_behind_it() -> TestResult {
+    check(&[
+        ("-state_attr('sensor.cellar', 'limit') < 0", Met),
+        ("-state_attr('sensor.cellar', 'limit') | abs == 65", Met),
+        ("2 - -3 == 5", Met),
+    ])
+}
+
+/// The functions for states work on every entity of a list.
+#[test]
+fn a_list_of_entities_can_be_asked() -> TestResult {
+    check(&[
+        (
+            "['binary_sensor.door', 'light.stairs'] | select('is_state', 'on') | list | count == 2",
+            Met,
+        ),
+        (
+            "['sensor.cellar', 'sensor.room'] | map('states') | map('float', 0) | sum == 60.5",
+            Met,
+        ),
+        (
+            "['sensor.cellar', 'sensor.gone'] | map('states') | map('float') | sum > 1",
+            Error,
+        ),
+        (
+            "['sensor.cellar', 'sensor.gone'] | select('has_value') | list | count == 1",
+            Met,
+        ),
+        (
+            "['sensor.cellar'] | map('state_attr', 'limit') | first == 65",
+            Met,
+        ),
+        ("is_state('sensor.words', ['idle', 'spinning'])", Met),
+        ("has_value('sensor.gone')", NotMet),
+        ("has_value('sensor.cellar')", Met),
+        ("is_number(states('sensor.cellar'))", Met),
+        ("states('sensor.gone') | is_number", NotMet),
+        ("none | list | count == 0", Error),
+        ("[] | max is defined", NotMet),
+    ])
+}
+
+/// A trigger waits for its template to become true, so one that compares a
+/// text with a number would wait for ever. The way to write it works.
+#[tokio::test]
+async fn a_trigger_starts_when_the_number_is_reached() -> TestResult {
+    let mut home = home()?;
+    for (id, template) in [
+        ("never", "{{ states('sensor.cellar') > 65 }}"),
+        ("wet", "{{ states('sensor.cellar') | float(0) > 65 }}"),
+    ] {
+        let trigger = Trigger::Template {
+            value_template: template.into(),
+        };
+        home.add(rule(id, vec![trigger], vec![], vec![call("notify", "me")]))?;
+    }
+    home.set("sensor.cellar", "64")?;
+    assert_eq!(home.called().await, NOTHING);
+    home.set("sensor.cellar", "66")?;
+    assert_eq!(home.called().await, ["notify.me"]);
+    let wet = home.engine.get("wet").ok_or("the rule is there")?;
+    assert_eq!(wet.run_count, 1);
+    Ok(())
+}
+
+/// For a trigger a number is one that is written the plain way.
+#[tokio::test]
+async fn a_text_that_looks_like_a_number_starts_nothing() -> TestResult {
+    let mut home = home()?;
+    let trigger = Trigger::Template {
+        value_template: "{{ states('sensor.words') }}".into(),
+    };
+    home.add(rule("n", vec![trigger], vec![], vec![call("notify", "me")]))?;
+    for (state, starts) in [("04", false), ("1e3", false), ("4", true), ("-0.5", true)] {
+        home.set("sensor.words", "0")?;
+        home.set("sensor.words", state)?;
+        assert_eq!(home.called().await.len(), usize::from(starts), "{state}");
+    }
+    Ok(())
+}

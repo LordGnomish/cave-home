@@ -11,4 +11,5 @@ mod once;
 mod problems;
 mod runs;
 mod support;
+mod templates;
 mod waits;
