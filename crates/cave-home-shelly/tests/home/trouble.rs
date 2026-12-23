@@ -3,7 +3,7 @@
 
 use crate::modern::{Fault, Model, Modern};
 use crate::relays::boiler;
-use crate::support::{Hub, TestError, TestResult, call, impatient, settings};
+use crate::support::{Changes, Hub, TestError, TestResult, call, impatient, quick, settings};
 use cave_home_shelly::{Pace, Password, ShellyConfig, ShellyDevice, Trouble};
 use serde_json::json;
 use std::time::Duration;
@@ -66,16 +66,25 @@ async fn a_wrong_password_is_not_tried_over_and_over() -> TestResult {
 #[tokio::test]
 async fn a_password_that_somebody_changes_ends_the_talk() -> TestResult {
     let boiler = Modern::plug_in(boiler().locked("open sesame")).await?;
-    let hub = impatient_hub(vec![boiler.told()?])?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            // Whoever wants something is the first to hear it.
+            look: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![boiler.told()?])?
+    })?;
     hub.until_it_is("switch.boiler", "off").await?;
     boiler.with(|model| {
         model.password = Some("another one".to_owned());
         model.forgets();
     });
-    // Whoever asks first hears it.
-    let answer = hub.call("switch.turn_on", "switch.boiler", json!({})).await;
-    if let Err(error) = answer {
-        assert!(error.to_string().contains("password"), "{error}");
+    let (one, other) = tokio::join!(
+        hub.refused("switch.turn_on", "switch.boiler", json!({})),
+        hub.refused("switch.turn_off", "switch.boiler", json!({})),
+    );
+    for why in [one?, other?] {
+        assert!(why.contains("the password for it is not right"), "{why}");
     }
     hub.until_it_is("switch.boiler", "unavailable").await?;
     boiler.with(|model| model.password = Some("open sesame".to_owned()));
@@ -346,5 +355,40 @@ async fn it_ends_in_every_order() -> TestResult {
         "192.0.2.1".parse::<cave_home_shelly::Address>()?.into(),
     ])?;
     hub.stop_adapter().await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_line_that_breaks_once_is_mended_at_once() -> TestResult {
+    // More than the hub listens to: it hangs up.
+    let too_much = || json!("x".repeat(300_000));
+    let boiler = Modern::plug_in(boiler()).await?;
+    let hub = Hub::with(vec![boiler.told()?])?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    // It has been there for longer than the longest pause.
+    tokio::time::sleep(quick().longest_pause * 2).await;
+    let mut states = Changes::of(&hub.home);
+    boiler.tells(too_much());
+    boiler.is_asked("Shelly.GetStatus", 2).await?;
+    boiler.changes("switch:0", json!({"output": true}));
+    hub.until_it_is("switch.boiler", "on").await?;
+    assert_eq!(boiler.lines(), 2);
+    let states = states.so_far("switch.boiler");
+    let states: Vec<_> = states.iter().map(|state| &state["state"]).collect();
+    assert_eq!(states, ["on"]);
+    hub.stop().await?;
+
+    // One whose line breaks over and over is not there.
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            longest_pause: Duration::from_secs(600),
+            ..quick()
+        },
+        ..settings(vec![boiler.told()?])?
+    })?;
+    hub.until_it_is("switch.boiler", "on").await?;
+    boiler.tells(too_much());
+    hub.until_it_is("switch.boiler", "unavailable").await?;
+    hub.until_it_is("switch.boiler", "on").await?;
     hub.stop().await
 }

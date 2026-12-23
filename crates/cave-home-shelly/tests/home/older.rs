@@ -841,3 +841,65 @@ async fn a_wrong_password_for_an_older_device_is_not_tried_over_and_over() -> Te
     assert_eq!(washer.asked_for("/").len(), asked);
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_message_moves_no_device_that_has_a_password_or_is_not_known() -> TestResult {
+    let mut model = washer();
+    model.shelly["auth"] = json!(true);
+    model.password = Some(("admin", "open sesame"));
+    let mut washer = Classic::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![washer.told()?])?
+    })?;
+    hub.until_it_is("switch.washer", "off").await?;
+    washer.unplug().await;
+    hub.until_it_is("switch.washer", "unavailable").await?;
+    // Whoever says so may be somebody else, who would hear the password then.
+    let other = Classic::plug_in_at("127.0.0.2:0", self::washer()).await?;
+    let is_where_it_was = |hub: &Hub, address: String| {
+        let devices = hub.adapter.as_ref().map(cave_home_shelly::Shelly::devices);
+        devices.is_some_and(|devices| devices[0].address.to_string() == address)
+    };
+    other.tells(hub.changes()?).await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(is_where_it_was(&hub, washer.address.to_string()));
+    assert_eq!(other.asked_for("/"), Vec::<String>::new());
+    hub.stop().await?;
+
+    // Any device could be the one that has not answered yet.
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![ShellyDevice {
+            password: None,
+            ..washer.told()?
+        }])?
+    })?;
+    hub.until_it_has_trouble(Trouble::Silent).await?;
+    other.tells(hub.changes()?).await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(is_where_it_was(&hub, washer.address.to_string()));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn many_messages_are_no_reason_to_ask_more_often() -> TestResult {
+    let washer = Classic::plug_in(washer()).await?;
+    washer.with(|model| model.fault = Some(Fault::Raw("<html>".to_owned())));
+    let pause = Duration::from_secs(600);
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            first_pause: pause,
+            longest_pause: pause,
+            ..impatient()
+        },
+        ..settings(vec![washer.told()?])?
+    })?;
+    hub.until_it_has_trouble(Trouble::Strange).await?;
+    for _ in 0..20 {
+        washer.tells(hub.changes()?).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(washer.asked_for("/"), ["/shelly"]);
+    hub.stop().await
+}

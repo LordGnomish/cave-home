@@ -310,3 +310,46 @@ async fn what_was_said_too_long_ago_is_not_shown() -> TestResult {
     assert_eq!(state.as_deref(), Some("unavailable"));
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_sensor_that_sleeps_is_left_alone() -> TestResult {
+    let pause = Duration::from_secs(600);
+    let mut sensor = Modern::plug_in(bath()).await?;
+    let told = sensor.told()?;
+    sensor.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            first_pause: Duration::from_millis(300),
+            longest_pause: pause,
+            ..impatient()
+        },
+        ..settings(vec![told])?
+    })?;
+    // It has found the hub by itself before the hub has found it.
+    let steps = async {
+        hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+        hub.until_there_is_trouble().await
+    };
+    sensor.wakes_up(hub.visitors()?, steps).await?;
+    sensor.plug_in_again().await?;
+    sensor.is_asked("Shelly.GetDeviceInfo", 2).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sensor.lines(), 1);
+    assert_eq!(sensor.asked_for("Shelly.GetDeviceInfo").len(), 2);
+    hub.stop().await?;
+
+    // One that says nothing for a while has gone to sleep.
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            longest_pause: pause,
+            ..impatient()
+        },
+        visitors: None,
+        ..settings(vec![sensor.told()?])?
+    })?;
+    hub.until_it_is("sensor.bath_humidity", "55.0").await?;
+    tokio::time::sleep(impatient().answer * 4).await;
+    assert_eq!(sensor.lines(), 2);
+    assert_eq!(hub.state("sensor.bath_humidity").as_deref(), Some("55.0"));
+    hub.stop().await
+}
