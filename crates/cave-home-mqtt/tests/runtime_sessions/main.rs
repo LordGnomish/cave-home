@@ -10,6 +10,7 @@
 #![cfg(feature = "runtime")]
 
 mod under_way;
+mod waiting;
 
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
