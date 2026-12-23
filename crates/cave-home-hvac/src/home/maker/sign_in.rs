@@ -207,8 +207,11 @@ impl SignIn {
 /// Forget the sign-in in `data_dir`, the data folder of the home.
 ///
 /// This is for somebody who does not agree any more that data goes to the maker.
-/// An adapter that runs asks nothing from then on. The client on the maker's page for developers stays,
-/// until somebody removes it there.
+/// An adapter that runs asks nothing from then on. The client on the maker's page
+/// for developers stays, until somebody removes it there.
+///
+/// Extra heat that is not over stays at the heat pump as well, until somebody
+/// signs in again or sets it there: whoever signs out switches it off before.
 ///
 /// # Errors
 /// The file cannot be removed.

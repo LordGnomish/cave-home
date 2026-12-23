@@ -95,8 +95,8 @@ impl Api {
     }
 
     /// What the maker says at `path`.
-    pub async fn get(&mut self, path: &str, now: i64) -> Result<Json, Trouble> {
-        self.ask(Method::GET, path, None, Who::Home, now).await
+    pub async fn get(&mut self, path: &str, who: Who, now: i64) -> Result<Json, Trouble> {
+        self.ask(Method::GET, path, None, who, now).await
     }
 
     /// Tell the maker `body` at `path`: somebody waits for it.

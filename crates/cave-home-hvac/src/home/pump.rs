@@ -6,16 +6,19 @@
 //! ([`Pump::learn`]), asks it what to write next ([`Pump::next_write`]) and
 //! says what became of that ([`Pump::written`]). Nothing in here waits.
 
-use super::entities::{About, Drawer, History, PLATFORM, Shown, Thing, remember, wishes};
+use super::entities::{
+    About, Drawer, History, PLATFORM, Shown, Thing, is_on_again, remember, wishes,
+};
 use super::extra::{self, ExtraHeat, Raised, Record, Records, seconds};
 use super::looks::in_language;
 use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
-use super::point::{Point, Readings, Value, complete, value};
+use super::point::{Point, Readings, Value, What, complete, value};
 use super::{LOG, MostWrites, Pace};
 use crate::Lang;
+use cave_home_hub::command::Climate;
 use cave_home_hub::{Command, Home, OwnEntity, Refused};
 use serde_json::json;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,6 +57,20 @@ enum For {
     /// One value of the way back.
     WayBack(Point),
 }
+
+/// Whose share of what it can be told something is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Share {
+    /// A circuit that is off goes on.
+    OnAgain,
+    /// Whatever else a person or a rule wants.
+    People,
+    /// Extra heat, and its way back.
+    ExtraHeat,
+}
+
+/// Which commands count for a share, and how many of all it can have.
+type Rule = (fn(Share) -> bool, fn(u32) -> u32);
 
 struct Job {
     writes: VecDeque<Write>,
@@ -109,9 +126,14 @@ pub struct Pump {
     /// Since when it is there without a break.
     there_since: Instant,
     /// When it was told something, for a day.
-    writes: VecDeque<Instant>,
-    /// Whether the log says that it was told too much.
-    is_said_enough: bool,
+    writes: VecDeque<(Instant, Share)>,
+    /// When it was to be told too much last.
+    enough: Option<Instant>,
+    /// What it was told and has not done, as far as the home knows. It may have
+    /// done it all the same, until it says how that is.
+    doubtful: BTreeSet<Point>,
+    /// What extra heat is to raise and has not raised yet.
+    untouched: BTreeSet<Point>,
     /// When to try once more to have `record` in the file, if it is not.
     save_from: Option<Instant>,
 }
@@ -137,7 +159,9 @@ impl Pump {
             going_back: Waiting::new(),
             there_since: Instant::now(),
             writes: VecDeque::new(),
-            is_said_enough: false,
+            enough: None,
+            doubtful: BTreeSet::new(),
+            untouched: BTreeSet::new(),
             save_from: None,
         }
     }
@@ -149,6 +173,16 @@ impl Pump {
     /// What it has said last about `point`.
     pub fn says(&self, point: Point) -> Option<&Value> {
         value(&self.readings, point)
+    }
+
+    /// The device has said something about `point` just now.
+    pub fn is_said(&mut self, point: Point) {
+        self.doubtful.remove(&point);
+    }
+
+    /// The device has said something about everything just now.
+    pub fn all_is_said(&mut self) {
+        self.doubtful.clear();
     }
 
     /// The device says `readings`, and nothing else.
@@ -169,7 +203,7 @@ impl Pump {
             });
             is_old && now < taken.until
         });
-        remember(&mut self.history, &self.readings);
+        remember(&mut self.history, &self.readings, now);
         if !std::mem::replace(&mut self.is_there, true) {
             self.there_since = now;
         }
@@ -185,6 +219,7 @@ impl Pump {
         self.is_there = false;
         // Somebody may set it at the device meanwhile.
         self.taken.clear();
+        self.doubtful.clear();
         for job in std::mem::take(&mut self.jobs) {
             self.end(job, &Err(why.clone()));
         }
@@ -221,11 +256,14 @@ impl Pump {
                 self.enough_heat(answer);
                 return;
             }
-            (thing, Wish::Command(command)) => {
-                wishes(&self.as_it_will_be(), &self.history, thing, &command)
-                    .map(|wishes| self.job(wishes, now))
-                    .map_err(NotDone::from)
-            }
+            (thing, Wish::Command(command)) => wishes(
+                &self.without_doubt(&command),
+                &self.history,
+                thing,
+                &command,
+            )
+            .map(|wishes| self.job(wishes, now))
+            .map_err(NotDone::from),
             (_, Wish::MoreHeat(_)) => Err(NotDone::CannotDoThat),
         };
         match begun {
@@ -303,6 +341,9 @@ impl Pump {
     /// Whether `point` is `wanted` already, by what the device has taken last or
     /// says.
     fn is_so(&self, point: Point, wanted: &Value) -> bool {
+        if self.doubtful.contains(&point) {
+            return false;
+        }
         let taken = self.taken.get(&point).map(|taken| &taken.value);
         let now = taken.or_else(|| self.says(point));
         now.is_some_and(|now| now.is_as_good_as(wanted))
@@ -320,6 +361,20 @@ impl Pump {
         readings
     }
 
+    /// The same for `command`, without what is not known for certain: how a
+    /// circuit runs, and in which programme if that is what is wanted.
+    fn without_doubt(&self, command: &Command) -> Readings {
+        let is_a_preset = matches!(command, Command::Climate(Climate::Preset(_)));
+        let mut readings = self.as_it_will_be();
+        for point in &self.doubtful {
+            let counts = point.what == What::Mode || (point.what == What::Program && is_a_preset);
+            if let Some(reading) = readings.get_mut(point).filter(|_| counts) {
+                reading.value = None;
+            }
+        }
+        readings
+    }
+
     /// The seconds since 1970, by the clock of the home.
     fn time(&self) -> i64 {
         self.place.home.clock().now().unix_timestamp()
@@ -331,11 +386,22 @@ impl Pump {
         let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
         let lasts = seconds(wish.lasts.unwrap_or(usually));
         let is_quiet = self.jobs.is_empty() && self.current.is_none();
+        // It may say that it is warm still while that is being set back.
+        let goes_back = |point: Point| {
+            let current = self.current.as_ref();
+            current.is_some_and(|job| matches!(job.why, For::WayBack(back) if back == point))
+        };
         let missing = raised
             .iter()
-            .filter(|raised| !self.is_so(raised.point, &raised.to));
+            .filter(|raised| goes_back(raised.point) || !self.is_so(raised.point, &raised.to));
         let missing = missing.count();
-        self.spare_its_memory(now, missing)?;
+        self.spare_its_memory(now, missing, Share::ExtraHeat)?;
+        let is_new = |point: &Point| {
+            let mut before = self.record.iter().flat_map(|record| &record.raised);
+            before.all(|before| before.point != *point)
+        };
+        let points = raised.iter().map(|raised| raised.point);
+        let new: Vec<Point> = points.filter(is_new).collect();
         self.save(Some(Record {
             until: self.time().saturating_add(lasts),
             lasts,
@@ -346,6 +412,7 @@ impl Pump {
                        changed nothing";
             NotDone::Unsuitable(why.to_owned())
         })?;
+        self.untouched.extend(new);
         // What is on its way back is wanted warm once more. If that is being
         // written just now, it is not the end of the new wish. An earlier wish
         // that waits is in the new one.
@@ -380,34 +447,53 @@ impl Pump {
         }))
     }
 
-    /// See whether it can be told `more` things now.
+    /// See whether it can be told `more` things now, of this `share`.
+    ///
+    /// Extra heat has half of all, so that the sun leaves something for people.
+    /// People have what is left but the last tenth: that is for a circuit that
+    /// somebody switches on again, which does not stay off because it was
+    /// switched off once too often.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
-    fn spare_its_memory(&mut self, now: Instant, more: usize) -> Result<(), NotDone> {
-        while self.writes.front().is_some_and(|first| now >= *first + DAY) {
+    fn spare_its_memory(&mut self, now: Instant, more: usize, share: Share) -> Result<(), NotDone> {
+        while self
+            .writes
+            .front()
+            .is_some_and(|(first, _)| now >= *first + DAY)
+        {
             self.writes.pop_front();
         }
+        let is_extra = |of: Share| of == Share::ExtraHeat;
+        let nine_tenths = |most: u32| most - most / 10;
+        let rules: &[Rule] = match share {
+            Share::OnAgain => &[(|of| of != Share::ExtraHeat, |most| most)],
+            Share::People => &[(|_| true, nine_tenths)],
+            Share::ExtraHeat => &[(|_| true, nine_tenths), (is_extra, |most| most / 2)],
+        };
         let MostWrites {
             in_an_hour,
             in_a_day,
         } = self.place.most_writes;
-        let closed = [(HOUR, in_an_hour), (DAY, in_a_day)];
-        let closed = closed.into_iter().filter_map(|(length, most)| {
-            let most = usize::try_from(most).unwrap_or(usize::MAX);
-            let lately = self.writes.iter().filter(|then| now < **then + length);
-            let lately: Vec<&Instant> = lately.collect();
+        let limits = [(HOUR, in_an_hour), (DAY, in_a_day)].into_iter();
+        let limits = limits.flat_map(|limit| rules.iter().map(move |rule| (limit, rule)));
+        let closed = limits.filter_map(|((length, most), (counts, part))| {
+            let most = usize::try_from(part(most)).unwrap_or(usize::MAX);
+            let lately = self.writes.iter().filter(|(_, share)| counts(*share));
+            let lately = lately.map(|(then, _)| then);
+            let lately: Vec<&Instant> = lately.filter(|then| now < **then + length).collect();
             let too_many = (lately.len() + more).checked_sub(most.saturating_add(1))?;
             // When so many of them are long enough ago.
             let last = lately.get(too_many).or_else(|| lately.last());
             Some(last.map_or(now, |then| **then) + length)
         });
         let Some(until) = closed.max().filter(|_| more > 0) else {
-            self.is_said_enough = false;
             return Ok(());
         };
         let hour = self.place.hour_in(until.duration_since(now));
-        if !std::mem::replace(&mut self.is_said_enough, true) {
+        // Once, as long as it goes on.
+        let last = self.enough.replace(now);
+        if last.is_none_or(|last| now >= last + HOUR) {
             tracing::warn!(
                 target: LOG,
                 "{} was set so often that your home spares its memory until {hour} — look for a \
@@ -421,11 +507,12 @@ impl Pump {
     /// Go back to the usual warmth now. `answer` is given when the device is
     /// there.
     fn enough_heat(&mut self, answer: oneshot::Sender<Answer>) {
-        if let Some(mut record) = self.record.clone() {
-            record.until = self.time();
-            self.remember(Some(record));
-        }
+        self.end_extra_heat();
         // What has not been raised yet is not to be.
+        let current = self.current.as_mut();
+        if let Some(job) = current.filter(|job| matches!(job.why, For::MoreHeat(_))) {
+            job.writes.truncate(1);
+        }
         let jobs = std::mem::take(&mut self.jobs).into_iter();
         let (raising, others): (Vec<Job>, Vec<Job>) =
             jobs.partition(|job| matches!(job.why, For::MoreHeat(_)));
@@ -436,6 +523,18 @@ impl Pump {
         self.going_back.push(answer);
         self.back_from = None;
         self.mind_the_way_back();
+    }
+
+    /// Have what has been raised go back from now on, and nothing else.
+    fn end_extra_heat(&mut self) {
+        let untouched = std::mem::take(&mut self.untouched);
+        if let Some(mut record) = self.record.clone() {
+            record.until = self.time();
+            record
+                .raised
+                .retain(|raised| !untouched.contains(&raised.point));
+            self.remember((!record.raised.is_empty()).then_some(record));
+        }
     }
 
     /// Tell those who wait for the way back what became of it.
@@ -481,6 +580,14 @@ impl Pump {
             .filter(|raised| is_late || self.says(raised.point).is_some())
             .cloned()
             .collect()
+    }
+
+    /// Whether extra heat is over and has not gone back yet.
+    pub fn is_to_go_back(&self) -> bool {
+        let record = self.record.as_ref();
+        let is_out = |job: &Job| matches!(job.why, For::WayBack(_));
+        record.is_some_and(|record| self.time() >= record.until)
+            && !self.jobs.iter().chain(&self.current).any(is_out)
     }
 
     /// Begin the way back when the time is over, and end it when nothing is
@@ -559,15 +666,27 @@ impl Pump {
                 self.jobs.insert(place, job);
                 return None;
             }
+            let write = job.writes.front().cloned();
+            let mut share = Share::ExtraHeat;
             if matches!(job.why, For::Somebody(_)) {
-                if let Err(why) = self.spare_its_memory(now, 1) {
+                let is_on_again = write.as_ref().is_some_and(|write| {
+                    is_on_again(&self.as_it_will_be(), write.point, &write.value)
+                });
+                share = if is_on_again {
+                    Share::OnAgain
+                } else {
+                    Share::People
+                };
+                if let Err(why) = self.spare_its_memory(now, 1, share) {
                     self.end(job, &Err(why));
                     continue;
                 }
             }
-            let write = job.writes.front().cloned();
+            if let Some(write) = &write {
+                self.untouched.remove(&write.point);
+            }
             self.last_write = Some(now);
-            self.writes.push_back(now);
+            self.writes.push_back((now, share));
             self.current = Some(job);
             return write;
         }
@@ -579,6 +698,14 @@ impl Pump {
             return;
         };
         let write = job.writes.pop_front();
+        if let Some(write) = &write {
+            // The device has never heard of what it cannot do.
+            if answer.is_ok() || matches!(answer, Err(NotDone::CannotDoThat)) {
+                self.doubtful.remove(&write.point);
+            } else {
+                self.doubtful.insert(write.point);
+            }
+        }
         if let (Ok(()), Some(Write { point, value })) = (answer, write) {
             let mut before = Vec::from_iter(self.says(point).cloned());
             if let Some(earlier) = self.taken.remove(&point) {
@@ -609,10 +736,7 @@ impl Pump {
             For::MoreHeat(waiting) => {
                 if answer.is_err() {
                     // What has been raised goes back.
-                    if let Some(mut record) = self.record.clone() {
-                        record.until = self.time();
-                        self.remember(Some(record));
-                    }
+                    self.end_extra_heat();
                 }
                 waiting
             }
@@ -841,7 +965,7 @@ mod tests {
     use super::{Place, Pump};
     use crate::Lang;
     use cave_home_hub::command::Climate;
-    use cave_home_hub::{Command, Home, HomeConfig};
+    use cave_home_hub::{Command, ControlError, Home, HomeConfig};
     use std::error::Error;
     use std::path::PathBuf;
     use tokio::sync::{mpsc, oneshot};
@@ -1254,6 +1378,9 @@ mod tests {
         readings
     }
 
+    /// The answer, and what was written.
+    type Done = (Result<(), NotDone>, Vec<Value>);
+
     /// Have `command` done at `thing`, by a heat pump that takes all of it. The
     /// answer and what was written.
     fn done(
@@ -1261,7 +1388,7 @@ mod tests {
         now: Instant,
         thing: Thing,
         command: Command,
-    ) -> Result<(Result<(), NotDone>, Vec<Value>), Box<dyn Error>> {
+    ) -> Result<Done, Box<dyn Error>> {
         let (order, mut answered) = order(thing, command);
         pump.take(order, now);
         let mut written = Vec::new();
@@ -1369,6 +1496,14 @@ mod tests {
         assert!((90..=100).contains(&writes), "{writes}");
         std::fs::remove_dir_all(folder)?;
         Ok(())
+    }
+
+    /// The heat pump is there: "cannot be reached" would send somebody to it.
+    #[test]
+    fn whoever_is_refused_is_told_why_and_nothing_else() {
+        let why = ControlError::from(NotDone::Enough("18:00".to_owned()));
+        assert!(matches!(&why, ControlError::Unsuitable(_)), "{why:?}");
+        assert!(why.to_string().contains("until 18:00"), "{why}");
     }
 
     /// Fifty clouds before the evening.

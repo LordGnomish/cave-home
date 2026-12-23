@@ -11,6 +11,8 @@ use cave_home_hub::feature::climate as can;
 use cave_home_hub::{Attributes, Command, ControlError, DeviceInfo, NewEntity};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+use tokio::time::Instant;
 
 /// The platform of all entities of the adapter.
 pub const PLATFORM: &str = "heat_pump";
@@ -401,12 +403,22 @@ const ON: [&str; 9] = [
     "cooling",
 ];
 
+/// How a circuit has run, in the word of the device, and when it said so last.
+pub struct OnceSo {
+    word: String,
+    last: Instant,
+}
+
 /// How each circuit has run when it was not off, the last way first, by its
 /// number.
-pub type History = BTreeMap<u8, Vec<String>>;
+pub type History = BTreeMap<u8, Vec<OnceSo>>;
 
-/// Remember how the circuits run.
-pub fn remember(history: &mut History, readings: &Readings) {
+/// Who switches it on again after that long does not mean that it is to cool: the
+/// summer may be over.
+const SUMMER_IS_OVER: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Remember how the circuits run at `now`.
+pub fn remember(history: &mut History, readings: &Readings, now: Instant) {
     for circuit in circuits(readings) {
         let word = text(readings, What::Mode.of(circuit));
         let is_on = |word: &&str| hvac_mode(word).is_some_and(|mode| mode != HvacMode::Off);
@@ -414,21 +426,33 @@ pub fn remember(history: &mut History, readings: &Readings) {
             continue;
         };
         let ways = history.entry(circuit).or_default();
-        if ways.first().is_none_or(|last| last != word) {
-            ways.retain(|way| way != word);
-            ways.insert(0, word.to_owned());
-        }
+        ways.retain(|way| way.word != word);
+        ways.insert(
+            0,
+            OnceSo {
+                word: word.to_owned(),
+                last: now,
+            },
+        );
     }
 }
 
 /// The word among `words` for a circuit that is to be on: as it was last, or
 /// else heating. With `mode` only one that stands for that.
-fn on_again(words: &[String], ways: &[String], mode: Option<HvacMode>) -> Option<String> {
+fn on_again(words: &[String], ways: &[OnceSo], mode: Option<HvacMode>) -> Option<String> {
     let is_meant = |word: &&String| {
         hvac_mode(word)
             .is_some_and(|known| mode.map_or(known != HvacMode::Off, |mode| known == mode))
     };
-    let mut before = ways.iter().filter(|way| words.contains(way));
+    let is_from_summer = |way: &&OnceSo| {
+        mode.is_none()
+            && hvac_mode(&way.word) == Some(HvacMode::Cool)
+            && way.last.elapsed() >= SUMMER_IS_OVER
+    };
+    let ways = ways.iter().filter(|way| !is_from_summer(way));
+    let mut before = ways
+        .map(|way| &way.word)
+        .filter(|word| words.contains(word));
     let place = |word: &&String| {
         let known = ON.iter().position(|known| known == word);
         known.unwrap_or(ON.len())
@@ -444,6 +468,20 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
     let mut sorted: Vec<&str> = words.iter().map(String::as_str).collect();
     sorted.sort_by_key(|word| place(word).unwrap_or(MODES.len()));
     sorted.into_iter()
+}
+
+/// Whether `value` for `point` switches a circuit on that is off now.
+pub fn is_on_again(readings: &Readings, point: Point, value: &Value) -> bool {
+    let is_off = |word: Option<&str>| word.and_then(hvac_mode).map(|mode| mode == HvacMode::Off);
+    point.what == What::Mode
+        && is_off(text(readings, point)) == Some(true)
+        && is_off(value.text()) == Some(false)
+}
+
+/// The number of the circuit whose thermostat has `unique_id`, of `device`.
+pub fn circuit_of(device: &str, unique_id: &str) -> Option<u8> {
+    let key = unique_id.strip_prefix(device)?.strip_prefix('-')?;
+    key.strip_prefix("heating-")?.parse().ok()
 }
 
 /// The preset of Home Assistant for a programme (`VICARE_TO_HA_PRESET_HEATING`,
@@ -526,7 +564,7 @@ pub fn wishes(
 
 fn for_a_circuit(
     readings: &Readings,
-    ways: &[String],
+    ways: &[OnceSo],
     circuit: u8,
     command: &Climate,
 ) -> Result<Vec<(Point, Value)>, ControlError> {

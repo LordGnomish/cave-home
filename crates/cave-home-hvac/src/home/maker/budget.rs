@@ -9,7 +9,8 @@
 //! does not name them there.
 //!
 //! The home asks by itself only until nine tenths of a window are used. The rest
-//! is for what people and their rules want of the heat pump.
+//! is for what people and their rules want of the heat pump, and half of that also
+//! for a look at what has become of it.
 
 use super::super::files;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ const SAVED_EVERY: u32 = 10;
 pub enum Who {
     /// The home looks how things are.
     Home,
+    /// The home looks what a command of somebody has done.
+    Afterwards,
     /// Somebody waits for it.
     Somebody,
 }
@@ -104,6 +107,7 @@ impl Budget {
             }
             let limit = match who {
                 Who::Home => limit - limit / 10,
+                Who::Afterwards => limit - limit / 20,
                 Who::Somebody => limit,
             };
             if window.calls >= limit {

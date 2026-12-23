@@ -18,6 +18,7 @@ use super::point::What;
 use super::pump::{Place, Pump, Write};
 use super::{LOG, until};
 use api::{Api, Trouble, client};
+use budget::Who;
 use cave_home_hub::Refused;
 use features::Features;
 use reqwest::Url;
@@ -211,8 +212,23 @@ struct Device {
     /// What was set, until it is in what the device says, and how often it was
     /// looked for.
     changed: Option<(Write, u32)>,
+    /// What somebody wants of it, until it is known how it is: the last answer is
+    /// too old to go by.
+    waiting: Vec<Order>,
+    /// When to look what has become of a command although the home saves its
+    /// questions.
+    look_at: Option<Instant>,
+    /// When it was looked at for somebody last.
+    looked: Option<Instant>,
     /// Whether the log says that the maker does not reach it.
     is_said_away: bool,
+}
+
+impl Device {
+    /// Whether what it has said last is older than `stale`.
+    fn is_old(&self, stale: Duration, now: Instant) -> bool {
+        self.read.is_none_or(|read| now >= read + stale)
+    }
 }
 
 pub struct Account {
@@ -299,8 +315,12 @@ impl Account {
     fn take(&mut self, order: Order) {
         let mut devices = self.devices.iter_mut();
         let device = devices.find(|device| device.pump.about.key == order.device);
-        if let Some(device) = device {
-            device.pump.take(order, Instant::now());
+        let Some(device) = device else { return };
+        let now = Instant::now();
+        if device.pump.is_there() && device.is_old(self.pace.stale, now) {
+            device.waiting.push(order);
+        } else {
+            device.pump.take(order, now);
         }
     }
 
@@ -315,17 +335,51 @@ impl Account {
         let stale = self.devices.iter().filter(|device| device.pump.is_there());
         let stale = stale.filter(|_| !self.is_saving);
         let stale = stale.filter_map(|device| Some(device.read? + self.stale()));
-        let writes = self
-            .devices
-            .iter()
-            .filter_map(|device| device.pump.next_moment());
+        let writes = self.devices.iter().flat_map(|device| {
+            let moments = [device.pump.next_moment(), device.look_at];
+            moments.into_iter().flatten()
+        });
         let all = looks.chain(stale).chain(writes);
         all.min().unwrap_or(self.next)
     }
 
     async fn write_all(&mut self) -> Result<(), Refused> {
         for place in 0..self.devices.len() {
+            self.look_for_somebody(place).await?;
             self.write(place).await?;
+        }
+        Ok(())
+    }
+
+    /// Look how the heat pump at `place` is with one of the questions that are
+    /// for people, if something is to be decided by an answer that is too old, or
+    /// to see what a command has done.
+    async fn look_for_somebody(&mut self, place: usize) -> Result<(), Refused> {
+        let (now, stale) = (Instant::now(), self.pace.stale);
+        let device = &mut self.devices[place];
+        // The way back goes without it if there is no answer.
+        let is_tried = device.looked.is_some_and(|then| now < then + stale);
+        let is_back = !is_tried && device.is_old(stale, now) && device.pump.is_to_go_back();
+        let is_due = device.look_at.is_some_and(|at| at <= now);
+        if device.waiting.is_empty() && !is_due && !is_back {
+            return Ok(());
+        }
+        device.look_at = None;
+        device.looked = Some(now);
+        let who = if device.waiting.is_empty() && !is_back {
+            Who::Afterwards
+        } else {
+            Who::Somebody
+        };
+        let looked = self.look(place, who).await?;
+        let device = &mut self.devices[place];
+        for order in std::mem::take(&mut device.waiting) {
+            match looked {
+                Ok(()) => device.pump.take(order, Instant::now()),
+                Err(trouble) => {
+                    let _ = order.answer.send(Err(self.place.not_done(trouble)));
+                }
+            }
         }
         Ok(())
     }
@@ -344,14 +398,14 @@ impl Account {
                 let device = &self.devices[place];
                 let is_due = device.is_online && Instant::now() >= device.next;
                 if is_due && self.from.is_none_or(|from| now >= from) {
-                    let looked = self.look(place).await?;
+                    let looked = self.look(place, Who::Home).await?;
                     self.note(looked)?;
                 }
             }
         }
         let (now, stale) = (Instant::now(), self.stale());
         for device in &mut self.devices {
-            let is_old = device.read.is_none_or(|read| now >= read + stale);
+            let is_old = device.is_old(stale, now);
             let is_stale = is_old && !self.is_saving;
             if device.pump.is_there() && is_stale {
                 device.pump.is_away(&NotDone::MakerAway)?;
@@ -366,7 +420,7 @@ impl Account {
     async fn find_devices(&mut self) -> Result<(), Trouble> {
         let now = self.time();
         let path = "/equipment/installations?includeGateways=true";
-        let answer = self.api.get(path, now).await?;
+        let answer = self.api.get(path, Who::Home, now).await?;
         // An answer without a list says nothing about who is there.
         let list = answer["data"].as_array().ok_or(Trouble::Away)?;
         let found = devices(list);
@@ -392,6 +446,9 @@ impl Account {
                 read: None,
                 next: Instant::now(),
                 changed: None,
+                waiting: Vec::new(),
+                look_at: None,
+                looked: None,
                 is_said_away: false,
             });
         }
@@ -418,12 +475,12 @@ impl Account {
         self.pace.every.unwrap_or(every)
     }
 
-    /// Ask how the heat pump at `place` is.
-    async fn look(&mut self, place: usize) -> Result<Result<(), Trouble>, Refused> {
+    /// Ask for `who` how the heat pump at `place` is.
+    async fn look(&mut self, place: usize, who: Who) -> Result<Result<(), Trouble>, Refused> {
         let (now, every) = (self.time(), self.between_looks());
         let device = &mut self.devices[place];
         let path = format!("/features/{}/features/", device.path);
-        let answer = match self.api.get(&path, now).await {
+        let answer = match self.api.get(&path, who, now).await {
             Ok(answer) => answer,
             Err(trouble) => {
                 device.next = Instant::now() + every;
@@ -450,6 +507,7 @@ impl Account {
         device.pump.about.serial = device.features.serial();
         device.is_said_away = false;
         device.read = Some(Instant::now());
+        device.pump.all_is_said();
         device.pump.learn(device.features.readings())?;
         // What was set may take a moment to be in the answers.
         let is_done = device.changed.as_ref().is_none_or(|(write, looks)| {
@@ -498,6 +556,7 @@ impl Account {
         };
         if answer.is_ok() {
             device.next = Instant::now() + self.pace.after_a_change;
+            device.look_at = self.is_saving.then_some(device.next);
             // What a programme that was switched on makes of the rest is up to
             // the device.
             device.changed = (write.point.what != What::Program).then_some((write, 0));

@@ -43,6 +43,8 @@ impl From<NotDone> for ControlError {
         match why {
             NotDone::CannotDoThat => Self::NotSupported,
             NotDone::Unsuitable(why) => Self::Unsuitable(why),
+            // It is there, and it is the home that does not want to.
+            why @ NotDone::Enough(_) => Self::Unsuitable(why.to_string()),
             other => Self::Unreachable(other.to_string()),
         }
     }

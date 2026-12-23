@@ -937,11 +937,14 @@ async fn what_is_wished_does_not_go_by_an_old_answer() -> TestResult {
     let mut config = config(&hub, &portal);
     config.pace.maker.stale = Duration::from_millis(100);
     if let Some(maker) = &mut config.maker {
-        maker.calls_in_ten_minutes = 100;
+        maker.calls_in_ten_minutes = 200;
     }
+    config.pace.maker.every = Some(Duration::from_millis(5));
     hub.start(config).await?;
     portal
-        .until("ninety questions", |model| model.questions.len() == 90)
+        .until("the share of the home", |model| {
+            model.questions.len() == 180
+        })
         .await?;
     portal.with(|model| {
         let mode = "heating.circuits.0.operating.modes.active";
