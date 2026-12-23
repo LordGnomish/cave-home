@@ -25,8 +25,12 @@ pub enum DeviceKind {
     Switch,
     /// A saved scene.
     Scene,
-    /// A read-only sensor.
+    /// Something at the wall or in the garden that only tells.
     Sensor,
+    /// A door that can be opened.
+    Lock,
+    /// Something that is started and has no state.
+    Button,
 }
 
 impl DeviceKind {
@@ -41,6 +45,8 @@ impl DeviceKind {
             Self::Switch => "switch",
             Self::Scene => "scene",
             Self::Sensor => "sensor",
+            Self::Lock => "lock",
+            Self::Button => "button",
         }
     }
 }
@@ -94,6 +100,8 @@ mod tests {
             DeviceKind::Switch,
             DeviceKind::Scene,
             DeviceKind::Sensor,
+            DeviceKind::Lock,
+            DeviceKind::Button,
         ];
         let mut tags: Vec<&str> = kinds.iter().map(|k| k.tag()).collect();
         let n = tags.len();
