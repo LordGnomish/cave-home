@@ -559,7 +559,7 @@ impl Work {
             return Ok(());
         };
         let device = &self.device;
-        let entities = known.entities(&device.address.to_string(), device.language);
+        let entities = known.entities(&device.address.authority(), device.language);
         for (thing, entity) in &mut self.entities {
             if !entities.contains_key(thing) {
                 entity.hide()?;

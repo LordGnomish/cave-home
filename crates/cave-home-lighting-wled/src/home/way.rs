@@ -102,7 +102,7 @@ async fn exchange(address: &Address, question: &Question) -> Result<Bytes, NoAns
     let request = Request::builder()
         .method(method)
         .uri(question.path)
-        .header(HOST, address.to_string())
+        .header(HOST, address.authority())
         .header(CONNECTION, "close")
         .header(CONTENT_TYPE, "application/json")
         .body(Full::new(question.body.clone().unwrap_or_default()))
@@ -173,7 +173,7 @@ impl Line {
         };
         let connecting = async {
             let stream = connect(&address).await.ok()?;
-            let url = format!("ws://{address}/ws");
+            let url = format!("ws://{}/ws", address.authority());
             tokio_tungstenite::client_async_with_config(url, stream, Some(config))
                 .await
                 .ok()
