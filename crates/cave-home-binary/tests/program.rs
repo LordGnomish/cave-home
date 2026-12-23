@@ -1286,14 +1286,9 @@ fn without_a_file_or_a_rule_in_it_the_home_follows_none_and_keeps_the_copy() -> 
         let said = about_rules(data_dir.path())?;
         assert_eq!(said.len(), 1, "{said:#?}");
         assert!(said[0].contains("follows no rules"), "{said:#?}");
-        // The person may not have meant it. A plain copy of the copy would be
-        // closed to the home as well.
+        // The person may not have meant it.
         assert!(said[0].contains(&*path.to_string_lossy()), "{said:#?}");
-        let back = format!(
-            "`sudo install -m 644 {} {}`",
-            copy.display(),
-            path.display()
-        );
+        let back = format!("`sudo cp {} {}`", copy.display(), path.display());
         assert!(said[0].contains(&back), "{said:#?}");
         assert_eq!(fs::read_to_string(&copy)?, rule("Stairs"));
     }
@@ -1630,30 +1625,13 @@ fn a_check_by_somebody_who_may_not_read_the_rules_says_what_to_type() -> TestRes
     is_closed(&path)
 }
 
-/// A person puts a file there with `sudo cp`: it belongs to root, and can be
-/// closed to everybody else. Root can read it all the same, and the home
-/// cannot. Only root sees that; for anybody else the file is their own.
+/// The log of the home has the command that helps. The one who may not read the
+/// file is the home here.
 #[test]
-fn rules_that_the_home_may_not_read_are_not_all_right() -> TestResult {
-    let data_dir = Scratch::new()?;
+fn rules_that_are_closed_to_the_home_are_one_line_with_what_to_type() -> TestResult {
+    let data_dir = home_with_stairs()?;
     let path = data_dir.path().join(RULES);
     fs::write(&path, rule("Stairs"))?;
-    let named = path.to_string_lossy();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let closed = format!(
-        "`{named}` is closed to the user your home runs as — `sudo chmod a+r {named}` opens it"
-    );
-    if fs::metadata("/proc/self")?.uid() == 0 {
-        std::os::unix::fs::chown(data_dir.path(), Some(64_997), Some(64_997))?;
-        let (said, code) = check(&[&named])?;
-        assert_eq!((said, code), (closed.clone() + "\n", 1));
-        std::os::unix::fs::chown(data_dir.path(), Some(0), Some(0))?;
-    }
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-    let (said, code) = check(&[&named])?;
-    assert_eq!(code, 0, "{said}");
-
-    // The log of the home says the same.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
     let here = own_address();
     let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
@@ -1662,7 +1640,11 @@ fn rules_that_the_home_may_not_read_are_not_all_right() -> TestResult {
     })?;
     let said = lines_about_rules(home)?;
     assert_eq!(said.len(), 2, "{said:#?}");
-    assert_eq!(said[0], format!("cave-home: {closed}"));
+    let expected = format!(
+        "cave-home: `{0}` is closed to the user your home runs as — `sudo chmod a+r {0}` opens it",
+        path.display()
+    );
+    assert_eq!(said[0], expected);
     expect_no_rules_until_corrected(&said, &path)
 }
 

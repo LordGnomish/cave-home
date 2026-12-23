@@ -16,7 +16,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, fchown, lchown};
 use std::path::Path;
 
-/// The user who may give files away, and to whom no file is closed.
+/// The user who may give files away.
 const ROOT: u32 = 0;
 
 /// Create the file at `path`, for its owner only from the moment it exists, and
@@ -60,27 +60,6 @@ pub fn create_folder(path: &Path) -> io::Result<()> {
         let _ = lchown(path, Some(user), Some(group));
     }
     Ok(())
-}
-
-/// Whether whoever `folder` belongs to can read the file at `path`, by its
-/// owner, its group and its permissions (inode(7)). That the way there is open
-/// to them is taken for granted.
-///
-/// It is for a command that somebody runs as root about a home that runs as
-/// somebody else. Other groups of that user are not known here.
-///
-/// # Errors
-/// There is nothing at one of the paths, or it cannot be looked at.
-pub fn is_readable_for_the_owner_of(folder: &Path, path: &Path) -> io::Result<bool> {
-    let (reader, file) = (fs::metadata(folder)?, fs::metadata(path)?);
-    let may_read = if reader.uid() == file.uid() {
-        0o400
-    } else if reader.gid() == file.gid() {
-        0o040
-    } else {
-        0o004
-    };
-    Ok(reader.uid() == ROOT || file.mode() & may_read != 0)
 }
 
 /// Who is to have what `created` is about, which root has just created at

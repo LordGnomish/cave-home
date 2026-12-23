@@ -31,7 +31,6 @@
 mod missing;
 
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
-use cave_home_files::is_readable_for_the_owner_of;
 use cave_home_hub::{Home, Refused};
 use missing::Missing;
 use std::fmt::{self, Write as _};
@@ -285,15 +284,6 @@ pub fn check(path: &Path) -> Result<String, String> {
             path.display()
         ),
     })?;
-    // And the other way round: root may read what the home may not.
-    let folder = path
-        .parent()
-        .filter(|folder| !folder.as_os_str().is_empty());
-    let folder = folder.unwrap_or_else(|| Path::new("."));
-    if !is_readable_for_the_owner_of(folder, path).unwrap_or(true) {
-        let path = path.to_owned();
-        return Err(RulesError::Closed { path }.to_string());
-    }
     let mut said = String::new();
     for note in &file.notes {
         let _ = writeln!(said, "{}: {note}", name(path));
@@ -434,10 +424,9 @@ fn verdict(path: &Path, followed: &Followed, copy: &Path) -> String {
 }
 
 /// Where the rules from before are, and how they get from the copy into the file
-/// at `path`. Only its owner can read the copy; the home has to read the file,
-/// whoever puts it there.
+/// at `path`.
 fn back_from(copy: &Path, path: &Path) -> String {
-    let command = format!("install -m 644 {} {}", typed(copy), typed(path));
+    let command = format!("cp {} {}", typed(copy), typed(path));
     format!(
         "those it had before are in {}; {} brings them back at the next start",
         copy.display(),

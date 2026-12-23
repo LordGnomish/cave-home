@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Who the files of a home belong to, and who can read them.
+//! Who the files of a home belong to.
 //!
 //! Only root can give a file away, and only root needs it. So these tests see
 //! more when root runs them; whoever else does sees that nothing is in the way
 //! of a home that runs as an ordinary user.
 
-use cave_home_files::{create, create_folder, is_readable_for_the_owner_of};
+use cave_home_files::{create, create_folder};
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
@@ -112,45 +112,5 @@ fn a_new_folder_belongs_to_whoever_the_one_above_belongs_to() -> TestResult {
     fs::write(&file, "")?;
     assert!(create_folder(&file).is_err());
     assert!(create_folder(&file.join("below")).is_err());
-    Ok(())
-}
-
-/// By the rules of the system: the owner has the rights of the owner, whoever
-/// is in the group those of the group, and only then come the others.
-#[test]
-fn a_file_is_readable_for_the_owner_of_the_folder_or_not() -> TestResult {
-    let folder = Folder::of_the_service()?;
-    let path = folder.0.join("rules.yaml");
-    fs::write(&path, "")?;
-    let is_readable = |mode| {
-        fs::set_permissions(&path, Permissions::from_mode(mode))?;
-        is_readable_for_the_owner_of(&folder.0, &path)
-    };
-    // It belongs to whoever runs the test, which is the folder's owner as well
-    // unless that is root.
-    if am_i_root()? {
-        assert!(is_readable(0o644)?);
-        assert!(!is_readable(0o600)?);
-        assert!(!is_readable(0o640)?);
-        chown(&path, Some(0), Some(SERVICE))?;
-        assert!(is_readable(0o640)?);
-        assert!(!is_readable(0o604)?);
-        chown(&path, Some(SERVICE), Some(0))?;
-    }
-    assert!(is_readable(0o600)?);
-    assert!(!is_readable(0o044)?);
-    assert!(is_readable_for_the_owner_of(&folder.0, &folder.0.join("none")).is_err());
-    Ok(())
-}
-
-/// Root can read everything.
-#[test]
-fn nothing_is_closed_to_root() -> TestResult {
-    let root = Path::new("/");
-    let folder = Folder::new()?;
-    let path = folder.0.join("rules.yaml");
-    fs::write(&path, "")?;
-    fs::set_permissions(&path, Permissions::from_mode(0o000))?;
-    assert!(is_readable_for_the_owner_of(root, &path)?);
     Ok(())
 }

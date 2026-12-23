@@ -53,7 +53,7 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
-# Whose the files in the data folder are, and who can read them.
+# Whose the files in the data folder are.
 cave-home-files               = { path = "../cave-home-files" }
 
 # The devices of the household in the running home: those with Tasmota, and what
