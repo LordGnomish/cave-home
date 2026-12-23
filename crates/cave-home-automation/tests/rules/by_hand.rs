@@ -10,8 +10,10 @@ use std::time::Duration;
 use cave_home_automation::automation::conditions::ConditionStateValue;
 use cave_home_automation::automation::{Action, AutomationConfig, Condition};
 use cave_home_automation::clock::Clock;
+use serde_json::{Value, json};
 use tokio::time::timeout;
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, Shop, TestResult, becomes_on, call, rule};
 
 /// Water for the garden in the morning, for half an hour and only if it does
@@ -164,5 +166,77 @@ async fn it_begins_in_its_turn() -> TestResult {
     let error = refused.err().ok_or("it was started")?;
     assert_eq!(error.to_string(), "nothing starts any more in this home");
     assert_eq!(home.called().await.len(), 2);
+    Ok(())
+}
+
+/// The actions for the entities of rules take what those of Home Assistant
+/// take, and say what is wrong with anything else.
+#[tokio::test(start_paused = true)]
+async fn what_the_actions_for_rules_take() -> TestResult {
+    let mut home = home()?.with_entities();
+    home.add(watering())?;
+    let ask = |service: &'static str, data: Value| {
+        let services = home.services.clone();
+        async move {
+            let done = services.call("automation", service, Some(data), None, false);
+            done.await.err().map(|error| error.to_string())
+        }
+    };
+    let id = "automation.watering";
+    for (service, data, wrong) in [
+        (
+            "turn_on",
+            json!({ "entity_id": id, "stop_actions": true }),
+            "`stop_actions`",
+        ),
+        (
+            "turn_off",
+            json!({ "entity_id": id, "stop_actions": "perhaps" }),
+            "`stop_actions`",
+        ),
+        (
+            "trigger",
+            json!({ "entity_id": id, "variables": 5 }),
+            "`variables`",
+        ),
+        ("trigger", json!({ "entity_id": 5 }), "`entity_id`"),
+        ("toggle", json!({}), "`entity_id`"),
+        ("toggle", json!([id]), "names with values"),
+    ] {
+        let told = ask(service, data).await.unwrap_or_default();
+        assert!(told.contains(wrong), "{service}: {told}");
+    }
+    let state = || home.states.get(id).map(|state| state.state);
+    assert_eq!(state().as_deref(), Some("on"));
+    // One that is not there is left out, and the others are not.
+    for ids in [json!("automation.none, Automation.Watering"), json!("all")] {
+        assert_eq!(ask("turn_off", json!({ "entity_id": ids })).await, None);
+        assert_eq!(state().as_deref(), Some("off"));
+        assert_eq!(ask("turn_on", json!({ "entity_id": "all" })).await, None);
+        assert_eq!(state().as_deref(), Some("on"));
+    }
+    assert_eq!(ask("turn_off", json!({ "entity_id": "none" })).await, None);
+    assert_eq!(state().as_deref(), Some("on"));
+    Ok(())
+}
+
+/// A rule that cannot be leaves the place to the one before, also its entity.
+#[tokio::test(start_paused = true)]
+async fn the_entity_of_a_rule_stays_when_a_new_one_is_refused() -> TestResult {
+    let mut home = home()?.with_entities();
+    home.add(watering())?;
+    assert!(home.engine.disable("watering"));
+    // Its template is asked when the rule begins to look, and gives no time.
+    let text = r#"
+- id: watering
+  triggers: { trigger: time, at: "{{ 'early' }}" }
+  actions: [{ action: valve.open }]
+"#;
+    for new in read(text)?.rules {
+        assert!(home.engine.register(new.config).is_err());
+    }
+    let state = home.states.get("automation.watering");
+    let state = state.ok_or("the entity is there")?;
+    assert_eq!(state.state, "off");
     Ok(())
 }

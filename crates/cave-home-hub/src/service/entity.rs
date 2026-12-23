@@ -75,6 +75,20 @@ impl Entity {
         }))
     }
 
+    /// The same for an entity that does not have to say that it has such words:
+    /// one without any cannot do it.
+    pub(crate) fn one_of_any(
+        &self,
+        list: &str,
+        name: &str,
+        word: &str,
+    ) -> Result<String, ControlError> {
+        if self.words(list).is_empty() {
+            return Err(ControlError::NotSupported);
+        }
+        self.one_of(list, name, word)
+    }
+
     /// `value`, the field `name` of a call, if it is within the limits that are
     /// in the attributes `least` and `most`, or within the ones given here for
     /// an entity that does not say. An infinite one is none.

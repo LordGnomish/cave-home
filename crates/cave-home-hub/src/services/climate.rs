@@ -51,7 +51,7 @@ pub const CLIMATE: Kind = Kind {
             read: |fields| {
                 let mode = mode(fields)?.ok_or("needs a `hvac_mode`")?;
                 Ok(Box::new(move |device| {
-                    device.one_of("hvac_modes", "hvac_mode", mode.word())?;
+                    device.one_of_any("hvac_modes", "hvac_mode", mode.word())?;
                     Ok(Command::Climate(Climate::Mode(mode)))
                 }))
             },
@@ -161,19 +161,16 @@ fn temperature(fields: Fields<'_>) -> Result<Choose, String> {
             let (least, most) = (("min_temp", 7.0), ("max_temp", 35.0));
             device.within(name, value, least, most)
         };
-        let needs = match to {
-            Temperature::To(to) => {
+        // First whether it takes such a temperature at all, and then its limits.
+        match to {
+            Temperature::To(to) if device.can(TARGET_TEMPERATURE) => {
                 within(TO, to)?;
-                TARGET_TEMPERATURE
             }
-            Temperature::Between(low, high) => {
+            Temperature::Between(low, high) if device.can(TARGET_TEMPERATURE_RANGE) => {
                 within(LOW, low)?;
                 within(HIGH, high)?;
-                TARGET_TEMPERATURE_RANGE
             }
-        };
-        if !device.can(needs) {
-            return Err(ControlError::NotSupported);
+            _ => return Err(ControlError::NotSupported),
         }
         Ok(Command::Climate(Climate::Temperature { to, mode }))
     }))

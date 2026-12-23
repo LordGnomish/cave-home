@@ -43,10 +43,6 @@ impl Findings {
         Told(())
     }
 
-    pub(super) fn count(&self) -> usize {
-        self.problems.len()
-    }
-
     /// Nobody reads on from here.
     pub(super) fn is_full(&self) -> bool {
         self.problems.len() >= MAX_PROBLEMS
