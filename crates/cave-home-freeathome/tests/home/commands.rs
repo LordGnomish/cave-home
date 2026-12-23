@@ -335,3 +335,28 @@ async fn four_commands_at_once_are_the_most() -> TestResult {
     assert_eq!(house.point.most_at_once(), 4);
     house.stop().await
 }
+
+/// One that had to wait first has no answer either, and somebody looks.
+#[tokio::test]
+async fn a_command_that_waited_and_has_no_answer_is_looked_after() -> TestResult {
+    let house = House::start().await?;
+    let looks = house.point.looks();
+    house
+        .point
+        .behave(|manners| manners.slow_command = Duration::from_secs(2));
+    let lamp = "light.kitchen_ceiling";
+    let (first, second) = tokio::join!(house.call("light.turn_off", lamp, Value::Null), async {
+        let commands = || house.point.commands("Kitchen ceiling").len();
+        house
+            .until("the first is there", || commands() == 1)
+            .await?;
+        house.point.behave(|manners| manners.obeys = Obeys::Never);
+        house.refused("light.turn_on", lamp, Value::Null).await
+    });
+    first?;
+    assert!(second?.contains("free@home is not responding"));
+    house
+        .until("somebody looks", || house.point.looks() > looks)
+        .await?;
+    house.stop().await
+}

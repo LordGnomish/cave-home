@@ -159,3 +159,17 @@ async fn another_place_is_not_asked() -> TestResult {
     assert!(!house.point.paths().contains(&place.to_owned()));
     house.stop().await
 }
+
+/// Whatever has answered there, it was not to the question.
+#[tokio::test]
+async fn an_answer_to_another_question_opens_nothing() -> TestResult {
+    let mut house = House::start().await?;
+    house.point.behave(|manners| manners.is_no_websocket = true);
+    house.point.comes_back().await?;
+    house.until_it_is(FreeAtHomeStatus::Away).await?;
+    house
+        .point
+        .behave(|manners| manners.is_no_websocket = false);
+    house.until_it_is(FreeAtHomeStatus::Connected).await?;
+    house.stop().await
+}

@@ -41,6 +41,8 @@ pub struct Manners {
     pub slow: Duration,
     /// It takes so long for a command.
     pub slow_command: Duration,
+    /// It opens the WebSocket with the wrong word.
+    pub is_no_websocket: bool,
     /// It says long things in several frames.
     pub says_in_parts: bool,
     /// What it does with commands.
@@ -349,7 +351,10 @@ impl Inner {
     /// Somebody who has opened the WebSocket.
     async fn listener(&self, mut socket: TlsStream<TcpStream>, request: &Request) -> Option<()> {
         let mut said = self.says.subscribe();
-        let key = derive_accept_key(request.headers.get("sec-websocket-key")?.as_bytes());
+        let mut key = derive_accept_key(request.headers.get("sec-websocket-key")?.as_bytes());
+        if self.manners.lock().is_no_websocket {
+            key = key.to_lowercase();
+        }
         let head = format!(
             "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
              Sec-WebSocket-Accept: {key}\r\n\r\n"

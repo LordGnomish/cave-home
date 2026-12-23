@@ -226,13 +226,19 @@ async fn a_blind_that_says_nothing_can_be_stopped() -> TestResult {
     house.until_state(id, "open").await?;
     house.call("cover.stop_cover", id, Value::Null).await?;
     assert_eq!(written().len(), 3);
+    // It says where it is before it says that it moves.
+    house.call("cover.close_cover", id, Value::Null).await?;
+    house.point.says("Bedroom shutter", 289, "3")?;
+    house.until_has(id, "current_position", &json!(97)).await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(written().len(), 5);
     // It is asked to and says some time later that it stands still.
     house.call("cover.open_cover", id, Value::Null).await?;
     tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
     house.point.says("Bedroom shutter", 288, "1")?;
     house.until_heard().await?;
     house.call("cover.stop_cover", id, Value::Null).await?;
-    assert_eq!(written().len(), 4);
+    assert_eq!(written().len(), 6);
     house.stop().await
 }
 
@@ -259,6 +265,10 @@ async fn a_blind_is_stopped_once() -> TestResult {
     one?;
     two?;
     stop().await?;
+    // It says where it is while it comes to a halt.
+    house.point.says("Kitchen blind", 289, "75")?;
+    house.until_has(id, "current_position", &json!(25)).await?;
+    stop().await?;
     assert_eq!(stops(), 1);
     // It goes on all the same, and says so much later.
     tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
@@ -283,5 +293,34 @@ async fn a_blind_is_stopped_once() -> TestResult {
     obeys(crate::point::Obeys::Aloud);
     stop().await?;
     assert_eq!(stops(), 5);
+    house.stop().await
+}
+
+/// Somebody has it move again while the stop is still on its way.
+#[tokio::test]
+async fn a_blind_that_goes_on_after_a_stop_can_be_stopped() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    house.point.behave(|manners| {
+        manners.obeys = crate::point::Obeys::Silently;
+        manners.slow_command = std::time::Duration::from_millis(200);
+    });
+    let written = || house.point.commands("Kitchen blind");
+    let (stopped, opened) = tokio::join!(house.call("cover.stop_cover", id, Value::Null), async {
+        house
+            .until("the stop is there", || !written().is_empty())
+            .await?;
+        house.call("cover.open_cover", id, Value::Null).await
+    });
+    stopped?;
+    opened?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    let expected = [(33, "0"), (32, "0"), (33, "0")];
+    assert_eq!(
+        written(),
+        expected.map(|(at, value)| (at, value.to_owned()))
+    );
     house.stop().await
 }

@@ -285,7 +285,7 @@ impl FreeAtHomeClient {
             let is_fine = accepted.is_some_and(|accepted| {
                 accepted.as_bytes() == derive_accept_key(key.as_bytes()).as_bytes()
             });
-            if status != StatusCode::SWITCHING_PROTOCOLS || !is_fine {
+            if !is_fine {
                 return Err(FreeAtHomeError::WebSocket(format!(
                     "SysAP returned {status}"
                 )));

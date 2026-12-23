@@ -521,3 +521,19 @@ fn percent(brightness: u8) -> u8 {
     let percent = (u32::from(brightness) * 200 + 255) / 510;
     u8::try_from(percent.max(1)).unwrap_or(100)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A blind that never says anything stands still some day.
+    #[test]
+    fn no_blind_moves_for_ever() {
+        let mut motion = Motion::default();
+        assert!(!motion.may_move());
+        motion.is_asked();
+        assert!(motion.may_move());
+        motion.asked_at = Instant::now().checked_sub(LONGEST_WAY);
+        assert!(motion.asked_at.is_some() && !motion.may_move());
+    }
+}

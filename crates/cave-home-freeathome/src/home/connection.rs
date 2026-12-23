@@ -349,8 +349,7 @@ impl Connection {
                         let (channel, point) = (update.channel(), update.datapoint());
                         let before =
                             house.set_value(update.serial(), channel, point, update.value());
-                        !point.is_input()
-                            && before.is_some_and(|before| before.as_deref() != Some(update.value()))
+                        before.is_some_and(|before| before.as_deref() != Some(update.value()))
                     });
                     since.onto(&mut house);
                     return Ok((house, said_so_far));
@@ -448,7 +447,7 @@ impl Connection {
                         // is announced as well.
                         continue;
                     };
-                    if !repeats.has(update, before.as_deref()) && !point.is_input() {
+                    if !repeats.has(update, before.as_deref()) {
                         presses.push(update.clone());
                     }
                     changed.insert((serial.to_string(), channel), serial.clone());
@@ -480,7 +479,8 @@ impl Connection {
         let Some(house) = &self.house else {
             return Ok(());
         };
-        for update in updates {
+        // What is written to an input is a command, and nobody's finger.
+        for update in updates.iter().filter(|one| !one.datapoint().is_input()) {
             let Some((channel, things)) = find(
                 house,
                 update.serial(),
