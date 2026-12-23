@@ -130,41 +130,44 @@ impl Known {
     /// not taken, and neither is a part that says nothing.
     pub fn is_now(&mut self, mut news: Fields) {
         news.retain(|_, part| part.is_object());
-        if let Value::Object(status) = &mut self.status {
-            let is_new = |name: &&String| !status.contains_key(*name);
-            if status.len() + news.keys().filter(is_new).count() <= PARTS {
-                overlay(status, news);
-            }
+        if let Some(status) = self.room_for(&news) {
+            overlay(status, news);
         }
+    }
+
+    /// The status, if it does not get too many parts with `news`.
+    fn room_for(&mut self, news: &Fields) -> Option<&mut Fields> {
+        let status = self.status.as_object_mut()?;
+        let is_new = |name: &&String| !status.contains_key(*name);
+        let count = status.len() + news.keys().filter(is_new).count();
+        (count <= PARTS).then_some(status)
     }
 
     /// Take the whole status of some parts: what one of them does not name any
     /// more is over. An error is named only while there is one.
-    pub fn is_wholly(&mut self, news: Fields) {
-        if let Value::Object(status) = &mut self.status {
-            for (name, _) in news.iter().filter(|(_, part)| part.is_object()) {
-                if let Some(known) = status.get_mut(name) {
-                    *known = Value::Object(Fields::new());
-                }
-            }
+    pub fn is_wholly(&mut self, mut news: Fields) {
+        news.retain(|_, part| part.is_object());
+        if let Some(status) = self.room_for(&news) {
+            status.extend(news);
         }
-        self.is_now(news);
     }
 
     /// Know the components that `before` had, where the device has not said
     /// anything else about them.
     pub fn keep_extra(&mut self, before: &Self) {
-        for key in before.extra.iter().filter(|key| !self.extra.contains(*key)) {
+        for key in &before.extra {
+            if self.extra.len() >= PARTS {
+                return;
+            }
+            if self.extra.contains(key) {
+                continue;
+            }
+            self.extra.push(key.clone());
             for (all, known) in [
                 (&mut self.config, &before.config),
                 (&mut self.status, &before.status),
             ] {
                 all[key.as_str()] = known[key.as_str()].clone();
-            }
-        }
-        for key in &before.extra {
-            if !self.extra.contains(key) {
-                self.extra.push(key.clone());
             }
         }
     }
@@ -267,7 +270,7 @@ mod tests {
         assert_eq!((read.mac.as_str(), read.realm), ("00005E005302", None));
         let mut locked = info();
         locked["auth_en"] = json!(true);
-        locked["auth_domain"] = json!("shellyplus2pm-00005e005302");
+        locked["auth_domain"] = json!("something else");
         let read = Info::read(&locked).ok_or("nothing is read")?;
         assert_eq!(read.realm.as_deref(), Some("shellyplus2pm-00005e005302"));
         for (name, value) in [
@@ -377,6 +380,30 @@ mod tests {
             known.config = json!({"ws": ws});
             assert_eq!(known.has_no_hub(), has_none, "{ws}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_kept_has_a_limit_as_well() -> Result<(), &'static str> {
+        let info = Info::read(&info()).ok_or("no device")?;
+        let page = |from: usize| -> Vec<Value> {
+            let ids = from..from + PARTS - 10;
+            ids.map(|id| json!({"key": format!("number:{id}"), "status": {"value": id}}))
+                .collect()
+        };
+        let mut before = Known::new(info.clone(), Fields::new(), Fields::new());
+        before.learn(&page(0));
+        let mut now = Known::new(info, Fields::new(), Fields::new());
+        now.learn(&page(1000));
+        now.keep_extra(&before);
+        assert_eq!(now.extra.len(), PARTS);
+        assert_eq!(now.parts("number").count(), PARTS);
+        // Too much at once changes nothing.
+        let known = now.clone();
+        let mut more = Fields::from_iter([("number:1000".to_owned(), json!({}))]);
+        more.insert("one:more".to_owned(), json!({}));
+        now.is_wholly(more);
+        assert_eq!(now, known);
         Ok(())
     }
 }
