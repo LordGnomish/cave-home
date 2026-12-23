@@ -590,6 +590,49 @@ async fn a_room_gets_a_message() -> TestResult {
     Ok(())
 }
 
+/// A rule aims at a room with `target`, as at the lights in it.
+#[tokio::test]
+async fn a_rule_writes_to_a_room() -> TestResult {
+    const RULES: &str = r#"
+- id: tea
+  alias: "Tea is ready"
+  triggers:
+    - trigger: event
+      event_type: tea
+  actions:
+    - action: notify.send_message
+      target:
+        area_id: upstairs
+      data:
+        message: "Tea is ready"
+"#;
+    let hub = Hub::new().await?;
+    assert_eq!(hub.home.areas().create("Upstairs")?.id, "upstairs");
+    let entities = hub.home.entities();
+    entities.set_area("notify.anna", Some("upstairs"))?;
+    let file = rules::from_text(RULES).map_err(|problems| format!("{problems:?}"))?;
+    assert!(file.notes.is_empty(), "{:?}", file.notes);
+    for rule in file.rules {
+        hub.home.automations().add(rule.config)?;
+    }
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    let (origin, context) = (EventOrigin::Local, Context::new());
+    let tea = Event::new("tea".to_owned(), Value::Null, origin, context);
+    hub.home.bus().fire(tea);
+    assert_eq!(phone.message().await?["message"], "Tea is ready");
+    assert_eq!(hub.all("ben").await?.len(), 0);
+    // The family has an entity too, and can be placed like the others.
+    entities.set_area("notify.family", Some("upstairs"))?;
+    let all = json!({ "area_id": "upstairs", "message": "All of you" });
+    hub.call("send_message", all).await?;
+    assert_eq!(texts(&hub.all("ben").await?), ["All of you"]);
+    assert_eq!(
+        texts(&hub.all("anna").await?),
+        ["Tea is ready", "All of you"]
+    );
+    Ok(())
+}
+
 /// A rule that has gone wild does not fill a phone.
 #[tokio::test]
 async fn the_home_has_a_pace_for_each_person() -> TestResult {

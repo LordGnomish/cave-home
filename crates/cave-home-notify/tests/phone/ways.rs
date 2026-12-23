@@ -292,6 +292,7 @@ async fn a_message_that_a_server_chokes_on_goes_behind_the_others() -> TestResul
     let mut said: Vec<Value> = Vec::new();
     while !texts(&said).contains(&"water") || texts(&said).last() != Some(&"poison") {
         said.push(serde_json::from_str(&web.next().await?.body)?);
+        assert!(said.len() < 50, "{said:?}");
     }
     let good: Vec<&str> = texts(&said)
         .into_iter()
