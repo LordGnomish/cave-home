@@ -191,3 +191,34 @@ async fn a_rule_that_is_turned_off_says_nothing() -> TestResult {
     assert_one(&log.lines(), "'storm' is not numeric");
     Ok(())
 }
+
+/// A rule that follows every start is told of its own as well. That is no
+/// reason for a warning; to be started while it is at work is one.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_hears_of_itself_says_nothing() -> TestResult {
+    let log = Log::new();
+    let mut home = Home::with(&["log.line"])?;
+    let every_start = Trigger::Event {
+        event_type: "automation_triggered".into(),
+        event_data: None,
+    };
+    let steps = vec![
+        call("log", "line"),
+        Action::Delay {
+            milliseconds: 60_000,
+        },
+    ];
+    home.add(rule("diary", vec![every_start], vec![], steps))?;
+    let bell = vec![becomes_on("binary_sensor.button")];
+    home.add(rule("bell", bell, vec![], vec![]))?;
+    home.set("binary_sensor.button", "on")?;
+    assert_eq!(home.called().await, ["log.line"]);
+    assert_eq!(log.lines(), NOTHING);
+    home.set("binary_sensor.button", "off")?;
+    home.set("binary_sensor.button", "on")?;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("still running"), "{lines:?}");
+    assert!(lines[0].contains("automation=diary"), "{lines:?}");
+    Ok(())
+}

@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the home hears when a rule begins: the event `automation_triggered`
+//! (described at <https://www.home-assistant.io/docs/configuration/events/>),
+//! which other rules can follow. It is sent when the rule counts as running
+//! and before its first step (`started_action` in
+//! `components/automation/__init__.py` of release 2026.5.2).
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cave_home_automation::automation::conditions::ConditionStateValue;
+use cave_home_automation::automation::{Action, AutomationConfig, Condition, Trigger};
+use cave_home_automation::{Event, ListenerHandle};
+use serde_json::{Value, json};
+
+use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
+
+const BUTTON: &str = "binary_sensor.button";
+
+/// The start of the rule `name`, or of any with `None`.
+fn start_of(name: Option<&str>) -> Trigger {
+    Trigger::Event {
+        event_type: "automation_triggered".into(),
+        event_data: name.map(|name| json!({ "name": name })),
+    }
+}
+
+/// The rule for the bell, with its name.
+fn bell(steps: Vec<Action>) -> AutomationConfig {
+    AutomationConfig {
+        alias: Some("The bell at the gate".into()),
+        ..rule("bell", vec![becomes_on(BUTTON)], vec![], steps)
+    }
+}
+
+/// Everything the bus tells from now on.
+fn heard(home: &Home) -> (ListenerHandle, Arc<Mutex<Vec<Event>>>) {
+    let events = Arc::<Mutex<Vec<Event>>>::default();
+    let list = events.clone();
+    let listening = home.listen("*", move |event| {
+        let mut events = list.lock().unwrap_or_else(PoisonError::into_inner);
+        events.push(event.clone());
+    });
+    (listening, events)
+}
+
+/// The starts among `events`: the names that were told.
+fn starts(events: &Mutex<Vec<Event>>) -> Vec<Value> {
+    let mut events = events.lock().unwrap_or_else(PoisonError::into_inner);
+    let events = events.drain(..);
+    events
+        .filter(|event| event.event_type == "automation_triggered")
+        .map(|event| event.data)
+        .collect()
+}
+
+fn press(home: &Home) -> TestResult {
+    home.set(BUTTON, "off")?;
+    home.set(BUTTON, "on")
+}
+
+#[tokio::test]
+async fn a_rule_says_that_it_begins() -> TestResult {
+    let mut home = Home::with(&["chime.ring"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    home.set(BUTTON, "off")?;
+    let (_listening, events) = heard(&home);
+    home.set(BUTTON, "on")?;
+    assert_eq!(home.called().await, ["chime.ring"]);
+    let events = events.lock().unwrap_or_else(PoisonError::into_inner);
+    let told: Vec<&str> = events
+        .iter()
+        .map(|event| event.event_type.as_str())
+        .collect();
+    assert_eq!(
+        told,
+        ["state_changed", "automation_triggered", "call_service"]
+    );
+    assert_eq!(events[1].data, json!({ "name": "The bell at the gate" }));
+    let same = events
+        .iter()
+        .all(|event| event.context.id == events[0].context.id);
+    assert!(same, "all of it has one reason");
+    Ok(())
+}
+
+/// Not when its conditions are not met, when it is still at work or when it is
+/// turned off. But when somebody starts it by hand.
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_does_not_begin_says_nothing() -> TestResult {
+    let mut home = Home::with(&["chime.ring"])?;
+    let steps = vec![Action::Delay {
+        milliseconds: 60_000,
+    }];
+    let day = Condition::State {
+        entity_id: "sun.sun".into(),
+        state: ConditionStateValue::Single("above_horizon".into()),
+    };
+    home.add(AutomationConfig {
+        conditions: vec![day],
+        ..bell(steps)
+    })?;
+    home.set("sun.sun", "below_horizon")?;
+    let (_listening, events) = heard(&home);
+    press(&home)?;
+    assert_eq!(starts(&events), NOTHING, "it is night");
+    home.set("sun.sun", "above_horizon")?;
+    press(&home)?;
+    press(&home)?;
+    assert_eq!(starts(&events).len(), 1, "it is still at work");
+    home.wait(61).await;
+    assert!(home.engine.disable("bell"));
+    press(&home)?;
+    assert_eq!(starts(&events), NOTHING, "it is turned off");
+    assert!(home.engine.run_manual("bell", None, true).await?);
+    assert_eq!(starts(&events), [json!({ "name": "The bell at the gate" })]);
+    Ok(())
+}
+
+/// The light in the garden follows the rule for the bell.
+#[tokio::test]
+async fn a_rule_can_follow_another() -> TestResult {
+    let mut home = Home::with(&["chime.ring", "light.on", "light.dim"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    let bell_rings = vec![start_of(Some("The bell at the gate"))];
+    home.add(rule(
+        "garden",
+        bell_rings,
+        vec![],
+        vec![call("light", "on")],
+    ))?;
+    let another = vec![start_of(Some("Another"))];
+    home.add(rule("other", another, vec![], vec![call("light", "dim")]))?;
+    press(&home)?;
+    let mut called = home.called().await;
+    called.sort();
+    assert_eq!(called, ["chime.ring", "light.on"]);
+    Ok(())
+}
+
+/// Two rules that follow every other one, and so each other and themselves.
+/// Each begins once: whoever is told of a start finds all of them at work
+/// whose starts have led to it.
+#[tokio::test]
+async fn rules_that_follow_each_other_come_to_an_end() -> TestResult {
+    let mut home = Home::with(&["chime.ring", "log.one", "log.two"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    for name in ["one", "two"] {
+        let every = vec![start_of(None)];
+        home.add(rule(name, every, vec![], vec![call("log", name)]))?;
+    }
+    for _ in 0..3 {
+        press(&home)?;
+        let mut called = home.called().await;
+        called.sort();
+        assert_eq!(called, ["chime.ring", "log.one", "log.two"]);
+        assert_eq!(home.called().await, NOTHING);
+    }
+    Ok(())
+}
+
+/// A thousand rules in a row, each of which follows the one before, are more
+/// than anybody has. None is lost, and the thread of whoever has pressed the
+/// button does not run out of memory.
+#[tokio::test]
+async fn a_long_row_of_rules() -> TestResult {
+    let mut home = Home::with(&["chime.ring", "log.line"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    let mut before = "The bell at the gate".to_owned();
+    for number in 0..1000 {
+        let name = number.to_string();
+        let follows = vec![start_of(Some(&before))];
+        let line = vec![call("log", "line")];
+        home.add(rule(&name, follows, vec![], line))?;
+        before = name;
+    }
+    press(&home)?;
+    assert_eq!(home.called().await.len(), 1001);
+    assert_eq!(home.called().await, NOTHING);
+    Ok(())
+}
+
+/// Somebody who hears that a rule begins turns it off, and it does not take
+/// its first step. It is free for the next time.
+#[tokio::test]
+async fn a_rule_that_is_turned_off_when_it_begins() -> TestResult {
+    let mut home = Home::with(&["chime.ring"])?;
+    home.add(bell(vec![call("chime", "ring")]))?;
+    let engine = home.engine.clone();
+    let listening = home.listen("automation_triggered", move |_| {
+        assert!(engine.disable("bell"));
+    });
+    press(&home)?;
+    assert_eq!(home.called().await, NOTHING);
+    let ended = home.engine.run_manual("bell", None, true).await.err();
+    let error = ended.ok_or("it was turned off")?.to_string();
+    assert_eq!(error, "the automation was ended before its last step: bell");
+    drop(listening);
+    assert!(home.engine.enable("bell"));
+    press(&home)?;
+    assert_eq!(home.called().await, ["chime.ring"]);
+    Ok(())
+}
+
+/// The first step waits for the next rule that begins, and that is not the
+/// one it stands in.
+#[tokio::test]
+async fn a_rule_does_not_wait_for_its_own_start() -> TestResult {
+    let mut home = Home::with(&["chime.ring", "light.on"])?;
+    let wait = Action::WaitForTrigger {
+        trigger: start_of(None),
+        timeout_ms: None,
+    };
+    home.add(bell(vec![wait, call("chime", "ring")]))?;
+    let garden = vec![becomes_on("switch.garden")];
+    home.add(rule("garden", garden, vec![], vec![call("light", "on")]))?;
+    press(&home)?;
+    assert_eq!(home.called().await, NOTHING);
+    home.set("switch.garden", "on")?;
+    let mut called = home.called().await;
+    called.sort();
+    assert_eq!(called, ["chime.ring", "light.on"]);
+    Ok(())
+}

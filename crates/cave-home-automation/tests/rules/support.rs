@@ -36,7 +36,7 @@ pub struct Call {
 
 pub struct Home {
     pub states: Arc<StateMachine>,
-    pub engine: AutomationEngine,
+    pub engine: Arc<AutomationEngine>,
     services: Arc<ServiceRegistry>,
     bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
@@ -75,12 +75,12 @@ impl Home {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let states = Arc::new(StateMachine::with_clock(bus.clone(), clock));
         let services = Arc::new(ServiceRegistry::new(bus.clone()));
-        let engine = AutomationEngine::new(
+        let engine = Arc::new(AutomationEngine::new(
             states.clone(),
             services.clone(),
             bus.clone(),
             Arc::new(SceneRegistry::new()),
-        );
+        ));
         let (write, calls) = unbounded_channel();
         let home = Self {
             states,

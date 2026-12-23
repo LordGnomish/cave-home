@@ -5,6 +5,8 @@ use crate::support::{Scratch, TestResult, attributes, entity, has_run, notes, wi
 use cave_home_hub::{Attributes, AutomationConfig, Command, Context, Event, Home, Refused};
 use serde_json::{Value, json};
 use std::num::NonZeroU8;
+use std::sync::Arc;
+use tokio::sync::mpsc::unbounded_channel;
 
 /// Switch on, as the device likes.
 const ON: Command = Command::TurnOn { brightness: None };
@@ -179,6 +181,45 @@ async fn a_short_press_is_not_missed() -> TestResult {
         home.report(&button, "off", Attributes::new())?;
         assert_eq!(within(asked.recv()).await?, Some(ON));
         has_run(&home, "press", times).await?;
+    }
+    Ok(())
+}
+
+/// Whoever listens to the bus hears that a rule begins, by its name and by the
+/// id Home Assistant would give it, so that a rule from there finds the one
+/// it follows.
+#[tokio::test]
+async fn a_rule_that_begins_is_heard() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let motion = home.add_entity(entity("binary_sensor", "1", "Motion"), None)?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "2", "Lamp"), control)?;
+    for (id, alias) in [
+        ("1", Some("Akşam ışığı")),
+        ("Hall 2", None),
+        ("3", Some("…")),
+    ] {
+        let mut config = rule(id, &motion, "turn_on", &json!({ "entity_id": lamp }))?;
+        config.alias = alias.map(str::to_owned);
+        home.automations().add(config)?;
+    }
+    let (tell, mut heard) = unbounded_channel();
+    let _listening = home.bus().async_listen_dyn(
+        "automation_triggered",
+        Arc::new(move |event: &Event| {
+            let _ = tell.send(event.data.clone());
+        }),
+    );
+    pass(&home, &motion)?;
+    for (name, entity_id) in [
+        ("Akşam ışığı", "automation.aksam_isigi"),
+        ("Hall 2", "automation.hall_2"),
+        ("…", "automation.automation_3"),
+    ] {
+        let expected = json!({ "name": name, "entity_id": entity_id });
+        assert_eq!(within(heard.recv()).await?, Some(expected));
+        assert_eq!(within(asked.recv()).await?, Some(ON));
     }
     Ok(())
 }
