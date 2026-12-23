@@ -70,9 +70,9 @@ state of a button is when it was pressed last from here.
 A command changes the state when the access point says so, and not before. A
 command that fails is the error of the call. For each thing one command is on
 its way at a time, and only the newest one waits behind it. One that has no
-answer after ten seconds has failed. Several stops of a
-blind within three seconds are one, because to a blind that stands still a stop
-is one step of the slats.
+answer after ten seconds has failed. Several stops of a blind within three
+seconds are one, because to a blind that stands still a stop is one step of the
+slats.
 
 ## The connection
 

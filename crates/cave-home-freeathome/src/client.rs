@@ -80,7 +80,14 @@ impl FreeAtHomeClient {
     pub fn new(config: ClientConfig, certificate: &Arc<AccessPointCertificate>) -> Result<Self> {
         if !config.has_address() {
             let host = without_sign_in(config.host());
-            return Err(FreeAtHomeError::Config(format!("`{host}` is no address")));
+            return Err(FreeAtHomeError::Config(if config.host().contains('@') {
+                format!(
+                    "the name and the password have no place in the address `{host}`: they are \
+                     settings of their own"
+                )
+            } else {
+                format!("`{host}` is no address")
+            }));
         }
         let failed = |e: rustls::Error| FreeAtHomeError::Config(e.to_string());
         let http = reqwest::Client::builder()
@@ -316,6 +323,9 @@ async fn read(mut response: reqwest::Response) -> Result<String> {
         return Err(FreeAtHomeError::Auth(format!(
             "SysAP rejected credentials ({status})"
         )));
+    }
+    if status.is_server_error() {
+        return Err(FreeAtHomeError::Failed(format!("SysAP returned {status}")));
     }
     if !status.is_success() {
         return Err(FreeAtHomeError::Refused(format!("SysAP returned {status}")));
