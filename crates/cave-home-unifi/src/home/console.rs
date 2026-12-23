@@ -11,6 +11,7 @@ use crate::error::{Result, UnifiError};
 use crate::tls::{ConsoleCertificate, Fingerprint};
 use crate::transport::ReqwestTransport;
 use crate::ws::{TungsteniteConnector, WsConnection, WsConnector, WsRequest};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,6 +57,12 @@ impl Gate {
             self.memory.remember_certificate(&self.address, certificate);
         }
         self.keep();
+    }
+
+    /// The file in which its certificate is remembered, `None` if a person has
+    /// given it.
+    pub fn file(&self) -> Option<PathBuf> {
+        (!self.is_given).then(|| self.memory.path().to_owned())
     }
 
     /// Write what is new without holding up anybody.

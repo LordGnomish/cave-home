@@ -69,8 +69,9 @@ pub struct Report {
     /// Where the console is, as the household has written it.
     pub address: String,
     pub certificate: Arc<ConsoleCertificate>,
-    /// The file with the certificate that was remembered.
-    pub file: PathBuf,
+    /// The file with the certificate that was remembered. `None` if it stands in
+    /// the settings.
+    pub file: Option<PathBuf>,
     pub status: watch::Sender<LineStatus>,
     trouble: Option<Trouble>,
     /// What the log has said last.
@@ -82,7 +83,7 @@ impl Report {
         application: Application,
         address: String,
         certificate: Arc<ConsoleCertificate>,
-        file: PathBuf,
+        file: Option<PathBuf>,
     ) -> Self {
         Self {
             application,
@@ -165,13 +166,21 @@ impl Report {
                 "your UniFi console at `{address}` wants to be left alone for a while, because \
                  there were too many attempts to sign in; your home tries again later"
             ),
-            Trouble::OtherCertificate(found) => format!(
-                "the console at `{address}` cannot show that it is your UniFi console: its \
-                 certificate is another one than before, so your home does not talk to it. If you \
-                 have replaced it or set it up anew, delete the file `{}` and start your home \
-                 again. The new certificate has the fingerprint {found}",
-                self.file.display()
-            ),
+            Trouble::OtherCertificate(found) => {
+                let (than, then) = self.file.as_ref().map_or_else(
+                    || {
+                        let then = "write the fingerprint of the new one there";
+                        ("the one in the settings of your home", then.to_owned())
+                    },
+                    |file| ("before", format!("delete the file `{}`", file.display())),
+                );
+                format!(
+                    "the console at `{address}` cannot show that it is your UniFi console: its \
+                     certificate is another one than {than}, so your home does not talk to it. If \
+                     you have replaced it or set it up anew, {then} and start your home again. The \
+                     new certificate has the fingerprint {found}"
+                )
+            }
             Trouble::NotAllowed => format!(
                 "the name or the key that your home has for your UniFi console at `{address}` may \
                  not use {name}, so your home does not know {missing}; allow it in the settings of \

@@ -295,7 +295,6 @@ struct Start {
     runtime: Handle,
     stop: watch::Receiver<bool>,
     address: String,
-    memory: Arc<Memory>,
     lines: Vec<JoinHandle<()>>,
 }
 
@@ -312,7 +311,7 @@ impl Start {
             application,
             self.address.clone(),
             gate.certificate.clone(),
-            self.memory.path().to_owned(),
+            gate.file(),
         );
         let status = report.status.subscribe();
         let line = Line {
@@ -343,7 +342,6 @@ impl Unifi {
             runtime: Handle::current(),
             stop: stopped.clone(),
             address: config.address.clone(),
-            memory: memory.clone(),
             lines: Vec::new(),
         };
         let hands = Hands::new(start.runtime.clone(), stopped);
