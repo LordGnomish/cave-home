@@ -95,9 +95,6 @@ async fn a_door_is_opened_for_a_moment() -> TestResult {
         until_it_is(home, OPENING, "off").await?;
     }
     assert_eq!(state(home, "lock.cellar_door").as_deref(), Some("locked"));
-    let refused = call(home, "lock.lock", LOCK, json!({})).await;
-    let refused = refused.err().ok_or("it was locked")?.to_string();
-    assert!(refused.contains("locks by itself"), "{refused}");
 
     // The home shows what the console says, not what somebody wants.
     *mind.obeys.lock() = false;
@@ -112,6 +109,25 @@ async fn a_door_is_opened_for_a_moment() -> TestResult {
     let nobody = home.services().call("lock", "unlock", None, None, false);
     assert!(nobody.await.is_err());
     assert_eq!(mind.asked("/api/v1/developer/doors/door-2/unlock"), []);
+    house.stop().await
+}
+
+/// Somebody goes to bed and has the home lock all doors. They are locked, so
+/// that is as it was wanted.
+#[tokio::test]
+async fn to_lock_what_is_locked_is_no_mistake() -> TestResult {
+    let house = doors().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    for whom in ["all", LOCK] {
+        call(home, "lock.lock", whom, json!({})).await?;
+    }
+    assert_eq!(mind.asked("/api/v1/developer/doors/"), []);
+    // One that is open cannot be locked from afar, and nobody is to think so.
+    mind.door("door-1", &json!({"lock": "unlocked"}));
+    until_it_is(home, LOCK, "unlocked").await?;
+    let refused = call(home, "lock.lock", LOCK, json!({})).await;
+    let refused = refused.err().ok_or("it was locked")?.to_string();
+    assert!(refused.contains("locks by itself"), "{refused}");
     house.stop().await
 }
 
