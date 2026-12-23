@@ -42,8 +42,8 @@ pub struct Model {
     /// Tokens are numbered: only the last ones are good.
     pub tokens: u32,
     pub is_signed_out: bool,
-    /// Whether every token that was handed out is good, as with several accounts.
-    pub has_many_accounts: bool,
+    /// Those from this one on are good as well, as with several accounts.
+    pub good_from: Option<u32>,
     /// The one that came with the last question.
     pub last_access: String,
     /// What it says instead of handing out tokens (RFC 6749, 5.2).
@@ -197,7 +197,7 @@ pub fn winter() -> Model {
         status: "Online",
         tokens: 0,
         is_signed_out: false,
-        has_many_accounts: false,
+        good_from: None,
         last_access: String::new(),
         token_error: None,
         token_requests: 0,
@@ -433,7 +433,8 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
     }
     let number = access.and_then(|access| access.strip_prefix("access-")?.parse().ok());
     let is_good = number.is_some_and(|number: u32| {
-        number == model.tokens || (model.has_many_accounts && number < model.tokens)
+        number == model.tokens
+            || (model.good_from.is_some_and(|first| number >= first) && number < model.tokens)
     });
     access
         .unwrap_or_default()

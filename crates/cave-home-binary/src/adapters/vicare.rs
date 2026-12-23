@@ -69,8 +69,7 @@ impl Adapter for HeatPump {
             "tr" => Lang::Tr,
             _ => Lang::En,
         };
-        // What the file says now about this one thing counts, whatever is wrong with
-        // the rest: a no is not to become the yes of last year.
+        // A no counts at the next start, whatever is wrong with the rest.
         if reading.has(SECTION) && !reading.says_yes(SECTION, AGREED) {
             reading.without(SECTION, &NoMaker::NobodyAgreed.to_string());
             return None;
@@ -193,7 +192,8 @@ pub fn forget_the_account(folder: &Path) -> Result<(), String> {
     for file in files.map(Some).chain([None]) {
         maker.token_file = file.filter(|file| !file.as_os_str().is_empty());
         // One that stays is no reason for the others to stay.
-        forgotten = forgotten.and(maker.sign_out(folder));
+        let this_one = maker.sign_out(folder);
+        forgotten = forgotten.and(this_one);
     }
     forgotten.map_err(|error| match error.kind() {
         ErrorKind::PermissionDenied => for_its_user(folder),

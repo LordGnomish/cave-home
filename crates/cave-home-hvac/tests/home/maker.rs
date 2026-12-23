@@ -1157,7 +1157,7 @@ async fn a_fault_of_the_maker_does_not_end_the_sign_in() -> TestResult {
 async fn whoever_signs_in_again_counts_at_once() -> TestResult {
     let (hub, portal) = signed_in().await?;
     hub.until_it_is(HOT_WATER, "50").await?;
-    portal.with(|model| model.has_many_accounts = true);
+    portal.with(|model| model.good_from = Some(1));
     let access = |model: &crate::portal::Model| model.last_access.clone();
     assert_eq!(portal.with(|model| access(model)), "access-1");
     sign_in(&hub, &portal).await?;
@@ -1195,5 +1195,26 @@ async fn the_rooms_get_a_few_degrees_warmer_at_most() -> TestResult {
             Err(other) => return Err(other.into()),
         }
     }
+    hub.stop().await
+}
+
+/// The disk is full. What is in the file is worth nothing any more then, and what
+/// the home knows goes on.
+#[tokio::test]
+async fn new_tokens_that_cannot_be_saved_count_all_the_same() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    let path = hub.scratch.path().join(TOKENS);
+    let mut tokens: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    tokens["until"] = json!(0);
+    std::fs::write(&path, tokens.to_string())?;
+    let in_the_way = hub.scratch.path().join(format!(".{TOKENS}.unfinished"));
+    std::fs::create_dir(in_the_way)?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    portal.with(|model| model.set("heating.dhw.temperature.main", "value", json!(51)));
+    hub.until_it_is(HOT_WATER, "51").await?;
+    assert_eq!(portal.with(|model| model.token_requests), 2);
     hub.stop().await
 }
