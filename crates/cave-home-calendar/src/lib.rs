@@ -72,6 +72,7 @@
 pub mod agenda;
 pub mod date;
 pub mod event;
+pub mod feed;
 pub mod ical;
 pub mod label;
 mod num;
