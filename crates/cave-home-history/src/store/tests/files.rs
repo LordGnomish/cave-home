@@ -260,9 +260,16 @@ fn a_damaged_block_costs_itself_and_a_damaged_index_the_file() -> TestResult {
         Segment::open(&disk, name),
         Err(Unreadable::Damaged)
     ));
-    // The version is the two bytes after the first four, and a newer one is no damage.
+    // The version is the two bytes after the first four, and a newer one is
+    // no damage; one that is not what it says in the next two is.
     let mut newer = whole;
-    newer[4] = 2;
+    newer[4] ^= 0x40;
+    disk.put(name, &newer);
+    assert!(matches!(
+        Segment::open(&disk, name),
+        Err(Unreadable::Damaged)
+    ));
+    newer[6] ^= 0x40;
     disk.put(name, &newer);
     assert!(matches!(Segment::open(&disk, name), Err(Unreadable::Newer)));
     Ok(())

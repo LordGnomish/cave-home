@@ -6,7 +6,7 @@
 use super::bits::{ByteReader, ByteWriter};
 use super::coding::{decode_states, decode_windows, encode_states, encode_windows};
 use super::disk::{Disk, Input, Output};
-use super::log::{UNFINISHED, VERSION, texts};
+use super::log::{UNFINISHED, is_newer, texts, version};
 use super::value::{Description, Entry, Value};
 use super::window::{Standing, Window};
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The first and the last bytes of a segment.
 const MAGIC: [u8; 4] = *b"CHHS";
-/// The magic, the version and two bytes of nothing.
+/// The magic and the version.
 const HEADER: usize = 8;
 /// Where the index begins, how long it is, its checksum and the magic.
 const TRAILER: usize = 20;
@@ -233,8 +233,7 @@ impl<'a> SegmentWriter<'a> {
         let out = disk.create(&format!("{UNFINISHED}{}", about.number))?;
         let mut buffer = Vec::with_capacity(CHUNK);
         buffer.extend(MAGIC);
-        buffer.extend(VERSION.to_le_bytes());
-        buffer.extend([0; 2]);
+        buffer.extend(version());
         Ok(Self {
             disk,
             out,
@@ -407,11 +406,11 @@ impl Segment {
         let file = disk.open(name)?;
         let mut header = [0; HEADER];
         header.copy_from_slice(&file.read_at(0, HEADER)?);
-        let [a, b, c, d, low, high, _, _] = header;
+        let [a, b, c, d, version @ ..] = header;
         if [a, b, c, d] != MAGIC {
             return Err(Unreadable::Damaged);
         }
-        if u16::from_le_bytes([low, high]) > VERSION {
+        if is_newer(version).ok_or(Unreadable::Damaged)? {
             return Err(Unreadable::Newer);
         }
         let end = size

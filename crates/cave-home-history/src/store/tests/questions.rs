@@ -209,18 +209,16 @@ fn a_line_has_no_more_points_than_it_may() -> TestResult {
 #[test]
 fn a_line_has_a_gap_where_nothing_is_known() -> TestResult {
     let id = "sensor.bath";
-    let minutes = [(0, "20"), (60, ""), (120, "22"), (150, "unavailable")];
+    let minutes = [(0, "20"), (60, ""), (180, "22"), (210, "unavailable")];
     let changes = minutes.map(|(minute, state)| change(id, START + minute * 60_000, state));
     let now = START + 4 * HOUR;
     let history = home(&changes, now)?;
-    for most in [100, 4] {
+    // The states themselves, and a point for each half hour.
+    for most in [100, 5] {
         let line = history.line(id, START, now, most);
-        let means = line.iter().map(|p| p.value.map(|v| v.mean));
-        assert_eq!(
-            means.collect::<Vec<_>>(),
-            [Some(20.0), None, Some(22.0), None],
-            "{most}"
-        );
+        let mut means: Vec<_> = line.iter().map(|p| p.value.map(|v| v.mean)).collect();
+        means.dedup();
+        assert_eq!(means, [Some(20.0), None, Some(22.0), None], "{most}");
     }
     Ok(())
 }

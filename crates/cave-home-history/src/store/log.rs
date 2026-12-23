@@ -16,8 +16,8 @@ pub const VERSION: u16 = 1;
 
 /// The first bytes of a log.
 const MAGIC: [u8; 4] = *b"CHHL";
-/// The magic, the version, two bytes of nothing, the number of the file and
-/// the checksum of all that.
+/// The magic, the version, the number of the file and the checksum of all
+/// that.
 const HEADER: usize = 20;
 /// The first bytes of a record.
 const MARK: [u8; 2] = [0xCA, 0x5E];
@@ -50,6 +50,20 @@ pub enum Op {
     /// The clock was wrong: every state in this log and in those from the
     /// number `first` on was so many milliseconds later.
     Shift { first: u64, by: i64 },
+}
+
+/// The version as every file has it after its first four bytes, whatever the
+/// version: the number, and the number with every bit turned round. So a
+/// version that is damaged is not taken for a newer one.
+pub fn version() -> [u8; 4] {
+    let [a, b] = VERSION.to_le_bytes();
+    [a, b, !a, !b]
+}
+
+/// Whether a file with these bytes was written by a newer version of the
+/// program, `None` if they are no version.
+pub fn is_newer([a, b, c, d]: [u8; 4]) -> Option<bool> {
+    ([!a, !b] == [c, d]).then(|| u16::from_le_bytes([a, b]) > VERSION)
 }
 
 /// What the records of a log say, each with its number.
@@ -255,7 +269,7 @@ pub fn log_name(number: u64) -> String {
 fn header(number: u64) -> [u8; HEADER] {
     let mut header = [0; HEADER];
     header[..4].copy_from_slice(&MAGIC);
-    header[4..6].copy_from_slice(&VERSION.to_le_bytes());
+    header[4..8].copy_from_slice(&version());
     header[8..16].copy_from_slice(&number.to_le_bytes());
     let sum = crc32fast::hash(&header[..16]);
     header[16..].copy_from_slice(&sum.to_le_bytes());
@@ -450,10 +464,9 @@ fn read_header(content: &[u8]) -> std::result::Result<u64, Reading> {
     if magic != MAGIC {
         return Err(Reading::Damaged);
     }
-    if u16::from_le_bytes(version) > VERSION {
+    if is_newer(version) == Some(true) {
         return Err(Reading::Newer);
     }
-    bytes.bytes(2);
     let number = bytes.array().map(u64::from_le_bytes);
     let number = number.ok_or(Reading::Damaged)?;
     if content.get(..HEADER) == Some(&header(number)) {

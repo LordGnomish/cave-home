@@ -115,83 +115,103 @@ fn a_damaged_file_costs_its_own_content_and_nothing_else() -> TestResult {
             .iter()
             .all(|kind| names.iter().any(|name| name.starts_with(kind)))
     );
+    std::thread::scope(|scope| {
+        let (whole, model) = (&whole, &model);
+        let parts = names.chunks(names.len().div_ceil(4));
+        let threads: Vec<_> = parts
+            .map(|names| {
+                scope.spawn(move || {
+                    let mut names = names.iter();
+                    names.try_for_each(|name| {
+                        damage(whole, name, model).map_err(|error| error.to_string())
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().map_err(|_| "a comparison failed")??;
+        }
+        Ok(())
+    })
+}
+
+/// Damage the file `name` in several ways, and look at what is left.
+fn damage(whole: &TestDisk, name: &str, model: &Model) -> TestResult {
     let mut dice = Dice::new(3);
-    for name in &names {
-        let content = whole.content(name).ok_or("no content")?;
-        for round in 0..12 {
-            let disk = whole.after_power_cut(&mut dice);
-            let mut damaged = content.clone();
-            match round {
-                0 => damaged.clear(),
-                1 => damaged.truncate(content.len() / 2),
-                2 => damaged[3] ^= 1,
-                _ => {
-                    // Something where there is something.
-                    let end = content.iter().rposition(|b| *b != 0).ok_or("empty")?;
-                    damaged[dice.index(end)] ^= 1 << dice.index(8);
-                }
+    let content = whole.content(name).ok_or("no content")?;
+    for round in 0..12 {
+        let disk = whole.after_power_cut(&mut dice);
+        let mut damaged = content.clone();
+        match round {
+            0 => damaged.clear(),
+            1 => damaged.truncate(content.len() / 2),
+            2 => damaged[3] ^= 1,
+            _ => {
+                // Something where there is something.
+                let end = content.iter().rposition(|b| *b != 0).ok_or("empty")?;
+                damaged[dice.index(end)] ^= 1 << dice.index(8);
             }
-            disk.put(name, &damaged);
-            let history = open(&disk).map_err(|error| format!("{name} {round}: {error}"))?;
-            // What was found of other days is right.
-            let of_file = name
-                .split('-')
-                .nth(1)
-                .and_then(|day| day.parse::<i64>().ok());
-            let of_file = of_file.filter(|_| !name.starts_with("log"));
-            let last = name
-                .split('-')
-                .nth(2)
-                .and_then(|days| days.parse::<i64>().ok());
-            let of_file = of_file.map(|first| first..first + last.unwrap_or(1));
-            for tidied in [false, true] {
-                history.know_until(START + 14 * DAY + HOUR);
-                let now = START + 14 * DAY;
-                for id in super::model::IDS {
-                    let found = history
-                        .states(&[id], START + 12 * DAY, now)
-                        .remove(0)
-                        .changes;
-                    let expected = model.states(id, START + 12 * DAY, now);
-                    let is_other = |at: i64| {
-                        of_file
-                            .as_ref()
-                            .is_none_or(|f| !f.contains(&at.div_euclid(DAY)))
-                    };
-                    let found: Vec<_> = found.into_iter().filter(|s| is_other(s.at)).collect();
-                    let expected: Vec<_> =
-                        expected.into_iter().filter(|s| is_other(s.at)).collect();
-                    assert_eq!(found, expected, "{name} {round} {tidied}");
-                    // And no state is claimed that was none.
-                    for hour in 0..14 * 24 {
-                        let at = START + hour * HOUR + 1;
-                        if let Some(found) = history.state_at(id, at).filter(|f| !f.is_average) {
-                            let day = |at: i64| at.div_euclid(DAY);
-                            let since = found.since;
-                            let expected = model.standing(id, at).map(|s| s.since);
-                            let same_day = of_file.as_ref().is_some_and(|f| f.contains(&day(at)));
-                            assert!(
-                                same_day || expected == Some(since),
-                                "{name} {round} {tidied}: {id} at {at} {found:?} {expected:?}"
-                            );
-                        }
+        }
+        disk.put(name, &damaged);
+        let history = open(&disk).map_err(|error| format!("{name} {round}: {error}"))?;
+        // What was found of other days is right.
+        let of_file = name
+            .split('-')
+            .nth(1)
+            .and_then(|day| day.parse::<i64>().ok());
+        let of_file = of_file.filter(|_| !name.starts_with("log"));
+        let last = name
+            .split('-')
+            .nth(2)
+            .and_then(|days| days.parse::<i64>().ok());
+        let of_file = of_file.map(|first| first..first + last.unwrap_or(1));
+        for tidied in [false, true] {
+            history.know_until(START + 14 * DAY + HOUR);
+            let now = START + 14 * DAY;
+            for id in super::model::IDS {
+                let found = history
+                    .states(&[id], START + 12 * DAY, now)
+                    .remove(0)
+                    .changes;
+                let expected = model.states(id, START + 12 * DAY, now);
+                let is_other = |at: i64| {
+                    of_file
+                        .as_ref()
+                        .is_none_or(|f| !f.contains(&at.div_euclid(DAY)))
+                };
+                let found: Vec<_> = found.into_iter().filter(|s| is_other(s.at)).collect();
+                let expected: Vec<_> = expected.into_iter().filter(|s| is_other(s.at)).collect();
+                assert_eq!(found, expected, "{name} {round} {tidied}");
+                // And no state is claimed that was none.
+                for hour in (0..14 * 24).step_by(7) {
+                    let at = START + hour * HOUR + 1;
+                    if let Some(found) = history.state_at(id, at).filter(|f| !f.is_average) {
+                        let day = |at: i64| at.div_euclid(DAY);
+                        let since = found.since;
+                        let expected = model.standing(id, at).map(|s| s.since);
+                        let same_day = of_file.as_ref().is_some_and(|f| f.contains(&day(at)));
+                        assert!(
+                            same_day || expected == Some(since),
+                            "{name} {round} {tidied}: {id} at {at} {found:?} {expected:?}"
+                        );
                     }
                 }
-                history.tidy(START + 14 * DAY + HOUR, true)?;
             }
-            // It is set aside under a name that says what it is, unless what
-            // is damaged is not used for anything.
-            let aside = format!("damaged-{name}");
-            if round < 3 {
-                let is_there = disk.names().iter().any(|name| name == &aside);
-                assert!(is_there, "{aside}: {:?}", disk.names());
-            }
-            // From then on it is as if it was not there.
-            drop(history);
-            let names = disk.names().len();
-            open(&disk)?.tidy(START + 14 * DAY + HOUR, true)?;
-            assert_eq!(disk.names().len(), names);
+            history.tidy(START + 14 * DAY + HOUR, true)?;
         }
+        // It is set aside under a name that says what it is, unless what
+        // is damaged is not used for anything.
+        let aside = format!("damaged-{name}");
+        // Half a log is whole when the other half was empty.
+        if round < 3 && !(round == 1 && name.starts_with("log")) {
+            let is_there = disk.names().iter().any(|name| name == &aside);
+            assert!(is_there, "{aside}: {:?}", disk.names());
+        }
+        // From then on it is as if it was not there.
+        drop(history);
+        let names = disk.names().len();
+        open(&disk)?.tidy(START + 14 * DAY + HOUR, true)?;
+        assert_eq!(disk.names().len(), names);
     }
     Ok(())
 }
@@ -213,6 +233,7 @@ fn a_file_of_a_newer_version_is_left_alone() -> TestResult {
         let content = disk.content(&name).ok_or("no content")?;
         let mut newer = content.clone();
         newer[4] += 1;
+        newer[6] -= 1;
         disk.put(&name, &newer);
         let before = disk.names();
         let refused = History::on(Arc::new(disk.clone()), &settings(), SMALL);

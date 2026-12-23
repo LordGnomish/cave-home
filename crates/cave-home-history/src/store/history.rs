@@ -217,9 +217,11 @@ impl History {
             let (entity, number) = (&change.entity_id, log.number());
             let at = change.at.clamp(0, LATEST);
             let known = view.entities.get(entity).map(|(_, known)| known.clone());
-            let new = change.description.as_ref();
-            if let Some(new) = new.filter(|new| Some(*new) != known.as_ref()) {
-                view.describe(entity, at, new);
+            // Every entity has a description, if only an empty one.
+            let new = change.description.clone();
+            let new = new.or_else(|| known.is_none().then(Arc::default));
+            if let Some(new) = new.filter(|new| Some(new) != known.as_ref()) {
+                view.describe(entity, at, &new);
                 view.hot.describe(entity, at, new.clone(), number);
                 log.tell(Op::Describe {
                     entity: entity.clone(),
