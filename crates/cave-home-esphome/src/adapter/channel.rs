@@ -52,6 +52,8 @@ pub struct Channel<S> {
     used: usize,
     /// `None` if the connection is plain.
     cipher: Option<Box<TransportState>>,
+    /// Whether half of a message may be on its way.
+    is_cut_off: bool,
 }
 
 /// What a device says about itself before it knows whether the other side has
@@ -95,6 +97,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
             inbox: Vec::new(),
             used: 0,
             cipher: None,
+            is_cut_off: false,
         };
         if let Some(key) = key {
             channel.make_keys(key, check).await?;
@@ -170,9 +173,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Channel<S> {
         self.write(&bytes).await
     }
 
+    /// Whether a [`send`](Self::send) was dropped before it was done.
+    pub const fn is_cut_off(&self) -> bool {
+        self.is_cut_off
+    }
+
     async fn write(&mut self, bytes: &[u8]) -> Result<(), Trouble> {
+        self.is_cut_off = true;
         match timeout(PATIENCE, self.stream.write_all(bytes)).await {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) => {
+                self.is_cut_off = false;
+                Ok(())
+            }
             Ok(Err(_)) => Err(Trouble::Closed),
             Err(_) => Err(Trouble::Silent),
         }

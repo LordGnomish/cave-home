@@ -26,8 +26,19 @@ pub struct Contents {
     pub steps: Option<(usize, Torn)>,
     /// The disk takes nothing.
     pub is_broken: bool,
+    /// So many bytes fit on it.
+    pub capacity: Option<usize>,
+    /// It tells how much room is left.
+    pub says_its_room: bool,
     /// The file cannot be read either.
     pub is_unreadable: bool,
+    /// So many times reading the file ends with an error after some bytes.
+    pub misread: usize,
+    /// So many times a new file takes its place, and the disk says that something
+    /// has gone wrong.
+    pub misreports: usize,
+    /// How often a new file was begun.
+    pub begun: usize,
     /// How often something was brought to the disk, and how many bytes.
     pub writes: usize,
     pub bytes: usize,
@@ -73,7 +84,24 @@ impl Card {
     }
 }
 
+/// A place on the card that cannot be read.
+struct Bad;
+
+impl Read for Bad {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the card does not answer"))
+    }
+}
+
 impl Contents {
+    /// How much room there is, apart from `other` bytes that are in none of the
+    /// files at the moment.
+    fn room(&self, other: usize) -> Option<usize> {
+        let files = [&self.file, &self.new, &self.aside].into_iter().flatten();
+        let taken: usize = files.map(Vec::len).sum();
+        Some(self.capacity?.saturating_sub(taken + other))
+    }
+
     /// Take one step, if there is still power.
     fn step(&mut self) -> io::Result<()> {
         if self.is_broken {
@@ -94,6 +122,9 @@ impl Contents {
         if self.is_broken {
             // A disk that is full takes some of it.
             file.extend_from_slice(&bytes[..bytes.len() / 2]);
+            return (file, Err(io::Error::from(io::ErrorKind::StorageFull)));
+        }
+        if self.room(file.len()).is_some_and(|room| bytes.len() > room) {
             return (file, Err(io::Error::from(io::ErrorKind::StorageFull)));
         }
         self.bytes += bytes.len();
@@ -118,18 +149,42 @@ impl Contents {
 }
 
 impl Disk for Card {
+    fn room(&self) -> Option<u64> {
+        let contents = self.contents();
+        let room = contents.room(0).filter(|_| contents.says_its_room);
+        drop(contents);
+        room.and_then(|room| u64::try_from(room).ok())
+    }
+
     fn name(&self) -> String {
         "card/messages".to_owned()
     }
 
     fn read(&mut self) -> io::Result<Option<Box<dyn Read + '_>>> {
-        let contents = self.contents();
+        let mut contents = self.contents();
         if contents.is_unreadable {
             return Err(io::Error::other("the card does not answer"));
         }
         let file = contents.file.clone();
+        let is_misread = contents.misread > 0;
+        contents.misread = contents.misread.saturating_sub(1);
         drop(contents);
-        Ok(file.map(|file| Box::new(io::Cursor::new(file)) as Box<dyn Read>))
+        Ok(file.map(|mut file| {
+            if is_misread {
+                file.truncate(2000);
+                return Box::new(io::Cursor::new(file).chain(Bad)) as Box<dyn Read>;
+            }
+            Box::new(io::Cursor::new(file))
+        }))
+    }
+
+    fn keep(&mut self) -> io::Result<String> {
+        let mut contents = self.contents();
+        contents.step()?;
+        let file = contents.file.clone();
+        contents.aside = file;
+        drop(contents);
+        Ok("card/messages.unreadable".to_owned())
     }
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -148,6 +203,7 @@ impl Disk for Card {
         let mut contents = self.contents();
         contents.step()?;
         contents.new = Some(Vec::new());
+        contents.begun += 1;
         drop(contents);
         Ok(())
     }
@@ -157,7 +213,10 @@ impl Disk for Card {
         let new = contents.new.take();
         let new = new.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let (new, result) = contents.write(new, bytes);
-        contents.new = Some(new);
+        // One that is of no use does not take the room.
+        if result.is_ok() || contents.capacity.is_none() {
+            contents.new = Some(new);
+        }
         result
     }
 
@@ -166,6 +225,10 @@ impl Disk for Card {
         contents.step()?;
         contents.file = contents.new.take();
         contents.writes += 1;
+        if contents.misreports > 0 {
+            contents.misreports -= 1;
+            return Err(io::Error::other("the card does not answer"));
+        }
         contents.step()
     }
 

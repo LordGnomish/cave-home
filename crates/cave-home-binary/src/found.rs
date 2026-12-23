@@ -145,6 +145,7 @@ fn told(error: &FinderError, folder: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cave_home_finder::Step;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -234,11 +235,23 @@ mod tests {
     /// Whoever writes the line as it is has a file without a mistake.
     #[test]
     fn the_line_for_the_settings_is_all_right() -> TestResult {
-        let home = Home::new(&device("knx_gateway", 30, "Office", "new"))?;
-        let said = answer(&home.0, &Wanted::List)?;
-        let line = said.split('`').nth(1).ok_or("no line")?;
+        let all = [
+            device("knx_gateway", 30, "Office", "new"),
+            device("esp_home", 31, "Boiler", "new"),
+            device("esp_home", 32, "Garage", "new"),
+        ];
+        let home = Home::new(&all.join(","))?;
+        let notices = notices(&home.0)?.unwrap_or_default();
+        let lines: Vec<String> = notices
+            .into_iter()
+            .filter_map(|notice| match notice.step {
+                Step::Line(line) => Some(line + "\n"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 3);
         let settings = home.0.join("configuration.yaml");
-        std::fs::write(&settings, format!("{line}\n"))?;
+        std::fs::write(&settings, lines.concat())?;
         for path in [&home.0, &settings] {
             let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
             std::fs::set_permissions(path, mode)?;

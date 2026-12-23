@@ -116,10 +116,35 @@ fn step(found: &Found, options: &str) -> Step {
             Step::Command(format!("sudo cave-home hue pair {ip}{options}"))
         }
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
+        (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         _ => Step::NotYet,
     }
 }
+
+/// The section for one device. Its name is behind that of the section, so that
+/// there can be one for each device.
+fn esphome(found: &Found, ip: IpAddr) -> String {
+    let port = match &found.place {
+        Place::Network(addresses) => addresses.iter().map(SocketAddr::port).next(),
+        Place::Stick(_) => None,
+    };
+    // The usual one need not be there.
+    let port = port.filter(|port| ![0, 6053].contains(port));
+    let port = port.map_or_else(String::new, |port| format!(", port: {port}"));
+    let key = if found.details.contains_key("needs_key") {
+        format!(", encryption: {{key: {KEY}}}")
+    } else {
+        String::new()
+    };
+    // One without a hardware address goes by its name, which can be anything.
+    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
+    let name: String = found.unique_id.chars().map(plain).collect();
+    format!("esphome {name}: {{host: {ip}{port}{key}}}")
+}
+
+/// Stands for the key of a device, which only its owner knows.
+const KEY: &str = "KEY";
 
 const BY_COMMAND: [&str; 3] = [
     "to take it in, type `{}` on your hub",
@@ -131,6 +156,14 @@ const BY_A_LINE: [&str; 3] = [
     "schreib `{}` in die Datei configuration.yaml auf deinem Hub und starte ihn neu, um es \
      aufzunehmen",
     "evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz ve hub'ını yeniden başlat",
+];
+const WITH_A_KEY: [&str; 3] = [
+    "to take it in, write `{}` into configuration.yaml on your hub, with the key from the \
+     settings of the device in place of KEY, and start your hub again",
+    "schreib `{}` in die Datei configuration.yaml auf deinem Hub, mit dem Schlüssel aus den \
+     Einstellungen des Geräts anstelle von KEY, und starte ihn neu, um es aufzunehmen",
+    "evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz, KEY yerine cihazın \
+     ayarlarındaki anahtarı koy ve hub'ını yeniden başlat",
 ];
 const AT_THE_DEVICE: [&str; 3] = [
     "to take it in, open its settings at {} and enter your hub there",
@@ -163,6 +196,7 @@ fn sentence(found: &Found, step: &Step, language: Language) -> String {
         (Standing::AtHome, _) => (AT_HOME, ""),
         (Standing::Ignored, _) => (IGNORED, ""),
         (_, Step::Command(command)) => (BY_COMMAND, command.as_str()),
+        (_, Step::Line(line)) if line.contains(KEY) => (WITH_A_KEY, line.as_str()),
         (_, Step::Line(line)) => (BY_A_LINE, line.as_str()),
         (_, Step::AtDevice(address)) => (AT_THE_DEVICE, address.as_str()),
         (_, Step::NotYet) => (NOT_YET, WHAT_IT_CAN),
@@ -225,6 +259,26 @@ mod tests {
         );
         assert!(todo(Kind::Wled, "").contains("cannot take it in yet"));
         assert!(todo(Kind::Printer, "").contains("only sees it"));
+    }
+
+    #[test]
+    fn a_device_with_esphome_has_a_section_of_its_own_and_perhaps_a_key() {
+        let mut device = Found {
+            unique_id: "02005eaa0003".to_owned(),
+            ..found(Kind::EspHome, &["192.0.2.31:6053"])
+        };
+        let step = |device: &Found| Notice::of(device, Language::English, "").step;
+        let expected = "esphome 02005eaa0003: {host: 192.0.2.31}";
+        assert_eq!(step(&device), Step::Line(expected.to_owned()));
+        device.place = Place::Network(vec![SocketAddr::from(([192, 0, 2, 31], 6054))]);
+        device.details = BTreeMap::from([("needs_key".to_owned(), "yes".to_owned())]);
+        let expected =
+            "esphome 02005eaa0003: {host: 192.0.2.31, port: 6054, encryption: {key: KEY}}";
+        assert_eq!(step(&device), Step::Line(expected.to_owned()));
+        let todo = Notice::of(&device, Language::English, "").todo;
+        assert!(todo.contains("in place of KEY"), "{todo}");
+        device.unique_id = "a: #1".to_owned();
+        assert!(matches!(step(&device), Step::Line(line) if line.starts_with("esphome a___1: {")));
     }
 
     #[test]
@@ -307,6 +361,7 @@ mod tests {
         let sentences = [
             BY_COMMAND,
             BY_A_LINE,
+            WITH_A_KEY,
             AT_THE_DEVICE,
             NOT_YET,
             ONLY_SEEN,

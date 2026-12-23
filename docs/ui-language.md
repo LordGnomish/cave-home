@@ -108,6 +108,14 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … not at home | Dışarıda | Away | Unterwegs |
 | Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
+| Room: heading of its devices, for a screen reader | Cihazlar | Devices | Geräte |
+| Room without a device | Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç. | There is nothing in this room yet. Open a device and choose the room there. | In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum. |
+| Room or home: button for all lights | Tüm ışıkları kapat | All lights off | Alle Lichter aus |
+| Room or home: button for all blinds | Tüm panjurları indir | All blinds down | Alle Rollläden runter |
+| … behind it, before the names of doors, windows and what has not said what it is | Bunlar da kapansın mı? | Close these too? | Das auch schließen? |
+| … the same where nothing has said that it is a blind | Bunlar kapansın mı? | Close these? | Das schließen? |
+| … the answer that leaves them alone | Hayır, yalnızca panjurlar | No, only the blinds | Nein, nur die Rollläden |
+| … the answer that closes them as well | Evet, hepsini kapat | Yes, close everything | Ja, alles schließen |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |
 | First device, step 1 | Cihazı, örneğin bir lambayı, Wi-Fi ağına bağla. Nasıl yapılacağı kılavuzunda yazar. | Connect the device, a lamp for example, to your Wi-Fi. Its instructions say how. | Verbinde das Gerät, zum Beispiel eine Lampe, mit deinem WLAN. Wie das geht, steht in seiner Anleitung. |
 | First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
@@ -120,20 +128,85 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Page hears from the hub again | Evinle yeniden bağlantı kuruldu. | Connected to your home again. | Wieder mit deinem Zuhause verbunden. |
 | Button or sign-in did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
+| Links at the top of a page: to the home and to the room | Geri | Back | Zurück |
+| Device: since when it is as it is | Son değişiklik: {} | Last change: {} | Letzte Änderung: {} |
+| … before the time: the day before today | dün | yesterday | gestern |
+| … before the time: the month | Ocak | January | Januar |
+| … | Şubat | February | Februar |
+| … | Mart | March | März |
+| … | Nisan | April | April |
+| … | Mayıs | May | Mai |
+| … | Haziran | June | Juni |
+| … | Temmuz | July | Juli |
+| … | Ağustos | August | August |
+| … | Eylül | September | September |
+| … | Ekim | October | Oktober |
+| … | Kasım | November | November |
+| … | Aralık | December | Dezember |
+| Light: slider | Parlaklık | Brightness | Helligkeit |
+| … button at its left end | Daha karanlık | Darker | Dunkler |
+| … button at its right end | Daha aydınlık | Brighter | Heller |
+| Light: slider from warm to cold | Beyaz ışık | White light | Weißes Licht |
+| … its left end | Sıcak | Warm | Warm |
+| … its right end | Soğuk | Cold | Kalt |
+| … button at its left end | Daha sıcak | Warmer | Wärmer |
+| … button at its right end | Daha soğuk | Colder | Kälter |
+| Light: it shows a warm white | Sıcak beyaz | Warm white | Warmweiß |
+| … a white, also as one of the colours | Beyaz | White | Weiß |
+| … a cold white | Soğuk beyaz | Cold white | Kaltweiß |
+| Light: above its colours | Renk | Colour | Farbe |
+| … a colour | Kırmızı | Red | Rot |
+| … | Turuncu | Orange | Orange |
+| … | Sarı | Yellow | Gelb |
+| … | Yeşil | Green | Grün |
+| … | Turkuaz | Turquoise | Türkis |
+| … | Mavi | Blue | Blau |
+| … | Mor | Purple | Lila |
+| … | Pembe | Pink | Pink |
+| … field for all other colours | Başka bir renk | Another colour | Andere Farbe |
+| Light: list of its effects | Efekt | Effect | Effekt |
+| … while it plays none | Bir efekt seç | Choose an effect | Effekt wählen |
+| Blind or door: slider | Ne kadar açık | How far open | Wie weit offen |
+| … button at its left end | Biraz kapat | Close a little | Etwas schließen |
+| … button at its right end | Biraz aç | Open a little | Etwas öffnen |
+| Blind or door: button | Durdur | Stop | Stopp |
+| Blind: its slats | Lameller | Slats | Lamellen |
+| Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
+| Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
+| Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
+| … field for the room | Oda | Room | Raum |
+| … in place of a room | Oda yok | No room | Kein Raum |
+| … field for a room there is not yet | Ya da yeni bir oda | Or a new room | Oder ein neuer Raum |
+| … whether the rest of the device goes there too | Aynı cihazdan olan her şey birlikte gelsin | Take everything from this device along | Alles vom selben Gerät mitnehmen |
+| … button | Kaydet | Save | Speichern |
+| Room: opens the form for its name | Odanın adını değiştir | Rename this room | Raum umbenennen |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Sign-in: the browser has not sent back the cookie of the page | Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir telefonda veya bilgisayarda aç. | That did not work. Try again. If it happens again, open this page in another app, or on another phone or computer. | Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese Seite mit einer anderen App oder auf einem anderen Handy oder Computer. |
+| Sign-out: heading, link at the end of the home | Çıkış yap | Sign out | Abmelden |
+| … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
+| … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |
+| … below the buttons | Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
 | Form no longer valid | Bu sayfa çok uzun süre açık kaldı | This page was open for too long | Diese Seite war zu lange offen |
 | … what to do | Hiçbir şey değişmedi. Ana sayfaya dön ve düğmeye yeniden bas. | Nothing was changed. Go back to your home and press the button again. | Es wurde nichts geändert. Geh zurück zu deinem Zuhause und drücke den Knopf noch einmal. |
+| … what to do, on that page itself | Hiçbir şey değişmedi. Yeniden dene. | Nothing was changed. Try again. | Es wurde nichts geändert. Versuche es noch einmal. |
 | Device was removed | Bu cihaz artık evinde değil | This device is no longer in your home | Dieses Gerät ist nicht mehr in deinem Zuhause |
 | … what to do | Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle. | Go back to your home. If you still use the device, add it again. | Geh zurück zu deinem Zuhause. Wenn du das Gerät noch benutzt, füge es neu hinzu. |
+| … what to do, on a page about something else | Hâlâ kullanıyorsan onu yeniden ekle. | If you still use it, add it again. | Wenn du es noch benutzt, füge es neu hinzu. |
 | Device did not take the command | Cihaz yanıt vermiyor | The device is not responding | Das Gerät antwortet nicht |
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
+| All lights or blinds: one of them did not take the command | Bazı cihazlar yanıt vermedi | Not everything has responded | Nicht alles hat geantwortet |
+| … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
+| Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
+| … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
+| Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
+| Room: a name without a letter or a digit | Odanın adında harf ya da rakam olmalı | A room needs a name with letters or digits | Ein Raum braucht einen Namen mit Buchstaben oder Ziffern |
+| … what to do, for both | Hiçbir şey değişmedi. Başka bir ad yaz. | Nothing was changed. Write another name. | Es wurde nichts geändert. Schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
 
@@ -246,6 +319,7 @@ What to do with it, behind what it is and where:
 | ------- | ------- | ------ |
 | evine eklemek için hub'ında `{}` yaz | to take it in, type `{}` on your hub | gib auf deinem Hub `{}` ein, um es aufzunehmen |
 | evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz ve hub'ını yeniden başlat | to take it in, write `{}` into configuration.yaml on your hub, and start your hub again | schreib `{}` in die Datei configuration.yaml auf deinem Hub und starte ihn neu, um es aufzunehmen |
+| evine eklemek için hub'ındaki configuration.yaml dosyasına `{}` yaz, KEY yerine cihazın ayarlarındaki anahtarı koy ve hub'ını yeniden başlat | to take it in, write `{}` into configuration.yaml on your hub, with the key from the settings of the device in place of KEY, and start your hub again | schreib `{}` in die Datei configuration.yaml auf deinem Hub, mit dem Schlüssel aus den Einstellungen des Geräts anstelle von KEY, und starte ihn neu, um es aufzunehmen |
 | evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
 | hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
 | yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |

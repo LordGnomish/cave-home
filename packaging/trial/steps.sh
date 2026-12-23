@@ -119,7 +119,7 @@ sign_in() {
 
 # What the page says about the device $1, which is on it once.
 tile() {
-    phone "$(page)/" | tr -d '\n' | sed 's/<div class="tile/\n&/g' | grep --fixed-strings ">$1</h3>" \
+    phone "$(page)/" | tr -d '\n' | sed 's/<div class="tile/\n&/g' | grep --fixed-strings ">$1</a></h3>" \
         | sed 's/.*<p class="status" dir="auto">\([^<]*\)<.*/\1/'
 }
 tile_says() { [ "$(tile "$1" | sort -u)" = "$2" ]; }

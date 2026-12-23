@@ -133,7 +133,8 @@ async fn a_bridge_of_ones_own_is_described_in_a_table() -> TestResult {
     hub.call("switch.turn_off", "switch.cellar_extra_heat", json!({}))
         .await?;
     let heard = box_.next().await.ok_or("the broker has ended")?;
-    assert_eq!(&heard.payload[..], b"none");
+    // What somebody has chosen last, though the box has never said so.
+    assert_eq!(&heard.payload[..], b"must");
     hub.stop().await
 }
 
