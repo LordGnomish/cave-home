@@ -67,6 +67,7 @@ pub struct Interview {
     asked: BTreeMap<Question, Asked>,
     answered: BTreeSet<Question>,
     given_up: BTreeSet<Question>,
+    has_asked_once_more: bool,
     /// Whether two devices have answered.
     pub has_two_devices: bool,
 }
@@ -115,6 +116,16 @@ impl Interview {
     /// Until when the answer to it is waited for, `None` if it was not asked.
     pub fn waits_until(&self, question: Question) -> Option<Instant> {
         self.asked.get(&question).map(|asked| asked.until)
+    }
+
+    /// Whether to ask a question that has its answer once more, for somebody
+    /// else to hear it too: once, and not if it was asked often enough before.
+    /// No answer is waited for.
+    pub fn asks_once_more(&mut self, question: Question) -> bool {
+        let times = self.asked.get(&question).map_or(0, |asked| asked.times);
+        let asks = self.is_answered(question) && !self.has_asked_once_more && times < ATTEMPTS;
+        self.has_asked_once_more |= asks;
+        asks
     }
 
     pub fn note_answers(&mut self, questions: &[Question]) {

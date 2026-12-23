@@ -72,7 +72,7 @@ spec = "Rules, AWS-IoT, openHAB `INFO1`; Templates, Modules: model and firmware 
 ours = "src/report.rs::Report"
 
 [[mapped]]
-spec = "What to ask a device: documented commands that change nothing, one at a time, with growing pauses and a limit"
+spec = "What to ask a device: documented commands that change nothing, one at a time, with growing pauses and a limit; at the end once more who is there. What the broker has kept is no answer"
 ours = "src/question.rs + src/device.rs::Device::{next_question,next_question_at}"
 
 [[mapped]]

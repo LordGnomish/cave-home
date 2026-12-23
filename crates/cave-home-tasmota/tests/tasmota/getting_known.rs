@@ -49,14 +49,18 @@ const REPORT: Message = (
     r#"{"Uptime":"0T00:05:00","POWER":"OFF","Dimmer":40}"#,
 );
 
-/// Everything a hub asks a simple lamp, in this order, and the answers.
-const INTERVIEW: [(Message, Message); 5] = [
+/// Everything a hub asks a simple lamp, in this order, and the answers. At the
+/// end it asks once more who is there.
+const INTERVIEW: [(Message, Message); 6] = [
     (ASK_ADDRESS, ADDRESS),
     (ASK_DEVICE_NAME, DEVICE_NAME),
     (ASK_STATUS, STATUS),
     (ASK_STATE, STATE),
     (ASK_FIRMWARE, FIRMWARE),
+    WHO_ELSE,
 ];
+
+const WHO_ELSE: (Message, Message) = (ASK_ADDRESS, ADDRESS);
 
 fn asked((topic, payload): Message) -> (String, String) {
     (topic.to_owned(), payload.to_owned())
@@ -116,6 +120,7 @@ fn a_device_is_not_asked_for_what_it_has_said_by_itself() -> TestResult {
     )?;
     hub.hears(REPORT.0, REPORT.1)?;
     go_through(&mut hub, &INTERVIEW[..3])?;
+    go_through(&mut hub, &[WHO_ELSE])?;
     assert_eq!(hub.asks(), None);
     Ok(())
 }
@@ -195,11 +200,12 @@ fn there_is_no_next_question_when_everything_is_said_or_nobody_is_there() -> Tes
     let mut hub = Hub::new("lamp")?;
     assert_eq!(hub.pause(), None, "nothing is known of it");
     hub.hears("tele/lamp/LWT", "Online")?;
-    for (question, answer) in INTERVIEW {
-        assert_eq!(hub.asks(), Some(asked(question)));
+    for (question, answer) in &INTERVIEW[..5] {
+        assert_eq!(hub.asks(), Some(asked(*question)));
         assert_eq!(hub.pause(), Some(SECOND));
         hub.hears(answer.0, answer.1)?;
     }
+    go_through(&mut hub, &[WHO_ELSE])?;
     assert_eq!(hub.asks(), None);
     assert_eq!(hub.pause(), None, "it has said everything");
 
@@ -290,6 +296,7 @@ fn a_device_with_several_outputs_is_asked_for_the_names_it_has_not_said() -> Tes
                 ("stat/lamp/RESULT", r#"{"FriendlyName4":"Hall"}"#),
             ),
             (ASK_FIRMWARE, FIRMWARE),
+            WHO_ELSE,
         ],
     )?;
     assert_eq!(hub.asks(), None);
@@ -328,6 +335,7 @@ fn a_device_that_says_all_names_at_once_is_not_asked_for_them() -> TestResult {
                 ),
             ),
             (ASK_FIRMWARE, FIRMWARE),
+            WHO_ELSE,
         ],
     )?;
     assert_eq!(hub.asks(), None);
@@ -352,6 +360,7 @@ fn a_device_with_other_words_for_on_and_off_is_asked_for_them() -> TestResult {
                 ("stat/lamp/RESULT", r#"{"StateText2":"AN"}"#),
             ),
             (ASK_FIRMWARE, FIRMWARE),
+            WHO_ELSE,
         ],
     )?;
     assert_eq!(hub.outputs(), [(1, Some(true))]);
@@ -376,7 +385,7 @@ fn the_model_of_a_device_with_a_template_is_the_name_of_the_template() -> TestRe
     );
     let mut interview = INTERVIEW.to_vec();
     interview[2].1 = with_template;
-    interview.push((("cmnd/lamp/Template", ""), template));
+    interview.insert(5, (("cmnd/lamp/Template", ""), template));
     let mut hub = Hub::with_online("lamp")?;
     go_through(&mut hub, &interview)?;
     assert_eq!(hub.device.model(), Some("Kitchen board"));
@@ -386,6 +395,7 @@ fn the_model_of_a_device_with_a_template_is_the_name_of_the_template() -> TestRe
     let mut hub = Hub::with_online("lamp")?;
     hub.hears("tele/lamp/INFO1", r#"{"Module":"Desk lamp"}"#)?;
     go_through(&mut hub, &interview[..5])?;
+    go_through(&mut hub, &[WHO_ELSE])?;
     assert_eq!(hub.asks(), None);
     assert_eq!(hub.device.model(), Some("Desk lamp"));
 
@@ -501,7 +511,7 @@ fn a_device_that_has_not_said_who_it_is_is_asked_anew_with_its_next_report() -> 
 
 #[test]
 fn a_device_whose_address_is_of_no_use_is_not_asked_for_it_for_ever() -> TestResult {
-    let mut interview = INTERVIEW.to_vec();
+    let mut interview = INTERVIEW[..5].to_vec();
     interview[0].1 = (
         "stat/lamp/STATUS5",
         r#"{"StatusNET":{"Mac":"00:00:00:00:00:00"}}"#,
@@ -537,7 +547,8 @@ fn another_device_at_the_same_topic_is_a_new_one() -> TestResult {
     assert_eq!(hub.outputs(), []);
     assert_eq!(hub.device.light(), None);
 
-    go_through(&mut hub, &INTERVIEW[1..])?;
+    go_through(&mut hub, &INTERVIEW[1..5])?;
+    go_through(&mut hub, &[(ASK_ADDRESS, OTHER_ADDRESS)])?;
     assert!(hub.device.is_ready());
     assert_eq!(hub.asks(), None);
     Ok(())
@@ -549,7 +560,7 @@ fn what_a_new_device_said_before_its_address_is_asked_again() -> TestResult {
     hub.hears("tele/lamp/LWT", "Online")?;
     hub.hears("tele/lamp/STATE", r#"{"POWER1":"ON","POWER2":"ON"}"#)?;
     hub.hears(OTHER_ADDRESS.0, OTHER_ADDRESS.1)?;
-    go_through(&mut hub, &INTERVIEW[1..])?;
+    go_through(&mut hub, &INTERVIEW[1..5])?;
     assert_eq!(hub.outputs(), [(1, Some(false))]);
     Ok(())
 }
@@ -638,12 +649,6 @@ fn who_else_is_there_is_asked_once_and_not_more_often_than_anything_else() -> Te
     }
     go_through(&mut hub, &INTERVIEW[..5])?;
     assert!(asks_into_silence(&mut hub, 3600).is_empty());
-
-    // One that does not say who it is, is not asked again for that.
-    let mut hub = Hub::with_online("lamp")?;
-    asks_into_silence(&mut hub, 64);
-    go_through(&mut hub, &INTERVIEW[2..5])?;
-    assert!(asks_into_silence(&mut hub, 3600).is_empty());
     Ok(())
 }
 
@@ -706,6 +711,47 @@ fn what_was_kept_only_fills_gaps() -> TestResult {
     hub.finds("stat/lamp/RESULT", r#"{"DeviceName":"Old name"}"#)?;
     assert_eq!(hub.outputs(), [(1, Some(false)), (2, Some(false))]);
     assert_eq!(hub.device.name(), Some("Reading lamp"));
+    Ok(())
+}
+
+#[test]
+fn a_device_is_asked_for_names_and_words_that_were_kept() -> TestResult {
+    let mut hub = Hub::with_online("lamp")?;
+    for (topic, payload) in [
+        (
+            "stat/lamp/STATUS",
+            r#"{"Status":{"FriendlyName":["Table","Old name"]}}"#,
+        ),
+        ("stat/lamp/RESULT", r#"{"StateText1":"ZU"}"#),
+        ("stat/lamp/RESULT", r#"{"StateText2":"AUF"}"#),
+    ] {
+        hub.finds(topic, payload)?;
+    }
+    hub.hears("tele/lamp/STATE", r#"{"POWER1":"AUF","POWER2":"ZU"}"#)?;
+    go_through(
+        &mut hub,
+        &[
+            (ASK_ADDRESS, ADDRESS),
+            (ASK_DEVICE_NAME, DEVICE_NAME),
+            (ASK_STATUS, STATUS),
+            (
+                ("cmnd/lamp/FriendlyName2", ""),
+                ("stat/lamp/RESULT", r#"{"FriendlyName2":"Sofa"}"#),
+            ),
+            (
+                ("cmnd/lamp/StateText1", ""),
+                ("stat/lamp/RESULT", r#"{"StateText1":"ZU"}"#),
+            ),
+            (
+                ("cmnd/lamp/StateText2", ""),
+                ("stat/lamp/RESULT", r#"{"StateText2":"AUF"}"#),
+            ),
+            (ASK_FIRMWARE, FIRMWARE),
+            WHO_ELSE,
+        ],
+    )?;
+    assert_eq!(hub.device.output_name(output(2)?), Some("Sofa"));
+    assert_eq!(hub.outputs(), [(1, Some(true)), (2, Some(false))]);
     Ok(())
 }
 
