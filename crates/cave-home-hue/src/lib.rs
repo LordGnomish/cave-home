@@ -51,8 +51,12 @@
 pub mod bridge;
 pub mod discovery;
 pub mod errors;
+#[cfg(feature = "runtime")]
+pub mod home;
 pub mod metrics;
 mod num;
+#[cfg(feature = "runtime")]
+pub mod tls;
 pub mod util;
 pub mod v1;
 pub mod v2;

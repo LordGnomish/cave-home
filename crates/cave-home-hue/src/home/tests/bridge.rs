@@ -232,12 +232,11 @@ impl Inner {
                 (200, json!([{"success": {"username": KEY}}]).to_string())
             }
             ("POST", "/api") => {
-                let error = json!({"type": 101, "address": "", "description": "link button not pressed"});
+                let error =
+                    json!({"type": 101, "address": "", "description": "link button not pressed"});
                 (200, json!([{"error": error}]).to_string())
             }
-            (_, path) if manners.old && path.starts_with("/clip/") => {
-                (404, "not found".to_owned())
-            }
+            (_, path) if manners.old && path.starts_with("/clip/") => (404, "not found".to_owned()),
             _ if !self.knows(request) => (403, "forbidden".to_owned()),
             ("GET", "/clip/v2/resource") => {
                 tokio::time::sleep(manners.delay).await;
@@ -258,14 +257,22 @@ impl Inner {
                 }
                 self.obey(path, &request.body, !manners.silent)
             }
-            _ => (404, json!({"errors": [{"description": "Not Found"}], "data": []}).to_string()),
+            _ => (
+                404,
+                json!({"errors": [{"description": "Not Found"}], "data": []}).to_string(),
+            ),
         }
     }
 
     /// Do what a command says, as a bridge does it: say yes first and tell
     /// everybody afterwards. A group is all of its lamps.
     fn obey(&self, path: &str, body: &Value, aloud: bool) -> Answer {
-        let nothing = || (404, json!({"errors": [{"description": "Not Found"}]}).to_string());
+        let nothing = || {
+            (
+                404,
+                json!({"errors": [{"description": "Not Found"}]}).to_string(),
+            )
+        };
         let Some((kind, id)) = path
             .strip_prefix("/clip/v2/resource/")
             .and_then(|path| path.split_once('/'))
@@ -291,7 +298,10 @@ impl Inner {
             change["type"] = json!(kind);
             let _ = self.change("update", &json!([change]), aloud);
         }
-        (200, json!({"errors": [], "data": [{"rid": id, "rtype": kind}]}).to_string())
+        (
+            200,
+            json!({"errors": [], "data": [{"rid": id, "rtype": kind}]}).to_string(),
+        )
     }
 
     fn change(&self, kind: &str, data: &Value, aloud: bool) -> Result<(), TestError> {
@@ -309,15 +319,16 @@ impl Inner {
                     *resource = now.clone();
                 }
             }
-            resources.retain(|resource| {
-                !applied.deleted.iter().any(|id| resource["id"] == json!(id))
-            });
+            resources
+                .retain(|resource| !applied.deleted.iter().any(|id| resource["id"] == json!(id)));
             if known.kind == EventType::ResourceAdded {
                 resources.extend(known.data);
             }
         }
         if aloud {
-            let _ = self.events.send(format!("id: 1:0\ndata: {}\n\n", json!([event])));
+            let _ = self
+                .events
+                .send(format!("id: 1:0\ndata: {}\n\n", json!([event])));
         }
         Ok(())
     }
@@ -347,7 +358,9 @@ fn lamps_of(known: &Resources, group: &str) -> Vec<String> {
     let children: Vec<&Value> = children.into_iter().flatten().map(|c| &c["rid"]).collect();
     known
         .of_type("light")
-        .filter(|(id, lamp)| children.contains(&&json!(id)) || children.contains(&&lamp["owner"]["rid"]))
+        .filter(|(id, lamp)| {
+            children.contains(&&json!(id)) || children.contains(&&lamp["owner"]["rid"])
+        })
         .map(|(id, _)| id.to_owned())
         .collect()
 }

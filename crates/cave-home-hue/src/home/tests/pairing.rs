@@ -89,7 +89,13 @@ async fn what_is_no_bridge_or_an_old_one_is_told_from_a_bridge() -> TestResult {
     assert!(matches!(refused, Err(PairingError::TooOld)), "{refused:?}");
 
     bridge.goes_away().await;
-    for host in [&bridge.host(), "", "no address/at all", "a@b", "192.0.2.1?x"] {
+    for host in [
+        &bridge.host(),
+        "",
+        "no address/at all",
+        "a@b",
+        "192.0.2.1?x",
+    ] {
         let refused = within(PairedBridge::pair(folder.path(), host)).await?;
         assert!(
             matches!(refused, Err(PairingError::NotFound)),
@@ -113,7 +119,10 @@ async fn another_device_at_the_address_gets_no_key() -> TestResult {
     let before = bridge.seen().len();
     let (transport, certificate) = paired.transport()?;
     let refused = within(transport.get("resource")).await?;
-    assert!(matches!(refused, Err(HueError::Transport(_))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(HueError::Transport(_))),
+        "{refused:?}"
+    );
     assert!(certificate.is_other());
     assert_eq!(bridge.seen().len(), before);
     Ok(())
