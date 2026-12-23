@@ -129,6 +129,10 @@ async fn blinds_locks_and_thermostats_have_services() -> TestResult {
     house
         .until(|house| house.attribute(climate, "temperature") == json!(23.5))
         .await?;
+    let hot = json!({"entity_id": climate, "temperature": 101});
+    let error = house.call("matter.set_temperature", hot).await;
+    let error = error.err().ok_or("nobody was told")?.to_string();
+    assert!(error.contains("takes -50 to 100"), "{error}");
     let off = json!({"entity_id": climate, "hvac_mode": "off"});
     house.call("matter.set_hvac_mode", off).await?;
     house.is(climate, "off").await?;

@@ -296,21 +296,34 @@ async fn a_lamp_takes_its_time() -> TestResult {
     Ok(())
 }
 
+/// A device whose numbers are those of a lamp with a mistake.
+fn flawed() -> TestResult<Memory> {
+    let mut memory = Memory::new(4488, 514)?;
+    for (name, value) in [(8, "1.0"), (10, "1.0.0")] {
+        memory
+            .attributes
+            .insert(at(0, 0x28, name), Value::from(value));
+    }
+    Ok(memory)
+}
+
+/// `memory` with the lamp of [`Memory::lamp`] in it.
+fn with_lamp(mut memory: Memory, types: &[u32]) -> TestResult<Memory> {
+    memory = memory.with(1, types, []);
+    let lamp = Memory::lamp()?.attributes;
+    let lamp = lamp
+        .into_iter()
+        .filter(|(one, _)| one.endpoint == 1 && one.cluster != 0x1D);
+    memory.attributes.extend(lamp);
+    Ok(memory)
+}
+
 /// Some lamps do not get to the end when they are given time (`light.py`,
 /// `TRANSITION_BLOCKLIST`). They get none, and say that they need none.
 #[tokio::test]
 async fn a_lamp_with_a_known_mistake_changes_at_once() -> TestResult {
-    let mut memory = Memory::new(4488, 514)?;
-    memory.attributes.extend(Memory::lamp()?.attributes);
-    for (name, value) in [
-        (2, Value::from(4488_u16)),
-        (4, Value::from(514_u16)),
-        (8, Value::from("1.0")),
-        (10, Value::from("1.0.0")),
-    ] {
-        memory.attributes.insert(at(0, 0x28, name), value);
-    }
-    let (house, lamp) = House::with(memory).await?;
+    let memory = with_lamp(flawed()?, &[0x010D])?;
+    let (house, lamp) = House::with(memory.clone()).await?;
     let id = "light.example_lamp";
     let features = |house: &House| house.attribute(id, "supported_features");
     assert_eq!(features(&house), serde_json::json!(0));
@@ -323,5 +336,70 @@ async fn a_lamp_with_a_known_mistake_changes_at_once() -> TestResult {
     assert_eq!(last(&lamp), Some((8, 4, vec![254, 0, 0, 0])));
     let (house, _lamp) = House::with(Memory::lamp()?).await?;
     assert_eq!(features(&house), serde_json::json!(32));
+    // With other versions of its parts it is as good as any.
+    for (name, version) in [(8, "1.1"), (10, "1.0.1")] {
+        let mut memory = memory.clone();
+        memory
+            .attributes
+            .insert(at(0, 0x28, name), Value::from(version));
+        let (house, _lamp) = House::with(memory).await?;
+        assert_eq!(features(&house), serde_json::json!(32), "{version}");
+    }
+    // The mistake of a bridge is none of the lamps behind it.
+    let mut bridge = with_lamp(flawed()?, &[0x010D, 0x0013])?;
+    let name = Value::from("Example Lamp");
+    bridge.attributes.insert(at(1, 0x39, 5), name);
+    let (house, _bridge) = House::with(bridge).await?;
+    assert_eq!(features(&house), serde_json::json!(32));
+    Ok(())
+}
+
+/// It may have a brightness that does nothing, and a blind may not know where
+/// it is.
+#[tokio::test]
+async fn what_can_only_be_switched_is_only_switched() -> TestResult {
+    let simple = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x0100],
+        [(6, 0, Value::Bool(false)), (8, 0, Value::from(254_u8))],
+    );
+    let (house, lamp) = House::with(simple).await?;
+    let id = "light.example_lamp";
+    assert_eq!(
+        house.attribute(id, "supported_features"),
+        serde_json::json!(0)
+    );
+    let bright = Asked::TurnOn(TurnOn {
+        brightness: NonZeroU8::new(9),
+        ..TurnOn::default()
+    });
+    house.matter.ask(id, bright).await?;
+    assert_eq!(last(&lamp), Some((6, 1, vec![])));
+
+    let blind = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x0202],
+        [
+            (0x102, 0, Value::from(8_u8)),
+            (0x102, 10, Value::from(0_u8)),
+            (
+                0x102,
+                0xFFF9,
+                Value::Array([0_u8, 1, 2].map(Value::from).into()),
+            ),
+        ],
+    );
+    let (house, blind) = House::with(blind).await?;
+    let id = "cover.example_lamp";
+    assert_eq!(
+        house.attribute(id, "supported_features"),
+        serde_json::json!(11)
+    );
+    let half = Percent::new(50).ok_or("more than all of it")?;
+    for wish in [Cover::Position(half), Cover::TiltPosition(half)] {
+        let asked = house.matter.ask(id, Asked::Cover(wish)).await;
+        assert_eq!(asked, Err(cave_home_hub::ControlError::NotSupported));
+    }
+    assert_eq!(last(&blind), None);
     Ok(())
 }

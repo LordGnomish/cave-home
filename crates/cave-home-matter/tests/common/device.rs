@@ -53,6 +53,7 @@ pub const fn at(endpoint: u16, cluster: u32, attribute: u32) -> Attribute {
 }
 
 /// What a device keeps when it is without power.
+#[derive(Clone)]
 pub struct Memory {
     pub attributes: BTreeMap<Attribute, Value>,
     product: Arc<Product>,
