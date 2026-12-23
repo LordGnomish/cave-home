@@ -63,11 +63,13 @@
 //! assert_eq!(State::from_json(&json).expect("decode"), light);
 //! ```
 
+pub mod change;
 pub mod color;
 pub mod command;
 pub mod effect;
 pub mod json;
 pub mod label;
+pub mod message;
 pub mod segment;
 pub mod state;
 

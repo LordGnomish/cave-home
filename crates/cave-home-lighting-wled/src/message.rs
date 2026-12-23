@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a light strip says.
+//!
+//! Its answers and the messages it sends by itself have the same form
+//! (<https://kno.wled.ge/interfaces/json-api/>,
+//! <https://kno.wled.ge/interfaces/websocket/>). Whatever is in them has come
+//! over the network: a number beyond its limits becomes the limit, a text
+//! becomes one short line, and what is missing and not needed is `None`.
+//!
+//! [`State`](crate::State) is the same state for somebody who works one out
+//! and writes it. This is for somebody who hears it: it has the white, the
+//! names and the playlist, and tells what a device has not said from a
+//! default.
+
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The highest number a preset can have.
+const LAST_PRESET: u64 = 250;
+
+/// As many parts a strip can have at most, on the largest devices.
+const MOST_PARTS: usize = 64;
+
+/// How many characters of a name are kept.
+const LONGEST: usize = 64;
+
+/// The names a device has for effects it does not have.
+const NOT_THERE: [&str; 2] = ["RSVD", "-"];
+
+/// An answer of a device, or something it says by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Message {
+    /// How it is, or what it is, or both.
+    Report(Box<Report>),
+    /// It has done what it was asked for.
+    Done,
+    /// It has not.
+    Refused,
+    /// Nothing that means anything here.
+    Unknown,
+}
+
+/// What a device says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub strip: Option<Strip>,
+    pub info: Option<Info>,
+}
+
+/// How a strip is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Strip {
+    pub on: bool,
+    /// The one it has, or had when it was on last.
+    pub brightness: u8,
+    /// The preset it shows.
+    pub preset: Option<u8>,
+    /// The playlist it goes through.
+    pub playlist: Option<u8>,
+    /// Its parts, which WLED calls segments, by their numbers.
+    pub parts: BTreeMap<u8, Part>,
+}
+
+/// How a part of a strip is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    /// What the household calls it.
+    pub name: Option<String>,
+    pub on: bool,
+    /// Its own one. What the eye sees is that together with the brightness of
+    /// the strip.
+    pub brightness: u8,
+    /// Its first color: red, green, blue and white.
+    pub color: Option<[u8; 4]>,
+    pub effect: u8,
+    pub palette: u8,
+    pub speed: u8,
+    pub intensity: u8,
+    /// How cold its white is: from 0 to 255, or in Kelvin if it is more.
+    pub temperature: Option<u16>,
+}
+
+/// What a device is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Info {
+    /// The address of its hardware, in small letters: `00005e005301`.
+    pub mac: String,
+    /// What the household calls it; empty if it has no name.
+    pub name: String,
+    pub version: Option<String>,
+    pub brand: Option<String>,
+    pub product: Option<String>,
+    pub hardware: Option<String>,
+    /// Whether it tells of changes by itself, over a WebSocket.
+    pub pushes: bool,
+    /// When its presets were changed last.
+    pub presets_changed: Option<u64>,
+    /// Another one means that its effects may be others.
+    pub effects_version: String,
+    /// Another one means that its palettes may be others.
+    pub palettes_version: String,
+    each: Vec<Abilities>,
+    all: Abilities,
+}
+
+/// What a part of a strip can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Abilities {
+    pub color: bool,
+    pub white: bool,
+    /// The white can be warm and cold.
+    pub temperature: bool,
+}
+
+impl Abilities {
+    /// The abilities that a device calls `bits`.
+    #[must_use]
+    pub const fn of(bits: u8) -> Self {
+        Self {
+            color: bits & 1 != 0,
+            white: bits & 2 != 0,
+            temperature: bits & 4 != 0,
+        }
+    }
+}
+
+impl Message {
+    /// What `text` says.
+    #[must_use]
+    pub fn read(text: &[u8]) -> Self {
+        let Ok(Value::Object(fields)) = serde_json::from_slice(text) else {
+            return Self::Unknown;
+        };
+        // A state can come alone or next to what the device is.
+        let strip = fields.get("state").and_then(Value::as_object);
+        let strip = Strip::read(strip.unwrap_or(&fields));
+        let info = fields.get("info").and_then(Value::as_object);
+        let info = info.and_then(Info::read);
+        if strip.is_some() || info.is_some() {
+            Self::Report(Box::new(Report { strip, info }))
+        } else if fields.get("success") == Some(&Value::Bool(true)) {
+            Self::Done
+        } else if fields.contains_key("error") {
+            Self::Refused
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+impl Strip {
+    fn read(fields: &Map<String, Value>) -> Option<Self> {
+        let id = |name| {
+            let id = fields.get(name)?.as_u64()?;
+            u8::try_from(id)
+                .ok()
+                .filter(|_| (1..=LAST_PRESET).contains(&id))
+        };
+        let parts = match fields.get("seg") {
+            Some(Value::Array(parts)) => parts.as_slice(),
+            Some(one @ Value::Object(_)) => std::slice::from_ref(one),
+            _ => &[],
+        };
+        let mut read = BTreeMap::new();
+        for (place, part) in parts.iter().enumerate().take(MOST_PARTS) {
+            if let Some((id, part)) = part.as_object().and_then(|part| Part::read(part, place)) {
+                read.entry(id).or_insert(part);
+            }
+        }
+        Some(Self {
+            on: fields.get("on")?.as_bool()?,
+            brightness: byte(fields.get("bri")?)?,
+            preset: id("ps"),
+            playlist: id("pl"),
+            parts: read,
+        })
+    }
+}
+
+impl Part {
+    /// The part in `fields`, which is number `place` in the list, with its
+    /// number. `None` for one that has no lights.
+    fn read(fields: &Map<String, Value>, place: usize) -> Option<(u8, Self)> {
+        let id = match fields.get("id") {
+            Some(id) => usize::try_from(id.as_u64()?).ok()?,
+            None => place,
+        };
+        let id = u8::try_from(id).ok().filter(|_| id < MOST_PARTS)?;
+        let light = |name| fields.get(name).and_then(Value::as_u64);
+        let ends = light("start").zip(light("stop"));
+        if ends.is_some_and(|(start, stop)| stop <= start) {
+            return None;
+        }
+        let value = |name, default| fields.get(name).and_then(byte).unwrap_or(default);
+        let color = fields.get("col").and_then(|colors| {
+            let color = colors.get(0)?.as_array()?;
+            let mut bytes = [0; 4];
+            for (byte_of, value) in bytes.iter_mut().zip(color) {
+                *byte_of = byte(value).unwrap_or(0);
+            }
+            Some(bytes)
+        });
+        let part = Self {
+            name: fields.get("n").and_then(line),
+            on: fields.get("on").and_then(Value::as_bool).unwrap_or(true),
+            brightness: value("bri", u8::MAX),
+            color,
+            effect: value("fx", 0),
+            palette: value("pal", 0),
+            speed: value("sx", 0),
+            intensity: value("ix", 0),
+            temperature: fields.get("cct").and_then(whole),
+        };
+        Some((id, part))
+    }
+}
+
+impl Info {
+    fn read(fields: &Map<String, Value>) -> Option<Self> {
+        let text = |name| fields.get(name).and_then(line);
+        let mac = fields.get("mac")?.as_str()?.replace(':', "");
+        if mac.len() != 12 || !mac.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        let leds = fields.get("leds");
+        let led = |name| leds.and_then(|leds| leds.get(name));
+        let all = led("lc").and_then(byte).unwrap_or_else(|| {
+            let has_white = led("rgbw") == Some(&Value::Bool(true));
+            if has_white { 3 } else { 1 }
+        });
+        let each = led("seglc").and_then(Value::as_array);
+        // As it is written: it is only compared.
+        let version = |count| {
+            let part = |name| fields.get(name).unwrap_or(&Value::Null);
+            format!("{} {} {}", part("ver"), part("vid"), part(count))
+        };
+        Some(Self {
+            mac: mac.to_ascii_lowercase(),
+            name: text("name").unwrap_or_default(),
+            version: text("ver"),
+            brand: text("brand"),
+            product: text("product"),
+            hardware: text("arch"),
+            pushes: fields
+                .get("ws")
+                .is_some_and(|clients| clients.as_u64().is_some()),
+            presets_changed: fields
+                .get("fs")
+                .and_then(|files| files.get("pmt")?.as_u64()),
+            effects_version: version("fxcount"),
+            palettes_version: version("palcount"),
+            each: each
+                .into_iter()
+                .flatten()
+                .take(MOST_PARTS)
+                .map(|bits| Abilities::of(byte(bits).unwrap_or(0)))
+                .collect(),
+            all: Abilities::of(all),
+        })
+    }
+
+    /// What the part `id` can show.
+    #[must_use]
+    pub fn abilities(&self, id: u8) -> Abilities {
+        self.each.get(usize::from(id)).copied().unwrap_or(self.all)
+    }
+}
+
+/// Things of a device that have a number and a name: its effects, its
+/// palettes, its presets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Names(BTreeMap<u8, String>);
+
+impl Names {
+    /// The effects or palettes in `text`: a list, in which each one has its
+    /// place for a number.
+    #[must_use]
+    pub fn read(text: &[u8]) -> Option<Self> {
+        let Ok(Value::Array(names)) = serde_json::from_slice(text) else {
+            return None;
+        };
+        let names = (0..=u8::MAX).zip(&names).filter_map(|(id, name)| {
+            let name = line(name)?;
+            (!NOT_THERE.contains(&&*name)).then_some((id, name))
+        });
+        Some(Self(names.collect()))
+    }
+
+    /// The names to choose from, each of them once, in the order of their
+    /// numbers.
+    #[must_use]
+    pub fn list(&self) -> Vec<&str> {
+        let mut seen = BTreeSet::new();
+        let names = self.0.values().map(String::as_str);
+        names.filter(|name| seen.insert(*name)).collect()
+    }
+
+    /// The same in the order of the alphabet.
+    #[must_use]
+    pub fn sorted(&self) -> Vec<&str> {
+        let mut names = self.list();
+        names.sort_unstable();
+        names
+    }
+
+    #[must_use]
+    pub fn name(&self, id: u8) -> Option<&str> {
+        self.0.get(&id).map(String::as_str)
+    }
+
+    /// The number of the one called `name`, in large letters or small ones.
+    #[must_use]
+    pub fn id(&self, name: &str) -> Option<u8> {
+        let name = name.trim();
+        let same = |other: &&String| other.to_lowercase() == name.to_lowercase();
+        let exact = self.0.iter().find(|(_, other)| *other == name);
+        let found = exact.or_else(|| self.0.iter().find(|(_, other)| same(other)));
+        found.map(|(id, _)| *id)
+    }
+
+    /// Those in `named`, of which each can be told from the others by its
+    /// name.
+    fn told_apart(named: BTreeMap<u8, String>) -> Self {
+        let mut times: BTreeMap<String, usize> = BTreeMap::new();
+        for name in named.values() {
+            *times.entry(name.to_lowercase()).or_default() += 1;
+        }
+        let own = |(id, name): (u8, String)| {
+            let is_alone = times.get(&name.to_lowercase()) == Some(&1);
+            let name = if is_alone {
+                name
+            } else {
+                format!("{name} ({id})")
+            };
+            (id, name)
+        };
+        Self(named.into_iter().map(own).collect())
+    }
+}
+
+/// What a household has saved on a device: looks, and lists of looks that it
+/// goes through (<https://kno.wled.ge/features/presets/>).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Presets {
+    pub presets: Names,
+    pub playlists: Names,
+}
+
+impl Presets {
+    /// Those in `text`, which is the file `presets.json` of a device.
+    #[must_use]
+    pub fn read(text: &[u8]) -> Option<Self> {
+        let Ok(Value::Object(saved)) = serde_json::from_slice(text) else {
+            return None;
+        };
+        let (mut presets, mut playlists) = (BTreeMap::new(), BTreeMap::new());
+        for (id, one) in &saved {
+            let (Ok(id), Some(one)) = (id.parse::<u8>(), one.as_object()) else {
+                continue;
+            };
+            // Number 0 is there in every file and is none.
+            if !(1..=LAST_PRESET).contains(&u64::from(id)) {
+                continue;
+            }
+            let name = one.get("n").and_then(line);
+            let name = name.unwrap_or_else(|| format!("Preset {id}"));
+            let goes_through = one
+                .get("playlist")
+                .and_then(|list| list.get("ps")?.as_array());
+            if goes_through.is_some_and(|presets| !presets.is_empty()) {
+                playlists.insert(id, name);
+            } else {
+                presets.insert(id, name);
+            }
+        }
+        Some(Self {
+            presets: Names::told_apart(presets),
+            playlists: Names::told_apart(playlists),
+        })
+    }
+}
+
+/// `value` as one short line, without characters that are no text. `None` if
+/// nothing is left.
+fn line(value: &Value) -> Option<String> {
+    let text = value.as_str()?.replace(char::is_control, " ");
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line: String = words.join(" ").chars().take(LONGEST).collect();
+    let line = line.trim_end();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// The number in `value`, without what is behind the point, and with the
+/// limits of an `u16`.
+fn whole(value: &Value) -> Option<u16> {
+    if let Some(number) = value.as_u64() {
+        return Some(u16::try_from(number).unwrap_or(u16::MAX));
+    }
+    let number = value.as_f64()?;
+    // The largest one that is not beyond it.
+    let (mut low, mut high) = (0, u16::MAX);
+    while low < high {
+        let middle = high - (high - low) / 2;
+        if f64::from(middle) <= number {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    Some(low)
+}
+
+/// The same with the limits of a byte.
+fn byte(value: &Value) -> Option<u8> {
+    whole(value).map(|number| u8::try_from(number).unwrap_or(u8::MAX))
+}
