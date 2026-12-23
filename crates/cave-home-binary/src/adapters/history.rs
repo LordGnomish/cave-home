@@ -205,6 +205,19 @@ history: {exclude: {entities: sensor.cellar}}
         Ok(())
     }
 
+    /// The state of such a text is the password itself.
+    #[test]
+    fn a_password_is_not_written_down() -> TestResult {
+        let text = "recorder: {exclude: {entities: [sensor.attic]}}\n\
+                    input_text: {code: {mode: password}, note: {}}\n";
+        let settings = History::read(&mut home_with(text)?, &HomeSettings::default());
+        assert_eq!(
+            settings.ok_or("it does not remember")?.leave_out.entity_ids,
+            words(&["input_text.code", "sensor.attic"])
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_mistake_is_told_and_nothing_is_written_down() -> TestResult {
         let text = "recorder: {purge_keep_days: 0, exclude: {domains: [a.b], entities: camera}}\n";

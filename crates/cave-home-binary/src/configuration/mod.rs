@@ -793,6 +793,14 @@ pub mod testing {
     /// # Errors
     /// There is no room for it on the disk.
     pub fn home_with(text: &str) -> std::io::Result<Reading> {
+        home_of(&[("configuration.yaml", text)])
+    }
+
+    /// A home with these files, each with its name and its text.
+    ///
+    /// # Errors
+    /// There is no room for them on the disk.
+    pub fn home_of(files: &[(&str, &str)]) -> std::io::Result<Reading> {
         /// Tells the folders of one test process apart.
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
@@ -800,8 +808,12 @@ pub mod testing {
         let folder = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder)?;
-        fs::write(folder.join("configuration.yaml"), text)?;
+        for (name, text) in files {
+            fs::write(folder.join(name), text)?;
+        }
+        // The copy is read when somebody asks for it.
         let reading = Reading::of(&folder);
+        let _ = reading.earlier();
         fs::remove_dir_all(&folder)?;
         Ok(reading)
     }

@@ -358,6 +358,11 @@ mod tests {
             })
         }
 
+        fn rules_are_there(&self) {
+            self.diary
+                .note(&format!("{} hears of the rules", self.name));
+        }
+
         fn stop(&mut self) -> BoxFuture<'_, ()> {
             Box::pin(async {
                 assert!(self.runs, "{} was never started", self.name);
@@ -475,6 +480,37 @@ mod tests {
                 (4, "a has stopped"),
             ],
         );
+        Ok(())
+    }
+
+    /// Whoever has something to tell the rules does so when they are there, and one
+    /// that starts later than the rules at once.
+    #[tokio::test(start_paused = true)]
+    async fn they_hear_that_the_rules_are_there() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(actor("a", &diary)),
+            Box::new(Actor {
+                starts: vec![NotNow::Later(None)],
+                ..actor("later", &diary)
+            }),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a tries"), (0, "a runs"), (0, "later tries")]);
+        adapters.rules_are_there();
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a hears of the rules")]);
+        sleep(Duration::from_secs(1)).await;
+        expect(
+            &diary,
+            &[
+                (1, "later tries"),
+                (1, "later runs"),
+                (1, "later hears of the rules"),
+            ],
+        );
+        adapters.stop().await;
         Ok(())
     }
 
