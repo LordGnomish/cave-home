@@ -1649,6 +1649,7 @@ mod tests {
             "check-config",
             "found",
             "hue pair",
+            "unifi phones",
             "config show",
             "backup",
             "restore",
@@ -1673,6 +1674,7 @@ mod tests {
             "check-config",
             "found",
             "hue",
+            "unifi",
             "zigbee",
             "config",
             "version",
@@ -1917,7 +1919,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 24] = [
+        let commands: [(&[&str], &str); 26] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1926,6 +1928,8 @@ mod tests {
             (&["found"], "found"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["unifi"], "unifi"),
+            (&["unifi", "phones"], "unifi"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -1972,6 +1976,7 @@ mod tests {
             Some("check-automations"),
             Some("check-config"),
             Some("hue"),
+            Some("unifi"),
             Some("zigbee"),
             Some("server"),
             Some("agent"),

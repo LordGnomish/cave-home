@@ -278,6 +278,82 @@ async fn a_password_is_in_no_line_whatever_is_wrong() -> TestResult {
     Ok(())
 }
 
+/// What `cave-home unifi phones` says about the home in `folder`, and whether that
+/// was a list.
+fn phones(folder: &Path) -> Result<(String, bool), TestError> {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["unifi", "phones", "--data-dir"])
+        .arg(folder)
+        .output()?;
+    let said = String::from_utf8([output.stdout, output.stderr].concat())?;
+    Ok((said, output.status.success()))
+}
+
+/// Somebody has written down the console and nobody yet. What the command shows can
+/// stand in the settings as it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_family_chooses_whom_its_home_follows() -> TestResult {
+    let console = Console::start(things()).await?;
+    let address = console.address;
+    let account = format!("unifi:\n  host: {address}\n  username: hub\n");
+    let text = format!("{account}  password: !secret console\n");
+    let folder = home_with(&text)?;
+    let (said, is_list) = phones(folder.path())?;
+    assert!(is_list, "{said}");
+    for (name, address) in [("Mira's phone", MIRA), ("Edda's tablet", EDDA)] {
+        let lines = format!("    - name: \"{name}\"\n      mac: {address}");
+        assert!(said.contains(&lines), "{said}");
+    }
+    for address in [VISITOR, TELEVISION] {
+        assert!(!said.contains(address), "{said}");
+    }
+    assert_eq!(with_one_of(&[MIRA, "Mira"], folder.path())?, [""; 0]);
+
+    // Mira has said yes.
+    let (_, lines) = said.split_once("\n\n").ok_or("no lines")?;
+    let lines: Vec<&str> = lines.lines().collect();
+    let hers = lines.iter().position(|line| line.contains("Mira"));
+    let hers = hers.ok_or("no line")?;
+    let chosen = [lines[0], lines[hers], lines[hers + 1]].join("\n");
+    write(
+        folder.path(),
+        "configuration.yaml",
+        &format!("{text}{chosen}\n"),
+    )?;
+    let checked = check(folder.path())?;
+    assert!(checked.contains("is all right"), "{checked}");
+    let home = Program::run(folder.path(), &[]).await?;
+    let place = folder.path().to_string_lossy();
+    let names = || says(&["devices", "--data-dir", &place]);
+    within("Mira's phone in the home", async {
+        while !names()?.contains("device_tracker.mira_s_phone") {
+            sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, TestError>(())
+    })
+    .await??;
+    home.stop().await?;
+    let names = names()?;
+    assert!(!names.contains("Edda"), "{names}");
+
+    // Whatever is wrong, there is a sentence for whoever has asked.
+    for (text, expected) in [
+        ("sun:\n", "there is no `unifi:` in configuration.yaml yet"),
+        (&*account, "line 2: your UniFi console needs `password`"),
+        (
+            &*format!("{account}  password: another\n"),
+            "does not accept the name and the password",
+        ),
+    ] {
+        write(folder.path(), "configuration.yaml", text)?;
+        let (said, is_list) = phones(folder.path())?;
+        assert!(!is_list && said.contains(expected), "{said}");
+        assert!(!said.contains("another"), "{said}");
+    }
+    console.stop().await?;
+    Ok(())
+}
+
 /// Whoever takes the place of the console gets nothing, also after the home has
 /// been started again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
