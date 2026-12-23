@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-//! `cave-home-freeathome` — Busch-Jaeger free@home System Access Point (SysAP)
-//! Local API client (ADR-011, Phase 1b transport layer).
+//! `cave-home-freeathome` — a Busch-Jaeger free@home system in the home
+//! (ADR-011, ADR-035).
 //!
-//! [`cave_home_free_home`] is the **brain**: it models the free@home topology,
-//! decodes datapoint values and projects channels onto grandma-friendly device
-//! kinds — but it is pure logic and deliberately speaks no network. This crate
-//! is the **nervous system**: it talks to a real SysAP over its documented
-//! local HTTPS API and feeds the brain.
+//! [`cave_home_free_home`] knows what free@home means: functions, datapoints,
+//! values, the plan of the house. This crate is the way to it. [`FreeAtHome`]
+//! signs in to the System Access Point, brings its things into a
+//! [`cave_home_hub::Home`] and keeps them as they are in the house.
 //!
 //! ```text
-//!   SysAP  ──HTTPS REST───▶  rest + model   ─┐
-//!     │                                       ├─▶  state cache  ─▶  core / mqtt bridge
-//!     └────WSS push────────▶  event parser  ──┘
+//!   access point ──HTTPS──▶ client ─▶ everything it knows ─┐
+//!        │                                                  ├─▶ things ─▶ home
+//!        └────────WebSocket──────────▶ what changes ────────┘
+//!        ◀──HTTPS── one command at a time for each thing ◀── services of the home
 //! ```
 //!
 //! # Modules
-//! - [`error`] — the crate error type and `Result` alias.
-//! - [`auth`] — HTTP Basic credentials (and the seam for later client-cert / mTLS).
-//! - [`config`] — connection configuration and SysAP URL derivation.
-//!
-//! All domain types (ids, datapoint value codec, pairings, device kinds) are
-//! re-used from [`cave_home_free_home`] — this crate never re-implements them.
+//! - [`home`] — the adapter: [`FreeAtHome`], its settings and how it is.
+//! - [`client`] — requests, answers and the WebSocket.
+//! - [`tls`] — the certificate the access point has to have.
+//! - [`auth`], [`config`], [`rest`], [`event`], [`model`], [`error`],
+//!   [`reconnect`], [`metrics`] — what the client is made of.
 
 #![allow(clippy::module_name_repetitions)]
 #![allow(clippy::missing_errors_doc)]
@@ -33,37 +32,26 @@
 #![allow(clippy::doc_markdown)]
 
 pub mod auth;
-pub mod cli;
 pub mod client;
 pub mod config;
-pub mod core_bridge;
-pub mod device;
-pub mod discovery;
 pub mod error;
 pub mod event;
+pub mod home;
 pub mod metrics;
 pub mod model;
-pub mod mqtt_bridge;
-pub mod portal;
 pub mod reconnect;
 pub mod rest;
-pub mod state;
+pub mod tls;
 
-pub use auth::{AuthMethod, ClientCertConfig, Credentials};
-pub use cli::{CliError, FreeAtHomeCommand, parse as parse_cli, to_rest_request};
-pub use client::{FreeAtHomeClient, run_event_loop};
+pub use auth::Credentials;
+pub use cave_home_free_home::Lang;
+pub use client::{Events, FreeAtHomeClient};
 pub use config::ClientConfig;
-pub use core_bridge::{entity_id, on_off_state, register};
-pub use device::{Device, FreeAtHomeDevice, writable_pairings};
-pub use discovery::discover;
 pub use error::{FreeAtHomeError, Result};
 pub use event::{DatapointUpdate, FreeAtHomeEvent, parse_datapoint_address, parse_ws_frame};
+pub use home::{FreeAtHome, FreeAtHomeConfig, FreeAtHomeStatus, Pace};
 pub use metrics::Metrics;
-pub use model::{
-    ChannelDto, ConfigurationResponse, DatapointDto, DeviceDto, DeviceListResponse, SysApConfig,
-};
-pub use mqtt_bridge::{availability_topic, state_payload, state_topic};
-pub use portal::{Control, DeviceDetailView, DeviceTile};
+pub use model::DeviceListResponse;
 pub use reconnect::Backoff;
 pub use rest::{HttpMethod, RestRequest};
-pub use state::StateCache;
+pub use tls::{AccessPointCertificate, Fingerprint};
