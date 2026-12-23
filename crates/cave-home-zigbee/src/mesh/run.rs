@@ -288,7 +288,6 @@ impl Inner {
         }
         let channel = stored.map_or(0, |stored| stored.channel);
         self.is_in_the_way.store(false, Ordering::Release);
-        self.is_agreed.store(false, Ordering::Release);
         self.with(|state| state.hub = Some(address));
         self.status.send_replace(MeshStatus::Running {
             protocol: ncp.protocol(),

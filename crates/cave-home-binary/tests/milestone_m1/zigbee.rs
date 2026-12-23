@@ -73,6 +73,15 @@ impl Asked {
     }
 }
 
+/// Wait until the home has said `text`. It can have done so before it has said
+/// where its page is.
+async fn tells(home: &mut Program, text: &str) -> TestResult {
+    if home.said(text).is_err() {
+        home.wait_for(text).await?;
+    }
+    Ok(())
+}
+
 /// What `cave-home <arguments>` says that cannot be done.
 fn refuses(folder: &Path, arguments: &[&str]) -> Result<String, TestError> {
     let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
@@ -137,7 +146,7 @@ automation:
     let folder = home_with(&settings)?;
     let folder = folder.path();
     let mut home = Program::run(folder, &[]).await?;
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     let nobody = does(folder, &["zigbee", "devices"])?;
     assert!(
         nobody.contains("No Zigbee device has joined yet"),
@@ -181,7 +190,7 @@ automation:
 
     // The rule finds them only now: it was read before they came.
     let mut home = Program::run(folder, &[]).await?;
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     is_so("they are there", || {
         let known = does(folder, &["zigbee", "devices"])?;
         Ok(known.contains("switch.plug") && !known.contains("cannot be reached"))
@@ -220,7 +229,7 @@ async fn a_device_joins_with_its_code() -> TestResult {
     let folder = home_with(&format!("zigbee:\n  port: tcp://{}\n", stick.port))?;
     let folder = folder.path();
     let mut home = Program::run(folder, &[]).await?;
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     let address = format!("{LAMP:016X}");
     // The example of the Base Device Behavior 3.0.1, 10.1, and one digit less right.
     let code = "83FE D340 7A93 9723 A5C6 39B2 6916 D505 C3B5";
@@ -270,7 +279,7 @@ async fn a_damaged_file_is_one_sentence() -> TestResult {
     assert!(why.contains("the log of your home"), "{why}");
     // Somebody puts a saved copy of it back.
     fs::remove_file(&file)?;
-    home.wait_for("your Zigbee stick works now").await?;
+    tells(&mut home, "your Zigbee stick works now").await?;
     home.stop().await?;
     Ok(())
 }
@@ -283,7 +292,7 @@ async fn the_network_of_another_home_stays_until_somebody_agrees() -> TestResult
     let settings = format!("zigbee:\n  port: tcp://{}\n", stick.port);
     let theirs = home_with(&settings)?;
     let mut home = Program::run(theirs.path(), &[]).await?;
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     let why = refuses(
         theirs.path(),
         &["zigbee", "new-network", "--forget-devices"],
@@ -294,7 +303,7 @@ async fn the_network_of_another_home_stays_until_somebody_agrees() -> TestResult
 
     let ours = home_with(&settings)?;
     let mut home = Program::run(ours.path(), &[]).await?;
-    home.wait_for("belongs to another Zigbee network").await?;
+    tells(&mut home, "belongs to another Zigbee network").await?;
     let why = refuses(ours.path(), &["zigbee", "join"])?;
     assert!(why.contains("belongs to another Zigbee network"), "{why}");
     let why = refuses(ours.path(), &["zigbee", "new-network"])?;
@@ -303,7 +312,7 @@ async fn the_network_of_another_home_stays_until_somebody_agrees() -> TestResult
     let done = does(ours.path(), &["zigbee", "new-network", "--forget-devices"])?;
     assert!(done.contains("You have a new Zigbee network"), "{done}");
     assert_ne!(stick.with(|world| world.network.clone()), before);
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     home.stop().await?;
     Ok(())
 }
@@ -317,7 +326,7 @@ async fn a_new_stick_takes_the_place_of_a_broken_one() -> TestResult {
     let folder = home_with(&settings(&broken))?;
     let folder = folder.path();
     let mut home = Program::run(folder, &[]).await?;
-    home.wait_for("your Zigbee network runs").await?;
+    tells(&mut home, "your Zigbee network runs").await?;
     let mut joining = Asked::new(folder, &["zigbee", "join"])?;
     joining.wait_for("New devices can join")?;
     assert!(broken.with(|world| world.join(Device::lamp(LAMP))));
@@ -334,8 +343,7 @@ async fn a_new_stick_takes_the_place_of_a_broken_one() -> TestResult {
     new.with(|world| world.address = 0x0200_0000_0000_0002);
     fs::write(folder.join("configuration.yaml"), settings(&new))?;
     let mut home = Program::run(folder, &[]).await?;
-    home.wait_for("this is not the Zigbee stick your devices know")
-        .await?;
+    tells(&mut home, "this is not the Zigbee stick your devices know").await?;
     does(folder, &["zigbee", "new-network", "--forget-devices"])?;
     let known = does(folder, &["zigbee", "devices"])?;
     let (first, left) = known

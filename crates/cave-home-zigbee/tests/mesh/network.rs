@@ -338,9 +338,21 @@ async fn the_network_of_somebody_else_is_not_thrown_away() -> TestResult {
     mesh.stop().await?;
     assert_eq!(stick.with(|world| world.network.clone()), before);
 
-    // Unless somebody says so, and that is for once.
+    // Unless somebody says so, and that is for once. Whoever goes away meanwhile
+    // has not said it.
     let mesh = Mesh::start(config(&stick, &ours))?;
     waiting(&mesh).await?;
+    tokio::select! {
+        biased;
+        done = mesh.begin_anew() => return Err(format!("it is quick: {done:?}").into()),
+        () = std::future::ready(()) => {}
+    }
+    let asked = stick.with(|world| world.connections);
+    is_so("it is asked again", || {
+        stick.with(|world| world.connections) > asked + 2
+    })
+    .await?;
+    assert_eq!(stick.with(|world| world.network.clone()), before);
     mesh.begin_anew().await?;
     let new = stick.with(|world| world.network.clone());
     assert_ne!(new, before);
