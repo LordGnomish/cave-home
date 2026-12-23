@@ -5,7 +5,8 @@
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py`
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{EVENT_STATE_CHANGED, EVENT_STATE_REPORTED, Event, EventBus, EventOrigin};
+use crate::template::Templates;
+use crate::template::places::Places;
 
 /// HA's `MAX_LENGTH_STATE_STATE` (255 chars).
 ///
@@ -327,12 +330,22 @@ impl States {
 /// `state_changed` / `state_reported` events on mutations.
 ///
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::StateMachine`
-#[derive(Debug)]
 pub struct StateMachine {
     states: RwLock<States>,
     reservations: RwLock<HashSet<String>>,
     bus: Arc<dyn EventBus>,
     clock: Clock,
+    templates: Templates,
+    places: OnceLock<Box<dyn Places>>,
+}
+
+impl fmt::Debug for StateMachine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StateMachine")
+            .field("states", &self.states)
+            .field("clock", &self.clock)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Payload of `EVENT_STATE_CHANGED`.
@@ -376,7 +389,23 @@ impl StateMachine {
             reservations: RwLock::new(HashSet::new()),
             bus,
             clock,
+            templates: Templates::new(),
+            places: OnceLock::new(),
         }
+    }
+
+    /// Have templates know the rooms and devices of the home. The first who
+    /// says so counts.
+    pub fn set_places(&self, places: impl Places + 'static) {
+        let _ = self.places.set(Box::new(places));
+    }
+
+    pub(crate) fn places(&self) -> Option<&dyn Places> {
+        self.places.get().map(|places| &**places)
+    }
+
+    pub(crate) const fn templates(&self) -> &Templates {
+        &self.templates
     }
 
     /// The clock everything in the home goes by.
