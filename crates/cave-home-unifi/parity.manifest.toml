@@ -63,7 +63,7 @@ ours     = "src/ws.rs, src/transport.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/unifi/device_tracker.py::{async_client_allowed_fn,async_client_is_connected_fn,UnifiScannerEntity} — people by their phones, with a delay before they have left"
-ours     = "src/home/network.rs, and Stay in cave-home-unifi-network. Wireless devices only, no guests"
+ours     = "src/home/network.rs, and Stay in cave-home-unifi-network. Only the phones that the settings name, and nobody by default"
 
 [[mapped]]
 upstream = "homeassistant/components/unifi/switch.py::async_block_client_control_fn — the network access of one device"
@@ -132,9 +132,9 @@ priority = "phase-2"
 note     = "Only what a family uses is in the home. Reading devices, blocking, reconnecting and port power exist in src/network for the command line."
 
 [[unmapped]]
-area     = "Network: devices on a cable as people, and devices of the console as trackers"
-priority = "phase-2"
-note     = "Home Assistant can track both. A device on a cable does not leave the house with anybody."
+area     = "Network: following everybody on the Wi-Fi, and devices of the console as trackers"
+priority = "permanent"
+note     = "Home Assistant can do both. Whoever is followed here stands in the settings; to be on the Wi-Fi is not to agree to that."
 
 [[unmapped]]
 area     = "Protect: sound, parcels, faces, number plates, smoke and other alarms, NFC and fingerprint"

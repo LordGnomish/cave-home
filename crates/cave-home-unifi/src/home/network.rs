@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Who is at home by their phones, the Wi-Fi for guests, and the devices a
-//! household wants to pause.
+//! Who is at home by the phones that the settings name, the Wi-Fi for guests,
+//! and the devices a household wants to pause.
 //!
 //! What is shown and when somebody has left is as in Home Assistant 2026.5.2
 //! (`components/unifi`, Apache-2.0); what the console says was read in
 //! `aiounifi` 90 (MIT), because Ubiquiti documents only an interface that says
 //! neither when a device was active last nor what changes.
 
+use super::address::MacAddress;
 use super::console::Station;
 use super::hands::Hands;
 use super::line::{Ears, Next, Side, Wire};
 use super::memory::Memory;
 use super::shown::{Shown, Thing, attributes};
 use super::words::{Language, Part, nameless, one_line};
-use super::{NetworkSettings, refusal};
+use super::{Device, NetworkSettings, refusal};
 use crate::error::{Result, UnifiError};
 use crate::network::NetworkApi;
 use crate::network::types::Envelope;
@@ -24,7 +25,7 @@ use cave_home_hub::{
 };
 use cave_home_unifi_network::{Presence, Stay};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
@@ -36,13 +37,6 @@ const MANUFACTURER: &str = "Ubiquiti Networks";
 
 const TRACKER: &str = "device_tracker";
 const SWITCH: &str = "switch";
-
-/// How many phones the home remembers. A home network as routers set it up has
-/// this many addresses, and what the home has got to know stays in its file.
-pub const MAX_PHONES: usize = 254;
-
-/// How many devices are followed at all, with those the home does not show.
-const MAX_CLIENTS: usize = 4096;
 
 /// What a phone has besides its state while it is at home, and what it has
 /// always (`CLIENT_CONNECTED_ATTRIBUTES` and `CLIENT_STATIC_ATTRIBUTES`,
@@ -126,13 +120,16 @@ impl Wire for NetworkWire {
     }
 }
 
-/// A device in the network, as far as the console has told.
+/// A device that the settings name.
 #[derive(Default)]
 struct Client {
+    /// Its name, if it says who is at home.
+    followed: Option<String>,
+    /// Its name, if it can be paused.
+    pausable: Option<String>,
+    /// What the console has told about it.
     fields: Fields,
     stay: Stay,
-    /// Whether the home shows whether it is there.
-    is_tracked: bool,
 }
 
 /// What the home has of Network.
@@ -144,13 +141,12 @@ pub struct NetworkSide {
     pub hands: Hands,
     pub look: Arc<Notify>,
     shown: Shown,
-    /// By MAC address.
-    clients: BTreeMap<String, Client>,
+    /// Those that the settings name. Of all others nothing is kept.
+    clients: BTreeMap<MacAddress, Client>,
     /// By id.
     wifi: BTreeMap<String, Fields>,
     /// The clock of [`Stay`] begins here.
     start: Instant,
-    is_said_full: bool,
 }
 
 impl NetworkSide {
@@ -163,18 +159,27 @@ impl NetworkSide {
         hands: Hands,
         look: Arc<Notify>,
     ) -> Self {
+        let mut clients = BTreeMap::<MacAddress, Client>::new();
+        let name = |device: &Device| {
+            one_line(&device.name).unwrap_or_else(|| nameless(device.address, language))
+        };
+        for device in &settings.follow {
+            clients.entry(device.address).or_default().followed = Some(name(device));
+        }
+        for device in &settings.pausable {
+            clients.entry(device.address).or_default().pausable = Some(name(device));
+        }
         Self {
-            settings: settings.tidy(),
+            settings,
             language,
             memory,
             wire,
             hands,
             look,
             shown: Shown::new(home, PLATFORM),
-            clients: BTreeMap::new(),
+            clients,
             wifi: BTreeMap::new(),
             start: Instant::now(),
-            is_said_full: false,
         }
     }
 
@@ -182,118 +187,75 @@ impl NetworkSide {
         self.start.elapsed()
     }
 
-    /// What the home knows a phone by.
-    fn tracker_id(&self, address: &str) -> String {
-        format!("{}-{address}", self.wire.site)
-    }
-
-    /// The device at `address` has been on the Wi-Fi.
-    fn remember_wireless(&self, address: &str) {
-        if self.memory.remember_wireless(address) {
+    /// The console has said something about a device it knows, wherever that
+    /// is. Returns its address if the settings name it.
+    fn hear_known(&mut self, device: &Value) -> Option<MacAddress> {
+        let address = address(&device["mac"])?;
+        let client = self.clients.get_mut(&address)?;
+        merge(&mut client.fields, device.as_object()?);
+        let is_wireless = device["is_wired"] == json!(false);
+        if is_wireless && client.followed.is_some() && self.memory.remember_wireless(address) {
             self.wire.station.gate.keep();
         }
+        Some(address)
     }
 
-    /// The console has said something about a device that is connected.
-    /// Returns its address.
-    fn hear_active(&mut self, client: &Value) -> Option<String> {
-        let (address, fields) = device(client)?;
-        if self.clients.len() >= MAX_CLIENTS && !self.clients.contains_key(&address) {
-            return None;
-        }
-        let is_wired = fields.get("is_wired").and_then(Value::as_bool);
-        if is_wired == Some(false) {
-            self.remember_wireless(&address);
-        }
+    /// The same about a device that is connected.
+    fn hear_active(&mut self, device: &Value) -> Option<MacAddress> {
+        let address = self.hear_known(device)?;
         // One that has left may be listed as if it were plugged in.
-        let is_mistaken = is_wired == Some(true) && self.memory.is_wireless(&address);
-        let last_seen = fields.get("last_seen").and_then(Value::as_u64);
+        let is_wired = device["is_wired"] == json!(true);
+        let is_mistaken = is_wired && self.memory.is_wireless(address);
         let (now, delay) = (self.now(), self.settings.away_after);
-        let client = self.clients.entry(address.clone()).or_default();
-        merge(&mut client.fields, &fields);
-        if !is_mistaken {
+        let client = self.clients.get_mut(&address);
+        if let Some(client) = client.filter(|_| !is_mistaken) {
+            let last_seen = device["last_seen"].as_u64();
             client.stay.heard_of(now, since(last_seen), delay);
         }
         Some(address)
     }
 
-    /// Whether the home is to show whether the device is there: a phone of the
-    /// household, or one that the household has named.
-    fn is_wanted(&self, address: &str) -> bool {
-        if let Some(named) = &self.settings.devices {
-            return named.iter().any(|named| named == address);
-        }
-        let Some(client) = self.clients.get(address) else {
-            return false;
-        };
-        let is_guest = client.fields.get("is_guest").and_then(Value::as_bool) == Some(true);
-        let wifi = text(&client.fields, "essid");
-        let is_ours = self.settings.wifi.is_empty()
-            || wifi.is_some_and(|wifi| self.settings.wifi.iter().any(|ours| ours == wifi));
-        self.memory.is_wireless(address) && !is_guest && is_ours
-    }
-
     /// Have the home show the device at `address` as it is.
-    fn show_client(&mut self, address: &str) -> std::result::Result<(), Refused> {
-        let is_wanted = self.is_wanted(address);
-        let trackers = self.clients.values().filter(|client| client.is_tracked);
-        let has_room = trackers.count() < MAX_PHONES;
-        let Some(client) = self.clients.get_mut(address) else {
+    fn show_client(&mut self, address: MacAddress) -> std::result::Result<(), Refused> {
+        let Some(client) = self.clients.get(&address) else {
             return Ok(());
         };
-        if is_wanted && !client.is_tracked {
-            client.is_tracked = has_room;
-            if !has_room && !self.is_said_full {
-                self.is_said_full = true;
-                tracing::warn!(
-                    target: "cave_home_unifi",
-                    "your home has room for {MAX_PHONES} phones, and all of it is taken; name the \
-                     ones that matter in the settings of your home"
-                );
-            }
-        }
-        let name = client_name(&client.fields, address, self.language);
-        let is_paused = client.fields.get("blocked").and_then(Value::as_bool) == Some(true);
-        let presence = client.stay.presence();
-        let fields = client.fields.clone();
-        let is_tracked = client.is_tracked;
-
-        let may_pause = self.settings.pausable.iter().any(|named| named == address);
-        let device = may_pause.then(|| DeviceInfo {
-            connections: vec![("mac".to_owned(), address.to_owned())],
-            manufacturer: text(&fields, "oui").and_then(one_line),
-            name: Some(name.clone()),
+        let device = client.pausable.as_ref().map(|name| DeviceInfo {
+            connections: vec![("mac".to_owned(), address.to_string())],
+            manufacturer: text(&client.fields, "oui").and_then(one_line),
+            name: Some(client.followed.as_ref().unwrap_or(name).clone()),
             ..DeviceInfo::default()
         });
-        if may_pause {
+        if let Some(name) = &client.pausable {
             let unique_id = format!("block-{address}");
             let thing = Thing {
                 domain: SWITCH,
                 unique_id: unique_id.clone(),
-                name: Part::NetworkAccess.name(&name, self.language),
+                name: Part::NetworkAccess.name(name, self.language),
                 device: device.clone(),
             };
-            let switch = Switch::Client(address.to_owned());
-            let control = self.control(switch);
+            let control = self.control(Switch::Client(address));
             self.shown.add(thing, || Some(control))?;
+            let is_paused = client.fields.get("blocked") == Some(&json!(true));
             let state = if is_paused { "off" } else { "on" };
             let more = attributes(json!({"device_class": "switch"}));
             self.shown.report(SWITCH, &unique_id, state, more)?;
         }
-        if is_tracked {
-            let unique_id = self.tracker_id(address);
+        if let Some(name) = &client.followed {
+            let unique_id = format!("{}-{address}", self.wire.site);
             let thing = Thing {
                 domain: TRACKER,
                 unique_id: unique_id.clone(),
-                name,
+                name: name.clone(),
                 device,
             };
             self.shown.add(thing, || None)?;
+            let presence = client.stay.presence();
             let state = match presence {
                 Presence::Home => "home",
                 Presence::Away => "not_home",
             };
-            let more = tracker_attributes(&fields, address, presence);
+            let more = tracker_attributes(&client.fields, address, presence);
             self.shown.report(TRACKER, &unique_id, state, more)?;
         }
         Ok(())
@@ -366,15 +328,20 @@ impl NetworkSide {
             }
             _ => return Ok(()),
         }
-        self.show_client(&address)
+        self.show_client(address)
     }
 
-    /// The console does not know this device any more.
-    fn forget_client(&mut self, address: &str) -> std::result::Result<(), Refused> {
-        self.clients.remove(address);
-        let tracker = self.tracker_id(address);
-        self.shown.remove(TRACKER, &tracker)?;
-        self.shown.remove(SWITCH, &format!("block-{address}"))
+    /// The console does not know this device any more. The settings still name
+    /// it, so it stays in the home, and nobody is there with it.
+    fn hear_deleted(&mut self, device: &Value) -> std::result::Result<(), Refused> {
+        let Some(address) = address(&device["mac"]) else {
+            return Ok(());
+        };
+        if let Some(client) = self.clients.get_mut(&address) {
+            client.fields = Fields::new();
+            client.stay = Stay::default();
+        }
+        self.show_client(address)
     }
 }
 
@@ -390,42 +357,15 @@ impl Side for NetworkSide {
                 client.stay.may_be_leaving(now, delay);
             }
         }
-        // Those the home knows from before, and those the household has named:
-        // they are shown also while they are away.
-        let site = format!("{}-", self.wire.site);
-        let known: BTreeSet<String> = self
-            .shown
-            .known(TRACKER)
-            .into_iter()
-            .filter_map(|id| id.strip_prefix(&site).map(str::to_owned))
-            .collect();
-        let named = self.settings.devices.iter().flatten();
-        let named = named.chain(&self.settings.pausable).cloned();
-        let wanted: BTreeSet<String> = named.chain(known.iter().cloned()).collect();
-        for client in &all.known {
-            let Some((address, fields)) = device(client) else {
-                continue;
-            };
-            if fields.get("is_wired").and_then(Value::as_bool) == Some(false) {
-                self.remember_wireless(&address);
-            }
-            if wanted.contains(&address) || self.clients.contains_key(&address) {
-                let client = self.clients.entry(address).or_default();
-                merge(&mut client.fields, &fields);
-            }
+        for device in &all.known {
+            self.hear_known(device);
         }
-        for client in &all.active {
-            self.hear_active(client);
+        for device in &all.active {
+            self.hear_active(device);
         }
-        let addresses: Vec<String> = self.clients.keys().cloned().collect();
+        let addresses: Vec<MacAddress> = self.clients.keys().copied().collect();
         for address in addresses {
-            // One that the home knows from before is shown again, whatever
-            // Wi-Fi it is on.
-            let is_known = self.settings.devices.is_none() && known.contains(&address);
-            if let Some(client) = self.clients.get_mut(&address).filter(|_| is_known) {
-                client.is_tracked = true;
-            }
-            self.show_client(&address)?;
+            self.show_client(address)?;
         }
 
         let before: Vec<String> = self.wifi.keys().cloned().collect();
@@ -449,20 +389,25 @@ impl Side for NetworkSide {
         let about = message["meta"]["message"].as_str().unwrap_or_default();
         for item in message["data"].as_array().into_iter().flatten() {
             match about {
-                // One that is new is known already.
+                // One that is not in the list has been heard all the same.
                 "sta:sync" => put(&mut all.active, "mac", item, false),
                 "user:sync" => {
                     put(&mut all.active, "mac", item, false);
                     put(&mut all.known, "mac", item, false);
                 }
-                "user:delete" => all.active.retain(|client| client["mac"] != item["mac"]),
+                "user:delete" => {
+                    for list in [&mut all.active, &mut all.known] {
+                        list.retain(|client| client["mac"] != item["mac"]);
+                    }
+                }
                 "events" | "event" => {
                     let is_blocked = match item["key"].as_str().and_then(what_happened) {
                         Some("Blocked") => true,
                         Some("Unblocked") => false,
                         _ => continue,
                     };
-                    let item = json!({"mac": who(item), "blocked": is_blocked});
+                    let address = who(item).map(|address| address.to_string());
+                    let item = json!({"mac": address, "blocked": is_blocked});
                     put(&mut all.active, "mac", &item, false);
                     put(&mut all.known, "mac", &item, false);
                 }
@@ -482,22 +427,15 @@ impl Side for NetworkSide {
             match about {
                 "sta:sync" => {
                     if let Some(address) = self.hear_active(item) {
-                        self.show_client(&address)?;
+                        self.show_client(address)?;
                     }
                 }
                 "user:sync" => {
-                    if let Some((address, fields)) = device(item) {
-                        if let Some(client) = self.clients.get_mut(&address) {
-                            merge(&mut client.fields, &fields);
-                            self.show_client(&address)?;
-                        }
+                    if let Some(address) = self.hear_known(item) {
+                        self.show_client(address)?;
                     }
                 }
-                "user:delete" => {
-                    if let Some((address, _)) = device(item) {
-                        self.forget_client(&address)?;
-                    }
-                }
+                "user:delete" => self.hear_deleted(item)?,
                 "events" | "event" => self.hear_event(item)?,
                 "wlanconf:sync" | "wlanconf:add" => {
                     if let Some((id, fields)) = wifi(item) {
@@ -529,13 +467,13 @@ impl Side for NetworkSide {
 
     fn moment(&mut self) -> std::result::Result<(), Refused> {
         let now = self.now();
-        let left: Vec<String> = self
+        let left: Vec<MacAddress> = self
             .clients
             .iter_mut()
-            .filter_map(|(address, client)| client.stay.check(now).then(|| address.clone()))
+            .filter_map(|(address, client)| client.stay.check(now).then_some(*address))
             .collect();
         for address in left {
-            self.show_client(&address)?;
+            self.show_client(address)?;
         }
         Ok(())
     }
@@ -544,8 +482,8 @@ impl Side for NetworkSide {
 /// Something about the network that can be switched.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Switch {
-    /// A device, by its address: on while it may use the network.
-    Client(String),
+    /// A device: on while it may use the network.
+    Client(MacAddress),
     /// A Wi-Fi, by its id.
     Wifi(String),
 }
@@ -571,9 +509,13 @@ impl Control for Lever {
                 let network = NetworkApi::new(&wire.station.client);
                 match switch {
                     Switch::Client(address) if is_on => {
+                        let address = address.to_string();
                         network.unblock_client(&wire.site, &address).await
                     }
-                    Switch::Client(address) => network.block_client(&wire.site, &address).await,
+                    Switch::Client(address) => {
+                        let address = address.to_string();
+                        network.block_client(&wire.site, &address).await
+                    }
                     Switch::Wifi(id) => network.set_wlan_enabled(&wire.site, &id, is_on).await,
                 }
             });
@@ -596,16 +538,9 @@ fn since(last_seen: Option<u64>) -> Duration {
         .saturating_sub(Duration::from_secs(last_seen))
 }
 
-/// The MAC address in `value`, in small letters.
-fn address(value: &Value) -> Option<String> {
-    let text = value.as_str()?.to_ascii_lowercase();
-    let is_one = text.len() == 17 && text.split(':').count() == 6;
-    is_one.then_some(text)
-}
-
-/// A device the console tells about, with its address.
-fn device(client: &Value) -> Option<(String, Fields)> {
-    Some((address(&client["mac"])?, client.as_object()?.clone()))
+/// The MAC address in `value`.
+fn address(value: &Value) -> Option<MacAddress> {
+    value.as_str()?.parse().ok()
 }
 
 /// A Wi-Fi the console tells about, with its id. Its password is left out.
@@ -637,7 +572,7 @@ fn what_happened(key: &str) -> Option<&str> {
 }
 
 /// The address of the device that an event is about.
-fn who(event: &Value) -> Option<String> {
+fn who(event: &Value) -> Option<MacAddress> {
     let names = ["user", "client", "guest"];
     names.iter().find_map(|who| address(&event[*who]))
 }
@@ -664,15 +599,7 @@ fn text<'f>(fields: &'f Fields, name: &str) -> Option<&'f str> {
     (!text.is_empty()).then_some(text)
 }
 
-/// The name the household has given a device, or the one it has given itself.
-fn client_name(fields: &Fields, address: &str, language: Language) -> String {
-    ["name", "hostname"]
-        .iter()
-        .find_map(|name| text(fields, name).and_then(one_line))
-        .unwrap_or_else(|| nameless(address, language))
-}
-
-fn tracker_attributes(fields: &Fields, address: &str, presence: Presence) -> Attributes {
+fn tracker_attributes(fields: &Fields, address: MacAddress, presence: Presence) -> Attributes {
     let mut shown = attributes(json!({"source_type": "router"}));
     for (field, name) in [("ip", "ip"), ("hostname", "host_name")] {
         if let Some(text) = text(fields, field) {
@@ -685,6 +612,6 @@ fn tracker_attributes(fields: &Fields, address: &str, presence: Presence) -> Att
             shown.insert((*name).to_owned(), value.clone());
         }
     }
-    shown.insert("mac".to_owned(), json!(address));
+    shown.insert("mac".to_owned(), json!(address.to_string()));
     shown
 }

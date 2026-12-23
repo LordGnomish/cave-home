@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What is kept from one start to the next: the certificates of the console,
-//! which devices are on the Wi-Fi, and how a camera was set before somebody
-//! turned its privacy on.
+//! which of the phones that the home follows are on the Wi-Fi, and how a camera
+//! was set before somebody turned its privacy on.
 //!
 //! There is no password and no key in it.
 
 use super::StartError;
+use super::address::MacAddress;
 use crate::tls::Fingerprint;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -15,9 +16,6 @@ use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder of the home.
 pub const FILE_NAME: &str = "unifi.json";
-
-/// How many devices are remembered as being on the Wi-Fi.
-const MOST_WIRELESS: usize = 1024;
 
 /// How a camera was set before its privacy was turned on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,8 +29,9 @@ struct Kept {
     /// By address and port.
     #[serde(default)]
     certificates: BTreeMap<String, String>,
-    /// By MAC address. A phone that has left may be listed as if it were
-    /// plugged in, so it has to be known that it never is.
+    /// By MAC address, those that the home follows. A phone that has left may
+    /// be listed as if it were plugged in, so it has to be known that it never
+    /// is.
     #[serde(default)]
     wireless: BTreeSet<String>,
     /// By the MAC address of the camera.
@@ -95,14 +94,13 @@ impl Memory {
         kept.certificates.insert(address.to_owned(), text);
     }
 
-    pub fn is_wireless(&self, address: &str) -> bool {
-        self.kept.lock().wireless.contains(address)
+    pub fn is_wireless(&self, address: MacAddress) -> bool {
+        self.kept.lock().wireless.contains(&address.to_string())
     }
 
     /// Returns whether that is new.
-    pub fn remember_wireless(&self, address: &str) -> bool {
-        let mut kept = self.kept.lock();
-        kept.wireless.len() < MOST_WIRELESS && kept.wireless.insert(address.to_owned())
+    pub fn remember_wireless(&self, address: MacAddress) -> bool {
+        self.kept.lock().wireless.insert(address.to_string())
     }
 
     pub fn before_privacy(&self, camera: &str) -> Option<Before> {

@@ -30,7 +30,7 @@
 //!
 //! | platform | domain | what |
 //! |---|---|---|
-//! | `unifi` | `device_tracker` | each phone on the Wi-Fi, `home` or `not_home`. It has left when nothing was heard of it for [`NetworkSettings::away_after`]. |
+//! | `unifi` | `device_tracker` | each phone in [`NetworkSettings::follow`], `home` or `not_home`. It has left when nothing was heard of it for [`NetworkSettings::away_after`]. |
 //! | | `switch` | each Wi-Fi for guests; the network access of each device in [`NetworkSettings::pausable`] |
 //! | `unifiprotect` | `camera` | each camera: `recording`, `idle`, or not available |
 //! | | `event` | the doorbell, `ring` |
@@ -42,6 +42,12 @@
 //!
 //! Names, unique ids, attributes and classes are those of Home Assistant,
 //! release 2026.5.2, unless the module says otherwise.
+//!
+//! # Who is followed
+//!
+//! Nobody, until the settings name a phone ([`NetworkSettings::follow`]). To be
+//! on the Wi-Fi is not to agree to that. Of every other device the home keeps
+//! nothing: it is not in its states, nor in [`FILE_NAME`], nor in the log.
 //!
 //! # When the console is away
 //!
@@ -65,6 +71,7 @@
 //! accepted from then on; or it is the one in [`UnifiConfig::certificate`].
 
 mod access;
+mod address;
 mod console;
 mod hands;
 mod line;
@@ -77,8 +84,8 @@ mod shown;
 mod words;
 
 pub use access::MAX_DOORS;
+pub use address::{MacAddress, NoMacAddress};
 pub use memory::FILE_NAME;
-pub use network::MAX_PHONES;
 pub use pictures::{Picture, PictureError, Pictures};
 pub use protect::MAX_CAMERAS;
 pub use report::{LineStatus, Trouble};
@@ -156,21 +163,27 @@ impl UnifiConfig {
     }
 }
 
+/// A device in the network that the settings name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// What the home calls it, whatever the console does: `Mira's phone`.
+    pub name: String,
+    pub address: MacAddress,
+}
+
 /// What the home shows of the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkSettings {
     /// The site, if the console has several.
     pub site: String,
+    /// The phones that say who is at home, on whatever Wi-Fi they are. It can
+    /// be anything that somebody carries, and also a device with a cable. The
+    /// home follows nobody else, and nobody at all if this is empty.
+    pub follow: Vec<Device>,
     /// How long a phone may be silent before it has left.
     pub away_after: Duration,
-    /// The Wi-Fi networks whose phones are shown, by name. All but those for
-    /// guests if it is empty.
-    pub wifi: Vec<String>,
-    /// The devices that say who is at home, by MAC address, also those with a
-    /// cable. Without it, every device on the Wi-Fi that is no guest.
-    pub devices: Option<Vec<String>>,
-    /// The devices that can be paused, by MAC address: the tablet of a child.
-    pub pausable: Vec<String>,
+    /// The devices that can be paused: the tablet of a child.
+    pub pausable: Vec<Device>,
     /// The Wi-Fi networks for guests by name, if the console does not mark
     /// them as such.
     pub guest_wifi: Vec<String>,
@@ -180,23 +193,11 @@ impl Default for NetworkSettings {
     fn default() -> Self {
         Self {
             site: "default".to_owned(),
+            follow: Vec::new(),
             away_after: AWAY_AFTER,
-            wifi: Vec::new(),
-            devices: None,
             pausable: Vec::new(),
             guest_wifi: Vec::new(),
         }
-    }
-}
-
-impl NetworkSettings {
-    /// With the addresses as the console writes them.
-    fn tidy(mut self) -> Self {
-        let devices = self.devices.iter_mut().flatten();
-        for address in devices.chain(&mut self.pausable) {
-            *address = address.trim().to_ascii_lowercase().replace('-', ":");
-        }
-        self
     }
 }
 
@@ -527,17 +528,5 @@ mod tests {
         ] {
             assert!(place(address).is_err(), "{address}");
         }
-    }
-
-    #[test]
-    fn addresses_of_devices_are_read_as_people_write_them() {
-        let settings = NetworkSettings {
-            devices: Some(vec!["00-00-5E-00-53-01".to_owned()]),
-            pausable: vec![" 00:00:5E:00:53:02".to_owned()],
-            ..NetworkSettings::default()
-        };
-        let settings = settings.tidy();
-        assert_eq!(settings.devices, Some(vec!["00:00:5e:00:53:01".to_owned()]));
-        assert_eq!(settings.pausable, ["00:00:5e:00:53:02"]);
     }
 }

@@ -2,6 +2,8 @@
 //! What a person reads about the things of a console, in the languages of the
 //! home (ADR-007, `docs/ui-language.md`).
 
+use super::address::MacAddress;
+
 /// A language of the home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Language {
@@ -56,16 +58,17 @@ impl Part {
     }
 }
 
-/// What a device without a name is called. `address` is that in the network:
-/// its end tells it from others.
-pub fn nameless(address: &str, language: Language) -> String {
+/// What a device without a name is called: the end of its address tells it
+/// from others.
+pub fn nameless(address: MacAddress, language: Language) -> String {
     let device = match language {
         Language::English => "Device",
         Language::German => "Gerät",
         Language::Turkish => "Cihaz",
     };
+    let address = address.to_string();
     let end = address.len().saturating_sub(5);
-    format!("{device} {}", address.get(end..).unwrap_or(address))
+    format!("{device} {}", address.get(end..).unwrap_or(&address))
 }
 
 /// How many characters of a name are kept.
@@ -82,10 +85,12 @@ pub fn one_line(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::address::NoMacAddress;
     use super::*;
 
     #[test]
-    fn a_part_is_called_by_its_device_and_in_the_language_of_the_home() {
+    fn a_part_is_called_by_its_device_and_in_the_language_of_the_home() -> Result<(), NoMacAddress>
+    {
         for (part, language, name) in [
             (Part::Doorbell, Language::English, "Gate Doorbell"),
             (Part::Person, Language::German, "Gate Person erkannt"),
@@ -93,8 +98,9 @@ mod tests {
         ] {
             assert_eq!(part.name("Gate", language), name);
         }
-        let name = nameless("00:00:5e:00:53:01", Language::German);
+        let name = nameless("00:00:5e:00:53:01".parse()?, Language::German);
         assert_eq!(name, "Gerät 53:01");
+        Ok(())
     }
 
     #[test]

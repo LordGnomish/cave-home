@@ -7,7 +7,7 @@ use crate::console::{ACCESS, Console, KEY, NAME, NETWORK, PASSWORD, PROTECT, TOK
 use crate::console::{Identity, seconds_ago};
 use crate::support::{Scratch, TestError, TestResult, until_it_is, within};
 use cave_home_hub::Home;
-use cave_home_unifi::home::{AccessSettings, NetworkSettings, Unifi, UnifiConfig};
+use cave_home_unifi::home::{AccessSettings, Device, NetworkSettings, Unifi, UnifiConfig};
 use cave_home_unifi::{Credentials, Fingerprint};
 use serde_json::{Value, json};
 
@@ -16,6 +16,27 @@ pub const JONAS: &str = "00:00:5e:00:53:02";
 pub const EDDA: &str = "00:00:5e:00:53:03";
 pub const TELEVISION: &str = "00:00:5e:00:53:04";
 pub const VISITOR: &str = "00:00:5e:00:53:05";
+
+/// Whom the settings of the house name: a television and a visitor are there
+/// as well, and nobody has asked them.
+pub const FAMILY: [(&str, &str); 3] = [
+    ("Mira's phone", MIRA),
+    ("Jonas's phone", JONAS),
+    ("Edda's tablet", EDDA),
+];
+
+/// Devices as the settings name them. One without an address is left out.
+pub fn named(devices: &[(&str, &str)]) -> Vec<Device> {
+    let devices = devices.iter();
+    devices
+        .filter_map(|(name, address)| {
+            Some(Device {
+                name: (*name).to_owned(),
+                address: address.parse().ok()?,
+            })
+        })
+        .collect()
+}
 
 /// A phone that was active a moment ago.
 pub fn phone(address: &str, name: &str) -> Value {
@@ -170,7 +191,8 @@ pub fn config(scratch: &Scratch, console: &Console) -> UnifiConfig {
         Credentials::password(NAME, PASSWORD),
     );
     config.network = Some(NetworkSettings {
-        pausable: vec![EDDA.to_owned()],
+        follow: named(&FAMILY),
+        pausable: named(&FAMILY[2..]),
         ..NetworkSettings::default()
     });
     config.access = Some(access);

@@ -2,13 +2,14 @@
 //! Phones that come and go, the Wi-Fi for guests, and a tablet that is paused.
 
 use crate::console::{Console, Fault, NAME, NETWORK, PASSWORD, seconds_ago};
-use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR, config, phone, things};
+use crate::house::{EDDA, House, JONAS, MIRA, TELEVISION, VISITOR};
+use crate::house::{config, named, phone, things};
 use crate::support::{
     Changes, Scratch, TestResult, call, ids, shown, state, until, until_it_is, within,
 };
 use cave_home_hub::Home;
 use cave_home_unifi::Credentials;
-use cave_home_unifi::home::{FILE_NAME, MAX_PHONES, NetworkSettings, Unifi, UnifiConfig};
+use cave_home_unifi::home::{FILE_NAME, NetworkSettings, Unifi, UnifiConfig};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,28 @@ fn quick(seconds: u64) -> impl FnOnce(&mut UnifiConfig) {
             network.away_after = Duration::from_secs(seconds);
         }
     }
+}
+
+/// The settings name this one as well.
+fn and(name: &'static str, address: &'static str) -> impl FnOnce(&mut UnifiConfig) {
+    move |config: &mut UnifiConfig| {
+        quick(300)(config);
+        if let Some(network) = &mut config.network {
+            network.follow.extend(named(&[(name, address)]));
+        }
+    }
+}
+
+/// Wait until the home has heard everything that was said until now: the
+/// console has another name for Jonas's phone, and no other than this.
+async fn has_heard_it(house: &House) -> TestResult {
+    let (home, name) = (&house.home, "The phone of J.");
+    let renamed = json!({"mac": JONAS, "name": name});
+    house.console.mind.network("user:sync", &renamed);
+    until(home, "the console has another name for it", || {
+        shown(home, JONASS)["name"] == name
+    })
+    .await
 }
 
 /// Everybody whom the home follows.
@@ -103,13 +126,9 @@ async fn the_family_is_at_home_by_its_phones() -> TestResult {
             "name": "Mira's phone", "oui": "Example Phones",
         })
     );
-    // A television with a cable and a guest say nothing about who is at home.
-    let trackers: Vec<_> = ids(home)
-        .into_iter()
-        .filter(|id| id.starts_with("device_tracker."))
-        .collect();
+    // A television and a guest are there as well, and nobody has named them.
     assert_eq!(
-        trackers,
+        followed(home),
         [
             "device_tracker.edda_s_tablet",
             "device_tracker.jonas_s_phone",
@@ -173,8 +192,8 @@ async fn a_phone_that_sleeps_does_not_leave_the_house() -> TestResult {
     mind.network("sta:sync", &mistaken);
     // What comes after all that has been heard.
     mind.network("sta:sync", &phone(EDDA, "Edda's new tablet"));
-    until(home, "the tablet has another name", || {
-        shown(home, "device_tracker.edda_s_tablet")["friendly_name"] == "Edda's new tablet"
+    until(home, "the tablet has another name there", || {
+        shown(home, "device_tracker.edda_s_tablet")["name"] == "Edda's new tablet"
     })
     .await?;
     for id in [MIRAS, JONASS] {
@@ -206,67 +225,71 @@ async fn a_phone_that_seems_to_have_a_cable_has_left() -> TestResult {
     house.stop().await
 }
 
+/// The settings name it, so it is in the home before the console has ever seen
+/// it, and also when the console has forgotten it: it is not here then.
 #[tokio::test]
-async fn a_new_phone_is_there_when_it_connects_and_a_forgotten_one_is_gone() -> TestResult {
-    let house = House::with(things(), quick(300)).await?;
+async fn a_phone_that_the_console_does_not_know_is_not_at_home() -> TestResult {
+    let (new, grandmas) = ("00:00:5e:00:53:09", "device_tracker.grandma_s_phone");
+    let house = House::with(things(), and("Grandma's phone", new)).await?;
     let (home, mind) = (&house.home, &house.console.mind);
-    until_it_is(home, MIRAS, "home").await?;
-    let new = "00:00:5e:00:53:09";
+    until_it_is(home, grandmas, "not_home").await?;
     let mut nameless = phone(new, "");
     nameless["hostname"] = Value::Null;
     mind.network("sta:sync", &nameless);
-    until_it_is(home, "device_tracker.device_53_09", "home").await?;
+    until_it_is(home, grandmas, "home").await?;
+    // Somebody tidies up the list of the console.
     mind.network("user:delete", &json!({"mac": new}));
-    until(home, "it is gone", || {
-        state(home, "device_tracker.device_53_09").is_none()
-    })
-    .await?;
+    until_it_is(home, grandmas, "not_home").await?;
+    mind.network("sta:sync", &phone(new, "Somebody's phone"));
+    until_it_is(home, grandmas, "home").await?;
+    // The name is that of the household.
+    let shown = shown(home, grandmas);
+    assert_eq!(
+        (&shown["friendly_name"], &shown["name"]),
+        (&json!("Grandma's phone"), &json!("Somebody's phone"))
+    );
     house.stop().await
 }
 
 #[tokio::test]
 async fn only_the_phones_that_the_household_has_named() -> TestResult {
+    let miras = MIRA.to_uppercase().replace(':', "-");
     let house = House::with(things(), |config| {
         quick(300)(config);
         config.network = Some(NetworkSettings {
             // One with a cable may say it as well.
-            devices: Some(vec![MIRA.to_uppercase(), TELEVISION.to_owned()]),
+            follow: named(&[("Mira", miras.as_str()), ("Living room", TELEVISION)]),
             ..NetworkSettings::default()
         });
     })
     .await?;
-    until_it_is(&house.home, MIRAS, "home").await?;
-    until_it_is(&house.home, "device_tracker.television", "home").await?;
+    until_it_is(&house.home, "device_tracker.mira", "home").await?;
+    until_it_is(&house.home, "device_tracker.living_room", "home").await?;
+    until_it_is(&house.home, "switch.kestrel_guests", "on").await?;
     assert_eq!(
         ids(&house.home),
         [
-            "device_tracker.mira_s_phone",
-            "device_tracker.television",
+            "device_tracker.living_room",
+            "device_tracker.mira",
             "switch.kestrel_guests"
         ]
     );
     house.stop().await
 }
 
+/// Jonas has taken the Wi-Fi for guests. He is at home all the same.
 #[tokio::test]
-async fn only_the_phones_on_the_wifi_that_the_household_has_named() -> TestResult {
+async fn a_phone_that_the_settings_name_is_at_home_on_any_wifi() -> TestResult {
     let mut things = things();
     for client in &mut things.active {
         if client["mac"] == JONAS {
-            client["essid"] = json!("Neighbours");
+            client["essid"] = json!("Kestrel guests");
+            client["is_guest"] = json!(true);
         }
     }
-    let house = House::with(things, |config| {
-        quick(300)(config);
-        config.network = Some(NetworkSettings {
-            wifi: vec!["Kestrel".to_owned()],
-            ..NetworkSettings::default()
-        });
-    })
-    .await?;
-    until_it_is(&house.home, MIRAS, "home").await?;
-    until_it_is(&house.home, "switch.kestrel_guests", "on").await?;
-    assert_eq!(state(&house.home, JONASS), None);
+    let house = House::with(things, quick(300)).await?;
+    until_it_is(&house.home, JONASS, "home").await?;
+    assert_eq!(shown(&house.home, JONASS)["essid"], "Kestrel guests");
     house.stop().await
 }
 
@@ -356,8 +379,7 @@ async fn a_console_that_does_not_do_it_changes_nothing() -> TestResult {
     call(home, "switch.turn_off", tablet, json!({})).await?;
     mind.is_asked("/proxy/network/api/s/default/rest/user", looks + 1)
         .await?;
-    mind.network("sta:sync", &phone("00:00:5e:00:53:09", "Another"));
-    until_it_is(home, "device_tracker.another", "home").await?;
+    has_heard_it(&house).await?;
     assert_eq!(changes.so_far(tablet), ["on"; 0]);
     house.stop().await
 }
@@ -416,7 +438,8 @@ async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
     let garden =
         json!({"_id": "wifi-3", "name": "Garden guests", "enabled": true, "is_guest": true});
     things.wifi.push(garden.clone());
-    let house = House::with(things, quick(300)).await?;
+    let (added, grandmas) = ("00:00:5e:00:53:22", "device_tracker.grandma_s_phone");
+    let house = House::with(things, and("Grandma's phone", added)).await?;
     let (home, mind) = (&house.home, &house.console.mind);
     let (guests, gardens) = ("switch.kestrel_guests", "switch.garden_guests");
     let tablet = "switch.edda_s_tablet_network_access";
@@ -440,7 +463,6 @@ async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
     let mut miras = phone(MIRA, "Mira's phone");
     miras["ip"] = json!("192.0.2.77");
     mind.network("sta:sync", &miras);
-    let added = "00:00:5e:00:53:22";
     mind.network("sta:sync", &phone(added, "A new phone"));
     let renamed = json!({"mac": EDDA, "name": "The tablet"});
     mind.network("user:sync", &renamed);
@@ -451,7 +473,9 @@ async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
     mind.network("wlanconf:sync", &json!({"_id": "wifi-2", "enabled": false}));
     until_it_is(home, guests, "off").await?;
     until_it_is(home, tablet, "on").await?;
-    assert_eq!((state(home, gardens), state(home, JONASS)), (None, None));
+    until_it_is(home, JONASS, "not_home").await?;
+    until_it_is(home, grandmas, "home").await?;
+    assert_eq!(state(home, gardens), None);
 
     let mut changes = Changes::of(home);
     mind.fails(list, None);
@@ -461,13 +485,15 @@ async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
     .await?;
     assert_eq!(state(home, guests).as_deref(), Some("off"));
     assert_eq!(state(home, tablet).as_deref(), Some("on"));
-    assert_eq!((state(home, gardens), state(home, JONASS)), (None, None));
+    assert_eq!(state(home, JONASS).as_deref(), Some("not_home"));
+    assert_eq!(state(home, gardens), None);
     assert_eq!(shown(home, MIRAS)["ip"], "192.0.2.77");
     assert_eq!(
-        shown(home, "device_tracker.edda_s_tablet")["friendly_name"],
+        shown(home, "device_tracker.edda_s_tablet")["name"],
         "The tablet"
     );
-    for id in [guests, gardens, tablet, JONASS, "switch.shed_guests"] {
+    let shed = "switch.shed_guests";
+    for id in [guests, gardens, tablet, JONASS, grandmas, shed] {
         assert_eq!(changes.so_far(id), [""; 0], "{id}");
     }
     house.stop().await
@@ -477,7 +503,8 @@ async fn an_old_list_does_not_undo_what_was_said_after_it() -> TestResult {
 /// its power.
 #[tokio::test]
 async fn a_new_phone_is_in_the_file_at_once() -> TestResult {
-    let house = House::with(things(), quick(300)).await?;
+    let address = "00:00:5e:00:53:21";
+    let house = House::with(things(), and("Grandma's phone", address)).await?;
     let home = &house.home;
     until_it_is(home, MIRAS, "home").await?;
     let file = house.scratch.path().join(FILE_NAME);
@@ -489,11 +516,10 @@ async fn a_new_phone_is_in_the_file_at_once() -> TestResult {
         }
     })
     .await?;
-    let address = "00:00:5e:00:53:21";
     let new = phone(address, "Another phone");
     house.console.mind.things.lock().active.push(new.clone());
     house.console.mind.network("sta:sync", &new);
-    until_it_is(home, "device_tracker.another_phone", "home").await?;
+    until_it_is(home, "device_tracker.grandma_s_phone", "home").await?;
     within("the new phone in the file", async {
         while !is_in_it(address) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -511,9 +537,6 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     let settings = |scratch: &Scratch| {
         let mut config = config(scratch, &console);
         quick(300)(&mut config);
-        if let Some(network) = &mut config.network {
-            network.wifi = vec!["Kestrel".to_owned()];
-        }
         config
     };
     let home = scratch.home()?;
@@ -542,8 +565,8 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     console
         .mind
         .network("sta:sync", &phone(EDDA, "Edda's new tablet"));
-    until(&home, "the tablet has another name", || {
-        shown(&home, "device_tracker.edda_s_tablet")["friendly_name"] == "Edda's new tablet"
+    until(&home, "the tablet has another name there", || {
+        shown(&home, "device_tracker.edda_s_tablet")["name"] == "Edda's new tablet"
     })
     .await?;
     assert_eq!(state(&home, JONASS).as_deref(), Some("not_home"));
@@ -551,24 +574,6 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     home.stop().await?;
     console.stop().await?;
     Ok(())
-}
-
-#[tokio::test]
-async fn there_is_a_limit_to_the_phones_a_home_remembers() -> TestResult {
-    let mut things = things();
-    things.active = (0..=MAX_PHONES)
-        .map(|number| {
-            let address = format!("00:00:5e:00:{:02x}:{:02x}", number / 256, number % 256);
-            phone(&address, &format!("Phone {number}"))
-        })
-        .collect();
-    let house = House::with(things, quick(300)).await?;
-    let home = &house.home;
-    until_it_is(home, "switch.kestrel_guests", "on").await?;
-    let trackers = ids(home).into_iter();
-    let trackers = trackers.filter(|id| id.starts_with("device_tracker."));
-    assert_eq!(trackers.count(), MAX_PHONES);
-    house.stop().await
 }
 
 /// Messages that are none, or about nobody.
@@ -599,8 +604,7 @@ async fn what_cannot_be_understood_changes_nothing() -> TestResult {
     ] {
         mind.network(about, &data);
     }
-    mind.network("sta:sync", &phone("00:00:5e:00:53:09", "Another"));
-    until_it_is(home, "device_tracker.another", "home").await?;
+    has_heard_it(&house).await?;
     assert_eq!(changes.so_far(MIRAS), ["home"; 0]);
     assert_eq!(mind.asked("/api/auth/login").len(), 1);
     house.stop().await
