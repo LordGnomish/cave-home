@@ -181,9 +181,13 @@ impl Neighbours {
 
     /// When there is something to do again.
     pub fn wake(&self) -> Option<Instant> {
+        let busy = self.roots.values().filter(|root| root.is_on_its_way);
+        let has_room = busy.count() < MOST_AT_ONCE;
+        // Without room for another one, the ones on their way come first.
+        let fetch_at = |root: &Root| root.fetch_at.filter(|_| has_room || root.is_on_its_way);
         self.roots
             .values()
-            .flat_map(|root| [Some(root.ends), root.fetch_at])
+            .flat_map(|root| [Some(root.ends), fetch_at(root)])
             .flatten()
             .min()
     }

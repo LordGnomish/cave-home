@@ -350,7 +350,7 @@ fn bare(id: &str) -> String {
 }
 
 fn has_id(known: &Known, entry: &Entry) -> Option<bool> {
-    let id = bare(known.id.as_ref()?);
+    let id = Some(bare(known.id.as_ref()?)).filter(|id| !id.is_empty())?;
     let own = entry.ids.iter().filter_map(|id| id.split_once(':'));
     Some(bare(&entry.found.unique_id) == id || own.into_iter().any(|(_, own)| bare(own) == id))
 }
