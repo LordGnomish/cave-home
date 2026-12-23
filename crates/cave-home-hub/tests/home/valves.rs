@@ -93,3 +93,23 @@ async fn a_toggle_turns_a_valve_the_other_way() -> TestResult {
     }
     Ok(())
 }
+
+/// It is still closed then, and goes on. Whether it is it says itself, or its
+/// position does.
+#[tokio::test]
+async fn a_valve_that_has_just_begun_to_open_is_not_turned_back() -> TestResult {
+    let mut valve = OneDevice::new("valve")?;
+    for (name, value, expected) in [
+        ("is_closed", json!(true), Valve::Open),
+        ("is_closed", json!(false), Valve::Close),
+        ("current_position", json!(0), Valve::Open),
+        ("current_position", json!(1), Valve::Close),
+    ] {
+        let mut looks = can(OPEN | CLOSE);
+        looks[name] = value;
+        valve.says("opening", &looks)?;
+        let command = valve.asks("toggle", &json!({})).await?;
+        assert_eq!(command, Command::Valve(expected), "{looks}");
+    }
+    Ok(())
+}

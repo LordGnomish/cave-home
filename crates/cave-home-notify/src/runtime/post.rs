@@ -29,7 +29,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
 /// Something that hears of every message that is delivered, on the thread that
 /// delivers it.
-pub type Forward = Box<dyn Fn(&Arc<Message>) + Send + Sync>;
+/// `shared` is what [`Post::publish_to_several`] was given.
+pub type Forward = Box<dyn Fn(&Arc<Message>, Option<u64>) + Send + Sync>;
 
 /// A message that was delivered just now, with its number.
 pub type Live = (u64, Arc<Message>);
@@ -90,15 +91,32 @@ impl Post {
         message: Message,
         answers: Vec<Answer>,
     ) -> Result<Arc<Message>, Full> {
-        let message = self.put(message, answers)?;
+        self.publish_to_several(message, answers, None).await
+    }
+
+    /// [`publish`](Self::publish), for a message that says the same to several
+    /// people. Each of them has one of their own, all with the same number
+    /// `shared`.
+    pub async fn publish_to_several(
+        &self,
+        message: Message,
+        answers: Vec<Answer>,
+        shared: Option<u64>,
+    ) -> Result<Arc<Message>, Full> {
+        let message = self.put(message, answers, shared)?;
         self.journal.written().wait().await;
         Ok(message)
     }
 
-    fn put(&self, message: Message, answers: Vec<Answer>) -> Result<Arc<Message>, Full> {
+    fn put(
+        &self,
+        message: Message,
+        answers: Vec<Answer>,
+        shared: Option<u64>,
+    ) -> Result<Arc<Message>, Full> {
         let message = Arc::new(message);
         let mut board = self.board.lock();
-        let written = self.write(&mut board, &message, answers);
+        let written = self.write(&mut board, &message, answers, shared);
         drop(board);
         written.map(|()| message)
     }
@@ -108,6 +126,7 @@ impl Post {
         board: &mut Board,
         message: &Arc<Message>,
         answers: Vec<Answer>,
+        shared: Option<u64>,
     ) -> Result<(), Full> {
         // A message takes the place of one that waits and has the same name,
         // and a word that it is to go takes it away.
@@ -132,7 +151,7 @@ impl Post {
             Some(board.count())
         };
         if let Some(number) = number {
-            self.deliver(number, message);
+            self.deliver(number, message, shared);
         }
         if waiting {
             self.waits.notify_one();
@@ -150,10 +169,10 @@ impl Post {
 
     /// Tell those who are listening. The board is locked meanwhile, so nobody
     /// hears of two messages in another order than they are on the board.
-    fn deliver(&self, number: u64, message: &Arc<Message>) {
+    fn deliver(&self, number: u64, message: &Arc<Message>, shared: Option<u64>) {
         let _ = self.live.send((number, message.clone()));
         if let Some(forward) = self.forward.get() {
-            forward(message);
+            forward(message, shared);
         }
     }
 
@@ -201,7 +220,7 @@ impl Post {
                         id: message.id.clone(),
                     };
                     if let Some(number) = self.happen(&mut board, record) {
-                        self.deliver(number, &message);
+                        self.deliver(number, &message, None);
                     }
                 }
                 board.expire(now);

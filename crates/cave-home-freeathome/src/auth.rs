@@ -2,20 +2,29 @@
 // Copyright 2026 cave-home contributors
 //! Authentication for the SysAP local API.
 //!
-//! The System Access Point's `fhapi` endpoint accepts HTTP Basic credentials
-//! (the user/password configured in the SysAP, e.g. the `installer` account).
-//! A client-certificate / mTLS path is modelled here so the transport layer can
-//! select it later; only the Basic path produces an `Authorization` header.
+//! The System Access Point takes a user name and a password with every request,
+//! as HTTP Basic credentials. The name is not the one a person signs in with:
+//! the free@home app shows it on the page about the local API
+//! (<https://developer.eu.mybuildings.abb.com/fah_local>).
 
-use std::path::{Path, PathBuf};
+use std::fmt;
 
 use base64::Engine as _;
 
 /// A username + password pair for HTTP Basic authentication.
-#[derive(Debug, Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     username: String,
     password: String,
+}
+
+/// Without the password.
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Credentials {
@@ -37,57 +46,6 @@ impl Credentials {
         let raw = format!("{}:{}", self.username, self.password);
         let encoded = base64::engine::general_purpose::STANDARD.encode(raw.as_bytes());
         format!("Basic {encoded}")
-    }
-}
-
-/// Paths to a client certificate and its private key (for future mTLS).
-#[derive(Debug, Clone)]
-pub struct ClientCertConfig {
-    cert_path: PathBuf,
-    key_path: PathBuf,
-}
-
-impl ClientCertConfig {
-    /// Build a client-cert config from a certificate and key path.
-    pub fn new(cert_path: impl Into<PathBuf>, key_path: impl Into<PathBuf>) -> Self {
-        Self {
-            cert_path: cert_path.into(),
-            key_path: key_path.into(),
-        }
-    }
-
-    /// The certificate path.
-    pub fn cert_path(&self) -> &Path {
-        &self.cert_path
-    }
-
-    /// The private-key path.
-    pub fn key_path(&self) -> &Path {
-        &self.key_path
-    }
-}
-
-/// How the client authenticates to the SysAP.
-#[derive(Debug, Clone)]
-pub enum AuthMethod {
-    /// HTTP Basic authentication.
-    Basic(Credentials),
-    /// Client-certificate / mTLS authentication.
-    ClientCert(ClientCertConfig),
-}
-
-impl AuthMethod {
-    /// Convenience constructor for HTTP Basic.
-    pub fn basic(username: impl Into<String>, password: impl Into<String>) -> Self {
-        Self::Basic(Credentials::new(username, password))
-    }
-
-    /// The `Authorization` header value for Basic auth, or `None` for cert auth.
-    pub fn basic_auth_header_value(&self) -> Option<String> {
-        match self {
-            Self::Basic(c) => Some(c.basic_auth_header_value()),
-            Self::ClientCert(_) => None,
-        }
     }
 }
 
@@ -114,30 +72,9 @@ mod tests {
     }
 
     #[test]
-    fn auth_method_basic_variant() {
-        let m = AuthMethod::basic("u", "p");
-        assert!(matches!(m, AuthMethod::Basic(_)));
-    }
-
-    #[test]
-    fn auth_method_exposes_basic_header() {
-        let m = AuthMethod::basic("user", "pass");
-        assert_eq!(
-            m.basic_auth_header_value(),
-            Some("Basic dXNlcjpwYXNz".to_string())
-        );
-    }
-
-    #[test]
-    fn client_cert_config_holds_paths() {
-        let cc = ClientCertConfig::new("/tmp/c.pem", "/tmp/k.pem");
-        assert_eq!(cc.cert_path().to_str(), Some("/tmp/c.pem"));
-        assert_eq!(cc.key_path().to_str(), Some("/tmp/k.pem"));
-    }
-
-    #[test]
-    fn client_cert_method_has_no_basic_header() {
-        let m = AuthMethod::ClientCert(ClientCertConfig::new("/c.pem", "/k.pem"));
-        assert_eq!(m.basic_auth_header_value(), None);
+    fn the_password_is_not_shown() {
+        let text = format!("{:?}", Credentials::new("example-user", "example-word"));
+        assert!(text.contains("example-user"));
+        assert!(!text.contains("example-word"), "{text}");
     }
 }
