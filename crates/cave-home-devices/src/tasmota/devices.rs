@@ -174,7 +174,7 @@ impl Devices {
             // It has just begun, unless it was there before the hub was.
             About::Online => place.starts(if is_kept { now } else { now + FIRST_MOMENT }),
             About::Offline | About::Moved => {
-                place.leaves(about == About::Moved, now + FIRST_MOMENT)?;
+                place.leaves(&self.home, about == About::Moved, now + FIRST_MOMENT)?;
                 return Ok(None);
             }
             About::Other => {}
@@ -337,6 +337,14 @@ impl Devices {
             .filter(|place| place.is_there())
             .ok_or_else(not_connected)?
             .messages(output, command)
+    }
+
+    /// The device with this address was told something for `output`.
+    pub fn has_told(&mut self, address: MacAddress, output: Output) {
+        let mut places = self.places.values_mut();
+        if let Some(place) = places.find(|place| place.address == Some(address)) {
+            place.has_told(output);
+        }
     }
 
     /// Nobody speaks for the devices any more.

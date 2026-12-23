@@ -89,6 +89,8 @@ struct Shown {
     entity: NewEntity,
     /// What was reported last, since it has been available.
     state: Option<State>,
+    /// Whether it was told something, and the device has said nothing since.
+    is_told: bool,
 }
 
 impl Place {
@@ -192,7 +194,8 @@ impl Place {
     /// The last will says that the device has gone; `has_moved`, that it has
     /// another topic from now on. Whoever is here all the same is asked who it
     /// is, from `from` on.
-    pub fn leaves(&mut self, has_moved: bool, from: Instant) -> Result<(), Refused> {
+    pub fn leaves(&mut self, home: &Home, has_moved: bool, from: Instant) -> Result<(), Refused> {
+        self.note_unanswered(home);
         self.has_moved |= has_moved;
         self.asks_who_is_here(from);
         self.hide()
@@ -201,6 +204,9 @@ impl Place {
     /// Take in what was said here just now, and return what it changes.
     pub fn hears(&mut self, message: &Incoming<'_>, now: Instant) -> Vec<Change> {
         if self.is_there() {
+            for shown in self.shown.values_mut() {
+                shown.is_told = false;
+            }
             let changes = self.device.receive(message);
             if self.is_shared() || changes.contains(&Change::SharedTopic) {
                 self.note_who_else(message);
@@ -307,6 +313,35 @@ impl Place {
         }
     }
 
+    /// The home has told `output` something. A device answers every command.
+    pub fn has_told(&mut self, output: Output) {
+        if let Some(shown) = self.shown.get_mut(&output) {
+            shown.is_told = true;
+        }
+    }
+
+    /// The device has gone, and what it was told last has probably not
+    /// happened. The broker notices only after a while that a device has no
+    /// power any more, and until then nobody can know that.
+    fn note_unanswered(&mut self, home: &Home) {
+        let mut told = Vec::new();
+        for shown in self.shown.values_mut() {
+            if let (true, Some(id)) = (std::mem::take(&mut shown.is_told), shown.own.id()) {
+                let state = home.states().get(&id);
+                let name = state.and_then(|state| one_line(&state.name()));
+                told.push(format!("`{id}` ({})", name.unwrap_or_default()));
+            }
+        }
+        if !told.is_empty() {
+            tracing::warn!(
+                target: "cave_home_devices",
+                "the connection to {} was lost before it answered what it was told last, so that \
+                 may not have happened; check that it has power",
+                told.join(", ")
+            );
+        }
+    }
+
     /// Its topic for the log. There can be nearly anything in it.
     fn topic(&self) -> String {
         one_line(self.device.topic().as_str()).unwrap_or_default()
@@ -383,7 +418,13 @@ impl Place {
             let before = self.shown.remove(&output);
             let before = before.filter(|shown| shown.own.id() == own.id());
             let state = before.and_then(|shown| shown.state);
-            self.shown.insert(output, Shown { own, entity, state });
+            let shown = Shown {
+                own,
+                entity,
+                state,
+                is_told: false,
+            };
+            self.shown.insert(output, shown);
         }
         if has_others {
             self.remove_others(home, address)?;

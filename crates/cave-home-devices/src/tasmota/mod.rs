@@ -150,6 +150,9 @@ async fn run(
                         Ok(messages) => tell(&publisher, messages).await,
                         Err(error) => Err(error),
                     };
+                    if answer.is_ok() {
+                        devices.has_told(*address, *output);
+                    }
                     order.answer(answer);
                 }
                 Vec::new()
