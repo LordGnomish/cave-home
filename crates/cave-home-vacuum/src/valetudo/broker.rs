@@ -34,8 +34,15 @@ const ROOM: usize = 256 * 1024;
 
 const MAP: &str = "MapData/map-data";
 
-/// What is listened to of every robot, to find out that it is one.
-const FIRST: [&str; 4] = ["$state", "$implementation", "$name", "$nodes"];
+/// What is listened to of every name, to find out that it is a robot. What says
+/// nothing there takes no place of one.
+const KIND: &str = "$implementation";
+
+/// What is listened to of every robot, to find out what it has.
+const FIRST: [&str; 3] = ["$state", "$name", "$nodes"];
+
+/// What a robot says at [`KIND`].
+const OURS: &str = "Valetudo";
 
 /// What to listen to of a node with this name, below it.
 fn below(node: &str) -> &'static [&'static str] {
@@ -101,7 +108,7 @@ impl Heard {
 
     /// Note whether it is there.
     fn look(&mut self) {
-        let is_ours = self.value("$implementation") == Some("Valetudo");
+        let is_ours = self.value(KIND) == Some(OURS);
         self.is_there = is_ours
             && match self.value("$state") {
                 Some("ready") => true,
@@ -320,9 +327,8 @@ pub struct Broker {
 
 impl Broker {
     pub fn new(prefix: &str) -> Self {
-        let first = FIRST.iter().map(|word| format!("{prefix}/+/{word}"));
         Self {
-            filters: first.collect(),
+            filters: BTreeSet::from([format!("{prefix}/+/{KIND}")]),
             prefix: prefix.to_owned(),
             robots: BTreeMap::new(),
             done_with: Vec::new(),
@@ -338,8 +344,11 @@ impl Broker {
         let Some((name, below)) = topic.and_then(|topic| topic.split_once('/')) else {
             return Vec::new();
         };
-        if !is_id(name) || (!self.robots.contains_key(name) && !self.has_room()) {
-            return Vec::new();
+        if !self.robots.contains_key(name) {
+            let is_robot = is_id(name) && below == KIND && message.payload == OURS.as_bytes();
+            if !is_robot || !self.has_room() {
+                return Vec::new();
+            }
         }
         let robot = self.robots.entry(name.to_owned()).or_default();
         if below == MAP {
@@ -367,23 +376,28 @@ impl Broker {
             robot.look();
         }
         self.changed.insert(name.to_owned());
-        if below == "$nodes" {
-            self.listen_to(name)
-        } else {
-            Vec::new()
+        match below {
+            KIND => self.listen_to(name, FIRST.map(str::to_owned)),
+            "$nodes" => {
+                let nodes = self.robots.get(name).map(Heard::nodes).unwrap_or_default();
+                let filters = nodes.iter().flat_map(|node| {
+                    let below = self::below(node).iter();
+                    below.map(move |below| format!("{node}/{below}"))
+                });
+                self.listen_to(name, filters)
+            }
+            _ => Vec::new(),
         }
     }
 
-    /// What to listen to besides, because of the nodes that `name` has.
-    fn listen_to(&mut self, name: &str) -> Vec<String> {
-        let nodes = self.robots.get(name).map(Heard::nodes).unwrap_or_default();
+    /// Which of these `filters` below the robot `name` are new.
+    fn listen_to(&mut self, name: &str, filters: impl IntoIterator<Item = String>) -> Vec<String> {
+        let filters = filters.into_iter();
+        let filters = filters.map(|below| format!("{}/{name}/{below}", self.prefix));
         let mut new = Vec::new();
-        for node in &nodes {
-            for below in below(node) {
-                let filter = format!("{}/{name}/{node}/{below}", self.prefix);
-                if self.filters.insert(filter.clone()) {
-                    new.push(filter);
-                }
+        for filter in filters {
+            if self.filters.insert(filter.clone()) {
+                new.push(filter);
             }
         }
         new
@@ -406,13 +420,9 @@ impl Broker {
     fn has_room(&mut self) -> bool {
         if self.robots.len() >= MOST_ROBOTS {
             // What has turned out to be none does not take the place of one.
-            let (robots, others) =
-                std::mem::take(&mut self.robots)
-                    .into_iter()
-                    .partition(|(_, robot)| {
-                        let kind = robot.value("$implementation");
-                        kind.is_none_or(|kind| kind == "Valetudo")
-                    });
+            let (robots, others) = std::mem::take(&mut self.robots)
+                .into_iter()
+                .partition(|(_, robot)| robot.value(KIND) == Some(OURS));
             self.robots = robots;
             self.leave_alone(&others);
         }
