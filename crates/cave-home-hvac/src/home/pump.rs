@@ -279,8 +279,16 @@ impl Pump {
         let raised = extra::plan(&self.readings, usual, wish, self.record.as_ref())?;
         let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
         let lasts = seconds(wish.lasts.unwrap_or(usually));
-        // What is on its way back is wanted warm once more.
+        // What is on its way back is wanted warm once more. If that is being
+        // written just now, it is not the end of the new wish.
         self.jobs.retain(|job| !matches!(job.why, For::WayBack(_)));
+        if let Some(job) = &mut self.current {
+            if matches!(job.why, For::WayBack(_)) {
+                job.why = For::Somebody(Waiting::new());
+            }
+        }
+        // Nobody waits for the end of what goes on.
+        self.is_back(&Ok(()));
         // What is so already need not be written, unless something is on its way
         // that may change it.
         let is_quiet = self.current.is_none();
@@ -772,6 +780,28 @@ mod tests {
         for answered in waiting {
             assert_eq!(answered.await?, Ok(()));
         }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Whoever has switched it off does not wait for hours because somebody else
+    /// has switched it on again.
+    #[tokio::test]
+    async fn a_new_wish_ends_the_waiting_for_the_way_back() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("no-waiting")?;
+        pump.learn(warm())?;
+        let now = Instant::now();
+        let (on, _on) = order(Thing::ExtraHeat, Command::ON);
+        pump.take(on, now);
+        assert!(pump.next_write(now).is_some());
+        pump.written(&Ok(()));
+        pump.learn(with(52.0))?;
+        let (off, mut off_answered) = order(Thing::ExtraHeat, Command::OFF);
+        pump.take(off, now);
+        assert!(off_answered.try_recv().is_err());
+        let (again, _again) = order(Thing::ExtraHeat, Command::ON);
+        pump.take(again, now);
+        assert_eq!(off_answered.try_recv()?, Ok(()));
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
