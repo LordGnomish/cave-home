@@ -18,7 +18,7 @@ use time::format_description::well_known::Rfc3339;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::sleep;
 
 const LOG: &str = "cave_home_energy";
 const PLATFORM: &str = "energy";
@@ -228,7 +228,6 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
             break;
         }
         kept = kept.saved_now_and_then(keeper.sums.clone()).await;
-        let next = Instant::now() + look;
         tokio::select! {
             biased;
             _ = &mut stopped => break,
@@ -239,7 +238,7 @@ async fn run(config: EnergyConfig, home: Home, mut stopped: oneshot::Receiver<()
                     () = sleep(settle) => {}
                 }
             }
-            () = sleep_until(next) => {}
+            () = sleep(look) => {}
         }
     }
     let _ = keeper.board.take_away("");

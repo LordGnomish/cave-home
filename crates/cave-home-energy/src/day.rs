@@ -163,9 +163,10 @@ impl DaySums {
             .filter_map(|(name, value)| Some((name, (*value)?)))
             .collect();
         let all_known = known.len() == values.len() && !values.is_empty();
-        let since = self.0.as_mut().filter(|since| {
-            since.heard <= now && since.counters.keys().eq(values.keys()) && since.began < day.end
-        });
+        let since = self
+            .0
+            .as_mut()
+            .filter(|since| since.counters.keys().eq(values.keys()) && since.began < day.end);
         match since {
             Some(since) if since.began >= day.start => {
                 since.hear(&known);

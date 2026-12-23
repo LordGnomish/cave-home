@@ -85,6 +85,9 @@ fn a_part_that_is_missing_is_named_and_nothing_is_guessed() {
     house.batteries[0].gives.value = None;
     assert_eq!(house.to_spare(), Some(missing(&["Battery"])));
     assert_eq!(house.rest(Span::Now), Some(missing(&["East", "Battery"])));
+    // Two inverters with one name are named once.
+    house.roofs = vec![part("Roof", None), part("Roof", None)];
+    assert_eq!(house.sun(Span::Now), missing(&["Roof"]));
     house.grid = None;
     assert_eq!(house.rest(Span::Now), None);
     assert_eq!(house.to_spare(), None);
@@ -95,6 +98,8 @@ fn a_part_that_is_missing_is_named_and_nothing_is_guessed() {
 fn a_house_that_takes_less_than_nothing_does_not_add_up() {
     let mut house = sunny();
     house.roofs[1].value = Some(740.0);
+    assert_eq!(house.rest(Span::Now), Some(Answer::Known(0.0)));
+    house.roofs[1].value = Some(700.0);
     assert_eq!(house.rest(Span::Now), Some(Answer::Known(0.0)));
     house.roofs[1].value = Some(600.0);
     assert_eq!(house.rest(Span::Now), Some(Answer::DoesNotAddUp));

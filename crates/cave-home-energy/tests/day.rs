@@ -57,6 +57,13 @@ fn a_counter_that_begins_again_goes_on_from_there() {
     // A little less than before is an error of the meter, and so is less than
     // nothing.
     assert!((hear(&[1.9, -3.0, 2.5]) - 6.5).abs() < 1e-9);
+    // Nine tenths is still a little less.
+    let mut counter = Counter::from(0.0);
+    counter.hear(10.0);
+    counter.hear(9.0);
+    assert!((counter.sum() - 10.0).abs() < 1e-9);
+    counter.hear(8.9);
+    assert!((counter.sum() - 18.9).abs() < 1e-9);
 }
 
 const ONE: &str = "sensor.one";
@@ -126,5 +133,33 @@ fn a_clock_that_is_set_back_begins_anew() -> TestResult {
     let earlier = datetime!(2021-06-01 08:00 UTC);
     meters.say(earlier, Some(11.0), Some(51.0))?;
     assert_eq!(meters.counted(earlier)?, "Some(\"08:00\") 0.0 0.0");
+    // A few seconds on the same day are no reason to forget it.
+    meters.say(datetime!(2021-06-01 10:00:10 UTC), Some(13.0), Some(52.0))?;
+    let corrected = datetime!(2021-06-01 10:00:05 UTC);
+    meters.say(corrected, Some(13.5), Some(52.0))?;
+    assert_eq!(meters.counted(corrected)?, "Some(\"08:00\") 2.5 1.0");
+    // From midnight into the day before.
+    let midnight = datetime!(2021-06-03 00:00 UTC);
+    meters.say(midnight, Some(20.0), Some(60.0))?;
+    let before = datetime!(2021-06-02 23:00 UTC);
+    meters.say(before, Some(21.0), Some(61.0))?;
+    assert_eq!(meters.counted(before)?, "Some(\"23:00\") 0.0 0.0");
+    Ok(())
+}
+
+/// The household names another counter.
+#[test]
+fn other_counters_begin_anew() -> TestResult {
+    let mut sums = DaySums::default();
+    let noon = datetime!(2021-06-01 12:00 UTC);
+    let day = day("UTC", noon, 0)?;
+    let mut hear = |now, name: &str, value| {
+        let values = BTreeMap::from([(name.to_owned(), Some(value))]);
+        sums.hear(now, &day, &values);
+        (sums.began(&day), sums.sum(name))
+    };
+    assert_eq!(hear(noon, ONE, 5.0), (Some(noon), Some(0.0)));
+    let later = datetime!(2021-06-01 13:00 UTC);
+    assert_eq!(hear(later, TWO, 7.0), (Some(later), Some(0.0)));
     Ok(())
 }
