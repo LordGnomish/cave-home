@@ -268,6 +268,8 @@ pub struct Server {
     port: u16,
     /// The heads of all requests, in small letters.
     pub requests: Arc<Mutex<Vec<String>>>,
+    /// How many answers nobody has read to the end.
+    pub cut_off: Arc<AtomicU32>,
     answers: Arc<Mutex<Arc<Answers>>>,
     task: JoinHandle<()>,
 }
@@ -280,10 +282,11 @@ impl Server {
         let port = listener.local_addr()?.port();
         let requests = Arc::<Mutex<Vec<String>>>::default();
         let answers: Arc<Mutex<Arc<Answers>>> = Arc::new(Mutex::new(Arc::new(answer)));
-        let (noted, given) = (requests.clone(), answers.clone());
+        let cut_off = Arc::<AtomicU32>::default();
+        let (noted, given, count) = (requests.clone(), answers.clone(), cut_off.clone());
         let task = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                let (noted, given) = (noted.clone(), given.clone());
+                let (noted, given, count) = (noted.clone(), given.clone(), count.clone());
                 tokio::spawn(async move {
                     let mut head = Vec::new();
                     while !head.ends_with(b"\r\n\r\n") {
@@ -299,7 +302,9 @@ impl Server {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(head);
-                    let _ = stream.write_all(&answer).await;
+                    if stream.write_all(&answer).await.is_err() {
+                        count.fetch_add(1, Ordering::Relaxed);
+                    }
                     let _ = stream.shutdown().await;
                 });
             }
@@ -307,6 +312,7 @@ impl Server {
         Ok(Self {
             port,
             requests,
+            cut_off,
             answers,
             task,
         })

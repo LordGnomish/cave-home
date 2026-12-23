@@ -7,6 +7,7 @@ use crate::support::{
 use cave_home_calendar::home::{Address, Source};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use time::macros::datetime;
 
@@ -154,6 +155,17 @@ async fn a_server_with_trouble() -> TestResult {
     rig.hands.pass(minutes(24 * 60));
     rig.hands.set(MORNING);
     rig.until(BINS, "off", "Glass").await?;
+    rig.stop().await?;
+    Ok(())
+}
+
+/// Nobody reads on when a server sends more than any calendar has.
+#[tokio::test]
+async fn a_server_that_sends_and_sends() -> TestResult {
+    let long = format!("HTTP/1.1 200 OK\r\n\r\n{}", " ".repeat(40 * 1024 * 1024));
+    let server = Server::new(move |_| long.clone().into_bytes()).await?;
+    let rig = rig(&server).await?;
+    crate::support::until(|| server.cut_off.load(Ordering::Relaxed) == 1).await?;
     rig.stop().await?;
     Ok(())
 }
@@ -318,15 +330,17 @@ async fn what_is_kept_is_not_what_was_sent() -> TestResult {
     let rig = Rig::new(Scratch::new()?, (MORNING, "UTC"), config.clone(), "[]").await?;
     rig.until(BINS, "off", "Paper").await?;
     let scratch = rig.stop().await?;
-    std::fs::write(scratch.path().join("calendars-kept/bins.ics"), "BEGIN:VCAL")?;
-    let rig = Rig::new(scratch, (MORNING, "UTC"), config, "[]").await?;
-    server.until_asked(2).await?;
-    assert!(
-        !server.last().contains("if-none-match"),
-        "{}",
-        server.last()
-    );
-    rig.until(BINS, "off", "Paper").await?;
-    rig.stop().await?;
+    // Half of it, and a whole one that nobody has sent.
+    let mut scratch = scratch;
+    let kept = scratch.path().join("calendars-kept/bins.ics");
+    for (count, other) in [(2, "BEGIN:VCAL"), (3, &whole_day("20270106", "Glass"))] {
+        std::fs::write(&kept, other)?;
+        let rig = Rig::new(scratch, (MORNING, "UTC"), config.clone(), "[]").await?;
+        server.until_asked(count).await?;
+        let last = server.last();
+        assert!(!last.contains("if-none-match"), "{last}");
+        rig.until(BINS, "off", "Paper").await?;
+        scratch = rig.stop().await?;
+    }
     Ok(())
 }

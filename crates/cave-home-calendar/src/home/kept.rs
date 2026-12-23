@@ -154,3 +154,26 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     fs::rename(&new, path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Another home may have the folder once this one has let go of it.
+    #[test]
+    fn nothing_is_put_there_after_the_end() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("cave-home-calendar-shelf-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        let address = Address::new("https://example.org/bins.ics")?;
+        let shelf = Shelf::below(&folder);
+        let kept = |shelf: &Shelf| shelf.take("bins", &address).map(|kept| kept.bytes);
+        shelf.put("bins", &address, Some(b"one"), &Marks::default(), 0)?;
+        shelf.close();
+        shelf.put("bins", &address, Some(b"two"), &Marks::default(), 0)?;
+        assert_eq!(kept(&shelf).as_deref(), Some(&b"one"[..]));
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+}
