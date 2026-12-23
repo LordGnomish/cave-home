@@ -138,6 +138,8 @@ tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
 [dev-dependencies]
 # The Zigbee stick of the family in the tests.
 cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
+# A console of UniFi that runs on this computer, and the house it knows.
+cave-home-unifi = { path = "../cave-home-unifi", features = ["testing"] }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"
