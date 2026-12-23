@@ -20,7 +20,8 @@ pub struct Window {
     pub largest: Number,
     /// By how much a meter has grown; 0 for anything else. Of an angle it is
     /// how far the directions agree: 1 for always the same, 0 for from
-    /// everywhere.
+    /// everywhere. An angle never has exactly 0: that is a window from before
+    /// the number was known to be one, or from version 1.
     pub growth: Number,
 }
 
@@ -76,7 +77,9 @@ impl Meter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
     pub meter: Meter,
-    /// When the meter has begun again at 0 and said so (`last_reset`).
+    /// When the meter has begun again at 0 and said so (`last_reset`), in
+    /// their order. It counts for [`Meter::Total`] only: one that only grows
+    /// shows it by its number.
     pub resets: Vec<i64>,
     /// By how much the windows begin later than whole multiples of their
     /// width: where the clock is half an hour off, so are the hours.
@@ -92,6 +95,9 @@ impl From<Meter> for Rule {
         }
     }
 }
+
+/// How far the directions of an angle agree at least, 0 being for not known.
+const LEAST_SHARE: f64 = 0.000_001;
 
 /// As many decimals as there are.
 const ALL: u8 = u8::MAX;
@@ -127,11 +133,14 @@ impl Sum {
     }
 
     pub fn add(&mut self, window: &Window) {
-        let share = if self.meter == Meter::Angle {
-            window.growth.value()
-        } else {
-            self.growth += window.growth.value();
-            1.0
+        let growth = window.growth.value();
+        let share = match self.meter {
+            Meter::Angle if growth > 0.0 => growth,
+            Meter::Angle | Meter::None => 1.0,
+            Meter::Total | Meter::Increasing => {
+                self.growth += growth;
+                1.0
+            }
         };
         self.hold(window.mean.value(), window.covered, share);
         self.changes = self.changes.saturating_add(window.changes);
@@ -196,7 +205,8 @@ impl Sum {
             largest: short(self.largest),
             growth: if self.meter == Meter::Angle {
                 let (east, north) = self.area;
-                Number::rounded(east.hypot(north) / i64_to_f64(self.covered), 6)
+                let share = east.hypot(north) / i64_to_f64(self.covered);
+                Number::rounded(share.max(LEAST_SHARE), 6)
             } else {
                 short(self.growth)
             },
@@ -247,10 +257,9 @@ pub fn windows_of(
         if let Some(number) = now {
             sum.changes = sum.changes.saturating_add(1);
             if let Some((since, last)) = last {
-                let has_begun_again = rule
-                    .resets
-                    .iter()
-                    .any(|at| (since + 1..=until).contains(at));
+                let next = rule.resets.partition_point(|at| *at <= since);
+                let next = rule.resets.get(next).filter(|at| **at <= until);
+                let has_begun_again = rule.meter == Meter::Total && next.is_some();
                 sum.growth += if has_begun_again {
                     number.value()
                 } else {

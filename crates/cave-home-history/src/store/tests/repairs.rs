@@ -167,7 +167,7 @@ fn a_day_counts_once_when_a_file_of_it_was_repaired() -> TestResult {
     disk.put(&name, &content);
     let history = open(&disk)?;
     for id in ["light.hall", "light.stairs"] {
-        history.states(&[id], START, START + DAY);
+        assert!(told(&history, id).len() < 2);
     }
     history.tidy(START + DAY + HOUR, true)?;
     history.record(&[change(METER, START + 3 * HOUR, "15")]);
@@ -266,6 +266,10 @@ fn moves_that_wait_are_done_one_after_the_other() -> TestResult {
     for restarts in [false, true] {
         let disk = TestDisk::default();
         let mut history = a_full_disk(&disk)?;
+        // There is a log to write to.
+        disk.set_room(None);
+        history.record(&[change("light.hall", START + 4 * DAY + 1, "on")]);
+        history.save()?;
         disk.set_broken(Some("unfinished"));
         for (from, to) in [
             ("sensor.first", "sensor.third"),
@@ -277,7 +281,6 @@ fn moves_that_wait_are_done_one_after_the_other() -> TestResult {
             assert!(history.known(to).is_some());
         }
         disk.set_broken(None);
-        disk.set_room(None);
         if restarts {
             drop(history);
             history = open(&disk.after_power_cut(&mut Dice::new(1)))?;
@@ -297,8 +300,10 @@ fn moves_that_wait_are_done_one_after_the_other() -> TestResult {
 
 #[test]
 fn the_new_one_is_known_when_the_old_one_goes_in_the_same_moment() -> TestResult {
-    let ids = ["binary_sensor.a", "binary_sensor.b"];
-    for (old, new) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+    for (old, new) in [
+        ("binary_sensor.a", "binary_sensor.b"),
+        ("binary_sensor.b", "binary_sensor.a"),
+    ] {
         for in_files in [false, true] {
             let history = open(&TestDisk::default())?;
             let at = START + 5 * HOUR;

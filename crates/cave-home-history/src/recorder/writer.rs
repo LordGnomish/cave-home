@@ -175,6 +175,9 @@ impl Writer {
         let (id, steady) = (report.entity_id.clone(), report.steady);
         let name = report.description.name.clone();
         let mut changes: Vec<Change> = self.change(report).into_iter().collect();
+        // Not before the state it came with, which may have been moved on.
+        let at = self.dating.date(steady);
+        let at = changes.first().map_or(at, |change| change.at);
         for (part_name, unit) in kept(&id) {
             let told = parts.iter().find(|(name, _)| *name == part_name);
             let value = told.map_or(Value::Nothing, |(_, value)| value.clone());
@@ -192,7 +195,6 @@ impl Writer {
                 unit: unit.map(Arc::from),
                 ..Description::default()
             });
-            let at = self.dating.date(steady);
             changes.extend(self.told(part_id, at, value, description));
         }
         changes

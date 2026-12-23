@@ -11,10 +11,9 @@ use super::hot::Hot;
 use super::log::{Op, UNFINISHED, log_name};
 use super::segment::{About, DAY, Entity, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::segment::{SegmentWriter, Unreadable};
+use super::value::Move;
 use super::value::{Description, Entry, Value};
-use super::value::{LAST_RESET, Move, part};
-use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
-use super::zone::Zone;
+use super::window::{Meter, Rule, Standing, Sum, Window, windows_of};
 use crate::retention::Disposition;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, ErrorKind, Result};
@@ -40,6 +39,54 @@ impl Before {
     fn opening(&self, id: &str) -> Option<Standing> {
         self.0.as_ref()?.entity(id)?.closing.clone()
     }
+
+    /// Whether `day` begins with what was the state then, of all there was. It
+    /// does not when something came late for the day before.
+    fn goes_on_in(&self, day: &Segment) -> bool {
+        let Some(before) = &self.0 else { return true };
+        let mut entities = day.entities().iter();
+        let mut earlier = before.entities().iter();
+        entities.all(|listed| listed.opening == self.opening(&listed.id))
+            && earlier.all(|it| is_gone(it.closing.as_ref()) || day.entity(&it.id).is_some())
+    }
+}
+
+/// Whether nothing is left of an entity. A meter that comes back goes on from
+/// its last number.
+fn is_gone(standing: Option<&Standing>) -> bool {
+    standing.is_none_or(|s| s.value == Value::Nothing && s.number.is_none())
+}
+
+/// What `id` in the file `number` is called after `moves`, `None` if it is
+/// gone.
+pub fn id_now(moves: &[Move], number: u64, id: &Arc<str>) -> Option<Arc<str>> {
+    let mut later = moves.iter().filter(|it| it.before > number);
+    later.try_fold(id.clone(), |id, it| it.now(&id))
+}
+
+/// Whether `segment` has an entity that is called something else now.
+fn is_due(moves: &[Move], segment: &Segment) -> bool {
+    let now = |listed: &Listed| id_now(moves, segment.about.number, &listed.id);
+    let mut entities = segment.entities().iter();
+    entities.any(|listed| now(listed).as_ref() != Some(&listed.id))
+}
+
+/// Those of `moves` that are not in every file: some of `segments` need them,
+/// or a file that could not be read may.
+fn needed(moves: &[Move], segments: &[Arc<Segment>], unread: &[u64]) -> Vec<Move> {
+    let due = segments.iter().filter(|segment| is_due(moves, segment));
+    let numbers = due.map(|s| s.about.number).chain(unread.iter().copied());
+    let first = numbers.min().unwrap_or(u64::MAX);
+    let needed = moves.iter().filter(|it| it.before > first);
+    needed.cloned().collect()
+}
+
+/// Whether nothing waits for a file that was not read.
+fn all_read(unfinished: &Unfinished) -> Result<()> {
+    if unfinished.moves.is_empty() {
+        return Ok(());
+    }
+    Err(Error::other("a part of it cannot be read at the moment"))
 }
 
 impl History {
@@ -55,19 +102,29 @@ impl History {
     /// next call tries again.
     pub fn tidy(&self, now: i64, may_expire: bool) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
-        // Nothing else before that: the files of now have to be told from
-        // those of before.
-        self.finish_moves(&mut unfinished)?;
-        let steps = [
+        let moved = self.finish_moves(&mut unfinished);
+        let is_moved = moved.is_ok();
+        let mut steps = vec![
+            moved,
             self.remove_left(&mut unfinished),
             self.empty_memory(&mut unfinished, Some(now)),
-            self.repair(&mut unfinished),
-            self.put_together(&mut unfinished),
-            self.close_days(&mut unfinished, now),
-            self.group(&mut unfinished, now),
-            if may_expire { self.expire(now) } else { Ok(()) },
-            self.keep_limit(),
         ];
+        // Files with an earlier id in them are not put together with those of
+        // now, in which the same id may be another entity.
+        if is_moved {
+            steps.extend([
+                self.repair(&mut unfinished),
+                self.put_together(&mut unfinished),
+                self.close_days(&mut unfinished, now),
+                self.group(&mut unfinished, now),
+            ]);
+        }
+        // What only removes files is done in any case: it makes the room for
+        // which the rest may be waiting.
+        if may_expire {
+            steps.push(self.expire(now));
+        }
+        steps.push(self.keep_limit());
         drop(unfinished);
         steps.into_iter().collect()
     }
@@ -140,6 +197,8 @@ impl History {
             return Ok(());
         }
         self.freeze(unfinished)?;
+        // The moves that a log says have to be in a later one before it goes.
+        self.log.lock().write_out(self.settings.keep_free)?;
         let frozen = self.view.read().frozen.clone();
         let Some(frozen) = frozen else { return Ok(()) };
         let mut new: Segments = Vec::new();
@@ -205,6 +264,9 @@ impl History {
         log.write_out(self.settings.keep_free)?;
         unfinished.logs = log.next_file();
         let mut view = self.view.write();
+        for it in needed(&unfinished.moves, &view.segments, &unfinished.unread) {
+            log.tell(Op::Move(it));
+        }
         view.frozen = Some(Arc::new(std::mem::take(&mut view.hot)));
         view.hot_log = log.number();
         drop(view);
@@ -224,7 +286,9 @@ impl History {
     ///
     /// # Errors
     /// The disk did not take something. It goes on with the next
-    /// [`tidy`](Self::tidy).
+    /// [`tidy`](Self::tidy). Or there is a file that the disk did not read
+    /// when the history was opened: it goes on when that can be read, at one
+    /// of the next openings.
     pub fn remove(&self, id: &str) -> Result<()> {
         self.move_entity(id, None)
     }
@@ -243,7 +307,8 @@ impl History {
 
     fn move_entity(&self, id: &str, to: Option<Arc<str>>) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
-        self.finish_moves(&mut unfinished)?;
+        // Those that wait come first, also if they go on waiting.
+        let waiting = self.finish_moves(&mut unfinished);
         let it = Move {
             from: id.into(),
             to,
@@ -251,8 +316,12 @@ impl History {
         };
         let mut log = self.log.lock();
         let mut view = self.view.write();
-        if !view.entities.keys().any(|id| it.concerns(id)) {
-            return Ok(());
+        let is_known = view.entities.keys().any(|id| it.concerns(id));
+        let is_told = |old: &Move| (&old.from, &old.to) == (&it.from, &it.to);
+        // One that nobody knows may be in a file that nobody could read.
+        let is_new = !unfinished.unread.is_empty() && !unfinished.moves.iter().any(is_told);
+        if !is_known && !is_new {
+            return waiting.and_then(|()| all_read(&unfinished));
         }
         view.move_entity(&it);
         drop(view);
@@ -260,13 +329,16 @@ impl History {
         let saved = log.write_out(self.settings.keep_free);
         drop(log);
         unfinished.moves.push(it);
-        let moved = saved.and_then(|()| self.finish_moves(&mut unfinished));
+        unfinished.is_in_logs = true;
+        let moved = saved
+            .and_then(|()| self.finish_moves(&mut unfinished))
+            .and_then(|()| all_read(&unfinished));
         drop(unfinished);
         moved
     }
 
-    /// Bring what was moved to all files, and then forget that it was: the
-    /// logs have the earlier id in them.
+    /// Bring what was moved to all files that can be read, the logs as well,
+    /// and then forget that it was, unless there is a file that cannot.
     pub(super) fn finish_moves(&self, unfinished: &mut Unfinished) -> Result<()> {
         if unfinished.moves.is_empty() {
             return Ok(());
@@ -276,11 +348,7 @@ impl History {
         let moves = unfinished.moves.clone();
         let segments = self.view.read().segments.clone();
         for old in segments {
-            let due = moves.iter().filter(|it| it.before > old.about.number);
-            let due: Vec<&Move> = due
-                .filter(|it| old.entities().iter().any(|listed| it.concerns(&listed.id)))
-                .collect();
-            if due.is_empty() {
+            if !is_due(&moves, &old) {
                 continue;
             }
             self.room_for(old.size, 4)?;
@@ -293,10 +361,19 @@ impl History {
             // The same attribute of two entities may meet.
             let mut entities: BTreeMap<Arc<str>, Vec<&Listed>> = BTreeMap::new();
             for listed in old.entities() {
-                let now = due.iter().try_fold(listed.id.clone(), |id, it| it.now(&id));
-                if let Some(id) = now {
-                    entities.entry(id).or_default().push(listed);
+                if let Some(id) = id_now(&moves, old.about.number, &listed.id) {
+                    // Last the one that had the id already, which counts.
+                    let place = if id == listed.id { usize::MAX } else { 0 };
+                    let parts = entities.entry(id).or_default();
+                    parts.insert(place.min(parts.len()), listed);
                 }
+            }
+            let is_day = about.is_sealed && about.kind == Kind::Detail;
+            if is_day && entities.values().any(|parts| parts.len() > 1) {
+                // Averages of two do not add up to those of one: they are
+                // made again.
+                about.replaces.push(about.source);
+                about.source = about.number;
             }
             let entities = entities.into_iter().map(|(id, parts)| {
                 let parts = parts.into_iter().map(|listed| whole(&old, listed));
@@ -305,14 +382,22 @@ impl History {
             let new = self.write(about, entities)?;
             self.replace(unfinished, vec![new], std::slice::from_ref(&old))?;
         }
-        if moves.iter().any(|it| it.to.is_none()) {
-            self.remove_set_aside()?;
-        }
-        while self.view.read().frozen.is_some() {
+        if unfinished.is_in_logs {
+            let removes = moves.iter().any(|it| it.to.is_none());
+            if removes {
+                self.remove_set_aside()?;
+            }
+            while self.view.read().frozen.is_some() {
+                self.empty_memory(unfinished, None)?;
+            }
             self.empty_memory(unfinished, None)?;
+            if removes {
+                // A damaged log was set aside just now.
+                self.remove_set_aside()?;
+            }
+            unfinished.is_in_logs = false;
         }
-        self.empty_memory(unfinished, None)?;
-        unfinished.moves.clear();
+        unfinished.moves = needed(&moves, &[], &unfinished.unread);
         Ok(())
     }
 
@@ -382,7 +467,9 @@ impl History {
         before: Option<&Before>,
     ) -> Result<Arc<Segment>> {
         self.room_for(sources.iter().map(|source| source.size).sum(), 4)?;
-        about.replaces = sources.iter().map(|source| source.about.number).collect();
+        about
+            .replaces
+            .extend(sources.iter().map(|source| source.about.number));
         about.replaces.extend(unfinished.left.keys());
         let mut ids: BTreeSet<Arc<str>> = BTreeSet::new();
         for source in sources {
@@ -401,9 +488,7 @@ impl History {
                     entity.opening = before.opening(&id);
                 }
                 entity.closing = closing(entity.opening.as_ref(), &entity.states);
-                // A meter that comes back goes on from its last number.
-                let is_gone = |s: &Standing| s.value == Value::Nothing && s.number.is_none();
-                if entity.states.is_empty() && entity.opening.as_ref().is_none_or(is_gone) {
+                if entity.states.is_empty() && is_gone(entity.opening.as_ref()) {
                     return None;
                 }
                 if entity.descriptions.is_empty() {
@@ -488,8 +573,6 @@ impl History {
         for day in days.clone() {
             days.extend(self.quiet_days(day));
         }
-        // Whether the day before has got something that came late.
-        let mut has_changed = false;
         for day in days {
             let sources = self.details(day);
             let before = Before(self.previous(day));
@@ -497,18 +580,13 @@ impl History {
                 [one] if one.about.is_sealed => Some(one.clone()),
                 _ => None,
             };
-            let is_right = |one: &Arc<Segment>| {
-                let mut entities = one.entities().iter();
-                !has_changed || entities.all(|listed| listed.opening == before.opening(&listed.id))
-            };
-            let detail = if let Some(one) = sealed.filter(is_right) {
-                has_changed = false;
+            let detail = if let Some(one) = sealed.filter(|one| before.goes_on_in(one)) {
                 one
             } else {
-                has_changed = true;
                 let mut about = self.about(Kind::Detail, day, 1);
                 about.is_sealed = true;
                 about.source = about.number;
+                about.replaces = self.averages_from(&sources);
                 let new = self.combine(unfinished, about, &sources, Some(&before))?;
                 self.replace(unfinished, vec![new.clone()], &sources)?;
                 new
@@ -516,6 +594,24 @@ impl History {
             self.average(unfinished, &detail)?;
         }
         Ok(())
+    }
+
+    /// The numbers of details that are gone and from which there are averages
+    /// yet, where `sources` have the same content: a file that was written
+    /// anew for another reason, or one of which the averages were not made.
+    fn averages_from(&self, sources: &[Arc<Segment>]) -> Vec<u64> {
+        let segments = self.view.read().segments.clone();
+        let averages = segments.iter().filter(|s| {
+            let about = &s.about;
+            about.kind != Kind::Detail && about.days == 1
+        });
+        let is_theirs = |number: &u64| {
+            let mut sealed = sources.iter().filter(|source| source.about.is_sealed);
+            sealed.any(|s| s.about.source == *number || s.about.replaces.contains(number))
+        };
+        let numbers = averages.map(|s| s.about.source).filter(is_theirs);
+        let numbers: BTreeSet<u64> = numbers.collect();
+        numbers.into_iter().collect()
     }
 
     /// The days before `day` on which nothing changed at all although the home
@@ -588,12 +684,61 @@ impl History {
             about.replaces = old.iter().map(|s| s.about.number).collect();
             about.replaces.extend(unfinished.left.keys());
             let entities = detail.entities().iter();
-            let entities =
-                entities.filter_map(|listed| averages(detail, listed, kind, &self.settings.zone));
+            let entities = entities.filter_map(|listed| self.averages(detail, listed, kind));
             let new = self.write(about, entities)?;
             self.replace(unfinished, vec![new], &old)?;
         }
         Ok(())
+    }
+
+    /// The averages of one entity of `detail`, and for the averages of an hour
+    /// the states that are no numbers.
+    fn averages(&self, detail: &Segment, listed: &Listed, kind: Kind) -> Option<Entity> {
+        let mut entity = whole(detail, listed);
+        let day = detail.about.first_day;
+        let known = entity.descriptions.last().map(|(_, known)| &**known);
+        let width = kind.width();
+        let start = day * DAY;
+        let meter = Meter::of(known);
+        let later = if width == HOUR {
+            self.settings.zone.later(start)
+        } else {
+            0
+        };
+        let rule = Rule {
+            meter,
+            resets: if meter == Meter::Total {
+                self.one(&listed.id).resets(meter, start, start + DAY)
+            } else {
+                Vec::new()
+            },
+            later,
+        };
+        entity.windows = windows_of(
+            entity.opening.as_ref(),
+            &entity.states,
+            (start, start + DAY),
+            width,
+            &rule,
+        );
+        if width == HOUR {
+            // And the first number after one that is none: it says until when
+            // that was the state.
+            let before = entity.opening.as_ref().map(|opening| &opening.value);
+            let mut was_number = before.is_some_and(|value| value.number().is_some());
+            entity.states.retain(|state| {
+                let is_number = state.value.number().is_some();
+                let stays = !(is_number && was_number);
+                was_number = is_number;
+                stays
+            });
+        } else {
+            entity.states.clear();
+            if entity.windows.is_empty() {
+                return None;
+            }
+        }
+        Some(entity)
     }
 
     /// Put the averages of old days together to files of many days.
@@ -818,19 +963,26 @@ fn together(id: Arc<str>, parts: impl Iterator<Item = Entity>) -> Entity {
     all
 }
 
-/// Of two states of the same entity the one that counts: the later one, as in
-/// the list of all states.
+/// Of two states of the same entity the one that counts: the later one, and
+/// `b` of the same time, as [`in_order`] has it.
 fn later(a: Option<Standing>, b: Option<Standing>) -> Option<Standing> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(if b.since > a.since { b } else { a }),
+        (Some(a), Some(b)) => {
+            let rank = |s: &Standing| (s.since, s.value != Value::Nothing);
+            let (last, other) = if rank(&b) >= rank(&a) { (b, a) } else { (a, b) };
+            let number = last.number.or(other.number);
+            Some(Standing { number, ..last })
+        }
         (a, b) => a.or(b),
     }
 }
 
 /// `states`, each with the number of its file, in the order of their times.
-/// Of two at the same time the one with the higher number counts.
+/// Of two at the same time the one with the higher number counts, and of the
+/// same number the later one; that nothing is known counts only if there is no
+/// other.
 pub fn in_order(mut states: Vec<(u64, Entry)>) -> Vec<Entry> {
-    states.sort_by_key(|(number, state)| (state.at, *number));
+    states.sort_by_key(|(number, state)| (state.at, state.value != Value::Nothing, *number));
     let mut once: Vec<Entry> = Vec::with_capacity(states.len());
     for (_, state) in states {
         match once.last_mut() {
@@ -875,48 +1027,4 @@ pub fn closing(opening: Option<&Standing>, states: &[Entry]) -> Option<Standing>
         value: last.value.clone(),
         number: number.or_else(|| opening.and_then(|opening| opening.number)),
     })
-}
-
-/// The averages of one entity of `detail`, and for the averages of an hour
-/// the states that are no numbers.
-fn averages(detail: &Segment, listed: &Listed, kind: Kind, zone: &Zone) -> Option<Entity> {
-    let mut entity = whole(detail, listed);
-    let day = detail.about.first_day;
-    let known = entity.descriptions.last().map(|(_, known)| &**known);
-    let width = kind.width();
-    let start = day * DAY;
-    let reset = detail.entity(&part(&listed.id, LAST_RESET));
-    let rule = Rule {
-        meter: Meter::of(known),
-        resets: reset.map_or_else(Vec::new, |reset| {
-            let before = reset.opening.as_ref().map(|opening| &opening.value);
-            resets(before, &detail.states(reset, start, start + DAY))
-        }),
-        later: if width == HOUR { zone.later(start) } else { 0 },
-    };
-    entity.windows = windows_of(
-        entity.opening.as_ref(),
-        &entity.states,
-        (start, start + DAY),
-        width,
-        &rule,
-    );
-    if width == HOUR {
-        // And the first number after one that is none: it says until when
-        // that was the state.
-        let before = entity.opening.as_ref().map(|opening| &opening.value);
-        let mut was_number = before.is_some_and(|value| value.number().is_some());
-        entity.states.retain(|state| {
-            let is_number = state.value.number().is_some();
-            let stays = !(is_number && was_number);
-            was_number = is_number;
-            stays
-        });
-    } else {
-        entity.states.clear();
-        if entity.windows.is_empty() {
-            return None;
-        }
-    }
-    Some(entity)
 }
