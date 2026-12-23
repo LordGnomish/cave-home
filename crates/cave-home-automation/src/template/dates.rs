@@ -744,7 +744,7 @@ pub fn clock_time(text: &str) -> Option<Time> {
         digits.parse::<u8>().ok().filter(|_| is_number)
     });
     let (hour, minute) = (parts.next()??, parts.next()??);
-    let second = parts.next().map_or(Some(0), |second| second)?;
+    let second = parts.next().unwrap_or(Some(0))?;
     if parts.next().is_some() {
         return None;
     }

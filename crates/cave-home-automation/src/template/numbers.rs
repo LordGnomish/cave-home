@@ -224,7 +224,7 @@ fn remap(value: &Value, given: &Given) -> Answer {
     if steps > 0.0 {
         part = (part * steps).round_ties_even() / steps;
     }
-    Ok(Value::from(out_least + part * (out_most - out_least)))
+    Ok(Value::from(part.mul_add(out_most - out_least, out_least)))
 }
 
 /// The things a function is about, which are its arguments or stand in the
