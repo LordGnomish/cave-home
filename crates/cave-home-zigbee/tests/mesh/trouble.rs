@@ -450,6 +450,32 @@ async fn a_device_nobody_knows_is_asked_who_it_is() -> TestResult {
     Ok(())
 }
 
+/// Short addresses are given anew. Who had one before has nothing to do with
+/// what is said from there now.
+#[tokio::test]
+async fn an_old_short_address_is_nobodys() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::climate(CLIMATE)]).await?;
+    let before = stick.with(|world| world.device(CLIMATE).short);
+    stick.with(|world| world.rejoin(CLIMATE));
+    is_so("it has another one", || mesh.devices()[0].0.short != before).await?;
+    let (_, mut events) = mesh.subscribe();
+    let button = Device {
+        short: before,
+        bindings: [(1, 6)].into(),
+        ..Device::button(BUTTON)
+    };
+    stick.with(|world| {
+        world.devices.push(button);
+        world.act(BUTTON, |device| device.press(6, 1, &[]));
+    });
+    assert_eq!(command(&mut events).await?, (Eui64(BUTTON), 1));
+    mesh.stop().await?;
+    Ok(())
+}
+
 /// The same message can arrive on two ways. It has the same number then.
 #[tokio::test]
 async fn a_button_is_pressed_once_however_often_that_arrives() -> TestResult {

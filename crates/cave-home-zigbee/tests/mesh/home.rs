@@ -548,6 +548,33 @@ async fn a_button_switches_a_lamp_by_a_rule() -> TestResult {
     Ok(())
 }
 
+/// Its battery is heard of for the first time long after that.
+#[tokio::test]
+async fn when_a_button_was_pressed_stays() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut button = Device::button(BUTTON);
+    let battery = button.attributes.remove(&(1, 1, 0x21)).ok_or("none")?;
+    let house = House::new(&scratch, vec![button]).await?;
+    house.until_it_is("event.button", "unknown").await?;
+    assert!(house.state("sensor.button_battery").is_none());
+    house.act(BUTTON, |device| device.press(6, 1, &[]));
+    house
+        .until_it_has("event.button", "event_type", &json!("on"))
+        .await?;
+    let pressed = house.state("event.button").map(|state| state.state);
+    house.act(BUTTON, |device| {
+        device.attributes.insert((1, 1, 0x21), battery);
+        device.report(1, 1, 0x21)
+    });
+    house.until_it_is("sensor.button_battery", "90").await?;
+    assert_eq!(
+        house.state("event.button").map(|state| state.state),
+        pressed
+    );
+    house.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_way_to_press_a_button_has_a_name() -> TestResult {
     let scratch = Scratch::new()?;
