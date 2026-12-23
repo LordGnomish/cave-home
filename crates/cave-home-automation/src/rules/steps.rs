@@ -835,11 +835,10 @@ impl Reader<'_> {
             };
             match max.filter(|max| *max >= 2) {
                 Some(max) if has_more => plan.max = Some(max),
-                Some(_) => self.found.note(given.part, "max", spot.at.line),
                 None if has_more => {
                     self.wrong(spot, Expected::Runs);
                 }
-                None => self.found.note(given.part, "max", spot.at.line),
+                Some(_) | None => self.found.note(given.part, "max", spot.at.line),
             }
         }
         if let Some(spot) = given.get("max_exceeded").map(Spot::from) {

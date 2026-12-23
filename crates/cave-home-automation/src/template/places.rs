@@ -22,7 +22,7 @@ pub struct Area {
 }
 
 /// A device, as templates see it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
     /// What a person calls it, or else what it calls itself.
@@ -177,6 +177,8 @@ impl Look {
     }
 }
 
+type Ask = fn(&Look, &str) -> Value;
+
 /// Puts the functions of this file into `env`, for the rooms of `home`.
 pub fn register(env: &mut Environment<'static>, home: &Home) {
     let look = home.clone();
@@ -184,7 +186,6 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
         let areas = Look::at(&look)?.areas;
         Ok(areas.into_iter().map(|area| area.id).collect())
     });
-    type Ask = fn(&Look, &str) -> Value;
     let functions: [(&str, Ask); 7] = [
         ("area_id", |look, what| Value::from(look.area_id(what))),
         ("area_name", |look, what| Value::from(look.area_name(what))),

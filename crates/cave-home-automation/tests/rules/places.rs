@@ -19,6 +19,11 @@ impl Kitchen {
     fn has(&self, entity_ids: &[&'static str]) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = entity_ids.to_vec();
     }
+
+    fn now(&self) -> Vec<&'static str> {
+        let there = self.0.lock();
+        there.unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 impl Places for Kitchen {
@@ -37,7 +42,7 @@ impl Places for Kitchen {
     }
 
     fn entities(&self) -> Vec<Entity> {
-        let there = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let there = self.now();
         let of_room = there.iter().map(|id| Entity {
             entity_id: (*id).to_owned(),
             device_id: None,

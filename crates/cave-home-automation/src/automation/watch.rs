@@ -54,7 +54,7 @@ pub struct Firing {
 /// Who follows a trigger: a rule, or a step of one that waits for it.
 pub trait Follower: Send + Sync {
     /// The id of the rule, for the log.
-    fn name(&self) -> &str;
+    fn id(&self) -> &str;
 
     /// Whether anything can start it at the moment. While nothing can, the
     /// trigger begins no wait.
@@ -143,7 +143,7 @@ impl Attached {
     }
 
     /// A trigger for a template that has not been true so far.
-    pub fn is_armed(self) -> Self {
+    pub fn armed(self) -> Self {
         for watching in &self.watches {
             watching.watch.memory.lock().armed = true;
         }
@@ -155,7 +155,7 @@ impl Around {
     fn warn(&self, error: &HassError) {
         tracing::warn!(
             target: "cave_home_automation::triggers",
-            automation = %self.follower.name(),
+            automation = %self.follower.id(),
             %error,
             "a trigger has no answer and starts nothing until it has one"
         );
@@ -283,23 +283,8 @@ fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Lengt
             event_data,
             context,
         } => {
-            let fill =
-                |value: &Json| template::filled_in_before(value, &around.sm, &around.variables);
-            let data = event_data.as_ref().map(fill).transpose()?;
-            let context = context.as_ref().map(fill).transpose()?;
-            let eyes = event_types.iter().map(|event_type| {
-                let event_type = match fill(&Json::String(event_type.clone()))? {
-                    Json::String(event_type) => event_type,
-                    other => other.to_string(),
-                };
-                let eye = Eye::Event {
-                    event_type,
-                    data: data.clone(),
-                    context: context.clone(),
-                };
-                Ok((eye, None))
-            });
-            eyes.collect::<HassResult<_>>()?
+            let eyes = events(event_types, [event_data, context], around)?;
+            eyes.into_iter().map(|eye| (eye, None)).collect()
         }
         Watched::Homeassistant { is_stop } => vec![(Eye::Home { is_stop: *is_stop }, None)],
         Watched::Entities(EntityWatch {
@@ -328,6 +313,29 @@ fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Lengt
             each.into_iter().map(|eye| (eye, lasting.clone())).collect()
         }
     })
+}
+
+/// The events `event_types`, with the data and the context they have to have.
+fn events(
+    event_types: &[String],
+    [data, context]: [&Option<Json>; 2],
+    around: &Around,
+) -> HassResult<Vec<Eye>> {
+    let fill = |value: &Json| template::filled_in_before(value, &around.sm, &around.variables);
+    let data = data.as_ref().map(fill).transpose()?;
+    let context = context.as_ref().map(fill).transpose()?;
+    let eye = |event_type: &String| {
+        let event_type = match fill(&Json::String(event_type.clone()))? {
+            Json::String(event_type) => event_type,
+            other => other.to_string(),
+        };
+        Ok(Eye::Event {
+            event_type,
+            data: data.clone(),
+            context: context.clone(),
+        })
+    };
+    event_types.iter().map(eye).collect()
 }
 
 fn hour(at: &At, weekday: &[Weekday], around: &Around) -> HassResult<Eye> {
@@ -422,7 +430,9 @@ impl Drop for Watching {
         // all the same.
         self.watch.end();
         let members = std::mem::take(&mut *self.watch.members.lock());
-        members.values().for_each(|member| member.end());
+        for member in members.values() {
+            member.end();
+        }
         let ring = self.watch.rings.lock().take();
         drop(ring);
     }

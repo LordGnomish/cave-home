@@ -96,7 +96,7 @@ impl Shared {
             .flatten()
             .filter_map(Json::as_str)
             .collect();
-        let entities = self.entities.lock();
+        let entities = self.entities.lock().clone();
         if ids == ["all"] {
             return entities.values().cloned().collect();
         }

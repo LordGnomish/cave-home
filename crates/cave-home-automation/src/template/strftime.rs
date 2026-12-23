@@ -253,12 +253,11 @@ impl Reading<'_> {
         if !self.rest.is_empty() {
             return None;
         }
-        let date = match self.ordinal {
-            Some(ordinal) => Date::from_ordinal_date(self.year, ordinal),
-            None => {
-                let month = Month::try_from(self.month).ok()?;
-                Date::from_calendar_date(self.year, month, self.day)
-            }
+        let date = if let Some(ordinal) = self.ordinal {
+            Date::from_ordinal_date(self.year, ordinal)
+        } else {
+            let month = Month::try_from(self.month).ok()?;
+            Date::from_calendar_date(self.year, month, self.day)
         };
         let hour = match self.is_afternoon {
             Some(true) if self.hour < 12 => self.hour + 12,

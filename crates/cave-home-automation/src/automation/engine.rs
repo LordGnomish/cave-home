@@ -17,7 +17,7 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Weak};
 
 use minijinja::value::Value;
@@ -154,15 +154,18 @@ impl Shared {
     /// already, this one gets a number behind it.
     fn entity_for(&self, config: &AutomationConfig) -> Option<String> {
         let wanted = self.entity_id.as_ref()?(config);
-        let entities = self.entities.lock();
-        let is_free = |id: &String| {
-            let holder = entities.get(id).map(|rule| rule.automation().config.id);
-            holder.is_none_or(|holder| holder == config.id)
-        };
+        // The id of each entity, and of the rule that has it.
+        let entities: BTreeMap<String, String> = self
+            .entities
+            .lock()
+            .iter()
+            .map(|(id, rule)| (id.clone(), rule.automation().config.id))
+            .collect();
+        let is_free = |id: &String| entities.get(id).is_none_or(|holder| *holder == config.id);
         // One that takes the place of another keeps its entity.
         let own = entities
             .iter()
-            .find(|(id, rule)| rule.automation().config.id == config.id && id.starts_with(&wanted))
+            .find(|(id, holder)| **holder == config.id && id.starts_with(&wanted))
             .map(|(id, _)| id.clone());
         own.or_else(|| {
             let numbered = (2..).map(|number| format!("{wanted}_{number}"));
@@ -392,7 +395,9 @@ impl AutomationEngine {
     /// Ends what all automations are doing. They can begin again.
     pub fn end_runs(&self) {
         let rules: Vec<Arc<Rule>> = self.0.automations.read().values().cloned().collect();
-        rules.iter().for_each(|rule| rule.end_runs());
+        for rule in rules {
+            rule.end_runs();
+        }
     }
 
     /// Runs the automation `id` once, whatever its triggers say and also if it

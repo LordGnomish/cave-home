@@ -324,10 +324,10 @@ pub fn int(value: &Value, given: &Given) -> Answer {
 /// The whole number that `text` is in the numerals of `base`, with `0x` and
 /// the like in front of it or not. A base of 0 goes by that.
 fn based(text: &str, base: i128) -> Option<i128> {
-    let (sign, text) = match text.strip_prefix('-') {
-        Some(rest) => (-1, rest),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
+    let (sign, text) = text.strip_prefix('-').map_or_else(
+        || (1, text.strip_prefix('+').unwrap_or(text)),
+        |rest| (-1, rest),
+    );
     let lower = text.to_lowercase();
     let prefixed = [("0x", 16), ("0o", 8), ("0b", 2)]
         .into_iter()

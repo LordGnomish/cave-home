@@ -106,10 +106,9 @@ impl Form {
             Some('e' | 'E') => {
                 let written = format!("{:.places$e}", number.ok_or_else(wrong)?.real().abs());
                 let (digits, power) = written.split_once('e').unwrap_or((&written, "0"));
-                let (sign, power) = match power.strip_prefix('-') {
-                    Some(power) => ('-', power),
-                    None => ('+', power),
-                };
+                let (sign, power) = power
+                    .strip_prefix('-')
+                    .map_or(('+', power), |power| ('-', power));
                 let written = format!("{digits}e{sign}{power:0>2}");
                 if self.kind == Some('E') {
                     written.to_uppercase()
@@ -226,10 +225,9 @@ pub fn percent(format: &str, given: Vec<Value>) -> Result<String, Error> {
             text.push('%');
             continue;
         }
-        let mut name = None;
-        if signs.next_if_eq(&'(').is_some() {
-            name = Some(signs.by_ref().take_while(|c| *c != ')').collect::<String>());
-        }
+        let has_name = signs.next_if_eq(&'(').is_some();
+        let name: Option<String> =
+            has_name.then(|| signs.by_ref().take_while(|c| *c != ')').collect());
         let mut form = Form::default();
         while let Some(flag) = signs.next_if(|c| matches!(c, '-' | '+' | ' ' | '#' | '0')) {
             match flag {
@@ -451,6 +449,24 @@ fn of_block(block: &Value, name: &str, args: &[Value]) -> Result<Value, Error> {
     })
 }
 
+/// The texts of `list` with `text` between them.
+fn joined(text: &str, list: Option<&Value>) -> Result<String, Error> {
+    let list = list.ok_or_else(|| error("`join` needs a list"))?;
+    let mut parts = Vec::new();
+    for item in items(list)? {
+        let part = item.as_str().ok_or_else(|| error("`join` needs texts"))?;
+        parts.push(part.to_owned());
+    }
+    Ok(parts.join(text))
+}
+
+/// `text` with a large letter at its beginning and small ones behind it.
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
+    first.unwrap_or_default() + &letters.as_str().to_lowercase()
+}
+
 fn of_text(
     text: &str,
     name: &str,
@@ -490,11 +506,7 @@ fn of_text(
         "lower" => text.to_lowercase().into(),
         "upper" => text.to_uppercase().into(),
         "title" => title(text).into(),
-        "capitalize" => {
-            let mut letters = text.chars();
-            let first = letters.next().map(|c| c.to_uppercase().collect::<String>());
-            (first.unwrap_or_default() + &letters.as_str().to_lowercase()).into()
-        }
+        "capitalize" => capitalized(text).into(),
         "strip" => text.trim_matches(is_cut).into(),
         "lstrip" => text.trim_start_matches(is_cut).into(),
         "rstrip" => text.trim_end_matches(is_cut).into(),
@@ -505,14 +517,14 @@ fn of_text(
         "replace" => {
             let (old, new) = (first()?, argument(1));
             let new = new.ok_or_else(|| error("`replace` needs two texts"))?;
-            match args
-                .get(2)
-                .and_then(place)
-                .and_then(|n| usize::try_from(n).ok())
-            {
-                Some(count) => text.replacen(old, new, count).into(),
-                None => text.replace(old, new).into(),
-            }
+            let count = args.get(2).and_then(place);
+            let count = count.and_then(|n| usize::try_from(n).ok());
+            count
+                .map_or_else(
+                    || text.replace(old, new),
+                    |count| text.replacen(old, new, count),
+                )
+                .into()
         }
         "split" | "rsplit" => {
             let most = args.get(1).cloned().or_else(|| named("maxsplit"));
@@ -531,15 +543,7 @@ fn of_text(
             Some((before, behind)) => three([before, first()?, behind]),
             None => three(["", "", text]),
         },
-        "join" => {
-            let list = args.first().ok_or_else(|| error("`join` needs a list"))?;
-            let mut parts = Vec::new();
-            for item in items(list)? {
-                let part = item.as_str().ok_or_else(|| error("`join` needs texts"))?;
-                parts.push(part.to_owned());
-            }
-            parts.join(text).into()
-        }
+        "join" => joined(text, args.first())?.into(),
         "find" => at(text.find(first()?)).into(),
         "rfind" => at(text.rfind(first()?)).into(),
         "index" => {
@@ -553,10 +557,8 @@ fn of_text(
         "isdigit" | "isnumeric" | "isdecimal" => is_all(char::is_numeric).into(),
         "isalpha" => is_all(char::is_alphabetic).into(),
         "zfill" => {
-            let (sign, digits) = match text.strip_prefix(['-', '+']) {
-                Some(digits) => (&text[..1], digits),
-                None => ("", text),
-            };
+            let digits = text.strip_prefix(['-', '+']);
+            let (sign, digits) = digits.map_or(("", text), |digits| (&text[..1], digits));
             let width = width()?.saturating_sub(sign.len());
             format!("{sign}{}", pad(digits, width, '0', '>')).into()
         }

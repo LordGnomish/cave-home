@@ -16,7 +16,7 @@ use crate::clock::time_of_day;
 use crate::error::{HassError, HassResult};
 use crate::num::{is_above, is_below};
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine, valid_entity_id};
-use crate::template::{self, Template, Variables, is_yes, states, value};
+use crate::template::{self, Template, Variables, states, value};
 
 /// A home at one moment, with the variables of whoever asks.
 #[derive(Clone, Copy)]
@@ -75,8 +75,9 @@ impl<'m> Moment<'m> {
                 lasting,
                 any,
             } => {
-                let is = |id: &String| self.is_in(id, attribute.as_deref(), states, lasting);
-                self.of_entities(entity_ids, *any, is)?
+                let is =
+                    |id: &String| self.is_in(id, attribute.as_deref(), states, lasting.as_ref());
+                Self::of_entities(entity_ids, *any, is)?
             }
             Check::NumericState {
                 entity_ids,
@@ -95,7 +96,7 @@ impl<'m> Moment<'m> {
                     let state = known(self.home, id)?;
                     measure.holds(&state, self.home, self.variables)
                 };
-                self.of_entities(entity_ids, false, is)?
+                Self::of_entities(entity_ids, false, is)?
             }
             Check::Time { after, before } => {
                 let after = after.as_ref().map(|text| self.time_of(text)).transpose()?;
@@ -133,7 +134,6 @@ impl<'m> Moment<'m> {
 
     /// Of several entities one has to be so, or all of them.
     fn of_entities(
-        &self,
         ids: &[String],
         any: bool,
         is: impl Fn(&String) -> HassResult<bool>,
@@ -150,7 +150,7 @@ impl<'m> Moment<'m> {
         id: &str,
         attribute: Option<&str>,
         wanted: &[Json],
-        lasting: &Option<Length>,
+        lasting: Option<&Length>,
     ) -> HassResult<bool> {
         let state = known(self.home, id)?;
         let Some(value) = value_of(&state, attribute) else {
@@ -167,7 +167,7 @@ impl<'m> Moment<'m> {
                 break;
             }
         }
-        let Some(lasting) = lasting.as_ref().filter(|_| is_one) else {
+        let Some(lasting) = lasting.filter(|_| is_one) else {
             return Ok(is_one);
         };
         let length = duration(lasting, self.home, self.variables)?;
@@ -274,10 +274,10 @@ pub fn kind_of<'k>(state: &State, kinds: &'k [Kind]) -> Option<&'k Kind> {
 
 /// The state, or the attribute `name`, if there is one.
 pub fn value_of(state: &State, name: Option<&str>) -> Option<Json> {
-    match name {
-        None => Some(Json::String(state.state.clone())),
-        Some(name) => state.attributes.get(name).cloned(),
-    }
+    name.map_or_else(
+        || Some(Json::String(state.state.clone())),
+        |name| state.attributes.get(name).cloned(),
+    )
 }
 
 /// Whether two values are the same for Python: `1` is `1.0` and `true`.
@@ -422,7 +422,7 @@ fn seconds_in(value: &Json) -> Option<f64> {
                     "milliseconds" => 0.001,
                     _ => return None,
                 };
-                seconds += number_in(count)? * length;
+                seconds = number_in(count)?.mul_add(length, seconds);
             }
             Some(seconds)
         }
@@ -433,7 +433,7 @@ fn seconds_in(value: &Json) -> Option<f64> {
                 [hours, minutes] => Some(whole(hours)?.mul_add(3_600.0, whole(minutes)? * 60.0)),
                 [hours, minutes, seconds] => {
                     let seconds = seconds.trim().parse::<f64>().ok()?;
-                    Some(whole(hours)? * 3_600.0 + whole(minutes)? * 60.0 + seconds)
+                    Some(whole(minutes)?.mul_add(60.0, whole(hours)? * 3_600.0) + seconds)
                 }
                 _ => None,
             }
@@ -457,11 +457,6 @@ pub fn is_enabled(
 pub fn is_true(text: &str, home: &Arc<StateMachine>, variables: &Variables) -> HassResult<bool> {
     let answer = Template::new(text, home.clone()).text(variables)?;
     Ok(answer.eq_ignore_ascii_case("true"))
-}
-
-/// Whether the template `text` gives a yes ([`is_yes`]).
-pub fn says_yes(text: &str) -> bool {
-    is_yes(text)
 }
 
 /// The time an entity says.

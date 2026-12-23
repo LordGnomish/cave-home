@@ -315,8 +315,10 @@ fn is_only_looked_for(blocks: &[Block<'_>], name: &str) -> bool {
                 return true;
             }
             match tokens.get(index + 1..index + 3) {
-                Some([Token::Sign('|'), Token::Name("default" | "d")]) => true,
-                Some([Token::Name("is"), Token::Name("defined" | "undefined")]) => true,
+                Some(
+                    [Token::Sign('|'), Token::Name("default" | "d")]
+                    | [Token::Name("is"), Token::Name("defined" | "undefined")],
+                ) => true,
                 Some([Token::Name("is"), Token::Name("not")]) => matches!(
                     tokens.get(index + 3),
                     Some(Token::Name("defined" | "undefined"))

@@ -282,18 +282,27 @@ impl fmt::Display for RuleName {
     }
 }
 
-impl fmt::Display for ProblemKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ProblemKind {
+    /// The sentences about a text that is longer than what is read.
+    fn is_too_much(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLong => write!(f, "this is too much text; up to {MAX_BYTES} bytes are read"),
             Self::TooDeep => write!(
                 f,
                 "too many blocks stand inside one another here; up to {MAX_DEPTH} are read"
             ),
-            Self::TooMuch => f.write_str(
+            _ => f.write_str(
                 "with everything it repeats written out, this is too much to read; make fewer \
                  rules or shorter lists of it",
             ),
+        }
+    }
+}
+
+impl fmt::Display for ProblemKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong | Self::TooDeep | Self::TooMuch => self.is_too_much(f),
             Self::Unreadable(why) => why.fmt(f),
             Self::SecondText => {
                 f.write_str("`---` starts a second text; all rules stand in one list")

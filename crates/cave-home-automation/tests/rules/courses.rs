@@ -66,8 +66,10 @@ fn course(block: &str) -> Result<Course<'_>, Failed> {
     })
 }
 
+type Attributes = Vec<(String, Value)>;
+
 /// `on {"brightness": 3}` as a state and its attributes.
-fn state_in(text: &str) -> Result<(&str, Vec<(String, Value)>), Failed> {
+fn state_in(text: &str) -> Result<(&str, Attributes), Failed> {
     let (state, attributes) = match text.find(" {") {
         Some(at) => (&text[..at], serde_json::from_str(&text[at..])?),
         None => (text, Map::new()),
@@ -143,7 +145,7 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
             _ => {}
         }
     }
-    let heard = home.heard_calls();
+    let listening = home.heard_calls();
     for rule in rules {
         home.add(rule.config)?;
     }
@@ -178,7 +180,7 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
         // Everything that comes of it has its turn before time goes on.
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     }
-    let calls = heard.calls();
+    let calls = listening.calls();
     let calls = calls.into_iter().filter(|(_, name, _)| {
         !name.starts_with("automation.") && !name.starts_with("homeassistant.")
     });

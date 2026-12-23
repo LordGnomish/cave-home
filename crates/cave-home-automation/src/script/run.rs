@@ -175,20 +175,8 @@ impl Run {
                 timeout,
                 goes_on,
             } => {
-                let timeout = self.timeout(timeout.as_ref(), scope)?;
-                let is_so = is_true(template, &self.home.sm, &scope.all())?;
-                let watched = Watched::Template {
-                    value_template: template.clone(),
-                    lasting: None,
-                };
-                let triggers = [PlannedTrigger::new(0, watched)];
-                let wait = Waited {
-                    triggers: &triggers,
-                    is_template: true,
-                    timeout,
-                    goes_on: *goes_on,
-                };
-                self.wait(wait, is_so, scope).await
+                let wait = (timeout.as_ref(), *goes_on);
+                self.wait_until(template, wait, scope).await
             }
             StepKind::WaitForTrigger {
                 triggers,
@@ -229,32 +217,9 @@ impl Run {
                 join_all(branches).await.into_iter().collect()
             }
             StepKind::Sequence(steps) => self.steps(steps, scope.inside(false)).await,
-            StepKind::Variables(variables) => {
-                let mut known = scope.all();
-                for (name, value) in variables {
-                    let value = Value::from_serialize(self.filled(value, &known)?);
-                    known.insert(name.clone(), value.clone());
-                    scope.set(name, value);
-                }
-                Ok(())
-            }
+            StepKind::Variables(variables) => self.set(variables, scope),
             StepKind::Event { event_type, data } => {
-                let data = self.filled(data, &scope.all()).unwrap_or_else(|error| {
-                    tracing::error!(
-                        target: "cave_home_automation::script",
-                        automation = %self.name,
-                        %error,
-                        "the data of an event have no answer and are left out"
-                    );
-                    json!({})
-                });
-                let data = if data.is_null() { json!({}) } else { data };
-                self.turn().await;
-                let bus = &self.home.bus;
-                bus.in_turn(&mut || {
-                    let (data, context) = (data.clone(), self.context.clone());
-                    bus.fire_parts(event_type, data, EventOrigin::Local, context);
-                });
+                self.send(event_type, data, scope).await;
                 Ok(())
             }
             StepKind::Stop { reason, is_error } => Err(if *is_error {
@@ -267,6 +232,57 @@ impl Run {
                 _ => Err(Halt::NotMet),
             },
         }
+    }
+
+    fn set(&self, variables: &Named, scope: &Scope) -> Result<(), Halt> {
+        let mut known = scope.all();
+        for (name, value) in variables {
+            let value = Value::from_serialize(self.filled(value, &known)?);
+            known.insert(name.clone(), value.clone());
+            scope.set(name, value);
+        }
+        Ok(())
+    }
+
+    async fn send(&self, event_type: &str, data: &Json, scope: &Scope) {
+        let data = self.filled(data, &scope.all()).unwrap_or_else(|error| {
+            tracing::error!(
+                target: "cave_home_automation::script",
+                automation = %self.name,
+                %error,
+                "the data of an event have no answer and are left out"
+            );
+            json!({})
+        });
+        let data = if data.is_null() { json!({}) } else { data };
+        self.turn().await;
+        let bus = &self.home.bus;
+        bus.in_turn(&mut || {
+            let (data, context) = (data.clone(), self.context.clone());
+            bus.fire_parts(event_type, data, EventOrigin::Local, context);
+        });
+    }
+
+    async fn wait_until(
+        &self,
+        template: &str,
+        (timeout, goes_on): (Option<&Length>, bool),
+        scope: &Scope,
+    ) -> Result<(), Halt> {
+        let timeout = self.timeout(timeout, scope)?;
+        let is_so = is_true(template, &self.home.sm, &scope.all())?;
+        let watched = Watched::Template {
+            value_template: template.to_owned(),
+            lasting: None,
+        };
+        let triggers = [PlannedTrigger::new(0, watched)];
+        let wait = Waited {
+            triggers: &triggers,
+            is_template: true,
+            timeout,
+            goes_on,
+        };
+        self.wait(wait, is_so, scope).await
     }
 
     fn meets(&self, checks: &[Check], scope: &Scope) -> Option<bool> {
@@ -491,7 +507,7 @@ impl Run {
         };
         let mut attached = attached?;
         if wait.is_template {
-            attached = attached.into_iter().map(Attached::is_armed).collect();
+            attached = attached.into_iter().map(Attached::armed).collect();
         }
         let timeout = async {
             match until {
@@ -532,7 +548,7 @@ struct Waiting {
 }
 
 impl Follower for Waiting {
-    fn name(&self) -> &str {
+    fn id(&self) -> &str {
         &self.name
     }
 

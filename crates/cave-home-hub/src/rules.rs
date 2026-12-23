@@ -34,7 +34,9 @@ impl Inner {
         runtime.spawn(async move {
             settled.await;
             if let Some(home) = home.upgrade() {
-                START.iter().for_each(|event| home.tell(event));
+                for event in START {
+                    home.tell(event);
+                }
             }
         });
     }

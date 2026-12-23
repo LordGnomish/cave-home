@@ -13,6 +13,10 @@ use super::python::{
 };
 use super::{Answer, both};
 
+type OfOne = fn(f64) -> f64;
+type OfBits = fn(i128, i128) -> i128;
+type OfMany = fn(&[Value]) -> Option<Value>;
+
 pub fn register(env: &mut Environment<'static>) {
     for (name, number) in [
         ("pi", std::f64::consts::PI),
@@ -21,7 +25,7 @@ pub fn register(env: &mut Environment<'static>) {
     ] {
         env.add_global(name, number);
     }
-    let of_one: [(&'static str, fn(f64) -> f64); 8] = [
+    let of_one: [(&'static str, OfOne); 8] = [
         ("sin", f64::sin),
         ("cos", f64::cos),
         ("tan", f64::tan),
@@ -48,7 +52,7 @@ pub fn register(env: &mut Environment<'static>) {
             .map_or(Some(std::f64::consts::E), |base| real(&base));
         let positive = |number: &f64| *number > 0.0;
         match (real(value).filter(positive), base.filter(positive)) {
-            (Some(number), Some(base)) => Ok(Value::from(number.ln() / base.ln())),
+            (Some(number), Some(base)) => Ok(Value::from(number.log(base))),
             _ => default_for("log", value, given),
         }
     });
@@ -65,7 +69,13 @@ pub fn register(env: &mut Environment<'static>) {
             _ => default_for("multiply", value, given),
         }
     });
-    let bits: [(&'static str, fn(i128, i128) -> i128); 3] = [
+    register_limits(env);
+    register_many(env);
+}
+
+/// Whole numbers bit by bit, and numbers that are brought between two others.
+fn register_limits(env: &mut Environment<'static>) {
+    let bits: [(&'static str, OfBits); 3] = [
         ("bitwise_and", |a, b| a & b),
         ("bitwise_or", |a, b| a | b),
         ("bitwise_xor", |a, b| a ^ b),
@@ -113,7 +123,11 @@ pub fn register(env: &mut Environment<'static>) {
             _ => default.ok_or_else(|| error("`atan2` needs two numbers")),
         }
     });
-    let of_many: [(&'static str, fn(&[Value]) -> Option<Value>); 3] = [
+}
+
+/// What several numbers have in common.
+fn register_many(env: &mut Environment<'static>) {
+    let of_many: [(&'static str, OfMany); 3] = [
         ("average", average),
         ("median", median),
         ("statistical_mode", mode),

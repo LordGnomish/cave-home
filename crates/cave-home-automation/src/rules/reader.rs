@@ -680,8 +680,8 @@ fn variables_in(node: &Node, names: &mut BTreeSet<String>) {
         Value::Fields(fields) => {
             for field in fields {
                 match (field.name.as_str(), &field.value.value) {
-                    ("variables" | "trigger_variables", Value::Fields(named)) => {
-                        names.extend(named.iter().map(|named| named.name.clone()));
+                    ("variables" | "trigger_variables", Value::Fields(own)) => {
+                        names.extend(own.iter().map(|named| named.name.clone()));
                     }
                     ("response_variable", Value::Text { text, .. }) => {
                         names.insert(text.trim().to_owned());

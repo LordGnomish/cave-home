@@ -96,7 +96,7 @@ pub enum No {
 }
 
 impl Follower for Rule {
-    fn name(&self) -> &str {
+    fn id(&self) -> &str {
         &self.id
     }
 

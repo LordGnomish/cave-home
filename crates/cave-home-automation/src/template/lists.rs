@@ -19,6 +19,8 @@ use super::{Answer, both, text};
 /// Steps a search may take in a text before it is given up.
 const LONGEST_SEARCH: usize = 1_000_000;
 
+type OfTwo = fn(&[Value], &[Value]) -> Vec<Value>;
+
 pub fn register(env: &mut Environment<'static>) {
     both(env, "bool", &["default"], |value, given| {
         boolean(value).map_or_else(|| default_for("bool", value, given), |yes| Ok(yes.into()))
@@ -47,7 +49,7 @@ pub fn register(env: &mut Environment<'static>) {
         flatten(value, levels, 0, &mut flat)?;
         Ok(flat.into())
     });
-    let sets: [(&'static str, fn(&[Value], &[Value]) -> Vec<Value>); 4] = [
+    let sets: [(&'static str, OfTwo); 4] = [
         ("intersect", |a, b| only(a, |item| has(b, item))),
         ("difference", |a, b| only(a, |item| !has(b, item))),
         ("union", |a, b| only(&[a, b].concat(), |_| true)),
@@ -84,6 +86,13 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter("combine", combine);
     env.add_function("merge_response", |value: Value| merge_response(&value));
 
+    register_filters(env);
+    text::register(env);
+    register_searches(env);
+}
+
+/// What stands behind a value only, or asks something about it.
+fn register_filters(env: &mut Environment<'static>) {
     env.add_filter("contains", |value: Value, item: Value| is_in(&item, &value));
     env.add_test("contains", |value: Value, item: Value| is_in(&item, &value));
     env.add_filter("is_defined", |value: Value| {
@@ -139,8 +148,6 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_test("datetime", |value: Value| {
         value.downcast_object_ref::<super::dates::Stamp>().is_some()
     });
-    text::register(env);
-    register_searches(env);
 }
 
 /// `cv.boolean` of Home Assistant.
@@ -332,7 +339,7 @@ fn search_for(pattern: &str, ignores_case: bool) -> Result<Regex, Error> {
         .map_err(|reason| error(format!("`{pattern}` cannot be searched for: {reason}")))
 }
 
-fn given_up(reason: fancy_regex::Error) -> Error {
+fn given_up(reason: &fancy_regex::Error) -> Error {
     error(format!("the search was given up: {reason}"))
 }
 
@@ -354,7 +361,8 @@ fn findall(value: &Value, given: &Given) -> Result<Vec<Value>, Error> {
     };
     let text = value.to_string();
     let all = regex.captures_iter(&text);
-    all.map(|part| part.map(found).map_err(given_up)).collect()
+    all.map(|part| part.map(found).map_err(|reason| given_up(&reason)))
+        .collect()
 }
 
 fn pattern(given: &Given) -> Result<Regex, Error> {
@@ -368,7 +376,7 @@ fn register_searches(env: &mut Environment<'static>) {
         let given = Given::new(given, &["find", "ignorecase"])?;
         let text = value.to_string();
         let regex = pattern(&given)?;
-        let found = regex.find(&text).map_err(given_up)?;
+        let found = regex.find(&text).map_err(|reason| given_up(&reason))?;
         if found.is_some_and(|found| found.start() == 0) {
             return Ok::<bool, Error>(true);
         }
@@ -379,7 +387,7 @@ fn register_searches(env: &mut Environment<'static>) {
             .unwrap_or_default();
         let ignores_case = given.get("ignorecase").is_some_and(|yes| yes.is_true());
         let at_start = search_for(&format!(r"\A(?:{find})"), ignores_case)?;
-        at_start.is_match(&text).map_err(given_up)
+        at_start.is_match(&text).map_err(|reason| given_up(&reason))
     };
     env.add_filter("regex_match", matches);
     env.add_test("match", matches);
@@ -387,7 +395,7 @@ fn register_searches(env: &mut Environment<'static>) {
         let given = Given::new(given, &["find", "ignorecase"])?;
         pattern(&given)?
             .is_match(&value.to_string())
-            .map_err(given_up)
+            .map_err(|reason| given_up(&reason))
     };
     env.add_filter("regex_search", searches);
     env.add_test("search", searches);
@@ -401,7 +409,7 @@ fn register_searches(env: &mut Environment<'static>) {
         let text = value.to_string();
         let (mut replaced, mut copied) = (String::new(), 0);
         for part in regex.captures_iter(&text) {
-            let part = part.map_err(given_up)?;
+            let part = part.map_err(|reason| given_up(&reason))?;
             let Some(whole) = part.get(0) else { continue };
             replaced.push_str(&text[copied..whole.start()]);
             replaced.push_str(&filled_in(&with, &part)?);

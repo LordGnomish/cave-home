@@ -112,7 +112,7 @@ pub enum Exceeded {
 }
 
 /// A time that something takes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Length {
     Milliseconds(u64),
@@ -154,7 +154,7 @@ impl PlannedTrigger {
 }
 
 /// The states on one side of a change.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     /// The rule does not say. If it says nothing about both sides, a change of
@@ -263,7 +263,7 @@ pub struct Kind {
 }
 
 /// A change that a trigger of a domain waits for.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change {
     /// From something else to one of these.

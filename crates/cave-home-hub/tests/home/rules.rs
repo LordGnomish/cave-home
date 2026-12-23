@@ -56,7 +56,7 @@ async fn call(home: &Home, name: &str, data: Value) -> TestResult {
     Ok(())
 }
 
-const STARTS: &str = r#"
+const STARTS: &str = r"
 - id: starts
   triggers:
     - trigger: homeassistant
@@ -64,7 +64,7 @@ const STARTS: &str = r#"
   actions:
     - action: light.turn_on
       target: { entity_id: light.lamp }
-"#;
+";
 
 /// The devices have a moment to come back first.
 #[tokio::test]
@@ -87,7 +87,7 @@ async fn a_rule_begins_when_the_home_has_started_and_once() -> TestResult {
     Ok(())
 }
 
-const STOPS: &str = r#"
+const STOPS: &str = r"
 - id: stops
   triggers:
     - trigger: homeassistant
@@ -98,7 +98,7 @@ const STOPS: &str = r#"
     - delay: { milliseconds: 20 }
     - action: light.turn_on
       target: { entity_id: light.lamp }
-"#;
+";
 
 #[tokio::test]
 async fn a_rule_for_the_stop_comes_to_its_end_before_the_home_does() -> TestResult {
@@ -166,7 +166,7 @@ async fn a_rule_for_the_stop_does_not_hold_it_for_ever() -> TestResult {
     Ok(())
 }
 
-const TWO: &str = r#"
+const TWO: &str = r"
 - alias: Hall light
   id: a
   triggers: { trigger: event, event_type: go }
@@ -179,7 +179,7 @@ const TWO: &str = r#"
   actions:
     - action: light.turn_off
       target: { entity_id: light.lamp }
-"#;
+";
 
 /// Each rule has an entity, and the home the actions for them.
 #[tokio::test]
@@ -271,7 +271,8 @@ async fn rules_are_read_again() -> TestResult {
     let text = Arc::new(std::sync::Mutex::new(TWO.to_owned()));
     let source = text.clone();
     home.reload_automations_from(move || {
-        let text = source.lock().map_err(|_| "nobody can read it".to_owned())?;
+        let broken = |_| "nobody can read it".to_owned();
+        let text = source.lock().map_err(broken)?.clone();
         let file = rules::from_text(&text).map_err(|problems| problems[0].to_string())?;
         Ok(file.rules.into_iter().map(|rule| rule.config).collect())
     });

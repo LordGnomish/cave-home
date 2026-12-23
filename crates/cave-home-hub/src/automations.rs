@@ -127,7 +127,7 @@ impl Home {
 
 impl Automations<'_> {
     /// Have the home follow `rules` and no others, or go on as before.
-    fn replace(&self, rules: Vec<AutomationConfig>) -> Result<(), Refused> {
+    fn replace(self, rules: Vec<AutomationConfig>) -> Result<(), Refused> {
         let _turn = self.0.turn()?;
         let before = self.list();
         let ids: Vec<String> = rules.iter().map(|rule| rule.id.clone()).collect();

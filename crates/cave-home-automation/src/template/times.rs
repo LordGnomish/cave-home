@@ -56,13 +56,10 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
         let time = time
             .map(|time| time.to_string())
             .filter(|time| !time.is_empty());
-        let time = match &time {
-            None => Time::MIDNIGHT,
-            Some(text) => {
-                let time = clock_time(text).filter(|time| time.nanosecond() == 0);
-                time.ok_or_else(|| error(format!("`{text}` is no time of day")))?
-            }
-        };
+        let time = time.map_or(Ok(Time::MIDNIGHT), |text| {
+            let time = clock_time(&text).filter(|time| time.nanosecond() == 0);
+            time.ok_or_else(|| error(format!("`{text}` is no time of day")))
+        })?;
         let wall = PrimitiveDateTime::new(today, time);
         Ok(Value::from_object(Stamp::of_home(wall, &clock)))
     };
@@ -85,15 +82,19 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
         Ok(span.map_or_else(|| Value::from(()), |span| Value::from_object(Span(span))))
     });
 
+    register_readers(env, home);
+    register_texts(env, home);
+}
+
+/// Points in time out of texts and numbers.
+fn register_readers(env: &mut Environment<'static>, home: &Home) {
     let of = home.clone();
     both(env, "as_timestamp", &["default"], move |value, given| {
         let clock = clock(&of)?;
-        let seconds = if let Some(stamp) = value.downcast_object_ref::<Stamp>() {
-            Some(stamp.timestamp())
-        } else {
-            let read = || Some(stamp_in(value.as_str()?, &clock)?.timestamp());
-            real(value).or_else(read)
-        };
+        let read = || Some(stamp_in(value.as_str()?, &clock)?.timestamp());
+        let stamp = value.downcast_object_ref::<Stamp>();
+        let seconds = stamp.map(Stamp::timestamp);
+        let seconds = seconds.or_else(|| real(value).or_else(read));
         seconds.map_or_else(
             || default_for("as_timestamp", value, given),
             |seconds| Ok(Value::from(seconds)),
@@ -130,12 +131,16 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
         let format = given.need("strptime", "fmt")?;
         let clock = clock(&of)?;
         let read = text.as_str().zip(format.as_str());
-        match read.and_then(|(text, format)| strptime(text, format, &clock)) {
-            Some(stamp) => Ok(Value::from_object(stamp)),
-            None => default_for("strptime", &text, &given),
-        }
+        let stamp = read.and_then(|(text, format)| strptime(text, format, &clock));
+        stamp.map_or_else(
+            || default_for("strptime", &text, &given),
+            |stamp| Ok(Value::from_object(stamp)),
+        )
     });
+}
 
+/// Points in time as texts.
+fn register_texts(env: &mut Environment<'static>, home: &Home) {
     let of = home.clone();
     env.add_filter(
         "timestamp_custom",

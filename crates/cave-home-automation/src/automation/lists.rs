@@ -86,7 +86,9 @@ fn simplify_steps(steps: &mut [Step]) {
                 simplify_steps(otherwise);
             }
             StepKind::Parallel(branches) => {
-                branches.iter_mut().for_each(|steps| simplify_steps(steps));
+                for steps in branches {
+                    simplify_steps(steps);
+                }
             }
             StepKind::Sequence(steps) => simplify_steps(steps),
             StepKind::Check(check) => simplify(std::slice::from_mut(check)),
@@ -144,7 +146,7 @@ fn simple(check: &Check) -> Option<Condition> {
             below,
             value_template: None,
         } => {
-            let (above, below) = (number(above.as_ref())?, number(below.as_ref())?);
+            let (above, below) = numbers(above.as_ref(), below.as_ref())?;
             let of = |entity_id: &String| Condition::NumericState {
                 entity_id: entity_id.clone(),
                 above,
@@ -179,13 +181,14 @@ fn together(mut conditions: Vec<Condition>, any: bool) -> Condition {
     }
 }
 
-/// `limit` as a number, `None` if it is something else.
-fn number(limit: Option<&Limit>) -> Option<Option<f64>> {
-    match limit {
-        None => Some(None),
-        Some(Limit::Number(number)) => Some(Some(*number)),
-        Some(Limit::Entity(_)) => None,
-    }
+/// The two limits as numbers, `None` if one of them is something else.
+fn numbers(above: Option<&Limit>, below: Option<&Limit>) -> Option<(Option<f64>, Option<f64>)> {
+    let number = |limit: Option<&Limit>| match limit {
+        Some(Limit::Number(number)) => Some(*number),
+        _ => None,
+    };
+    let is_simple = |limit: Option<&Limit>| !matches!(limit, Some(Limit::Entity(_)));
+    (is_simple(above) && is_simple(below)).then(|| (number(above), number(below)))
 }
 
 /// The states of a side, `None` alone for all of them.
@@ -246,7 +249,7 @@ fn watched(watched: &Watched) -> Option<Vec<Trigger>> {
             value_template: None,
             lasting,
         } => {
-            let (above, below) = (number(above.as_ref())?, number(below.as_ref())?);
+            let (above, below) = numbers(above.as_ref(), below.as_ref())?;
             let of = |entity_id: &String| {
                 let trigger = Trigger::NumericState {
                     entity_id: entity_id.clone(),

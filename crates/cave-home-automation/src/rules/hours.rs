@@ -102,10 +102,10 @@ impl Reader<'_> {
                     let text = cut(text);
                     return Err(self.tell(spot.at, ProblemKind::HoursOrMinutes { text }));
                 }
-                let (sign, length) = match text.trim().strip_prefix('-') {
-                    Some(length) => (-1.0, length),
-                    None => (1.0, text.trim().trim_start_matches('+')),
-                };
+                let (sign, length) = text.trim().strip_prefix('-').map_or_else(
+                    || (1.0, text.trim().trim_start_matches('+')),
+                    |length| (-1.0, length),
+                );
                 let length = seconds(length);
                 sign * length.ok_or_else(|| self.wrong(spot, Expected::Duration))?
             }

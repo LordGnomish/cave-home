@@ -6,7 +6,7 @@
 //! turned in between. What is read from a text without a zone has none.
 
 use std::cmp::Ordering;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
 use minijinja::value::{Kwargs, Object, ObjectRepr, Value};
@@ -181,7 +181,7 @@ pub fn offset_text(offset: UtcOffset) -> String {
     let sign = if offset.is_negative() { '-' } else { '+' };
     let mut text = format!("{sign}{:02}:{:02}", hours.abs(), minutes.abs());
     if seconds != 0 {
-        text.push_str(&format!(":{:02}", seconds.abs()));
+        let _ = write!(text, ":{:02}", seconds.abs());
     }
     text
 }
@@ -327,8 +327,8 @@ fn replaced(names: &[&'static str], args: &[Value]) -> Result<Vec<Option<u32>>, 
         }
     }
     let fields = names.iter().enumerate().map(|(place, name)| {
-        let named = || by_name.as_ref()?.get::<Value>(name).ok();
-        let given = args.get(place).cloned().or_else(named);
+        let given = || by_name.as_ref()?.get::<Value>(name).ok();
+        let given = args.get(place).cloned().or_else(given);
         given.as_ref().map(number).transpose()
     });
     fields.collect()
@@ -340,9 +340,9 @@ fn too_far<E>(_: E) -> Error {
 
 /// `old` with the parts that are given: year, month and day.
 fn date_with(old: Date, parts: &[Option<u32>]) -> Result<Date, Error> {
-    let part = |place: usize, old: u8| match parts.get(place).copied().flatten() {
-        Some(new) => u8::try_from(new).map_err(too_far),
-        None => Ok(old),
+    let part = |place: usize, old: u8| {
+        let new = parts.get(place).copied().flatten();
+        new.map_or(Ok(old), |new| u8::try_from(new).map_err(too_far))
     };
     let year = match parts.first().copied().flatten() {
         Some(year) => i32::try_from(year).map_err(too_far)?,
@@ -354,9 +354,9 @@ fn date_with(old: Date, parts: &[Option<u32>]) -> Result<Date, Error> {
 
 /// `old` with the parts that are given: hour, minute, second, microsecond.
 fn time_with(old: Time, parts: &[Option<u32>]) -> Result<Time, Error> {
-    let part = |place: usize, old: u8| match parts.get(place).copied().flatten() {
-        Some(new) => u8::try_from(new).map_err(too_far),
-        None => Ok(old),
+    let part = |place: usize, old: u8| {
+        let new = parts.get(place).copied().flatten();
+        new.map_or(Ok(old), |new| u8::try_from(new).map_err(too_far))
     };
     let micro = parts
         .get(3)
@@ -738,7 +738,7 @@ pub fn clock_time(text: &str) -> Option<Time> {
     if !part.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let micro = format!("{:0<6.6}", part).parse::<u32>().ok()?;
+    let micro = format!("{part:0<6.6}").parse::<u32>().ok()?;
     let mut parts = whole.split(':').map(|digits| {
         let is_number = matches!(digits.len(), 1 | 2) && digits.bytes().all(|b| b.is_ascii_digit());
         digits.parse::<u8>().ok().filter(|_| is_number)
@@ -830,7 +830,7 @@ pub fn timedelta(given: &Given) -> Result<Value, Error> {
         if let Some(value) = given.get(name) {
             let count = super::python::real(&value).filter(|_| value.as_str().is_none());
             let count = count.ok_or_else(|| error(format!("`{name}` needs a number")))?;
-            total += count * length;
+            total = count.mul_add(length, total);
         }
     }
     let span = span_of(total).ok_or_else(|| too_far(()))?;
@@ -842,10 +842,10 @@ pub fn timedelta(given: &Given) -> Result<Value, Error> {
 ///
 /// # Upstream: `homeassistant/util/dt.py::parse_duration`
 pub fn duration_in(text: &str) -> Option<Duration> {
-    let (sign, body) = match text.strip_prefix('-') {
-        Some(rest) => (-1.0, rest),
-        None => (1.0, text.strip_prefix('+').unwrap_or(text)),
-    };
+    let (sign, body) = text.strip_prefix('-').map_or_else(
+        || (1.0, text.strip_prefix('+').unwrap_or(text)),
+        |rest| (-1.0, rest),
+    );
     if let Some(body) = body.strip_prefix('P') {
         let (days, times) = body.split_once('T').unwrap_or((body, ""));
         let part = |text: &str, units: &[(char, f64)]| -> Option<f64> {
@@ -871,10 +871,9 @@ pub fn duration_in(text: &str) -> Option<Duration> {
         }
         None => (0.0, text),
     };
-    let (sign, clock) = match clock.strip_prefix('-') {
-        Some(rest) => (-1.0, rest),
-        None => (1.0, clock),
-    };
+    let (sign, clock) = clock
+        .strip_prefix('-')
+        .map_or((1.0, clock), |rest| (-1.0, rest));
     let parts: Vec<f64> = clock
         .split(':')
         .map(|part| part.replace(',', ".").parse().ok())

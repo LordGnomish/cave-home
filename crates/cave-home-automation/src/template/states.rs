@@ -4,7 +4,7 @@
 //!
 //! # Upstream: `homeassistant/helpers/template/states.py`, `extensions/state.py`
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
@@ -141,13 +141,12 @@ impl Object for Shown {
 
 fn with_unit(state: &State) -> String {
     let unit = state.attributes.get("unit_of_measurement");
-    match unit
-        .and_then(|unit| unit.as_str())
+    unit.and_then(|unit| unit.as_str())
         .filter(|unit| !unit.is_empty())
-    {
-        Some(unit) => format!("{} {unit}", state.state),
-        None => state.state.clone(),
-    }
+        .map_or_else(
+            || state.state.clone(),
+            |unit| format!("{} {unit}", state.state),
+        )
 }
 
 /// The word `states`.
@@ -302,7 +301,7 @@ fn expanded(home: &Home, mut search: Vec<Value>) -> Result<Value, Error> {
     let clock = there(home)?.clock().clone();
     // In the order in which they are found, each of them once.
     let mut found: Vec<State> = Vec::new();
-    let mut groups: BTreeMap<String, ()> = BTreeMap::new();
+    let mut groups: BTreeSet<String> = BTreeSet::new();
     while let Some(next) = search.pop() {
         let state = if let Some(id) = next.as_str() {
             state_of(home, id)?
@@ -322,7 +321,7 @@ fn expanded(home: &Home, mut search: Vec<Value>) -> Result<Value, Error> {
         };
         if let Some(members) = members {
             // A group can be a member of itself.
-            if groups.insert(state.entity_id.clone(), ()).is_none() {
+            if groups.insert(state.entity_id.clone()) {
                 let members = state.attributes.get(members).map(Value::from_serialize);
                 search.extend(members);
             }

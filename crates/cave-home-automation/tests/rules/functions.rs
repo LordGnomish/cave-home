@@ -154,10 +154,9 @@ async fn a_template_gives_what_it_gives_in_the_release() -> TestResult {
         let different = DIFFERENT.iter().find(|(other, _)| *other == template);
         let expected = different.map_or(expected, |(_, expected)| expected);
         let given = Template::new(template, home.clone()).render_value(&variables);
-        let is_it = match &given {
-            Ok(value) => serde_json::from_str(expected).is_ok_and(|e| is_same(&e, value)),
-            Err(_) => expected == "!",
-        };
+        let is_it = given.as_ref().map_or(expected == "!", |value| {
+            serde_json::from_str(expected).is_ok_and(|e| is_same(&e, value))
+        });
         if !is_it {
             others.push(format!("{template}\n  is {given:?}\n  not {expected}"));
         }
