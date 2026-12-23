@@ -191,6 +191,16 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A small computer may start in 1970 and hear a moment later what time it is,
+    /// or the other way round.
+    #[test]
+    fn a_window_of_the_future_is_none() {
+        let (mut budget, path) = budget("clock", 10, 1000);
+        while budget.take(Who::Somebody, NOON).is_ok() {}
+        assert_eq!(budget.take(Who::Somebody, 600), Ok(()));
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn a_restart_does_not_bring_new_calls() {
         let (mut budget, path) = budget("restart", 100, 100);

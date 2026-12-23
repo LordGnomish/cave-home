@@ -42,6 +42,8 @@ pub struct Model {
     /// Tokens are numbered: only the last ones are good.
     pub tokens: u32,
     pub is_signed_out: bool,
+    /// How often somebody has asked for tokens.
+    pub token_requests: u32,
     pub lasts: i64,
     /// The codes of browsers that have signed in, each with its challenge.
     pub codes: BTreeMap<String, String>,
@@ -187,6 +189,7 @@ pub fn winter() -> Model {
         status: "Online",
         tokens: 0,
         is_signed_out: false,
+        token_requests: 0,
         lasts: 3600,
         codes: BTreeMap::new(),
         questions: Vec::new(),
@@ -462,6 +465,7 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
 }
 
 fn token(model: &mut Model, body: &str) -> Mood {
+    model.token_requests += 1;
     let refused = says(400, &json!({ "error": "invalid_grant" }));
     let Ok(form) = reqwest::Url::parse(&format!("http://localhost/?{body}")) else {
         return refused;

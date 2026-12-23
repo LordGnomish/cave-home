@@ -45,7 +45,8 @@ async fn a_bridge_of_ones_own_is_described_in_a_table() -> TestResult {
     for (topic, says) in [
         ("cellar/sg", "none"),
         ("cellar/room", r#"{"set": 210, "is": 204}"#),
-        ("cellar/mode", "1"),
+        // The table says 1, and that is the same number.
+        ("cellar/mode", "1.0"),
         ("cellar/program", "a"),
         ("cellar/runs", "true"),
         ("cellar/runs2", "0"),

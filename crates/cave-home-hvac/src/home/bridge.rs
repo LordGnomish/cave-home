@@ -335,8 +335,6 @@ impl Device {
             // It has connected, perhaps once more.
             self.ask_for_everything();
         } else {
-            // What it said before says nothing about how it is when it is back.
-            self.heard.fill(Heard::default());
             self.last = None;
         }
         self.is_online = Some(is_online);
@@ -402,6 +400,7 @@ impl Device {
             self.is_done(&Err(NotDone::Away));
         }
         if self.pump.is_there() {
+            // What it said before says nothing about how it is when it is back.
             self.heard.fill(Heard::default());
             self.pump.is_away(&NotDone::Away)?;
         }

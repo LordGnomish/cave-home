@@ -371,9 +371,10 @@ async fn somebody_who_is_signed_out_is_told_and_can_sign_in_again() -> TestResul
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("not signed in"), "{lines:?}");
     // It waits for somebody, and asks nothing until then.
-    let asked = portal.with(|model| model.questions.len());
+    let asked = || portal.with(|model| (model.questions.len(), model.token_requests));
+    let before = asked();
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(portal.with(|model| model.questions.len()), asked);
+    assert_eq!(asked(), before);
     portal.with(|model| model.is_signed_out = false);
     sign_in(&hub, &portal).await?;
     hub.until_it_is(HOT_WATER, "50").await?;
