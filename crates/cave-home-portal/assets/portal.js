@@ -118,6 +118,8 @@
   // What came while the page was loading, or nothing if it is not.
   let loading;
   let again = false;
+  // The next attempt, after one that has failed.
+  let later;
 
   // Loads the page and takes over what is different: tile by tile, or all of
   // it if there are other devices or rooms.
@@ -126,13 +128,19 @@
       again = true;
       return;
     }
+    clearTimeout(later);
     const meanwhile = new Map();
     loading = meanwhile;
+    let done = false;
     try {
       const answer = await ask(location.pathname);
-      if (!leave(answer) && answer.ok) take(await answer.text());
+      done = leave(answer);
+      if (!done && answer.ok) {
+        take(await answer.text());
+        done = true;
+      }
     } catch {
-      // The home cannot be heard. The stream finds out as well, and says so.
+      // The home cannot be heard. If that lasts, the stream finds out as well.
     }
     loading = undefined;
     // The page may be older than these.
@@ -140,6 +148,10 @@
     if (again) {
       again = false;
       load();
+    } else if (!done && stream) {
+      // The stream may have come through it, and it does not say again what
+      // the page has missed.
+      later = setTimeout(load, inTime);
     }
   };
 
