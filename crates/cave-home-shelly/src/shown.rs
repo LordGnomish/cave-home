@@ -5,9 +5,8 @@ use crate::orders::{Orders, Way};
 use crate::thing::{PLATFORM, Reading, Target, Thing};
 use crate::words::Language;
 use cave_home_hub::{Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, Refused};
-use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::macros::format_description;
@@ -25,11 +24,7 @@ pub struct Shown {
     pub language: Language,
     orders: Arc<Orders>,
     entities: BTreeMap<Key, Entity>,
-    ways: Ways,
 }
-
-/// The way to each entity that takes commands, by its id.
-pub type Ways = Arc<Mutex<HashMap<String, Arc<Way>>>>;
 
 struct Entity {
     id: String,
@@ -55,13 +50,12 @@ pub struct Press {
 }
 
 impl Shown {
-    pub const fn new(home: Home, language: Language, orders: Arc<Orders>, ways: Ways) -> Self {
+    pub const fn new(home: Home, language: Language, orders: Arc<Orders>) -> Self {
         Self {
             home,
             language,
             orders,
             entities: BTreeMap::new(),
-            ways,
         }
     }
 
@@ -104,11 +98,8 @@ impl Shown {
                     let orders = self.orders.clone();
                     Arc::new(Way { target, orders })
                 });
-                let control = way.clone().map(|way| way as Arc<dyn Control>);
+                let control = way.map(|way| way as Arc<dyn Control>);
                 let id = self.home.add_entity(new.clone(), control)?;
-                if let Some(way) = way {
-                    self.ways.lock().insert(id.clone(), way);
-                }
                 let (reported, pressed) = before
                     .map(|before| (before.reported, before.pressed))
                     .unwrap_or_default();
@@ -163,11 +154,8 @@ impl Shown {
             }
         }
         for id in &gone {
-            self.ways.lock().remove(id);
-            match self.home.remove_entity(id) {
-                Err(Refused::Stopped) => return Err(Refused::Stopped),
-                _ => self.entities.retain(|_, entity| entity.id != *id),
-            }
+            unless_stopped(self.home.remove_entity(id))?;
+            self.entities.retain(|_, entity| entity.id != *id);
         }
         Ok(())
     }
@@ -232,7 +220,7 @@ impl Entity {
         let new = Some((state, attributes));
         if self.reported != new {
             if let Some((state, attributes)) = &new {
-                home.report(&self.id, state, attributes.clone())?;
+                unless_stopped(home.report(&self.id, state, attributes.clone()))?;
             }
             self.reported = new;
         }
@@ -241,7 +229,21 @@ impl Entity {
 
     fn hide(&mut self, home: &Home) -> Result<(), Refused> {
         self.reported = None;
-        home.set_available(&self.id, false)
+        unless_stopped(home.set_available(&self.id, false))
+    }
+}
+
+/// An error only if the home has stopped. Anything else is about one entity,
+/// which somebody has removed: it stays away as long as the device is there,
+/// and the others stay as they are.
+fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
+    match told {
+        Err(Refused::Stopped) => Err(Refused::Stopped),
+        Err(refused) => {
+            tracing::debug!(target: crate::LOG, "{refused}");
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 

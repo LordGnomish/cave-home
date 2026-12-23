@@ -7,7 +7,7 @@
 
 use super::target::COLDEST;
 use crate::thing::mac;
-use crate::value::{Fields, at, is_yes, text};
+use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -253,13 +253,13 @@ impl Known {
         } else {
             period
         };
-        (minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60)))
+        (minutes > 0).then(|| Duration::from_secs(minutes.saturating_mul(60)).min(LONGEST_SLEEP))
     }
 
     /// How often it tells how it is.
     pub fn tells(&self) -> Duration {
         let period = at(&self.settings, &["coiot", "update_period"]).and_then(Value::as_u64);
-        Duration::from_secs(period.filter(|period| *period > 0).unwrap_or(15))
+        Duration::from_secs(period.filter(|period| *period > 0).unwrap_or(15)).min(LONGEST_SLEEP)
     }
 
     /// How often its settings have changed.
@@ -490,6 +490,8 @@ mod tests {
             (json!({"period": 12, "unit": "h"}), Some(43_200)),
             (json!({"period": 10, "unit": "m"}), Some(600)),
             (json!({"period": 0, "unit": "m"}), None),
+            // No longer than a month.
+            (json!({"period": u64::MAX, "unit": "m"}), Some(2_678_400)),
         ] {
             known.settings = json!({"sleep_mode": mode});
             assert_eq!(known.sleeps().map(|period| period.as_secs()), seconds);
@@ -608,6 +610,7 @@ mod tests {
             (json!({}), 15),
             (json!({"coiot": {"update_period": 60}}), 60),
             (json!({"coiot": {"update_period": 0}}), 15),
+            (json!({"coiot": {"update_period": u64::MAX}}), 2_678_400),
         ] {
             known.settings = settings;
             assert_eq!(known.tells().as_secs(), seconds);

@@ -245,6 +245,8 @@ pub enum MeshEvent {
     /// A device is not in the network any more, because somebody has
     /// [removed](Mesh::remove) it.
     Removed(Eui64),
+    /// A new network has been formed. What was in an earlier one is gone.
+    NewNetwork,
     /// A device has told a value of one of its attributes.
     Value {
         address: Eui64,
@@ -310,6 +312,9 @@ struct State {
     /// The address of the stick, once it has told it.
     hub: Option<Eui64>,
     devices: HashMap<Eui64, Known>,
+    /// Whether there may be more devices in the network than these: the list
+    /// was lost once.
+    incomplete: bool,
     /// Which device has which short address at the moment.
     shorts: HashMap<u16, Eui64>,
     /// When devices were removed. For a while they are not listened to.
@@ -340,6 +345,8 @@ struct Known {
     /// Held by whoever has a command for one of its endpoints: one at a time,
     /// so that none overtakes another.
     turns: HashMap<u8, Arc<tokio::sync::Mutex<()>>>,
+    /// How many commands each of its endpoints was given.
+    commands: HashMap<u8, u64>,
     /// The command it has sent last: a repeat has the same number.
     last_command: Option<(u16, u8, Instant)>,
 }
@@ -378,6 +385,7 @@ impl Known {
             refreshed: false,
             looks: Looks::default(),
             turns: HashMap::new(),
+            commands: HashMap::new(),
             last_command: None,
         }
     }
@@ -388,13 +396,16 @@ impl Known {
 }
 
 impl State {
-    fn forget_all(&mut self) {
+    /// A new network begins, and none of the devices is in it.
+    fn begin_anew(&mut self) {
+        self.incomplete = false;
         self.shorts.clear();
         for (address, known) in std::mem::take(&mut self.devices) {
             if known.is_ready() {
                 self.tell(&MeshEvent::Removed(address));
             }
         }
+        self.tell(&MeshEvent::NewNetwork);
     }
 
     fn tell(&mut self, event: &MeshEvent) {
@@ -429,7 +440,9 @@ impl Mesh {
         // that will not work.
         folder.network()?;
         let mut state = State::default();
-        for device in folder.devices()? {
+        let kept = folder.devices()?;
+        state.incomplete = kept.incomplete;
+        for device in kept.devices {
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
         }
@@ -560,8 +573,18 @@ impl Mesh {
         self.inner
             .command(address, endpoint, cluster, command, payload)
             .await?;
+        self.inner.with_known(address, |known| {
+            *known.commands.entry(endpoint).or_default() += 1;
+        });
         self.inner.look_later(address, endpoint, Duration::ZERO);
         Ok(())
+    }
+
+    /// Whether the device `address` is not in the network for sure.
+    #[cfg(feature = "home")]
+    pub(crate) fn is_gone(&self, address: Eui64) -> bool {
+        self.inner
+            .with(|state| !state.incomplete && !state.devices.contains_key(&address))
     }
 
     /// Ask a device how it is once a command that takes it `lasts` is carried

@@ -45,6 +45,14 @@ pub struct Failure {
     pub message: String,
 }
 
+impl Failure {
+    /// Whether the device has no such method. The documentation has no number
+    /// for that, only devices have.
+    pub fn is_unknown_method(&self) -> bool {
+        [404, -114].contains(&self.code) || self.message.contains("No handler")
+    }
+}
+
 /// A line to a device.
 pub struct Line {
     stream: WebSocketStream<TcpStream>,
