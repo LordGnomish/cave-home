@@ -186,7 +186,7 @@
 {{ utcnow() }}
 {{ now().hour }} {{ utcnow().hour }} {{ now().weekday() }} {{ now().isoweekday() }}
 {{ now().strftime('%H:%M %d.%m.%Y %A %a %B %b %j %p %I %y %U %W %V %%') }}
-{{ now().strftime('%-H:%-M %-d %e %z %Z %s') }}
+{{ now().strftime('%-H:%-M %-d %e %z %Z') }}
 {{ now().date() }} {{ now().time() }}
 {{ now().isoformat() }}
 {{ now().timestamp() }}

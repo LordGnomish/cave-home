@@ -20,7 +20,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use time::OffsetDateTime;
+use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 pub use hands::TestClock;
 pub use times::Weekday;
@@ -103,6 +103,21 @@ impl Clock {
     /// How long this clock has been running, which nobody can set.
     pub(crate) fn running(&self) -> Duration {
         self.0.face.hands.read().running
+    }
+
+    /// `moment` as this clock would show it.
+    pub(crate) fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
+        self.0.face.zone.show(moment)
+    }
+
+    /// What people call the time of this clock at `moment`: `CET`, `CEST`.
+    pub(crate) fn zone_name_at(&self, moment: OffsetDateTime) -> String {
+        self.0.face.zone.name_at(moment)
+    }
+
+    /// How far this clock is from UTC when it shows `wall`.
+    pub(crate) fn offset_at(&self, wall: PrimitiveDateTime) -> UtcOffset {
+        self.0.face.zone.offset_at(wall)
     }
 
     pub(crate) fn utc_now(&self) -> OffsetDateTime {

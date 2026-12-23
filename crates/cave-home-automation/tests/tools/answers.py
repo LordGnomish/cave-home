@@ -11,14 +11,20 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import os
 import sys
 import tempfile
+import time
 
 import time_machine
 
 from upstream import home_of, plain
 
 logging.disable(logging.CRITICAL)
+# A time without a zone is that of the computer there, and that of the home
+# here: the computer stands in the home.
+os.environ["TZ"] = "Europe/Berlin"
+time.tzset()
 MOMENT = dt.datetime.fromisoformat("2026-01-14T17:00:10+00:00")
 
 STATES = {
