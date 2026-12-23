@@ -3,9 +3,11 @@
 
 mod home;
 mod limits;
+mod others;
 mod publish;
 mod sign_in;
 mod subscribe;
 mod support;
 mod time;
+mod ways;
 mod websocket;

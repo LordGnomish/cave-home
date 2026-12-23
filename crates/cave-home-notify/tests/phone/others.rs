@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Servers of other people: one for requests, one for e-mail, and the lines
+//! the hub writes about them.
+
+use crate::support::{Scratch, TestError, within};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use parking_lot::Mutex;
+use std::collections::VecDeque;
+use std::fmt;
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::task::JoinSet;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::PrivateKeyDer;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Metadata, Subscriber};
+
+/// A request, as it came.
+#[derive(Debug)]
+pub struct Request {
+    pub head: String,
+    pub body: String,
+}
+
+impl Request {
+    /// The value of the header `name`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|line| {
+            let (given, value) = line.split_once(':')?;
+            given.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+}
+
+/// A web server that answers with one status after the other, and with 200
+/// when there are no more.
+pub struct Web {
+    pub address: SocketAddr,
+    pub requests: UnboundedReceiver<Request>,
+    _tasks: JoinSet<()>,
+}
+
+impl Web {
+    pub async fn new(statuses: &[&str]) -> Result<Self, TestError> {
+        Self::at(TcpListener::bind(("127.0.0.1", 0)).await?, statuses)
+    }
+
+    pub fn at(listener: TcpListener, statuses: &[&str]) -> Result<Self, TestError> {
+        let address = listener.local_addr()?;
+        let mut statuses: VecDeque<String> = statuses.iter().map(|&it| it.to_owned()).collect();
+        let (sender, requests) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let status = statuses.pop_front().unwrap_or_else(|| "200 OK".to_owned());
+                // Nobody else is served meanwhile.
+                let _ = answer(stream, &status, &sender).await;
+            }
+        });
+        Ok(Self {
+            address,
+            requests,
+            _tasks: tasks,
+        })
+    }
+
+    pub async fn next(&mut self) -> Result<Request, TestError> {
+        Ok(within(self.requests.recv()).await?.ok_or("nothing came")?)
+    }
+}
+
+async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    status: &str,
+    requests: &UnboundedSender<Request>,
+) -> std::io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        if stream.read_line(&mut head).await? == 0 {
+            return Ok(());
+        }
+    }
+    let mut request = Request {
+        head,
+        body: String::new(),
+    };
+    let length = request
+        .header("Content-Length")
+        .and_then(|it| it.parse().ok());
+    let mut body = vec![0; length.unwrap_or(0)];
+    stream.read_exact(&mut body).await?;
+    request.body = String::from_utf8_lossy(&body).into_owned();
+    let _ = requests.send(request);
+    if status == "silence" {
+        // Until the other side has had enough.
+        let _ = stream.read(&mut [0]).await?;
+        return Ok(());
+    }
+    let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    stream.write_all(answer.as_bytes()).await?;
+    stream.shutdown().await
+}
+
+/// A letter, and who has brought it.
+#[derive(Debug)]
+pub struct Letter {
+    /// The name and the password of the sign-in.
+    pub sign_in: Option<(String, String)>,
+    pub from: String,
+    pub to: String,
+    pub text: String,
+}
+
+/// A mail server with a certificate of its own.
+pub struct Mail {
+    pub address: SocketAddr,
+    pub letters: UnboundedReceiver<Letter>,
+    _tasks: JoinSet<()>,
+}
+
+impl Mail {
+    /// One that puts its certificate into the file `certificate.pem`. With
+    /// `starttls` the talk begins without encryption. It answers a letter with
+    /// one of `answers` after the other, and takes it when there are no more.
+    pub async fn new(
+        scratch: &Scratch,
+        starttls: bool,
+        answers: &[&str],
+    ) -> Result<Self, TestError> {
+        let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()])?;
+        scratch.write("certificate.pem", &made.cert.pem())?;
+        let key = PrivateKeyDer::try_from(made.key_pair.serialize_der())?;
+        let config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![made.cert.der().clone()], key)?;
+        let tls = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let mut answers: VecDeque<String> = answers.iter().map(|&it| it.to_owned()).collect();
+        let (sender, letters) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if starttls && !begins_tls(&mut stream).await.unwrap_or(false) {
+                    continue;
+                }
+                let Ok(stream) = tls.accept(stream).await else {
+                    continue;
+                };
+                let answer = answers.pop_front();
+                let _ = talk(stream, !starttls, answer.as_deref(), &sender).await;
+            }
+        });
+        Ok(Self {
+            address,
+            letters,
+            _tasks: tasks,
+        })
+    }
+
+    pub async fn next(&mut self) -> Result<Letter, TestError> {
+        Ok(within(self.letters.recv()).await?.ok_or("nothing came")?)
+    }
+}
+
+/// The talk before the encryption. Returns whether there is any.
+async fn begins_tls<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> std::io::Result<bool> {
+    stream.write_all(b"220 a\r\n").await?;
+    let mut line = Vec::new();
+    loop {
+        let byte = stream.read_u8().await?;
+        line.push(byte);
+        if byte != b'\n' {
+            continue;
+        }
+        if line.starts_with(b"EHLO") {
+            stream.write_all(b"250-a\r\n250 STARTTLS\r\n").await?;
+        } else {
+            let is_tls = line.starts_with(b"STARTTLS");
+            stream
+                .write_all(if is_tls { b"220 a\r\n" } else { b"502 a\r\n" })
+                .await?;
+            return Ok(is_tls);
+        }
+        line.clear();
+    }
+}
+
+async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    greets: bool,
+    answer: Option<&str>,
+    letters: &UnboundedSender<Letter>,
+) -> std::io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    if greets {
+        stream.write_all(b"220 a\r\n").await?;
+    }
+    let mut letter = Letter {
+        sign_in: None,
+        from: String::new(),
+        to: String::new(),
+        text: String::new(),
+    };
+    loop {
+        let mut line = String::new();
+        if stream.read_line(&mut line).await? == 0 {
+            return Ok(());
+        }
+        let line = line.trim_end();
+        let said = if line.starts_with("EHLO") {
+            "250-a\r\n250 AUTH PLAIN"
+        } else if let Some(given) = line.strip_prefix("AUTH PLAIN ") {
+            let given = STANDARD.decode(given).unwrap_or_default();
+            let given = String::from_utf8_lossy(&given).into_owned();
+            let mut parts = given.split('\0').skip(1).map(str::to_owned);
+            letter.sign_in = parts.next().zip(parts.next());
+            "235 a"
+        } else if let Some(from) = line.strip_prefix("MAIL FROM:") {
+            from.clone_into(&mut letter.from);
+            "250 a"
+        } else if let Some(to) = line.strip_prefix("RCPT TO:") {
+            to.clone_into(&mut letter.to);
+            "250 a"
+        } else if line == "DATA" {
+            stream.write_all(b"354 a\r\n").await?;
+            while !letter.text.ends_with("\r\n.\r\n") {
+                if stream.read_line(&mut letter.text).await? == 0 {
+                    return Ok(());
+                }
+            }
+            if answer.is_none_or(|answer| answer.starts_with('2')) {
+                let _ = letters.send(std::mem::replace(
+                    &mut letter,
+                    Letter {
+                        sign_in: None,
+                        from: String::new(),
+                        to: String::new(),
+                        text: String::new(),
+                    },
+                ));
+            }
+            answer.unwrap_or("250 a")
+        } else {
+            "250 a"
+        };
+        stream.write_all(format!("{said}\r\n").as_bytes()).await?;
+    }
+}
+
+/// The lines the hub has written so far, those of all tests.
+pub fn log() -> &'static Log {
+    static LOG: OnceLock<Log> = OnceLock::new();
+    LOG.get_or_init(|| {
+        let log = Log::default();
+        let _ = tracing::subscriber::set_global_default(log.clone());
+        log
+    })
+}
+
+#[derive(Clone, Default)]
+pub struct Log(Arc<Mutex<Vec<String>>>);
+
+impl Log {
+    /// Those with `word` in them.
+    pub fn about(&self, word: &str) -> Vec<String> {
+        let lines = self.0.lock();
+        lines
+            .iter()
+            .filter(|line| line.contains(word))
+            .cloned()
+            .collect()
+    }
+
+    /// Wait until there is a line with both of these words.
+    pub async fn line(&self, word: &str, other: &str) -> Result<String, TestError> {
+        within(async {
+            loop {
+                if let Some(line) = self.about(word).into_iter().find(|it| it.contains(other)) {
+                    return line;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    }
+}
+
+impl Visit for Log {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0.lock().push(format!("{value:?}"));
+        }
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, about: &Metadata<'_>) -> bool {
+        about.target() == "cave_home_notify"
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut self.clone());
+    }
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
