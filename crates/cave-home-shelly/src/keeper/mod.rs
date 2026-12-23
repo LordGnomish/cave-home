@@ -282,10 +282,15 @@ impl Keeper {
             return Ok(());
             }
                                News::Told(said) => {
-                                   self.has_told(&said)?;
-                                   if self.known.is_some() {
-                                       self.is_fine();
-                                   }
+                                   let mac = self.known.as_ref().map(|known| known.mac().to_owned());
+                        if let Some(mac) = mac {
+                            if self.shared.places.take(&mac, &self.seat).is_err() {
+                                // Somebody else has found it.
+                                continue;
+                            }
+                            self.has_told(&said)?;
+                            self.is_fine();
+                        }
                                    // It is awake.
                                    self.try_at = self.address.is_some().then(Instant::now);
                                }
@@ -562,6 +567,11 @@ impl Keeper {
         let is_known = matches!(trouble, Trouble::Silent | Trouble::Strange);
         if self.sleeps().is_some() && is_known {
             self.orders.close(NotDone::NoAnswer);
+            if let (Some(known), true) = (&self.known, self.told.is_some()) {
+                // It has said a word and is not in the home: whoever finds it
+                // has it.
+                self.shared.places.wait_for(known.mac(), &self.seat);
+            }
             self.try_at = self.address.as_ref().map(|_| now + pace.longest_pause);
             return Ok(());
         }
