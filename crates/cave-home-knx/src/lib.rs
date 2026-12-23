@@ -37,8 +37,8 @@
 //! # What is not here
 //!
 //! KNX IP Secure and KNX Data Secure: whoever wants a key is told apart and named
-//! in the log. Colors and white of lights, fans, weather stations and values the
-//! hub tells the bus by itself. Access to the bus over USB or a serial line, and a
+//! in the log. Fans, weather stations and values the hub tells the bus by itself.
+//! Access to the bus over USB or a serial line, and a
 //! server for other KNX programs. The rest is in `parity.manifest.toml`.
 //!
 //! # Example of the codec

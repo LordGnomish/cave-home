@@ -38,12 +38,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 31 entries under [[mapped]], 21 under [[unmapped]].
-fill_ratio          = 0.60
-fill_ratio_basis    = "31 [[mapped]] of 52 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 33 entries under [[mapped]], 20 under [[unmapped]].
+fill_ratio          = 0.62
+fill_ratio_basis    = "33 [[mapped]] of 53 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant or xknx
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
+honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
 
 # ---- mapped: the codec -------------------------------------------------------
 
@@ -82,6 +82,10 @@ ours = "src/dpt.rs::{dpt17,dpt18}"
 [[mapped]]
 spec = "DPT 20.102, 20.105 and the status byte of a thermostat (KNX AN097)"
 ours = "src/dpt.rs::dpt20"
+
+[[mapped]]
+spec = "DPT 232.600, 242.600, 251.600 — colors"
+ours = "src/dpt.rs::{dpt232,dpt242,dpt251}"
 
 [[mapped]]
 upstream = "xknx/dpt/*.py (value_type, unit, limits) and homeassistant/components/knx/dpt.py (device and state classes) — the 169 types a sensor can have"
@@ -152,6 +156,10 @@ upstream = "homeassistant/components/knx/light.py — on and off, brightness"
 ours     = "src/home/light.rs. A dimmer without a state address is on when it was told a brightness"
 
 [[mapped]]
+upstream = "homeassistant/components/knx/light.py, xknx/devices/light.py — colors (RGB, RGBW, xyY, hue and saturation, a dimmer for each) and whites (in kelvin or as a part)"
+ours     = "src/home/{light,color}.rs. Whether a lamp is colored or white follows the bus, not only the hub; a color or a white switches on a lamp that is off"
+
+[[mapped]]
 upstream = "homeassistant/components/knx/switch.py — invert, respond_to_read"
 ours     = "src/home/simple.rs::Switch"
 
@@ -172,7 +180,7 @@ upstream = "homeassistant/components/knx/scene.py — call a scene, and when it 
 ours     = "src/home/simple.rs::Scene"
 
 [[mapped]]
-upstream = "homeassistant/components/{cover,climate,scene}/__init__.py — the services of these domains"
+upstream = "homeassistant/components/{climate,scene}/__init__.py — the services of these domains"
 ours     = "src/home/services.rs. For what is on the bus; rooms and devices in the place of entities are refused as in the services of the home"
 
 # ---- unmapped ----------------------------------------------------------------
@@ -186,11 +194,6 @@ note     = "ADR-011: a later item. An interface that wants a key is recognised a
 area     = "KNX Data Secure: telegrams that only those with the key of a group can read"
 priority = "phase-1b"
 note     = "ADR-011: recognised and named in the log, once for each group of the file."
-
-[[unmapped]]
-area     = "The colors, the white and the color temperature of a light"
-priority = "phase-1b"
-note     = "ADR-035: Command::TurnOn of the home has only the brightness. The fields are taken, and a note says that the light works without them."
 
 [[unmapped]]
 area     = "The fan and the direction of the air of a thermostat"
@@ -306,7 +309,7 @@ ours         = "tests/installation.rs"
 
 [[spec_test]]
 designed_for = "The things in the home end to end, a bus that is slow, large or gone, a rule for dusk, the words in the log"
-ours         = "tests/house/{devices,covers,thermostats,trouble,rules,log}.rs"
+ours         = "tests/house/{devices,colors,covers,thermostats,trouble,rules,log}.rs"
 
 [[spec_test]]
 designed_for = "Plain words without jargon (Charter §6.3)"

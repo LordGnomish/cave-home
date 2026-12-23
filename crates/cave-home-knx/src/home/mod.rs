@@ -39,7 +39,7 @@
 //!
 //! # Commands
 //!
-//! `light` and `switch` have the services of the home. Those of `cover`,
+//! `light`, `switch` and `cover` have the services of the home. Those of
 //! `climate` and `scene` are registered here for as long as the adapter runs, if
 //! the file has something of the kind. A call returns when the interface has said
 //! that everything was on the bus. Without a connection nothing waits for later.

@@ -39,7 +39,7 @@
 //!
 //! | | |
 //! |---|---|
-//! | `light` | `address`, `state_address`, `brightness_address`, `brightness_state_address` |
+//! | `light` | `address`, `state_address`, `brightness_address`, `brightness_state_address`, `color_temperature_address`, `color_temperature_state_address`, `color_temperature_mode`, `min_kelvin`, `max_kelvin`, and one of these: `color_address`, `rgbw_address` or `xyy_address`, each with its `…_state_address`; `hue_address` with `saturation_address` and both states; `individual_colors` with `red`, `green`, `blue` and perhaps `white` |
 //! | `switch` | `address`, `state_address`, `invert`, `respond_to_read`, `device_class` |
 //! | `cover` | `move_long_address`, `move_short_address`, `stop_address`, `position_address`, `position_state_address`, `angle_address`, `angle_state_address`, `travelling_time_down`, `travelling_time_up`, `invert_updown`, `invert_position`, `invert_angle`, `device_class` |
 //! | `climate` | everything about temperatures, the modes, on and off, humidity and what the valve does; not the fan and its direction |
@@ -54,7 +54,7 @@
 //! A slip is a [`Problem`], and with one there is no installation: a lamp that
 //! is missing without a word is worse than a message. What Home Assistant can
 //! do and a home here cannot do yet is a [`Note`], and the rest of the file
-//! works: a lamp that has its color in the file can be switched and dimmed.
+//! works: a thermostat that has a fan in the file heats without it.
 
 mod problem;
 mod read;
