@@ -10,7 +10,9 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 fn waiting(instance: &str, text: &[(&str, &str)]) -> Announcement {
-    let text = text.iter().map(|(name, value)| ((*name).into(), (*value).into()));
+    let text = text
+        .iter()
+        .map(|(name, value)| ((*name).into(), (*value).into()));
     Announcement {
         instance: instance.into(),
         addresses: vec![([127, 0, 0, 1], 5540).into()],
@@ -40,7 +42,10 @@ fn a_device_is_found_by_what_its_code_says() {
     };
     assert_eq!(found(code(Discriminator::Long(3840), None)), ["AA"]);
     assert_eq!(found(code(Discriminator::Short(15), None)), ["AA"]);
-    assert_eq!(found(code(Discriminator::Long(3841), None)), Vec::<String>::new());
+    assert_eq!(
+        found(code(Discriminator::Long(3841), None)),
+        Vec::<String>::new()
+    );
     assert_eq!(found(code(Discriminator::Long(100), None)), ["BB"]);
     // The long code says the maker as well.
     let maker = |product| code(Discriminator::Short(15), Some((65_521, product)));
@@ -50,7 +55,10 @@ fn a_device_is_found_by_what_its_code_says() {
     let by_maker = code(Discriminator::Long(100), Some((1, 2)));
     assert_eq!(found(by_maker), ["BB"]);
     network.is_gone(Kind::Waiting, "AA");
-    assert_eq!(found(code(Discriminator::Long(3840), None)), Vec::<String>::new());
+    assert_eq!(
+        found(code(Discriminator::Long(3840), None)),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -59,7 +67,10 @@ fn a_device_says_how_fast_it_answers() {
     assert_eq!(timing(&[]).idle_ms, 500);
     assert_eq!(timing(&[]).active_ms, 300);
     let slow = timing(&[("SII", "5000"), ("SAI", "800"), ("SAT", "1000")]);
-    assert_eq!((slow.idle_ms, slow.active_ms, slow.threshold_ms), (5000, 800, 1000));
+    assert_eq!(
+        (slow.idle_ms, slow.active_ms, slow.threshold_ms),
+        (5000, 800, 1000)
+    );
     // Nobody waits longer than an hour, or for nonsense.
     assert_eq!(timing(&[("SII", "99999999")]).idle_ms, 3_600_000);
     assert_eq!(timing(&[("SII", "soon")]).idle_ms, 500);
@@ -79,7 +90,12 @@ fn addresses_are_tried_in_a_sensible_order() -> TestResult {
     let order: Vec<_> = one.in_order().iter().map(ToString::to_string).collect();
     assert_eq!(
         order,
-        ["[2001:db8::7]:5540", "[fd00::7]:5540", "192.0.2.7:5540", "[fe80::1%2]:5540"]
+        [
+            "[2001:db8::7]:5540",
+            "[fd00::7]:5540",
+            "192.0.2.7:5540",
+            "[fe80::1%2]:5540"
+        ]
     );
     Ok(())
 }

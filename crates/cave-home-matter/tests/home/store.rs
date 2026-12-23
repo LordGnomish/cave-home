@@ -45,7 +45,10 @@ fn a_home_is_the_same_after_a_restart() -> TestResult {
     assert_eq!(store.devices(), [expected]);
     // The hub is the same member as before, so the devices let it in.
     let us = store.authority().hub()?;
-    assert_eq!(us.node(), Store::open(folder.path())?.authority().hub()?.node());
+    assert_eq!(
+        us.node(),
+        Store::open(folder.path())?.authority().hub()?.node()
+    );
     Ok(())
 }
 
@@ -86,12 +89,18 @@ fn a_damaged_file_stays_as_it_is() -> TestResult {
     for content in [half, b"", b"{}", b"{\"version\": 1}"] {
         fs::write(&path, content)?;
         let opened = Store::open(folder.path());
-        assert!(matches!(opened, Err(StoreError::Damaged { .. })), "{opened:?}");
+        assert!(
+            matches!(opened, Err(StoreError::Damaged { .. })),
+            "{opened:?}"
+        );
         assert_eq!(fs::read(&path)?, content);
     }
     fs::write(&path, b"{\"version\": 2, \"more\": true}")?;
     let opened = Store::open(folder.path());
-    assert!(matches!(opened, Err(StoreError::Newer { .. })), "{opened:?}");
+    assert!(
+        matches!(opened, Err(StoreError::Newer { .. })),
+        "{opened:?}"
+    );
     fs::remove_file(&path)?;
     fs::create_dir(&path)?;
     assert!(Store::open(folder.path()).is_err());

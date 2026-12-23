@@ -14,9 +14,7 @@ use cave_home_matter::error::MatterError;
 use cave_home_matter::handshake::{ESTABLISHED, opcode as steps};
 use cave_home_matter::identity::Membership;
 use cave_home_matter::im::{Attribute, Command, INTERACTION, opcode, status_of, status_response};
-use cave_home_matter::link::{
-    Exchange, Link, NewSession, SECURE_CHANNEL, STATUS_REPORT, Session,
-};
+use cave_home_matter::link::{Exchange, Link, NewSession, SECURE_CHANNEL, STATUS_REPORT, Session};
 use cave_home_matter::message::Payload;
 use cave_home_matter::pase::{Device as Waiting, PbkdfParameters};
 use cave_home_matter::session::Timing;
@@ -254,13 +252,14 @@ impl Device {
         self.shared.state.lock().written.clone()
     }
 
-    /// Answer this command with `status` and do nothing.
+    /// Answer this command with `status` and do nothing, or do it again with 0.
     pub fn refuse(&self, cluster: u32, command: u32, status: u8) {
         let mut state = self.shared.state.lock();
         state.refuses.insert((cluster, command), status);
+        state.refuses.retain(|_, status| *status != 0);
     }
 
-    /// Do as if it had never been told that it was added.
+    /// Whether it belongs to a home.
     pub fn is_member(&self) -> bool {
         self.shared.state.lock().memory.member.is_some()
     }
@@ -631,8 +630,11 @@ impl Shared {
         if request.opcode == opcode::WRITE_REQUEST {
             let path = one.get(1).ok_or("no path")?;
             let number = |name| path.get(name).and_then(Value::number::<u32>);
-            let (endpoint, cluster, attribute) =
-                (number(2).ok_or("?")?, number(3).ok_or("?")?, number(4).ok_or("?")?);
+            let (endpoint, cluster, attribute) = (
+                number(2).ok_or("?")?,
+                number(3).ok_or("?")?,
+                number(4).ok_or("?")?,
+            );
             let one_at = at(u16::try_from(endpoint)?, cluster, attribute);
             let new = one.get(2).ok_or("no value")?.clone();
             self.state.lock().written.push((one_at, new.clone()));
@@ -826,7 +828,10 @@ fn request(key: &KeyPair) -> TestResult<Vec<u8>> {
         ],
     );
     let signature = der::bits(&der::signature(&key.sign(&signed)?));
-    Ok(item(der::SEQUENCE, &[&signed, &der::algorithm(), &signature]))
+    Ok(item(
+        der::SEQUENCE,
+        &[&signed, &der::algorithm(), &signature],
+    ))
 }
 
 /// Send a report in as many messages as it takes.

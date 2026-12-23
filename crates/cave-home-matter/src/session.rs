@@ -72,7 +72,7 @@ impl Default for Timing {
 impl Timing {
     /// Longer than any device may ask for (4.3.4). Whoever says more is taken
     /// at this.
-    const LONGEST: u32 = 3_600_000;
+    pub(crate) const LONGEST: u32 = 3_600_000;
 
     #[must_use]
     pub fn to_value(self) -> Value {

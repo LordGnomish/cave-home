@@ -123,8 +123,14 @@ async fn the_code_of_another_device_does_not_open_this_one() -> TestResult {
 async fn a_device_that_is_not_added_can_be_added_again() -> TestResult {
     let home = Home::new(Trusted::default()).await?;
     let lamp = Device::start(Memory::lamp()?, &home.network).await?;
-    for (cluster, command) in [(0x30, 0), (0x3E, 0), (0x3E, 4), (0x3E, 0x0B), (0x3E, 6), (0x30, 4)]
-    {
+    for (cluster, command) in [
+        (0x30, 0),
+        (0x3E, 0),
+        (0x3E, 4),
+        (0x3E, 0x0B),
+        (0x3E, 6),
+        (0x30, 4),
+    ] {
         lamp.refuse(cluster, command, 1);
         let added = home.add(DIGITS).await;
         assert!(added.is_err(), "{cluster:#x} {command}");
@@ -139,7 +145,9 @@ async fn a_device_that_is_not_added_can_be_added_again() -> TestResult {
 async fn a_device_that_contradicts_itself_is_not_added() -> TestResult {
     let home = Home::new(Trusted::default()).await?;
     let mut memory = Memory::lamp()?;
-    memory.attributes.insert(at(0, 0x28, 4), Value::from(0x8001_u16));
+    memory
+        .attributes
+        .insert(at(0, 0x28, 4), Value::from(0x8001_u16));
     let lamp = Device::start(memory, &home.network).await?;
     let added = home.add(DIGITS).await;
     assert!(matches!(added, Err(JoinError::NotGenuine(_))), "{added:?}");
@@ -159,8 +167,19 @@ fn the_sentences_are_for_a_household() {
         JoinError::Lost,
     ] {
         let text = error.to_string();
-        for word in ["PASE", "CASE", "fabric", "node", "session", "certificate", "commission"] {
-            assert!(!text.to_lowercase().contains(&word.to_lowercase()), "{text}");
+        for word in [
+            "PASE",
+            "CASE",
+            "fabric",
+            "node",
+            "session",
+            "certificate",
+            "commission",
+        ] {
+            assert!(
+                !text.to_lowercase().contains(&word.to_lowercase()),
+                "{text}"
+            );
         }
         assert!(text.contains(" — "), "it says what to do: {text}");
     }
