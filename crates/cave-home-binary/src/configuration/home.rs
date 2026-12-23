@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `homeassistant:`: where the home is, which time it goes by, and how it
+//! speaks (<https://www.home-assistant.io/integrations/homeassistant/#editing-the-general-settings-in-yaml>,
+//! `CORE_CONFIG_SCHEMA` in `core_config.py` of Home Assistant 2026.5.2).
+//!
+//! Where a home is, is nobody's business: a mistake in a number of its place is
+//! told without the number.
+
+use super::{HOME, Reading, Section};
+use cave_home_automation::place::Place;
+use cave_home_configuration::{Expected, Node};
+use cave_home_hub::Clock;
+
+/// The settings of the home as a whole. What nobody has written is not there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HomeSettings {
+    pub place: Option<Place>,
+    /// How far around that place somebody is at home, in metres.
+    pub radius: Option<f64>,
+    /// The name of a time zone that there is.
+    pub time_zone: Option<String>,
+    /// As people write it: `de`, `en-GB`.
+    pub language: Option<String>,
+}
+
+/// What Home Assistant has as well, and this home does nothing with yet.
+const UNUSED: [&str; 17] = [
+    "name",
+    "country",
+    "currency",
+    "internal_url",
+    "external_url",
+    "customize",
+    "customize_domain",
+    "customize_glob",
+    "packages",
+    "media_dirs",
+    "allowlist_external_dirs",
+    "whitelist_external_dirs",
+    "allowlist_external_urls",
+    "auth_providers",
+    "auth_mfa_modules",
+    "webrtc",
+    "debug",
+];
+
+/// How far around its middle a home can reach, in metres. No home is wider.
+const WIDEST: i64 = 100_000;
+
+/// The first word of the only system of units there is here.
+const METRIC: &str = "metric";
+
+impl HomeSettings {
+    /// What the household has written about the home.
+    pub fn read(reading: &mut Reading) -> Self {
+        let read = reading.section(HOME, |section| Some(Self::from_section(section)));
+        read.unwrap_or_default()
+    }
+
+    fn from_section(section: &Section<'_>) -> Self {
+        let block = section
+            .one()
+            .and_then(|node| node.block("your home", section.found));
+        let Some(block) = block else {
+            return Self::default();
+        };
+        let angle = |name: &'static str, most: f64| {
+            let field = block.field(name)?;
+            let angle = field.value.to_number().ok();
+            let angle = angle.filter(|angle| (-most..=most).contains(angle));
+            if angle.is_none() {
+                let what = format!(
+                    "`{name}` needs a number from -{most} to {most}, with a point and not with a \
+                     comma"
+                );
+                section.found.problem(&field.value.place, what);
+            }
+            angle
+        };
+        let angles = [angle("latitude", 90.0), angle("longitude", 180.0)];
+        let height = block.take("elevation", Node::to_number).unwrap_or_default();
+        // One without the other is told; a wrong one has been already.
+        let names = ["latitude", "longitude"].map(|name| block.field(name).is_some());
+        for (name, is_missing) in [
+            ("latitude", names == [false, true]),
+            ("longitude", names == [true, false]),
+        ] {
+            if is_missing {
+                let what = format!("the place of your home needs `{name}` as well");
+                section.found.problem(block.place(), what);
+            }
+        }
+        let place = match angles {
+            [Some(latitude), Some(longitude)] => Place::new(latitude, longitude, height).ok(),
+            _ => None,
+        };
+        let systems = [METRIC, "us_customary", "imperial"];
+        let units = block.take("unit_system", |node| node.to_word(&systems));
+        if let (Some(units), Some(field)) = (units, block.field("unit_system")) {
+            if units != METRIC {
+                let what = format!("your home knows metric units only, and not `{units}` yet");
+                section.found.note(&field.place, what);
+            }
+        }
+        let settings = Self {
+            place,
+            radius: block
+                .take("radius", |node| node.to_whole(1..=WIDEST))
+                .and_then(|metres| u32::try_from(metres).ok())
+                .map(f64::from),
+            time_zone: block.take("time_zone", |node| {
+                let name = node.to_text()?;
+                let zone = Clock::system().in_zone(name);
+                zone.map(|_| name.to_owned()).map_err(|_| {
+                    Expected::Said("the name of a time zone, such as `Europe/Istanbul`")
+                })
+            }),
+            language: block.take("language", |node| node.to_text().map(str::to_owned)),
+        };
+        block.unused(&UNUSED);
+        block.finish();
+        settings
+    }
+
+    /// The clock the home goes by: that of the computer, in the time zone of the
+    /// home if somebody has written one, and knowing where it stands.
+    #[must_use]
+    pub fn clock(&self) -> Clock {
+        let clock = self
+            .time_zone
+            .as_ref()
+            .map_or_else(|| Ok(Clock::system()), |zone| Clock::system().in_zone(zone));
+        let clock = clock.unwrap_or_else(|_| Clock::system());
+        clock.set_place(self.place);
+        clock
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{home_with, told};
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The settings in a section with these fields, and what is said about them.
+    fn read(fields: &str) -> std::io::Result<(HomeSettings, Vec<String>)> {
+        let mut reading = home_with(&format!("homeassistant: {{{fields}}}\n"))?;
+        let settings = HomeSettings::read(&mut reading);
+        Ok((settings, told(reading)))
+    }
+
+    #[test]
+    fn a_home_has_a_place_a_time_zone_and_a_language() -> TestResult {
+        let fields = "latitude: -33.86, longitude: \"151.21\", elevation: 58, radius: 40, \
+                      time_zone: Australia/Sydney, language: en-GB, unit_system: Metric";
+        let expected = HomeSettings {
+            place: Some(Place::new(-33.86, 151.21, 58.0)?),
+            radius: Some(40.0),
+            time_zone: Some("Australia/Sydney".to_owned()),
+            language: Some("en-GB".to_owned()),
+        };
+        let (settings, told) = read(fields)?;
+        assert_eq!(settings, expected);
+        assert_eq!(told, [""; 0]);
+        let clock = settings.clock();
+        assert_eq!(clock.zone(), Some("Australia/Sydney"));
+        assert_eq!(clock.place(), expected.place);
+
+        let (settings, _) = read("")?;
+        assert_eq!(settings, HomeSettings::default());
+        assert_eq!(settings.clock().zone(), Clock::system().zone());
+        assert_eq!(settings.clock().place(), None);
+        Ok(())
+    }
+
+    /// The home does not know half a place, and nobody reads a number of it in
+    /// the log.
+    #[test]
+    fn what_is_wrong_about_the_place_is_told_without_it() -> TestResult {
+        for (fields, expected) in [
+            (
+                "latitude: 48.21",
+                "line 1: the place of your home needs `longitude` as well",
+            ),
+            (
+                "longitude: 16.37",
+                "line 1: the place of your home needs `latitude` as well",
+            ),
+            (
+                "latitude: 90.01, longitude: 16.37",
+                "line 1: `latitude` needs a number from -90 to 90, with a point and not with a \
+                 comma",
+            ),
+            (
+                "latitude: 48.21, longitude: -180.5",
+                "line 1: `longitude` needs a number from -180 to 180, with a point and not with a \
+                 comma",
+            ),
+        ] {
+            let (settings, told) = read(fields)?;
+            assert_eq!(settings.place, None, "{fields}");
+            assert_eq!(told, [expected], "{fields}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn units_and_a_width_that_a_home_does_not_have_are_told() -> TestResult {
+        let (settings, told) = read("radius: 0, unit_system: us_customary, time_zone: Mars")?;
+        assert_eq!(settings, HomeSettings::default());
+        assert_eq!(
+            told,
+            [
+                "line 1: `radius` needs a whole number from 1 to 100000, not `0`",
+                "line 1: your home knows metric units only, and not `us_customary` yet",
+                "line 1: `time_zone` needs the name of a time zone, such as `Europe/Istanbul`, \
+                 not `Mars`",
+            ]
+        );
+        Ok(())
+    }
+}
