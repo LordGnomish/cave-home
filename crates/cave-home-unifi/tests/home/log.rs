@@ -121,6 +121,8 @@ async fn a_console_that_goes_and_comes_back_is_said_once() -> TestResult {
 
     let (mind, identity, place) = house.console.stop().await?;
     until_it_is(&home, "lock.street_door", "unavailable").await?;
+    // It tries again meanwhile.
+    tokio::time::sleep(Duration::from_secs(4)).await;
     for missing in ["by their phones", "who rings", "how the doors are"] {
         is_said(&address, missing).await?;
     }

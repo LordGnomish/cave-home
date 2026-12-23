@@ -6,6 +6,7 @@ use crate::house::{House, config, things};
 use crate::support::{TestResult, call, state, until_it_is, within};
 use cave_home_unifi::home::{StartError, Unifi, UnifiConfig};
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 const LOCK: &str = "lock.street_door";
 
@@ -67,7 +68,10 @@ async fn what_is_on_its_way_ends_with_the_stop() -> TestResult {
     let opening = home.clone();
     let opening = tokio::spawn(async move { call(&opening, "lock.unlock", LOCK, json!({})).await });
     mind.is_asked(unlock, 1).await?;
+    let begun = Instant::now();
     within("the stop", house.unifi.stop()).await?;
+    // It would have waited ten seconds for the answer.
+    assert!(begun.elapsed() < Duration::from_secs(5));
     let answer = within("the answer", opening).await??;
     let answer = answer.err().ok_or("it was opened")?.to_string();
     assert!(!answer.is_empty());

@@ -73,8 +73,10 @@ pub enum Fault {
     Status(u16),
     /// No JSON.
     Garbage,
-    /// More than anybody wants to read.
+    /// An answer without a mistake, and more than anybody wants to read.
     TooLong,
+    /// It is somewhere else.
+    Moved,
     /// It never comes.
     Silence,
 }
@@ -324,13 +326,12 @@ async fn serve(mind: &Mind, acceptor: TlsAcceptor, guest: TcpStream) -> Result<(
         let fault = fault.map(|(_, fault)| fault);
         let (status, headers, answer) = match fault {
             Some(Fault::Status(status)) => (status, String::new(), Vec::new()),
+            Some(Fault::Moved) => (302, "location: /moved\r\n".to_owned(), Vec::new()),
             Some(Fault::Garbage) => (200, String::new(), b"<html>".to_vec()),
             Some(Fault::TooLong) => {
-                let head = "HTTP/1.1 200 OK\r\ncontent-length: 1000000000\r\n\r\n";
-                stream.write_all(head.as_bytes()).await?;
-                loop {
-                    stream.write_all(&[b' '; 8192]).await?;
-                }
+                let mut answer = vec![b' '; 17 * 1024 * 1024];
+                answer.extend(br#"{"meta":{"rc":"ok"},"data":[]}"#);
+                (200, String::new(), answer)
             }
             Some(Fault::Silence) => {
                 mind.news.notify_waiters();

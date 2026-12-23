@@ -378,6 +378,21 @@ async fn privacy_covers_a_camera_and_leaves_it_as_it_was() -> TestResult {
     house.stop().await
 }
 
+/// Somebody goes while the home does not listen. Nobody says so afterwards.
+#[tokio::test]
+async fn what_has_ended_in_a_gap_is_over() -> TestResult {
+    let house = cameras().await?;
+    let (home, mind) = (&house.home, &house.console.mind);
+    let person = json!({"type": "smartDetectZone", "camera": "cam-door", "start": 1,
+        "smartDetectTypes": ["person"]});
+    mind.protect("add", "event", "e1", &person);
+    let sees = "binary_sensor.front_door_person_detected";
+    until_it_is(home, sees, "on").await?;
+    mind.hang_up(PROTECT);
+    until_it_is(home, sees, "off").await?;
+    house.stop().await
+}
+
 /// The hub starts anew while the camera is covered. How it was before is known.
 #[tokio::test]
 async fn privacy_is_remembered_over_a_restart_of_the_hub() -> TestResult {

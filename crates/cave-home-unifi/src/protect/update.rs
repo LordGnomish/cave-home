@@ -172,6 +172,20 @@ mod tests {
         Ok(())
     }
 
+    /// A small message can be a very long one when it is unpacked.
+    #[test]
+    fn what_is_too_long_unpacked_is_an_error() -> TestResult {
+        let long = |size: usize| {
+            let mut text = vec![b' '; size];
+            text.extend(b"{}");
+            deflate(&text)
+                .map(|text| [packed(1, 1, false, HEAD), packed(2, 1, true, &text)].concat())
+        };
+        assert_eq!(Update::parse(&long(1024 * 1024)?)?.data, json!({}));
+        assert!(Update::parse(&long(5 * 1024 * 1024)?).is_err());
+        Ok(())
+    }
+
     #[test]
     fn a_broken_message_is_an_error() {
         let head = packed(1, 1, false, HEAD);

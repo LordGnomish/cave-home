@@ -148,6 +148,7 @@ async fn answers_that_are_none_are_waited_out() -> TestResult {
         (Fault::Garbage, Trouble::NoAnswer),
         (Fault::TooLong, Trouble::NoAnswer),
         (Fault::Status(502), Trouble::NoAnswer),
+        (Fault::Moved, Trouble::NoAnswer),
         (Fault::Status(404), Trouble::NotThere),
         (Fault::Status(403), Trouble::NotAllowed),
     ] {
@@ -162,6 +163,8 @@ async fn answers_that_are_none_are_waited_out() -> TestResult {
         until_it_is(&home, PHONE, "home").await?;
         within("the stop", unifi.stop()).await?;
     }
+    // Nobody else is told who the home is.
+    assert_eq!(mind.asked("/moved"), []);
     home.stop().await?;
     console.stop().await?;
     Ok(())
@@ -234,6 +237,24 @@ async fn a_session_that_ends_is_begun_again() -> TestResult {
     until_it_is(home, guests, "off").await?;
     assert_eq!(mind.asked("/api/auth/login").len(), 2);
     assert_eq!(state(home, PHONE).as_deref(), Some("home"));
+    house.stop().await
+}
+
+/// The session and the connection end together, and the phones are all the home
+/// has of this console.
+#[tokio::test]
+async fn the_stream_signs_in_again() -> TestResult {
+    let house = House::with(things(), |config| {
+        config.protect = false;
+        config.access = None;
+    })
+    .await?;
+    until_it_is(&house.home, PHONE, "home").await?;
+    let mind = &house.console.mind;
+    mind.sign_out();
+    mind.hang_up(NETWORK);
+    mind.is_asked(NETWORK, 2).await?;
+    assert_eq!(mind.asked("/api/auth/login").len(), 2);
     house.stop().await
 }
 

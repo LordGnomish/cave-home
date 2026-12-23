@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The doors.
 
-use crate::console::ACCESS;
+use crate::console::{ACCESS, Mind};
 use crate::house::{House, things};
 use crate::support::{Changes, TestError, TestResult, call, ids, shown, state, until, until_it_is};
+use cave_home_hub::Home;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
 const LOCK: &str = "lock.street_door";
@@ -143,6 +145,16 @@ fn log(who: &str, result: &str) -> Value {
     }})
 }
 
+/// Wait until the home has heard everything that was said until now, and some
+/// time has passed: what happens later has another time.
+async fn comes_after(home: &Home, mind: &Mind, position: &str) -> TestResult {
+    mind.door("door-1", &json!({"dps": position}));
+    let wanted = if position == "open" { "on" } else { "off" };
+    until_it_is(home, OPENING, wanted).await?;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_home_knows_who_came_in_and_who_did_not() -> TestResult {
     let house = doors().await?;
@@ -171,7 +183,10 @@ async fn the_home_knows_who_came_in_and_who_did_not() -> TestResult {
             "door": {"id": "door-1", "type": "door"},
         }})
     };
+    comes_after(home, mind, "open").await?;
     mind.access("access.logs.insights.add", &insight("Mira", "ACCESS"));
+    comes_after(home, mind, "close").await?;
+    assert_eq!(changes.so_far(ACCESSED).len(), 1);
     mind.access("access.logs.insights.add", &insight("Somebody", "BLOCKED"));
     until(home, "somebody is not in", || {
         shown(home, ACCESSED)["event_type"] == "access_denied"
@@ -179,7 +194,7 @@ async fn the_home_knows_who_came_in_and_who_did_not() -> TestResult {
     .await?;
     assert_eq!(shown(home, ACCESSED)["authentication"], "PIN");
     assert_eq!(shown(home, LOCK)["changed_by"], "Mira");
-    assert_eq!(changes.so_far(ACCESSED).len(), 2);
+    assert_eq!(changes.so_far(ACCESSED).len(), 1);
     house.stop().await
 }
 
@@ -194,6 +209,8 @@ async fn somebody_rings_at_the_door() -> TestResult {
     // An intercom names its own id, and the door only by its name.
     let view = |device: &str, door: &str, call: &str| json!({"device_id": device, "door_name": door, "request_id": call, "reason_code": 0});
     mind.access("access.remote_view", &view("00005e005321", "", "call-1"));
+    comes_after(home, mind, "open").await?;
+    has_rung(1, &mut changes);
     mind.access(
         "access.hw.door_bell",
         &json!({"door_id": "door-1", "door_name": "Street door", "request_id": "call-1"}),
@@ -202,19 +219,16 @@ async fn somebody_rings_at_the_door() -> TestResult {
         "access.remote_view.change",
         &json!({"reason_code": 105, "remote_call_request_id": "call-1"}),
     );
-    // Something that comes after it.
-    mind.door("door-1", &json!({"dps": "open"}));
-    until_it_is(home, OPENING, "on").await?;
+    comes_after(home, mind, "close").await?;
     assert_eq!(shown(home, BELL)["event_type"], "ring");
-    has_rung(1, &mut changes);
+    has_rung(0, &mut changes);
 
     mind.access(
         "access.remote_view",
         &view("unknown", "Street door", "call-2"),
     );
     mind.access("access.remote_view", &view("unknown", "Nowhere", "call-3"));
-    mind.door("door-1", &json!({"dps": "close"}));
-    until_it_is(home, OPENING, "off").await?;
+    comes_after(home, mind, "open").await?;
     has_rung(1, &mut changes);
     house.stop().await
 }

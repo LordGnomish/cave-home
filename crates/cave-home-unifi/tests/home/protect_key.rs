@@ -118,5 +118,9 @@ async fn a_camera_that_rings_is_a_doorbell() -> TestResult {
     })
     .await?;
     assert_eq!(changes.so_far(bell).len(), 2, "it is new, and it rings");
+    // From now on it is one, whether the console tells or not.
+    let gone = json!({"id": "cam-door", "modelKey": "camera", "state": "DISCONNECTED"});
+    says(&house, DEVICES, "update", &gone);
+    until_it_is(home, bell, "unavailable").await?;
     house.stop().await
 }

@@ -8,7 +8,7 @@ use crate::support::{
 };
 use cave_home_unifi::home::{MAX_PHONES, NetworkSettings, Unifi, UnifiConfig};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MIRAS: &str = "device_tracker.mira_s_phone";
 const JONASS: &str = "device_tracker.jonas_s_phone";
@@ -321,6 +321,26 @@ async fn the_restart_of_a_console_does_not_empty_the_house() -> TestResult {
     house.stop().await
 }
 
+/// It was away for longer than a phone may be silent.
+#[tokio::test]
+async fn after_a_long_restart_everybody_has_time_to_be_heard_of() -> TestResult {
+    let house = House::with(things(), quick(4)).await?;
+    let home = house.home.clone();
+    until_it_is(&home, MIRAS, "home").await?;
+    let (mind, identity, address) = house.console.stop().await?;
+    until_it_is(&home, MIRAS, "unavailable").await?;
+    let mut changes = Changes::of(&home);
+    mind.things.lock().active.clear();
+    let console = Console::again(mind, identity, address).await?;
+    until_it_is(&home, MIRAS, "home").await?;
+    let back = Instant::now();
+    until_it_is(&home, MIRAS, "not_home").await?;
+    assert!(back.elapsed() > Duration::from_secs(1));
+    assert_eq!(changes.so_far(MIRAS), ["home", "not_home"]);
+    let house = House { console, ..house };
+    house.stop().await
+}
+
 /// The hub starts anew while Jonas is away. He is still one of the family.
 #[tokio::test]
 async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResult {
@@ -329,6 +349,9 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     let settings = |scratch: &Scratch| {
         let mut config = config(scratch, &console);
         quick(300)(&mut config);
+        if let Some(network) = &mut config.network {
+            network.wifi = vec!["Kestrel".to_owned()];
+        }
         config
     };
     let home = scratch.home()?;
@@ -341,9 +364,10 @@ async fn somebody_who_is_away_is_known_after_a_restart_of_the_hub() -> TestResul
     {
         let mut things = console.mind.things.lock();
         things.active.retain(|client| client["mac"] != JONAS);
-        // The console has forgotten that it was on the Wi-Fi.
+        // The console has forgotten that it was on the Wi-Fi, and on which.
         for client in &mut things.known {
             client["is_wired"] = json!(true);
+            client["essid"] = Value::Null;
         }
     }
     let home = scratch.home()?;
