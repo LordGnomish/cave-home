@@ -55,6 +55,10 @@ pub enum What {
     )]
     TooManyTurns,
     #[error(
+        "the calendar lists more days than your home can follow, and the rest of them is left out"
+    )]
+    TooManyDays,
+    #[error(
         "more events have the same `UID` than your home can follow, and what this one and others \
          change about them is left out"
     )]

@@ -19,6 +19,9 @@ use std::time::Duration;
 /// How many blocks can be in each other. A calendar has three.
 const DEEPEST: usize = 16;
 
+/// The most days that a calendar can list one by one (`RDATE`, `EXDATE`).
+const MOST_DAYS: usize = 100_000;
+
 /// How often a change can belong to more than one row of events.
 const MOST_CHANGES: usize = 200_000;
 
@@ -76,6 +79,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
         zones,
         problems,
         effort,
+        days: Some(MOST_DAYS),
     };
     let events = blocks.events.iter();
     let events = events.filter_map(|block| reader.event(block)).collect();
@@ -180,6 +184,8 @@ struct Reader {
     zones: HashMap<String, Option<Arc<Zone>>>,
     problems: Problems,
     effort: Effort,
+    /// How many days can still be listed. `None` once somebody was told.
+    days: Option<usize>,
 }
 
 /// The event is left out, and why was told.
@@ -232,6 +238,14 @@ impl Reader {
         for line in block.lines.iter().filter(|line| line.name == name) {
             let whose = self.whose(line);
             for text in line.value.split(',').filter(|text| !text.trim().is_empty()) {
+                let Some(days) = self.days else {
+                    return every;
+                };
+                self.days = days.checked_sub(1);
+                if self.days.is_none() {
+                    self.tell(line, What::TooManyDays);
+                    return every;
+                }
                 match read(text, &whose) {
                     Some(one) => every.push(one),
                     None => drop(self.tell(line, What::NoDate(cut(text)))),
