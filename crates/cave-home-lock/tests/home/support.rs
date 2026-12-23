@@ -7,7 +7,7 @@ use cave_home_lock::home::{Nuki, NukiConfig, Pace};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::{LocalClient, Server};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::io;
@@ -114,26 +114,36 @@ impl Hub {
     /// The same with more in `config`.
     pub async fn with(scratch: &Scratch, config: NukiConfig) -> Result<Self, TestError> {
         let home = Home::start(scratch.config())?;
-        let mut hub = Self::without_adapter(home).await?;
+        let mut hub = Self::without_adapter(home, broker()).await?;
         hub.listen(config).await?;
+        Ok(hub)
+    }
+
+    /// The same with a broker that keeps only so many bytes for an adapter that
+    /// is too slow.
+    pub async fn forgetful(scratch: &Scratch, bytes: usize) -> Result<Self, TestError> {
+        let home = Home::start(scratch.config())?;
+        let server = broker().with_max_queued_bytes(bytes);
+        let mut hub = Self::without_adapter(home, server).await?;
+        hub.listen(NukiConfig::default()).await?;
         Ok(hub)
     }
 
     /// The same with a clock that the test turns.
     pub async fn at(scratch: &Scratch, hands: &TestClock) -> Result<Self, TestError> {
         let home = Home::prepare(scratch.config())?.with_clock(hands.clock());
-        let mut hub = Self::without_adapter(home.start()).await?;
+        let mut hub = Self::without_adapter(home.start(), broker()).await?;
         hub.listen(NukiConfig::default()).await?;
         Ok(hub)
     }
 
     /// The home of `scratch` and a broker, before the adapter has started.
     pub async fn before(scratch: &Scratch) -> Result<Self, TestError> {
-        Self::without_adapter(Home::start(scratch.config())?).await
+        Self::without_adapter(Home::start(scratch.config())?, broker()).await
     }
 
-    async fn without_adapter(home: Home) -> Result<Self, TestError> {
-        let server = Arc::new(broker());
+    async fn without_adapter(home: Home, server: Server) -> Result<Self, TestError> {
+        let server = Arc::new(server);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let accepting = server.clone();
@@ -175,7 +185,7 @@ impl Hub {
 
     /// Somebody else at the broker publishes this, to be kept if `is_kept`.
     pub async fn says(&self, topic: &str, payload: &str, is_kept: bool) -> TestResult {
-        let neighbour = self.server.local_client("neighbour").await?;
+        let neighbour = self.neighbour().await?;
         let (publisher, payload) = (neighbour.publisher(), payload.to_owned());
         if is_kept {
             let sent = publisher.publish_retained(topic, payload, QoS::AtMostOnce);
@@ -184,6 +194,11 @@ impl Hub {
             publisher.publish(topic, payload, QoS::AtMostOnce).await?;
         }
         Ok(())
+    }
+
+    /// Somebody else at the broker.
+    pub async fn neighbour(&self) -> Result<LocalClient, TestError> {
+        Ok(self.server.local_client("neighbour").await?)
     }
 
     /// The state of `entity_id`, if the home knows it.

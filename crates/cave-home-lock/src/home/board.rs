@@ -245,6 +245,8 @@ impl Place {
 
     /// Have the home know the things of the lock.
     fn introduce(&mut self, home: &Home, looks: &Looks) -> Result<(), Refused> {
+        // What somebody has removed from the home begins anew.
+        self.things.retain(|_, thing| thing.own.id().is_some());
         let known = home.own_entities(PLATFORM);
         for which in Which::ALL {
             // What a lock had once it still has, until somebody removes it:

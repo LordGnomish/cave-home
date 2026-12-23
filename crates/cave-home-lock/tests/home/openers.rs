@@ -2,6 +2,7 @@
 //! The Opener at the intercom.
 
 use crate::bridge::{Bridge, Does, FRONT, OPENER, front_door, opener};
+use crate::lock::{Lock, but};
 use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error};
 use serde_json::json;
 
@@ -119,5 +120,44 @@ async fn a_lock_is_no_opener_and_an_opener_is_no_lock() -> TestResult {
     );
     assert!(said.contains("enable"), "{said}");
     assert_eq!(bridge.asked("lockAction").len(), 0);
+    hub.stop().await
+}
+
+/// No Opener does that today, and the documentation has the topic for it.
+#[tokio::test]
+async fn an_opener_that_is_connected_itself_rings_as_well() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut rings = Events::of(&hub.home, "nuki_event");
+    let first = "2026-12-01T10:00:00+00:00";
+    let says = [
+        ("deviceType", "2"),
+        ("name", "Street"),
+        ("mode", "2"),
+        ("state", "1"),
+        ("ringactionTimestamp", first),
+    ];
+    let says = says.map(|(name, value)| (name, value.to_owned())).to_vec();
+    let mut opener = Lock::connect(&hub, &says).await?;
+    hub.until_it_is(STREET, "locked").await?;
+    for time in [
+        first,
+        "2026-12-23T18:00:00+00:00",
+        "2026-12-23T18:00:00+00:00",
+        first,
+    ] {
+        opener.says("ringactionTimestamp", time).await?;
+    }
+    opener.says("state", "3").await?;
+    hub.until_it_is(STREET, "unlocked").await?;
+    let expected = [json!({ "entity_id": STREET, "type": "ring" })];
+    assert_eq!(rings.so_far(), expected);
+    // It is away for a while. Whoever has rung meanwhile is gone.
+    opener.loses_connection();
+    hub.until_it_is(STREET, "unavailable").await?;
+    let later = [("ringactionTimestamp", "2026-12-23T19:00:00+00:00")];
+    let _opener = Lock::connect(&hub, &but(says, &later)).await?;
+    hub.until_it_is(STREET, "locked").await?;
+    assert!(rings.so_far().is_empty());
     hub.stop().await
 }

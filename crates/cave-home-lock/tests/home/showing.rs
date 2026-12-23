@@ -5,6 +5,7 @@ use crate::lock::{ID, Lock, but, front_door};
 use crate::support::{Events, FRONT_DOOR, Hub, Scratch, TestResult, error};
 use cave_home_lock::Lang;
 use cave_home_lock::home::{MAX_DEVICES, NukiConfig};
+use cave_home_mqtt::packet::QoS;
 use serde_json::json;
 
 const DOOR: &str = "binary_sensor.front_door";
@@ -308,5 +309,58 @@ async fn a_stop_leaves_the_locks_unavailable() -> TestResult {
         error(gone).contains("lock_n_go"),
         "the service has gone as well"
     );
+    hub.stop().await
+}
+
+/// Somebody says so much at once that the word of the lock gets lost.
+#[tokio::test]
+async fn what_was_lost_is_fetched_once_more() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::forgetful(&scratch, 16 * 1024).await?;
+    let mut lock = Lock::at(&hub).await?;
+    let mut changes = Events::of(&hub.home, "state_changed");
+    let noise = hub.neighbour().await?;
+    let publisher = noise.publisher();
+    let state = format!("nuki/{ID}/state");
+    publisher
+        .publish_retained(&state, "3", QoS::AtMostOnce)
+        .await?;
+    for number in 0x100..0x400 {
+        let topic = format!("nuki/{number:X}/state");
+        publisher.publish(&topic, "1", QoS::AtMostOnce).await?;
+    }
+    drop(noise);
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    lock.says("state", "1").await?;
+    hub.until_it_is(FRONT_DOOR, "locked").await?;
+    let states = changes.states_of(FRONT_DOOR);
+    assert_eq!(states, ["unlocked", "locked"], "it was there all the time");
+    hub.stop().await
+}
+
+/// Only what a lock says now can be an answer or an action.
+#[tokio::test]
+async fn an_action_that_the_broker_has_kept_is_none() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::before(&scratch).await?;
+    let event = format!("nuki/{ID}/lockActionEvent");
+    hub.says(&event, "1,0,40001,0,0", true).await?;
+    hub.listen(NukiConfig::default()).await?;
+    let mut lock = Lock::at(&hub).await?;
+    lock.moves(&[3]).await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    assert_eq!(hub.has("changed_by"), json!(null));
+    hub.stop().await
+}
+
+/// Somebody takes the lock out of the home by hand. It is still at the door.
+#[tokio::test]
+async fn a_lock_that_was_removed_comes_back_when_it_moves() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lock = Lock::at(&hub).await?;
+    hub.home.remove_entity(FRONT_DOOR)?;
+    lock.moves(&[3]).await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
     hub.stop().await
 }
