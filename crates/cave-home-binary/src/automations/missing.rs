@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the rules of a file name and the home does not have.
+//!
+//! The reader of the file cannot tell a slip from a name: only the home knows
+//! which entities there are, and what it can do. An entity may come later, and
+//! the rule works from then on. An action that is not there, or that does not
+//! take what the rule gives it, ends the rule at that step, each time and
+//! without a word to the household. So all of that is said when the home begins
+//! to follow the rules.
+
+use crate::log::one_line;
+use cave_home_automation::automation::{Action, Condition, Trigger};
+use cave_home_automation::rules::{Rule, RuleName};
+use cave_home_automation::service::Service;
+use cave_home_automation::state::valid_entity_id;
+use cave_home_hub::{HassError, Home};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+
+/// Something the home does not have, and who names it.
+pub(super) struct Missing {
+    /// The first rule that does, and the line it begins in.
+    rule: RuleName,
+    line: usize,
+    /// How many others there are.
+    others: usize,
+    what: String,
+}
+
+impl fmt::Display for Missing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}, {}", self.line, self.rule)?;
+        match self.others {
+            0 => {}
+            1 => f.write_str(" and 1 more rule")?,
+            others => write!(f, " and {others} more rules")?,
+        }
+        write!(f, ": {}", self.what)
+    }
+}
+
+/// What `rules` name and `home` does not have, each thing once, in the order
+/// of the rules. A rule that is turned off does nothing, and so it lacks
+/// nothing.
+pub(super) fn in_home(home: &Home, rules: &[Rule]) -> Vec<Missing> {
+    let known = home.entities().list().into_iter();
+    let known = known.map(|entity| entity.entity_id).collect();
+    let actions = home.services().services();
+    let mut missing: Vec<Missing> = Vec::new();
+    // Where each of them is in the list.
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (index, rule) in rules.iter().enumerate() {
+        if !rule.config.enabled {
+            continue;
+        }
+        let mut look = Look {
+            known: &known,
+            actions: &actions,
+            found: Vec::new(),
+            seen: BTreeSet::new(),
+        };
+        look.rule(rule);
+        for what in look.found {
+            if let Some(&place) = places.get(&what) {
+                missing[place].others += 1;
+                continue;
+            }
+            places.insert(what.clone(), missing.len());
+            missing.push(Missing {
+                rule: RuleName {
+                    number: index + 1,
+                    alias: rule.config.alias.as_deref().map(short),
+                },
+                line: rule.line,
+                others: 0,
+                what,
+            });
+        }
+    }
+    missing
+}
+
+/// A look through one rule.
+struct Look<'h> {
+    /// The ids of the entities the home knows.
+    known: &'h BTreeSet<String>,
+    /// What the home can do, by domain and name.
+    actions: &'h HashMap<String, HashMap<String, Service>>,
+    /// What the home does not have, each thing once, in the order of the rule.
+    found: Vec<String>,
+    seen: BTreeSet<String>,
+}
+
+impl Look<'_> {
+    fn miss(&mut self, what: String) {
+        if self.seen.insert(what.clone()) {
+            self.found.push(what);
+        }
+    }
+
+    fn rule(&mut self, rule: &Rule) {
+        for trigger in &rule.config.triggers {
+            self.trigger(trigger);
+        }
+        self.conditions(&rule.config.conditions);
+        self.steps(&rule.config.actions);
+    }
+
+    fn trigger(&mut self, trigger: &Trigger) {
+        match trigger {
+            Trigger::State { entity_id, .. } | Trigger::NumericState { entity_id, .. } => {
+                self.entity(entity_id);
+            }
+            Trigger::Template { value_template } => self.template(value_template),
+            Trigger::Event { event_data, .. } => {
+                self.entities_in(event_data.as_ref().unwrap_or(&Value::Null));
+            }
+            Trigger::Time { .. } | Trigger::TimePattern { .. } | Trigger::Homeassistant { .. } => {}
+        }
+    }
+
+    fn conditions(&mut self, conditions: &[Condition]) {
+        for condition in conditions {
+            self.condition(condition);
+        }
+    }
+
+    fn condition(&mut self, condition: &Condition) {
+        match condition {
+            Condition::State { entity_id, .. } | Condition::NumericState { entity_id, .. } => {
+                self.entity(entity_id);
+            }
+            Condition::Template { value_template } => self.template(value_template),
+            Condition::And { conditions }
+            | Condition::Or { conditions }
+            | Condition::Not { conditions } => self.conditions(conditions),
+            Condition::Time { .. } => {}
+        }
+    }
+
+    fn steps(&mut self, steps: &[Action]) {
+        for step in steps {
+            match step {
+                Action::Service {
+                    domain,
+                    service,
+                    data,
+                } => {
+                    self.action(domain, service, data);
+                    self.entities_in(data);
+                }
+                Action::WaitForTrigger { trigger, .. } => self.trigger(trigger),
+                Action::Repeat { sequence, .. } => self.steps(sequence),
+                Action::Choose { choose, default } => {
+                    for option in choose {
+                        self.conditions(&option.conditions);
+                        self.steps(&option.sequence);
+                    }
+                    self.steps(default);
+                }
+                Action::If {
+                    condition,
+                    then,
+                    otherwise,
+                } => {
+                    self.condition(condition);
+                    self.steps(then);
+                    self.steps(otherwise);
+                }
+                Action::Scene { .. } | Action::Delay { .. } => {}
+            }
+        }
+    }
+
+    fn entity(&mut self, id: &str) {
+        if !self.known.contains(id) {
+            self.miss(format!(
+                "your home does not know `{}` yet — check the name; if the device is still to \
+                 come, the rule works as soon as it is there",
+                short(id)
+            ));
+        }
+    }
+
+    /// The entities under `entity_id` in `data`: one or a list. The words `all`
+    /// and `none` are no ids.
+    fn entities_in(&mut self, data: &Value) {
+        let ids = match data.get("entity_id") {
+            Some(Value::Array(ids)) => ids.as_slice(),
+            Some(id) => std::slice::from_ref(id),
+            None => &[],
+        };
+        for id in ids.iter().filter_map(Value::as_str) {
+            if valid_entity_id(id) {
+                self.entity(id);
+            }
+        }
+    }
+
+    fn template(&mut self, template: &str) {
+        for id in asked_for(template) {
+            self.entity(&id);
+        }
+    }
+
+    /// The home checks the `data` as it does in a call of the action, and there
+    /// is no call.
+    fn action(&mut self, domain: &str, service: &str, data: &Value) {
+        let services = self.actions.get(domain);
+        let Some(action) = services.and_then(|services| services.get(service)) else {
+            let name = format!("{domain}.{service}");
+            self.miss(format!(
+                "your home has no action `{}` yet, and the rule stops at that step",
+                short(&name)
+            ));
+            return;
+        };
+        let checked = action.schema.as_ref().map(|check| check(data));
+        if let Some(Err(error)) = checked {
+            let why = match error {
+                HassError::ServiceValidationError(why) => why,
+                other => other.to_string(),
+            };
+            self.miss(format!(
+                "{}, and the rule stops at that step",
+                one_line(&why, 200)
+            ));
+        }
+    }
+}
+
+/// The functions of a template that ask for an entity, by its id first.
+const FUNCTIONS: [&str; 3] = ["states", "is_state", "state_attr"];
+
+/// The ids of the entities `template` asks for. One that the template puts
+/// together itself cannot be told.
+fn asked_for(template: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for (bracket, _) in template.match_indices('(') {
+        let function = template[..bracket].trim_end();
+        if !FUNCTIONS.iter().any(|name| function.ends_with(name)) {
+            continue;
+        }
+        let argument = template[bracket + 1..].trim_start();
+        let quoted = ['"', '\'']
+            .into_iter()
+            .find_map(|quote| argument.strip_prefix(quote)?.split_once(quote));
+        // As the engine reads it, in capital letters as well.
+        let id = quoted.map(|(id, _)| id.to_ascii_lowercase());
+        ids.extend(id.filter(|id| valid_entity_id(id)));
+    }
+    ids
+}
+
+/// A name for a message, as the reader of the file cuts it.
+fn short(name: &str) -> String {
+    one_line(name, 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_automation::rules::from_text;
+
+    /// A rule with an entity in every place that can have one, called by the
+    /// place, in the order of the text.
+    const EVERYWHERE: &str = r#"
+- triggers:
+    - { trigger: state, entity_id: my.trigger }
+    - { trigger: numeric_state, entity_id: my.number, above: 1 }
+    - { trigger: template, value_template: "{{ is_state('my.template', 'on') }}" }
+    - { trigger: event, event_type: bell, event_data: { entity_id: my.event } }
+  conditions:
+    - { condition: state, entity_id: my.state, state: "on" }
+    - { condition: numeric_state, entity_id: my.level, above: 1 }
+    - or:
+        - "{{ states('my.either') == 'on' }}"
+        - not: { condition: state, entity_id: my.neither, state: "on" }
+        - and: { condition: state, entity_id: my.both, state: "on" }
+  actions:
+    - { action: light.turn_on, target: { entity_id: [my.first, my.second] } }
+    - if: { condition: state, entity_id: my.if, state: "on" }
+      then: { action: light.turn_on, target: { entity_id: my.then } }
+      else: { action: light.turn_on, target: { entity_id: my.else } }
+    - choose:
+        - conditions: { condition: state, entity_id: my.option, state: "on" }
+          sequence: { action: light.turn_on, target: { entity_id: my.chosen } }
+      default: { action: light.turn_on, target: { entity_id: my.default } }
+    - repeat:
+        count: 2
+        sequence: { action: light.turn_on, target: { entity_id: my.repeated } }
+    - wait_for_trigger: { trigger: state, entity_id: my.wait, to: "on" }
+    - { condition: state, entity_id: my.gate, state: "on" }
+    - { action: light.turn_on, target: { entity_id: my.last } }
+    - { action: light.turn_on, target: { entity_id: my.last } }
+"#;
+
+    #[test]
+    fn every_part_of_a_rule_is_looked_at() -> Result<(), String> {
+        let file = from_text(EVERYWHERE).map_err(|problems| format!("{problems:#?}"))?;
+        let mut look = Look {
+            known: &BTreeSet::new(),
+            actions: &HashMap::new(),
+            found: Vec::new(),
+            seen: BTreeSet::new(),
+        };
+        look.rule(file.rules.first().ok_or("no rule")?);
+        // What stands behind each `my.`, up to the end of the word.
+        let places = |text: &str| -> Vec<String> {
+            let words = text.split("my.").skip(1);
+            let words = words.map(|word| word.split(|c: char| !c.is_alphanumeric()));
+            let mut places: Vec<String> = words
+                .filter_map(|mut parts| parts.next().map(str::to_owned))
+                .collect();
+            // The last one stands there twice.
+            places.dedup();
+            places
+        };
+        assert_eq!(places(&look.found.concat()), places(EVERYWHERE));
+        // The action itself is one more thing this home does not have.
+        let actions = look.found.iter().filter(|what| what.contains("action"));
+        assert_eq!(actions.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_template_names_the_entities_it_asks_for() {
+        let cases: [(&str, &[&str]); 9] = [
+            ("{{ is_state('light.stairs', 'on') }}", &["light.stairs"]),
+            (
+                "{{ states(\"sensor.bath\") | float(0) > states( 'sensor.hall' ) | float(0) }}",
+                &["sensor.bath", "sensor.hall"],
+            ),
+            (
+                "{{ state_attr('light.stairs', 'brightness') }}",
+                &["light.stairs"],
+            ),
+            (
+                "{{ is_state ('Light.Stairs', states('input_text.want')) }}",
+                &["light.stairs", "input_text.want"],
+            ),
+            // Not an id, but what an entity may say, or a part of one.
+            (
+                "{{ states('sensor.bath') == 'light.on' }}",
+                &["sensor.bath"],
+            ),
+            ("{{ states('sensor.' ~ 'bath') }}", &[]),
+            ("{{ states() | length }}", &[]),
+            ("{{ states('sensor.bath }}", &[]),
+            ("{{ 'the state of light.stairs' }}", &[]),
+        ];
+        for (template, expected) in cases {
+            assert_eq!(asked_for(template), expected, "{template}");
+        }
+    }
+}

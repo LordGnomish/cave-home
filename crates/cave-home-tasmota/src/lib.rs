@@ -14,10 +14,10 @@
 //! # How a hub uses it
 //!
 //! It subscribes to [`FullTopic::filters`] and gives every message to the
-//! [`Device`] it is from. After each message, and about once a second for
-//! every device, it asks for the [next question](Device::next_question).
-//! Questions and [commands](Device::command) are published without the retain
-//! flag.
+//! [`Device`] it is from. After each message, and when it is
+//! [time for it](Device::next_question_at), it asks for the
+//! [next question](Device::next_question). Questions and
+//! [commands](Device::command) are published without the retain flag.
 //!
 //! ```
 //! use cave_home_tasmota::{Change, Command, Device, DeviceTopic, FullTopic, Outgoing, Output};
@@ -73,6 +73,13 @@
 //!   A device whose address turns up at another topic is the same device: the
 //!   household has given it another topic. The one that came online last
 //!   counts.
+//! - **Two devices at one topic** are a [`Change::SharedTopic`]. They are
+//!   noticed when both hear the question who is there. A device says that it
+//!   is there before it listens, so that question comes once more behind all
+//!   others. A hub that waits a moment after an `Online` that was not kept
+//!   notices them earlier, and does not lose its first question.
+//! - **What the broker has kept** is given to the device like everything else,
+//!   marked as retained. It can be old, so it answers no question.
 //! - **What a device is.** One with a [`light`](Device::light) is a light at
 //!   one of its outputs. About all other outputs nothing is known but that
 //!   they can be on and off; a plug, a lamp on a relay and the motor of a
