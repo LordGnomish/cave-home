@@ -814,17 +814,15 @@ mod tests {
         let mut both = flags_layer();
         both.bind_port = Some(4000);
         both.device_port = Some(4000);
-        assert_eq!(with_flags(&both).err(), Some(ConfigError::SamePort(4000)));
+        let same = |port| Some(ConfigError::SamePort(port, [Port::Own, Port::Devices]));
+        assert_eq!(with_flags(&both).err(), same(4000));
         // One of them set to what the other one is by default.
         let mut home = flags_layer();
         home.bind_port = Some(1883);
-        assert_eq!(with_flags(&home).err(), Some(ConfigError::SamePort(1883)));
+        assert_eq!(with_flags(&home).err(), same(1883));
         let mut devices = flags_layer();
         devices.device_port = Some(6443);
-        assert_eq!(
-            with_flags(&devices).err(),
-            Some(ConfigError::SamePort(6443))
-        );
+        assert_eq!(with_flags(&devices).err(), same(6443));
     }
 
     #[test]
@@ -946,7 +944,7 @@ mod tests {
         let texts = [
             ConfigError::BadDeviceAddr.to_string(),
             ConfigError::BadDevicePort.to_string(),
-            ConfigError::SamePort(1883).to_string(),
+            ConfigError::SamePort(1883, [Port::Own, Port::Devices]).to_string(),
             with_flags(&flags_layer())?.summary(),
         ];
         for text in texts {
@@ -956,5 +954,145 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    // ---- the address and the port of the page of the home --------------------
+
+    #[test]
+    fn the_page_is_on_port_8123_of_every_address_of_the_computer_by_default() -> TestResult {
+        let cfg = with_flags(&flags_layer())?;
+        assert_eq!(cfg.portal_addr, "0.0.0.0");
+        assert_eq!(cfg.portal_port, 8123);
+        Ok(())
+    }
+
+    #[test]
+    fn the_place_of_the_page_follows_the_order_of_the_layers_and_moves_nothing_else() -> TestResult
+    {
+        let layer = |origin, place: Option<(&str, u16)>| ConfigLayer {
+            portal_addr: place.map(|(address, _)| address.to_string()),
+            portal_port: place.map(|(_, port)| port),
+            ..ConfigLayer::empty(origin)
+        };
+        let (one, two, three) = (("127.0.0.4", 1), ("127.0.0.5", 2), ("127.0.0.6", 3));
+        // File, environment, flags, and what counts.
+        let cases = [
+            (Some(one), None, None, one),
+            (Some(one), Some(two), None, two),
+            (Some(one), Some(two), Some(three), three),
+            (None, None, Some(three), three),
+            (Some(one), None, Some(three), three),
+        ];
+        let defaults = with_flags(&flags_layer())?;
+        for (file, env, flags, (address, port)) in cases {
+            let cfg = Config::resolve_standard(
+                &layer(Layer::File, file),
+                &layer(Layer::Env, env),
+                &layer(Layer::Flags, flags),
+            )?;
+            let expected = Config {
+                portal_addr: address.to_string(),
+                portal_port: port,
+                ..defaults.clone()
+            };
+            assert_eq!(cfg, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_page_without_an_address_or_a_port_is_rejected() {
+        for empty in ["", "   "] {
+            let mut flags = flags_layer();
+            flags.portal_addr = Some(empty.to_string());
+            assert_eq!(with_flags(&flags).err(), Some(ConfigError::BadPortalAddr));
+        }
+        let mut flags = flags_layer();
+        flags.portal_port = Some(0);
+        assert_eq!(with_flags(&flags).err(), Some(ConfigError::BadPortalPort));
+
+        let mut defaults = ConfigLayer::defaults();
+        defaults.portal_addr = None;
+        assert_eq!(
+            Config::from_layers(&[defaults]).err(),
+            Some(ConfigError::Missing("portal_addr"))
+        );
+        let mut defaults = ConfigLayer::defaults();
+        defaults.portal_port = None;
+        assert_eq!(
+            Config::from_layers(&[defaults]).err(),
+            Some(ConfigError::Missing("portal_port"))
+        );
+    }
+
+    /// Whichever two of the three ports are the same, the message has the
+    /// options with which a person chooses other ones, and not the third.
+    #[test]
+    fn one_port_for_two_things_is_rejected_and_the_message_names_both() {
+        type Set = fn(&mut ConfigLayer);
+        let ports: [(&str, Set); 3] = [
+            ("`--port`", |flags| flags.bind_port = Some(4000)),
+            ("`--device-port`", |flags| flags.device_port = Some(4000)),
+            ("`--portal-port`", |flags| flags.portal_port = Some(4000)),
+        ];
+        for left_out in 0..ports.len() {
+            let mut flags = flags_layer();
+            for (index, (_, set)) in ports.iter().enumerate() {
+                if index != left_out {
+                    set(&mut flags);
+                }
+            }
+            let message = with_flags(&flags).err().map(|error| error.to_string());
+            let message = message.unwrap_or_default();
+            assert!(message.contains("4000"), "{message}");
+            for (index, (option, _)) in ports.iter().enumerate() {
+                assert_eq!(message.contains(option), index != left_out, "{message}");
+            }
+        }
+        // What one of them is by default is taken as well.
+        let mut flags = flags_layer();
+        flags.bind_port = Some(8123);
+        assert_eq!(
+            with_flags(&flags).err(),
+            Some(ConfigError::SamePort(8123, [Port::Own, Port::Page]))
+        );
+    }
+
+    #[test]
+    fn the_summary_says_where_the_page_is_and_where_its_sign_in_is() -> TestResult {
+        let mut flags = flags_layer();
+        flags.portal_addr = Some("192.0.2.8".to_string());
+        flags.portal_port = Some(4123);
+        flags.data_dir = Some("/data".to_string());
+        let summary = with_flags(&flags)?.summary();
+        assert!(summary.contains("192.0.2.8:4123"), "{summary}");
+        assert!(summary.contains("/data/portal-sign-in.txt"), "{summary}");
+
+        // Only a hub has a page.
+        for role in [NodeRole::Secondary, NodeRole::Ml] {
+            flags.role = Some(role);
+            let summary = with_flags(&flags)?.summary();
+            assert!(!summary.contains("192.0.2.8"), "{summary}");
+            assert!(!summary.contains("portal"), "{summary}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_person_reads_about_the_page_is_free_of_technical_words() {
+        let texts = [
+            ConfigError::BadPortalAddr.to_string(),
+            ConfigError::BadPortalPort.to_string(),
+            ConfigError::SamePort(8123, [Port::Devices, Port::Page]).to_string(),
+        ];
+        for text in texts {
+            assert!(text.contains("page"), "{text}");
+            for word in ["http", "url", "server", "browser", "web"] {
+                assert!(
+                    !text.to_ascii_lowercase().contains(word),
+                    "`{word}` in: {text}"
+                );
+            }
+        }
     }
 }

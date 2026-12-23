@@ -653,6 +653,8 @@ mod tests {
             ["--port", "4001"],
             ["--device-bind", "127.0.0.3"],
             ["--device-port", "4002"],
+            ["--portal-bind", "127.0.0.4"],
+            ["--portal-port", "4003"],
             ["--log-level", "debug"],
         ];
         for [option, value] in options {
@@ -1132,6 +1134,41 @@ mod tests {
     }
 
     #[test]
+    fn the_place_of_the_page_is_an_option_of_every_start() -> TestResult {
+        for command in ["run", "server", "serve", "agent", "etcd"] {
+            let line = [
+                command,
+                "--portal-bind",
+                "127.0.0.4",
+                "--portal-port",
+                "4123",
+            ];
+            let expected = ConfigLayer {
+                portal_addr: Some("127.0.0.4".to_string()),
+                portal_port: Some(4123),
+                ..ConfigLayer::empty(Layer::Flags)
+            };
+            assert_eq!(flags_of(&line)?, expected, "{command}");
+        }
+        for option in ["--portal-bind", "--portal-port"] {
+            assert_eq!(
+                parse(&argv(&["run", option])).err(),
+                Some(ParseError::MissingValue(option.to_string()))
+            );
+        }
+        for value in ["", "page", "-1", "65536"] {
+            assert_eq!(
+                parse(&argv(&["run", "--portal-port", value])).err(),
+                Some(ParseError::BadValue {
+                    flag: "--portal-port".to_string(),
+                    value: value.to_string()
+                })
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_help_explains_the_address_for_the_devices() {
         let help = help_text(Some("run"));
         assert!(help.contains("--device-bind <address>"), "{help}");
@@ -1162,6 +1199,11 @@ mod tests {
             (
                 "--device-port",
                 defaults.device_port.map(|port| port.to_string()),
+            ),
+            ("--portal-bind", defaults.portal_addr),
+            (
+                "--portal-port",
+                defaults.portal_port.map(|port| port.to_string()),
             ),
             (
                 "--log-level",
@@ -1199,6 +1241,8 @@ mod tests {
             "--port",
             "--device-bind",
             "--device-port",
+            "--portal-bind",
+            "--portal-port",
             "--log-level",
         ];
         for topic in ["server", "serve"] {
@@ -1234,7 +1278,15 @@ mod tests {
             let page = help_text(Some(topic));
             assert!(page.contains(not_done), "{page}");
             assert_eq!(options_on(&page), ["--name", "--bind", "--port"], "{page}");
-            for option in ["--role", "--data-dir", "--device-bind", "--device-port"] {
+            for option in [
+                "--role",
+                "--data-dir",
+                "--device-bind",
+                "--device-port",
+                "--portal-bind",
+                "--portal-port",
+                "--log-level",
+            ] {
                 assert!(page.contains(&format!("`{option}`")), "{option}: {page}");
             }
         }
