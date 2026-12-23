@@ -952,4 +952,129 @@ mod tests {
         }
         Ok(())
     }
+
+    /// The only thing of a device with this block and these values.
+    fn only(model: &str, settings: Value, block: &str, values: &Value) -> Option<Thing> {
+        let info = Info::read(&json!({"type": model, "mac": "00005E005311"}))?;
+        let values: Vec<(&String, &Value)> = values.as_object()?.iter().collect();
+        let named = values.iter().enumerate();
+        let named = named.map(|(id, (name, _))| json!({"I": id, "D": name, "L": 9}));
+        let described = json!({"blk": [{"I": 9, "D": block}], "sen": named.collect::<Vec<_>>()});
+        let mut known = Known::new(info, settings, json!({}), blocks(&described)?);
+        let said = values.iter().enumerate();
+        let said = said.map(|(id, (_, value))| json!([0, id, value]));
+        known.is_now(&json!({"G": said.collect::<Vec<_>>()}));
+        let mut things = things(&known, "192.0.2.10", Language::English);
+        things.pop().filter(|_| things.is_empty())
+    }
+
+    #[test]
+    fn a_blind_moves_or_is_somewhere() -> Result<(), &'static str> {
+        for (moves, position, state) in [
+            ("open", 0, "opening"),
+            ("close", 100, "closing"),
+            ("stop", 0, "closed"),
+            ("stop", 1, "open"),
+            ("stop", 100, "open"),
+            ("stop", -1, "open"),
+        ] {
+            for has_position in [true, false] {
+                let settings =
+                    json!({"mode": "roller", "rollers": [{"positioning": has_position}]});
+                let values = json!({"roller": moves, "rollerPos": position});
+                let thing = only("SHSW-25", settings, "roller_0", &values).ok_or("no blind")?;
+                assert_eq!(thing.reading, Reading::Is(state.to_owned()));
+                let shown = &thing.attributes;
+                assert_eq!(shown["is_closed"], json!(state == "closed"));
+                assert_eq!(
+                    shown["supported_features"],
+                    json!(if has_position { 15 } else { 11 })
+                );
+                let place = shown.get("current_position");
+                let known = (has_position && position >= 0).then(|| json!(position));
+                assert_eq!(place, known.as_ref());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_lamp_is_white_or_coloured_or_only_bright() -> Result<(), &'static str> {
+        let bulb = |mode: &str| {
+            json!({
+                "output": 1, "red": 1, "green": 2, "blue": 3, "gain": 100, "brightness": 20,
+                "colorTemp": 2000, "effect": 0, "mode": mode,
+            })
+        };
+        let kinds = json!(["color_temp", "rgb"]);
+        for (model, values, modes, mode, brightness, features) in [
+            ("SHCB-1", bulb("color"), &kinds, "rgb", json!(255), 36),
+            ("SHCB-1", bulb("white"), &kinds, "color_temp", json!(51), 36),
+            // It has a white next to its colours.
+            (
+                "SHBLB-1",
+                json!({
+                    "output": 1, "red": 1, "green": 2, "blue": 3, "white": 4, "gain": 100,
+                }),
+                &json!(["rgbw"]),
+                "rgbw",
+                json!(255),
+                0,
+            ),
+            (
+                "SHBDUO-1",
+                json!({"output": 1, "brightness": 20, "colorTemp": 4000}),
+                &json!(["color_temp"]),
+                "color_temp",
+                json!(51),
+                32,
+            ),
+            (
+                "SHVIN-1",
+                json!({"output": 1, "brightness": 20}),
+                &json!(["brightness"]),
+                "brightness",
+                json!(51),
+                32,
+            ),
+            (
+                "SHXX-1",
+                json!({"output": 1}),
+                &json!(["onoff"]),
+                "onoff",
+                json!(null),
+                0,
+            ),
+        ] {
+            let thing = only(model, json!({}), "light_0", &values).ok_or(model)?;
+            let shown = thing.attributes;
+            assert_eq!(shown["supported_color_modes"], *modes, "{model}");
+            assert_eq!(shown["color_mode"], json!(mode), "{model}");
+            assert_eq!(shown["supported_features"], json!(features), "{model}");
+            let has = |name: &str| shown.get(name).cloned().unwrap_or_default();
+            assert_eq!(has("brightness"), brightness, "{model}");
+            let kelvin = match (model, mode) {
+                ("SHCB-1", "color_temp") => json!(3000),
+                (_, "color_temp") => json!(4000),
+                _ => json!(null),
+            };
+            assert_eq!(has("color_temp_kelvin"), kelvin, "{model}");
+            let whites = match model {
+                "SHCB-1" => json!(3000),
+                "SHBDUO-1" => json!(2700),
+                _ => json!(null),
+            };
+            assert_eq!(has("min_color_temp_kelvin"), whites, "{model}");
+            let Some(thing::Target::Gen1(target)) = thing.target else {
+                return Err("nothing to tell it");
+            };
+            assert_eq!(target.path, "light/0");
+        }
+        // One that has nothing to say has no lamp.
+        assert_eq!(
+            only("SHVIN-1", json!({}), "light_0", &json!({"brightness": 20})),
+            None
+        );
+        Ok(())
+    }
 }

@@ -1000,3 +1000,410 @@ fn options(settings: &Value) -> Vec<(String, String)> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gen2::known::Info;
+    use crate::thing::fields;
+
+    /// Everything a device with these components has.
+    fn all(components: &[(&str, Value, Value)]) -> Option<Vec<Thing>> {
+        let info = Info::read(&json!({
+            "id": "shellyone-00005e005301", "mac": "00005E005301", "model": "SNSW-X", "gen": 3,
+            "ver": "1.4.4", "auth_en": false,
+        }))?;
+        let mut config = json!({"sys": {"device": {"name": "Attic"}}});
+        let mut status = json!({"sys": {}});
+        for (key, one, other) in components {
+            config[*key] = one.clone();
+            status[*key] = other.clone();
+        }
+        let known = Known::new(info, fields(config), fields(status));
+        Some(things(&known, Some("192.0.2.10"), Language::English))
+    }
+
+    /// The same: the domain, the end of the unique id, the name and the state.
+    fn told(components: &[(&str, Value, Value)]) -> Vec<String> {
+        let things = all(components).into_iter().flatten();
+        let mut told: Vec<String> = things
+            .map(|thing| {
+                let id = thing.unique_id.trim_start_matches("00005E005301-");
+                let state = match thing.reading {
+                    Reading::Is(state) => state,
+                    other => format!("{other:?}"),
+                };
+                format!("{} {id} `{}` {state}", thing.domain, thing.name)
+            })
+            .collect();
+        told.sort();
+        told
+    }
+
+    #[test]
+    fn a_meter_for_one_phase_is_the_device_or_a_part_of_it() {
+        let status = json!({
+            "act_power": 1.0, "aprt_power": 2.0, "pf": 0.5, "voltage": 230.0, "current": 0.1,
+        });
+        let data = json!({"total_act_energy": 1000.0, "total_act_ret_energy": 0.0});
+        let one = ("em1:0", json!({"name": null}), status.clone());
+        let counts = ("em1data:0", json!({}), data);
+        assert_eq!(
+            told(&[one.clone(), counts]),
+            [
+                "sensor em1:0-aprt_power_em1 `Attic Apparent power` 2.0",
+                "sensor em1:0-current_em1 `Attic Current` 0.1",
+                "sensor em1:0-pf_em1 `Attic Power factor` 0.5",
+                "sensor em1:0-power_em1 `Attic Power` 1.0",
+                "sensor em1:0-voltage_em1 `Attic Voltage` 230.0",
+                "sensor em1data:0-total_act_energy `Attic Energy` 1.0000",
+                "sensor em1data:0-total_act_ret_energy `Attic Energy returned` 0.0000",
+            ]
+        );
+        let power = json!({"act_power": 5.0});
+        let two = [
+            ("em1:0", json!({"name": "Oven"}), power.clone()),
+            ("em1:1", json!({"name": null}), power),
+        ];
+        assert_eq!(
+            told(&two),
+            [
+                "sensor em1:0-power_em1 `Oven Power` 5.0",
+                "sensor em1:1-power_em1 `Attic Energy meter 1 Power` 5.0",
+            ]
+        );
+        let clamp =
+            json!({"apower": 3.0, "voltage": 231.0, "current": 0.2, "aenergy": {"total": 5}});
+        assert_eq!(
+            told(&[("pm1:0", json!({"name": null}), clamp)]),
+            [
+                "sensor pm1:0-current_pm1 `Attic Current` 0.2",
+                "sensor pm1:0-energy_pm1 `Attic Energy` 0.0050",
+                "sensor pm1:0-power_pm1 `Attic Power` 3.0",
+                "sensor pm1:0-voltage_pm1 `Attic Voltage` 231.0",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wire_that_nobody_measures_is_left_out() {
+        for (current, is_there) in [(json!(0.4), true), (json!(null), false)] {
+            let status = json!({"total_act_power": 1.0, "n_current": current, "a_voltage": 230.0});
+            let told = told(&[("em:0", json!({"name": null}), status)]);
+            let wire = "sensor em:0-n_current `Attic Neutral current` 0.4".to_owned();
+            assert_eq!(told.contains(&wire), is_there);
+            let voltage = "sensor em:0-a_voltage `Attic Phase A Voltage` 230.0".to_owned();
+            assert!(told.contains(&voltage), "{told:?}");
+            assert_eq!(told.len(), 2 + usize::from(is_there));
+        }
+    }
+
+    #[test]
+    fn a_battery_is_one_and_the_mains_are_none() {
+        let external = json!({"present": true});
+        let mains = json!({"battery": {"V": null, "percent": null}, "external": external});
+        assert_eq!(
+            told(&[("devicepower:0", json!({}), mains)]),
+            ["binary_sensor devicepower:0-external_power `Attic External power` on"]
+        );
+        let battery = json!({"battery": {"V": 3.0, "percent": 50}});
+        assert_eq!(
+            told(&[("devicepower:0", json!({}), battery)]),
+            ["sensor devicepower:0-battery `Attic Battery` 50"]
+        );
+    }
+
+    #[test]
+    fn what_is_switched_off_in_the_app_is_left_out() {
+        let is_not = || json!({"enable": false, "name": null, "type": "switch"});
+        let is_there = || json!({"enable": true, "name": null, "type": "switch"});
+        let zone = json!({"value": true, "num_objects": 2});
+        let presence = json!({"num_objects": 0});
+        let input = json!({"state": true});
+        let all = |config: fn() -> Value| {
+            told(&[
+                ("input:0", config(), input.clone()),
+                ("presence", config(), presence.clone()),
+                ("presencezone:200", config(), zone.clone()),
+            ])
+        };
+        assert_eq!(all(is_not), Vec::<String>::new());
+        assert_eq!(
+            all(is_there),
+            [
+                "binary_sensor input:0-input `Attic Input 0` on",
+                "binary_sensor presence-presence_num_objects `Attic Presence` off",
+                "binary_sensor presencezone:200-presencezone_state `Attic Presence` on",
+                "sensor presence-presence_num_objects `Attic Detected people and things` 0",
+                "sensor presencezone:200-presencezone_num_objects `Attic Detected people and things` 2",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_input_measures_or_counts_if_that_is_connected() {
+        let analog = json!({"type": "analog", "xpercent": {"unit": "bar"}, "name": null});
+        let count = json!({
+            "type": "count", "xcounts": {"unit": "l"}, "xfreq": {"unit": "l/h"}, "name": "Pump",
+        });
+        let button = json!({"type": "button", "name": null});
+        let counted = json!({
+            "counts": {"total": 100, "xtotal": 5.0}, "freq": 2.0, "xfreq": 7.5,
+        });
+        let parts = [
+            (
+                "input:0",
+                analog,
+                json!({"percent": 12.5, "xpercent": 1.25}),
+            ),
+            ("input:1", count, counted),
+            ("input:2", button.clone(), json!({"state": null})),
+        ];
+        assert_eq!(
+            told(&parts),
+            [
+                "event input:2 `Attic Input 2` Pressed",
+                "sensor input:0-analoginput `Attic Level 1` 12.5",
+                "sensor input:0-analoginput_xpercent `Attic Level value 1` 1.25",
+                "sensor input:1-counter_frequency `Attic Pump Pulse frequency` 2.0",
+                "sensor input:1-counter_frequency_value `Attic Pump Pulse frequency value` 7.5",
+                "sensor input:1-counter_value `Attic Pump Pulse counter value` 5.0",
+                "sensor input:1-pulse_counter `Attic Pump Pulse counter` 100",
+            ]
+        );
+        let units: Vec<Value> = all(&parts)
+            .into_iter()
+            .flatten()
+            .filter(|thing| thing.domain == thing::SENSOR)
+            .map(|thing| thing.attributes["unit_of_measurement"].clone())
+            .collect();
+        assert_eq!(units, ["%", "bar", "pulse", "l", "Hz", "l/h"]);
+        assert_eq!(
+            told(&[("input:0", button, json!({"state": null}))]),
+            ["event input:0 `Attic Input` Pressed"]
+        );
+    }
+
+    #[test]
+    fn smoke_and_water_say_so() {
+        let alarm = json!({"alarm": true, "mute": true});
+        let dry = json!({"alarm": false});
+        let key = format!("{LEAK}:0");
+        let name = json!({"name": null});
+        let mut expected = vec![
+            format!("binary_sensor {LEAK}:0-{LEAK} `Attic Water leak` on"),
+            format!("binary_sensor {LEAK}:0-mute `Attic Muted` on"),
+            "binary_sensor smoke:0-smoke `Attic Smoke` on".to_owned(),
+        ];
+        let smoke = |status: &Value| ("smoke:0", name.clone(), status.clone());
+        assert_eq!(
+            told(&[(&key, name.clone(), alarm.clone()), smoke(&alarm)]),
+            expected
+        );
+        expected.remove(1);
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|line| line.replace("` on", "` off"))
+            .collect();
+        assert_eq!(
+            told(&[(&key, name.clone(), dry.clone()), smoke(&dry)]),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_blind_is_where_it_says() -> Result<(), &'static str> {
+        for (state, shown) in [
+            (json!("opening"), "opening"),
+            (json!("closing"), "closing"),
+            (json!("closed"), "closed"),
+            (json!("open"), "open"),
+            (json!("stopped"), "open"),
+            (json!(null), "unknown"),
+        ] {
+            for (has_position, has_slats, features) in
+                [(false, false, 11), (true, false, 15), (true, true, 255)]
+            {
+                let config = json!({"name": null, "slat": {"enable": has_slats}});
+                let mut status = json!({
+                    "state": state, "pos_control": has_position, "current_pos": 40,
+                });
+                if has_slats {
+                    status["slat_pos"] = json!(70);
+                }
+                let mut things = all(&[("cover:0", config, status)]).ok_or("no device")?;
+                let blind = things.pop().ok_or("no blind")?;
+                assert_eq!(blind.reading, Reading::Is(shown.to_owned()));
+                let has = |name: &str| blind.attributes.get(name).cloned();
+                assert_eq!(has("is_closed"), Some(json!(shown == "closed")));
+                assert_eq!(has("supported_features"), Some(json!(features)));
+                let place = has_position.then(|| json!(40));
+                assert_eq!(has("current_position"), place);
+                let slats = has_slats.then(|| json!(70));
+                assert_eq!(has("current_tilt_position"), slats);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_light_shines_as_it_says() -> Result<(), &'static str> {
+        let status = |mode: Value| {
+            json!({
+                "output": true, "brightness": 50, "ct": 3500, "rgb": [1, 2, 3], "white": 4,
+                "mode": mode,
+            })
+        };
+        let both = json!(["color_temp", "rgb"]);
+        for (key, mode, modes, shown) in [
+            ("light:0", json!(null), json!(["brightness"]), "brightness"),
+            ("cct:0", json!(null), json!(["color_temp"]), "color_temp"),
+            ("rgb:0", json!(null), json!(["rgb"]), "rgb"),
+            ("rgbw:0", json!(null), json!(["rgbw"]), "rgbw"),
+            ("rgbcct:0", json!("cct"), both.clone(), "color_temp"),
+            ("rgbcct:0", json!("rgb"), both, "rgb"),
+        ] {
+            let config = json!({"name": null, "ct_range": [3000, 6000]});
+            let mut things = all(&[(key, config, status(mode))]).ok_or("no device")?;
+            let light = things.pop().ok_or("no light")?;
+            let has = |name: &str| light.attributes.get(name).cloned().unwrap_or_default();
+            assert_eq!(has("supported_color_modes"), modes, "{key}");
+            assert_eq!(has("color_mode"), json!(shown), "{key}");
+            assert_eq!(has("brightness"), json!(128), "{key}");
+            assert_eq!(has("supported_features"), json!(32), "{key}");
+            let is_white = shown == "color_temp";
+            let kelvin = is_white.then_some(3500);
+            assert_eq!(has("color_temp_kelvin"), json!(kelvin), "{key}");
+            let warmest = modes[0] == json!("color_temp");
+            let limits = [has("min_color_temp_kelvin"), has("max_color_temp_kelvin")];
+            let expected = if warmest {
+                [json!(3000), json!(6000)]
+            } else {
+                [json!(null), json!(null)]
+            };
+            assert_eq!(limits, expected, "{key}");
+            let four = (shown == "rgbw").then_some([1, 2, 3, 4]);
+            assert_eq!(has("rgbw_color"), json!(four), "{key}");
+            if shown == "rgb" {
+                assert_eq!(has("rgb_color"), json!([1, 2, 3]), "{key}");
+            }
+        }
+        // It does not say which whites it has.
+        let config = json!({"name": null});
+        let mut things = all(&[("cct:0", config, status(json!(null)))]).ok_or("no device")?;
+        let light = things.pop().ok_or("no light")?;
+        assert_eq!(light.attributes["min_color_temp_kelvin"], json!(2700));
+        assert_eq!(light.attributes["max_color_temp_kelvin"], json!(6500));
+        Ok(())
+    }
+
+    #[test]
+    fn a_thermostat_heats_or_cools() -> Result<(), &'static str> {
+        for (kind, is_on, is_busy, state, action) in [
+            ("heating", true, true, "heat", "heating"),
+            ("heating", true, false, "heat", "idle"),
+            ("cooling", true, true, "cool", "cooling"),
+            ("cooling", false, false, "off", "idle"),
+        ] {
+            let status =
+                json!({"enable": is_on, "output": is_busy, "target_C": 21, "current_C": 20});
+            let mut things =
+                all(&[("thermostat:0", json!({"type": kind}), status)]).ok_or("no device")?;
+            let climate = things.pop().ok_or("no thermostat")?;
+            assert_eq!(climate.reading, Reading::Is(state.to_owned()));
+            assert_eq!(climate.attributes["hvac_action"], json!(action));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_of_the_maker_is_shown_if_it_is_known() {
+        let role = |role: &str| json!({"name": "x", "role": role});
+        let value = || json!({"value": 4.5});
+        assert_eq!(
+            told(&[
+                ("number:200", role("current_humidity"), value()),
+                ("number:201", role("current_temperature"), value()),
+                ("number:202", role("flow_rate"), value()),
+                ("number:203", role("water_pressure"), value()),
+                ("number:204", role("water_temperature"), value()),
+                ("number:205", role("something_else"), value()),
+                ("text:200", role("flow_rate"), value()),
+            ]),
+            [
+                "sensor number:200-number_current_humidity `Attic Humidity` 4.5",
+                "sensor number:201-number_current_temperature `Attic Temperature` 4.5",
+                "sensor number:202-number_flow_rate `Attic Water flow` 4.5",
+                "sensor number:203-number_water_pressure `Attic Water pressure` 4.5",
+                "sensor number:204-number_water_temperature `Attic Water temperature` 4.5",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_value_of_the_household_is_shown_as_in_the_app() {
+        let view = |view: &str| json!({"meta": {"ui": {"view": view, "unit": "l"}}, "options": ["a"], "min": 0, "max": 9});
+        let is_so = || json!({"value": true});
+        let (count, one, word) = (
+            json!({"value": 3}),
+            json!({"value": "a"}),
+            json!({"value": "b"}),
+        );
+        assert_eq!(
+            told(&[
+                ("boolean:200", view("toggle"), is_so()),
+                ("boolean:201", view("label"), is_so()),
+                ("enum:200", view("dropdown"), one.clone()),
+                ("enum:201", view("label"), one),
+                ("enum:202", view("label"), word.clone()),
+                ("number:200", view("field"), count.clone()),
+                ("number:201", view("slider"), count.clone()),
+                ("number:202", view("progressbar"), count),
+                ("text:200", view("field"), word.clone()),
+                ("text:201", view("label"), word),
+            ]),
+            [
+                "binary_sensor boolean:201-boolean_generic `Attic Switch 201` on",
+                "number number:200-number_generic `Attic Number 200` 3",
+                "number number:201-number_generic `Attic Number 201` 3",
+                "select enum:200-enum_generic `Attic Choice 200` a",
+                "sensor enum:201-enum_generic `Attic Choice 201` a",
+                // It is none of those there are.
+                "sensor enum:202-enum_generic `Attic Choice 202` unknown",
+                "sensor number:202-number_generic `Attic Number 202` 3",
+                "sensor text:201-text_generic `Attic Text 201` b",
+                "switch boolean:200-boolean_generic `Attic Switch 200` on",
+                "text text:200-text_generic `Attic Text 200` b",
+            ]
+        );
+        let (_, (_, field)) = made("number", &view("field"), None);
+        assert_eq!((&field["mode"], &field["step"]), (&json!("box"), &json!(1)));
+        assert_eq!(field["unit_of_measurement"], json!("l"));
+        let (_, (reading, _)) = made("text", &view("field"), None);
+        assert_eq!(reading, Reading::Is("unknown".to_owned()));
+        let (_, (_, text)) = made("text", &view("field"), Some(&json!("a")));
+        assert_eq!(text.get("unit_of_measurement"), None);
+    }
+
+    #[test]
+    fn a_relay_says_what_is_wrong_if_it_measures() {
+        let config = || json!({"name": "Pump"});
+        let plain = json!({"output": null});
+        assert_eq!(
+            told(&[("switch:0", config(), plain)]),
+            ["switch switch:0 `Attic Pump` unknown"]
+        );
+        let status = json!({"output": false, "apower": 0.0, "errors": ["overvoltage"]});
+        assert_eq!(
+            told(&[("switch:0", config(), status)]),
+            [
+                "binary_sensor switch:0-overcurrent `Attic Pump Overcurrent` off",
+                "binary_sensor switch:0-overpower `Attic Pump Overload` off",
+                "binary_sensor switch:0-overtemp `Attic Pump Overheating` off",
+                "binary_sensor switch:0-overvoltage `Attic Pump Overvoltage` on",
+                "sensor switch:0-power `Attic Pump Power` 0.0",
+                "switch switch:0 `Attic Pump` off",
+            ]
+        );
+    }
+}

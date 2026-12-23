@@ -428,6 +428,8 @@ async fn an_older_sensor_sleeps_and_is_not_gone() -> TestResult {
     hub.until_it_is("sensor.bath_temperature", "23.0").await?;
     hub.until_it_is("sensor.bath_battery", "87").await?;
     assert_eq!(hub.state("sensor.bath_temperature_2"), None);
+    // It does not say whether there is an update while it sleeps.
+    assert_eq!(hub.state("update.bath_update"), None);
     // It goes to sleep: nobody answers any more, and nobody asks.
     bath.with(|model| model.fault = Some(Fault::Never));
     let asked = bath.asked_for("/").len();
