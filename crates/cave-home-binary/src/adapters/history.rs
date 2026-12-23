@@ -167,6 +167,7 @@ mod tests {
                 settings.exclude.kinds,
                 words(&["device_tracker", "person", "zone"])
             );
+            assert_eq!(settings.private_events, words(&["access_granted"]));
             assert_eq!(told, [""; 0]);
         }
         Ok(())
