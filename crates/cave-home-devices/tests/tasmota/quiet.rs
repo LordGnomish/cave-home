@@ -7,7 +7,7 @@
 //! simulated device would answer in real time.
 
 use crate::log::Log;
-use crate::support::{Scratch, TestError, TestResult, broker};
+use crate::support::{Scratch, TestError, TestResult, broker, within};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::Home;
 use cave_home_mqtt::packet::QoS;
@@ -58,17 +58,21 @@ impl Silence {
 
     /// Everything devices are asked until nobody asks for an hour: when, in
     /// seconds, and the topic.
-    async fn questions(&mut self) -> Vec<(f64, String)> {
+    async fn questions(&mut self) -> Result<Vec<(f64, String)>, TestError> {
         let begin = Instant::now();
         let mut questions = Vec::new();
         while let Ok(Some(message)) = timeout(HOUR, self.ear.next()).await {
             questions.push((begin.elapsed().as_secs_f64(), message.topic));
+            // Two devices have no more to say than that.
+            if questions.len() > 100 {
+                return Err(format!("it asks and asks: {:?}", questions.last()).into());
+            }
         }
-        questions
+        Ok(questions)
     }
 
     async fn stop(self) -> TestResult {
-        self.adapter.stop().await;
+        within("the stop of the adapter", self.adapter.stop()).await?;
         Ok(self.home.stop().await?)
     }
 }
@@ -78,7 +82,7 @@ async fn a_device_that_never_answers_is_asked_with_growing_pauses_and_then_left_
 {
     let mut home = Silence::new().await?;
     home.says("tele/lamp/LWT", "Online").await?;
-    let questions = home.questions().await;
+    let questions = home.questions().await?;
     // It has a moment to begin to listen. Then six times each: ADR-036,
     // decision 5.
     let first = [0.5, 1.5, 3.5, 7.5, 15.5, 31.5, 63.5];
@@ -90,7 +94,7 @@ async fn a_device_that_never_answers_is_asked_with_growing_pauses_and_then_left_
     // Its next report says that it is there: it gets another chance.
     let report = r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#;
     home.says("tele/lamp/STATE", report).await?;
-    assert_eq!(home.questions().await.len(), 4 * 6);
+    assert_eq!(home.questions().await?.len(), 4 * 6);
     home.stop().await
 }
 
@@ -100,7 +104,7 @@ async fn every_device_is_asked_in_its_own_time() -> TestResult {
     home.says("tele/one/LWT", "Online").await?;
     sleep(Duration::from_millis(400)).await;
     home.says("tele/two/LWT", "Online").await?;
-    let questions = home.questions().await;
+    let questions = home.questions().await?;
     let expected = [
         (0.1, "cmnd/one/Status"),
         (0.5, "cmnd/two/Status"),
@@ -132,13 +136,13 @@ async fn a_lamp_that_comes_back_and_never_says_who_it_is_is_named_in_the_log() -
     ] {
         home.says(topic, payload).await?;
     }
-    home.questions().await;
+    home.questions().await?;
     let id = "switch.reading_lamp";
     assert!(home.home.states().is_state(id, "on"));
     home.says("tele/lamp/LWT", "Offline").await?;
     home.says("tele/lamp/LWT", "Online").await?;
     home.says("stat/lamp/POWER", "ON").await?;
-    home.questions().await;
+    home.questions().await?;
     assert!(home.home.states().is_state(id, "unavailable"));
     let lines = log.lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -155,7 +159,7 @@ async fn after_several_gaps_in_a_row_every_device_is_asked_again_once() -> TestR
     // Room for some dozens of messages.
     let mut home = Silence::on(broker().with_max_queued_bytes(16 * 1024)).await?;
     home.says("tele/lamp/LWT", "Online").await?;
-    home.questions().await;
+    home.questions().await?;
     for _ in 0..3 {
         // The adapter has its turn after this, and not in between.
         let much = async {
@@ -168,7 +172,7 @@ async fn after_several_gaps_in_a_row_every_device_is_asked_again_once() -> TestR
         unconstrained(much).await?;
         sleep(Duration::from_millis(10)).await;
     }
-    let questions = home.questions().await;
+    let questions = home.questions().await?;
     let times: Vec<f64> = questions.iter().take(3).map(|(at, _)| at.round()).collect();
     assert_eq!(times, [1.0, 2.0, 4.0]);
     assert_eq!(questions.len(), 5 * 6);
@@ -187,7 +191,7 @@ async fn nothing_runs_while_there_is_nothing_to_ask() -> TestResult {
         ("tele/other/LWT", "Offline"),
     ] {
         home.says(topic, payload).await?;
-        home.questions().await;
+        home.questions().await?;
         let before = wakes();
         sleep(24 * HOUR).await;
         // A clock takes a few steps itself for so long a time. Somebody who

@@ -165,8 +165,7 @@ impl Device {
             ("DIMMER", percent) => self.dims(percent),
             (name, payload) => {
                 if let Some(index) = index(name, "FRIENDLYNAME") {
-                    let answer =
-                        json!({ format!("FriendlyName{}", index + 1): self.output_names[index] });
+                    let answer = json!({ format!("FriendlyName{}", index + 1): self.output_names.get(index) });
                     return result(answer);
                 }
                 let Some(index) = index(name, "POWER") else {

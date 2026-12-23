@@ -5,6 +5,7 @@ use crate::device::lamp;
 use crate::log::Log;
 use crate::support::{Hub, Scratch, TestResult};
 use cave_home_devices::tasmota::MAX_DEVICES;
+use cave_home_hub::{DeviceInfo, NewEntity, State};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -82,6 +83,19 @@ async fn the_home_remembers_no_more_devices_than_that() -> TestResult {
     let (log, _listening) = Log::new();
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
+    // Devices of other families do not count.
+    let other = NewEntity {
+        platform: "other".to_owned(),
+        unique_id: "1".to_owned(),
+        domain: "sensor".to_owned(),
+        name: "Other".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![("other".to_owned(), "1".to_owned())],
+            ..DeviceInfo::default()
+        }),
+    };
+    hub.home.add_entity(other, None)?;
+    let known = MAX_DEVICES + 1;
     // One device after the other at the same topic, each with everything it
     // would be asked for.
     let introduce = async |number: usize| {
@@ -100,8 +114,12 @@ async fn the_home_remembers_no_more_devices_than_that() -> TestResult {
     }
     hub.until_it_is(&format!("switch.plug_{MAX_DEVICES}"), "on")
         .await?;
-    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    assert_eq!(hub.home.devices().list().len(), known);
     assert_eq!(log.lines(), [""; 0]);
+    // Nobody has said that the others are gone. But another one is there now.
+    let is_there = |state: &State| state.domain == "switch" && state.state != "unavailable";
+    let states = hub.home.states().all(None);
+    assert_eq!(states.into_iter().filter(is_there).count(), 1);
 
     // One more, twice, and one that is known.
     let more = MAX_DEVICES + 1;
@@ -109,7 +127,7 @@ async fn the_home_remembers_no_more_devices_than_that() -> TestResult {
     introduce(more).await?;
     introduce(1).await?;
     hub.until_it_is("switch.plug_1", "on").await?;
-    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    assert_eq!(hub.home.devices().list().len(), known);
     assert_eq!(hub.state(&format!("switch.plug_{more}")), None);
     let lines = log.lines();
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -120,7 +138,7 @@ async fn the_home_remembers_no_more_devices_than_that() -> TestResult {
     introduce(more).await?;
     hub.until_it_is(&format!("switch.plug_{more}"), "on")
         .await?;
-    assert_eq!(hub.home.devices().list().len(), MAX_DEVICES);
+    assert_eq!(hub.home.devices().list().len(), known);
     hub.stop().await
 }
 

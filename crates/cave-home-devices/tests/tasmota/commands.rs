@@ -36,6 +36,11 @@ async fn a_lamp_is_switched_by_the_services_of_the_home() -> TestResult {
         assert_eq!(lamp.command().await?, heard("cmnd/lamp/POWER1", payload));
         hub.until_it_is(id, state).await?;
     }
+    // Nothing of it is kept for a device that connects later, no question
+    // either.
+    let mut ear = hub.listener("cmnd/#").await?;
+    hub.says("cmnd/end", "").await?;
+    assert_eq!(ear.next().await?.0, "cmnd/end");
     hub.stop().await
 }
 
@@ -120,6 +125,26 @@ async fn a_light_that_cannot_be_dimmed_takes_no_notice_of_the_brightness() -> Te
     assert_eq!(lamp.command().await?, heard("cmnd/lamp/POWER1", "1"));
     hub.call("light.turn_off", id, json!({})).await?;
     assert_eq!(lamp.command().await?, heard("cmnd/lamp/POWER1", "0"));
+    hub.stop().await
+}
+
+/// The light has the last output, and more of them can turn up. How bright the
+/// light is to be is not said to the output before it.
+#[tokio::test]
+async fn an_output_that_is_not_the_light_any_more_is_not_dimmed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lamp = light(&json!({ "Dimmer": 20 })).plug_in(&hub).await?;
+    let id = "light.reading_lamp";
+    hub.until_it_is(id, "off").await?;
+    let report = json!({
+        "Uptime": "0T00:10:00", "POWER1": "ON", "POWER2": "ON", "Dimmer": 20,
+    });
+    lamp.says("tele/lamp/STATE", &report.to_string())?;
+    hub.until_it_is(id, "on").await?;
+    hub.call("light.turn_on", id, json!({ "brightness": 128 }))
+        .await?;
+    assert_eq!(lamp.command().await?, heard("cmnd/lamp/POWER1", "1"));
     hub.stop().await
 }
 
