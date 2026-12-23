@@ -416,6 +416,10 @@ impl Inner {
             let error = json!({"code": code, "message": message});
             Some(json!({"id": frame["id"], "src": id, "dst": src, "error": error}).to_string())
         };
+        let fault = self.model.lock().answers.get(method).cloned();
+        if let Some(Fault::Slow(pause)) = &fault {
+            tokio::time::sleep(*pause).await;
+        }
         if method != "Shelly.GetDeviceInfo" {
             if let Some(challenge) = self.wants_password(&frame["auth"]) {
                 return refusal(401, &challenge);
@@ -425,13 +429,11 @@ impl Inner {
             .lock()
             .push((method.to_owned(), frame["params"].clone()));
         self.asked.notify_waiters();
-        let fault = self.model.lock().answers.get(method).cloned();
         match fault {
             Some(Fault::Error(code, message)) => return refusal(code, message),
-            Some(Fault::Slow(pause)) => tokio::time::sleep(pause).await,
             Some(Fault::Never) => return None,
             Some(Fault::Raw(text)) => return Some(text),
-            Some(Fault::HangUp) | None => {}
+            Some(Fault::Slow(_) | Fault::HangUp) | None => {}
         }
         match self.does(method, &frame["params"]) {
             Ok(result) => Some(

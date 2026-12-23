@@ -204,5 +204,15 @@ async fn only_a_file_that_is_damaged_is_named() -> TestResult {
         );
         hub.stop_adapter().await?;
     }
+    // Something that is no file can neither be read nor written.
+    let before = log.lines.lock().len();
+    hub.look_after(ShellyConfig {
+        memory: Some(hub.scratch.path().to_owned()),
+        ..settings(Vec::new())?
+    })?;
+    log.line(before + 1).await?;
+    hub.stop_adapter().await?;
+    let line = log.line(before + 2).await?;
+    assert!(line.contains("could not be saved in"), "{line}");
     hub.stop().await
 }

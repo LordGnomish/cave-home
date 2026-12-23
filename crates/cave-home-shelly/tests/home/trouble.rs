@@ -79,9 +79,16 @@ async fn a_password_that_somebody_changes_ends_the_talk() -> TestResult {
         model.password = Some("another one".to_owned());
         model.forgets();
     });
+    // One is on its way, and one waits.
+    let slow = Fault::Slow(Duration::from_millis(200));
+    boiler.with(|model| model.answers.insert("Switch.Set".to_owned(), slow));
     let (one, other) = tokio::join!(
         hub.refused("switch.turn_on", "switch.boiler", json!({})),
-        hub.refused("switch.turn_off", "switch.boiler", json!({})),
+        async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            hub.refused("switch.turn_off", "switch.boiler", json!({}))
+                .await
+        },
     );
     for why in [one?, other?] {
         assert!(why.contains("the password for it is not right"), "{why}");
