@@ -164,7 +164,7 @@ impl Backup {
         })
     }
 
-    fn settings(&self) -> Result<Settings, BackupError> {
+    pub(crate) fn settings(&self) -> Result<Settings, BackupError> {
         self.home()?;
         Settings::load(&self.data_dir)?.ok_or(BackupError::NoPlaceChosen)
     }

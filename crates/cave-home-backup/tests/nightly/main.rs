@@ -324,6 +324,32 @@ async fn a_home_without_a_place_for_copies_says_so() -> TestResult {
     Ok(())
 }
 
+/// What the home knows about its copies cannot be read or written: it makes them
+/// all the same, and not one after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_that_cannot_be_kept_does_not_keep_the_home_from_copies() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    fs::create_dir(living.folder.join("home/backup-status.json"))?;
+    let nightly = living.start()?;
+    living.hands.pass(Duration::from_secs(11 * 60));
+    living.until_events(1).await?;
+    living.hands.pass(2 * HOUR);
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?.len(), 1);
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    let reason = problem.attributes["reason"].as_str().ok_or("no reason")?;
+    assert!(reason.contains("backup-status.json"), "{reason}");
+    living.hands.pass(24 * HOUR);
+    living.until_events(2).await?;
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?.len(), 2);
+    nightly.stop().await;
+    Ok(())
+}
+
 /// A stop does not wait for the whole copy, and leaves none that is not whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {

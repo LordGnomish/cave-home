@@ -12,6 +12,8 @@
 //!   has to do something for that.
 //! - A copy has its name only after it was read again from the disk and found
 //!   whole. Until then those that were there are not touched.
+//! - [`Nightly`] has the running home make one every night, and say how that
+//!   went.
 //!
 //! ```no_run
 //! use cave_home_backup::{About, Backup, RecoveryKey, Restore, check};
@@ -48,6 +50,8 @@ mod error;
 mod folder;
 mod keep;
 mod key;
+mod night;
+mod nightly;
 mod owner;
 mod place;
 mod reading;
@@ -61,6 +65,7 @@ pub use copying::{Copying, Part};
 pub use error::BackupError;
 pub use keep::Keep;
 pub use key::RecoveryKey;
+pub use nightly::{Nightly, NightlySettings, State};
 pub use reading::check;
 pub use restore::{Restore, Restored};
 pub use settings::{Made, Problem, Status};
