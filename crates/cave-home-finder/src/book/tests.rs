@@ -62,6 +62,7 @@ fn short(changes: &[Change]) -> Vec<String> {
             Change::Changed(found) => format!("changed {}", found.unique_id),
             Change::Moved { found, from } => format!("moved {} {from:?}", found.unique_id),
             Change::Gone(found) => format!("gone {}", found.unique_id),
+            Change::New(found) => format!("new {}", found.unique_id),
             Change::Missed => "missed".to_owned(),
         })
         .collect()
@@ -261,7 +262,7 @@ fn known(id: &str, address: &str) -> Known {
     Known {
         id: Some(id.to_owned()),
         addresses: vec![at(address)],
-        path: None,
+        ..Known::default()
     }
 }
 
@@ -460,4 +461,119 @@ fn a_thousand_devices_are_put_in_order_in_no_time() {
         "{:?}",
         begin.elapsed()
     );
+}
+
+// --- news --------------------------------------------------------------------
+
+fn news(scene: &mut Scene) -> Vec<String> {
+    let news = scene.book.take_news();
+    news.into_iter().map(|one| one.unique_id).collect()
+}
+
+#[test]
+fn a_new_device_is_news_once_whatever_happens_later() {
+    let mut scene = Scene::new();
+    let shelf = [wled(SHELF, "192.0.2.9")];
+    scene.see(0, &shelf);
+    assert_eq!(news(&mut scene), [""; 0], "it has not settled yet");
+    scene.see(2, &shelf);
+    assert_eq!(news(&mut scene), [SHELF]);
+    // It is switched off for a day, has another name and address, and the hub
+    // begins again.
+    scene.see(3, &[]);
+    scene.see(4, &[]);
+    let mut scene = Scene::after_restart(scene.book.to_keep());
+    scene.settled(&[wled(SHELF, "192.0.2.77").id("service", "other")]);
+    assert_eq!(news(&mut scene), [""; 0]);
+}
+
+#[test]
+fn what_the_home_has_or_ignores_or_only_sees_is_no_news() {
+    let mut scene = Scene::new();
+    scene.book.set_known(vec![known(SHELF, "192.0.2.9")]);
+    let all = [
+        wled(SHELF, "192.0.2.9"),
+        one(Kind::Printer, "p", "192.0.2.10"),
+    ];
+    scene.settled(&all);
+    assert_eq!(news(&mut scene), [""; 0]);
+    // Somebody takes the strip out of the home, and it is still there.
+    scene.book.set_known(Vec::new());
+    scene.see(5, &all);
+    assert_eq!(news(&mut scene), [SHELF]);
+}
+
+// --- known by its kind -------------------------------------------------------
+
+#[test]
+fn a_kind_alone_is_enough_and_with_an_address_both_count() {
+    let gateways = [
+        one(Kind::KnxGateway, "a", "192.0.2.9"),
+        one(Kind::KnxGateway, "b", "192.0.2.10"),
+        wled(SHELF, "192.0.2.11"),
+    ];
+    let at_home = |known: Known| {
+        let mut scene = Scene::new();
+        scene.book.set_known(vec![known]);
+        let found = scene.settled(&gateways).into_iter();
+        let at_home = found.filter(|one| one.standing == Standing::AtHome);
+        at_home.map(|one| one.unique_id).collect::<Vec<_>>()
+    };
+    let kind = Some(Kind::KnxGateway);
+    let only_kind = Known {
+        kind,
+        ..Known::default()
+    };
+    assert_eq!(at_home(only_kind), ["a", "b"]);
+    for (address, expected) in [("192.0.2.9", vec!["a"]), ("192.0.2.11", vec![])] {
+        let with_address = Known {
+            kind,
+            addresses: vec![at(address)],
+            ..Known::default()
+        };
+        assert_eq!(at_home(with_address), expected);
+    }
+    assert_eq!(at_home(Known::default()), [""; 0], "nothing is nothing");
+}
+
+#[test]
+fn an_ignored_device_can_be_said_from_outside() {
+    let mut scene = Scene::new();
+    let shelf = [wled(SHELF, "192.0.2.9")];
+    let id = scene.settled(&shelf)[0].id.clone();
+    scene.book.ignore(&id);
+    let ignored = scene.book.ignored().to_vec();
+    scene.book.set_ignored(Vec::new());
+    scene.see(5, &shelf);
+    assert_eq!(scene.book.list()[0].standing, Standing::New);
+    scene.book.set_ignored(ignored);
+    scene.see(6, &shelf);
+    assert_eq!(scene.book.list()[0].standing, Standing::Ignored);
+}
+
+// --- the word for a device ---------------------------------------------------
+
+#[test]
+fn a_device_has_one_word_for_a_name_in_the_list() {
+    let mut scene = Scene::new();
+    let named = |id: &str, address: &str| one(Kind::Tasmota, id, address);
+    let found = scene.settled(&[
+        named("my plug `1`\u{1b}\n#", "192.0.2.9"),
+        named("my-plug  1", "192.0.2.10"),
+        named("my/plug--1", "192.0.2.11"),
+        named("b\u{fc}ro_1.a@b:c", "192.0.2.12"),
+    ]);
+    let ids: Vec<_> = found.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "tasmota:my-plug--1----",
+            "tasmota:my-plug--1",
+            // Another device with the same word has a number behind it.
+            "tasmota:my-plug--1-2",
+            "tasmota:b\u{fc}ro_1.a@b:c"
+        ]
+    );
+    let last = ids[2].to_owned();
+    assert!(scene.book.ignore(&last));
 }

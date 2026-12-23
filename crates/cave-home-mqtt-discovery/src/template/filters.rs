@@ -950,3 +950,27 @@ fn method(state: &State, value: &Value, name: &str, given: &[Value]) -> Result<V
     // What it does not have is as if it were not there.
     Err(missing())
 }
+
+#[cfg(test)]
+mod weights {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_weight_is_that_of_all_texts_and_values() {
+        let of = |json: serde_json::Value, most| weight(&Value::from_serialize(json), most);
+        for (json, expected) in [
+            (json!("abc"), 3),
+            (json!(""), 1),
+            (json!(1234), 1),
+            (json!([]), 1),
+            (json!(["ab", [1, ""]]), 6),
+            (json!({ "a": "bcd", "ef": [1] }), 9),
+        ] {
+            assert_eq!(of(json.clone(), usize::MAX), expected, "{json}");
+        }
+        // It ends when it is too much.
+        assert_eq!(of(json!(vec![1; 100]), 5), 6);
+        assert_eq!(of(json!([vec![1; 100], vec![1; 100]]), 5), 6);
+    }
+}
