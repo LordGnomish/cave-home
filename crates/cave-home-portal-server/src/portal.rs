@@ -5,19 +5,28 @@ use crate::accept::Arrivals;
 use crate::connection;
 use crate::error::PortalError;
 use crate::guests::Guests;
+use crate::kept::{Kept, KeptFile};
 use crate::limits::{CONNECTIONS, TIME_TO_FINISH};
+use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
+use crate::tries::Tries;
 use cave_home_hub::Home;
+use parking_lot::Mutex;
 use std::fmt;
 use std::future::{Future, ready};
 use std::io;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, watch};
-use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::timeout;
+use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
+use tokio::time::{sleep, timeout};
+
+/// How often the Portal looks whether a session has come to its end, and
+/// whether its file is still near what is true.
+const EVERY_NOW_AND_THEN: Duration = Duration::from_secs(60 * 60);
 
 /// A Portal that can start: its files are there, and nothing of it runs yet.
 #[derive(Debug)]
@@ -26,6 +35,8 @@ pub struct PreparedPortal {
     sign_in: SignIn,
     device_sign_in: DeviceAccess,
     log: Log,
+    file: KeptFile,
+    kept: Kept,
 }
 
 /// The running Portal.
@@ -40,7 +51,8 @@ pub struct Portal {
 
 impl PreparedPortal {
     /// See to the files of the Portal in the data folder. The first start
-    /// makes up the sign-in for the people of the home.
+    /// makes up the sign-in for the people of the home. With a new one nobody
+    /// is signed in.
     ///
     /// # Errors
     /// The Portal cannot start, for a reason that is a sentence for the person
@@ -51,10 +63,17 @@ impl PreparedPortal {
             device_sign_in,
             log,
         } = config;
+        let sign_in = SignIn::load_or_create(&data_dir)?;
+        let (file, mut kept) = KeptFile::open(data_dir, log.clone())?;
+        if sign_in.is_new() {
+            kept.clear();
+        }
         Ok(Self {
-            sign_in: SignIn::load_or_create(&data_dir)?,
+            sign_in,
             device_sign_in,
             log,
+            file,
+            kept,
         })
     }
 
@@ -75,17 +94,20 @@ impl PreparedPortal {
             sign_in,
             device_sign_in,
             log,
+            file,
+            kept,
         } = self;
         let site = Arc::new(Site {
+            sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
+            tries: Tries::new(log.clone()),
             sign_in,
             device_sign_in,
             home,
-            log,
         });
         let (stop, stopping) = Ending::new();
         Portal {
             stop,
-            serving: tokio::spawn(serve(listener, site, stopping)),
+            serving: tokio::spawn(serve(listener, site, file, log, stopping)),
         }
     }
 }
@@ -161,11 +183,19 @@ impl Ending {
 
 /// Take what arrives at `listener` until the Portal is `stopping` or the socket
 /// cannot be used, and then end everything that has come from it.
-async fn serve(listener: TcpListener, site: Arc<Site>, mut stopping: Ending) -> io::Result<()> {
+async fn serve(
+    listener: TcpListener,
+    site: Arc<Site>,
+    file: KeptFile,
+    log: Log,
+    mut stopping: Ending,
+) -> io::Result<()> {
     let (close, closing) = Ending::new();
+    let (finish, finishing) = Ending::new();
+    let keeper = tokio::spawn(keep(site.clone(), file, finishing));
     let room = Arc::new(Semaphore::new(CONNECTIONS));
     let guests = Guests::default();
-    let mut arrivals = Arrivals::new(site.log.clone());
+    let mut arrivals = Arrivals::new(log);
     let mut connections = JoinSet::new();
     let ended = loop {
         while connections.try_join_next().is_some() {}
@@ -201,5 +231,28 @@ async fn serve(listener: TcpListener, site: Arc<Site>, mut stopping: Ending) -> 
     if timeout(TIME_TO_FINISH, finished).await.is_err() {
         connections.shutdown().await;
     }
+    // Now nobody signs in any more.
+    let _ = finish.send(true);
+    let _ = keeper.await;
     ended
+}
+
+/// Keep `file` up to date with who is signed in until the Portal is
+/// `finishing`, and see to it once more then.
+async fn keep(site: Arc<Site>, file: KeptFile, mut finishing: Ending) {
+    let file = Arc::new(Mutex::new(file));
+    loop {
+        let kept = site.sessions.to_keep(&[], SystemTime::now());
+        let file = file.clone();
+        // It waits for the disk.
+        let _ = spawn_blocking(move || file.lock().save(kept)).await;
+        tokio::select! {
+            biased;
+            () = finishing.begins() => break,
+            () = site.sessions.changed() => {}
+            () = sleep(EVERY_NOW_AND_THEN) => {}
+        }
+    }
+    let kept = site.sessions.to_keep(&[], SystemTime::now());
+    let _ = spawn_blocking(move || file.lock().save(kept)).await;
 }

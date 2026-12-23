@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Which address is answered with what.
+//! Which request is answered with what (`cave_home_portal::serving`).
 
 use crate::answer::{self, Answer};
+use crate::form::Form;
 use crate::language;
-use crate::settings::{DeviceAccess, Log};
-use crate::sign_in::SignIn;
+use crate::origin;
+use crate::sessions::{Cookie, Sessions};
+use crate::settings::DeviceAccess;
+use crate::sign_in::{self, SignIn};
+use crate::tries::Tries;
+use crate::view::View;
 use cave_home_hub::Home;
+use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{Pages, Problem};
-use cave_home_portal::serving;
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::serving::{self, field};
 use cave_home_portal::theme::Theme;
+use cave_home_portal::view_mode::{Surface, ViewMode};
 use hyper::body::Incoming;
 use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
@@ -20,38 +27,161 @@ pub struct Site {
     pub sign_in: SignIn,
     pub device_sign_in: DeviceAccess,
     pub home: Home,
-    pub log: Log,
+    pub sessions: Sessions,
+    pub tries: Tries,
+}
+
+/// Whoever has sent a request, as far as it says.
+struct Reader {
+    lang: Lang,
+    cookies: Vec<Cookie>,
 }
 
 impl Site {
     /// The answer to `request`, which came from `address`.
-    pub async fn answer(&self, _address: IpAddr, request: Request<Incoming>) -> Answer {
-        if !has_one_host(&request) {
+    pub async fn answer(&self, address: IpAddr, request: Request<Incoming>) -> Answer {
+        let Some(host) = host(&request).map(str::to_owned) else {
             return answer::nothing(StatusCode::BAD_REQUEST);
+        };
+        let reader = Reader {
+            lang: language::of_reader(request.headers()),
+            cookies: Cookie::of(request.headers()),
+        };
+        let path = request.uri().path();
+        match *request.method() {
+            // hyper leaves out the body of an answer to `HEAD`.
+            Method::GET | Method::HEAD => match path {
+                serving::HOME => self.home(reader),
+                serving::SIGN_IN => reader.entrance(StatusCode::OK, Entry::First),
+                serving::EVENTS => answer::see_other(serving::SIGN_IN),
+                path => serving::file(path)
+                    .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
+            },
+            Method::POST => match path {
+                serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
+                serving::ACTION => answer::see_other(serving::SIGN_IN),
+                _ => reader.problem(Problem::NoPage),
+            },
+            _ => reader.problem(Problem::NoPage),
         }
-        let lang = language::of_reader(request.headers());
-        // hyper leaves out the body of an answer to `HEAD`.
-        let is_get = [Method::GET, Method::HEAD].contains(request.method());
-        let file = is_get
-            .then(|| serving::file(request.uri().path()))
-            .flatten();
-        file.map_or_else(|| problem(Problem::NoPage, lang), answer::file)
+    }
+
+    /// The page of the home.
+    fn home(&self, reader: Reader) -> Answer {
+        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+            return answer::see_other(serving::SIGN_IN);
+        };
+        let view = View::of(&self.home);
+        let lang = reader.lang;
+        let html = Pages {
+            theme: &Theme::default_in(lang),
+            lang,
+            form_token: &signed_in.cookie.form_token(),
+        }
+        .home(&HomeView {
+            home: &view.home,
+            dashboard: &auto_dashboard(&view.home, lang),
+            states: &view.states,
+            mode: ViewMode::resident(Surface::Portal),
+            device_sign_in: DeviceSignIn {
+                address: &self.device_sign_in.address,
+                name: &self.device_sign_in.name,
+                password_file: &self.device_sign_in.password_file,
+            },
+        });
+        let answer = answer::page(StatusCode::OK, html);
+        if self.sessions.renew(signed_in.id) {
+            let cookie = signed_in.cookie.for_somebody_signed_in();
+            return answer::with_cookie(answer, &cookie);
+        }
+        answer
+    }
+
+    /// Somebody has filled in the form for signing in.
+    async fn sign_in(
+        &self,
+        address: IpAddr,
+        reader: Reader,
+        host: &str,
+        request: Request<Incoming>,
+    ) -> Answer {
+        let Some(form) = reader.form(host, request).await else {
+            // Whoever is in already has only opened an old page.
+            return if self.sessions.find(reader.cookies.clone()).is_some() {
+                answer::see_other(serving::HOME)
+            } else {
+                reader.entrance(StatusCode::FORBIDDEN, Entry::First)
+            };
+        };
+        let name = form.field(field::NAME).unwrap_or_default();
+        let password = form.field(field::PASSWORD).unwrap_or_default();
+        let is_right = || sign_in::is_right(&self.sign_in, name, password);
+        if !self.tries.look_at(address, is_right).await {
+            return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name });
+        }
+        let Ok(cookie) = Cookie::new() else {
+            return reader.problem(Problem::Hub);
+        };
+        if let Some(before) = self.sessions.find(reader.cookies) {
+            self.sessions.end(before.id);
+        }
+        self.sessions.begin(&cookie, &[]);
+        answer::with_cookie(
+            answer::see_other(serving::HOME),
+            &cookie.for_somebody_signed_in(),
+        )
     }
 }
 
-/// The page about `what`.
-fn problem(what: Problem, lang: Lang) -> Answer {
-    let pages = Pages {
-        theme: &Theme::default_in(lang),
-        lang,
-        // It has no form.
-        form_token: "",
-    };
-    answer::problem(what, pages.problem(what))
+impl Reader {
+    /// The form in `request`, `None` if it does not come from a page that the
+    /// home has sent to this browser.
+    async fn form(&self, host: &str, request: Request<Incoming>) -> Option<Form> {
+        if !origin::is_home(request.headers(), host) {
+            return None;
+        }
+        let form = Form::read(request).await?;
+        let token = form.field(field::TOKEN)?;
+        let is_ours = self.cookies.iter().any(|cookie| cookie.is_token(token));
+        is_ours.then_some(form)
+    }
+
+    /// The page for signing in. Its form belongs to the cookie of the browser,
+    /// or to a new one if it has none.
+    fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
+        let page = |cookie: &Cookie| {
+            let pages = Pages {
+                theme: &Theme::default_in(self.lang),
+                lang: self.lang,
+                form_token: &cookie.form_token(),
+            };
+            answer::page(status, pages.sign_in(entry))
+        };
+        if let Some(cookie) = self.cookies.first() {
+            return page(cookie);
+        }
+        Cookie::new().map_or_else(
+            |_| self.problem(Problem::Hub),
+            |cookie| answer::with_cookie(page(&cookie), &cookie.for_a_visitor()),
+        )
+    }
+
+    /// The page about `what`.
+    fn problem(&self, what: Problem) -> Answer {
+        let pages = Pages {
+            theme: &Theme::default_in(self.lang),
+            lang: self.lang,
+            // It has no form.
+            form_token: "",
+        };
+        answer::problem(what, pages.problem(what))
+    }
 }
 
-/// Whether `request` says once which host it is for (RFC 9112, section 3.2).
-fn has_one_host<B>(request: &Request<B>) -> bool {
+/// The home that `request` is for, as the browser names it. Every request has
+/// to say that once (RFC 9112, section 3.2).
+fn host<B>(request: &Request<B>) -> Option<&str> {
     let mut hosts = request.headers().get_all(HOST).iter();
-    hosts.next().is_some() && hosts.next().is_none()
+    let host = hosts.next()?.to_str().ok()?;
+    hosts.next().is_none().then_some(host)
 }

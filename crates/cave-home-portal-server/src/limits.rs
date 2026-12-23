@@ -53,3 +53,65 @@ pub const TIME_TO_HEAR: Duration = Duration::from_secs(2);
 /// How long requests that are being answered have when the Portal stops. It is
 /// as long as device messaging waits for a device that does not read.
 pub const TIME_TO_FINISH: Duration = Duration::from_secs(5);
+
+/// The bytes of a form. The largest one of the pages is a button with the
+/// longest id a device can have, about 400; the rest is for whatever a person
+/// pastes into the field for the name.
+pub const LARGEST_FORM: usize = 4 * 1024;
+
+/// How long a form may take after its head. It is in the same packet, or in
+/// the next one.
+pub const TIME_FOR_A_FORM: Duration = Duration::from_secs(10);
+
+/// Browsers that are signed in at once. One more ends the session that was
+/// used least recently. That is room for a family of eight, each with eight
+/// browsers.
+pub const SESSIONS: usize = 64;
+
+/// How long a session lasts without being used. It is as long as Home
+/// Assistant keeps the sign-in of a browser that does not come back
+/// (`REFRESH_TOKEN_EXPIRATION`, `homeassistant/auth/const.py`, release
+/// 2026.5.2).
+pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
+
+/// How long a browser keeps the cookie of a session: 400 days, which is as
+/// long as it should keep any (draft-ietf-httpbis-rfc6265bis, section 5.5). It
+/// is given the cookie anew long before that, and it is the hub that decides
+/// when a session ends.
+pub const LONGEST_COOKIE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
+
+/// How often a wrong name or password is looked at.
+pub struct Pace {
+    /// So many wrong tries make nobody wait.
+    pub free: u32,
+    /// The pause after the next one. Each further one is twice as long.
+    pub first_pause: Duration,
+    /// The longest pause.
+    pub longest_pause: Duration,
+}
+
+/// The tries that come from one address. Five are for a person who has to
+/// look twice. The pauses after that are shorter than typing it once more, up
+/// to ten seconds, which is as long as somebody waits who shares the address.
+pub const TRIES_OF_ONE_ADDRESS: Pace = Pace {
+    free: 5,
+    first_pause: Duration::from_secs(1),
+    longest_pause: Duration::from_secs(10),
+};
+
+/// The tries of all addresses together: two a second, however many computers
+/// take part. That is what makes the password long enough
+/// ([`crate::sign_in`]). It is not slower because everybody who signs in then
+/// waits for the others, half a second for each address that is trying too.
+pub const TRIES_OF_ALL: Pace = Pace {
+    free: 20,
+    first_pause: Duration::from_millis(500),
+    longest_pause: Duration::from_millis(500),
+};
+
+/// After this long without a wrong try the ones before are forgotten.
+pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// The addresses whose wrong tries are remembered. For one more the one is
+/// forgotten that tried longest ago; the pace of all together stays.
+pub const REMEMBERED_ADDRESSES: usize = 256;

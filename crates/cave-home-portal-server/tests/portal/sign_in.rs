@@ -86,6 +86,7 @@ async fn whoever_signs_in_with_the_name_and_the_password_sees_the_home() -> Test
 async fn a_cookie_is_random_and_its_page_shows_something_else() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
+    hub.add("switch", "Fan", Some(("on", json!({}))))?;
     let mut seen = BTreeSet::new();
     for _ in 0..10 {
         let mut browser = hub.browser("en");
@@ -319,7 +320,7 @@ async fn a_cookie_that_is_no_session_is_as_good_as_none() -> TestResult {
         (format!("{COOKIE}={good}0"), 303),
         (format!("{COOKIE}={}", &good[..63]), 303),
         (format!("{COOKIE}2={good}"), 303),
-        (format!("{COOKIE}"), 303),
+        (COOKIE.to_owned(), 303),
         (";;;=;".to_owned(), 303),
     ] {
         let mut browser = hub.browser("en");

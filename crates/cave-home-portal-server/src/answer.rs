@@ -4,7 +4,7 @@
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{File, Header, PAGE_HEADERS};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
-use hyper::header::HeaderValue;
+use hyper::header::{CACHE_CONTROL, HeaderValue, LOCATION, SET_COOKIE};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
@@ -69,4 +69,21 @@ pub fn file(file: File) -> Answer {
 /// Nothing but a status, for what is no request of a browser.
 pub fn nothing(status: StatusCode) -> Answer {
     with(status, &[], Bytes::new())
+}
+
+/// Send the browser to the page at `address`.
+pub fn see_other(address: &'static str) -> Answer {
+    let mut answer = nothing(StatusCode::SEE_OTHER);
+    let headers = answer.headers_mut();
+    headers.insert(LOCATION, HeaderValue::from_static(address));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    answer
+}
+
+/// `answer`, and with it `cookie` for the browser.
+pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
+    if let Ok(cookie) = HeaderValue::from_str(cookie) {
+        answer.headers_mut().insert(SET_COOKIE, cookie);
+    }
+    answer
 }

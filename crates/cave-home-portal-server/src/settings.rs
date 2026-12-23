@@ -8,8 +8,9 @@ use std::sync::Arc;
 /// The settings of the Portal.
 #[derive(Debug, Clone)]
 pub struct PortalConfig {
-    /// The data folder. The Portal keeps the sign-in for the people of the
-    /// home in it ([`SignIn`](crate::SignIn)).
+    /// The data folder. The Portal keeps two files in it: the sign-in for the
+    /// people of the home, `portal-sign-in.txt`, and who is signed in,
+    /// `portal-sessions.json`.
     pub data_dir: PathBuf,
     /// What a person enters in a device, for the page of a home that has none
     /// yet.

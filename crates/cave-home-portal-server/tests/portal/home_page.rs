@@ -28,13 +28,19 @@ fn action(tile: &str) -> Option<&str> {
     Some(rest.split_once('"')?.0)
 }
 
-#[tokio::test]
-async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
-    type Row<'a> = (&'a str, &'a str, Value, Option<&'a str>, Option<&'a str>);
-    let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
+/// A kind of device, what it reports, what its tile says then and what its
+/// button asks for.
+type Row = (
+    &'static str,
+    &'static str,
+    Value,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+fn reports() -> Vec<Row> {
     let nothing = || json!({});
-    let rows: Vec<Row<'_>> = vec![
+    vec![
         (
             "light",
             "on",
@@ -129,7 +135,14 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
             None,
         ),
         ("climate", "heat", nothing(), Some("Not responding"), None),
-    ];
+    ]
+}
+
+#[tokio::test]
+async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let rows = reports();
     let mut ids = Vec::new();
     for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
         let name = format!("Thing {number}");

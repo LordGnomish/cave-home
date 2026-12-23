@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Who is signed in.
+//!
+//! Whoever signs in gets a [`Cookie`] with 256 random bits, and whoever sends
+//! it is in. It is `HttpOnly`, so that a script does not see it, and
+//! `SameSite=Lax`, so that a browser does not add it to a form of another
+//! page. It is not `Secure`: a browser sends such a cookie over HTTPS only
+//! (RFC 6265, section 4.1.2.5), and the home has no HTTPS yet. So the cookie
+//! is as readable in the network of the home as everything else on the way to
+//! a browser.
+//!
+//! # What the hub keeps
+//!
+//! The hub keeps the [`Id`] of each session and when it was used last. The id
+//! is a hash of the cookie and the password together. Nobody can make a cookie
+//! from it, and nobody can find out the password with it: for either they
+//! would have to know the 256 bits. With another password every cookie has
+//! another id. So a new password ends all sessions, and nothing has to be kept
+//! to notice that it is new.
+//!
+//! # The end of a session
+//!
+//! A session ends when it has not been used for [`LONGEST_ABSENCE`], when there
+//! are [`SESSIONS`] others that were used more recently, and when its browser
+//! signs in again. A page that is open uses it all the time.
+//!
+//! While the hub runs it measures that with the clock that only goes forward.
+//! The file has the time of the calendar, and a hub without a battery for its
+//! clock may have the wrong one until it has asked in the network: a time that
+//! has not come yet counts as now.
+
+use crate::hex;
+use crate::limits::{LONGEST_ABSENCE, LONGEST_COOKIE, SESSIONS};
+use cave_home_sign_in::random;
+use hyper::HeaderMap;
+use hyper::header::COOKIE;
+use parking_lot::Mutex;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq;
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+/// The name of the cookie. A browser sends the cookies of all programs on one
+/// computer to each of them, so it says whose it is.
+const NAME: &str = "cave-home-session";
+
+/// How often a browser is given its cookie anew, so that it keeps it.
+const RENEWAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What a browser is told by. It is a secret and has no `Debug`.
+///
+/// Everybody who opens the page for signing in gets one, which says nothing
+/// but that a form comes from the browser the page was sent to. To sign in
+/// means to get another one that is a session.
+#[derive(Clone)]
+pub struct Cookie([u8; 32]);
+
+impl Cookie {
+    /// A new one that nobody has.
+    ///
+    /// # Errors
+    /// The operating system gave no random numbers.
+    pub fn new() -> io::Result<Self> {
+        random().map(Self)
+    }
+
+    /// Those of a request. There may be more than one, because another program
+    /// on the same computer can have given the browser one of the same name.
+    pub fn of(headers: &HeaderMap) -> Vec<Self> {
+        let values = headers.get_all(COOKIE).iter();
+        values
+            .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
+            .filter_map(|pair| pair.trim_ascii().strip_prefix(NAME.as_bytes()))
+            .filter_map(|rest| rest.strip_prefix(b"="))
+            .filter_map(|value| hex::decode(value).map(Self))
+            .collect()
+    }
+
+    /// The header `Set-Cookie` for somebody who has not signed in: the browser
+    /// keeps it until it is closed.
+    pub fn for_a_visitor(&self) -> String {
+        let value = hex::encode(&self.0);
+        format!("{NAME}={value}; Path=/; HttpOnly; SameSite=Lax")
+    }
+
+    /// The header `Set-Cookie` for somebody who has signed in.
+    pub fn for_somebody_signed_in(&self) -> String {
+        let seconds = LONGEST_COOKIE.as_secs();
+        format!("{}; Max-Age={seconds}", self.for_a_visitor())
+    }
+
+    /// What the forms on the pages for this browser send back. It is a hash of
+    /// the cookie, so nobody comes from a page to the cookie, and nobody
+    /// without the cookie to this.
+    pub fn form_token(&self) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"cave-home form\0");
+        hash.update(self.0);
+        hex::encode(&hash.finalize())
+    }
+
+    /// Whether `token` is the one of a form for this browser. How long that
+    /// takes says nothing about where they differ.
+    pub fn is_token(&self, token: &str) -> bool {
+        let expected = self.form_token();
+        expected.as_bytes().ct_eq(token.as_bytes()).into()
+    }
+}
+
+/// What the hub knows a session by. It is no secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Id(pub [u8; 32]);
+
+/// Somebody who is signed in.
+pub struct SignedIn {
+    pub id: Id,
+    pub cookie: Cookie,
+}
+
+struct Session {
+    /// When it was used last while this hub was running, or when the hub
+    /// started.
+    used: Instant,
+    /// How long it had not been used by then.
+    absent: Duration,
+    /// When the browser was given its cookie last.
+    renewed: Option<Instant>,
+}
+
+impl Session {
+    fn absence(&self, now: Instant) -> Duration {
+        self.absent + now.saturating_duration_since(self.used)
+    }
+
+    const fn is_used(&mut self, now: Instant) {
+        self.used = now;
+        self.absent = Duration::ZERO;
+    }
+}
+
+/// The sessions of a home.
+pub struct Sessions {
+    /// A hash that has taken what every id begins with.
+    beginning: Sha256,
+    open: Mutex<HashMap<Id, Session>>,
+    changed: Notify,
+}
+
+impl Sessions {
+    /// The sessions that were begun with `password` and are in `kept`: for
+    /// each when it was used last, in seconds since 1970. It is `today`.
+    pub fn new(password: &str, kept: &BTreeMap<Id, u64>, today: SystemTime) -> Self {
+        let mut beginning = Sha256::new();
+        for part in ["cave-home session", password] {
+            beginning.update(part);
+            beginning.update([0]);
+        }
+        let (now, today) = (Instant::now(), seconds(today));
+        let open = kept.iter().map(|(id, used)| {
+            let session = Session {
+                used: now,
+                absent: Duration::from_secs(today.saturating_sub(*used)),
+                renewed: None,
+            };
+            (*id, session)
+        });
+        Self {
+            beginning,
+            open: Mutex::new(open.collect()),
+            changed: Notify::new(),
+        }
+    }
+
+    fn id(&self, cookie: &Cookie) -> Id {
+        let mut hash = self.beginning.clone();
+        hash.update(cookie.0);
+        Id(hash.finalize().into())
+    }
+
+    /// Who comes with these cookies, `None` if nobody is signed in with one of
+    /// them. The session is used by that.
+    pub fn find(&self, cookies: Vec<Cookie>) -> Option<SignedIn> {
+        cookies.into_iter().find_map(|cookie| {
+            let id = self.id(&cookie);
+            self.is_used(id).then_some(SignedIn { id, cookie })
+        })
+    }
+
+    /// Whether there is a session `id`, which is used by that.
+    pub fn is_used(&self, id: Id) -> bool {
+        let now = Instant::now();
+        let mut open = self.open.lock();
+        let is_open = open.get_mut(&id).map(|session| {
+            let is_open = session.absence(now) <= LONGEST_ABSENCE;
+            if is_open {
+                session.is_used(now);
+            }
+            is_open
+        });
+        if is_open == Some(false) {
+            open.remove(&id);
+            drop(open);
+            self.changed.notify_one();
+        }
+        is_open == Some(true)
+    }
+
+    /// Begin a session for the browser that gets `cookie`. Those with an id in
+    /// `in_use` have a page open. Returns the ids of the sessions that had to
+    /// end for it.
+    pub fn begin(&self, cookie: &Cookie, in_use: &[Id]) -> Vec<Id> {
+        let now = Instant::now();
+        let mut open = self.open.lock();
+        for id in in_use {
+            if let Some(session) = open.get_mut(id) {
+                session.is_used(now);
+            }
+        }
+        let mut ended = Vec::new();
+        while open.len() >= SESSIONS {
+            let by_absence = open.iter().max_by_key(|(_, session)| session.absence(now));
+            let Some(id) = by_absence.map(|(id, _)| *id) else {
+                break;
+            };
+            open.remove(&id);
+            ended.push(id);
+        }
+        let session = Session {
+            used: now,
+            absent: Duration::ZERO,
+            renewed: Some(now),
+        };
+        open.insert(self.id(cookie), session);
+        drop(open);
+        self.changed.notify_one();
+        ended
+    }
+
+    /// End the session `id`.
+    pub fn end(&self, id: Id) {
+        self.open.lock().remove(&id);
+        self.changed.notify_one();
+    }
+
+    /// Whether the browser of the session `id` is to be given its cookie once
+    /// more, which it is then.
+    pub fn renew(&self, id: Id) -> bool {
+        let now = Instant::now();
+        self.open.lock().get_mut(&id).is_some_and(|session| {
+            let is_due = session
+                .renewed
+                .is_none_or(|renewed| now.saturating_duration_since(renewed) >= RENEWAL);
+            if is_due {
+                session.renewed = Some(now);
+            }
+            is_due
+        })
+    }
+
+    /// What is to be kept, as [`new`](Self::new) takes it. Those in `in_use`
+    /// have a page open, and one that has ended is not among them.
+    pub fn to_keep(&self, in_use: &[Id], today: SystemTime) -> BTreeMap<Id, u64> {
+        let (now, today) = (Instant::now(), seconds(today));
+        let mut kept = BTreeMap::new();
+        self.open.lock().retain(|id, session| {
+            if in_use.contains(id) {
+                session.is_used(now);
+            }
+            let absence = session.absence(now);
+            let lasts = absence <= LONGEST_ABSENCE;
+            if lasts {
+                kept.insert(*id, today.saturating_sub(absence.as_secs()));
+            }
+            lasts
+        });
+        kept
+    }
+
+    /// Wait until a session has begun or ended.
+    pub async fn changed(&self) {
+        self.changed.notified().await;
+    }
+}
+
+/// `time` in seconds since 1970.
+fn seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The clock is paused and moves when a test says so.
+
+    use super::{Cookie, Id, RENEWAL, Sessions};
+    use crate::limits::{LONGEST_ABSENCE, SESSIONS};
+    use hyper::HeaderMap;
+    use hyper::header::{COOKIE, HeaderValue};
+    use std::collections::BTreeMap;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use tokio::time::advance;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const PASSWORD: &str = "acde-fhjk-mnpr";
+    const SECOND: Duration = Duration::from_secs(1);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn none() -> Sessions {
+        Sessions::new(PASSWORD, &BTreeMap::new(), SystemTime::now())
+    }
+
+    fn is_in(sessions: &Sessions, cookie: &Cookie) -> bool {
+        sessions.find(vec![cookie.clone()]).is_some()
+    }
+
+    fn begun(sessions: &Sessions) -> std::io::Result<Cookie> {
+        let cookie = Cookie::new()?;
+        sessions.begin(&cookie, &[]);
+        Ok(cookie)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_ends_after_ninety_days_without_use() -> TestResult {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        // It lasts as long as it is used.
+        for _ in 0..10 {
+            advance(LONGEST_ABSENCE).await;
+            assert!(is_in(&sessions, &cookie));
+        }
+        advance(LONGEST_ABSENCE + Duration::from_millis(1)).await;
+        assert!(!is_in(&sessions, &cookie));
+        assert!(sessions.to_keep(&[], SystemTime::now()).is_empty());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_open_page_uses_its_session() -> TestResult {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        let id = sessions.id(&cookie);
+        for _ in 0..200 {
+            advance(DAY).await;
+            sessions.to_keep(&[id], SystemTime::now());
+        }
+        assert!(is_in(&sessions, &cookie));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn for_one_more_the_one_ends_that_was_used_least_recently() -> TestResult {
+        let sessions = none();
+        let mut cookies = Vec::new();
+        for _ in 0..SESSIONS {
+            let cookie = Cookie::new()?;
+            assert_eq!(sessions.begin(&cookie, &[]), []);
+            cookies.push(cookie);
+            advance(SECOND).await;
+        }
+        // The first one was used since, and the second has a page open.
+        assert!(is_in(&sessions, &cookies[0]));
+        advance(SECOND).await;
+        let in_use = [sessions.id(&cookies[1])];
+        let ended = sessions.begin(&Cookie::new()?, &in_use);
+        assert_eq!(ended, [sessions.id(&cookies[2])]);
+        for (number, cookie) in cookies.iter().enumerate() {
+            assert_eq!(is_in(&sessions, cookie), number != 2, "{number}");
+        }
+        assert_eq!(sessions.to_keep(&[], SystemTime::now()).len(), SESSIONS);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_gets_its_cookie_again_once_a_day() -> TestResult {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        let id = sessions.id(&cookie);
+        assert!(!sessions.renew(id), "it has just got it");
+        advance(RENEWAL.saturating_sub(SECOND)).await;
+        assert!(!sessions.renew(id));
+        advance(SECOND).await;
+        assert!(sessions.renew(id));
+        assert!(!sessions.renew(id));
+
+        // After a start the hub does not know when that was.
+        let today = SystemTime::now();
+        let after = Sessions::new(PASSWORD, &sessions.to_keep(&[], today), today);
+        assert!(after.renew(id));
+        assert!(!after.renew(id));
+        sessions.end(id);
+        assert!(!sessions.renew(id));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_time_without_use_goes_on_while_the_hub_is_off() -> TestResult {
+        let monday = UNIX_EPOCH + 20_000 * DAY;
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        advance(30 * DAY).await;
+        let kept = sessions.to_keep(&[], monday);
+        let used: Vec<u64> = kept.values().copied().collect();
+        assert_eq!(used, [19_970 * DAY.as_secs()]);
+
+        let later = |days: u32| Sessions::new(PASSWORD, &kept, monday + days * DAY);
+        assert!(is_in(&later(60), &cookie), "on the ninetieth day");
+        assert!(!is_in(&later(61), &cookie));
+        // The clock of the hub is not right yet: it says 1970.
+        let without_a_clock = Sessions::new(PASSWORD, &kept, UNIX_EPOCH);
+        assert!(is_in(&without_a_clock, &cookie));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_session_belongs_to_the_password_it_was_begun_with() -> TestResult {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        let today = SystemTime::now();
+        let kept = sessions.to_keep(&[], today);
+        assert!(is_in(&Sessions::new(PASSWORD, &kept, today), &cookie));
+        for other in ["acde-fhjk-mnpt", "", "acde-fhjk-mnpr\0"] {
+            assert!(!is_in(&Sessions::new(other, &kept, today), &cookie));
+        }
+        Ok(())
+    }
+
+    /// The three things that are made from the same 256 bits have nothing in
+    /// common.
+    #[tokio::test]
+    async fn a_token_and_an_id_say_nothing_about_the_cookie() -> TestResult {
+        let sessions = none();
+        let cookie = begun(&sessions)?;
+        let Id(id) = sessions.id(&cookie);
+        let id = crate::hex::encode(&id);
+        let secret = crate::hex::encode(&cookie.0);
+        let token = cookie.form_token();
+        assert!(cookie.is_token(&token));
+        for other in [&id, &secret, &Cookie::new()?.form_token(), ""] {
+            assert!(!cookie.is_token(other));
+        }
+        assert_ne!(id, secret);
+        // Neither the token nor the id of a session is a cookie for it.
+        for text in [token, id] {
+            let digits = crate::hex::decode(text.as_bytes()).ok_or("no digits")?;
+            assert!(!is_in(&sessions, &Cookie(digits)));
+        }
+        Ok(())
+    }
+
+    /// The cookies of other programs may have any bytes in them.
+    #[test]
+    fn a_cookie_is_found_among_others() -> TestResult {
+        let cookie = Cookie::new()?;
+        let mine = cookie.for_a_visitor();
+        let mine = mine.split(';').next().ok_or("no value")?;
+        let mut value = b"name=J\xfcrgen; ".to_vec();
+        value.extend_from_slice(mine.as_bytes());
+        value.extend_from_slice("; ad=ğ".as_bytes());
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, HeaderValue::from_static("a=b"));
+        headers.append(COOKIE, HeaderValue::from_bytes(&value)?);
+        let found = Cookie::of(&headers);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, cookie.0);
+        Ok(())
+    }
+}
