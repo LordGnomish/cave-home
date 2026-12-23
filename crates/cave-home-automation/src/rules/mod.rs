@@ -44,8 +44,8 @@
 //! | | |
 //! |---|---|
 //! | rule | `id`, `alias`, `description`, `mode: single`, `initial_state`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `event` (`event_type`, `event_data`), `template` |
-//! | condition | `state` (`match`), `numeric_state`, `template`, `and`, `or`, `not`, the short forms of the last four |
+//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`) |
+//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `template`, `and`, `or`, `not`, the short forms of the last four |
 //! | step | `action` (`target`, `data`), `delay`, `choose`, `if`, `repeat` with `count`, `wait_for_trigger` for one trigger, `sequence`, a condition |
 //! | any part | `enabled: false`, which leaves it out |
 //!
@@ -68,12 +68,14 @@
 //! # Texts without quotes
 //!
 //! `on` and `off` as a state are the states `on` and `off`, although YAML 1.1
-//! reads them as yes and no. Where such a text can really mean two things
-//! (`on` among the data of an action, `delay: 5:00`, `code: 0123`), the
-//! person is asked.
+//! reads them as yes and no, and `at: 17:30` is a time of day, of which it
+//! would make a number. Where such a text can really mean two things (`on`
+//! among the data of an action, `delay: 5:00`, `code: 0123`), the person is
+//! asked.
 
 mod conditions;
 mod findings;
+mod hours;
 mod nearest;
 mod problem;
 mod reader;

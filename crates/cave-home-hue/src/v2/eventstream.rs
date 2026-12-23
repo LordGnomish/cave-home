@@ -17,8 +17,7 @@
 
 use crate::errors::{HueError, HueResult};
 use crate::v2::events::{EventStreamParser, HueEvent, SseLine, parse_sse_line};
-use crate::v2::transport::{APP_KEY_HEADER, ReqwestTransport};
-use futures::StreamExt;
+use crate::v2::transport::{APP_KEY_HEADER, ReqwestTransport, map_status};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -26,34 +25,121 @@ use tokio::sync::mpsc;
 /// `aiohue` retries the `EventStream` connection; HA backs off a few seconds.
 pub const DEFAULT_RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
+/// How long the bridge has to open the stream.
+const OPEN_LIMIT: Duration = Duration::from_secs(10);
+
+/// The longest message that is read. A bridge says a few lines at a time.
+const LONGEST_MESSAGE: usize = 4 * 1024 * 1024;
+
 /// Channel depth for delivered events.
 const EVENT_CHANNEL_DEPTH: usize = 64;
 
 /// Reframes arbitrarily-chunked SSE bytes into newline-delimited lines.
 ///
 /// SSE is line-oriented but the transport delivers bytes in chunks that can
-/// split a line anywhere. This buffer accumulates bytes and emits each complete
-/// line (newline stripped, plus a trailing `\r` per the W3C `EventSource` spec),
-/// retaining any partial trailing line for the next push.
+/// split a line anywhere, also inside a letter. This buffer accumulates bytes
+/// and emits each complete line (newline stripped, plus a trailing `\r` per the
+/// W3C `EventSource` spec), retaining any partial trailing line for the next
+/// push.
 #[derive(Debug, Default)]
 pub struct LineBuffer {
-    buf: String,
+    buf: Vec<u8>,
 }
 
 impl LineBuffer {
     /// Append `bytes` and return any newly-completed lines.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.buf.push_str(&String::from_utf8_lossy(bytes));
         let mut out = Vec::new();
-        while let Some(idx) = self.buf.find('\n') {
-            let mut line = self.buf[..idx].to_string();
-            if line.ends_with('\r') {
-                line.pop();
+        let mut rest = bytes;
+        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+            self.buf.extend_from_slice(&rest[..end]);
+            if self.buf.last() == Some(&b'\r') {
+                self.buf.pop();
             }
-            out.push(line);
-            self.buf.drain(..=idx);
+            out.push(String::from_utf8_lossy(&self.buf).into_owned());
+            self.buf.clear();
+            rest = &rest[end + 1..];
         }
+        self.buf.extend_from_slice(rest);
         out
+    }
+
+    /// How many bytes wait for the end of their line.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+}
+
+/// A stream that is open: the bridge will say from now on what changes.
+#[derive(Debug)]
+pub struct OpenStream {
+    response: reqwest::Response,
+    lines: LineBuffer,
+    parser: EventStreamParser,
+}
+
+impl OpenStream {
+    /// Open the stream, from behind the event `last_event_id` if there is one.
+    pub async fn open(transport: &ReqwestTransport, last_event_id: &str) -> HueResult<Self> {
+        let url = transport.eventstream_url();
+        let mut builder = transport
+            .client()
+            .get(&url)
+            .header(APP_KEY_HEADER, transport.app_key())
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        if !last_event_id.is_empty() {
+            builder = builder.header("Last-Event-ID", last_event_id);
+        }
+        let response = tokio::time::timeout(OPEN_LIMIT, builder.send())
+            .await
+            .map_err(|_| HueError::Transport(format!("eventstream {url}: no answer")))?
+            .map_err(|e| HueError::Transport(format!("eventstream {url}: {e:?}")))?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            return Err(map_status(status, "the event stream is refused"));
+        }
+        let mut parser = EventStreamParser::default();
+        let _ = parser.feed(SseLine::Id(last_event_id.to_owned()));
+        Ok(Self {
+            response,
+            lines: LineBuffer::default(),
+            parser,
+        })
+    }
+
+    /// Wait for the next piece of the stream. Returns the events that are
+    /// complete with it, often none, or `None` when the stream has ended.
+    ///
+    /// Nothing is lost when this is dropped before it is done.
+    pub async fn next(&mut self) -> HueResult<Option<Vec<HueEvent>>> {
+        let chunk = self
+            .response
+            .chunk()
+            .await
+            .map_err(|e| HueError::Transport(format!("stream read: {e:?}")))?;
+        let Some(chunk) = chunk else {
+            return Ok(None);
+        };
+        let mut events = Vec::new();
+        for line in self.lines.push(&chunk) {
+            events.extend(self.parser.feed(parse_sse_line(&line)));
+        }
+        if self.lines.pending() + self.parser.pending() > LONGEST_MESSAGE {
+            return Err(HueError::Transport("stream read: too long".to_owned()));
+        }
+        Ok(Some(events))
+    }
+
+    /// The id of the last event.
+    #[must_use]
+    pub fn last_event_id(&self) -> &str {
+        self.parser.last_event_id()
+    }
+
+    /// How much could not be read since the last time this was asked.
+    pub const fn take_unread(&mut self) -> usize {
+        self.parser.take_unread()
     }
 }
 
@@ -94,52 +180,16 @@ impl EventStream {
     /// connection closes. Returns the last event id seen so the caller can
     /// resume. Source: `aiohue.v2.controllers.events.EventStream.__event_reader`.
     pub async fn connect_once(&self, tx: &mpsc::Sender<HueEvent>) -> HueResult<String> {
-        let url = self.transport.eventstream_url();
-        let mut builder = self
-            .transport
-            .client()
-            .get(&url)
-            .header(APP_KEY_HEADER, self.transport.app_key())
-            .header(reqwest::header::ACCEPT, "text/event-stream");
-        if !self.last_event_id.is_empty() {
-            builder = builder.header("Last-Event-ID", &self.last_event_id);
-        }
-
-        let resp = builder
-            .send()
-            .await
-            .map_err(|e| HueError::Transport(format!("eventstream {url}: {e}")))?;
-        if !resp.status().is_success() {
-            return Err(HueError::Transport(format!(
-                "eventstream HTTP {}",
-                resp.status().as_u16()
-            )));
-        }
-
-        let mut stream = resp.bytes_stream();
-        let mut lines = LineBuffer::default();
-        let mut parser = EventStreamParser::default();
-        let mut last_id = self.last_event_id.clone();
-
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| HueError::Transport(format!("stream read: {e}")))?;
-            for raw in lines.push(chunk.as_ref()) {
-                let parsed = parse_sse_line(&raw);
-                if let SseLine::Id(id) = &parsed {
-                    last_id.clone_from(id);
-                }
-                for event in parser.feed(parsed) {
-                    if tx.send(event).await.is_err() {
-                        // Receiver dropped — stop reading this connection.
-                        return Ok(last_id);
-                    }
+        let mut stream = OpenStream::open(&self.transport, &self.last_event_id).await?;
+        while let Some(events) = stream.next().await? {
+            for event in events {
+                if tx.send(event).await.is_err() {
+                    // Receiver dropped — stop reading this connection.
+                    return Ok(stream.last_event_id().to_owned());
                 }
             }
         }
-        if !parser.last_event_id().is_empty() {
-            last_id = parser.last_event_id().to_string();
-        }
-        Ok(last_id)
+        Ok(stream.last_event_id().to_owned())
     }
 
     /// Spawn the reconnect loop on the tokio runtime. Returns a receiver of
@@ -195,6 +245,18 @@ mod tests {
     fn line_buffer_strips_trailing_cr() {
         let mut lb = LineBuffer::default();
         assert_eq!(lb.push(b"event: add\r\n"), vec!["event: add".to_string()]);
+    }
+
+    #[test]
+    fn line_buffer_keeps_a_letter_that_comes_in_two_pieces() {
+        let mut lb = LineBuffer::default();
+        let line = "data: Küche\n".as_bytes();
+        // Between the two bytes of the `ü`.
+        let (first, second) = line.split_at(8);
+        assert_eq!(lb.push(first), Vec::<String>::new());
+        assert_eq!(lb.pending(), 8);
+        assert_eq!(lb.push(second), vec!["data: Küche".to_string()]);
+        assert_eq!(lb.pending(), 0);
     }
 
     #[tokio::test]

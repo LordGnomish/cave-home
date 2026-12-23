@@ -92,6 +92,10 @@ async fn one_more_than_there_is_room_for_has_the_place_of_the_next_one_that_is_a
     assert_eq!(next.rest().await?, "");
     drop(next);
     assert_eq!(waiting.answer().await?.status, 404);
+    // With room for others nobody has to go any more.
+    drop(clients);
+    let mut another = connected(&hub, computer(4), 1).await?.remove(0);
+    is_served(&mut another).await?;
 
     // The person at the hub is told, and not each time.
     let lines = hub.lines.all();

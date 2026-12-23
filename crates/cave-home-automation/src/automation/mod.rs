@@ -8,6 +8,7 @@
 pub mod conditions;
 pub mod engine;
 pub mod triggers;
+pub(crate) mod watch;
 
 pub use conditions::Condition;
 pub use engine::{Automation, AutomationConfig, AutomationEngine, AutomationHandle};
@@ -15,3 +16,6 @@ pub use triggers::Trigger;
 
 // Re-export script Action so the prelude is complete.
 pub use crate::script::Action;
+
+// What a trigger and a condition name.
+pub use crate::clock::Weekday;

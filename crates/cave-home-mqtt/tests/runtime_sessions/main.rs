@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sessions of devices over real sockets: how many messages are under way
 //! to a client, what it is sent when it comes back, what is kept for it and
-//! for how long. Compiled only with `--features runtime`.
+//! for how long; and how many retained messages are kept. Compiled only with
+//! `--features runtime`.
 //!
 //! Every test with a [`Version`] runs for both. "5.0" is the OASIS Standard
 //! "MQTT Version 5.0" (7 March 2019), "3.1.1" the OASIS Standard "MQTT Version
@@ -12,8 +13,10 @@
 mod ending;
 mod log;
 mod message_expiry;
+mod retained;
 mod under_way;
 mod waiting;
+mod will_checked;
 mod will_delay;
 
 use cave_home_mqtt::broker::auth::Authenticator;
@@ -198,21 +201,9 @@ impl Home {
         Ok(())
     }
 
-    /// A network connection on which `connect` has been accepted, and whether
-    /// the CONNACK says that the session was there (Session Present, 5.0
-    /// §3.2.2.1.1, 3.1.1 §3.2.2.2).
+    /// [`accepted`], for the server of this home.
     async fn accepted(&self, connect: &[u8]) -> Result<(Device, bool), TestError> {
-        let stream = TcpStream::connect(self.address).await?;
-        stream.set_nodelay(true)?;
-        let mut device = Device(BufReader::new(stream));
-        device.send(connect).await?;
-        let connack = device.next().await?;
-        // The flags are the third byte, the code that accepts the connection
-        // the fourth.
-        match connack.as_deref() {
-            Some([0x20, _, session_present, 0x00, ..]) => Ok((device, *session_present == 1)),
-            other => Err(format!("expected a CONNACK that accepts, got {other:02x?}").into()),
-        }
+        accepted(self.address, connect).await
     }
 
     /// The device `client_id` connects for the first time, and subscribes to
@@ -235,6 +226,23 @@ impl Home {
         let (device, session_present) = self.accepted(&version.connect(client_id)).await?;
         assert!(session_present, "{version:?}");
         Ok(device)
+    }
+}
+
+/// A network connection to `server` on which `connect` has been accepted, and
+/// whether the CONNACK says that the session was there (Session Present, 5.0
+/// §3.2.2.1.1, 3.1.1 §3.2.2.2).
+async fn accepted(server: SocketAddr, connect: &[u8]) -> Result<(Device, bool), TestError> {
+    let stream = TcpStream::connect(server).await?;
+    stream.set_nodelay(true)?;
+    let mut device = Device(BufReader::new(stream));
+    device.send(connect).await?;
+    let connack = device.next().await?;
+    // The flags are the third byte, the code that accepts the connection the
+    // fourth.
+    match connack.as_deref() {
+        Some([0x20, _, session_present, 0x00, ..]) => Ok((device, *session_present == 1)),
+        other => Err(format!("expected a CONNACK that accepts, got {other:02x?}").into()),
     }
 }
 
