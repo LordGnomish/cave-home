@@ -627,6 +627,33 @@ mod tests {
         Ok(())
     }
 
+    /// The clock of a small computer is not set until it has the internet.
+    #[tokio::test]
+    async fn a_month_does_not_go_by_with_the_clock_being_set()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-month-{}", std::process::id()));
+        let mesh = mesh(&folder)?;
+        let now = super::super::seconds();
+        let gone = |address| {
+            mesh.inner
+                .with(|state| state.gone.get(&Eui64(address)).copied())
+        };
+        mesh.inner.with(|state| {
+            state.gone.insert(Eui64(1), Some(60));
+            state.gone.insert(Eui64(2), Some(now - 31 * 24 * 3600));
+            state.gone.insert(Eui64(3), None);
+        });
+        let is_gone = [1, 2, 3].map(|address| mesh.is_gone(Eui64(address)));
+        assert_eq!(is_gone, [false, true, true]);
+        mesh.inner.with(super::super::State::count_from_now);
+        assert!(gone(1).flatten().is_some_and(|since| since >= now));
+        assert_eq!(gone(2).flatten(), Some(now - 31 * 24 * 3600));
+        assert_eq!(gone(3), Some(None));
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
     /// It has joined, and has not said what it is for a day.
     #[tokio::test]
     async fn one_that_never_says_what_it_is_is_forgotten() -> Result<(), Box<dyn std::error::Error>>

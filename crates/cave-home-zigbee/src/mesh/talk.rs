@@ -420,10 +420,8 @@ impl Inner {
     }
 
     /// Try to send `letter` once. Returns whether it has arrived.
-    pub async fn tell_once(&self, address: Eui64, letter: &Letter<'_>) -> bool {
-        let short = self.with_known(address, |known| known.device.short);
-        let ncp = self.ncp.borrow().clone();
-        let (Some(short), Some(ncp)) = (short, ncp) else {
+    pub async fn tell_once(&self, short: u16, letter: &Letter<'_>) -> bool {
+        let Some(ncp) = self.ncp.borrow().clone() else {
             return false;
         };
         if short == NOWHERE {

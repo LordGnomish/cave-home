@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
 use tokio::sync::mpsc::Receiver;
+use tokio::sync::oneshot;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
 use super::device::NOWHERE;
@@ -442,6 +443,7 @@ impl Inner {
         };
         let silent = self.with(|state| {
             state.forget_silent(now);
+            state.count_from_now();
             let is_gone = |known: &Known| {
                 known.device.is_sleepy()
                     && known.available
@@ -522,8 +524,11 @@ impl Inner {
             return;
         }
         if update == DeviceUpdate::Join {
-            // Somebody has let it in.
-            self.with(|state| state.removed.remove(&address));
+            // Somebody has let it in, also one that was removed before.
+            self.with(|state| {
+                state.removed.remove(&address);
+                state.gone.remove(&address);
+            });
         }
         self.at(address, short);
         if update == DeviceUpdate::SecuredRejoin {
@@ -550,12 +555,21 @@ impl Inner {
 
     /// The device `address` has the address `short` now. Returns whether it is
     /// one to listen to.
-    pub fn at(&self, address: Eui64, short: u16) -> bool {
+    ///
+    /// One that somebody has removed is not, until it is added again. It may
+    /// have had no power when it was told to leave, so it is told once more.
+    pub fn at(self: &Arc<Self>, address: Eui64, short: u16) -> bool {
+        let mut is_to_leave = false;
         let is_news = self.with(|state| {
             let now = Instant::now();
             let is_over = |at: &Instant| now.saturating_duration_since(*at) >= FAREWELL;
             state.removed.retain(|_, at| !is_over(at));
             if state.hub == Some(address) || state.removed.contains_key(&address) {
+                return None;
+            }
+            if state.gone.get(&address) == Some(&None) {
+                state.removed.insert(address, now);
+                is_to_leave = true;
                 return None;
             }
             let State {
@@ -585,6 +599,12 @@ impl Inner {
             }
             Some(is_new || before != short)
         });
+        if is_to_leave {
+            let inner = self.clone();
+            self.spawn(async move {
+                inner.see_off(address, short).await;
+            });
+        }
         if is_news == Some(true) {
             self.changed.notify_one();
         }
@@ -801,7 +821,8 @@ impl Inner {
         self.spawn(async move { inner.reply(short, aps, &answer).await });
     }
 
-    /// Let devices join, with the code of one of them or without.
+    /// Let devices join, with the code of one of them or without. If nobody
+    /// waits for the end of this any more, nobody joins.
     pub async fn open(
         self: &Arc<Self>,
         time: Duration,
@@ -812,8 +833,44 @@ impl Inner {
             return Err(MeshError::Duration);
         }
         let ncp = self.ncp.borrow().clone().ok_or(MeshError::NotReady)?;
-        let decision = if let Some((address, code)) = code {
-            match ncp.allow_with_key(address.0, &code.link_key()).await {
+        let number = self.with(|state| {
+            state.opened += 1;
+            state.open = Some(state.opened);
+            state.opened
+        });
+        let key = code.map(|(address, code)| (address, code.link_key()));
+        let (tell, told) = oneshot::channel();
+        let inner = self.clone();
+        // What has been begun at the stick is not left half done.
+        self.spawn(async move {
+            let opened = inner.open_now(&ncp, number, seconds, key).await;
+            let is_open = opened.is_ok();
+            if tell.send(opened).is_ok() && is_open {
+                sleep(time).await;
+            }
+            if let Err(error) = inner.close(Some(number)).await {
+                // The stick and the routers count the time themselves, and a
+                // stick that is started again lets nobody join.
+                tracing::debug!(target: "cave_home_zigbee", "{error}");
+            }
+        });
+        told.await.unwrap_or(Err(MeshError::NotReady))
+    }
+
+    async fn open_now(
+        &self,
+        ncp: &Ncp,
+        number: u64,
+        seconds: u8,
+        key: Option<(Eui64, [u8; 16])>,
+    ) -> Result<(), MeshError> {
+        let _turn = self.door.lock().await;
+        if self.with(|state| state.open != Some(number)) {
+            // Somebody has closed it, or opened it anew.
+            return Err(MeshError::NotReady);
+        }
+        let decision = if let Some((address, key)) = key {
+            match ncp.allow_with_key(address.0, &key).await {
                 Err(NcpError::Unknown(_)) => return Err(MeshError::CodeNotPossible),
                 done => done?,
             }
@@ -822,30 +879,23 @@ impl Inner {
             policy::JOINS
         };
         ncp.set_policy(policy::TRUST_CENTER, decision).await?;
-        let number = self.with(|state| {
-            state.opened += 1;
-            state.open = Some(state.opened);
-            state.opened
-        });
-        let opened = self.let_join(&ncp, seconds).await;
-        let inner = self.clone();
-        let time = if opened.is_ok() { time } else { Duration::ZERO };
-        self.spawn(async move {
-            sleep(time).await;
-            if let Err(error) = inner.close(Some(number)).await {
-                // The stick and the routers count the time themselves, and a
-                // stick that is started again lets nobody join.
-                tracing::debug!(target: "cave_home_zigbee", "{error}");
-            }
-        });
-        opened
+        self.let_join(ncp, seconds).await
     }
 
     /// Let nobody join any more, unless somebody has opened the network again
     /// after the time with `number`.
     pub async fn close(&self, number: Option<u64>) -> Result<(), MeshError> {
+        if number.is_none() {
+            // Whoever is about to open it need not.
+            self.with(|state| state.open = None);
+        }
+        let _turn = self.door.lock().await;
         let is_over = self.with(|state| {
-            let is_over = number.is_none() || state.open == number;
+            let is_over = if number.is_none() {
+                state.open.is_none()
+            } else {
+                state.open == number
+            };
             if is_over {
                 state.open = None;
             }
@@ -879,10 +929,9 @@ impl Inner {
         Ok(())
     }
 
-    pub async fn remove(&self, address: Eui64) -> Result<bool, MeshError> {
-        if self.with_known(address, |_| ()).is_none() {
-            return Err(MeshError::NoDevice);
-        }
+    /// Tell the device `address`, which is at `short`, to leave. Returns whether
+    /// it has heard that.
+    async fn see_off(&self, address: Eui64, short: u16) -> bool {
         let message = |sequence, _: u16| zdo::leave(sequence, address);
         let letter = super::talk::Letter {
             endpoint: 0,
@@ -890,15 +939,24 @@ impl Inner {
             cluster: zdo::cluster::MGMT_LEAVE,
             message: &message,
         };
-        let told = self.tell_once(address, &letter).await;
+        self.tell_once(short, &letter).await
+    }
+
+    pub async fn remove(&self, address: Eui64) -> Result<bool, MeshError> {
+        if self.with_known(address, |_| ()).is_none() {
+            return Err(MeshError::NoDevice);
+        }
+        let short = self.with_known(address, |known| known.device.short);
+        let told = match short {
+            Some(short) => self.see_off(address, short).await,
+            None => false,
+        };
         self.with(|state| {
             if let Some(known) = state.devices.remove(&address) {
                 let short = known.device.short;
                 state.shorts.remove(&short);
                 state.removed.insert(address, Instant::now());
-                if known.is_ready() {
-                    state.gone.insert(address, None);
-                }
+                state.gone.insert(address, None);
                 state.tell(&MeshEvent::Removed(address));
             }
         });

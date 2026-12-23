@@ -292,6 +292,8 @@ struct Inner {
     is_agreed: AtomicBool,
     /// Told when the stick is to be tried again at once.
     hurry: Notify,
+    /// Held by whoever tells the stick to let devices join, or not to.
+    door: tokio::sync::Mutex<()>,
     lanes: Lanes,
     /// Held by whoever writes to the data folder.
     disk: Arc<tokio::sync::Mutex<()>>,
@@ -428,6 +430,17 @@ impl State {
         self.tell(&MeshEvent::NewNetwork);
     }
 
+    /// Have the month of a lost device begin now, if it had begun by a clock that
+    /// was not set, and that is set by now.
+    fn count_from_now(&mut self) {
+        let now = seconds();
+        for since in self.gone.values_mut().flatten() {
+            if *since < SET && now >= SET {
+                *since = now;
+            }
+        }
+    }
+
     /// Forget those that have joined and never said what they are: after a day,
     /// and the oldest if there are too many. Nobody has seen them, and one that
     /// says something later is a new one.
@@ -482,12 +495,7 @@ impl Mesh {
         let mut state = State::default();
         let kept = folder.devices()?;
         state.gone = kept.gone;
-        for since in state.gone.values_mut().flatten() {
-            // By a clock that had not been set yet. It counts from now on.
-            if *since < SET {
-                *since = seconds();
-            }
-        }
+        state.count_from_now();
         for device in kept.devices {
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
@@ -506,6 +514,7 @@ impl Mesh {
             is_in_the_way: AtomicBool::new(false),
             is_agreed: AtomicBool::new(false),
             hurry: Notify::new(),
+            door: tokio::sync::Mutex::default(),
             lanes: Lanes::default(),
             disk: Arc::default(),
             changed: Notify::new(),
@@ -545,6 +554,20 @@ impl Mesh {
     #[must_use]
     pub fn devices(&self) -> Vec<(Device, bool)> {
         self.inner.with(|state| state.ready())
+    }
+
+    /// The devices that have joined and have not told yet what they are, in the
+    /// order of their addresses.
+    #[must_use]
+    pub fn newcomers(&self) -> Vec<Eui64> {
+        let is_new = |known: &Known| !known.is_ready() && !known.device.left;
+        let mut found: Vec<_> = self
+            .inner
+            .with(|state| addresses(state, is_new))
+            .into_iter()
+            .collect();
+        found.sort_unstable();
+        found
     }
 
     /// The devices as [`devices`](Self::devices) has them, and everything that
@@ -671,6 +694,8 @@ impl Mesh {
         self.inner.with(|state| match state.gone.get(&address) {
             None => false,
             Some(None) => true,
+            // The clock was not set then, and nobody knows how long that is ago.
+            Some(Some(since)) if *since < SET => false,
             Some(Some(since)) => seconds().saturating_sub(*since) >= MONTH,
         })
     }
