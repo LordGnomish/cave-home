@@ -1,4 +1,138 @@
 //! What a listener does after an error of `accept`.
+//!
+//! Most of these errors pass by themselves, and a home has to keep running
+//! through them. accept(2) says what each of them is about, and that decides
+//! what the listener does ([`after`]):
+//!
+//! | the error is about | errors | the listener |
+//! |---|---|---|
+//! | one connection, and is gone together with it | ECONNABORTED; EINTR; the "already-pending network errors on the new socket": ENETDOWN, EPROTO, ENOPROTOOPT, EHOSTDOWN, ENONET, EHOSTUNREACH, ENETUNREACH, and those TCP itself has for a connection, ECONNRESET and ETIMEDOUT | accepts again at once |
+//! | the listening socket | EBADF, EFAULT, EINVAL, ENOTSOCK, EOPNOTSUPP | ends with the error |
+//! | something else: there is no file descriptor (EMFILE, ENFILE), no buffer or no memory (ENOBUFS, ENOMEM) at the moment, a firewall rule (EPERM), whatever is not known | accepts again after a pause |
+//!
+//! The list that has to be complete is that of the errors that end a
+//! listener; what is not on it passes. It is that way round because
+//! accept(2) leaves the other list open ("Various Linux kernels can return
+//! other errors"), and because the two possible mistakes differ in weight:
+//! an error that is wrongly taken to pass costs an attempt a second, one
+//! that is wrongly taken to be the end costs a home its listener. What is
+//! not known to belong to one connection is waited out, so that an error
+//! that stays does not keep the listener busy.
+//!
+//! EOPNOTSUPP is on accept(2)'s list of network errors as well. A socket
+//! that is no stream socket returns it every time, so it ends the listener.
+
+use std::future::Future;
+use std::io;
+use std::time::Duration;
+use tokio::time::sleep;
+
+/// The numbers of the errors on Linux (errno(3)), the system a hub runs on
+/// (Charter §6.2); x86-64 and 64-bit ARM have the same. The standard library
+/// has an [`io::ErrorKind`] for some of them, and none for EBADF or ENOTSOCK.
+mod errno {
+    pub(super) const EINTR: i32 = 4;
+    pub(super) const EBADF: i32 = 9;
+    pub(super) const EFAULT: i32 = 14;
+    pub(super) const EINVAL: i32 = 22;
+    pub(super) const ENONET: i32 = 64;
+    pub(super) const EPROTO: i32 = 71;
+    pub(super) const ENOTSOCK: i32 = 88;
+    pub(super) const ENOPROTOOPT: i32 = 92;
+    pub(super) const EOPNOTSUPP: i32 = 95;
+    pub(super) const ENETDOWN: i32 = 100;
+    pub(super) const ENETUNREACH: i32 = 101;
+    pub(super) const ECONNABORTED: i32 = 103;
+    pub(super) const ECONNRESET: i32 = 104;
+    pub(super) const ETIMEDOUT: i32 = 110;
+    pub(super) const EHOSTDOWN: i32 = 112;
+    pub(super) const EHOSTUNREACH: i32 = 113;
+}
+
+/// The pause after the first error that is waited out. Each further one is
+/// twice as long as the one before, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_millis(10);
+
+/// The longest pause between two attempts.
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
+
+/// What a listener does after an error of `accept`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// It accepts again at once.
+    AtOnce,
+    /// It accepts again after a pause.
+    AfterAPause,
+    /// It ends with the error.
+    End,
+}
+
+/// What a listener does after `error`: the table at the top of this module.
+///
+/// An error without a number does not come from the system. Tokio returns
+/// one when the runtime the listener belongs to is gone, and that does not
+/// pass.
+fn after(error: &io::Error) -> Next {
+    use errno::{
+        EBADF, ECONNABORTED, ECONNRESET, EFAULT, EHOSTDOWN, EHOSTUNREACH, EINTR, EINVAL, ENETDOWN,
+        ENETUNREACH, ENONET, ENOPROTOOPT, ENOTSOCK, EOPNOTSUPP, EPROTO, ETIMEDOUT,
+    };
+    match error.raw_os_error() {
+        None | Some(EBADF | EFAULT | EINVAL | ENOTSOCK | EOPNOTSUPP) => Next::End,
+        Some(
+            ECONNABORTED | EINTR | ENETDOWN | EPROTO | ENOPROTOOPT | EHOSTDOWN | ENONET
+            | EHOSTUNREACH | ENETUNREACH | ECONNRESET | ETIMEDOUT,
+        ) => Next::AtOnce,
+        Some(_) => Next::AfterAPause,
+    }
+}
+
+/// The next connection of a listener, or `None` as soon as `stop` resolves,
+/// in the middle of a pause as well. `accept` is the `accept` of the
+/// listener; it is called again after every error that passes.
+///
+/// The pauses begin short with every call, that is, after every connection.
+/// Connections that arrive during a pause wait at the system, in the queue
+/// of the listening socket (listen(2)).
+///
+/// # Errors
+/// The error that ends the listener ([`Next::End`]).
+pub(super) async fn next_connection<C, A, F, S>(accept: A, stop: S) -> io::Result<Option<C>>
+where
+    A: FnMut() -> F,
+    F: Future<Output = io::Result<C>>,
+    S: Future<Output = ()>,
+{
+    tokio::select! {
+        biased;
+        () = stop => Ok(None),
+        connection = accept_until_one(accept) => connection.map(Some),
+    }
+}
+
+/// Call `accept` until there is a connection or an error that ends the
+/// listener.
+async fn accept_until_one<C, A, F>(mut accept: A) -> io::Result<C>
+where
+    A: FnMut() -> F,
+    F: Future<Output = io::Result<C>>,
+{
+    let mut pause = FIRST_PAUSE;
+    loop {
+        let error = match accept().await {
+            Ok(connection) => return Ok(connection),
+            Err(error) => error,
+        };
+        match after(&error) {
+            Next::AtOnce => {}
+            Next::AfterAPause => {
+                sleep(pause).await;
+                pause = LONGEST_PAUSE.min(pause * 2);
+            }
+            Next::End => return Err(error),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -10,7 +144,7 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::fs::File;
-    use std::future::pending;
+    use std::future::{Future, pending};
     use std::io;
     use std::net::{TcpListener, TcpStream, UdpSocket};
     use std::os::fd::OwnedFd;
@@ -159,12 +293,14 @@ mod tests {
             results.push_back(Ok(connection));
         }
 
-        async fn accept(&self) -> io::Result<u8> {
+        fn accept(&self) -> impl Future<Output = io::Result<u8>> {
             self.calls.borrow_mut().push(Instant::now());
             let result = self.results.borrow_mut().pop_front();
-            match result {
-                Some(result) => result,
-                None => pending().await,
+            async {
+                match result {
+                    Some(result) => result,
+                    None => pending().await,
+                }
             }
         }
 

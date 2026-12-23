@@ -28,6 +28,9 @@
 //! and a half times its Keep Alive pass without a control packet is closed
 //! as a client whose connection is lost. The broker core has no clock.
 //!
+//! A listener goes on after an error of `accept` that passes, and ends when
+//! its listening socket cannot be used ([`accept`]).
+//!
 //! [`Server::stop`] ends all of it: the listeners, the connections and
 //! their tasks.
 
@@ -45,6 +48,7 @@ use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
+use accept::next_connection;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use outbox::{Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
@@ -853,8 +857,31 @@ impl Limits {
 }
 
 /// The broker server. Owns shared state; each `serve_*` accept loop runs
-/// until its listener errors or the server is [stopped](Self::stop),
-/// spawning a task per connection.
+/// until the server is [stopped](Self::stop) or its listening socket cannot
+/// be used, spawning a task per connection.
+///
+/// # What ends a listener
+///
+/// Two things end a `serve_*` call: the server is [stopped](Self::stop), or
+/// `accept` returns an error that says that the listening socket itself
+/// cannot be used. Of the errors accept(2) lists these are EBADF, EFAULT,
+/// EINVAL, ENOTSOCK and EOPNOTSUPP; an error that does not come from the
+/// system, because the runtime the listener belongs to is gone, is another
+/// one.
+///
+/// No other error of `accept` ends it. After one that belongs to a single
+/// connection, one that was aborted before it was accepted for example, the
+/// next connection is accepted at once. When there is no file descriptor, no
+/// buffer or no memory for a connection at the moment (EMFILE, ENFILE,
+/// ENOBUFS, ENOMEM), and after an error that is not known, the listener waits
+/// before it tries again: 10 milliseconds at first, twice as long each time
+/// up to a second, and 10 milliseconds again once a connection has been
+/// accepted. The connections that are open are served in the meantime, new
+/// ones wait at the system, and a stop is not held up. What a connection
+/// does once it has been accepted, a TLS handshake that fails among it, ends
+/// that connection only.
+///
+/// The server has no log and does not report that a listener waits.
 ///
 /// # Keep Alive
 ///
@@ -1115,11 +1142,16 @@ impl Server {
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
-    /// server is [stopped](Self::stop).
+    /// server is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)).
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener. The
-    /// connections that are open then stay open.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_tcp(&self, listener: TcpListener) -> io::Result<()> {
         self.accept_each(listener, |hub, sock, limits, deadline| async move {
             let _ = sock.set_nodelay(true);
@@ -1129,11 +1161,17 @@ impl Server {
     }
 
     /// Accept MQTT-over-TLS connections (default port 8883) until the server
-    /// is [stopped](Self::stop).
+    /// is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)). Neither does a TLS handshake
+    /// that fails; it ends its own connection.
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener. The
-    /// connections that are open then stay open.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_tls(&self, listener: TcpListener, acceptor: TlsAcceptor) -> io::Result<()> {
         self.accept_each(listener, |hub, sock, limits, deadline| {
             let acceptor = acceptor.clone();
@@ -1152,17 +1190,24 @@ impl Server {
     }
 
     /// Accept MQTT-over-WebSocket connections (default port 8083) until the
-    /// server is [stopped](Self::stop).
+    /// server is [stopped](Self::stop) or the listening socket cannot be used.
+    ///
+    /// Errors of `accept` that pass do not end the call: those of a single
+    /// connection, and those that say that there is no room for another
+    /// connection at the moment, which are waited out ([what ends a
+    /// listener](Self#what-ends-a-listener)). Neither does a WebSocket
+    /// upgrade that fails; it ends its own connection.
     ///
     /// # Errors
-    /// Returns the first fatal `accept` error from the listener. The
-    /// connections that are open then stay open.
+    /// The error of `accept` that says that the listening socket cannot be
+    /// used. The connections that are open then stay open.
     pub async fn serve_ws(&self, listener: TcpListener) -> io::Result<()> {
         self.accept_each(listener, ws::serve_ws).await
     }
 
     /// The accept loop of every listener: `serve` each connection in a task
-    /// of its own, until the server is told to stop.
+    /// of its own, until the server is told to stop or the listening socket
+    /// cannot be used.
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
         S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F,
@@ -1172,12 +1217,9 @@ impl Server {
         // Dropped before `running`, so that the port is free once nothing
         // runs any more.
         let listener = listener;
-        loop {
-            let (sock, _peer) = tokio::select! {
-                biased;
-                () = running.0.stopping() => return Ok(()),
-                accepted = listener.accept() => accepted?,
-            };
+        while let Some((sock, _peer)) =
+            next_connection(|| listener.accept(), running.0.stopping()).await?
+        {
             let deadline = self.limits.connect_deadline();
             let connection = serve(self.hub.clone(), sock, self.limits, deadline);
             let running = Running::new(&self.hub);
@@ -1186,6 +1228,7 @@ impl Server {
                 drop(running);
             });
         }
+        Ok(())
     }
 
     /// Stop the server: close its listeners and all of its connections, and
