@@ -504,6 +504,7 @@ mod tests {
         }
         assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
         assert_eq!(sandboxes(&runtime).await?, 0);
+        assert!(runtime.started().is_empty());
         Ok(())
     }
 }
