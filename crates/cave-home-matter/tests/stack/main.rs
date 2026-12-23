@@ -4,12 +4,14 @@
 //! connectedhomeip v1.3.0.0 (Apache-2.0). Every test names its source.
 
 mod attestation;
+mod case;
 mod certificates;
 mod codes;
 mod crypto;
 #[path = "../common/factory.rs"]
 mod factory;
 mod messages;
+mod pase;
 mod spake2p;
 mod tlv;
 
