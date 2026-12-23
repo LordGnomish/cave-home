@@ -3,6 +3,9 @@
 
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
+use super::writer::Writer;
+use crate::store::History;
+use std::sync::Arc;
 
 const SECOND: i64 = 1_000;
 const MINUTE: i64 = 60 * SECOND;
@@ -76,12 +79,40 @@ fn a_clock_that_was_ahead_moves_back() {
     assert!(!dating.may_forget(30 * DAY));
 }
 
+#[test]
+fn what_happened_later_is_later_whatever_the_clock_does() -> Result<(), Box<dyn std::error::Error>>
+{
+    let folder =
+        std::env::temp_dir().join(format!("cave-home-history-order-{}", std::process::id()));
+    let settings = crate::store::Settings {
+        keep_free: 0,
+        ..crate::store::Settings::default()
+    };
+    let history = Arc::new(History::open(&folder, &settings)?);
+    let inbox = Arc::new(Inbox::new(10));
+    let mut writer = Writer::new(history.clone(), inbox.clone(), Arc::default());
+    let now = super::steady();
+    for (steady, state) in [(now, "on"), (now, "off"), (now - 50, "open")] {
+        inbox.put(Report {
+            steady,
+            ..report("light.hall", state)
+        });
+    }
+    let saved = writer.write();
+    let states = history.states(&["light.hall"], 0, i64::MAX).remove(0);
+    std::fs::remove_dir_all(&folder)?;
+    saved?;
+    let states: Vec<_> = states.changes.iter().map(|s| s.value.to_string()).collect();
+    assert_eq!(states, ["on", "off", "open"]);
+    Ok(())
+}
+
 fn report(id: &str, state: &str) -> Report {
     Report {
         entity_id: id.into(),
         steady: 0,
         state: Some(state.into()),
-        description: std::sync::Arc::default(),
+        description: Arc::default(),
     }
 }
 

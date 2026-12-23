@@ -205,6 +205,12 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
             }
         }
     }
+    compare_days(history, model, now)
+}
+
+/// Compare the averages of the days up to `now`.
+fn compare_days(history: &History, model: &Model, now: i64) -> TestResult {
+    let today = now.div_euclid(DAY);
     let utc = Zone::utc();
     for id in ["sensor.energy", "sensor.bath"] {
         let days = history.statistics(&[id], START, now, Period::Day, &utc);

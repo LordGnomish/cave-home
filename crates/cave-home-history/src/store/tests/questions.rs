@@ -320,8 +320,16 @@ fn what_comes_late_counts_in_the_averages() -> TestResult {
     // Later than that it is added to the averages of the time.
     history.record(&[change(id, START + DAY + 3 * FIVE_MINUTES, "50")]);
     history.tidy(now + 5 * DAY, true)?;
-    let later = mean(&history, 1).ok_or("no average")?;
-    assert!(later > 15.0 && later < 50.0, "{later}");
+    let from = START + DAY;
+    for _ in 0..2 {
+        let days = history.statistics(&[id], from, from + DAY, Period::Day, &Zone::utc());
+        let day = days[0].1.first().ok_or("no average")?;
+        // Between 50 and what was 20 for half a day and 10 for the other.
+        assert!((day.mean - 32.34).abs() < 0.1, "{}", day.mean);
+        assert_eq!(day.known_for, DAY);
+        history.know_until(now + 40 * DAY);
+        history.tidy(now + 40 * DAY, true)?;
+    }
     Ok(())
 }
 

@@ -114,13 +114,17 @@ impl History {
     /// made if it is missing, for its owner only.
     ///
     /// # Errors
-    /// The folder cannot be used, or a newer version of the program wrote
-    /// something in it. Nothing in it has been changed then.
+    /// The folder cannot be used, or somebody holds a history that is open in
+    /// it, or a newer version of the program wrote something in it. Nothing in
+    /// it has been changed then.
     pub fn open(data_dir: &Path, settings: &Settings) -> Result<Self, HistoryError> {
         let path = data_dir.join(FOLDER_NAME);
-        let disk = Folder::open(&path).map_err(|reason| HistoryError::Folder {
-            folder: path.clone(),
-            reason,
+        let disk = Folder::open(&path).map_err(|reason| {
+            let folder = path.clone();
+            match reason.kind() {
+                io::ErrorKind::WouldBlock => HistoryError::InUse { folder },
+                _ => HistoryError::Folder { folder, reason },
+            }
         })?;
         Self::on(Arc::new(disk), settings, Sizes::default()).map_err(|error| match error {
             Unreadable::Newer => HistoryError::Newer { folder: path },

@@ -321,3 +321,18 @@ async fn a_folder_that_cannot_be_used_is_said_in_a_sentence() -> TestResult {
     home.stop().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_program_writes_to_a_history() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let refused = scratch.record(&home).err().ok_or("it has started")?;
+    let refused = refused.downcast::<HistoryError>()?;
+    assert!(matches!(*refused, HistoryError::InUse { .. }), "{refused}");
+    recorder.stop().await?;
+    let recorder = scratch.record(&home)?;
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}

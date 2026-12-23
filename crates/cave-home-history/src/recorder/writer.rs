@@ -115,7 +115,7 @@ impl Writer {
     }
 
     /// Write down what has come since the last time.
-    fn write(&mut self) -> io::Result<()> {
+    pub fn write(&mut self) -> io::Result<()> {
         if let Some(by) = self.dating.look(wall(), steady()) {
             self.history.shift(by);
             for known in self

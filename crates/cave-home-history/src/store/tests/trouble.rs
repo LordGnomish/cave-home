@@ -209,6 +209,9 @@ fn damage(whole: &TestDisk, name: &str, model: &Model) -> TestResult {
             let is_there = disk.names().iter().any(|name| name == &aside);
             assert!(is_there, "{aside}: {:?}", disk.names());
         }
+        // It never just goes.
+        let is_kept = |known: &String| known == name || known == &aside;
+        assert!(disk.names().iter().any(is_kept), "{name} {round}");
         // From then on it is as if it was not there.
         drop(history);
         let names = disk.names().len();
@@ -534,6 +537,70 @@ fn files_are_put_together_only_where_there_is_much_more_room() -> TestResult {
     disk.set_room(None);
     history.tidy(START + HOUR, true)?;
     assert_eq!(details(&disk), 1);
+    Ok(())
+}
+
+#[test]
+fn a_log_that_is_damaged_in_its_middle_is_set_aside_when_its_content_is_elsewhere() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    for (at, state) in [(0, "on"), (1, "off"), (2, "on")] {
+        history.record(&[change("light.hall", START + at, state)]);
+        history.save()?;
+    }
+    drop(history);
+    let name = disk.names().pop().ok_or("no log")?;
+    let mut content = disk.content(&name).ok_or("no content")?;
+    // The second record begins with the second mark.
+    let marks = content.windows(2).enumerate();
+    let mut marks = marks.filter(|(_, mark)| *mark == [0xCA, 0x5E]);
+    let (at, _) = marks.nth(1).ok_or("no second record")?;
+    drop(marks);
+    content[at + 8] ^= 1;
+    disk.put(&name, &content);
+    let history = open(&disk)?;
+    for _ in 0..2 {
+        let states = history.states(&["light.hall"], START, START + DAY);
+        let times = states[0].changes.iter().map(|s| s.at - START);
+        assert_eq!(times.collect::<Vec<_>>(), [0, 2]);
+        history.tidy(START + DAY + HOUR, true)?;
+    }
+    assert!(disk.names().contains(&format!("damaged-{name}")));
+    Ok(())
+}
+
+#[test]
+fn only_what_happened_since_the_start_moves_with_the_clock() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    history.record(&[change("light.hall", START, "on")]);
+    history.begin()?;
+    history.record(&[change("light.hall", START + 10, "off")]);
+    history.shift(1_000);
+    history.save()?;
+    let check = |history: &History| {
+        let states = history.states(&["light.hall"], START, START + DAY);
+        let times = states[0].changes.iter().map(|s| s.at - START);
+        assert_eq!(times.collect::<Vec<_>>(), [0, 1_010]);
+    };
+    check(&history);
+    drop(history);
+    check(&open(&disk)?);
+    Ok(())
+}
+
+#[test]
+fn nothing_goes_because_of_its_age_when_nobody_is_sure_of_the_time() -> TestResult {
+    let disk = TestDisk::default();
+    let mut model = Model::default();
+    let history = open(&disk)?;
+    days(&history, 0..3, &mut model)?;
+    let before = history.states(&["sensor.bath"], START, START + 3 * DAY);
+    history.tidy(START + 9_000 * DAY, false)?;
+    let states = || history.states(&["sensor.bath"], START, START + 3 * DAY);
+    assert_eq!(states(), before);
+    history.tidy(START + 9_000 * DAY, true)?;
+    assert!(states()[0].changes.is_empty());
     Ok(())
 }
 

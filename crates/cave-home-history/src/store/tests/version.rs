@@ -56,7 +56,7 @@ fn the_files_of_version_1_can_be_read() -> TestResult {
     }
     let kinds = ["log-", "detail-", "fiveminutes-", "hours-"];
     let is_there = |kind: &&str| FILES.iter().any(|(name, _)| name.starts_with(*kind));
-    assert!(kinds.iter().all(|kind| is_there(kind)));
+    assert!(kinds.iter().all(is_there));
     let mut model = Model::default();
     for change in days() {
         model.add(&change);

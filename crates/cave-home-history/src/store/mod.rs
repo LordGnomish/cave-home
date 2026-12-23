@@ -284,6 +284,12 @@ pub enum HistoryError {
         folder.display()
     )]
     Newer { folder: PathBuf },
+    /// The history is open already, in this program or in another one.
+    #[error(
+        "the history of your home in `{}` is in use — cave-home is running already",
+        folder.display()
+    )]
+    InUse { folder: PathBuf },
     /// The recorder has stopped, and what happened last is not on the disk.
     #[error(
         "the history of your home in `{}` could not be saved ({reason}) — what happened last is \

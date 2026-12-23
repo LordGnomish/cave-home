@@ -693,7 +693,12 @@ pub fn add_up(mut windows: Vec<Window>) -> Vec<Window> {
                 let mut sum = Sum::default();
                 sum.add(last);
                 sum.add(&window);
-                *last = sum.window(window.start).unwrap_or(window);
+                // It was not known for longer than there is time.
+                let covered = last.covered.max(window.covered);
+                *last = Window {
+                    covered,
+                    ..sum.window(window.start).unwrap_or(window)
+                };
             }
             _ => once.push(window),
         }

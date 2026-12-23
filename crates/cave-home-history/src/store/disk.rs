@@ -3,7 +3,7 @@
 //!
 //! It is a trait so that a test can have the power fail at every step.
 
-use rustix::fs::statvfs;
+use rustix::fs::{FlockOperation, flock, statvfs};
 use std::fmt::Debug;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Result};
@@ -42,10 +42,14 @@ pub trait Input: Debug + Send + Sync {
 #[derive(Debug)]
 pub struct Folder {
     path: PathBuf,
+    /// Held, and locked, for as long as the store is open.
+    folder: File,
 }
 
 impl Folder {
     /// The folder at `path`, which is made if it is missing.
+    ///
+    /// The error is [`ErrorKind::WouldBlock`] when another store has it open.
     pub fn open(path: &Path) -> Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(path)?;
         let mode = fs::metadata(path)?.permissions().mode();
@@ -56,7 +60,13 @@ impl Folder {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             File::open(parent)?.sync_all()?;
         }
-        Ok(Self { path: path.into() })
+        let folder = File::open(path)?;
+        // Two that write would remove each other's files.
+        flock(&folder, FlockOperation::NonBlockingLockExclusive)?;
+        Ok(Self {
+            path: path.into(),
+            folder,
+        })
     }
 }
 
@@ -99,7 +109,7 @@ impl Disk for Folder {
     }
 
     fn sync_folder(&self) -> Result<()> {
-        File::open(&self.path)?.sync_all()
+        self.folder.sync_all()
     }
 
     fn free(&self) -> Result<u64> {

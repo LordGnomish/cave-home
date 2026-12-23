@@ -191,7 +191,8 @@ impl Recorder {
     }
 
     /// The history, to ask it something. It can be asked for as long as
-    /// somebody holds it, also after the recorder has stopped.
+    /// somebody holds it, also after the recorder has stopped; until then no
+    /// other recorder can start in the same folder.
     #[must_use]
     pub fn history(&self) -> Arc<History> {
         self.history.clone()
@@ -237,9 +238,6 @@ fn read(event: &Event, leave_out: &LeaveOut) -> Option<Report> {
     }
     let new = event.data.get("new_state").filter(|new| !new.is_null());
     let attribute = |name: &str| new?.get("attributes")?.get(name);
-    if attribute(ATTR_RESTORED).is_some() {
-        return None;
-    }
     let state = match new {
         Some(new) => Some(new.get("state")?.as_str()?.into()),
         None => None,
