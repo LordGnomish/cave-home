@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `cave-home-portal` — the Portal dashboard view-model + layout engine
-//! (Charter §3 Lovelace-class dashboard; §6.3 grandma-friendly UX).
+//! `cave-home-portal` — the Portal dashboard: view-model, layout engine and
+//! pages (Charter §3 Lovelace-class dashboard; §6.3 grandma-friendly UX).
 //!
-//! This crate is the **pure UI model** behind the household dashboard: the
-//! navigation tree, the typed card model, the auto-dashboard generator, the
-//! raw-state → friendly-tile mapping, the Developer-view gate, and the theme /
-//! responsive model. It is std-only and depends on no other cave-home crate or
-//! network primitive, so it can be unit-tested in isolation and reused by both
-//! the Portal web app and the mobile companion.
+//! This crate is the **pure UI** of the household dashboard: the navigation
+//! tree, the typed card model, the auto-dashboard generator, the raw-state →
+//! friendly-tile mapping, the Developer-view gate, the theme / responsive
+//! model, and the pages made from all of it, as text. It is std-only and
+//! depends on no other cave-home crate or network primitive, so it can be
+//! unit-tested in isolation and reused by both the Portal web app and the
+//! mobile companion.
 //!
 //! # What lives here (Phase 1 MVP, real + tested)
 //! - [`area`] — Home → Areas (rooms) → Entities, the grandma-friendly
@@ -24,13 +25,18 @@
 //! - [`palette`] — the colours of the pages, readable with any accent colour.
 //! - [`label`] — the EN/DE/TR UI vocabulary, verified jargon-free.
 //! - [`words`] — the sentences of the pages in the same three languages.
+//! - [`page`] — the pages as HTML: the home, the sign-in, and the one for when
+//!   something went wrong.
+//! - [`live`] — the events that keep an open page up to date.
+//! - [`serving`] — what a server has to know to send all this: addresses, form
+//!   fields, headers, and the style sheet, colours, script and icon.
 //!
 //! # What is deferred (see `parity.manifest.toml` `[[unmapped]]`)
-//! The HTTP/WebSocket server, the REST API, the web frontend assets (HTML / JS /
-//! WASM), live state streaming, auth/session, the drag-and-drop editor's
-//! persistence, and the `cave-home-core` entity-state subscription are all
-//! network- or frontend-bound and land in Phase 1b. This crate is the model they
-//! all sit on top of.
+//! The server that sends the pages and the events, the check of a sign-in, the
+//! drag-and-drop editor with its persistence, and the subscription to the
+//! states of the home core are network- or storage-bound and land in Phase 1b.
+//! The pages of the Developer view, the voice assistant, energy and the camera
+//! have a model here and no HTML yet.
 //!
 //! # Example: a zero-config dashboard, gated for a resident
 //!
@@ -54,6 +60,45 @@
 //! let resident = dashboard.for_mode(ViewMode::resident(Surface::Portal));
 //! assert!(!resident.has_developer_content());
 //! ```
+//!
+//! # Example: its page
+//!
+//! ```
+//! use cave_home_portal::area::{Area, Domain, Entity, Home};
+//! use cave_home_portal::autogen::auto_dashboard;
+//! use cave_home_portal::label::Lang;
+//! use cave_home_portal::page::{DeviceSignIn, HomeView, Pages};
+//! use cave_home_portal::theme::Theme;
+//! use cave_home_portal::view_mode::ViewMode;
+//! use cave_home_portal::viewmodel::EntityState;
+//! use std::collections::HashMap;
+//!
+//! let mut home = Home::new();
+//! home.add_area(Area::new("living", "Salon", "sofa"));
+//! home.add_entity(Entity::new("light.l1", "Lamba", Domain::Light, Some("living")));
+//! let states = HashMap::from([("light.l1".to_string(), EntityState::on_off("on"))]);
+//!
+//! let pages = Pages {
+//!     theme: &Theme::default_in(Lang::Tr),
+//!     lang: Lang::Tr,
+//!     form_token: "from the server",
+//! };
+//! let html = pages.home(&HomeView {
+//!     home: &home,
+//!     dashboard: &auto_dashboard(&home, Lang::Tr),
+//!     states: &states,
+//!     mode: ViewMode::default(),
+//!     device_sign_in: DeviceSignIn {
+//!         address: "192.0.2.10",
+//!         name: "home",
+//!         password_file: "device-sign-in.txt",
+//!     },
+//! });
+//! assert!(html.contains("Lamba"));
+//! assert!(html.contains("Kapat"), "a lamp that is on can be switched off");
+//! ```
+//!
+//! `examples/page.rs` prints every page, to look at them in a browser.
 
 #![forbid(unsafe_code)]
 
@@ -63,11 +108,16 @@ pub mod card;
 pub mod cluster;
 pub mod dashboard;
 pub mod energy;
+mod html;
 pub mod hue;
+mod icon;
 pub mod jarvis;
 pub mod label;
+pub mod live;
 pub mod metrics;
+pub mod page;
 pub mod palette;
+pub mod serving;
 pub mod theme;
 pub mod unifi;
 pub mod view_mode;
@@ -86,6 +136,8 @@ pub use hue::{HueBridgeStatus, HueLightRow, HuePage, HueSceneChip};
 pub use jarvis::{Interaction, JarvisPage, MicStatus, UnderstoodBy};
 pub use label::{Lang, Phrase};
 pub use metrics::{MetricsPage, NodeUsageTile, WorkloadUsageTile};
+pub use page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+pub use palette::{Colour, Palette};
 pub use theme::{Breakpoint, Mode, Theme, ThemeError};
 pub use view_mode::{Surface, ViewMode};
 pub use viewmodel::{Action, ActionKind, EntityState, Tile, tile};

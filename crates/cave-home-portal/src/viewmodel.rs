@@ -79,18 +79,27 @@ impl EntityState {
     /// Whether there is something to show for a device of `domain`.
     ///
     /// A device that is reachable but has not reported is not "off", and a
-    /// lock not "unlocked": nobody knows. The home core says `unknown` for it
-    /// and `unavailable` for one that does not answer. A scene has nothing to
-    /// report, so it can be run without.
-    fn is_known(&self, domain: Domain) -> bool {
-        let state = self.state.to_ascii_lowercase();
+    /// lock not "unlocked": nobody knows. Where the tile shows a number, the
+    /// number is enough. A scene has nothing to report, so it can be run
+    /// without.
+    pub(crate) fn is_known(&self, domain: Domain) -> bool {
         self.available
-            && match state.as_str() {
-                "unavailable" => false,
-                "unknown" => domain == Domain::Scene,
-                "" => domain == Domain::Scene || !self.numbers.is_empty(),
-                _ => true,
+            && !self.state.eq_ignore_ascii_case("unavailable")
+            && match domain {
+                Domain::Scene => true,
+                Domain::Climate => self.number("current_temperature").is_some(),
+                Domain::Sensor => self.has_state() || self.number("value").is_some(),
+                Domain::Cover => self.has_state() || self.number("position").is_some(),
+                _ => self.has_state(),
             }
+    }
+
+    /// Whether the state token says anything. The home core says `unknown`
+    /// for a device that has not reported and `unavailable` for one that does
+    /// not answer.
+    pub(crate) fn has_state(&self) -> bool {
+        let nothing = ["", "unknown", "unavailable"];
+        !nothing.contains(&self.state.to_ascii_lowercase().as_str())
     }
 
     fn is_truthy(&self) -> bool {
@@ -129,6 +138,41 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
+    /// Every action, for exhaustive iteration.
+    pub const ALL: [Self; 7] = [
+        Self::TurnOn,
+        Self::TurnOff,
+        Self::Open,
+        Self::Close,
+        Self::Lock,
+        Self::Unlock,
+        Self::Run,
+    ];
+
+    /// The word for the action in a form. It is the same in every language and
+    /// is not shown to anybody.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::TurnOn => "turn_on",
+            Self::TurnOff => "turn_off",
+            Self::Open => "open",
+            Self::Close => "close",
+            Self::Lock => "lock",
+            Self::Unlock => "unlock",
+            Self::Run => "run",
+        }
+    }
+
+    /// The action a word of a form stands for, `None` if it is none of them.
+    ///
+    /// The word comes from outside. Whether the device of the form has this
+    /// action at all is for the home to say.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.word() == word)
+    }
+
     /// The localised button caption.
     #[must_use]
     pub const fn caption(self, lang: Lang) -> &'static str {
@@ -244,7 +288,7 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 || Phrase::Unavailable.text(lang).to_string(),
                 format_temperature,
             );
-            let heating = !state.state.eq_ignore_ascii_case("off") && !state.state.is_empty();
+            let heating = state.has_state() && !state.state.eq_ignore_ascii_case("off");
             (status, heating, Vec::new())
         }
         Domain::Sensor => {

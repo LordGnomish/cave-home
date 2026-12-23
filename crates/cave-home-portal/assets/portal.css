@@ -1,0 +1,564 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * The look of the pages: for a phone in one hand first, for a tablet on the
+ * wall second.
+ *
+ * Every colour is a variable of the file next to this one, which
+ * src/palette.rs makes from the accent colour of the home. The widths at which
+ * the columns change are those of src/theme.rs.
+ *
+ * Text is in rem, so a reader who sets it to twice its size gets twice the
+ * size. What is around the text grows with it only as far as the page is wide
+ * enough (`min(…rem, …vw)`): on a small phone the room belongs to the words.
+ * A button is at least 48 px high and a link 44.
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  --columns: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+header,
+main,
+footer {
+  width: 100%;
+  max-width: 84rem;
+  margin: 0 auto;
+  padding: 0 min(1rem, 5vw);
+}
+
+main {
+  flex: 1;
+  padding-bottom: 1.5rem;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+/* A name. It may run from right to left, but it does not change sides. */
+[dir="auto"] {
+  text-align: left;
+  hyphens: auto;
+}
+
+h1 {
+  padding: 1.25rem 0 0.25rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1.5rem 0 0.625rem;
+  color: var(--quiet);
+  font-size: 1.125rem;
+  font-weight: 600;
+  scroll-margin-top: 1rem;
+}
+
+h3 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+svg {
+  flex: none;
+  width: min(1.5rem, 7.5vw);
+  height: min(1.5rem, 7.5vw);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.75;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* For a screen reader only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- links to the rooms ---- */
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.25rem min(1rem, 5vw);
+  border: 1px solid var(--line);
+  border-radius: 1.375rem;
+  background: var(--tile);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+/* ---- buttons ---- */
+
+button,
+.main {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.375rem min(0.875rem, 4vw);
+  border: 1px solid var(--edge);
+  border-radius: 1.5rem;
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* The one thing to do on a page. */
+.main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* On its way to the device. */
+form[aria-busy="true"] button {
+  opacity: 0.6;
+}
+
+@media (hover: hover) {
+  button:hover,
+  .main:hover,
+  nav a:hover {
+    border-color: var(--ink);
+  }
+}
+
+/* ---- tiles ---- */
+
+ul {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The button moves under the name when the two do not fit side by side, and
+   it does so before a word of the name has to be broken. */
+.tile {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: min(0.625rem, 3vw);
+  height: 100%;
+  padding: min(0.75rem, 4vw);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.tile form {
+  display: flex;
+  flex: 1 0 auto;
+  min-width: 5.5rem;
+  max-width: 100%;
+}
+
+/* As wide as its longest word, and never wider than what the icon leaves. */
+.about,
+.name {
+  flex: 1000 1 5rem;
+  max-width: calc(100% - min(3.375rem, 17vw));
+  overflow-wrap: break-word;
+}
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-self: flex-start;
+  width: min(2.75rem, 14vw);
+  height: min(2.75rem, 14vw);
+  border-radius: 50%;
+  background: var(--well);
+  color: var(--quiet);
+}
+
+.status,
+.hint {
+  color: var(--quiet);
+}
+
+.hint {
+  margin-top: 0.125rem;
+  font-size: 0.9375rem;
+}
+
+.on {
+  background: var(--tile-on);
+}
+
+.on .icon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.on .status {
+  color: var(--ink);
+}
+
+.silent {
+  border-color: var(--edge);
+  border-style: dashed;
+  background: none;
+}
+
+/* A scene is one button from edge to edge. */
+.scene {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.scene button {
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: flex-start;
+  gap: min(0.625rem, 3vw);
+  height: 100%;
+  padding: min(0.6875rem, 4vw);
+  border-radius: inherit;
+  background: var(--tile);
+}
+
+.scene .icon {
+  align-self: center;
+}
+
+.caption {
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+.scenes ul {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.scenes li {
+  max-width: 100%;
+}
+
+.scenes .caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.scenes .scene button {
+  gap: 0.5rem;
+  padding: 0.375rem min(1rem, 5vw) 0.375rem min(0.875rem, 4vw);
+  border-radius: 1.5rem;
+}
+
+.scenes .scene .icon {
+  width: auto;
+  height: auto;
+  background: none;
+}
+
+.scenes .name {
+  flex: 0 1 auto;
+  max-width: calc(100% - 2rem);
+}
+
+/* ---- a home without a device ---- */
+
+.start {
+  max-width: 38rem;
+  padding-top: 0.5rem;
+}
+
+.start li {
+  margin-top: 0.75rem;
+}
+
+.start ol {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
+.start dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.375rem 1rem;
+  margin: 0.75rem 0 0;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+dt {
+  color: var(--quiet);
+}
+
+dd {
+  min-width: 0;
+  margin: 0;
+}
+
+/* Somebody types this. It is on one line if there is room for it: a line that
+   ends in the middle of a name reads like a hyphen too many. */
+dd bdi {
+  display: inline-block;
+  max-width: 100%;
+  font-weight: 600;
+  hyphens: none;
+}
+
+/* ---- the sign-in, and when something went wrong ---- */
+
+.brand {
+  padding: 1.25rem 0;
+  color: var(--quiet);
+  text-align: center;
+}
+
+.card {
+  display: block;
+  flex: none;
+  width: min(100% - min(2rem, 8vw), 26rem);
+  margin: auto;
+  padding: min(1.5rem, 6vw);
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  background: var(--tile);
+}
+
+.card h1 {
+  padding: 0;
+  font-size: 1.5rem;
+}
+
+.card label {
+  display: block;
+  margin: 1rem 0 0.25rem;
+  font-weight: 600;
+}
+
+.card input {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.375rem min(0.875rem, 4vw);
+  border: 1px solid var(--edge);
+  border-radius: 0.875rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+}
+
+.card .main {
+  margin-top: 1.5rem;
+}
+
+.next {
+  margin-top: 0.75rem;
+}
+
+.wrong {
+  margin-top: 0.75rem;
+  padding: min(0.75rem, 4vw);
+  border: 1px solid var(--edge);
+  border-radius: 0.875rem;
+  background: var(--well);
+}
+
+/* ---- the connection to the home ---- */
+
+.still {
+  padding: 0 0 1.25rem;
+  color: var(--quiet);
+  font-size: 0.9375rem;
+}
+
+[data-connection="open"] .still {
+  display: none;
+}
+
+.notice {
+  position: sticky;
+  bottom: 0.75rem;
+  width: min(100% - min(1.5rem, 6vw), 40rem);
+  margin: 0 auto 0.75rem;
+  padding: 0.875rem min(1.125rem, 5vw);
+  border-radius: 1.25rem;
+  background: var(--ink);
+  color: var(--page);
+}
+
+/* What gets the focus does not stop under the notice. */
+html:has(.notice:not(:empty)) {
+  scroll-padding-bottom: 9rem;
+}
+
+/* Not `display: none`: a screen reader has to know it before it speaks. */
+.notice:empty {
+  margin: 0 auto;
+  padding: 0;
+}
+
+/* ---- few words in a line: a small phone, or a large text ---- */
+
+@media (max-width: 19em) {
+  body {
+    hyphens: auto;
+  }
+
+  .start ol {
+    padding-inline-start: 1.25rem;
+  }
+
+  .start dl {
+    display: block;
+  }
+
+  .start dd {
+    margin-bottom: 0.375rem;
+  }
+}
+
+/* ---- wider pages ---- */
+
+@media (min-width: 600px) {
+  body {
+    --columns: 2;
+  }
+
+  header,
+  main,
+  footer {
+    padding-right: 1.5rem;
+    padding-left: 1.5rem;
+  }
+
+  /* Rooms with little in them stand side by side, each as wide as its tiles,
+     so that a tablet on the wall shows more of the home. The columns are the
+     same all the way down. */
+  main {
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    align-content: start;
+    column-gap: 0.625rem;
+  }
+
+  main > * {
+    grid-column: 1 / -1;
+  }
+
+  .room:not(:has(li:nth-child(2))) {
+    --columns: 1;
+    grid-column: auto;
+  }
+}
+
+/* Four tiles side by side have no room for a button next to the name. They all
+   have it at the bottom then, whatever the neighbour in the row needs. */
+@media (min-width: 1024px) {
+  body {
+    --columns: 4;
+  }
+
+  .room:has(li:nth-child(2)):not(:has(li:nth-child(3))) {
+    --columns: 2;
+    grid-column: auto / span 2;
+  }
+
+  .room:has(li:nth-child(3)):not(:has(li:nth-child(4))) {
+    --columns: 3;
+    grid-column: auto / span 3;
+  }
+
+  .tile {
+    align-content: space-between;
+  }
+
+  .tile form {
+    flex-basis: 100%;
+  }
+}
+
+/* ---- movement, for those who do not mind it ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .main,
+  nav a {
+    transition:
+      border-color 0.15s,
+      opacity 0.2s 0.15s;
+  }
+
+  /* The script hides this text as soon as it hears the home. Until then
+     nobody should see it flash. */
+  .still {
+    animation: appear 0s 3s backwards;
+  }
+
+  @keyframes appear {
+    from {
+      visibility: hidden;
+    }
+  }
+}

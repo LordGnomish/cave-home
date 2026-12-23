@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The pages a household opens: the home, the sign-in, and the one for when
+//! something went wrong.
+//!
+//! Everything here makes a text from what is known. Nothing is read and
+//! nothing is sent; [`crate::serving`] says what a server does with it.
+//!
+//! Every page works without a script. A button is a form that says which
+//! device and what to do, and after it the browser is back at the tile it
+//! belongs to. The script of the home's page (assets/portal.js) only saves
+//! loading the page again: it takes the changes from [`crate::live`].
+//!
+//! What a person or a device has named is text on a page and never a part of
+//! it (src/html.rs). It stands in an element of its own that is set apart
+//! from the direction of the text around it, so that a name which runs from
+//! right to left does not turn what is next to it: `dir="auto"` where the name
+//! is all there is in a line, and `<bdi>` in the middle of one.
+
+use crate::area::{Domain, Entity, Home};
+use crate::card::Card;
+use crate::dashboard::Dashboard;
+use crate::html::Markup;
+use crate::icon;
+use crate::label::{Lang, Phrase};
+use crate::live;
+use crate::serving::{self, field};
+use crate::theme::{Mode, Theme};
+use crate::view_mode::ViewMode;
+use crate::viewmodel::{self, EntityState};
+use crate::words::{self, Words};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+/// From this many rooms on, the page begins with links to them. Fewer are
+/// found faster by looking.
+const ROOMS_WITH_LINKS: usize = 4;
+
+/// The pages for one reader.
+///
+/// The server makes one for a request, and one for every open stream of
+/// [`crate::live`].
+#[derive(Clone, Copy)]
+pub struct Pages<'a> {
+    /// The name of the home and its accent colour. Whether a page is light or
+    /// dark is up to the device, not to [`Theme::mode`].
+    ///
+    /// The name is also on the page for signing in, which anybody can open.
+    pub theme: &'a Theme,
+    /// The language of everything that is not a name.
+    pub lang: Lang,
+    /// What the server gave this reader to send back with every form, so that
+    /// it knows its own forms from those of another page. It is readable in
+    /// the page: it must not be anything that opens the home by itself, like
+    /// the value of the cookie of a sign-in.
+    pub form_token: &'a str,
+}
+
+/// What the page of the home shows.
+#[derive(Clone, Copy)]
+pub struct HomeView<'a> {
+    /// The devices, for their names and kinds.
+    pub home: &'a Home,
+    /// What is shown, and in which order.
+    pub dashboard: &'a Dashboard,
+    /// The state of each device, by its id. A device without one is shown
+    /// like one that does not answer.
+    pub states: &'a HashMap<String, EntityState>,
+    /// Who is looking. The page only has what [`Dashboard::for_mode`] leaves.
+    pub mode: ViewMode,
+    /// For the page of a home without a device.
+    pub device_sign_in: DeviceSignIn<'a>,
+}
+
+/// What a person enters in the settings of a device, so that it finds the
+/// home and may come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeviceSignIn<'a> {
+    /// The address of the hub in the network of the home.
+    pub address: &'a str,
+    /// The name every device signs in with.
+    pub name: &'a str,
+    /// The file on the hub that has the password. The password itself is on
+    /// no page.
+    pub password_file: &'a str,
+}
+
+/// How somebody comes to the page for signing in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry<'a> {
+    /// For the first time.
+    First,
+    /// With a name and a password that do not belong together. The name is
+    /// there again, the password is not.
+    Wrong {
+        /// The name as it was typed.
+        name: &'a str,
+    },
+}
+
+/// What went wrong, as far as it makes a difference to a household.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    /// There is no page at this address.
+    NoPage,
+    /// The form token of a form is not the reader's (any more). Nothing was
+    /// done.
+    OldPage,
+    /// The device of a form does not exist (any more).
+    NoDevice,
+    /// The device of a form does not answer.
+    SilentDevice,
+    /// Anything else.
+    Hub,
+}
+
+impl Problem {
+    /// Every problem there is a page for.
+    pub const ALL: [Self; 5] = [
+        Self::NoPage,
+        Self::OldPage,
+        Self::NoDevice,
+        Self::SilentDevice,
+        Self::Hub,
+    ];
+
+    /// The status code the page is sent with. The script of the page takes a
+    /// code below 400 for "done".
+    #[must_use]
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::NoPage | Self::NoDevice => 404,
+            Self::OldPage => 403,
+            Self::SilentDevice => 503,
+            Self::Hub => 500,
+        }
+    }
+
+    /// What a person notices, and what to try next.
+    const fn words(self) -> (Words, Words) {
+        match self {
+            Self::NoPage => (words::NO_PAGE, words::NO_PAGE_NEXT),
+            Self::OldPage => (words::OLD_PAGE, words::OLD_PAGE_NEXT),
+            Self::NoDevice => (words::NO_DEVICE, words::NO_DEVICE_NEXT),
+            Self::SilentDevice => (words::SILENT_DEVICE, words::SILENT_DEVICE_NEXT),
+            Self::Hub => (words::HUB_PROBLEM, words::HUB_PROBLEM_NEXT),
+        }
+    }
+}
+
+/// The class of a section with a room.
+const ROOM: Option<&str> = Some("room");
+
+/// A part of the home's page: a heading and the devices under it.
+struct Section<'a> {
+    id: String,
+    class: Option<&'static str>,
+    heading: &'a str,
+    icon: Option<&'a str>,
+    devices: Vec<&'a Entity>,
+}
+
+impl Pages<'_> {
+    /// The page of the home: its favourites and scenes, then its rooms, one
+    /// tile for each device.
+    ///
+    /// What the dashboard names and the home does not have is left out, and so
+    /// is a room without a device. So are the cards nothing is drawn for yet:
+    /// the summary of a room, the voice assistant and everything for
+    /// developers. A home with nothing to show says how its first device gets
+    /// in.
+    #[must_use]
+    pub fn home(&self, view: &HomeView<'_>) -> String {
+        let dashboard = view.dashboard.for_mode(view.mode);
+        let sections = sections(view.home, &dashboard, self.lang);
+        self.document(&self.theme.brand, true, |body| {
+            body.element("header", &[], |header| {
+                header.text_in("h1", &[ANY_DIRECTION], &self.theme.brand);
+            });
+            body.element("main", &[], |main| {
+                if sections.is_empty() {
+                    self.first_device(main, view.device_sign_in);
+                } else {
+                    self.links(main, &sections);
+                    for section in &sections {
+                        self.section(main, section, view.states);
+                    }
+                }
+            });
+            body.element("footer", &[], |footer| {
+                let still = words::STANDS_STILL.text(self.lang);
+                footer.text_in("p", &[("class", "still")], still);
+            });
+            // The script puts a text into these two. A screen reader says
+            // what changes in them, once it is done with what it is saying.
+            for (id, class) in [("spoken", "unseen"), ("notice", "notice")] {
+                let attributes = [("id", id), ("class", class), ("role", "status")];
+                body.text_in("div", &attributes, "");
+            }
+        })
+    }
+
+    /// The tile of one device, the way it is in the page of the home. `state`
+    /// is as in [`HomeView::states`].
+    #[must_use]
+    pub fn tile(&self, entity: &Entity, state: Option<&EntityState>) -> String {
+        let mut markup = Markup::default();
+        self.tile_in(&mut markup, entity, state, None);
+        markup.finish()
+    }
+
+    /// The page for signing in.
+    #[must_use]
+    pub fn sign_in(&self, entry: Entry<'_>) -> String {
+        const MESSAGE: &str = "wrong";
+        let says = |words: Words| words.text(self.lang);
+        let title = format!("{} – {}", says(words::SIGN_IN), self.theme.brand);
+        self.card(&title, |main| {
+            main.text_in("h1", &[], says(words::SIGN_IN));
+            let mut name = vec![
+                ("id", field::NAME),
+                ("name", field::NAME),
+                ("type", "text"),
+                ("autocomplete", "username"),
+                // A phone would begin the name with a capital letter and
+                // correct the rest.
+                ("autocapitalize", "none"),
+                ("spellcheck", "false"),
+                ("required", ""),
+            ];
+            let mut password = vec![
+                ("id", field::PASSWORD),
+                ("name", field::PASSWORD),
+                ("type", "password"),
+                ("autocomplete", "current-password"),
+                ("required", ""),
+            ];
+            if let Entry::Wrong { name: typed } = entry {
+                let attributes = [("id", MESSAGE), ("class", "wrong"), ("role", "alert")];
+                main.text_in("p", &attributes, says(words::WRONG_ENTRY));
+                for field in [&mut name, &mut password] {
+                    field.extend([("aria-invalid", "true"), ("aria-describedby", MESSAGE)]);
+                }
+                name.push(("value", typed));
+            }
+            let form = [("method", "post"), ("action", serving::SIGN_IN)];
+            main.element("form", &form, |form| {
+                hidden(form, field::TOKEN, self.form_token);
+                form.text_in("label", &[("for", field::NAME)], says(words::YOUR_NAME));
+                form.void("input", &name);
+                form.text_in("label", &[("for", field::PASSWORD)], says(words::PASSWORD));
+                form.void("input", &password);
+                let button = [("class", "main"), ("type", "submit")];
+                form.text_in("button", &button, says(words::SIGN_IN));
+            });
+        })
+    }
+
+    /// The page for when something went wrong. It is sent with
+    /// [`Problem::status`].
+    #[must_use]
+    pub fn problem(&self, problem: Problem) -> String {
+        let (what, next) = problem.words();
+        let title = format!("{} – {}", what.text(self.lang), self.theme.brand);
+        self.card(&title, |main| {
+            main.text_in("h1", &[], what.text(self.lang));
+            main.text_in("p", &[("class", "next")], next.text(self.lang));
+            let back = [("class", "main"), ("href", serving::HOME)];
+            main.text_in("a", &back, words::BACK_HOME.text(self.lang));
+        })
+    }
+
+    /// A page with one card in the middle and the name of the home above it.
+    fn card(&self, title: &str, content: impl FnOnce(&mut Markup)) -> String {
+        self.document(title, false, |body| {
+            body.element("header", &[("class", "brand")], |header| {
+                name_in(header, &self.theme.brand);
+            });
+            body.element("main", &[("class", "card")], content);
+        })
+    }
+
+    /// A whole document. `live` is for the page that has the script.
+    fn document(&self, title: &str, live: bool, content: impl FnOnce(&mut Markup)) -> String {
+        let mut document = Markup::default();
+        document.element("html", &[("lang", self.lang.tag())], |html| {
+            html.element("head", &[], |head| self.head(head, title, live));
+            let patience = live::PATIENCE.as_secs().to_string();
+            let says = |words: Words| words.text(self.lang);
+            let connection = [
+                ("data-connection", "none"),
+                ("data-events", serving::EVENTS),
+                ("data-patience", &*patience),
+                ("data-lost", says(words::LOST)),
+                ("data-back", says(words::BACK)),
+                ("data-failed", says(words::FAILED)),
+            ];
+            html.element("body", if live { &connection } else { &[] }, content);
+        });
+        format!("<!doctype html>{}", document.finish())
+    }
+
+    fn head(&self, head: &mut Markup, title: &str, live: bool) {
+        head.void("meta", &[("charset", "utf-8")]);
+        let viewport = "width=device-width, initial-scale=1";
+        head.void("meta", &[("name", "viewport"), ("content", viewport)]);
+        head.text_in("title", &[], title);
+        head.void(
+            "meta",
+            &[("name", "color-scheme"), ("content", "light dark")],
+        );
+        for (mode, media) in [
+            (Mode::Light, "(prefers-color-scheme: light)"),
+            (Mode::Dark, "(prefers-color-scheme: dark)"),
+        ] {
+            let page = self.theme.palette(mode).page.to_string();
+            let attributes = [
+                ("name", "theme-color"),
+                ("media", media),
+                ("content", &page),
+            ];
+            head.void("meta", &attributes);
+        }
+        head.void(
+            "link",
+            &[("rel", "icon"), ("href", &serving::icon_address())],
+        );
+        for sheet in [
+            serving::colours_address(self.theme),
+            serving::style_sheet_address(),
+        ] {
+            head.void("link", &[("rel", "stylesheet"), ("href", &sheet)]);
+        }
+        if live {
+            let script = [("src", &*serving::script_address()), ("defer", "")];
+            head.text_in("script", &script, "");
+        }
+    }
+
+    /// Links to the rooms, if there are so many that one has to look for
+    /// them.
+    fn links(&self, main: &mut Markup, sections: &[Section<'_>]) {
+        let rooms = || sections.iter().filter(|section| section.class == ROOM);
+        if rooms().count() < ROOMS_WITH_LINKS {
+            return;
+        }
+        let label = words::ROOMS.text(self.lang);
+        main.element("nav", &[("aria-label", label)], |nav| {
+            for room in rooms() {
+                let to = format!("#{}", room.id);
+                nav.text_in("a", &[("href", &to), ANY_DIRECTION], room.heading);
+            }
+        });
+    }
+
+    fn section(
+        &self,
+        main: &mut Markup,
+        section: &Section<'_>,
+        states: &HashMap<String, EntityState>,
+    ) {
+        let mut attributes = vec![("aria-labelledby", &*section.id)];
+        if let Some(class) = section.class {
+            attributes.push(("class", class));
+        }
+        main.element("section", &attributes, |part| {
+            part.element("h2", &[("id", &section.id)], |h2| {
+                if let Some(icon) = section.icon {
+                    h2.drawing(icon::drawing(icon, false));
+                }
+                h2.text_in("span", &[ANY_DIRECTION], section.heading);
+            });
+            // A list without its bullets is no list for some screen readers,
+            // unless it says that it is one.
+            part.element("ul", &[("role", "list")], |list| {
+                for entity in &section.devices {
+                    let place = format!("{}-{}", section.id, anchor(&entity.id));
+                    let attributes = [("id", &*place), ("data-entity", &*entity.id)];
+                    list.element("li", &attributes, |li| {
+                        self.tile_in(li, entity, states.get(&entity.id), Some(&place));
+                    });
+                }
+            });
+        });
+    }
+
+    /// One tile. `place` is the id of the element around it, for a browser
+    /// that loads the page again after a button and has to find it.
+    fn tile_in(
+        &self,
+        markup: &mut Markup,
+        entity: &Entity,
+        state: Option<&EntityState>,
+        place: Option<&str>,
+    ) {
+        let unknown = EntityState::unavailable();
+        let state = state.unwrap_or(&unknown);
+        let silent = !state.is_known(entity.domain);
+        let tile = viewmodel::tile(entity, state, self.lang);
+        let name = shown(&tile.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+        let action = place.map_or_else(
+            || serving::ACTION.to_owned(),
+            |place| format!("{}#{place}", serving::ACTION),
+        );
+        let hidden_fields = |form: &mut Markup, action: &str| {
+            hidden(form, field::ENTITY, &entity.id);
+            hidden(form, field::ACTION, action);
+            hidden(form, field::TOKEN, self.form_token);
+        };
+        let icon = |markup: &mut Markup| {
+            markup.element("span", &[("class", "icon")], |span| {
+                span.drawing(icon::drawing(&tile.icon, tile.active));
+            });
+        };
+
+        // A scene is one large button.
+        if let (Domain::Scene, [run]) = (entity.domain, tile.actions.as_slice()) {
+            let attributes = [
+                ("class", "tile scene"),
+                ("method", "post"),
+                ("action", &*action),
+            ];
+            markup.element("form", &attributes, |form| {
+                hidden_fields(form, run.kind.word());
+                form.element("button", &[("type", "submit")], |button| {
+                    icon(button);
+                    button.text_in("span", &[("class", "name"), ANY_DIRECTION], name);
+                    let caption = run.kind.caption(self.lang);
+                    button.text_in("span", &[("class", "caption")], caption);
+                });
+            });
+            return;
+        }
+
+        let class = match (silent, tile.active) {
+            (true, _) => "tile silent",
+            (false, true) => "tile on",
+            (false, false) => "tile",
+        };
+        let mut attributes = vec![("class", class)];
+        if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
+            // Somebody who listens to the page does not want to hear every
+            // tenth of a degree.
+            attributes.push(("data-measures", "yes"));
+        }
+        markup.element("div", &attributes, |div| {
+            icon(div);
+            div.element("div", &[("class", "about")], |about| {
+                about.text_in("h3", &[ANY_DIRECTION], name);
+                let mut status = tile.status;
+                if entity.domain == Domain::Climate && !silent && state.has_state() {
+                    // The temperature alone does not say whether it is on.
+                    let phrase = if tile.active { Phrase::On } else { Phrase::Off };
+                    status = format!("{status} · {}", phrase.text(self.lang));
+                }
+                if !status.is_empty() {
+                    about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);
+                }
+                if let (true, Some(hint)) = (silent, hint(entity.domain)) {
+                    about.text_in("p", &[("class", "hint")], hint.text(self.lang));
+                }
+            });
+            for one in &tile.actions {
+                let attributes = [("method", "post"), ("action", &*action)];
+                div.element("form", &attributes, |form| {
+                    hidden_fields(form, one.kind.word());
+                    form.element("button", &[("type", "submit")], |button| {
+                        button.text(one.kind.caption(self.lang));
+                        // In a list of all buttons this is the lamp in the
+                        // hall, not one of ten that say "Turn on".
+                        button.element("span", &[("class", "unseen")], |span| {
+                            span.text(": ");
+                            name_in(span, name);
+                        });
+                    });
+                });
+            }
+        });
+    }
+
+    /// The page of a home that has no device yet: how the first one gets in.
+    fn first_device(&self, main: &mut Markup, sign_in: DeviceSignIn<'_>) {
+        let says = |words: Words| words.text(self.lang);
+        main.element("section", &[("class", "start")], |start| {
+            start.text_in("p", &[], Phrase::EmptyHome.text(self.lang));
+            start.text_in("h2", &[], says(words::FIRST_DEVICE));
+            start.element("ol", &[], |steps| {
+                steps.text_in("li", &[], says(words::STEP_WIFI));
+                steps.element("li", &[], |step| {
+                    step.text(says(words::STEP_ENTER));
+                    step.element("dl", &[], |facts| {
+                        facts.text_in("dt", &[], says(words::ADDRESS));
+                        facts.element("dd", &[], |dd| name_in(dd, sign_in.address));
+                        facts.text_in("dt", &[], says(words::NAME));
+                        facts.element("dd", &[], |dd| name_in(dd, sign_in.name));
+                        facts.text_in("dt", &[], says(words::PASSWORD));
+                        facts.element("dd", &[], |dd| {
+                            let text = says(words::PASSWORD_FILE);
+                            let (before, after) = text.split_once("{}").unwrap_or((text, ""));
+                            dd.text(before);
+                            name_in(dd, sign_in.password_file);
+                            dd.text(after);
+                        });
+                    });
+                });
+                steps.text_in("li", &[], says(words::STEP_APPEARS));
+            });
+        });
+    }
+}
+
+/// The sections of the home's page, without those that would be empty.
+fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Section<'a>> {
+    let known: HashMap<&str, &Entity> = home
+        .entities()
+        .iter()
+        .map(|entity| (entity.id.as_str(), entity))
+        .collect();
+    let without_name = words::ROOM_WITHOUT_NAME.text(lang);
+    let mut rooms: Vec<Section<'_>> = dashboard
+        .views
+        .iter()
+        .zip(1..)
+        .map(|(view, number)| Section {
+            id: format!("room-{number}"),
+            class: ROOM,
+            heading: shown(&view.title, without_name),
+            icon: Some(&view.icon),
+            devices: found(&known, view.cards.iter().flat_map(devices_of)),
+        })
+        .collect();
+    rooms.retain(|room| !room.devices.is_empty());
+
+    // In a small home the favourites may be all there is. They are not shown
+    // twice then.
+    let favourites = dashboard.favorites.iter().map(|one| &one.entity_id);
+    let mut favourites = found(&known, favourites);
+    let repeats_everything = rooms
+        .iter()
+        .flat_map(|room| &room.devices)
+        .filter(|entity| entity.domain != Domain::Scene)
+        .all(|entity| favourites.contains(entity));
+    if repeats_everything && !rooms.is_empty() {
+        favourites.clear();
+    }
+
+    let mut sections = vec![
+        Section {
+            id: "favourites".to_owned(),
+            class: None,
+            heading: Phrase::Favorites.text(lang),
+            icon: None,
+            devices: favourites,
+        },
+        Section {
+            id: "scenes".to_owned(),
+            class: Some("scenes"),
+            heading: Phrase::Scenes.text(lang),
+            icon: None,
+            devices: found(&known, &dashboard.scenes),
+        },
+    ];
+    sections.retain(|section| !section.devices.is_empty());
+    sections.extend(rooms);
+    sections
+}
+
+/// The devices behind `ids`, each once.
+fn found<'a, 'i>(
+    known: &HashMap<&str, &'a Entity>,
+    ids: impl IntoIterator<Item = &'i String>,
+) -> Vec<&'a Entity> {
+    let mut found: Vec<&Entity> = Vec::new();
+    for id in ids {
+        if let Some(entity) = known.get(id.as_str()) {
+            if !found.iter().any(|other| other.id == entity.id) {
+                found.push(entity);
+            }
+        }
+    }
+    found
+}
+
+/// The devices a card shows. A new kind of card has to be entered here, on
+/// one side or the other.
+fn devices_of(card: &Card) -> &[String] {
+    match card {
+        Card::Entity { entity_id }
+        | Card::Button { entity_id }
+        | Card::Thermostat { entity_id }
+        | Card::Cover { entity_id }
+        | Card::Light { entity_id }
+        | Card::Camera { entity_id }
+        | Card::SensorGraph { entity_id }
+        | Card::Scene { entity_id } => std::slice::from_ref(entity_id),
+        Card::Glance { entity_ids } => entity_ids,
+        // Nothing is drawn for these yet.
+        Card::AreaSummary { .. }
+        | Card::Jarvis
+        | Card::RawEntity { .. }
+        | Card::ClusterTopology
+        | Card::ClusterMetrics
+        | Card::ServiceLb
+        | Card::Logs { .. }
+        | Card::Storage
+        | Card::WorkloadList
+        | Card::IngressRoutes
+        | Card::StorageStatus
+        | Card::SecurityStatus => &[],
+    }
+}
+
+/// What to try with a device that does not answer. For a scene there is
+/// nothing.
+const fn hint(domain: Domain) -> Option<Words> {
+    match domain {
+        Domain::Light
+        | Domain::Switch
+        | Domain::Cover
+        | Domain::Climate
+        | Domain::Camera
+        | Domain::MediaPlayer => Some(words::CHECK_POWER),
+        Domain::Lock | Domain::Sensor | Domain::BinarySensor => Some(words::CHECK_BATTERY),
+        Domain::Scene => None,
+    }
+}
+
+/// A field of a form that nobody sees.
+fn hidden(form: &mut Markup, name: &str, value: &str) {
+    form.void(
+        "input",
+        &[("type", "hidden"), ("name", name), ("value", value)],
+    );
+}
+
+/// For an element that holds a name and nothing else: the name says which way
+/// it runs. A `<bdi>` in the element would do the same, but Chromium does not
+/// hyphenate the first word in one.
+const ANY_DIRECTION: (&str, &str) = ("dir", "auto");
+
+/// A name in the middle of a line.
+fn name_in(markup: &mut Markup, name: &str) {
+    markup.text_in("bdi", &[], name);
+}
+
+/// `name`, or `instead` if there is nothing to see in it.
+fn shown<'n>(name: &'n str, instead: &'n str) -> &'n str {
+    if name.chars().all(is_unseen) {
+        instead
+    } else {
+        name
+    }
+}
+
+/// Blanks, and the marks that only say where a line may break or which way a
+/// text runs.
+fn is_unseen(character: char) -> bool {
+    character.is_whitespace()
+        || character.is_control()
+        || matches!(
+            character,
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
+}
+
+/// The id of a device as a part of an id on the page, in characters that an
+/// address has as they are (RFC 3986, section 2.3). Every other byte is `~`
+/// and two digits, so two devices never get the same.
+fn anchor(id: &str) -> String {
+    let mut anchor = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
+            anchor.push(char::from(byte));
+        } else {
+            // Writing to a string does not fail.
+            let _ = write!(anchor, "~{byte:02x}");
+        }
+    }
+    anchor
+}
