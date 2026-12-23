@@ -6,16 +6,51 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-solar-forecast — first-principles solar PV production forecast engine (NOAA solar-position + clear-sky irradiance); port method: spec-based, public-domain astronomy"
+description = "cave-home-solar-forecast — what the roofs of a house will make today and tomorrow, hour by hour, from public-domain astronomy and a clear-sky model, in the home next to what really came"
 
 [package.metadata.cave-home]
 upstream    = "NOAA Solar Calculator formulas + public-domain clear-sky models"
 port-method = "spec-based"
 
+[features]
+# The roofs from a file, and the adapter that puts the forecast into the home.
+# Without it the crate is the arithmetic, and depends on nothing.
+default = ["home"]
+home = [
+    "dep:cave-home-energy",
+    "dep:cave-home-hub",
+    "dep:granit-parser",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:time",
+    "dep:tokio",
+    "dep:tracing",
+]
+
 [dependencies]
+# Sensors as Home Assistant has them, and the day of the house.
+cave-home-energy = { path = "../cave-home-energy", optional = true }
+cave-home-hub    = { path = "../cave-home-hub", optional = true }
+# The file of the household is YAML, as its rules are, read by the same reader:
+# version and features are those of cave-home-automation.
+granit-parser = { version = "3", default-features = false, features = ["std"], optional = true }
+serde      = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+thiserror  = { version = "2", optional = true }
+time       = { version = "0.3", features = ["formatting", "serde"], optional = true }
+tokio      = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing    = { version = "0.1", optional = true }
 
 [dev-dependencies]
-time = { version = "0.3", features = ["macros"] }
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+serde_json = "1"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
 
 [lints]
 workspace = true
