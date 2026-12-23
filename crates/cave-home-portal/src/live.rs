@@ -6,7 +6,9 @@
 //! - [`device_changed`]: a device has another state.
 //! - [`HOME_CHANGED`]: a device or a room came, went, or has another name or
 //!   place. The page loads itself again and takes over what is different.
-//! - [`STILL_THERE`]: nothing has happened for [`LONGEST_SILENCE`].
+//! - [`STILL_THERE`]: nothing has happened for [`LONGEST_SILENCE`]. A stream
+//!   also begins with it, because for Firefox it is only open when something of
+//!   it has arrived.
 //!
 //! The page asks for the stream after it was loaded, and as soon as the
 //! stream is there it looks once whether something has changed in between.
@@ -35,7 +37,8 @@ pub const LONGEST_SILENCE: Duration = Duration::from_secs(15);
 /// lost: two times the longest silence, and some time for a slow network.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(40);
 
-/// The home is there and has nothing to say.
+/// The home is there and has nothing to say. It is the first event of every
+/// stream.
 pub const STILL_THERE: &str = "event: here\ndata:\n\n";
 
 /// The home has other devices, rooms or names than before.

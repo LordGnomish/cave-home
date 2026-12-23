@@ -1,0 +1,155 @@
+# cave-home-portal-server — parity manifest.
+#
+# Sends the pages of cave-home-portal to the browsers of a home, over HTTP/1.1:
+# one sign-in for the people of the home and the sessions of their browsers,
+# the page with the states of cave-home-hub, the buttons of the devices, the
+# events that keep an open page up to date, and an end for whatever a browser
+# can take.
+#
+# Port method: first-party. What a server has to answer is in cave-home-portal
+# (src/serving.rs, src/live.rs); how it speaks to a browser is in the public
+# specifications below. One number is that of Home Assistant: how long a
+# browser stays signed in that does not come back.
+
+[crate]
+name             = "cave-home-portal-server"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+adr              = "ADR-007, ADR-035"
+spec_sources     = [
+    "crates/cave-home-portal/src/{serving,live}.rs — addresses, form fields, headers and events of the pages",
+    "RFC 9110 — 12.5.4 (Accept-Language); RFC 9112 — 3.2 (Host), 9.6 (closing a connection)",
+    "RFC 6265 — 4.1 (cookies); draft-ietf-httpbis-rfc6265bis — 5.5 (400 days at most), SameSite",
+    "W3C Fetch Metadata Request Headers (Sec-Fetch-Site); WHATWG Fetch (Origin), HTML (server-sent events), URL (application/x-www-form-urlencoded)",
+    "accept(2), listen(2), errno(3)",
+    "home-assistant/core 2026.5.2, homeassistant/auth/const.py — REFRESH_TOKEN_EXPIRATION, 90 days",
+    "docs/CHARTER.md §6.3 / ADR-007, docs/ui-language.md — what a person reads is in the words of the home",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 12 entries under [[mapped]], 10 under [[unmapped]].
+fill_ratio          = 0.55
+fill_ratio_basis    = "12 [[mapped]] of 22 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.55 / (0.55 + (1-0.55)*(1-1.00))
+
+# ---- mapped (implemented and tested) -----------------------------------------
+
+[[mapped]]
+spec = "Every request of src/serving.rs in cave-home-portal with its answer and headers; HEAD as GET; the page for a missing one for everything else; 400 for a request without its one Host"
+ours = "src/site.rs::Site::answer, src/answer.rs"
+
+[[mapped]]
+spec = "Two steps to start, so that what can go wrong is known before anything runs. The stop: nobody gets in, open pages lose their stream, requests have five seconds, then the port is free and nothing runs"
+ours = "src/portal.rs::{PreparedPortal,Portal}"
+
+[[mapped]]
+spec = "Errors of accept(2): which ones pass, and which ones end the Portal"
+ours = "src/accept.rs::Arrivals"
+
+[[mapped]]
+spec = "An end for whatever a browser can take, each with its reason: connections altogether and of one address (IPv6: of one /64), size and time of a head and of a form, time without a request, time for an answer and for each event, time to hear a browser that is still sending. With every place taken each connection ends with its next answer, and whoever waits has its place"
+ours = "src/limits.rs, src/{guests,connection,patience,form}.rs"
+
+[[mapped]]
+spec = "One sign-in for the people of the home, made at the first start; compared in a time that does not depend on it; what the keyboard of a phone adds makes no difference"
+ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
+
+[[mapped]]
+spec = "Wrong tries slow down the next ones, for one address and for all together, and lock nobody out; a line in the log now and then, without what was typed"
+ours = "src/tries.rs::Tries"
+
+[[mapped]]
+spec = "Sessions: a cookie of 256 random bits (HttpOnly, SameSite=Lax, Path=/, Max-Age), of which a hash is kept in a file; 90 days without use; 64 at once, the one used least recently goes first; another one at every sign-in; a new password ends all"
+ours = "src/sessions.rs::{Cookie,Sessions}, src/kept.rs::KeptFile"
+
+[[mapped]]
+spec = "A form counts only with the token of its session, and only from a page of the home: Origin and Sec-Fetch-Site where the browser sends them"
+ours = "src/form.rs::Form, src/origin.rs::is_home, src/sessions.rs::Cookie::form_token"
+
+[[mapped]]
+spec = "The page of the home: names, rooms and states of cave-home-hub in an order that stays, without the kinds of device that the page does not know, in the language of the browser (tr, en, de), never with content for developers"
+ours = "src/view.rs::View, src/language.rs::of_reader, src/site.rs::Site::home"
+
+[[mapped]]
+spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A home that is already as wanted is left alone. Answers: 303, or the page about a device that is gone, a device that does not respond, an old page or a problem of the hub"
+ours = "src/action.rs::carry_out"
+
+[[mapped]]
+spec = "The events of an open page: every change from the moment its headers are sent, a sign of life in time, `home` when something comes, goes or gets another name or room and when a browser does not keep up; five streams for a session and 48 for all, the newest ones stay; a stream ends with its session"
+ours = "src/streams.rs::Streams, src/events.rs::Events"
+
+[[mapped]]
+spec = "What the person at the hub reads, in the words of the home and with nothing of the household's in it"
+ours = "src/words.rs, src/error.rs, src/settings.rs::Log, docs/ui-language.md"
+
+# ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "The Portal in the running program"
+priority = "phase-1b"
+note     = "No program starts it yet, only the tests and examples/portal.rs. The port, the address that a device is told and the lines about the start are for cave-home-binary to add."
+
+[[unmapped]]
+area     = "HTTPS"
+priority = "phase-1b"
+note     = "The cookie has no `Secure`, because a browser would not send it back over HTTP. It gets it together with HTTPS."
+
+[[unmapped]]
+area     = "A sign-in for each person, and family roles"
+priority = "phase-1b"
+note     = "One name and one password for everybody. Who can see and do what (docs/ui-language.md, 'Aile rolü') needs a list of people that somebody can change, which is a page of the Portal."
+
+[[unmapped]]
+area     = "Signing out"
+priority = "phase-1b"
+note     = "cave-home-portal has no button for it and no list of the browsers that are signed in. Until then a new portal-sign-in.txt signs everybody out."
+
+[[unmapped]]
+area     = "Two moments of the page for signing in"
+priority = "phase-1b"
+note     = "It says nothing to a browser that takes no cookies, which sees the empty page again, and nothing while a try waits after wrong ones. cave-home-portal has no words for either."
+
+[[unmapped]]
+area     = "Events about rooms"
+priority = "phase-1b"
+note     = "The home core says nothing when a room gets another name or a device another room. An open page looks for that itself, every 15 seconds (src/events.rs)."
+
+[[unmapped]]
+area     = "The addresses that a proxy reports"
+priority = "phase-2"
+note     = "X-Forwarded-For is not read, so everybody behind a proxy has one address: 64 connections, and one pace after wrong passwords. It needs a setting that says which proxy to believe."
+
+[[unmapped]]
+area     = "An API for apps"
+priority = "phase-2"
+note     = "There are pages and events for a browser, and no REST or WebSocket API with sign-ins of its own."
+
+[[unmapped]]
+area     = "The log in Turkish and German"
+priority = "phase-2"
+note     = "docs/ui-language.md has the sentences in three languages; the whole log of the hub is in English so far. The pages are in three languages."
+
+[[unmapped]]
+area     = "Tests with a browser in CI, and with other browsers than Chromium"
+priority = "phase-1b"
+note     = "CI has no browser. By hand, with Chromium at the size of a phone against examples/portal.rs: signing in with a wrong and the right password; what the cookie is; a button, and its change on a second open page; new, renamed and removed devices; a hub that loses its power and comes back; signing in again after a new password file; the same without a script, with a device that does not respond; the page of a home without a device; forms on a page from elsewhere, and the home in a frame of it; the stop with open pages; six open pages of one browser. With Firefox 162: signing in, and that the page of a home where nothing happens stays connected. Not tried: Safari and a real phone."
+
+# ---- spec_test ---------------------------------------------------------------
+
+[[spec_test]]
+designed_for = "The Portal from outside, over sockets on 127.0.0.0/8 and with a real home in a folder of its own: serving, signing in and forms, restarts, the page, the buttons, the events, the connections, the start and the stop"
+ours         = "tests/portal/*"
+
+[[spec_test]]
+designed_for = "Each limit exactly at its number and one above, with a clock that stands still while something can be done"
+ours         = "src/connection.rs::tests, src/patience.rs::tests, src/tries.rs::tests, src/sessions.rs::tests, src/streams.rs::tests, src/guests.rs::tests, tests/portal/{connections,sign_in,events}.rs"
+
+[[spec_test]]
+designed_for = "The sentences are those of docs/ui-language.md, with two translations each"
+ours         = "src/words.rs::tests"
