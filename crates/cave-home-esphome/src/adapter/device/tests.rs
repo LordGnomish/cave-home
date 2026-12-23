@@ -582,17 +582,15 @@ async fn an_order_that_is_lost_on_the_way() -> TestResult {
     let plug = bench.plug(false).await?;
     sleep(Duration::from_secs(1)).await;
     let way = bench.way.clone();
-    let orders = tokio::spawn(async move {
-        loop {
-            if let Err(refused) = way.command(Command::OFF).await {
-                return refused;
-            }
-        }
-    });
-    sleep(Duration::from_secs(1)).await;
+    // The first one that does not get through, because the way is full.
+    let mut stuck = way.command(Command::OFF);
+    while let Ok(told) = timeout(Duration::from_secs(1), &mut stuck).await {
+        told?;
+        stuck = way.command(Command::OFF);
+    }
     drop(plug);
     let gone = ControlError::Unreachable("it is not connected to your home".to_owned());
-    assert_eq!(orders.await?, gone);
+    assert_eq!(stuck.await, Err(gone));
     bench.end().await
 }
 
