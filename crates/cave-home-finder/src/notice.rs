@@ -304,6 +304,11 @@ mod tests {
     fn the_pages_are_there() {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
         assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
+        // The console has the cameras and the doorbell.
+        for kind in [Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell] {
+            let todo = todo(kind, "");
+            assert!(todo.ends_with("docs/devices/unifi.md"), "{todo}");
+        }
         for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
