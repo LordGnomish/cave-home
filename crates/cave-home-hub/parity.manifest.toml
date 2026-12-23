@@ -153,7 +153,7 @@ note     = "Refused when they are added: the engine leaves it to others to fire 
 [[unmapped]]
 area     = "Automations as entities (automation.…): a state that says whether one is turned on, and the actions automation.turn_on, turn_off, toggle, trigger and reload"
 priority = "phase-1b"
-note     = "The program turns one on and off through Home::automations. A rule cannot, and the home does not offer what the engine has for starting one by hand (run_manual). The event automation_triggered names an entity that has no state."
+note     = "The program turns one on and off through Home::automations. A rule cannot, and the home does not offer what the engine has for starting one by hand (run_manual). The event automation_triggered names an entity that has no state, and the same one for two automations with one name."
 
 [[unmapped]]
 area     = "Automations that a person gives the home, and that are there after a restart"

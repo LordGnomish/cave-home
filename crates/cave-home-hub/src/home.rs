@@ -259,7 +259,9 @@ fn engine(
 }
 
 /// The entity that would stand for `automation` in Home Assistant, by which a
-/// rule from there may ask for it. This home has no such entities yet.
+/// rule from there may ask for it. This home has no such entities yet: two
+/// automations with one name get the same id, where Home Assistant numbers the
+/// second one.
 fn entity_of(automation: &AutomationConfig) -> String {
     let id = &automation.id;
     let name = automation.alias.as_ref().unwrap_or(id);
