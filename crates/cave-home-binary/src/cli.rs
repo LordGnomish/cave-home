@@ -29,6 +29,8 @@ pub enum Command {
         role: ServeRole,
         flags: Box<ConfigLayer>,
     },
+    /// Show what the devices of the home are called in its rules.
+    Devices { flags: Box<ConfigLayer> },
     /// Look for mistakes in the rules of the home without starting anything:
     /// in `file`, or in the one in the data folder.
     CheckAutomations {
@@ -149,7 +151,8 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "server" | "serve" => parse_serve(ServeRole::Server, rest),
         "agent" => parse_serve(ServeRole::Agent, rest),
         "etcd" => parse_serve(ServeRole::Etcd, rest),
-        "check-automations" => parse_check_automations(rest),
+        "devices" => parse_look(rest, Look::AtDevices),
+        "check-automations" => parse_look(rest, Look::AtRules),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -271,29 +274,42 @@ fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> 
     Ok(FlagParse::Flags { flags, plan })
 }
 
-/// One file, or none, and `--data-dir`, which is that of `run`.
-fn parse_check_automations(rest: &[String]) -> Result<Command, ParseError> {
+/// What a command looks at that needs no running home.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    AtDevices,
+    /// In a file of its own, if one is named.
+    AtRules,
+}
+
+/// `--data-dir`, which is that of `run`, and one file or none for the rules.
+fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut file = None;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
+                let topic = match look {
+                    Look::AtDevices => "devices",
+                    Look::AtRules => "check-automations",
+                };
                 return Ok(Command::Help {
-                    topic: Some("check-automations".to_string()),
+                    topic: Some(topic.to_string()),
                 });
             }
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if file.is_none() => file = Some(other.to_string()),
+            other if look == Look::AtRules && file.is_none() => file = Some(other.to_string()),
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    Ok(Command::CheckAutomations {
-        file,
-        flags: Box::new(flags),
+    let flags = Box::new(flags);
+    Ok(match look {
+        Look::AtDevices => Command::Devices { flags },
+        Look::AtRules => Command::CheckAutomations { file, flags },
     })
 }
 
@@ -470,13 +486,10 @@ cave-home etcd — start a server node without the port for your devices
     }
 }
 
-/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
-/// the top-level overview. Pure: returns the string, never prints.
-#[must_use]
-pub fn help_text(topic: Option<&str>) -> String {
-    match topic {
-        Some("run") => format!(
-            "\
+/// The page of the command that starts the home, for the household.
+fn run_page() -> String {
+    format!(
+        "\
 cave-home run — start your home
 
   This keeps your home running until you press Ctrl-C: leave it running.
@@ -497,9 +510,30 @@ cave-home run — start your home
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
                          start nothing
 "
-        ),
-        Some("check-automations") => format!(
-            "\
+    )
+}
+
+/// The page about what the devices are called in a rule.
+const DEVICES_PAGE: &str = "\
+cave-home devices — show what your devices are called in your rules
+
+  In a rule every device has a name that never changes, light.porch for
+  example. Your home chooses it when the device connects for the first time.
+  This command lists these names, each with the name and the room you see on
+  the page of your home.
+
+  It changes nothing, and your home can keep running. Its files are for the
+  user it runs as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
+/// The page about the rules of the home.
+fn rules_page() -> String {
+    format!(
+        "\
 cave-home check-automations [file] — look for mistakes in your rules
 
   Your home follows the rules in the file {RULES} in its data
@@ -509,7 +543,8 @@ cave-home check-automations [file] — look for mistakes in your rules
   This command reads them in the same way and says what you have to change,
   with the line and the rule. It changes nothing, and your home can keep
   running. It cannot say whether your home has the devices in the rules: the
-  log says that when your home starts.
+  log says that when your home starts, and `cave-home devices` shows what
+  they are called.
 
   It ends with a failing exit code if there is a mistake or no file.
 
@@ -517,7 +552,17 @@ cave-home check-automations [file] — look for mistakes in your rules
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise), if you name no file
 "
-        ),
+    )
+}
+
+/// Grandma-friendly help text. `topic` selects a per-command page; `None` is
+/// the top-level overview. Pure: returns the string, never prints.
+#[must_use]
+pub fn help_text(topic: Option<&str>) -> String {
+    match topic {
+        Some("run") => run_page(),
+        Some("devices") => DEVICES_PAGE.to_string(),
+        Some("check-automations") => rules_page(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -574,6 +619,7 @@ cave-home — your home, in one place
 
   What you can do:
     run                start your home and keep it running
+    devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
     config check       make sure your settings are valid
     config show        print your settings

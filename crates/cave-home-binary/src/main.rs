@@ -18,6 +18,7 @@ use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::log;
+use cave_home_binary::names;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -69,11 +70,16 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => boot(*role, &cfg),
             Err(code) => code,
         },
+        // These two look at the files of a home that may be running.
+        Command::Devices { flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(names::list(Path::new(&cfg.data_dir))),
+            Err(code) => code,
+        },
         Command::CheckAutomations { file, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => check_automations(&file.as_ref().map_or_else(
+            Ok(cfg) => say(automations::check(&file.as_ref().map_or_else(
                 || Path::new(&cfg.data_dir).join(automations::FILE_NAME),
                 PathBuf::from,
-            )),
+            ))),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -151,10 +157,10 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
     }
 }
 
-/// Say what is wrong with the rules in the file at `path`, which are those of
-/// a home that may be running. This starts nothing.
-fn check_automations(path: &Path) -> ExitCode {
-    match automations::check(path) {
+/// Print what a command has found out. What a person has to do something about
+/// is an error.
+fn say(answer: Result<String, String>) -> ExitCode {
+    match answer {
         Ok(said) => {
             println!("{said}");
             ExitCode::SUCCESS
