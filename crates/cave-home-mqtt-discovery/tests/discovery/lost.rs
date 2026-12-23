@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Messages that got lost because the hub was too slow for them.
 
-use crate::support::{Hub, Scratch, TestResult, lamp, place};
+use crate::support::{Hub, Scratch, TestError, TestResult, lamp, place, plug_in};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// A hub whose broker keeps only so many messages for the adapter.
+async fn small_hub(scratch: &Scratch) -> Result<Hub, TestError> {
+    let mut auth = Authenticator::default();
+    auth.set_anonymous(true);
+    auth.set_default_allow(true);
+    let server = Server::new(Broker::new(BrokerConfig::default(), auth));
+    let server = server.with_max_queued_bytes(16 * 1024);
+    Hub::start_on(scratch, Arc::new(server)).await
+}
 
 /// The test has one thread. While it speaks the adapter does not listen, and
 /// the broker keeps only so many messages for it.
 #[tokio::test(start_paused = true)]
 async fn what_was_lost_is_asked_for_once_more() -> TestResult {
     let scratch = Scratch::new()?;
-    let mut auth = Authenticator::default();
-    auth.set_anonymous(true);
-    auth.set_default_allow(true);
-    let server = Server::new(Broker::new(BrokerConfig::default(), auth));
-    let server = server.with_max_queued_bytes(16 * 1024);
-    let hub = Hub::start_on(&scratch, Arc::new(server)).await?;
+    let hub = small_hub(&scratch).await?;
     let mut device = hub.device("house").await?;
     device.listen("homeassistant/status").await?;
     assert_eq!(device.hear().await?.1, "online");
@@ -51,4 +58,41 @@ async fn what_was_lost_is_asked_for_once_more() -> TestResult {
     })
     .await?;
     hub.stop().await
+}
+
+/// A hub that loses something all the time does not ask all the time.
+#[tokio::test(start_paused = true)]
+async fn each_time_it_waits_longer() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = small_hub(&scratch).await?;
+    let mut device = hub.device("house").await?;
+    device.listen("homeassistant/status").await?;
+    assert_eq!(device.hear().await?.1, "online");
+    for seconds in [1, 2, 4, 8] {
+        let since = Instant::now();
+        for number in 0..200 {
+            let name = format!("lamp{number}");
+            device.say(&place(&name), lamp(&name)).await?;
+        }
+        assert_eq!(device.hear().await?.1, "online");
+        let time = since.elapsed();
+        let expected = Duration::from_secs(seconds);
+        assert!(time >= expected, "{time:?} and not {expected:?}");
+        assert!(time < expected + Duration::from_millis(500), "{time:?}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_asked_for_again_when_nothing_was_lost() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut device = hub.device("house").await?;
+    device.listen("homeassistant/status").await?;
+    assert_eq!(device.hear().await?.1, "online");
+    drop(plug_in(&hub, "reading").await?);
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    hub.stop().await?;
+    assert_eq!(device.hear().await?.1, "offline");
+    Ok(())
 }
