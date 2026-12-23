@@ -2,7 +2,7 @@
 //! The forecast through the day. The test holds the clock of the home.
 
 use cave_home_energy::Lang;
-use cave_home_energy::testing::{TestError, TestHome, TestResult, within};
+use cave_home_energy::testing::{Log, TestError, TestHome, TestResult, within};
 use cave_home_solar_forecast::home::{Roofs, SolarForecast, SolarForecastConfig};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -242,5 +242,48 @@ async fn what_really_came() -> TestResult {
     say(&home, "1009.5", "250")?;
     home.until_it_is(REALLY, "0.25").await?;
     within("the stop", forecast.stop()).await?;
+    home.stop().await
+}
+
+/// Rules are read as soon as it has started, and find its sensors.
+#[tokio::test]
+async fn the_sensors_are_there_after_the_first_look() -> TestResult {
+    let home = TestHome::at(datetime!(2021-06-21 10:30 +2), "Europe/Berlin")?;
+    let mut forecast = SolarForecast::start(config(&home, "")?, &home.home)?;
+    within("the first look", forecast.first_look()).await?;
+    assert!(home.state(TODAY).is_some_and(|state| state != "unknown"));
+    // Nobody waits for it twice.
+    within("nothing", forecast.first_look()).await?;
+    forecast.stop().await;
+    home.stop().await
+}
+
+/// A slip in a name is told, once for each.
+#[tokio::test]
+async fn a_sensor_there_is_not_is_told() -> TestResult {
+    let log = Log::listen();
+    let home = TestHome::at(datetime!(2021-06-21 10:30 +2), "Europe/Berlin")?;
+    home.sensor("Roof")?;
+    let more = "clouds:\n  today: sensor.cluods\nproduction:\n  - sensor.roof\n  - sensor.rof\n";
+    let forecast = SolarForecast::start(config(&home, more)?, &home.home)?;
+    home.until_it_is(REALLY, "unknown").await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(log.lines(), [""; 0]);
+    home.clock.pass(Duration::from_secs(11 * 60));
+    within("the lines in the log", async {
+        while log.lines().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let line = |id: &str| {
+        format!(
+            "your home has no `{id}`, which you have named for the forecast — `cave-home devices` \
+             shows what your sensors are called"
+        )
+    };
+    assert_eq!(log.lines(), [line("sensor.cluods"), line("sensor.rof")]);
+    forecast.stop().await;
     home.stop().await
 }

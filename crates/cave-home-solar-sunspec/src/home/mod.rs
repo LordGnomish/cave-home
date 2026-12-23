@@ -389,12 +389,14 @@ impl Station {
             Trouble::Away => tracing::warn!(
                 target: LOG,
                 "the inverter at {address}, device {number}, does not answer — check that it has \
-                 power and that `Modbus TCP` is switched on in its settings"
+                 power and that `Modbus TCP` is switched on in its settings; \
+                 for some makers `units` or `port` is another number"
             ),
             Trouble::Unknown => tracing::warn!(
                 target: LOG,
                 "the inverter at {address}, device {number}, does not say what your home \
-                 understands — switch on `SunSpec` in its settings"
+                 understands — switch on `SunSpec` in its settings; for some makers `units` is another \
+                 number"
             ),
         }
         Ok(())

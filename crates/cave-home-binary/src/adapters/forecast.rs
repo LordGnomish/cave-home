@@ -8,8 +8,9 @@
 
 use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
+use cave_home_configuration::Value;
 use cave_home_solar_forecast::home::{Roofs, SolarForecast, SolarForecastConfig};
-use std::future::{Future, ready};
+use std::future::Future;
 
 /// Where what was made today is kept, in the data folder.
 const FILE_NAME: &str = "solar-forecast.json";
@@ -34,7 +35,12 @@ impl Adapter for Forecast {
             ..settings.clone()
         };
         let started = SolarForecast::start(config, &with.home);
-        ready(started.map_err(|error| NotNow::Never(error.to_string())))
+        async {
+            let mut forecast = started.map_err(|error| NotNow::Never(error.to_string()))?;
+            // The rules, which are read next, find its sensors.
+            forecast.first_look().await;
+            Ok(forecast)
+        }
     }
 
     async fn stop(running: SolarForecast) {
@@ -50,6 +56,10 @@ fn settings(section: &Section<'_>, home: &HomeSettings) -> Option<SolarForecastC
         section.found.problem(&node.place, what);
         return None;
     };
+    if matches!(node.value, Value::Nothing) {
+        section.found.problem(&node.place, "`roofs` is missing");
+        return None;
+    }
     let text = section.text_of(node);
     match Roofs::from_text_at(text.as_str(), site) {
         Ok(roofs) => Some(SolarForecastConfig {
@@ -118,7 +128,12 @@ mod tests {
                 None,
                 "line 2: the forecast needs the place of your home",
             ),
-            (&*steep, Some(place), "line 3: panel tilt must be"),
+            (&*steep, Some(place), "line 5: `declination` "),
+            (
+                "solar_forecast:\n",
+                Some(place),
+                "line 1: `roofs` is missing",
+            ),
             (
                 "solar_forecast:\n  roofs: []\n",
                 Some(place),

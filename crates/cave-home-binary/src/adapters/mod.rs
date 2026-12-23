@@ -21,13 +21,15 @@ mod energy;
 mod esphome;
 mod evcc;
 mod forecast;
+mod freeathome;
+mod helpers;
 mod history;
 mod house;
 mod hue;
 mod knx;
 mod messages;
-mod opensprinkler;
 mod opendtu;
+mod opensprinkler;
 mod presence;
 mod sunspec;
 mod tasmota;
@@ -43,7 +45,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -59,11 +61,14 @@ const ALL: &[Entry] = &[
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),
     entry::<messages::Messages>(),
+    // What they do is for all the others.
+    entry::<helpers::Helpers>(),
 ];
 
 /// How long the home waits for one adapter, at its start and at its stop. Each of
@@ -106,6 +111,10 @@ trait Adapter: 'static {
         settings: &Self::Settings,
         with: &With,
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
+
+    /// The home follows its rules from now on. It is told once, and one that
+    /// starts later than the rules hears it right after its start.
+    fn rules_are_there(_: &Self::Running) {}
 
     fn stop(running: Self::Running) -> impl Future<Output = ()> + Send;
 }
@@ -156,6 +165,8 @@ const fn entry<A: Adapter>() -> Entry {
 pub trait Part: Send {
     fn name(&self) -> &'static str;
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
+    /// The rules are there, and it runs.
+    fn rules_are_there(&self);
     /// Does nothing if it does not run.
     fn stop(&mut self) -> BoxFuture<'_, ()>;
 }
@@ -175,6 +186,12 @@ impl<A: Adapter> Part for Ready<A> {
             self.running = Some(A::start(&self.settings, with).await?);
             Ok(())
         })
+    }
+
+    fn rules_are_there(&self) {
+        if let Some(running) = &self.running {
+            A::rules_are_there(running);
+        }
     }
 
     fn stop(&mut self) -> BoxFuture<'_, ()> {
@@ -204,7 +221,11 @@ pub fn read(
 
 /// The adapters of a home that runs.
 #[derive(Default)]
-pub struct Adapters(Vec<Running>);
+pub struct Adapters {
+    all: Vec<Running>,
+    /// Whether the home follows its rules already.
+    rules: watch::Sender<bool>,
+}
 
 struct Running {
     name: &'static str,
@@ -238,12 +259,18 @@ impl Adapters {
             let (stop, stopped) = oneshot::channel();
             let (tried, first) = oneshot::channel();
             let name = part.name();
-            let task = tokio::spawn(look_after(part, with.clone(), stopped, tried));
-            adapters.0.push(Running { name, stop, task });
+            let rules = adapters.rules.subscribe();
+            let task = tokio::spawn(look_after(part, with.clone(), rules, stopped, tried));
+            adapters.all.push(Running { name, stop, task });
             // Whatever has come of it, the next one can start.
             let _ = timeout_at(patience.next(), first).await;
         }
         adapters
+    }
+
+    /// The home follows its rules from now on.
+    pub fn rules_are_there(&self) {
+        self.rules.send_replace(true);
     }
 
     /// Stops them, the last one first, and waits until none of them runs any
@@ -254,7 +281,7 @@ impl Adapters {
             name,
             stop,
             mut task,
-        } in self.0.into_iter().rev()
+        } in self.all.into_iter().rev()
         {
             let _ = stop.send(());
             if timeout_at(patience.next(), &mut task).await.is_err() {
@@ -270,6 +297,7 @@ impl Adapters {
 async fn look_after(
     mut part: Box<dyn Part>,
     with: Arc<With>,
+    mut rules: watch::Receiver<bool>,
     mut stop: oneshot::Receiver<()>,
     tried: oneshot::Sender<()>,
 ) {
@@ -294,7 +322,15 @@ async fn look_after(
             () = sleep(pause) => pause = (pause * 2).min(LONGEST_PAUSE),
         }
     }
-    let _ = stop.await;
+    // The home may stop before it has any.
+    let are_there = tokio::select! {
+        _ = &mut stop => false,
+        found = rules.wait_for(|are_there| *are_there) => found.is_ok(),
+    };
+    if are_there {
+        part.rules_are_there();
+        let _ = stop.await;
+    }
     part.stop().await;
 }
 
@@ -375,6 +411,11 @@ mod tests {
                 self.runs = true;
                 Ok(())
             })
+        }
+
+        fn rules_are_there(&self) {
+            self.diary
+                .note(&format!("{} hears of the rules", self.name));
         }
 
         fn stop(&mut self) -> BoxFuture<'_, ()> {
@@ -494,6 +535,37 @@ mod tests {
                 (4, "a has stopped"),
             ],
         );
+        Ok(())
+    }
+
+    /// Whoever has something to tell the rules does so when they are there, and one
+    /// that starts later than the rules at once.
+    #[tokio::test(start_paused = true)]
+    async fn they_hear_that_the_rules_are_there() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(actor("a", &diary)),
+            Box::new(Actor {
+                starts: vec![NotNow::Later(None)],
+                ..actor("later", &diary)
+            }),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a tries"), (0, "a runs"), (0, "later tries")]);
+        adapters.rules_are_there();
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a hears of the rules")]);
+        sleep(Duration::from_secs(1)).await;
+        expect(
+            &diary,
+            &[
+                (1, "later tries"),
+                (1, "later runs"),
+                (1, "later hears of the rules"),
+            ],
+        );
+        adapters.stop().await;
         Ok(())
     }
 
@@ -626,7 +698,7 @@ mod tests {
         let mut adapters = Adapters::start(parts, place.with()).await;
         // From now on it hangs.
         let hangs = tokio::spawn(std::future::pending::<()>());
-        let before = std::mem::replace(&mut adapters.0[1].task, hangs);
+        let before = std::mem::replace(&mut adapters.all[1].task, hangs);
         diary.take();
         let begin = Instant::now();
         adapters.stop().await;

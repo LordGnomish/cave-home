@@ -27,6 +27,8 @@ pub struct Problem {
     pub part: Option<String>,
     /// What is wrong, and what to do about it.
     pub what: String,
+    /// The text and the line of the other one, if there are two of something.
+    pub other: Option<(String, usize)>,
 }
 
 impl fmt::Display for Problem {
@@ -35,7 +37,11 @@ impl fmt::Display for Problem {
         if let Some(part) = &self.part {
             write!(f, ", {part}")?;
         }
-        write!(f, ": {}", self.what)
+        write!(f, ": {}", self.what)?;
+        if let Some((file, line)) = &self.other {
+            write!(f, ", in {file}, line {line}")?;
+        }
+        Ok(())
     }
 }
 
@@ -57,11 +63,22 @@ impl Findings {
     }
 
     pub fn tell(&mut self, line: usize, what: impl Into<String>) {
+        self.tell_of_two(line, what, None);
+    }
+
+    /// The same, and where the `other` one is.
+    pub fn tell_of_two(
+        &mut self,
+        line: usize,
+        what: impl Into<String>,
+        other: Option<(String, usize)>,
+    ) {
         self.problems.push(Problem {
             file: self.file.clone(),
             line,
             part: self.part.clone(),
             what: what.into(),
+            other,
         });
     }
 }

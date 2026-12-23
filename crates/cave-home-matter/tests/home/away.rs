@@ -418,3 +418,97 @@ async fn a_door_does_not_open_after_somebody_has_given_up() -> TestResult {
     assert_eq!(device.heard().len(), 1);
     Ok(())
 }
+
+/// A sensor is busy when it is asked, and says so. It still has what it had.
+#[tokio::test]
+async fn what_a_busy_device_does_not_tell_stays() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm);
+    let (house, device) = House::with(sensor.talkative()).await?;
+    house.home.entities().rename(id, Some("Cellar"))?;
+    device.hide(at(1, 0x402, 0));
+    device.forget_sessions();
+    house.is(id, "unknown").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    // Now it does not even say of what it is made. That is no answer at all.
+    device.hide_nothing();
+    device.hide(at(0, 0x1D, 3));
+    let (full, _) = device.sessions();
+    device.forget_sessions();
+    until(|| device.sessions().0 > full).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(house.entities(), [id]);
+    device.hide_nothing();
+    house.is(id, "21.0").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Cellar"));
+    Ok(())
+}
+
+/// The network fails while a command is on its way, and the device has had to
+/// be called often before. Whoever has given the command is told soon.
+#[tokio::test]
+async fn a_command_does_not_wait_for_a_pause() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut memory = Memory::lamp()?.talkative();
+    memory.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let lamp = Device::start(memory, &house.network).await?;
+    relay.leads_to(lamp.address()?);
+    house.matter.add(DIGITS).await?;
+    let all = house.network.changes().borrow().clone();
+    let ((kind, instance), there) = all.into_iter().next().ok_or("nobody is there")?;
+    for count in 1..=4 {
+        house.network.is_gone(kind, &instance);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        house.network.announce(kind, there.clone());
+        until(|| lamp.sessions() == (1, count)).await?;
+    }
+    // The hub has the last session as well.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    house.is(LAMP, "off").await?;
+
+    // It ends the session in the middle, and is called again at once. Nobody
+    // sees that.
+    lamp.refuse(6, 1, NO_ANSWER);
+    let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
+    let end = async {
+        until(|| !lamp.heard().is_empty()).await?;
+        lamp.end_sessions().await;
+        lamp.refuse(6, 1, 0);
+        while lamp.sessions() == (1, 4) {
+            assert_eq!(house.state(LAMP).as_deref(), Some("off"));
+            tokio::task::yield_now().await;
+        }
+        TestResult::Ok(())
+    };
+    let (on, end) = tokio::join!(on, end);
+    end?;
+    on?;
+    house.is(LAMP, "on").await?;
+
+    relay.cut(true);
+    let begin = std::time::Instant::now();
+    let on = house.call("light.turn_on", json!({"entity_id": LAMP}));
+    assert!(on.await.is_err());
+    assert!(begin.elapsed() < Duration::from_secs(12));
+    Ok(())
+}
+
+/// It is back, and nobody has noticed that yet.
+#[tokio::test]
+async fn a_device_that_is_back_is_told_that_it_is_removed() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut memory = Memory::lamp()?.talkative();
+    memory.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let lamp = Device::start(memory, &house.network).await?;
+    relay.leads_to(lamp.address()?);
+    house.matter.add(DIGITS).await?;
+    relay.cut(true);
+    house.is(LAMP, "unavailable").await?;
+    relay.cut(false);
+    assert_eq!(house.matter.remove(LAMP).await?, Removed::Everywhere);
+    assert!(!lamp.is_member());
+    Ok(())
+}

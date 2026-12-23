@@ -66,9 +66,9 @@ pub enum Pairing {
     RainAlarm = 0x0027,
     /// How a window stands: 0 closed, 33 tilted, 100 open.
     WindowDoorPosition = 0x0029,
-    /// How much a thermostat heats.
+    /// How much a thermostat heats, and how far a valve is to be open — **input**.
     HeatingValue = 0x0030,
-    /// How much a thermostat cools.
+    /// The same for cooling.
     CoolingValue = 0x0032,
     /// The temperature a thermostat aims at — **output**.
     TargetTemperature = 0x0033,
@@ -96,12 +96,18 @@ pub enum Pairing {
     InfoSlatPosition = 0x0122,
     /// Measured room temperature — **output**.
     InfoCurrentTemperature = 0x0130,
+    /// How far the valve of a heating is open — **output**.
+    InfoHeatingValue = 0x0131,
+    /// The same for cooling — **output**.
+    InfoCoolingValue = 0x0132,
     /// Target room temperature — **input**.
     SetTargetTemperature = 0x0140,
     /// Whether a radiator heats.
     HeatingActive = 0x014b,
     /// How much heat a radiator asks for.
     HeatingDemand = 0x014d,
+    /// How humid the air is.
+    Humidity = 0x0151,
     /// A smoke detector has found smoke.
     FireAlarm = 0x02c3,
     /// A detector has found carbon monoxide.
@@ -116,6 +122,14 @@ pub enum Pairing {
     BrightnessLevel = 0x0403,
     /// How fast the wind is, in metres per second.
     WindSpeed = 0x0404,
+    /// How much carbon dioxide is in the air, in ppm.
+    CarbonDioxide = 0x061b,
+    /// How many volatile organic compounds are in the air, as an index.
+    VocIndex = 0x0622,
+    /// There is more carbon dioxide than there should be.
+    CarbonDioxideAlarm = 0x0628,
+    /// There are more volatile organic compounds than there should be.
+    VocAlarm = 0x0629,
 }
 
 impl Pairing {
@@ -158,9 +172,12 @@ impl Pairing {
             0x0121 => Some(Self::InfoBlindPosition),
             0x0122 => Some(Self::InfoSlatPosition),
             0x0130 => Some(Self::InfoCurrentTemperature),
+            0x0131 => Some(Self::InfoHeatingValue),
+            0x0132 => Some(Self::InfoCoolingValue),
             0x0140 => Some(Self::SetTargetTemperature),
             0x014b => Some(Self::HeatingActive),
             0x014d => Some(Self::HeatingDemand),
+            0x0151 => Some(Self::Humidity),
             0x02c3 => Some(Self::FireAlarm),
             0x02c4 => Some(Self::CarbonMonoxideAlarm),
             0x0400 => Some(Self::OutdoorTemperature),
@@ -168,6 +185,10 @@ impl Pairing {
             0x0402 => Some(Self::BrightnessAlarm),
             0x0403 => Some(Self::BrightnessLevel),
             0x0404 => Some(Self::WindSpeed),
+            0x061b => Some(Self::CarbonDioxide),
+            0x0622 => Some(Self::VocIndex),
+            0x0628 => Some(Self::CarbonDioxideAlarm),
+            0x0629 => Some(Self::VocAlarm),
             _ => None,
         }
     }
@@ -192,7 +213,9 @@ impl Pairing {
             | Self::HeatingActive
             | Self::FireAlarm
             | Self::CarbonMonoxideAlarm
-            | Self::BrightnessAlarm => ValueShape::Bool,
+            | Self::BrightnessAlarm
+            | Self::CarbonDioxideAlarm
+            | Self::VocAlarm => ValueShape::Bool,
             Self::SetBrightness
             | Self::SetColorTemperature
             | Self::SetBlindPosition
@@ -203,7 +226,10 @@ impl Pairing {
             | Self::InfoColorTemperature
             | Self::InfoBlindPosition
             | Self::InfoSlatPosition
-            | Self::HeatingDemand => ValueShape::Percent,
+            | Self::HeatingDemand
+            | Self::InfoHeatingValue
+            | Self::InfoCoolingValue
+            | Self::Humidity => ValueShape::Percent,
             Self::TargetTemperature
             | Self::InfoCurrentTemperature
             | Self::SetTargetTemperature
@@ -214,7 +240,9 @@ impl Pairing {
             | Self::InfoMove
             | Self::WindForce
             | Self::BrightnessLevel
-            | Self::WindSpeed => ValueShape::Number,
+            | Self::WindSpeed
+            | Self::CarbonDioxide
+            | Self::VocIndex => ValueShape::Number,
         }
     }
 
@@ -232,6 +260,8 @@ impl Pairing {
                 | Self::StopStep
                 | Self::SetBlindPosition
                 | Self::SetSlatPosition
+                | Self::HeatingValue
+                | Self::CoolingValue
                 | Self::EcoOnOff
                 | Self::ControllerOnOffRequest
                 | Self::SetTargetTemperature
