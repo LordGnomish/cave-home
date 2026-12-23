@@ -562,8 +562,11 @@ fn moves_late_states_and_power_cuts_together_leave_every_day_right() -> TestResu
             history.record(&changes);
             history.save()?;
             for _ in 0..3 {
-                if dice.once_in(3) {
-                    disk.fail_at(1 + dice.below(60).unsigned_abs());
+                match dice.below(6) {
+                    0 | 1 => disk.fail_at(1 + dice.below(60).unsigned_abs()),
+                    2 => disk.set_broken(Some("unfinished")),
+                    3 => disk.set_room(Some(disk.used() + dice.below(20_000).unsigned_abs())),
+                    _ => {}
                 }
                 let id = IDS[dice.index(IDS.len())];
                 let away = format!("{id}_away");
@@ -572,21 +575,31 @@ fn moves_late_states_and_power_cuts_together_leave_every_day_right() -> TestResu
                     1 => history
                         .rename(id, &away)
                         .and_then(|()| history.rename(&away, id)),
+                    2 => {
+                        // One waits behind the other.
+                        let one = history.rename(id, &away);
+                        one.and(history.rename(&away, id))
+                    }
                     _ => history.tidy(now, true),
                 };
-                if disk.is_off() {
+                disk.set_broken(None);
+                disk.set_room(None);
+                if disk.is_off() || (done.is_err() && dice.once_in(2)) {
                     drop(history);
                     disk = disk.after_power_cut(&mut dice);
                     history = open(&disk)?;
+                }
+                disk.fail_at(1 << 40);
+                if done.is_err() {
+                    // It may have stopped half way.
                     history.rename(&away, id)?;
-                } else {
-                    done?;
-                    disk.fail_at(1 << 40);
                 }
             }
             history.tidy(now, true)?;
             compare(&history, &model, now)
                 .map_err(|error| format!("home {seed}, day {day}: {error}"))?;
+            history.remove("light.other")?;
+            assert!(!has(&disk, "light.other"), "home {seed}, day {day}");
         }
     }
     Ok(())
