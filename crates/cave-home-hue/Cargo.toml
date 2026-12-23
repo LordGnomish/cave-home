@@ -33,6 +33,7 @@ default = ["runtime"]
 # are tested against in-process stubs.
 runtime = [
     "dep:cave-home-core",
+    "dep:cave-home-files",
     "dep:cave-home-hub",
     "dep:reqwest",
     "dep:ring",
@@ -54,6 +55,8 @@ tracing     = "0.1"
 # ids from names.
 cave-home-core = { path = "../cave-home-core", optional = true }
 cave-home-hub  = { path = "../cave-home-hub", optional = true }
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files", optional = true }
 
 # The connection to the bridge (HTTPS and Server-Sent Events), in pure Rust.
 reqwest = { version = "0.12", default-features = false, features = [
