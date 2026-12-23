@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A home for the tests: states, an engine, and actions that write down how
+//! they were called.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use cave_home_automation::automation::{
+    Action, AutomationConfig, AutomationEngine, AutomationHandle, Condition, Trigger,
+};
+use cave_home_automation::scene::SceneRegistry;
+use cave_home_automation::service::service_handler;
+use cave_home_automation::{
+    EventBus, InMemoryEventBus, ServiceRegistry, StateMachine, SupportsResponse,
+};
+use serde_json::Value;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+pub type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// No action was called.
+pub const NOTHING: [&str; 0] = [];
+
+/// One call of an action: its name and the data it came with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub action: String,
+    pub data: Value,
+}
+
+pub struct Home {
+    pub states: Arc<StateMachine>,
+    pub engine: AutomationEngine,
+    services: Arc<ServiceRegistry>,
+    write: UnboundedSender<Option<Call>>,
+    calls: UnboundedReceiver<Option<Call>>,
+    rules: Vec<AutomationHandle>,
+}
+
+impl Home {
+    /// A home whose `actions` (`light.turn_on`) write down their calls.
+    pub fn with(actions: &[&str]) -> Result<Self, Box<dyn std::error::Error>> {
+        let bus: Arc<dyn EventBus> = Arc::new(InMemoryEventBus::new());
+        let states = Arc::new(StateMachine::new(bus.clone()));
+        let services = Arc::new(ServiceRegistry::new(bus.clone()));
+        let engine = AutomationEngine::new(
+            states.clone(),
+            services.clone(),
+            bus,
+            Arc::new(SceneRegistry::new()),
+        );
+        let (write, calls) = unbounded_channel();
+        let home = Self {
+            states,
+            engine,
+            services,
+            write,
+            calls,
+            rules: Vec::new(),
+        };
+        for action in actions {
+            let (domain, service) = action.split_once('.').ok_or("an action has a dot")?;
+            let write = home.write.clone();
+            let handler = service_handler(move |call| {
+                let write = write.clone();
+                async move {
+                    let call = Call {
+                        action: format!("{}.{}", call.domain, call.service),
+                        data: call.data,
+                    };
+                    let _ = write.send(Some(call));
+                    Ok(None)
+                }
+            });
+            home.services
+                .register(domain, service, handler, None, SupportsResponse::None);
+        }
+        Ok(home)
+    }
+
+    pub fn add(&mut self, rule: AutomationConfig) -> TestResult {
+        self.rules.push(self.engine.register(rule)?);
+        Ok(())
+    }
+
+    pub fn set(&self, entity_id: &str, state: &str) -> TestResult {
+        self.set_with(entity_id, state, &[])
+    }
+
+    pub fn set_with(
+        &self,
+        entity_id: &str,
+        state: &str,
+        attributes: &[(&str, Value)],
+    ) -> TestResult {
+        let attributes: BTreeMap<String, Value> = attributes
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        self.states
+            .async_set(entity_id, state, attributes, false, None)?;
+        Ok(())
+    }
+
+    /// The calls since the last time, without those that still wait for
+    /// something. The tasks of the runtime of a test take turns, so a task
+    /// that starts now is reached after the rules that have started before.
+    pub async fn calls(&mut self) -> Vec<Call> {
+        let write = self.write.clone();
+        tokio::spawn(async move { write.send(None) });
+        let mut calls = Vec::new();
+        while let Some(Some(call)) = self.calls.recv().await {
+            calls.push(call);
+        }
+        calls
+    }
+
+    /// The names of the actions called since the last time.
+    pub async fn called(&mut self) -> Vec<String> {
+        self.calls()
+            .await
+            .into_iter()
+            .map(|call| call.action)
+            .collect()
+    }
+}
+
+/// A trigger for the moment `entity_id` goes on.
+pub fn becomes_on(entity_id: &str) -> Trigger {
+    Trigger::State {
+        entity_id: entity_id.into(),
+        from: None,
+        to: Some("on".into()),
+    }
+}
+
+/// A rule without an alias.
+pub fn rule(
+    id: &str,
+    triggers: Vec<Trigger>,
+    conditions: Vec<Condition>,
+    actions: Vec<Action>,
+) -> AutomationConfig {
+    AutomationConfig {
+        id: id.into(),
+        alias: None,
+        triggers,
+        conditions,
+        actions,
+        enabled: true,
+    }
+}
+
+/// The step that calls `domain.service`.
+pub fn call(domain: &str, service: &str) -> Action {
+    Action::Service {
+        domain: domain.into(),
+        service: service.into(),
+        data: serde_json::json!({}),
+    }
+}
