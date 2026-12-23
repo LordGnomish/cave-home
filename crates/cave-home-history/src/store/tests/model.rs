@@ -216,7 +216,9 @@ pub fn compare(history: &History, model: &Model, now: i64) -> TestResult {
                 assert!(days.peek().is_none_or(|d| d.start != from), "{id} on {day}");
                 continue;
             };
-            let found = days.next().ok_or("a day is missing")?;
+            let found = days
+                .next()
+                .ok_or_else(|| format!("{id}: day {day} of {today} is missing"))?;
             assert_eq!(
                 (found.start, found.known_for),
                 (from, expected.covered),

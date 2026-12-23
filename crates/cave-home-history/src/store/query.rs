@@ -464,7 +464,8 @@ impl One {
                 continue;
             }
             known_day = segment.about.last_day();
-            if known_day < day {
+            // What was the state at its end is known also of an old number.
+            if (known_day + 1) * DAY <= end {
                 opening = listed.and_then(|listed| listed.closing.clone());
                 break;
             }

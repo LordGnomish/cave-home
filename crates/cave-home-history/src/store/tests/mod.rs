@@ -10,4 +10,5 @@ mod questions;
 mod scale;
 mod support;
 mod trouble;
+mod version;
 mod windows;

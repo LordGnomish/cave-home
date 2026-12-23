@@ -93,8 +93,9 @@ impl About {
         format!("{kind}-{day}-{days}-{:010}", self.number)
     }
 
-    pub const fn last_day(&self) -> i64 {
-        self.first_day + self.days - 1
+    /// The last day of which there is something in it.
+    pub fn last_day(&self) -> i64 {
+        self.present_days().last().unwrap_or(self.first_day)
     }
 
     /// The days of which there is something in it.

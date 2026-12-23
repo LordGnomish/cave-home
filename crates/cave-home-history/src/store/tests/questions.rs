@@ -324,3 +324,24 @@ fn what_comes_late_counts_in_the_averages() -> TestResult {
     assert!(later > 15.0 && later < 50.0, "{later}");
     Ok(())
 }
+
+#[test]
+fn a_number_that_stays_the_same_for_weeks_is_known_all_the_time() -> TestResult {
+    let id = "sensor.tank";
+    let history = home(&[change(id, START + HOUR, "70")], START)?;
+    for day in 1..80 {
+        let now = START + day * DAY + HOUR;
+        history.know_until(now);
+        history.tidy(now, true)?;
+        let days = history.statistics(&[id], START, now, Period::Day, &Zone::utc());
+        assert_eq!(days[0].1.len(), usize::try_from(day + 1)?);
+        assert!(days[0].1.iter().all(|day| (day.mean - 70.0).abs() < 1e-9));
+        let line = history.line(id, START, now, 50);
+        assert!(line.iter().all(|point| point.value.is_some()), "{day}");
+        // Something else happens now and then.
+        if day % 9 == 0 {
+            history.record(&[change("light.hall", now, "on")]);
+        }
+    }
+    Ok(())
+}
