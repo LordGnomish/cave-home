@@ -246,10 +246,9 @@ fn read_color(fields: Fields<'_>) -> Result<Option<Paint>, String> {
             let wanted = text(name, value)?;
             let known = color::named(&wanted);
             if known.is_none() {
-                tracing::warn!(
-                    target: "cave_home_hub",
-                    "there is no colour called `{wanted}`: the light is white instead"
-                );
+                fields.note(|| {
+                    format!("there is no colour called `{wanted}`: the light is white instead")
+                });
             }
             let (red, green, blue) = known.unwrap_or((255, 255, 255));
             Color::Rgb(red, green, blue)

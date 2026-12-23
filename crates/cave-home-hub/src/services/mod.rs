@@ -134,7 +134,7 @@ fn checked(service: &Service, data: &Value) -> Result<Value, String> {
         "needs an `entity_id`, an `area_id` or a `device_id`: whom it is for".to_owned()
     })?;
     // Only whether it can be read.
-    drop((service.read)(Fields(&fields))?);
+    drop((service.read)(Fields::new(&fields))?);
     target.write(&mut fields);
     Ok(Value::Object(fields))
 }
@@ -194,7 +194,7 @@ fn commands(
     let fields = named_values(&call.data).map_err(refused)?;
     let target = Target::read(&fields).map_err(refused)?;
     let target = target.ok_or_else(|| refused("is for nobody".to_owned()))?;
-    let command = (service.read)(Fields(&fields)).map_err(refused)?;
+    let command = (service.read)(Fields::checked(&fields)).map_err(refused)?;
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;

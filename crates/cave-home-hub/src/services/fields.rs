@@ -12,9 +12,36 @@ use std::ops::RangeInclusive;
 
 /// The fields of a call, by name.
 #[derive(Clone, Copy)]
-pub struct Fields<'a>(pub &'a Map<String, Value>);
+pub struct Fields<'a> {
+    values: &'a Map<String, Value>,
+    is_checked: bool,
+}
 
 impl<'a> Fields<'a> {
+    /// Those of a call that nobody has read yet.
+    pub const fn new(values: &'a Map<String, Value>) -> Self {
+        Self {
+            values,
+            is_checked: false,
+        }
+    }
+
+    /// Those of a call that has been checked, and is carried out now.
+    pub const fn checked(values: &'a Map<String, Value>) -> Self {
+        Self {
+            values,
+            is_checked: true,
+        }
+    }
+
+    /// Have the log say `what` is odd about the call and no error. Every call
+    /// is read twice, and it is said once.
+    pub fn note(self, what: impl FnOnce() -> String) {
+        if !self.is_checked {
+            tracing::warn!(target: "cave_home_hub", "{}", what());
+        }
+    }
+
     /// The one of `names` that is there, with its value. They say the same in
     /// different ways, so more than one is an error.
     pub fn one_of(
@@ -23,7 +50,7 @@ impl<'a> Fields<'a> {
     ) -> Result<Option<(&'static str, &'a Value)>, String> {
         let given = names
             .iter()
-            .filter_map(|name| Some((*name, self.0.get(*name)?)));
+            .filter_map(|name| Some((*name, self.values.get(*name)?)));
         let given: Vec<_> = given.collect();
         match given.as_slice() {
             [] => Ok(None),
@@ -33,12 +60,12 @@ impl<'a> Fields<'a> {
     }
 
     pub fn get(self, name: &str) -> Option<&'a Value> {
-        self.0.get(name)
+        self.values.get(name)
     }
 
     /// The value of `name`, which has to be there.
     pub fn need(self, name: &str) -> Result<&'a Value, String> {
-        self.0.get(name).ok_or_else(|| format!("needs a `{name}`"))
+        self.get(name).ok_or_else(|| format!("needs a `{name}`"))
     }
 }
 
