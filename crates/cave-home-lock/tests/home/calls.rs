@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The calls of a bridge when something has changed.
 
-use crate::bridge::{Bridge, FRONT, front_door, post};
+use crate::bridge::{Behind, Bridge, FRONT, front_door, post};
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestError, TestResult, pace};
 use cave_home_lock::home::{NukiConfig, Pace};
 use serde_json::json;
@@ -179,5 +179,36 @@ async fn an_address_that_was_removed_is_added_again() -> TestResult {
             !bridge.state().calls.is_empty()
         })
         .await?;
+    hub.stop().await
+}
+
+/// Somebody has given both bridges the same access code.
+#[tokio::test]
+async fn a_call_of_one_bridge_is_none_of_another() -> TestResult {
+    let scratch = Scratch::new()?;
+    let cellar = Behind {
+        name: "Cellar",
+        ..front_door()
+    };
+    let front = Bridge::start(&[(FRONT, front_door())]).await?;
+    let back = Bridge::start(&[(7, cellar)]).await?;
+    let mut config = quiet(&front)?;
+    config.bridges.extend(back.config().bridges);
+    let hub = Hub::with(&scratch, config).await?;
+    for bridge in [&front, &back] {
+        bridge
+            .until("the bridge calls", |bridge| {
+                !bridge.state().calls.is_empty()
+            })
+            .await?;
+    }
+    let looks = back.asked("list").len();
+    front.happens(FRONT, "state", 3);
+    front.calls(&json!({})).await?;
+    hub.until_it_is(FRONT_DOOR, "unlocked").await?;
+    assert_eq!(back.asked("list").len(), looks);
+    back.happens(7, "state", 3);
+    back.calls(&json!({})).await?;
+    hub.until_it_is("lock.cellar", "unlocked").await?;
     hub.stop().await
 }
