@@ -199,3 +199,32 @@ async fn a_long_pause_is_seen() -> TestResult {
     house.until_state("light.kitchen_ceiling", "on").await?;
     house.stop().await
 }
+
+/// After a connection that has lasted, the pauses begin anew.
+#[tokio::test]
+async fn a_connection_that_has_lasted_was_a_good_one() -> TestResult {
+    let pace = Pace {
+        first_pause: Duration::from_millis(50),
+        longest_pause: Duration::from_millis(1600),
+        ..quick()
+    };
+    let mut house = House::with(AccessPoint::start().await?, pace).await?;
+    let mut last = Duration::ZERO;
+    for number in 2..=7 {
+        if number == 7 {
+            tokio::time::sleep(Duration::from_millis(1700)).await;
+        }
+        let started = std::time::Instant::now();
+        house.point.comes_back().await?;
+        house
+            .until("the connection is made again", || {
+                house.point.looks() == number && house.point.listeners() == 1
+            })
+            .await?;
+        house.until_heard().await?;
+        last = started.elapsed();
+    }
+    // The sixth pause in a row would be 1.6 seconds.
+    assert!(last < Duration::from_secs(1), "{last:?}");
+    house.stop().await
+}

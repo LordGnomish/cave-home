@@ -128,6 +128,7 @@ impl AccessPointCertificate {
         let mut seen = self.seen.lock();
         let expected = seen.expected.ok_or(NoFingerprint)?;
         let is_new = !std::mem::replace(&mut seen.is_settled, true);
+        drop(seen);
         Ok(is_new.then_some(expected))
     }
 
@@ -294,6 +295,13 @@ static ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_is_remembered_who_has_shown_no_certificate() {
+        let nobody = AccessPointCertificate::new(None);
+        assert_eq!(nobody.settle(), Err(NoFingerprint));
+        assert!(!nobody.seen.lock().is_settled);
+    }
 
     #[test]
     fn a_fingerprint_is_read_as_it_is_written() {

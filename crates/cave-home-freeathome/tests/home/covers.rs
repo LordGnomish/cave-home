@@ -371,11 +371,50 @@ async fn a_refused_move_is_no_move() -> TestResult {
     obeys(crate::point::Obeys::Silently);
     stop().await?;
     assert_eq!(count(), 4);
+    // It was stopped a moment ago.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    house.call("cover.open_cover", id, Value::Null).await?;
+    stop().await?;
+    obeys(crate::point::Obeys::Not);
+    house.refused("cover.open_cover", id, Value::Null).await?;
+    obeys(crate::point::Obeys::Silently);
+    assert_eq!(count(), 7);
+    stop().await?;
+    assert_eq!(count(), 7);
     // Without an answer nobody knows, so it can be stopped.
+    let id = "cover.bedroom_shutter";
     obeys(crate::point::Obeys::Never);
     house.refused("cover.open_cover", id, Value::Null).await?;
     obeys(crate::point::Obeys::Silently);
-    stop().await?;
-    assert_eq!(count(), 6);
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(house.point.commands("Bedroom shutter").len(), 2);
+    house.stop().await
+}
+
+/// The first of two is refused, and the blind moves for the second one.
+#[tokio::test]
+async fn a_refused_move_does_not_hide_the_next_one() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    house.point.behave(|manners| {
+        manners.obeys = crate::point::Obeys::Not;
+        manners.slow_command = std::time::Duration::from_millis(200);
+    });
+    let written = || house.point.commands("Kitchen blind");
+    let (refused, closed) =
+        tokio::join!(house.refused("cover.open_cover", id, Value::Null), async {
+            house
+                .until("the first is there", || !written().is_empty())
+                .await?;
+            house
+                .point
+                .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+            house.call("cover.close_cover", id, Value::Null).await
+        });
+    refused?;
+    closed?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(written().pop(), Some((33, "0".to_owned())));
     house.stop().await
 }
