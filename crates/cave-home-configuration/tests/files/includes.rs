@@ -2,7 +2,11 @@
 //! `!include` and its four relatives, and `!env_var`.
 
 use crate::support::{Folder, TestResult, content, mistakes, section, shown};
-use cave_home_configuration::Value;
+use cave_home_configuration::{Configuration, Value};
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::process::Command;
 
 #[test]
 fn a_file_is_included_where_its_name_stands() -> TestResult {
@@ -211,7 +215,7 @@ fn what_repeats_itself_without_end_is_too_much() -> TestResult {
     let mut bomb = "a: &a [x, x, x, x, x, x, x, x, x, x]\n".to_owned();
     for (one, next) in "abcdefgh".chars().zip("bcdefghi".chars()) {
         let ten = vec![format!("*{one}"); 10].join(", ");
-        bomb.push_str(&format!("{next}: &{next} [{ten}]\n"));
+        writeln!(bomb, "{next}: &{next} [{ten}]")?;
     }
     let folder = Folder::with(&[
         ("configuration.yaml", "x: !include a.yaml\nsun:\n"),
@@ -227,6 +231,160 @@ fn what_repeats_itself_without_end_is_too_much() -> TestResult {
     assert_eq!(
         told,
         "a.yaml, line 1: too many blocks stand inside one another here; up to 64 are read"
+    );
+    Ok(())
+}
+
+/// Opening a pipe would wait for somebody to write into it.
+#[test]
+fn what_is_no_file_or_closed_is_told_where_it_is_asked_for() -> TestResult {
+    let folder = Folder::with(&[("configuration.yaml", "x: !include pipe.yaml\n")])?;
+    let pipe = folder.path().join("pipe.yaml");
+    let made = Command::new("mkfifo").arg(&pipe).status()?;
+    assert!(made.success());
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "configuration.yaml, line 1: `pipe.yaml` is not a file"
+    );
+    fs::remove_file(&pipe)?;
+    fs::write(&pipe, b"\n\nname: K\xfcche\n")?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "pipe.yaml, line 3: this text is not in UTF-8 — open the file in an editor and save it \
+         with the encoding UTF-8"
+    );
+    fs::write(&pipe, vec![b'#'; 1024 * 1024 + 1])?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "pipe.yaml: this is too much text; up to 1048576 bytes are read"
+    );
+    Ok(())
+}
+
+/// A file has its own name, whatever leads to it, and one outside of the folder
+/// of the home has its whole path.
+#[test]
+fn a_file_is_called_by_where_it_is() -> TestResult {
+    let outside = Folder::with(&[("strips.yaml", "- a: \"\n"), ("more/x.yaml", "1")])?;
+    let folder = Folder::with(&[
+        ("rooms/bath.yaml", "- !include ../rooms/./sink.yaml\n"),
+        ("rooms/sink.yaml", "\na: \"\n"),
+    ])?;
+    let elsewhere = outside.path().join("strips.yaml");
+    let text = format!(
+        "x: !include rooms/bath.yaml\ny: !include {}\nz: !include_dir_list {}\n",
+        elsewhere.display(),
+        outside.path().join("more").display()
+    );
+    folder.write("configuration.yaml", &text)?;
+    let home = folder.read()?;
+    let quote = "a quotation mark opens here and does not close";
+    assert_eq!(
+        mistakes(&home, "x")?,
+        format!("rooms/sink.yaml, line 2: {quote}")
+    );
+    assert_eq!(
+        mistakes(&home, "y")?,
+        format!("{}, line 1: {quote}", elsewhere.display())
+    );
+    assert_eq!(shown(content(&home, "z")?), "[1]");
+    Ok(())
+}
+
+/// Two names can lead to one file, and that is how a file can include itself
+/// without anybody seeing it.
+#[test]
+fn a_link_is_the_file_it_leads_to() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x: !include again.yaml\ny: !include_dir_list .\nz: !include b.yaml\n",
+        ),
+        ("a.yaml", "1"),
+    ])?;
+    symlink("configuration.yaml", folder.path().join("again.yaml"))?;
+    symlink("a.yaml", folder.path().join("b.yaml"))?;
+    let home = folder.read()?;
+    assert_eq!(
+        mistakes(&home, "x")?,
+        "configuration.yaml, line 1: `again.yaml` would include itself"
+    );
+    assert_eq!(
+        mistakes(&home, "y")?,
+        "configuration.yaml, line 2: `again.yaml` would include itself\n\
+         configuration.yaml, line 2: `configuration.yaml` would include itself"
+    );
+    assert_eq!(shown(content(&home, "z")?), "1");
+    // It is read once, under the name that came first.
+    let names: Vec<&str> = home.files.iter().map(|file| &*file.name).collect();
+    assert_eq!(names, ["configuration.yaml", "a.yaml"]);
+    Ok(())
+}
+
+/// The files of a home include one another in two or three steps. More than 64
+/// are a mistake of a program that has written them.
+#[test]
+fn a_long_row_of_files_ends() -> TestResult {
+    let row = |length: usize| -> TestResult {
+        let folder = Folder::with(&[("configuration.yaml", "x: !include 1.yaml\n")])?;
+        for number in 1..length {
+            let next = format!("!include {}.yaml", number + 1);
+            folder.write(&format!("{number}.yaml"), &next)?;
+        }
+        folder.write(&format!("{length}.yaml"), "end")?;
+        let home = folder.read()?;
+        assert_eq!(shown(content(&home, "x")?), "end");
+        Ok(())
+    };
+    // With configuration.yaml itself.
+    row(63)?;
+    let told = row(64).err().ok_or("it is all right")?;
+    assert_eq!(
+        told.to_string(),
+        "63.yaml, line 1: too many files include one another here; up to 64 are read"
+    );
+    Ok(())
+}
+
+/// Each of these is as much as a home can have, and all of them together would
+/// be thirty times that.
+#[test]
+fn a_file_that_is_included_again_and_again_counts_each_time() -> TestResult {
+    let large = format!("[{}]", vec!["x"; 100_000].join(", "));
+    let line = |number: u32| format!("x{number}: !include large.yaml\n");
+    let text: String = (0..30).map(line).collect();
+    let folder = Folder::with(&[("configuration.yaml", &text), ("large.yaml", &large)])?;
+    let problems = Configuration::read(folder.path())
+        .err()
+        .ok_or("it is all right")?;
+    assert_eq!(problems.len(), 1);
+    let told = problems[0].to_string();
+    assert!(
+        told.ends_with(
+            "with everything it repeats written out, this is too much to read; include or repeat \
+             less"
+        ),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// A name that is too short by a slip can stand for the whole computer.
+#[test]
+fn a_folder_with_too_much_in_it_is_not_looked_through() -> TestResult {
+    let folder = Folder::with(&[("configuration.yaml", "x: !include_dir_list many\n")])?;
+    let many = folder.path().join("many");
+    fs::create_dir(&many)?;
+    for number in 0..10_000 {
+        fs::File::create(many.join(number.to_string()))?;
+    }
+    let not_one = "configuration.yaml, line 1: no file in the folder `many` ends in `.yaml`, and \
+                   others are not read";
+    assert_eq!(mistakes(&folder.read()?, "x")?, not_one);
+    fs::File::create(many.join("one more.yaml"))?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "configuration.yaml, line 1: the folder `many` has too much in it to look at all of it"
     );
     Ok(())
 }

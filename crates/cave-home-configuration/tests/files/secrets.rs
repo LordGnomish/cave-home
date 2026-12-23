@@ -176,3 +176,76 @@ fn secrets_are_taken_out_of_the_words_of_others() -> TestResult {
     );
     Ok(())
 }
+
+/// A file outside of the folder of the home is not the household's.
+#[test]
+fn a_file_elsewhere_gets_no_secret() -> TestResult {
+    let outside = Folder::with(&[
+        ("strip.yaml", "!secret wifi"),
+        ("secrets.yaml", "wifi: snow-3-kettle\n"),
+    ])?;
+    let strip = outside.path().join("strip.yaml");
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            &format!("x: !include {}\n", strip.display()),
+        ),
+        ("secrets.yaml", "wifi: rain-8-teapot\n"),
+    ])?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        format!(
+            "{}, line 1: a secret can only be asked for by a file in the folder of your home",
+            strip.display()
+        )
+    );
+    Ok(())
+}
+
+/// Which of the two is right, nobody knows.
+#[test]
+fn a_secret_that_is_there_twice_is_told_without_its_name() -> TestResult {
+    let folder = Folder::with(&[
+        ("configuration.yaml", "x: !secret wifi\n"),
+        ("secrets.yaml", "wifi: rain-8-teapot\nwifi: snow-3-kettle\n"),
+    ])?;
+    assert_eq!(
+        mistakes(&folder.read()?, "x")?,
+        "secrets.yaml, line 2: the name in this line stands here a second time; the first one is \
+         in line 1"
+    );
+    Ok(())
+}
+
+/// Half of what a home says has one of these words in it. And a port that comes
+/// from the environment is in the line about the page.
+#[test]
+fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
+    let folder = Folder::with(&[
+        (
+            "configuration.yaml",
+            "x: [!secret name, !env_var CARGO_PKG_NAME, !env_var CARGO_PKG_VERSION_PATCH]\n",
+        ),
+        (
+            "secrets.yaml",
+            "name: Home\nfloor: 1\nunit: °C\ncode: 47 11\n",
+        ),
+    ])?;
+    let home = folder.read()?;
+    let patch = std::env::var("CARGO_PKG_VERSION_PATCH")?;
+    for (words, expected) in [
+        (
+            "your home has 1 rule and 21 °C",
+            "your home has 1 rule and 21 °C",
+        ),
+        ("the code is 47 11", "the code is the secret code"),
+        (
+            "cave-home-configuration has begun",
+            "the environment variable CARGO_PKG_NAME has begun",
+        ),
+        (&patch, &patch),
+    ] {
+        assert_eq!(home.without_secrets(words), expected);
+    }
+    Ok(())
+}

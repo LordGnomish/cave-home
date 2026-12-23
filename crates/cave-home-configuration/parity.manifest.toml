@@ -1,0 +1,90 @@
+# cave-home-configuration — parity manifest.
+#
+# The files in which a household writes what is in its home: configuration.yaml
+# with everything it includes, secrets and all, as sections that know their
+# places, and what is wrong in them in plain words. What a section is for, the
+# crate does not know: src/automations.rs and the adapters of cave-home-binary
+# read theirs.
+#
+# Port method: behavioural-reimplementation. What the tags mean, which files
+# they read, in which order, and where a secret is looked for was read from the
+# source of Home Assistant 2026.5.2 and annotatedyaml 1.0.2 (both Apache-2.0)
+# and is written anew. No GPL/AGPL source was read (ADR-002).
+
+[crate]
+name             = "cave-home-configuration"
+upstream_repo    = "home-assistant/core, home-assistant-libs/annotatedyaml"
+upstream_version = "2026.5.2, 1.0.2"
+port_method      = "behavioural-reimplementation"
+upstream_license = "Apache-2.0"
+spec_sources     = [
+    "annotatedyaml 1.0.2, loader.py — the tags, the files of a folder, the nearest secret",
+    "homeassistant/config.py, homeassistant/helpers/config_validation.py (boolean) — release 2026.5.2",
+    "PyYAML, constructor.py (flatten_mapping) — what `<<` takes over; YAML 1.2.2, 5.7 and 7.3.1 — texts in quotes",
+    "https://www.home-assistant.io/docs/configuration/ (yaml, splitting_configuration, secrets)",
+    "docs/CHARTER.md §6.3, ADR-007 — messages in the words of the household",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+
+[ratios]
+fill_ratio          = 0.80
+fill_ratio_basis    = "the files, their tags, blocks that are repeated or taken over, secrets, places and messages, and a section as fields or as a text of its own; not there: `!input` and packages"
+test_port_ratio     = 0.0   # tests written for this crate, none transcribed
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.80 / (0.80 + (1-0.80)*(1-1.00))
+
+[[mapped]]
+spec = "configuration.yaml: a section for each part of the home, with a label if there are several for one (`automation morning:`); a home without the file has none"
+ours = "src/lib.rs::{Configuration::read,Section}"
+
+[[mapped]]
+spec = "!include, !include_dir_list, !include_dir_named, !include_dir_merge_list, !include_dir_merge_named, seen from the file in which they stand; of a folder every file that ends in .yaml, by name, then those in the folders in it, without hidden ones and secrets.yaml"
+ours = "src/include.rs::{include,folder,files_in}"
+
+[[mapped]]
+spec = "!secret: secrets.yaml in the folder of the file that asks, or else the nearest one further up to the folder of the home; !env_var with a default"
+ours = "src/files.rs::Files::secret, src/include.rs::variable"
+
+[[mapped]]
+spec = "Blocks that are repeated (&name, *name) and taken over (<<, one or a list): what stands there itself counts more, and an earlier block more than a later one"
+ours = "src/yaml.rs::Builder::{mark,repeat,take_over}"
+
+[[mapped]]
+spec = "Beyond Home Assistant: everything a person has to change is one line with the file, the line in it and what to write instead. It belongs to its section, and the others are as they would be without it. What does not fit is said, where Home Assistant leaves it out without a word: a list among fields, a folder without a file that counts, a field that stands there twice, a section that nobody can tell from another"
+ours = "src/problem.rs, src/yaml.rs::Wrong, src/findings.rs"
+
+[[mapped]]
+spec = "Beyond Home Assistant: a secret, or a variable of the environment, is in no message and in no debug output, and can be taken out of the words of others"
+ours = "src/node.rs::Origin, src/hiding.rs, src/lib.rs::Configuration::without_secrets"
+
+[[mapped]]
+spec = "A section as fields that are read one by one, and as a text of its own for a reader that answers with lines; each line leads back to where it comes from, and the secrets are in it or their names"
+ours = "src/findings.rs::Block, src/written.rs"
+
+[[mapped]]
+spec = "Limits: 1 MiB for a file, 64 blocks inside one another and files that include one another, 16 MiB for everything with what is repeated written out, 10 000 entries of a folder"
+ours = "src/files.rs, src/yaml.rs::MAX_SIZE, src/include.rs::MOST_ENTRIES"
+
+[[mapped]]
+spec = "Every file that has been read, and whether others on the computer can read it, change it or put another one in its place, as far as it and its folder say"
+ours = "src/files.rs::{HomeFile,others}"
+
+[[unmapped]]
+area     = "Packages (`homeassistant: packages:`)"
+priority = "next"
+note     = "Home Assistant puts the sections of a package together with those of the file, by the rules of each integration. Until then the home says that it does nothing with the field."
+
+[[unmapped]]
+area     = "Blueprints (`!input`)"
+priority = "later"
+note     = "They need templates that make rules. The tag is told, with that sentence."
+
+[[unmapped]]
+area     = "Names of fields that are no texts, `!!set`, `!!binary` and other types of YAML 1.1"
+priority = "permanent"
+note     = "Home Assistant uses none of them in its files. A list or a block as a name is told."
+
+[[spec_test]]
+designed_for = "The interface and every message, with files in a folder: sections, values, blocks, includes, secrets, mistakes, limits, access, and a section written out and read again"
+ours         = "tests/files/*"

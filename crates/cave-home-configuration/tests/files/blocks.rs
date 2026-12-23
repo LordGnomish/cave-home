@@ -185,3 +185,38 @@ fn what_is_expected_can_be_said_in_other_words() -> TestResult {
     );
     Ok(())
 }
+
+/// What an adapter has to say by itself stands among the rest.
+#[test]
+fn a_reader_can_tell_and_note_something_of_its_own() -> TestResult {
+    let folder = Folder::with(&[(
+        "configuration.yaml",
+        "wled:\n  one: 1\n  two: 2\n  three: 3\n",
+    )])?;
+    let home = folder.read()?;
+    let found = Findings::default();
+    let block = content(&home, "wled")?
+        .block("a strip", &found)
+        .ok_or("no block")?;
+    let three = block.field("three").ok_or("no field")?;
+    found.problem(&three.place, "three is too many");
+    found.problem(&three.place, "three is too many");
+    let two = block.field("two").ok_or("no field")?;
+    found.note(&two.place, "two is one more than one");
+    assert_eq!(block.place().to_string(), "configuration.yaml, line 2");
+    block.finish();
+    let (problems, notes) = found.finish();
+    assert_eq!(
+        told(&problems),
+        "configuration.yaml, line 2: `one` is not a field of a strip\n\
+         configuration.yaml, line 4: three is too many"
+    );
+    assert_eq!(
+        told(&notes),
+        "configuration.yaml, line 3: two is one more than one"
+    );
+    let place = problems[0].place();
+    assert_eq!((place.file(), place.line()), ("configuration.yaml", 2));
+    assert_eq!(problems[0].what(), "`one` is not a field of a strip");
+    Ok(())
+}

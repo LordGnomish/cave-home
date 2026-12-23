@@ -4,6 +4,7 @@
 
 use crate::support::{Folder, TestResult, content, shown};
 use cave_home_configuration::Secrets;
+use std::fmt::Write as _;
 
 #[test]
 fn a_section_is_written_out_and_every_line_leads_back() -> TestResult {
@@ -117,25 +118,24 @@ fn what_is_written_reads_the_same() -> TestResult {
         "a#b",
         "x\r\ny",
     ];
-    let quoted = |text: &str| {
-        let mut out = String::from("\"");
-        for c in text.chars() {
-            out.push_str(&format!("\\U{:08X}", u32::from(c)));
-        }
-        out + "\""
+    let quoted = |text: &str| -> String {
+        let letters = text.chars().map(u32::from);
+        let letters: Vec<String> = letters.map(|c| format!("\\U{c:08X}")).collect();
+        format!("\"{}\"", letters.concat())
     };
     let mut text = String::from("x:\n");
     for (number, one) in hard.iter().enumerate() {
         let one = quoted(one);
-        text.push_str(&format!(
-            "  - {one}\n  - {one}: {one}\n    n{number}: [{one}, [{one}]]\n"
-        ));
+        writeln!(
+            text,
+            "  - {one}\n  - {one}: {one}\n    n{number}: [{one}, [{one}]]"
+        )?;
     }
     // Without quotes, as far as that is possible.
     for one in [
         "on", "0123", "a:b", "a#b", "-a", "?a", ":a", "it's", "a 'b'", "~a", "<", "a\\b",
     ] {
-        text.push_str(&format!("  - {one}\n  - k: {one}\n  - {{k: {one}}}\n"));
+        writeln!(text, "  - {one}\n  - k: {one}\n  - {{k: {one}}}")?;
     }
     text.push_str("  - {}\n  - []\n  - {a: {}, b: [], c: [[]], d: [{}]}\n  - [[[1]], [{a: 1}]]\n");
     let folder = Folder::with(&[("configuration.yaml", &text)])?;
