@@ -2,6 +2,7 @@
 //! What goes by the clock, with a clock that the test turns.
 
 mod asking;
+mod climate;
 mod light;
 mod travel;
 
