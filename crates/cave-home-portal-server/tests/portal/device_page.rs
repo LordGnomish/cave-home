@@ -84,25 +84,35 @@ async fn a_device_has_a_page_that_says_how_it_is_and_since_when() -> TestResult 
     hub.stop().await
 }
 
-/// What the page sends arrives at the device as it is meant, in the way the
-/// device knows, and the browser is back on the page.
-#[tokio::test]
-async fn what_is_set_on_the_page_arrives_at_the_device() -> TestResult {
+/// What the page of a device sends arrives there as it is meant, and the browser
+/// is back on the page. A case is what the device says about itself, a word and
+/// a value of its page, and the command for them, if there is anything to do.
+async fn arrives<'a>(
+    kind: &str,
+    state: &str,
+    cases: impl IntoIterator<Item = (&'a Value, &'a str, &'a str, Option<Command>)>,
+) -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let (lamp, mut lamp_asked) = hub.add_switched("light", "Lamp", "on", Does::AsAsked)?;
-    let (blind, mut blind_asked) = hub.add_switched("cover", "Blind", "open", Does::AsAsked)?;
+    let (id, mut asked) = hub.add_switched(kind, "Device", state, Does::AsAsked)?;
+    let page = format!("/device/{id}");
     let mut browser = hub.signed_in("en").await?;
-    let on = |brightness: Option<u8>, color: Option<Color>, effect: Option<&str>| {
-        Command::TurnOn(TurnOn {
-            brightness: brightness.and_then(NonZeroU8::new),
-            color,
-            effect: effect.map(str::to_owned),
-            ..TurnOn::default()
-        })
-    };
-    let half = |cover: fn(Percent) -> Cover| Percent::new(50).map(cover).ok_or("no percent");
-    let everything = json!({
+    for (says, word, value, command) in cases {
+        hub.report(&id, state, says.clone())?;
+        let answer = set(&mut browser, &id, word, value).await?;
+        assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+        assert_eq!(answer.header("cache-control"), Some("no-store"));
+        if let Some(command) = command {
+            assert_eq!(asked.try_recv(), Ok(command), "{word} {value}");
+        }
+        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty), "{word}");
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_lamp_arrives_there() -> TestResult {
+    let all = json!({
         "supported_color_modes": ["color_temp", "hs"],
         "supported_features": 4,
         "min_color_temp_kelvin": 2000,
@@ -110,133 +120,58 @@ async fn what_is_set_on_the_page_arrives_at_the_device() -> TestResult {
         "effect_list": ["Fire"],
         "brightness": 204,
     });
-    let with_a_white = json!({
-        "supported_color_modes": ["hs", "white"],
-        "brightness": 204,
-    });
-    let slats = json!({ "current_position": 40, "current_tilt_position": 40 });
-    let hs = |hue, saturation| Some(Color::Hs(hue, saturation));
-    for (id, says, word, value, command) in [
-        (
-            &lamp,
-            &everything,
-            "brightness",
-            "40",
-            on(Some(102), None, None),
-        ),
-        (
-            &lamp,
-            &everything,
-            "brightness",
-            "1",
-            on(Some(3), None, None),
-        ),
-        (
-            &lamp,
-            &everything,
-            "white",
-            "0",
-            on(None, Some(Color::Kelvin(2000)), None),
-        ),
-        (
-            &lamp,
-            &everything,
-            "white",
-            "100",
-            on(None, Some(Color::Kelvin(6250)), None),
-        ),
-        (
-            &lamp,
-            &everything,
-            "colour",
-            "#0000ff",
-            on(None, hs(240.0, 100.0), None),
-        ),
-        (
-            &lamp,
-            &everything,
-            "effect",
-            "Fire",
-            on(None, None, Some("Fire")),
-        ),
-        (&lamp, &everything, "turn_off", "", Command::OFF),
+    let white = json!({ "supported_color_modes": ["hs", "white"], "brightness": 204 });
+    let on = |brightness, color, effect: Option<&str>| {
+        Some(Command::TurnOn(TurnOn {
+            brightness: NonZeroU8::new(brightness),
+            color,
+            effect: effect.map(str::to_owned),
+            ..TurnOn::default()
+        }))
+    };
+    let dimmed = |brightness| on(brightness, None, None);
+    let coloured = |color| on(0, Some(color), None);
+    let blue = Color::Hs(240.0, 100.0);
+    let red = Color::Hs(0.0, 100.0);
+    let cases = [
+        (&all, "brightness", "40", dimmed(102)),
+        (&all, "brightness", "1", dimmed(3)),
+        (&all, "white", "0", coloured(Color::Kelvin(2000))),
+        (&all, "white", "100", coloured(Color::Kelvin(6250))),
+        (&all, "colour", "#0000ff", coloured(blue)),
+        (&all, "effect", "Fire", on(0, None, Some("Fire"))),
+        (&all, "turn_off", "", Some(Command::OFF)),
         // The white lamp, and not a white made of the coloured ones.
         (
-            &lamp,
-            &with_a_white,
+            &white,
             "colour",
             "#ffffff",
-            on(Some(204), Some(Color::White), None),
+            on(204, Some(Color::White), None),
         ),
-        (
-            &lamp,
-            &with_a_white,
-            "colour",
-            "#ff0000",
-            on(None, hs(0.0, 100.0), None),
-        ),
-        (&blind, &slats, "open", "", Command::Cover(Cover::Open)),
-        (&blind, &slats, "stop", "", Command::Cover(Cover::Stop)),
-        (&blind, &slats, "close", "", Command::Cover(Cover::Close)),
-        (
-            &blind,
-            &slats,
-            "position",
-            "50",
-            Command::Cover(half(Cover::Position)?),
-        ),
-        (
-            &blind,
-            &slats,
-            "open_slats",
-            "",
-            Command::Cover(Cover::OpenTilt),
-        ),
-        (
-            &blind,
-            &slats,
-            "stop_slats",
-            "",
-            Command::Cover(Cover::StopTilt),
-        ),
-        (
-            &blind,
-            &slats,
-            "close_slats",
-            "",
-            Command::Cover(Cover::CloseTilt),
-        ),
-        (
-            &blind,
-            &slats,
-            "slats",
-            "50",
-            Command::Cover(half(Cover::TiltPosition)?),
-        ),
-    ] {
-        let state = if *id == lamp { "on" } else { "open" };
-        hub.report(id, state, says.clone())?;
-        let answer = set(&mut browser, id, word, value).await?;
-        assert_eq!(
-            answer.leads_to(),
-            Some(&*format!("/device/{id}")),
-            "{answer:?}"
-        );
-        assert_eq!(answer.header("cache-control"), Some("no-store"));
-        let asked = if *id == lamp {
-            &mut lamp_asked
-        } else {
-            &mut blind_asked
-        };
-        assert_eq!(asked.try_recv(), Ok(command), "{word} {value}");
-        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
-    }
-    // A blind that is open is not asked to open.
-    hub.report(&blind, "open", json!({ "current_position": 100 }))?;
-    let answer = set(&mut browser, &blind, "open", "").await?;
-    assert_eq!(answer.status, 303);
-    assert_eq!(blind_asked.try_recv(), Err(TryRecvError::Empty));
-    hub.stop().await
+        (&white, "colour", "#ff0000", coloured(red)),
+    ];
+    arrives("light", "on", cases).await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
+    let half = Percent::new(50).ok_or("no percent")?;
+    let slats = json!({ "current_position": 40, "current_tilt_position": 40 });
+    let open = json!({ "current_position": 100 });
+    let to = |cover| Some(Command::Cover(cover));
+    let cases = [
+        (&slats, "open", "", to(Cover::Open)),
+        (&slats, "stop", "", to(Cover::Stop)),
+        (&slats, "close", "", to(Cover::Close)),
+        (&slats, "position", "50", to(Cover::Position(half))),
+        (&slats, "open_slats", "", to(Cover::OpenTilt)),
+        (&slats, "stop_slats", "", to(Cover::StopTilt)),
+        (&slats, "close_slats", "", to(Cover::CloseTilt)),
+        (&slats, "slats", "50", to(Cover::TiltPosition(half))),
+        // It is as far open as it gets.
+        (&open, "open", "", None),
+    ];
+    arrives("cover", "open", cases).await
 }
 
 #[tokio::test]

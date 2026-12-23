@@ -202,7 +202,8 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     // It may be somewhere else than it says.
     let is_a_guess = state.text("assumed_state").is_some();
     let token = state.token();
-    let is_at = |end: f64, word: &str| position.map_or(token == word, |position| position == end);
+    let is_at =
+        |end: f64, word: &str| position == Some(end) || (position.is_none() && token == word);
     let moves = |bits: [u32; 3], opens: bool, closes: bool| {
         let has = |bit: u32| features & bit != 0;
         let [open, close, stop] = bits;

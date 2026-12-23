@@ -12,7 +12,7 @@ use hyper::header::{HeaderValue, LOCATION};
 
 impl Site {
     /// The page of the device `id`.
-    pub(super) fn device(&self, reader: Reader, id: &str) -> Answer {
+    pub(super) fn device(&self, reader: &Reader, id: &str) -> Answer {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };

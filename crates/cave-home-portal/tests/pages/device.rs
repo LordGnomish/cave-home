@@ -1089,7 +1089,7 @@ fn the_page_has_the_device_and_what_belongs_to_it() -> TestResult {
 
 /// The part of the page that an event brings is the one the page has.
 #[test]
-fn the_event_for_the_page_is_its_part_about_the_device() -> TestResult {
+fn the_event_for_the_page_is_its_part_about_the_device() {
     let lamp_state = lamp();
     let moment = Moment {
         days_ago: 1,
@@ -1120,7 +1120,6 @@ fn the_event_for_the_page_is_its_part_about_the_device() -> TestResult {
             format!("data: {{\"entity\":\"{ID}\",\"html\":\"{text}\"}}\n\n")
         );
     }
-    Ok(())
 }
 
 // ---- where it is -----------------------------------------------------------

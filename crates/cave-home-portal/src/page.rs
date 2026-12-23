@@ -319,7 +319,7 @@ impl Pages<'_> {
         let mut document = Markup::default();
         document.element("html", &[("lang", self.lang.tag())], |html| {
             html.element("head", &[], |head| {
-                self.head(head, title, address.is_some())
+                self.head(head, title, address.is_some());
             });
             let Some(address) = address else {
                 html.element("body", &[], content);

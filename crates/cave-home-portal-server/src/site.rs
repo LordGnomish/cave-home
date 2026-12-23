@@ -74,7 +74,7 @@ impl Site {
                     None => reader.problem(Problem::NoPage),
                 },
                 path => match Address::of(path) {
-                    Some(Address::Device(id)) => self.device(reader, &id),
+                    Some(Address::Device(id)) => self.device(&reader, &id),
                     _ => serving::file(path)
                         .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
                 },

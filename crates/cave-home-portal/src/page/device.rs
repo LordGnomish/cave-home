@@ -216,8 +216,8 @@ impl Pages<'_> {
         let mut facts = Vec::new();
         for control in controls {
             match control {
-                Control::Brightness(Some(now)) => facts.push(percent(*now)),
-                Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
+                Control::Brightness(Some(now))
+                | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
                 Control::White(Some(_)) => {
                     let kelvin = state.number("color_temp_kelvin").map(control::white);
                     facts.extend(kelvin.map(|white| white.text(self.lang).to_owned()));
@@ -323,7 +323,7 @@ impl Pages<'_> {
         }
     }
 
-    fn says(&self, words: Words) -> &'static str {
+    const fn says(&self, words: Words) -> &'static str {
         words.text(self.lang)
     }
 
