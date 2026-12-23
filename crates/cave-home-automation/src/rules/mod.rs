@@ -44,8 +44,8 @@
 //! | | |
 //! |---|---|
 //! | rule | `id`, `alias`, `description`, `mode: single`, `initial_state`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`) |
-//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `template`, `and`, `or`, `not`, the short forms of the last four |
+//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`), `sun` (`event`, `offset`), `zone` (`zone`, `event`) |
+//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `sun` (`after`, `before`, each with its offset), `zone`, `template`, `and`, `or`, `not`, the short forms of the last four |
 //! | step | `action` (`target`, `data`), `delay`, `choose`, `if`, `repeat` with `count`, `wait_for_trigger` for one trigger, `sequence`, a condition |
 //! | any part | `enabled: false`, which leaves it out |
 //!
@@ -84,6 +84,7 @@ mod conditions;
 mod findings;
 mod hours;
 mod nearest;
+mod places;
 mod problem;
 mod reader;
 mod steps;

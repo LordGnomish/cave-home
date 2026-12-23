@@ -7,6 +7,7 @@
 
 pub mod conditions;
 pub mod engine;
+pub mod places;
 pub mod triggers;
 pub(crate) mod watch;
 

@@ -67,6 +67,10 @@ pub struct Position {
     pub azimuth: f64,
 }
 
+/// A sun that is lower than this cannot be seen (`components/sun/entity.py`,
+/// release 2026.5.2).
+pub const HORIZON: f64 = -0.833;
+
 /// How much of the sky the sun takes to each side of its middle.
 const RADIUS: f64 = 32.0 / (60.0 * 2.0);
 
@@ -173,26 +177,34 @@ impl Sun {
         let eccentricity = t.mul_add(-t.mul_add(0.000_000_126_7, 0.000_042_037), 0.016_708_634);
 
         let m = anomaly.to_radians();
-        let centre = (2.0 * m).sin().mul_add(
-            t.mul_add(-0.000_101, 0.019_993),
+        let centre = [
             m.sin() * t.mul_add(-t.mul_add(0.000_014, 0.004_817), 1.914_602),
-        ) + (3.0 * m).sin() * 0.000_289;
+            (2.0 * m).sin() * t.mul_add(-0.000_101, 0.019_993),
+            (3.0 * m).sin() * 0.000_289,
+        ]
+        .iter()
+        .sum::<f64>();
         let node = t.mul_add(-1934.136, 125.04).to_radians();
         let longitude = node
             .sin()
             .mul_add(-0.004_78, mean_longitude + centre - 0.005_69);
 
         let seconds = t.mul_add(-t.mul_add(t.mul_add(-0.001_813, 0.000_59), 46.815), 21.448);
-        let tilt = 23.0 + (26.0 + seconds / 60.0) / 60.0 + 0.002_56 * node.cos();
+        let tilt = 0.002_56f64.mul_add(node.cos(), 23.0 + (26.0 + seconds / 60.0) / 60.0);
         let tilt = tilt.to_radians();
         let declination = (tilt.sin() * longitude.to_radians().sin()).asin();
 
         let y = (tilt / 2.0).tan().powi(2);
         let l = mean_longitude.to_radians();
-        let ahead = y.mul_add((2.0 * l).sin(), -2.0 * eccentricity * m.sin())
-            + 4.0 * eccentricity * y * m.sin() * (2.0 * l).cos()
-            - 0.5 * y * y * (4.0 * l).sin()
-            - 1.25 * eccentricity * eccentricity * (2.0 * m).sin();
+        let ahead = [
+            y * (2.0 * l).sin(),
+            -2.0 * eccentricity * m.sin(),
+            4.0 * eccentricity * y * m.sin() * (2.0 * l).cos(),
+            -0.5 * y * y * (4.0 * l).sin(),
+            -1.25 * eccentricity * eccentricity * (2.0 * m).sin(),
+        ]
+        .iter()
+        .sum::<f64>();
         Self {
             declination: declination.to_degrees(),
             ahead: ahead.to_degrees() * 4.0,

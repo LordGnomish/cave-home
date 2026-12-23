@@ -72,7 +72,7 @@ impl Attached {
             } => (can_last(trigger)?, Duration::from_millis(*milliseconds)),
             other => (other, Duration::ZERO),
         };
-        let times = trigger.times()?;
+        let moments = trigger.moments()?;
         let watch = Arc::new(Watch::new(
             trigger.clone(),
             lasting,
@@ -80,10 +80,10 @@ impl Attached {
             bus.clone(),
             follower,
         ));
-        let (listener, alarm) = if let Some(times) = times {
+        let (listener, alarm) = if let Some(moments) = moments {
             let watch = watch.clone();
             let ring = move || watch.bus.in_turn(&mut || watch.is_time());
-            (None, Some(sm.clock().alarm(times, ring)?))
+            (None, Some(sm.clock().alarm(moments, ring)?))
         } else {
             let event_type = trigger.subscribed_event_type().unwrap_or(MATCH_ALL);
             let watch = watch.clone();

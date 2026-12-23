@@ -247,6 +247,10 @@ pub enum Expected {
     WholeNumber,
     TrueOrFalse,
     Duration,
+    /// A duration that can be negative.
+    Offset,
+    /// The id of a zone.
+    Zone,
     /// `17:30`, with seconds or without.
     TimeOfDay,
     /// `mon` to `sun`.
@@ -632,6 +636,11 @@ impl fmt::Display for Expected {
             Self::WholeNumber => "a whole number",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
+            Self::Offset => {
+                "a duration such as `\"00:05:00\"` or `minutes: 5`, with a minus in front for \
+                 before"
+            }
+            Self::Zone => "the id of a zone, such as `zone.home`",
             Self::TimeOfDay => "a time of day such as `\"17:30\"`",
             Self::Weekday => "a day of the week such as `mon`",
             Self::Fields => "fields with a name and a colon",

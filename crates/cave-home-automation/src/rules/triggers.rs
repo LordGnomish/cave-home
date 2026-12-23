@@ -15,22 +15,22 @@ use super::values::number;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine reacts to.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 8] = [
     "state",
     "numeric_state",
     "time",
     "time_pattern",
     "event",
     "template",
+    "sun",
+    "zone",
 ];
 
 /// The other general kinds of Home Assistant. Nothing here says that the home
 /// starts, and the rest needs parts of a home that rules do not reach yet. The
 /// kinds with a dot (`light.turned_on`) belong to them as well.
-const OTHER_KINDS: [&str; 11] = [
+const OTHER_KINDS: [&str; 9] = [
     "homeassistant",
-    "sun",
-    "zone",
     "mqtt",
     "webhook",
     "tag",
@@ -154,6 +154,8 @@ impl Reader<'_> {
             "time" => self.time_trigger(node, triggers),
             "time_pattern" => self.time_pattern_trigger(node, triggers),
             "event" => self.event_trigger(node, triggers),
+            "sun" => self.sun_trigger(node, triggers),
+            "zone" => self.zone_trigger(node, triggers),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
                 let milliseconds = self.lasting(&given);

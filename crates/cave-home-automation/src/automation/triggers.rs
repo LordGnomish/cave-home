@@ -201,7 +201,7 @@ impl Trigger {
     }
 
     /// Whether the trigger fires in the second in which a clock shows `tick`.
-    /// Never for one that does not go by the clock.
+    /// Never for one that does not go by the clock, or that goes by the sun.
     #[must_use]
     pub fn matches_tick(&self, tick: time::OffsetDateTime) -> bool {
         let times = self.times().ok().flatten();

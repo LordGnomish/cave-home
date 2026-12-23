@@ -83,6 +83,7 @@ const FLATTENING: f64 = 1.0 / 298.257_223_563;
 const CLOSE: f64 = 1e-12;
 
 /// The metres between two points, each a latitude and a longitude in degrees.
+///
 /// `None` for two that are nearly opposite on the earth, where this way of
 /// calculating finds no answer, and for numbers that are none.
 ///
