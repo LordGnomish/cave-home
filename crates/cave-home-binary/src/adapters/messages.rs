@@ -84,3 +84,27 @@ fn port(folder: &Path) -> Option<u16> {
     let host = address.trim().strip_prefix("http://")?.split('/').next()?;
     host.rsplit_once(':')?.1.parse().ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both the family and the home need to know it, and it stands there once.
+    #[test]
+    fn the_port_is_that_of_the_address() -> std::io::Result<()> {
+        let folder = std::env::temp_dir().join(format!("cave-home-port-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        for (text, expected) in [
+            ("address: http://192.0.2.7:8080\n", Some(8080)),
+            ("address: \"http://[2001:db8::7]:8080/\"\n", Some(8080)),
+            ("address: http://hub\n", None),
+            // Something with a certificate stands in front of the home.
+            ("address: https://home.example.org:8443\n", None),
+            ("people: []\n", None),
+        ] {
+            std::fs::write(folder.join(SETTINGS_FILE), text)?;
+            assert_eq!(port(&folder), expected, "{text}");
+        }
+        std::fs::remove_dir_all(&folder)
+    }
+}

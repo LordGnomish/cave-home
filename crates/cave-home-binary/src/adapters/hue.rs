@@ -97,3 +97,29 @@ async fn watch(devices: Arc<HueDevices>) {
         sleep(LOOK).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::testing::home_with;
+
+    #[test]
+    fn the_names_are_in_the_language_of_the_home_if_the_bridge_has_it() -> std::io::Result<()> {
+        for (language, expected) in [
+            (None, Language::English),
+            (Some("de"), Language::German),
+            (Some("DE-at"), Language::German),
+            (Some("tr_TR"), Language::Turkish),
+            (Some("fr"), Language::English),
+            (Some("den"), Language::English),
+        ] {
+            let home = HomeSettings {
+                language: language.map(str::to_owned),
+                ..HomeSettings::default()
+            };
+            let read = Hue::read(&mut home_with("")?, &home);
+            assert_eq!(read, Some(expected), "{language:?}");
+        }
+        Ok(())
+    }
+}

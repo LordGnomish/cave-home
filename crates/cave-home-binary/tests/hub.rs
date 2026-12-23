@@ -643,6 +643,21 @@ async fn a_restarted_hub_knows_its_names_and_rooms() -> TestResult {
     second.stop().await
 }
 
+/// Rules by the clock and by the sun ask the clock of the home, and that one is
+/// not the clock of the computer if somebody has written something else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_home_goes_by_the_time_zone_and_the_place_in_its_settings() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let text = "homeassistant: {latitude: 35.68, longitude: 139.69, time_zone: Asia/Tokyo}\n";
+    std::fs::write(data_dir.path().join("configuration.yaml"), text)?;
+    let hub = Home::boot(data_dir.path()).await?;
+    let clock = hub.core.clock();
+    assert_eq!(clock.zone(), Some("Asia/Tokyo"));
+    let place = clock.place().ok_or("it does not know where it is")?;
+    assert!((place.latitude() - 35.68).abs() < 1e-9);
+    hub.stop().await
+}
+
 /// What a node with these settings starts and stops again: whether it has a
 /// home core.
 async fn has_a_home_core(role: ServeRole, flags: &ConfigLayer) -> Result<bool, TestError> {

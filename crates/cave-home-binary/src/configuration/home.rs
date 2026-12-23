@@ -135,3 +135,89 @@ impl HomeSettings {
         clock
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{home_with, told};
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The settings in a section with these fields, and what is said about them.
+    fn read(fields: &str) -> std::io::Result<(HomeSettings, Vec<String>)> {
+        let mut reading = home_with(&format!("homeassistant: {{{fields}}}\n"))?;
+        let settings = HomeSettings::read(&mut reading);
+        Ok((settings, told(reading)))
+    }
+
+    #[test]
+    fn a_home_has_a_place_a_time_zone_and_a_language() -> TestResult {
+        let fields = "latitude: -33.86, longitude: \"151.21\", elevation: 58, radius: 40, \
+                      time_zone: Australia/Sydney, language: en-GB, unit_system: Metric";
+        let expected = HomeSettings {
+            place: Some(Place::new(-33.86, 151.21, 58.0)?),
+            radius: Some(40.0),
+            time_zone: Some("Australia/Sydney".to_owned()),
+            language: Some("en-GB".to_owned()),
+        };
+        let (settings, told) = read(fields)?;
+        assert_eq!(settings, expected);
+        assert_eq!(told, [""; 0]);
+        let clock = settings.clock();
+        assert_eq!(clock.zone(), Some("Australia/Sydney"));
+        assert_eq!(clock.place(), expected.place);
+
+        let (settings, _) = read("")?;
+        assert_eq!(settings, HomeSettings::default());
+        assert_eq!(settings.clock().zone(), Clock::system().zone());
+        assert_eq!(settings.clock().place(), None);
+        Ok(())
+    }
+
+    /// The home does not know half a place, and nobody reads a number of it in
+    /// the log.
+    #[test]
+    fn what_is_wrong_about_the_place_is_told_without_it() -> TestResult {
+        for (fields, expected) in [
+            (
+                "latitude: 48.21",
+                "line 1: the place of your home needs `longitude` as well",
+            ),
+            (
+                "longitude: 16.37",
+                "line 1: the place of your home needs `latitude` as well",
+            ),
+            (
+                "latitude: 90.01, longitude: 16.37",
+                "line 1: `latitude` needs a number from -90 to 90, with a point and not with a \
+                 comma",
+            ),
+            (
+                "latitude: 48.21, longitude: -180.5",
+                "line 1: `longitude` needs a number from -180 to 180, with a point and not with a \
+                 comma",
+            ),
+        ] {
+            let (settings, told) = read(fields)?;
+            assert_eq!(settings.place, None, "{fields}");
+            assert_eq!(told, [expected], "{fields}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn units_and_a_width_that_a_home_does_not_have_are_told() -> TestResult {
+        let (settings, told) = read("radius: 0, unit_system: us_customary, time_zone: Mars")?;
+        assert_eq!(settings, HomeSettings::default());
+        assert_eq!(
+            told,
+            [
+                "line 1: `radius` needs a whole number from 1 to 100000, not `0`",
+                "line 1: your home knows metric units only, and not `us_customary` yet",
+                "line 1: `time_zone` needs the name of a time zone, such as `Europe/Istanbul`, \
+                 not `Mars`",
+            ]
+        );
+        Ok(())
+    }
+}

@@ -771,6 +771,39 @@ pub fn check(folder: &Path) -> Result<String, String> {
         .map_err(|lines| lines.join("\n"))
 }
 
+/// For the tests of whoever reads a section.
+#[cfg(test)]
+pub mod testing {
+    use super::{Reading, Settings};
+    use std::fs;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A home whose `configuration.yaml` has this text.
+    pub fn home_with(text: &str) -> std::io::Result<Reading> {
+        /// Tells the folders of one test process apart.
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("cave-home-settings-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("configuration.yaml"), text)?;
+        let reading = Reading::of(&folder);
+        fs::remove_dir_all(&folder)?;
+        Ok(reading)
+    }
+
+    /// What there is to say about the text, without the name of the file, which
+    /// stands in front of every line.
+    pub fn told(reading: Reading) -> Vec<String> {
+        let settings: Settings = reading.finish();
+        let lines = settings.about.iter();
+        lines
+            .map(|line| line.replacen("configuration.yaml, ", "", 1))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

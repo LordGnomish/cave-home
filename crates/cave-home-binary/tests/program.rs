@@ -2053,26 +2053,54 @@ fn about_the_bridge(data_dir: &Path, wait_for: &str) -> Result<Vec<String>, Test
     Ok(about.collect())
 }
 
-/// The home starts at once and goes on without it: a bridge can have no power,
-/// or start later.
-#[test]
-fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> TestResult {
-    let data_dir = Scratch::new()?;
-    // Nobody listens there.
+/// Leave the file in `data_dir` that a pairing leaves there, of a bridge at an
+/// address where nobody listens.
+fn pair_a_bridge_that_is_away(data_dir: &Path) -> TestResult {
     let (address, _) = free_places(own_address())?;
     let certificate = "00".repeat(32);
     let bridge = format!(
         r#"{{ "version": 1, "host": "{address}", "bridge_id": "00005e005308",
               "application_key": "a-key-of-this-test", "certificate": "{certificate}" }}"#
     );
-    let path = data_dir.path().join(BRIDGE);
-    fs::write(&path, bridge)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let said = about_the_bridge(data_dir.path(), "the bridge is not there")?;
-    assert_eq!(said.len(), 2, "{said:#?}");
+    // Whoever looks for it finds all of it.
+    let unfinished = data_dir.join("bridge.new");
+    fs::write(&unfinished, bridge)?;
+    fs::set_permissions(&unfinished, fs::Permissions::from_mode(0o600))?;
+    fs::rename(&unfinished, data_dir.join(BRIDGE))?;
+    Ok(())
+}
+
+/// What the person at the bridge reads about one that does not answer.
+const AWAY: &str = "cave-home: Your Hue bridge is not responding. Check that it has power and is \
+                    connected to your home network. If your home network has given it a new \
+                    address, add the bridge again.";
+
+/// The home starts at once and goes on without it: a bridge can have no power,
+/// or start later.
+#[test]
+fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> TestResult {
+    let data_dir = Scratch::new()?;
+    pair_a_bridge_that_is_away(data_dir.path())?;
+    let said = about_the_bridge(data_dir.path(), "is not responding")?;
+    assert_eq!(said.len(), 3, "{said:#?}");
     assert_eq!(said[0], "cave-home: your home connects to your Hue bridge");
     assert!(said[1].contains("the bridge is not there"), "{said:#?}");
     assert!(!said[1].contains("a-key-of-this-test"), "{said:#?}");
+    assert_eq!(said[2], AWAY);
+    Ok(())
+}
+
+/// Nobody has to start the home again because they have paired a bridge.
+#[test]
+fn a_hue_bridge_that_is_paired_while_the_home_runs_is_a_part_of_it() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let here = own_address();
+    let mut home = Home::start_at("run", data_dir.path(), here, here)?;
+    home.wait_for("your home follows no rules yet")?;
+    pair_a_bridge_that_is_away(data_dir.path())?;
+    home.wait_for("your home connects to your Hue bridge")?;
+    home.wait_for("is not responding")?;
+    home.stop()?;
     Ok(())
 }
 

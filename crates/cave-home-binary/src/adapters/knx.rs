@@ -156,3 +156,81 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
     way.finish();
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::testing::{home_with, told};
+    use std::net::Ipv4Addr;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn read(fields: &str) -> std::io::Result<(Option<KnxConfig>, Vec<String>)> {
+        let mut reading = home_with(&format!("knx: {{{fields}}}\n"))?;
+        let settings = Knx::read(&mut reading, &HomeSettings::default());
+        Ok((settings, told(reading)))
+    }
+
+    #[test]
+    fn the_way_to_the_bus_stands_in_the_section() -> TestResult {
+        let host = "192.0.2.20".to_owned();
+        for (fields, expected) in [
+            ("tunneling: {host: 192.0.2.20}", Way::tunnel(&*host)),
+            (
+                "tunneling: {host: 192.0.2.20, port: 3700, route_back: true}",
+                Way::Udp {
+                    host: host.clone(),
+                    port: 3700,
+                    route_back: true,
+                },
+            ),
+            (
+                "tunneling_tcp: {host: 192.0.2.20}",
+                Way::Tcp {
+                    host: host.clone(),
+                    port: 3671,
+                },
+            ),
+            ("routing: {}", Way::routing()),
+            (
+                "routing: {local_ip: 192.0.2.7}, individual_address: 1.1.250, multicast_group: \
+                 224.0.23.99, multicast_port: 3700",
+                Way::Routing {
+                    group: Ipv4Addr::new(224, 0, 23, 99),
+                    port: 3700,
+                    local: Some(Ipv4Addr::new(192, 0, 2, 7)),
+                    address: IndividualAddress::parse("1.1.250")?,
+                },
+            ),
+        ] {
+            let (settings, told) = read(fields)?;
+            assert_eq!(settings.ok_or("no way")?.line.way, expected, "{fields}");
+            assert_eq!(told, [""; 0], "{fields}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_in_the_house_is_for_the_other_reader() -> TestResult {
+        let (settings, told) = read(
+            "tunneling: {host: a, local_ip: b}, rate_limit: 20, light: [{name: Hall, address: \
+             1/0/1}], fan: []",
+        )?;
+        let installation = settings.ok_or("no house")?.installation;
+        let things: Vec<String> = installation
+            .things()
+            .map(|thing| thing.name.to_owned())
+            .collect();
+        assert_eq!(things, ["Hall"]);
+        assert_eq!(installation.notes, []);
+        assert_eq!(
+            told,
+            [
+                "line 1: `local_ip` of the way to your KNX interface is not used yet",
+                "line 1: `rate_limit` of your KNX installation is not used yet",
+                "line 1: `fan` is not possible yet; nothing of it is in the home",
+            ]
+        );
+        Ok(())
+    }
+}

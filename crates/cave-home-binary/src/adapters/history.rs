@@ -132,3 +132,92 @@ fn both(mut one: RecorderSettings, mut other: RecorderSettings) -> RecorderSetti
     one.leave_out.kinds.append(&mut other.leave_out.kinds);
     one
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::configuration::testing::{home_with, told};
+    use std::collections::BTreeSet;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn read(text: &str) -> std::io::Result<(Option<RecorderSettings>, Vec<String>)> {
+        let mut reading = home_with(text)?;
+        let settings = History::read(&mut reading, &HomeSettings::default());
+        Ok((settings, told(reading)))
+    }
+
+    fn words(words: &[&str]) -> BTreeSet<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_home_remembers_only_if_somebody_wants_it() -> TestResult {
+        assert_eq!(read("sun:\n")?.0, None);
+        for wanted in ["recorder:\n", "history:\n", "history: {}\nrecorder:\n"] {
+            let (settings, told) = read(wanted)?;
+            let settings = settings.ok_or("it does not remember")?;
+            let usual = RecorderSettings::default();
+            assert_eq!(settings.history, usual.history);
+            assert_eq!(settings.save_every, usual.save_every);
+            // Whatever else it is.
+            assert_eq!(
+                settings.leave_out.kinds,
+                words(&["device_tracker", "person"])
+            );
+            assert_eq!(told, [""; 0]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn how_long_how_often_and_what_not_stands_in_the_section() -> TestResult {
+        let text = "\
+recorder:
+  purge_keep_days: 90
+  commit_interval: 30
+  exclude:
+    domains: camera
+    entities: [sensor.garden, sensor.attic]
+    entity_globs: sensor.x*
+history: {exclude: {entities: sensor.cellar}}
+";
+        let (settings, told) = read(text)?;
+        let settings = settings.ok_or("it does not remember")?;
+        let keep = settings.history.keep;
+        assert_eq!(
+            (keep.detail_days, keep.five_minutes_days, keep.hours_days),
+            (90, 90, 3_653)
+        );
+        assert_eq!(settings.save_every, Duration::from_secs(30));
+        assert_eq!(
+            settings.leave_out.entity_ids,
+            words(&["sensor.attic", "sensor.cellar", "sensor.garden"])
+        );
+        assert_eq!(
+            settings.leave_out.kinds,
+            words(&["camera", "device_tracker", "person"])
+        );
+        assert_eq!(
+            told,
+            ["line 7: `entity_globs` of what your home does not remember is not used yet"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_mistake_is_told_and_nothing_is_written_down() -> TestResult {
+        let text = "recorder: {purge_keep_days: 0, exclude: {domains: [a.b], entities: camera}}\n";
+        let (settings, told) = read(text)?;
+        assert_eq!(settings, None);
+        assert_eq!(
+            told,
+            [
+                "line 1: `purge_keep_days` needs a whole number from 1 to 3650, not `0`",
+                "line 1: `domains` needs kinds of devices such as `camera`, not `a.b`",
+                "line 1: `entities` needs names such as `sensor.garden`, not `camera`",
+            ]
+        );
+        Ok(())
+    }
+}
