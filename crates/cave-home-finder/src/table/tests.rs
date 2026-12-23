@@ -55,7 +55,11 @@ fn every_service_that_is_looked_for_is_in_the_table_once() {
     for (at, one) in services.iter().enumerate() {
         assert!(one.service.starts_with('_'));
         assert!(one.service.ends_with("._tcp") || one.service.ends_with("._udp"));
-        assert!(!services[at + 1..].iter().any(|other| other.service == one.service));
+        assert!(
+            !services[at + 1..]
+                .iter()
+                .any(|other| other.service == one.service)
+        );
         assert!(one.names.iter().all(|name| *name == name.to_lowercase()));
     }
     assert!(services.len() >= 14);
@@ -74,11 +78,22 @@ fn a_hue_bridge() {
     let seen = seen.as_ref();
     assert_eq!(
         short(seen),
-        Some((Kind::HueBridge, "Philips Hue - AA0001", "BSB002", "02005efffeaa0001"))
+        Some((
+            Kind::HueBridge,
+            "Philips Hue - AA0001",
+            "BSB002",
+            "02005efffeaa0001"
+        ))
     );
     assert!(has(seen, "hue:02005efffeaa0001"));
-    assert!(has(seen, "mac:02005eaa0001"), "it is in the id of the bridge");
-    assert_eq!(seen.map(|one| one.addresses[0].to_string()).as_deref(), Some("192.0.2.9:443"));
+    assert!(
+        has(seen, "mac:02005eaa0001"),
+        "it is in the id of the bridge"
+    );
+    assert_eq!(
+        seen.map(|one| one.addresses[0].to_string()).as_deref(),
+        Some("192.0.2.9:443")
+    );
 }
 
 #[test]
@@ -90,7 +105,10 @@ fn a_wled_strip() {
         80,
         &["mac=02005eaa0002"],
     ));
-    assert_eq!(short(seen.as_ref()), Some((Kind::Wled, "Shelf", "", "02005eaa0002")));
+    assert_eq!(
+        short(seen.as_ref()),
+        Some((Kind::Wled, "Shelf", "", "02005eaa0002"))
+    );
     assert!(has(seen.as_ref(), "mac:02005eaa0002"));
 }
 
@@ -103,7 +121,13 @@ fn an_esphome_device() {
         "version=2026.5.0",
         "api_encryption=Noise_NNpsk0_25519_ChaChaPoly_SHA256",
     ];
-    let seen = by_service(&announced("_esphomelib._tcp", "boiler", "boiler.local", 6053, &txt));
+    let seen = by_service(&announced(
+        "_esphomelib._tcp",
+        "boiler",
+        "boiler.local",
+        6053,
+        &txt,
+    ));
     let seen = seen.as_ref();
     assert_eq!(
         short(seen),
@@ -134,7 +158,12 @@ fn a_shelly_of_every_generation() {
     let new = new.as_ref();
     assert_eq!(
         short(new),
-        Some((Kind::Shelly, "shellyplus1pm-02005eaa0004", "Plus1PM", "02005eaa0004"))
+        Some((
+            Kind::Shelly,
+            "shellyplus1pm-02005eaa0004",
+            "Plus1PM",
+            "02005eaa0004"
+        ))
     );
     assert_eq!(detail(new, "generation"), Some("2"));
     assert!(has(new, "mac:02005eaa0004"));
@@ -146,10 +175,19 @@ fn a_shelly_of_every_generation() {
         80,
         &["id=shelly1-02005EAA0005", "arch=esp8266"],
     ));
-    assert_eq!(short(old.as_ref()).map(|one| (one.0, one.3)), Some((Kind::Shelly, "02005eaa0005")));
+    assert_eq!(
+        short(old.as_ref()).map(|one| (one.0, one.3)),
+        Some((Kind::Shelly, "02005eaa0005"))
+    );
 
     // Some have only the last half of their address in the name.
-    let short_name = by_service(&announced("_http._tcp", "shelly1-AA0006", "s.local", 80, &[]));
+    let short_name = by_service(&announced(
+        "_http._tcp",
+        "shelly1-AA0006",
+        "s.local",
+        80,
+        &[],
+    ));
     assert_eq!(
         short(short_name.as_ref()).map(|one| (one.0, one.3)),
         Some((Kind::Shelly, "shelly1-aa0006"))
@@ -167,10 +205,24 @@ fn tasmota_and_free_at_home_and_no_other_page_in_the_network() {
     ));
     assert_eq!(
         short(tasmota.as_ref()),
-        Some((Kind::Tasmota, "tasmota-AA0007-0007", "", "tasmota-aa0007-0007"))
+        Some((
+            Kind::Tasmota,
+            "tasmota-AA0007-0007",
+            "",
+            "tasmota-aa0007-0007"
+        ))
     );
-    let sysap = by_service(&announced("_http._tcp", "free@home SysAP", "sysap.local", 80, &[]));
-    assert_eq!(short(sysap.as_ref()).map(|one| one.0), Some(Kind::FreeAtHome));
+    let sysap = by_service(&announced(
+        "_http._tcp",
+        "free@home SysAP",
+        "sysap.local",
+        80,
+        &[],
+    ));
+    assert_eq!(
+        short(sysap.as_ref()).map(|one| one.0),
+        Some(Kind::FreeAtHome)
+    );
     let page = by_service(&announced("_http._tcp", "My page", "pc.local", 80, &[]));
     assert_eq!(page, None);
 }
@@ -195,7 +247,13 @@ fn a_matter_device_that_waits_and_one_that_has_a_home() {
     assert!(has(waits, "mac:02005eaa0008"), "the name of its computer");
 
     let closed = ["D=3840", "CM=0"];
-    let closed = announced("_matterc._udp", "0123456789ABCDEF", "h.local", 5540, &closed);
+    let closed = announced(
+        "_matterc._udp",
+        "0123456789ABCDEF",
+        "h.local",
+        5540,
+        &closed,
+    );
     assert_eq!(by_service(&closed), None, "it does not let anybody add it");
 
     let at_home = by_service(&announced(
@@ -206,7 +264,10 @@ fn a_matter_device_that_waits_and_one_that_has_a_home() {
         &["SII=500"],
     ));
     let at_home = at_home.as_ref();
-    assert_eq!(short(at_home).map(|one| (one.0, one.1)), Some((Kind::Matter, "")));
+    assert_eq!(
+        short(at_home).map(|one| (one.0, one.1)),
+        Some((Kind::Matter, ""))
+    );
     assert!(has(at_home, "mac:02005eaa0008"));
 }
 
@@ -224,19 +285,36 @@ fn a_matter_device_in_a_thread_network_has_a_longer_name_for_its_computer() {
 
 #[test]
 fn an_accessory_for_apple_home() {
-    let txt = ["id=02:00:5E:AA:00:10", "md=Thermostat X", "sf=1", "ci=9", "c#=1"];
+    let txt = [
+        "id=02:00:5E:AA:00:10",
+        "md=Thermostat X",
+        "sf=1",
+        "ci=9",
+        "c#=1",
+    ];
     let seen = by_service(&announced("_hap._tcp", "Living room", "t.local", 80, &txt));
     let seen = seen.as_ref();
     assert_eq!(
         short(seen),
-        Some((Kind::HomeKit, "Living room", "Thermostat X", "02:00:5e:aa:00:10"))
+        Some((
+            Kind::HomeKit,
+            "Living room",
+            "Thermostat X",
+            "02:00:5e:aa:00:10"
+        ))
     );
     assert_eq!(detail(seen, "has_a_home"), None);
     // It looks like a hardware address and is a number of chance.
     assert!(!has(seen, "mac:02005eaa0010"));
     assert!(has(seen, "homekit:02:00:5e:aa:00:10"));
     let paired = ["id=02:00:5E:AA:00:10", "md=Thermostat X", "sf=0"];
-    let paired = by_service(&announced("_hap._tcp", "Living room", "t.local", 80, &paired));
+    let paired = by_service(&announced(
+        "_hap._tcp",
+        "Living room",
+        "t.local",
+        80,
+        &paired,
+    ));
     assert_eq!(detail(paired.as_ref(), "has_a_home"), Some("yes"));
     let nameless = announced("_hap._tcp", "Living room", "t.local", 80, &["md=x"]);
     assert_eq!(by_service(&nameless), None, "nobody could recognise it");
@@ -299,7 +377,12 @@ fn a_speaker_with_airplay_in_both_its_ways() {
     ));
     assert_eq!(
         short(one.as_ref()),
-        Some((Kind::AirPlay, "Bedroom", "AudioAccessory5,1", "02005eaa0012"))
+        Some((
+            Kind::AirPlay,
+            "Bedroom",
+            "AudioAccessory5,1",
+            "02005eaa0012"
+        ))
     );
     let two = by_service(&announced(
         "_raop._tcp",
@@ -319,7 +402,13 @@ fn a_printer() {
         "note=Office",
     ];
     for service in ["_ipp._tcp", "_ipps._tcp"] {
-        let seen = by_service(&announced(service, "LaserWriter @ home", "p.local", 631, &txt));
+        let seen = by_service(&announced(
+            service,
+            "LaserWriter @ home",
+            "p.local",
+            631,
+            &txt,
+        ));
         assert_eq!(
             short(seen.as_ref()),
             Some((
@@ -363,7 +452,10 @@ fn a_hue_bridge_by_its_description_is_the_same_as_by_its_service() {
         Some("02005EFFFEAA0001"),
     );
     let seen = seen.as_ref();
-    assert_eq!(short(seen).map(|one| (one.0, one.3)), Some((Kind::HueBridge, "02005efffeaa0001")));
+    assert_eq!(
+        short(seen).map(|one| (one.0, one.3)),
+        Some((Kind::HueBridge, "02005efffeaa0001"))
+    );
     assert!(has(seen, "mac:02005eaa0001") && has(seen, "hue:02005efffeaa0001"));
     // Its answer has the port of the description, and the bridge is at 443.
     assert_eq!(seen.map(|one| one.addresses[0].port()), Some(443));
@@ -400,7 +492,12 @@ fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
     let console = console.as_ref();
     assert_eq!(
         short(console),
-        Some((Kind::UnifiConsole, "Home", "UniFi Dream Machine Pro", "02005eaa0021"))
+        Some((
+            Kind::UnifiConsole,
+            "Home",
+            "UniFi Dream Machine Pro",
+            "02005eaa0021"
+        ))
     );
     assert_eq!(console.map(|one| one.addresses[0].port()), Some(443));
 
@@ -444,7 +541,10 @@ fn a_unifi_console_a_sonos_speaker_a_router_and_a_printer() {
         kind: text("urn:schemas-upnp-org:device:Printer:1"),
         ..Description::default()
     };
-    assert_eq!(short(described(printer, None).as_ref()).map(|one| one.0), Some(Kind::Printer));
+    assert_eq!(
+        short(described(printer, None).as_ref()).map(|one| one.0),
+        Some(Kind::Printer)
+    );
     let other = Description {
         kind: text("urn:schemas-upnp-org:device:MediaServer:1"),
         ..Description::default()
@@ -484,24 +584,84 @@ fn stick(vendor: u16, product: u16, maker: &str, name: &str) -> Kind {
 fn sticks_for_zigbee_thread_and_z_wave() {
     use Kind::{SerialStick, ThreadStick, ZWaveStick, ZigbeeOrThreadStick, ZigbeeStick};
     for (vendor, product, maker, name, kind) in [
-        (0x10c4, 0xea60, "Nabu Casa", "SkyConnect v1.0", ZigbeeOrThreadStick),
-        (0x10c4, 0xea60, "Nabu Casa", "Home Assistant Connect ZBT-1", ZigbeeOrThreadStick),
+        (
+            0x10c4,
+            0xea60,
+            "Nabu Casa",
+            "SkyConnect v1.0",
+            ZigbeeOrThreadStick,
+        ),
+        (
+            0x10c4,
+            0xea60,
+            "Nabu Casa",
+            "Home Assistant Connect ZBT-1",
+            ZigbeeOrThreadStick,
+        ),
         (0x303a, 0x831a, "Nabu Casa", "ZBT-2", ZigbeeOrThreadStick),
         (0x303a, 0x4001, "Nabu Casa", "ZBT-2", ZigbeeOrThreadStick),
         (0x303a, 0x4001, "Nabu Casa", "ZWA-2", ZWaveStick),
-        (0x10c4, 0xea60, "Itead", "Sonoff Zigbee 3.0 USB Dongle Plus", ZigbeeStick),
-        (0x1a86, 0x55d4, "ITEAD", "SONOFF Zigbee 3.0 USB Dongle Plus V2", ZigbeeStick),
-        (0x10c4, 0xea60, "SONOFF", "SONOFF Dongle Plus MG24", ZigbeeStick),
-        (0x10c4, 0xea60, "SONOFF", "SONOFF Dongle Max MG24", ZigbeeStick),
-        (0x10c4, 0xea60, "SONOFF", "Sonoff Dongle Lite MG21", ZigbeeStick),
-        (0x1cf1, 0x0030, "dresden elektronik", "ConBee II", ZigbeeStick),
+        (
+            0x10c4,
+            0xea60,
+            "Itead",
+            "Sonoff Zigbee 3.0 USB Dongle Plus",
+            ZigbeeStick,
+        ),
+        (
+            0x1a86,
+            0x55d4,
+            "ITEAD",
+            "SONOFF Zigbee 3.0 USB Dongle Plus V2",
+            ZigbeeStick,
+        ),
+        (
+            0x10c4,
+            0xea60,
+            "SONOFF",
+            "SONOFF Dongle Plus MG24",
+            ZigbeeStick,
+        ),
+        (
+            0x10c4,
+            0xea60,
+            "SONOFF",
+            "SONOFF Dongle Max MG24",
+            ZigbeeStick,
+        ),
+        (
+            0x10c4,
+            0xea60,
+            "SONOFF",
+            "Sonoff Dongle Lite MG21",
+            ZigbeeStick,
+        ),
+        (
+            0x1cf1,
+            0x0030,
+            "dresden elektronik",
+            "ConBee II",
+            ZigbeeStick,
+        ),
         (0x0403, 0x6015, "FTDI", "ConBee", ZigbeeStick),
         (0x10c4, 0xea60, "Silicon Labs", "CC2652 stick", ZigbeeStick),
         (0x1a86, 0x7523, "x", "TubesZB", ZigbeeStick),
         (0x0658, 0x0200, "", "", ZWaveStick),
         (0x10c4, 0xea60, "SONOFF", "SONOFF ZWave Dongle", ZWaveStick),
-        (0x1915, 0xcafe, "Nordic", "nRF52840 OpenThread Device", ThreadStick),
-        (0x10c4, 0xea60, "Silicon Labs", "CP2102 USB to UART Bridge Controller", SerialStick),
+        (
+            0x1915,
+            0xcafe,
+            "Nordic",
+            "nRF52840 OpenThread Device",
+            ThreadStick,
+        ),
+        (
+            0x10c4,
+            0xea60,
+            "Silicon Labs",
+            "CP2102 USB to UART Bridge Controller",
+            SerialStick,
+        ),
         (0x2341, 0x0043, "Arduino", "Uno", SerialStick),
     ] {
         assert_eq!(stick(vendor, product, maker, name), kind, "{maker} {name}");

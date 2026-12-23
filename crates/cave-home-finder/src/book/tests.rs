@@ -140,7 +140,11 @@ fn a_television_with_airplay_and_an_accessory_is_one_device() {
         one(Kind::HomeKit, "b", "192.0.2.9"),
     ]);
     assert_eq!(kinds(&found), [Kind::HomeKit]);
-    assert_eq!(found[0].name.as_deref(), Some("TV"), "from where there is one");
+    assert_eq!(
+        found[0].name.as_deref(),
+        Some("TV"),
+        "from where there is one"
+    );
 }
 
 #[test]
@@ -236,7 +240,10 @@ fn what_turns_out_to_be_one_device_loses_the_second_entry() {
     let changes = scene.see(5, &[shelf, same]);
     assert_eq!(
         short(&changes),
-        ["gone 11:22:33:44:55:66".to_owned(), format!("changed {SHELF}")]
+        [
+            "gone 11:22:33:44:55:66".to_owned(),
+            format!("changed {SHELF}")
+        ]
     );
 }
 
@@ -278,12 +285,18 @@ fn an_address_alone_is_enough_and_an_id_is_better() {
         ..Known::default()
     };
     scene.book.set_known(vec![only_address]);
-    assert_eq!(scene.settled(&[wled(SHELF, "192.0.2.9")])[0].standing, Standing::AtHome);
+    assert_eq!(
+        scene.settled(&[wled(SHELF, "192.0.2.9")])[0].standing,
+        Standing::AtHome
+    );
 
     // The router has given the address of a known device to another one.
     let mut scene = Scene::new();
     scene.book.set_known(vec![known(DESK, "192.0.2.9")]);
-    assert_eq!(scene.settled(&[wled(SHELF, "192.0.2.9")])[0].standing, Standing::New);
+    assert_eq!(
+        scene.settled(&[wled(SHELF, "192.0.2.9")])[0].standing,
+        Standing::New
+    );
 }
 
 #[test]
@@ -306,7 +319,10 @@ fn a_new_address_of_a_known_device_is_said_once() {
     let moved = [wled(SHELF, "192.0.2.77")];
     let changes = scene.see(5, &moved);
     let expected = format!("moved {SHELF} [192.0.2.9]");
-    assert_eq!(short(&changes), [format!("changed {SHELF}"), expected.clone()]);
+    assert_eq!(
+        short(&changes),
+        [format!("changed {SHELF}"), expected.clone()]
+    );
     assert_eq!(scene.see(6, &moved), []);
     // The adapter has followed; then it moves on, and back.
     scene.book.set_known(vec![known(SHELF, "192.0.2.77")]);
@@ -323,7 +339,10 @@ fn a_device_that_has_moved_while_the_hub_was_off_is_told_when_it_has_settled() {
     assert_eq!(scene.see(0, &moved), []);
     assert_eq!(
         short(&scene.see(2, &moved)),
-        [format!("came {SHELF}"), format!("moved {SHELF} [192.0.2.9]")]
+        [
+            format!("came {SHELF}"),
+            format!("moved {SHELF} [192.0.2.9]")
+        ]
     );
 }
 
@@ -431,5 +450,9 @@ fn a_thousand_devices_are_put_in_order_in_no_time() {
     let begin = Instant::now();
     let found = scene.settled(&sightings);
     assert_eq!(found.len(), 1000);
-    assert!(begin.elapsed() < Duration::from_secs(5), "{:?}", begin.elapsed());
+    assert!(
+        begin.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        begin.elapsed()
+    );
 }

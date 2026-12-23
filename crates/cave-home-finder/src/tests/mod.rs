@@ -77,3 +77,13 @@ async fn list(finder: &Finder, is_it: impl Fn(&[Found]) -> bool) -> io::Result<V
         io::Error::other(format!("only {there:?}"))
     })
 }
+
+/// Wait until this is so.
+async fn until(is_so: impl Fn() -> bool) -> io::Result<()> {
+    let wait = async {
+        while !is_so() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    Ok(tokio::time::timeout(PATIENCE, wait).await?)
+}

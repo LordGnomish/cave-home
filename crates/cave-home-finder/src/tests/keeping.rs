@@ -2,7 +2,7 @@
 //! What is still there after a restart, and what goes wrong.
 
 use super::devices::Announcers;
-use super::{config, list, ports};
+use super::{config, list, ports, until};
 use crate::testing::{Answer, Folder, TestResult};
 use crate::{Change, Config, Finder, FinderError, Interfaces, Language, Standing, Trouble};
 
@@ -29,7 +29,10 @@ async fn what_was_found_and_ignored_is_there_after_a_restart() -> TestResult {
         list.iter().filter(of_no_interest).count() == 1
     };
     assert!(ignored(&finder.list()), "at once");
-    assert!(matches!(finder.ignore("nothing").await, Err(FinderError::NotThere)));
+    assert!(matches!(
+        finder.ignore("nothing").await,
+        Err(FinderError::NotThere)
+    ));
     finder.stop().await;
 
     let finder = Finder::start(config(&folder, ports))?;
@@ -41,10 +44,16 @@ async fn what_was_found_and_ignored_is_there_after_a_restart() -> TestResult {
     list(&finder, |list| list.iter().all(|one| one.is_here)).await?;
     finder.notice_again(&found[0].id).await?;
     assert!(!ignored(&finder.list()));
-    assert!(matches!(finder.notice_again("nothing").await, Err(FinderError::NotThere)));
+    assert!(matches!(
+        finder.notice_again("nothing").await,
+        Err(FinderError::NotThere)
+    ));
     finder.stop().await;
     while let Some(change) = changes.next().await {
-        assert!(matches!(change, Change::Changed(_)), "nothing comes twice: {change:?}");
+        assert!(
+            matches!(change, Change::Changed(_)),
+            "nothing comes twice: {change:?}"
+        );
     }
     drop(devices);
     Ok(())
@@ -75,9 +84,15 @@ async fn a_file_that_cannot_be_written_is_told_and_the_rest_goes_on() -> TestRes
     let place = folder.path().join(".found-devices.json.unfinished/x");
     std::fs::create_dir_all(place)?;
     let result = finder.ignore(&found[0].id).await;
-    assert!(matches!(result, Err(FinderError::NotSaved { .. })), "{result:?}");
+    assert!(
+        matches!(result, Err(FinderError::NotSaved { .. })),
+        "{result:?}"
+    );
     assert_eq!(finder.list()[0].standing, Standing::Ignored, "for now");
-    assert!(matches!(finder.troubles().as_slice(), [Trouble::CannotSave { .. }]));
+    assert!(matches!(
+        finder.troubles().as_slice(),
+        [Trouble::CannotSave { .. }]
+    ));
     finder.stop().await;
     Ok(())
 }
@@ -123,9 +138,7 @@ async fn without_a_network_the_finder_waits_for_one() -> TestResult {
     let mut config = config(&folder, ports);
     config.interfaces = Interfaces::Only(vec!["not-there".to_owned()]);
     let finder = Finder::start(config)?;
-    while finder.troubles() != [Trouble::NoNetwork] {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
     finder.stop().await;
     Ok(())
 }
@@ -135,9 +148,7 @@ async fn a_port_that_another_program_keeps_for_itself_is_told() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let _other = std::net::UdpSocket::bind(("0.0.0.0", ports.mdns))?;
     let finder = Finder::start(config(&folder, ports))?;
-    while !matches!(finder.troubles().as_slice(), [Trouble::CannotListen { .. }]) {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    until(|| matches!(finder.troubles().as_slice(), [Trouble::CannotListen { .. }])).await?;
     finder.stop().await;
     Ok(())
 }

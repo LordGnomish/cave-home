@@ -87,7 +87,8 @@ fn join_at_address(sightings: &[Sighting], places: &[usize], links: &mut Links) 
         });
         party.kind = party.kind.min(one.kind);
         party.has_mac |= one.ids.iter().any(|id| id.starts_with("mac:"));
-        let service = |id: &String| Some(id.strip_prefix("service:")?.split_once("._")?.1.to_owned());
+        let service =
+            |id: &String| Some(id.strip_prefix("service:")?.split_once("._")?.1.to_owned());
         party.services.extend(one.ids.iter().filter_map(service));
     }
     let mut mains: Vec<Party> = Vec::new();

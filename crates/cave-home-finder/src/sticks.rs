@@ -132,7 +132,12 @@ pub mod tests {
     use std::os::unix::fs::symlink;
 
     /// The folders of a computer with one stick, as Linux has them.
-    pub fn plug_in(at: &Folder, port: &str, name: &str, by_id: Option<&str>) -> std::io::Result<()> {
+    pub fn plug_in(
+        at: &Folder,
+        port: &str,
+        name: &str,
+        by_id: Option<&str>,
+    ) -> std::io::Result<()> {
         let stick = at.path().join(format!("sys/devices/usb1/{port}"));
         let place = stick.join(format!("{port}:1.0/{port}/tty/{port}"));
         fs::create_dir_all(&place)?;
@@ -153,7 +158,10 @@ pub mod tests {
         symlink(&place, ports.join(port))?;
         fs::write(files.join(port), "")?;
         if let Some(link) = by_id {
-            symlink(format!("../../{port}"), files.join("serial/by-id").join(link))?;
+            symlink(
+                format!("../../{port}"),
+                files.join("serial/by-id").join(link),
+            )?;
         }
         Ok(())
     }
@@ -168,14 +176,25 @@ pub mod tests {
     #[test]
     fn a_stick_with_a_path_that_stays_and_one_without() -> TestResult {
         let folder = Folder::new()?;
-        plug_in(&folder, "ttyUSB0", "Sonoff Zigbee 3.0 USB Dongle Plus\n", Some("usb-Itead"))?;
+        plug_in(
+            &folder,
+            "ttyUSB0",
+            "Sonoff Zigbee 3.0 USB Dongle Plus\n",
+            Some("usb-Itead"),
+        )?;
         plug_in(&folder, "ttyUSB1", "CP2102", None)?;
         let sticks = places(&folder).sticks();
         let files = folder.path().join("dev");
         let paths: Vec<_> = sticks.iter().map(|stick| stick.path.clone()).collect();
-        assert_eq!(paths, [files.join("serial/by-id/usb-Itead"), files.join("ttyUSB1")]);
+        assert_eq!(
+            paths,
+            [files.join("serial/by-id/usb-Itead"), files.join("ttyUSB1")]
+        );
         assert_eq!((sticks[0].vendor, sticks[0].product), (0x10c4, 0xea60));
-        assert_eq!(sticks[0].name.as_deref(), Some("Sonoff Zigbee 3.0 USB Dongle Plus"));
+        assert_eq!(
+            sticks[0].name.as_deref(),
+            Some("Sonoff Zigbee 3.0 USB Dongle Plus")
+        );
         assert_eq!(sticks[0].serial.as_deref(), Some("0001"));
         assert_eq!(sticks[0].interface.as_deref(), Some("00"));
         Ok(())
@@ -206,10 +225,18 @@ pub mod tests {
         let folder = Folder::new()?;
         let files = folder.path().join("dev");
         fs::create_dir_all(&files)?;
-        for name in ["cu.usbserial-0001", "cu.Bluetooth-Incoming-Port", "tty.usbserial-0001"] {
+        for name in [
+            "cu.usbserial-0001",
+            "cu.Bluetooth-Incoming-Port",
+            "tty.usbserial-0001",
+        ] {
             fs::write(files.join(name), "")?;
         }
-        let paths: Vec<_> = places(&folder).sticks().into_iter().map(|one| one.path).collect();
+        let paths: Vec<_> = places(&folder)
+            .sticks()
+            .into_iter()
+            .map(|one| one.path)
+            .collect();
         assert_eq!(paths, [files.join("cu.usbserial-0001")]);
         Ok(())
     }

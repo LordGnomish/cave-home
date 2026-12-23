@@ -35,15 +35,35 @@ const ESPRESSIF: u16 = 0x303a;
 const STICKS: [Row; 19] = {
     use Kind::{ZWaveStick, ZigbeeOrThreadStick, ZigbeeStick};
     [
-        Row(ESPRESSIF, &[0x4001, 0x831a], &["zbt-2"], ZigbeeOrThreadStick),
+        Row(
+            ESPRESSIF,
+            &[0x4001, 0x831a],
+            &["zbt-2"],
+            ZigbeeOrThreadStick,
+        ),
         Row(ESPRESSIF, &[0x4001], &["zwa-2"], ZWaveStick),
-        Row(SILICON_LABS, &[0xea60], &["skyconnect"], ZigbeeOrThreadStick),
-        Row(SILICON_LABS, &[0xea60], &["connect zbt-1"], ZigbeeOrThreadStick),
+        Row(
+            SILICON_LABS,
+            &[0xea60],
+            &["skyconnect"],
+            ZigbeeOrThreadStick,
+        ),
+        Row(
+            SILICON_LABS,
+            &[0xea60],
+            &["connect zbt-1"],
+            ZigbeeOrThreadStick,
+        ),
         Row(SILICON_LABS, &[0x8a2a], &["z-wave"], ZWaveStick),
         Row(SILICON_LABS, &[0x8a2a], &["zigbee"], ZigbeeStick),
         Row(SILICON_LABS, &[0xea60], &["sonoff", "zwave"], ZWaveStick),
         Row(SILICON_LABS, &[0xea60], &["sonoff", "max"], ZigbeeStick),
-        Row(SILICON_LABS, &[0xea60], &["sonoff", "lite", "mg21"], ZigbeeStick),
+        Row(
+            SILICON_LABS,
+            &[0xea60],
+            &["sonoff", "lite", "mg21"],
+            ZigbeeStick,
+        ),
         Row(SILICON_LABS, &[0xea60], &["2652"], ZigbeeStick),
         Row(SILICON_LABS, &[0xea60], &["slzb-07"], ZigbeeStick),
         Row(SILICON_LABS, &[0x8b34], &["bv 2010/10"], ZigbeeStick),

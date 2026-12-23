@@ -283,7 +283,10 @@ async fn listen(
         };
         // When too much comes at once, some of it is lost, as it can be on
         // the way.
-        if matches!(heard.try_send(one), Err(mpsc::error::TrySendError::Closed(_))) {
+        if matches!(
+            heard.try_send(one),
+            Err(mpsc::error::TrySendError::Closed(_))
+        ) {
             return;
         }
     }

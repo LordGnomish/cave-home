@@ -204,8 +204,19 @@ mod tests {
             .iter()
             .flat_map(|language| Kind::ALL.map(|kind| kind.name(*language)))
         {
-            for word in ["mdns", "ssdp", "upnp", "gateway", "coordinator", "serial", "ip"] {
-                assert!(!name.to_lowercase().split(' ').any(|part| part == word), "{name}");
+            for word in [
+                "mdns",
+                "ssdp",
+                "upnp",
+                "gateway",
+                "coordinator",
+                "serial",
+                "ip",
+            ] {
+                assert!(
+                    !name.to_lowercase().split(' ').any(|part| part == word),
+                    "{name}"
+                );
             }
         }
     }

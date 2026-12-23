@@ -55,7 +55,10 @@ async fn a_hue_bridge_that_answers_in_three_ways_is_one_device() -> TestResult {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, Kind::HueBridge);
     assert_eq!(found[0].unique_id, "02005efffeaa0020");
-    assert_eq!(found[0].place, Place::Network(vec!["127.0.0.20:443".parse()?]));
+    assert_eq!(
+        found[0].place,
+        Place::Network(vec!["127.0.0.20:443".parse()?])
+    );
     finder.stop().await;
     assert_eq!(*page.visits.lock(), ["GET /description.xml HTTP/1.1"]);
     assert_eq!(*other.visits.lock(), [""; 0], "nobody has connected to it");
@@ -71,10 +74,12 @@ async fn a_bridge_is_found_by_its_description_alone_and_leaves_with_a_goodbye() 
     // It announces itself, as a device does when it gets its power.
     let mouth = std::net::UdpSocket::bind((BRIDGE, 0))?;
     let announce = |what: &str| {
-        let text = says(&page).replace("HTTP/1.1 200 OK", "NOTIFY * HTTP/1.1").replace(
-            "ST: upnp:rootdevice",
-            &format!("NT: upnp:rootdevice\r\nNTS: ssdp:{what}"),
-        );
+        let text = says(&page)
+            .replace("HTTP/1.1 200 OK", "NOTIFY * HTTP/1.1")
+            .replace(
+                "ST: upnp:rootdevice",
+                &format!("NT: upnp:rootdevice\r\nNTS: ssdp:{what}"),
+            );
         mouth.send_to(text.as_bytes(), ssdp(ports))
     };
     while finder.list().is_empty() {
@@ -82,10 +87,16 @@ async fn a_bridge_is_found_by_its_description_alone_and_leaves_with_a_goodbye() 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let came = change(&mut changes, |_| true).await?;
-    assert!(matches!(&came, Change::Came(one) if one.kind == Kind::HueBridge), "{came:?}");
+    assert!(
+        matches!(&came, Change::Came(one) if one.kind == Kind::HueBridge),
+        "{came:?}"
+    );
     announce("byebye")?;
     let gone = change(&mut changes, |_| true).await?;
-    assert!(matches!(&gone, Change::Gone(one) if one.kind == Kind::HueBridge), "{gone:?}");
+    assert!(
+        matches!(&gone, Change::Gone(one) if one.kind == Kind::HueBridge),
+        "{gone:?}"
+    );
     finder.stop().await;
     Ok(())
 }
@@ -111,7 +122,10 @@ async fn a_knx_gateway_and_a_doorbell_answer() -> TestResult {
     let mut found = list(&finder, |list| list.len() == 2).await?;
     found.sort_by_key(|one| one.kind);
     assert_eq!(found[0].kind, Kind::KnxGateway);
-    assert_eq!(found[0].place, Place::Network(vec!["127.0.0.30:3671".parse()?]));
+    assert_eq!(
+        found[0].place,
+        Place::Network(vec!["127.0.0.30:3671".parse()?])
+    );
     assert_eq!(found[1].kind, Kind::UnifiDoorbell);
     assert_eq!(found[1].name.as_deref(), Some("Front door"));
     finder.stop().await;

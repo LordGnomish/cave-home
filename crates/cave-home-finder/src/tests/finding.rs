@@ -2,7 +2,7 @@
 //! What announces itself is found, and what goes is gone.
 
 use super::devices::{Announcers, listen};
-use super::{change, config, list, ports};
+use super::{change, config, list, ports, until};
 use crate::testing::{Answer, Folder, TestResult};
 use crate::{Change, Finder, Found, Interfaces, Kind, Known, Place, Standing};
 use std::io::Write as _;
@@ -53,7 +53,7 @@ async fn a_strip_comes_and_says_goodbye() -> TestResult {
     assert!(strip.is_new());
     assert_eq!(finder.list(), std::slice::from_ref(&strip));
 
-    devices.say(&shelf("127.0.0.9").goodbye().bytes()).await?;
+    devices.leave("Shelf").await?;
     let gone = change(&mut changes, |_| true).await?;
     assert_eq!(gone, Change::Gone(strip));
     assert_eq!(finder.list(), []);
@@ -67,9 +67,7 @@ async fn a_strip_that_is_switched_on_later_is_found_without_a_question() -> Test
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
-    while devices.questions().len() < 2 {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| devices.questions().len() >= 2).await?;
     devices.say(&shelf("127.0.0.9").bytes()).await?;
     list(&finder, |list| list.len() == 1).await?;
     finder.stop().await;
@@ -81,11 +79,11 @@ async fn a_strip_that_only_gives_its_name_is_asked_for_the_rest() -> TestResult 
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
-    while devices.questions().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| !(devices.questions().is_empty())).await?;
     devices.are_now(vec![shelf("127.0.0.9")]).await?;
-    devices.say(&shelf("127.0.0.9").only_pointer().bytes()).await?;
+    devices
+        .say(&shelf("127.0.0.9").only_pointer().bytes())
+        .await?;
     list(&finder, |list| list.len() == 1).await?;
     finder.stop().await;
     Ok(())
@@ -111,7 +109,10 @@ async fn a_strip_that_the_home_has_and_that_gets_another_address() -> TestResult
     // What is said within a second belongs together, so wait for longer.
     tokio::time::sleep(Duration::from_millis(1100)).await;
     devices.are_now(vec![shelf("127.0.0.77")]).await?;
-    let moved = change(&mut changes, |change| matches!(change, Change::Moved { .. })).await?;
+    let moved = change(&mut changes, |change| {
+        matches!(change, Change::Moved { .. })
+    })
+    .await?;
     let Change::Moved { found, from } = moved else {
         return Err("a move".into());
     };
@@ -133,7 +134,11 @@ async fn a_hundred_devices_at_once() -> TestResult {
         let next = change(&mut changes, |_| true).await?;
         assert!(matches!(next, Change::Came(_)), "each comes once: {next:?}");
     }
-    assert!(devices.questions().len() < 20, "{}", devices.questions().len());
+    assert!(
+        devices.questions().len() < 20,
+        "{}",
+        devices.questions().len()
+    );
     finder.stop().await;
     Ok(())
 }
@@ -155,7 +160,7 @@ async fn two_hubs_in_one_house_find_the_same() -> TestResult {
     assert_eq!(ids(&first), ids(&second));
     one.stop().await;
     // The other one goes on.
-    devices.say(&wled(1).goodbye().bytes()).await?;
+    devices.leave("Strip 1").await?;
     list(&two, |list| list.len() == 9).await?;
     two.stop().await;
     Ok(())
@@ -164,7 +169,11 @@ async fn two_hubs_in_one_house_find_the_same() -> TestResult {
 #[tokio::test]
 async fn another_program_at_the_same_port_keeps_what_is_sent_to_it() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
-    let other = listen(Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::LOCALHOST, ports.mdns)?;
+    let other = listen(
+        Ipv4Addr::new(224, 0, 0, 251),
+        Ipv4Addr::LOCALHOST,
+        ports.mdns,
+    )?;
     let finder = Finder::start(config(&folder, ports))?;
     let mut buffer = [0; 9000];
     // It hears the first question, so the finder is there.
@@ -194,9 +203,7 @@ async fn an_answer_from_another_port_does_not_count() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
-    while devices.questions().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| !(devices.questions().is_empty())).await?;
     let other = listen(Ipv4Addr::new(224, 0, 0, 251), Ipv4Addr::LOCALHOST, 0)?;
     let target = SocketAddr::from((Ipv4Addr::new(224, 0, 0, 251), ports.mdns));
     other.send_to(&shelf("127.0.0.9").bytes(), target).await?;
@@ -232,9 +239,7 @@ async fn after_the_stop_nothing_is_asked_any_more() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
-    while devices.questions().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| !(devices.questions().is_empty())).await?;
     finder.stop().await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let asked = devices.questions().len();
@@ -248,9 +253,7 @@ async fn looking_again_asks_at_once() -> TestResult {
     let (folder, ports) = (Folder::new()?, ports()?);
     let devices = Announcers::start(ports, Vec::new())?;
     let finder = Finder::start(config(&folder, ports))?;
-    while devices.questions().len() < 3 {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| devices.questions().len() >= 3).await?;
     // The next one would be in four seconds.
     finder.look_again();
     tokio::time::sleep(Duration::from_millis(1500)).await;

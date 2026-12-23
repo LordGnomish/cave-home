@@ -108,6 +108,13 @@ impl Listener {
             .is_back(nets.to_vec(), pace);
     }
 
+    /// This computer has these addresses there now. Nothing begins again.
+    pub fn link_has(&mut self, link: u32, nets: &[Net]) {
+        if let Some(link) = self.links.get_mut(&link) {
+            link.nets = nets.to_vec();
+        }
+    }
+
     pub fn link_went(&mut self, link: u32, now: Instant) {
         if let Some(link) = self.links.get_mut(&link) {
             link.is_away(now + AWAY);

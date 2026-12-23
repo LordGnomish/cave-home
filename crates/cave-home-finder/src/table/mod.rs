@@ -339,7 +339,10 @@ pub fn by_knx(gateway: &knx::Gateway, heard: Instant) -> Sighting {
         .mac(Some(&gateway.mac))
         .name(gateway.name.clone())
         .at(vec![gateway.place])
-        .detail("individual_address", Some(gateway.individual_address.clone()))
+        .detail(
+            "individual_address",
+            Some(gateway.individual_address.clone()),
+        )
 }
 
 /// A UniFi device that has answered; none if it does not say who it is.

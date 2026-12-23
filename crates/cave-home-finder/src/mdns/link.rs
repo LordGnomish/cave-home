@@ -33,7 +33,7 @@ const ECHO: Duration = Duration::from_secs(2);
 #[derive(Debug)]
 pub(super) struct Link {
     number: u32,
-    nets: Vec<Net>,
+    pub(super) nets: Vec<Net>,
     pub(super) pace: Pace,
     /// Until when it is remembered, while it is away.
     away_until: Option<Instant>,
@@ -473,7 +473,10 @@ impl Instance {
 
     fn refresh_after(&self, step: usize, random: &mut Rng) -> Option<(usize, Instant)> {
         let percent = f64::from(*REFRESH.get(step)?) + random.f64() * 2.0;
-        Some((step, self.heard + (self.ends - self.heard).mul_f64(percent / 100.0)))
+        Some((
+            step,
+            self.heard + (self.ends - self.heard).mul_f64(percent / 100.0),
+        ))
     }
 
     /// The seconds it is still valid for, if that is more than half of what

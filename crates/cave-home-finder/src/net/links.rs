@@ -2,7 +2,7 @@
 //! Which networks of this computer are those of the home.
 
 use super::Net;
-use if_addrs::{IfAddr, IfOperStatus, Interface};
+use if_addrs::{IfAddr, Interface};
 use std::collections::BTreeMap;
 use std::io;
 
@@ -32,9 +32,35 @@ pub struct Link {
 /// containers and virtual machines, and VPNs. `br0` is one that people make
 /// themselves, `br-…` is of Docker.
 const NOT_AT_HOME: [&str; 29] = [
-    "docker", "br-", "veth", "cni", "flannel", "cali", "cilium", "kube", "nodelocaldns", "podman",
-    "lxc", "lxd", "virbr", "vnet", "vmnet", "vboxnet", "dummy", "ifb", "tun", "tap", "wg",
-    "tailscale", "zt", "ppp", "utun", "awdl", "llw", "ap1", "bridge",
+    "docker",
+    "br-",
+    "veth",
+    "cni",
+    "flannel",
+    "cali",
+    "cilium",
+    "kube",
+    "nodelocaldns",
+    "podman",
+    "lxc",
+    "lxd",
+    "virbr",
+    "vnet",
+    "vmnet",
+    "vboxnet",
+    "dummy",
+    "ifb",
+    "tun",
+    "tap",
+    "wg",
+    "tailscale",
+    "zt",
+    "ppp",
+    "utun",
+    "awdl",
+    "llw",
+    "ap1",
+    "bridge",
 ];
 
 impl Interfaces {
@@ -44,7 +70,9 @@ impl Interfaces {
             Self::Home => {
                 !interface.is_loopback()
                     && !interface.is_p2p()
-                    && !NOT_AT_HOME.iter().any(|begin| interface.name.starts_with(begin))
+                    && !NOT_AT_HOME
+                        .iter()
+                        .any(|begin| interface.name.starts_with(begin))
             }
         }
     }
@@ -54,11 +82,9 @@ impl Interfaces {
 pub fn links(interfaces: &Interfaces) -> io::Result<Vec<Link>> {
     let mut links: BTreeMap<u32, Link> = BTreeMap::new();
     for interface in if_addrs::get_if_addrs()? {
-        let is_up = matches!(
-            interface.oper_status,
-            IfOperStatus::Up | IfOperStatus::Unknown
-        );
-        let Some(number) = interface.index.filter(|_| is_up && interfaces.has(&interface)) else {
+        // Without a cable, or without a Wi-Fi, a network keeps its address.
+        let is_there = interface.is_oper_up() && interfaces.has(&interface);
+        let Some(number) = interface.index.filter(|_| is_there) else {
             continue;
         };
         let net = match &interface.addr {
@@ -92,7 +118,7 @@ mod tests {
                 broadcast: None,
             }),
             index: Some(2),
-            oper_status: IfOperStatus::Up,
+            oper_status: if_addrs::IfOperStatus::Up,
             is_p2p: false,
         }
     }

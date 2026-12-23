@@ -10,7 +10,7 @@
 
 use super::devices::Announcers;
 use super::finding::not_here;
-use super::{change, list};
+use super::{change, list, until};
 use crate::testing::{Answer, Folder, TestResult};
 use crate::{Change, Config, Finder, Place, Ports, Trouble};
 use std::io;
@@ -37,7 +37,11 @@ fn inside(name: &str, options: &[&str], folder: &Path) -> io::Result<Child> {
     Command::new("unshare")
         .args(options)
         .arg(std::env::current_exe()?)
-        .args(["--exact", "--nocapture", &format!("tests::namespaces::{name}")])
+        .args([
+            "--exact",
+            "--nocapture",
+            &format!("tests::namespaces::{name}"),
+        ])
         .env(FOLDER, folder)
         .stdout(Stdio::null())
         .spawn()
@@ -54,7 +58,7 @@ fn way_in() -> Option<&'static [&'static str]> {
         // The script makes a cable, as the test does.
         let works = Command::new("unshare")
             .args(*options)
-            .args(["ip", "link", "add", "a", "type", "veth", "peer", "name", "b"])
+            .args(["ip", "link", "add", "name", "end0", "type", "veth"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -85,16 +89,12 @@ async fn the_hub() -> TestResult {
         sticks: None,
         ..Config::new(folder.join("data"))
     })?;
-    while finder.troubles() != [Trouble::NoNetwork] {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
     // Somebody plugs in the cable. `docker0` is the network of containers.
-    ip("link add home0 type veth peer name device0")?;
-    ip("link add docker0 type veth peer name device1")?;
+    ip("link add name home0 type veth peer name device0")?;
+    ip("link add name docker0 type veth peer name device1")?;
     let mut device = inside("the_device", &["--net"], &folder)?;
-    while !folder.join("ready").exists() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| folder.join("ready").exists()).await?;
     for (name, address) in [("home0", "192.0.2.1/24"), ("docker0", "198.51.100.1/24")] {
         let other = name.replace("home", "device").replace("docker0", "device1");
         ip(&format!("link set {other} netns {}", device.id()))?;
@@ -104,18 +104,17 @@ async fn the_hub() -> TestResult {
     let (_, mut changes) = finder.watch();
     let found = list(&finder, |list| !list.is_empty()).await?;
     assert_eq!(found[0].name.as_deref(), Some("Shelf"));
-    assert_eq!(found[0].place, Place::Network(vec!["192.0.2.9:80".parse()?]));
+    assert_eq!(
+        found[0].place,
+        Place::Network(vec!["192.0.2.9:80".parse()?])
+    );
     assert_eq!(finder.troubles(), []);
 
     // The cable is out for a moment: nothing is lost.
     ip("link set home0 down")?;
-    while finder.troubles() != [Trouble::NoNetwork] {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
     ip("link set home0 up")?;
-    while !finder.troubles().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    until(|| finder.troubles().is_empty()).await?;
     assert_eq!(finder.list().len(), 1);
     std::fs::write(folder.join("goodbye"), "")?;
     change(&mut changes, |change| matches!(change, Change::Gone(_))).await?;
@@ -139,21 +138,23 @@ async fn the_device() -> TestResult {
         ("device0", Ipv4Addr::new(192, 0, 2, 9), "Shelf"),
         ("device1", Ipv4Addr::new(198, 51, 100, 9), "Container"),
     ] {
-        while ip(&format!("addr add {address}/24 dev {name}")).is_err() {
+        while folder.exists() && ip(&format!("addr add {address}/24 dev {name}")).is_err() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         ip(&format!("link set {name} up"))?;
         let answer = Answer::new("_wled._tcp.local", strip, &format!("{strip}.local"), 80)
             .address(&address.to_string());
-        let announcers = Announcers::start_at(address, Ports::default(), vec![answer.clone()])?;
-        devices.push((announcers, answer));
+        let announcers = Announcers::start_at(address, Ports::default(), vec![answer])?;
+        devices.push((announcers, strip));
     }
-    loop {
+    // The hub ends this program. If the hub has failed, the folder is gone.
+    while folder.exists() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if folder.join("goodbye").exists() {
-            for (announcers, answer) in &devices {
-                announcers.say(&answer.goodbye().bytes()).await?;
+            for (announcers, strip) in &devices {
+                announcers.leave(strip).await?;
             }
         }
     }
+    Ok(())
 }

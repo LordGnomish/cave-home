@@ -50,7 +50,11 @@ fn names(listener: &Listener) -> Vec<String> {
 }
 
 fn kinds(message: &Message) -> Vec<u16> {
-    message.questions.iter().map(|q: &Question| q.kind).collect()
+    message
+        .questions
+        .iter()
+        .map(|q: &Question| q.kind)
+        .collect()
 }
 
 fn hear(listener: &mut Listener, answer: &Answer, now: Instant) {
@@ -78,7 +82,11 @@ fn a_quiet_network_is_asked_less_and_less_and_then_once_an_hour() {
         assert!(two[1] >= two[0] * 1.9 || two[0] >= 2048.0, "{pauses:?}");
         assert!(two[1] <= 3700.0);
     }
-    assert!(seconds.len() < 13 + 24, "{} questions in a day", seconds.len());
+    assert!(
+        seconds.len() < 13 + 24,
+        "{} questions in a day",
+        seconds.len()
+    );
 }
 
 #[test]
@@ -123,7 +131,12 @@ fn another_hub_that_asks_the_same_saves_this_one_the_question() {
     asked(&mut listener, start, 100);
     let next = listener.wake().unwrap_or(start);
     let other = questions(&[Name::of("_hue._tcp.local")], &[]);
-    listener.hear(LINK, at("192.0.2.2"), &other[0], next - Duration::from_secs(1));
+    listener.hear(
+        LINK,
+        at("192.0.2.2"),
+        &other[0],
+        next - Duration::from_secs(1),
+    );
     let sent = listener.due(next);
     let message = Message::read(&sent[0].1);
     let names: Vec<_> = message
@@ -147,7 +160,12 @@ fn a_question_of_another_hub_that_knows_more_does_not_count() {
         Duration::from_secs(4000),
     )];
     let other = questions(&[service], &known);
-    listener.hear(LINK, at("192.0.2.2"), &other[0], next - Duration::from_secs(1));
+    listener.hear(
+        LINK,
+        at("192.0.2.2"),
+        &other[0],
+        next - Duration::from_secs(1),
+    );
     let sent = listener.due(next);
     let count = Message::read(&sent[0].1).map(|message| message.questions.len());
     assert_eq!(count, Ok(2));
@@ -182,7 +200,9 @@ fn looking_again_begins_with_short_pauses() {
 #[test]
 fn a_device_that_says_everything_at_once_is_there_at_once() -> TestResult {
     let (mut listener, start) = listener();
-    let answer = hue("Hall", "192.0.2.9").address("2001:db8::9").address("fe80::9");
+    let answer = hue("Hall", "192.0.2.9")
+        .address("2001:db8::9")
+        .address("fe80::9");
     hear(&mut listener, &answer, start);
     let announced = listener.announced();
     let [hall] = announced.as_slice() else {
@@ -192,7 +212,10 @@ fn a_device_that_says_everything_at_once_is_there_at_once() -> TestResult {
     assert_eq!(hall.name, "Hall");
     assert_eq!(hall.host, "hue.local");
     assert_eq!(hall.port, 443);
-    assert_eq!(hall.txt.text("bridgeid").as_deref(), Some("001788fffe000001"));
+    assert_eq!(
+        hall.txt.text("bridgeid").as_deref(),
+        Some("001788fffe000001")
+    );
     let places: Vec<_> = hall.addresses.iter().map(ToString::to_string).collect();
     // The address of the network alone is of no use without the network.
     assert_eq!(
@@ -206,9 +229,14 @@ fn a_device_that_says_everything_at_once_is_there_at_once() -> TestResult {
 fn an_address_in_the_network_of_the_hub_is_first() {
     // A computer that runs containers announces the addresses for them too.
     let (mut listener, start) = listener();
-    let answer = hue("Hall", "172.17.0.1").address("169.254.3.4").address("192.0.2.9");
+    let answer = hue("Hall", "172.17.0.1")
+        .address("169.254.3.4")
+        .address("192.0.2.9");
     hear(&mut listener, &answer, start);
-    let first = listener.announced().first().and_then(|a| a.addresses.first().copied());
+    let first = listener
+        .announced()
+        .first()
+        .and_then(|a| a.addresses.first().copied());
     assert_eq!(first.map(|place| place.ip()), Some(at("192.0.2.9")));
 }
 
@@ -227,13 +255,21 @@ fn addresses_that_lead_nowhere_are_left_out() {
 #[test]
 fn what_is_missing_is_asked_for_a_few_times_and_not_for_ever() {
     let (mut listener, start) = listener();
-    hear(&mut listener, &hue("Hall", "192.0.2.9").only_pointer(), start);
+    hear(
+        &mut listener,
+        &hue("Hall", "192.0.2.9").only_pointer(),
+        start,
+    );
     assert_eq!(names(&listener), [""; 0]);
     let single: Vec<_> = asked(&mut listener, start, 1000)
         .into_iter()
         .filter(|(_, message)| !kinds(message).contains(&kind::PTR))
         .collect();
-    assert!(single.iter().all(|(_, m)| kinds(m) == [kind::SRV, kind::TXT]));
+    assert!(
+        single
+            .iter()
+            .all(|(_, m)| kinds(m) == [kind::SRV, kind::TXT])
+    );
     // Four quick tries, then with the rounds: 0, 1, 3, 7, 15 … 511.
     let quick = single.iter().filter(|(second, _)| *second < 8.0).count();
     assert!(quick <= 8, "{quick}");
@@ -253,7 +289,11 @@ fn an_answer_in_several_messages_becomes_one_device() {
         .filter(|(_, message)| !kinds(message).contains(&kind::PTR))
         .collect();
     assert_eq!(kinds(&questions[0].1), [kind::A, kind::AAAA]);
-    hear(&mut listener, &hall.only_address(), start + Duration::from_secs(1));
+    hear(
+        &mut listener,
+        &hall.only_address(),
+        start + Duration::from_secs(1),
+    );
     assert_eq!(names(&listener), ["Hall"]);
 }
 
@@ -263,7 +303,12 @@ fn services_nobody_looks_for_are_not_kept() {
     let other = Answer::new("_ssh._tcp.local", "computer", "pc.local", 22).address("192.0.2.3");
     hear(&mut listener, &other, start);
     assert_eq!(names(&listener), [""; 0]);
-    assert!(listener.links.values().all(|link| link.instances.is_empty()));
+    assert!(
+        listener
+            .links
+            .values()
+            .all(|link| link.instances.is_empty())
+    );
 }
 
 #[test]
@@ -294,7 +339,12 @@ fn a_question_is_not_an_answer() {
     for bytes in questions(&[service], &known) {
         listener.hear(LINK, at("192.0.2.2"), &bytes, start);
     }
-    assert!(listener.links.values().all(|link| link.instances.is_empty()));
+    assert!(
+        listener
+            .links
+            .values()
+            .all(|link| link.instances.is_empty())
+    );
 }
 
 // --- coming, changing, going -------------------------------------------------
@@ -310,7 +360,11 @@ fn a_goodbye_counts_after_one_second_and_not_if_the_device_is_back_by_then() {
     hear(&mut listener, &hall, start + Duration::from_millis(950));
     let _ = listener.due(start + Duration::from_secs(5));
     assert_eq!(names(&listener), ["Hall"]);
-    hear(&mut listener, &hall.goodbye(), start + Duration::from_secs(6));
+    hear(
+        &mut listener,
+        &hall.goodbye(),
+        start + Duration::from_secs(6),
+    );
     assert!(listener.wake() <= Some(start + Duration::from_secs(7)));
     let _ = listener.due(start + Duration::from_secs(7));
     assert_eq!(names(&listener), [""; 0]);
@@ -402,8 +456,15 @@ fn a_new_address_takes_the_place_of_the_old_one() {
     let later = start + Duration::from_secs(10);
     hear(&mut listener, &hue("Hall", "192.0.2.77"), later);
     let _ = listener.due(later + Duration::from_secs(1));
-    let places: Vec<_> = listener.announced().into_iter().flat_map(|a| a.addresses).collect();
-    assert_eq!(places.iter().map(SocketAddr::ip).collect::<Vec<_>>(), [at("192.0.2.77")]);
+    let places: Vec<_> = listener
+        .announced()
+        .into_iter()
+        .flat_map(|a| a.addresses)
+        .collect();
+    assert_eq!(
+        places.iter().map(SocketAddr::ip).collect::<Vec<_>>(),
+        [at("192.0.2.77")]
+    );
 }
 
 #[test]
@@ -411,7 +472,11 @@ fn addresses_that_come_within_a_second_belong_together() {
     // RFC 6762, 10.2: a device with many of them needs two messages.
     let (mut listener, start) = listener();
     hear(&mut listener, &hue("Hall", "192.0.2.9"), start);
-    hear(&mut listener, &hue("Hall", "192.0.2.10"), start + Duration::from_millis(500));
+    hear(
+        &mut listener,
+        &hue("Hall", "192.0.2.10"),
+        start + Duration::from_millis(500),
+    );
     let _ = listener.due(start + Duration::from_secs(5));
     assert_eq!(listener.announced()[0].addresses.len(), 2);
 }
@@ -448,10 +513,19 @@ fn each_network_is_asked_and_heard_for_itself() {
     let later = start + Duration::from_secs(100);
     listener.link_came(8, &[], later);
     let first = later + Duration::from_millis(120);
-    let links: Vec<_> = listener.due(first).into_iter().map(|(link, _)| link).collect();
+    let links: Vec<_> = listener
+        .due(first)
+        .into_iter()
+        .map(|(link, _)| link)
+        .collect();
     assert_eq!(links, [8]);
     listener.hear(8, at("192.0.2.9"), &hue("Hall", "192.0.2.9").bytes(), first);
-    listener.hear(LINK, at("192.0.2.9"), &hue("Hall", "192.0.2.9").bytes(), first);
+    listener.hear(
+        LINK,
+        at("192.0.2.9"),
+        &hue("Hall", "192.0.2.9").bytes(),
+        first,
+    );
     let heard: Vec<_> = listener.announced().into_iter().map(|a| a.link).collect();
     assert_eq!(heard, [LINK, 8]);
 }
@@ -536,7 +610,11 @@ fn a_device_has_sixteen_addresses_at_most() {
 #[test]
 fn a_time_to_live_of_a_hundred_years_is_a_day() {
     let (mut listener, start) = listener();
-    hear(&mut listener, &hue("Hall", "192.0.2.9").ttl(u32::MAX), start);
+    hear(
+        &mut listener,
+        &hue("Hall", "192.0.2.9").ttl(u32::MAX),
+        start,
+    );
     let _ = listener.due(start + Duration::from_secs(24 * HOUR));
     assert_eq!(names(&listener), [""; 0]);
 }

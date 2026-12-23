@@ -200,11 +200,21 @@ mod tests {
         };
         let all = Language::ALL.map(sentences);
         for at in 0..all[0].len() {
-            assert!(all[0][at] != all[1][at] && all[1][at] != all[2][at] && all[0][at] != all[2][at]);
+            assert!(
+                all[0][at] != all[1][at] && all[1][at] != all[2][at] && all[0][at] != all[2][at]
+            );
         }
         for sentence in all.iter().flatten() {
             let small = sentence.to_lowercase();
-            for word in ["mdns", "ssdp", "multicast", "socket", "udp", "port ", "interface"] {
+            for word in [
+                "mdns",
+                "ssdp",
+                "multicast",
+                "socket",
+                "udp",
+                "port ",
+                "interface",
+            ] {
                 assert!(!small.contains(word), "{sentence}");
             }
         }

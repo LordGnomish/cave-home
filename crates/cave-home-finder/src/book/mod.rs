@@ -191,9 +191,7 @@ impl Book {
         let mut details = BTreeMap::new();
         for one in &order {
             for (key, value) in &one.details {
-                details
-                    .entry(key.clone())
-                    .or_insert_with(|| value.clone());
+                details.entry(key.clone()).or_insert_with(|| value.clone());
             }
         }
         let also: BTreeSet<Kind> = order.iter().map(|one| one.kind).collect();
@@ -256,7 +254,11 @@ impl Book {
     }
 
     fn changes(&mut self, before: &HashMap<String, Found>, now: Instant) -> Vec<Change> {
-        let there: BTreeSet<&str> = self.entries.iter().map(|one| one.found.id.as_str()).collect();
+        let there: BTreeSet<&str> = self
+            .entries
+            .iter()
+            .map(|one| one.found.id.as_str())
+            .collect();
         let mut gone: Vec<&Found> = before
             .values()
             .filter(|found| !there.contains(found.id.as_str()))

@@ -124,7 +124,10 @@ fn a_label_of_an_unknown_sort_is_not_read() {
 
 #[test]
 fn large_and_small_letters_are_the_same_in_a_name_and_other_bytes_are_not() {
-    assert_eq!(name("Shelf._WLED._tcp.local"), name("shelf._wled._TCP.Local"));
+    assert_eq!(
+        name("Shelf._WLED._tcp.local"),
+        name("shelf._wled._TCP.Local")
+    );
     assert_ne!(name("Büro.local"), name("BÜRO.local"));
     assert_eq!(name("Büro.local").to_string(), "Büro.local");
 }
@@ -297,7 +300,11 @@ fn all_questions_go_into_one_message_with_what_is_known_already() -> TestResult 
     };
     let message = Message::read(bytes)?;
     assert!(!message.is_answer && !message.goes_on);
-    let asked: Vec<_> = message.questions.iter().map(|q| (q.name.clone(), q.kind)).collect();
+    let asked: Vec<_> = message
+        .questions
+        .iter()
+        .map(|q| (q.name.clone(), q.kind))
+        .collect();
     assert_eq!(asked, services.map(|service| (service, kind::PTR)));
     assert!(message.questions.iter().all(|q| !q.is_private));
     let [record] = message.records.as_slice() else {
@@ -305,7 +312,10 @@ fn all_questions_go_into_one_message_with_what_is_known_already() -> TestResult 
     };
     assert_eq!(record.data, Data::Ptr(name("Hall._hue._tcp.local")));
     assert_eq!(record.ttl, Duration::from_secs(3000));
-    assert!(!record.is_the_only_one, "RFC 6762, 10.2: never in a question");
+    assert!(
+        !record.is_the_only_one,
+        "RFC 6762, 10.2: never in a question"
+    );
     // "_tcp.local" and "_hue._tcp.local" are there once.
     assert_eq!(bytes.windows(5).filter(|part| part == b"local").count(), 1);
     Ok(())
@@ -337,7 +347,12 @@ fn what_does_not_fit_goes_into_further_messages_and_the_ones_before_say_so() -> 
 #[test]
 fn questions_about_single_names_are_split_into_messages_as_well() -> TestResult {
     let wanted: Vec<_> = (0..100)
-        .map(|n| (name(&format!("device number {n}._wled._tcp.local")), kind::SRV))
+        .map(|n| {
+            (
+                name(&format!("device number {n}._wled._tcp.local")),
+                kind::SRV,
+            )
+        })
         .collect();
     let messages = resolving(&wanted);
     let mut asked = Vec::new();

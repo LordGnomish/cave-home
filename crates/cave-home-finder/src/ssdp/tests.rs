@@ -83,7 +83,14 @@ fn what_is_no_answer_is_left_out() {
     let without_usn = answer(PLACE).replace("USN", "XUSN");
     let other = answer(PLACE).replace("200 OK", "404 Not Found");
     let part = answer(PLACE).replace("::upnp:rootdevice", "::urn:schemas-upnp-org:service:X:1");
-    for text in [search, without_usn, other, part, String::new(), "\0\u{1}\u{2}".to_owned()] {
+    for text in [
+        search,
+        without_usn,
+        other,
+        part,
+        String::new(),
+        "\0\u{1}\u{2}".to_owned(),
+    ] {
         let (neighbours, _) = heard(&text);
         assert!(neighbours.roots.is_empty(), "{text}");
     }
@@ -228,7 +235,14 @@ fn a_description_that_is_none_is_refused() {
     let nested = "<a>".repeat(100_000);
     let entities = "<!DOCTYPE r [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;\">]>\
         <root><device><friendlyName>&b;</friendlyName></device></root>";
-    for text in ["", "hello", "<root/>", "<root><device>", nested.as_str(), entities] {
+    for text in [
+        "",
+        "hello",
+        "<root/>",
+        "<root><device>",
+        nested.as_str(),
+        entities,
+    ] {
         assert_eq!(Description::read(text.as_bytes()), None);
     }
 }
@@ -256,6 +270,10 @@ fn characters_that_are_written_as_names_or_numbers_are_read() {
 
 #[test]
 fn a_description_in_another_encoding_is_read_as_far_as_possible() {
-    let about = Description::read(b"<root><device><friendlyName>B\xfcro</friendlyName></device></root>");
-    assert_eq!(about.and_then(|about| about.name).as_deref(), Some("B\u{fffd}ro"));
+    let about =
+        Description::read(b"<root><device><friendlyName>B\xfcro</friendlyName></device></root>");
+    assert_eq!(
+        about.and_then(|about| about.name).as_deref(),
+        Some("B\u{fffd}ro")
+    );
 }

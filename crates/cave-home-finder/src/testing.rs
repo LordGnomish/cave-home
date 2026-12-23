@@ -19,7 +19,10 @@ pub fn at(text: &str) -> IpAddr {
 pub fn wanted(services: &[&'static str]) -> Vec<Wanted> {
     services
         .iter()
-        .map(|service| Wanted { service, names: &[] })
+        .map(|service| Wanted {
+            service,
+            names: &[],
+        })
         .collect()
 }
 
@@ -108,7 +111,13 @@ impl Answer {
         let host = dotted(&self.host);
         let mut records: Vec<Vec<u8>> = Vec::new();
         if self.parts[0] {
-            records.push(record(&dotted(&self.service), 12, false, self.ttl, &instance));
+            records.push(record(
+                &dotted(&self.service),
+                12,
+                false,
+                self.ttl,
+                &instance,
+            ));
         }
         if self.parts[1] {
             let service = [&[0, 0, 0, 0], &self.port.to_be_bytes()[..], &host].concat();
@@ -130,7 +139,9 @@ impl Answer {
                 records.push(record(&host, kind, true, self.host_ttl, &octets));
             }
         }
-        let count = u16::try_from(records.len()).unwrap_or(u16::MAX).to_be_bytes();
+        let count = u16::try_from(records.len())
+            .unwrap_or(u16::MAX)
+            .to_be_bytes();
         let mut bytes = vec![0, 0, 0x84, 0, 0, 0, count[0], count[1], 0, 0, 0, 0];
         bytes.extend(records.concat());
         bytes

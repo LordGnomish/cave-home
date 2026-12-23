@@ -33,7 +33,10 @@ pub fn listen(group: Ipv4Addr, own: Ipv4Addr, port: u16) -> io::Result<UdpSocket
     #[cfg(not(target_os = "linux"))]
     socket.set_reuse_port(true)?;
     socket.set_nonblocking(true)?;
-    socket.bind(&SockAddr::from(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port)))?;
+    socket.bind(&SockAddr::from(SocketAddrV4::new(
+        Ipv4Addr::UNSPECIFIED,
+        port,
+    )))?;
     socket.join_multicast_v4(&group, &own)?;
     socket.set_multicast_if_v4(&own)?;
     UdpSocket::from_std(socket.into())
@@ -111,6 +114,22 @@ impl Announcers {
         Ok(())
     }
 
+    /// The device with this name says goodbye and does not answer any more.
+    pub async fn leave(&self, name: &str) -> io::Result<()> {
+        let mut leaving = Vec::new();
+        self.answers.lock().retain(|answer| {
+            let stays = answer.name != name;
+            if !stays {
+                leaving.push(answer.goodbye().bytes());
+            }
+            stays
+        });
+        for bytes in leaving {
+            self.say(&bytes).await?;
+        }
+        Ok(())
+    }
+
     /// The questions so far.
     pub fn questions(&self) -> Vec<Message> {
         self.questions.lock().clone()
@@ -153,7 +172,8 @@ impl Page {
                 let mut request = [0; 2048];
                 let length = stream.read(&mut request).await.unwrap_or(0);
                 let text = String::from_utf8_lossy(request.get(..length).unwrap_or_default());
-                seen.lock().push(text.lines().next().unwrap_or("").to_owned());
+                seen.lock()
+                    .push(text.lines().next().unwrap_or("").to_owned());
                 let _ = stream.write_all(answer.as_bytes()).await;
             }
         });
