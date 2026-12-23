@@ -483,3 +483,111 @@ async fn a_refused_move_changes_nothing_that_was_known() -> TestResult {
     assert_eq!(count(), 6);
     house.stop().await
 }
+
+/// The blind is faster than the answer to the stop.
+#[tokio::test]
+async fn a_blind_that_stands_before_the_stop_has_its_answer() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    let written = || house.point.commands("Kitchen blind");
+    let stop = || house.call("cover.stop_cover", id, Value::Null);
+    let silently = |slow| {
+        house.point.behave(|manners| {
+            manners.obeys = crate::point::Obeys::Silently;
+            manners.slow_command = std::time::Duration::from_millis(slow);
+        });
+    };
+    silently(0);
+    house.call("cover.open_cover", id, Value::Null).await?;
+    silently(500);
+    let (stopped, stands) = tokio::join!(stop(), async {
+        house
+            .until("the stop is there", || written().len() == 2)
+            .await?;
+        house.point.says("Kitchen blind", 288, "1")?;
+        house.until_heard().await
+    });
+    stopped?;
+    stands?;
+    silently(0);
+    tokio::time::sleep(std::time::Duration::from_millis(3200)).await;
+    stop().await?;
+    assert_eq!(written().len(), 2);
+    // Somebody at the wall has it move again before the answer is there.
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    silently(500);
+    let (stopped, moves) = tokio::join!(stop(), async {
+        house
+            .until("the stop is there", || written().len() == 3)
+            .await?;
+        house.point.says("Kitchen blind", 288, "1")?;
+        house.until_state(id, "open").await?;
+        house.point.says("Kitchen blind", 288, "3")?;
+        house.until_state(id, "closing").await
+    });
+    stopped?;
+    moves?;
+    silently(0);
+    stop().await?;
+    assert_eq!(written().len(), 4);
+    house.stop().await
+}
+
+/// The blind was on its way and is stopped, and a move before that is refused.
+#[tokio::test]
+async fn a_refused_move_does_not_undo_a_stop() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    let written = || house.point.commands("Kitchen blind");
+    let stop = || house.call("cover.stop_cover", id, Value::Null);
+    house.point.says("Kitchen blind", 288, "3")?;
+    house.until_state(id, "closing").await?;
+    house.point.behave(|manners| {
+        manners.obeys = crate::point::Obeys::Not;
+        manners.slow_command = std::time::Duration::from_millis(200);
+    });
+    let (refused, stopped) =
+        tokio::join!(house.refused("cover.open_cover", id, Value::Null), async {
+            house
+                .until("the move is there", || !written().is_empty())
+                .await?;
+            house
+                .point
+                .behave(|manners| manners.obeys = crate::point::Obeys::Silently);
+            stop().await
+        });
+    refused?;
+    stopped?;
+    stop().await?;
+    let expected = [(32, "0"), (33, "0")];
+    assert_eq!(
+        written(),
+        expected.map(|(at, value)| (at, value.to_owned()))
+    );
+    house.stop().await
+}
+
+/// Nobody knows whether the blind moves if the answer cannot be read.
+#[tokio::test]
+async fn a_blind_can_be_stopped_after_an_answer_that_says_nothing() -> TestResult {
+    use crate::point::Obeys;
+    let house = House::start().await?;
+    for (id, name, obeys) in [
+        ("cover.kitchen_blind", "Kitchen blind", Obeys::Unreadably),
+        (
+            "cover.bedroom_shutter",
+            "Bedroom shutter",
+            Obeys::WithoutResult,
+        ),
+    ] {
+        house.point.behave(|manners| manners.obeys = obeys);
+        house.refused("cover.open_cover", id, Value::Null).await?;
+        house
+            .point
+            .behave(|manners| manners.obeys = Obeys::Silently);
+        house.call("cover.stop_cover", id, Value::Null).await?;
+        assert_eq!(house.point.commands(name).len(), 2, "{name}");
+    }
+    house.stop().await
+}

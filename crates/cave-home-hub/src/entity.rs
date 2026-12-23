@@ -2,6 +2,7 @@
 //! What the adapter of a device family says about its entities.
 
 use crate::home::Inner;
+use crate::known::Known;
 use crate::{Attributes, Control, Home, Refused, abilities};
 use cave_home_automation::state::{STATE_UNAVAILABLE, STATE_UNKNOWN};
 use cave_home_core::entity::ATTR_FRIENDLY_NAME;
@@ -106,13 +107,32 @@ impl OwnEntity {
         self.with_id(|id| self.home.set_available(id, available))
     }
 
-    /// Remove it from the home for good: its state, its id, its name and its
-    /// room, and its device if that has no other. This is for a device that has
-    /// left the home, not for one that cannot be reached.
+    /// Take it out of the home, and its device if that has no other entity.
+    /// This is for something that a device does not have any more, not for a
+    /// device that cannot be reached.
+    ///
+    /// The home remembers it, because an adapter can be wrong about that, or
+    /// right for a minute only: while the software of a lamp is renewed the
+    /// lamp may say that it has no light. When it is [added](Home::add) again,
+    /// it has its id, and the name and the room a person has given it; so has
+    /// its device. If something else has got its id meanwhile, it gets another
+    /// one.
     ///
     /// # Errors
     /// [`Refused::Removed`]: somebody has done that already.
     pub fn remove(&self) -> Result<(), Refused> {
+        self.with_id(|id| self.home.take_out(id, Known::set_aside))
+    }
+
+    /// Take it out of the home for good, with nothing of it remembered.
+    ///
+    /// This is for something whose unique id another thing may get: a bridge can
+    /// give the number of a lamp that has left it to the next one, and that is
+    /// not to have the name, the room and the rules of the first.
+    ///
+    /// # Errors
+    /// As for [`remove`](Self::remove).
+    pub fn forget(&self) -> Result<(), Refused> {
         self.with_id(|id| self.home.remove_entity(id))
     }
 
@@ -307,14 +327,25 @@ impl Home {
 
     /// Remove an entity for good: its state, its id, its name and its room,
     /// and its device if that has no other. This is for a person who wants it
-    /// out of the home; an adapter uses [`OwnEntity::remove`].
+    /// out of the home, so nothing of it is remembered, and if it is added
+    /// again it is a new one. An adapter uses [`OwnEntity::remove`], or
+    /// [`OwnEntity::forget`].
     ///
     /// # Errors
     /// [`Refused::NoEntity`]
     pub fn remove_entity(&self, entity_id: &str) -> Result<(), Refused> {
+        self.take_out(entity_id, Known::remove)
+    }
+
+    /// Have `entity_id` out of the home, and out of what it knows by `remove`.
+    fn take_out(
+        &self,
+        entity_id: &str,
+        remove: fn(&mut Known, &str) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
         let home = &*self.inner;
         let _turn = home.turn()?;
-        home.known.write().remove(entity_id)?;
+        remove(&mut home.known.write(), entity_id)?;
         home.has_changed();
         let _control = home.adapters.lock().remove(entity_id);
         home.states.async_remove(entity_id, None);

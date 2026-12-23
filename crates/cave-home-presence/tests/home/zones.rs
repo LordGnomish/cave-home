@@ -180,3 +180,65 @@ async fn a_zone_called_home() -> TestResult {
     assert_eq!(rig.home.states().all(Some("zone")).len(), 1);
     rig.stop().await
 }
+
+/// How exact a position is counts: for the zone somebody is in, and for the
+/// moment in which they come into one. Of two zones around the same point the
+/// smaller one counts.
+#[tokio::test]
+async fn a_position_that_is_not_exact() -> TestResult {
+    let mut config = config()?;
+    config.zones = vec![
+        Zone::new("Large", 41.1, 29.0, 500.0)?,
+        Zone::new("Small", 41.1, 29.0, 100.0)?,
+    ];
+    let mut rig = Rig::new(ISTANBUL, config, ARRIVES)?;
+    let near = |accuracy| Seen::At {
+        // Some 220 metres to the north.
+        latitude: 41.102,
+        longitude: 29.0,
+        accuracy,
+    };
+    rig.presence.report(PHONE, near(10.0))?;
+    assert_eq!(rig.state(PHONE), "Large");
+    rig.presence.report(PHONE, near(200.0))?;
+    assert_eq!(rig.state(PHONE), "Small");
+    assert_eq!(
+        rig.attribute(PHONE, "in_zones"),
+        json!(["zone.small", "zone.large"])
+    );
+    assert!(within(rig.asked.recv()).await?.is_some());
+    rig.stop().await
+}
+
+const ARRIVES: &str = "
+- id: arrives
+  triggers: { trigger: zone, entity_id: person.ayse, zone: zone.small }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+";
+
+/// Something whose state is not known is in no zone, whatever position it still
+/// has: it comes back into the zone when it is known again.
+#[tokio::test]
+async fn a_state_that_is_not_known_is_in_no_zone() -> TestResult {
+    let mut config = config()?;
+    config.zones = vec![Zone::new("Small", 41.1, 29.0, 100.0)?];
+    let rules = ARRIVES.replace("person.ayse", "device_tracker.car");
+    let mut rig = Rig::new(ISTANBUL, config, &rules)?;
+    let car = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "car".to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: "Car".to_owned(),
+        device: None,
+    };
+    let car = rig.home.add_entity(car, None)?;
+    let there = Attributes::from([
+        ("latitude".to_owned(), 41.1.into()),
+        ("longitude".to_owned(), 29.0.into()),
+    ]);
+    for state in ["Small", "unknown", "Small"] {
+        rig.home.report(&car, state, there.clone())?;
+    }
+    assert!(within(rig.asked.recv()).await?.is_some());
+    rig.stop().await
+}

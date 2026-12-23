@@ -442,7 +442,7 @@ impl Connection {
             HueStatus::Away
         };
         self.shared.link.is_up(false);
-        // The reason is in the log before anybody tells what to do about it.
+        // The line comes first: whoever sees the status may say something about it.
         let before = *self.shared.status.lock();
         if before != status {
             tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error} (bridge {})", self.paired.digits());

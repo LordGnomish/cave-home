@@ -32,7 +32,7 @@ const WITHOUT_AN_ANSWER: &str = r#"
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_condition_without_an_answer_is_one_line_from_the_level_of_warnings_on() -> TestResult {
     let expected = "cave-home: a condition has no answer and counts as not met (error: condition \
-                    error: entity switch.wall_switch state 'on' is not numeric)";
+                    error: the state of switch.wall_switch is not numeric)";
     let levels: [(&[&str], usize); 3] = [
         (&[], 1),
         (&["--log-level", "error"], 0),
