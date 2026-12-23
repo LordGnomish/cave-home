@@ -10,6 +10,7 @@
 #![cfg(feature = "runtime")]
 
 mod ending;
+mod log;
 mod under_way;
 mod waiting;
 
@@ -175,6 +176,8 @@ fn open_broker() -> Broker {
 
 impl Home {
     async fn of(server: Server) -> Result<Self, TestError> {
+        // Before the server can write to it.
+        log::installed();
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let hub = server.local_client("hub").await?;

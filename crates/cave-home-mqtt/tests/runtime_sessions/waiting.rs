@@ -1,35 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! How many messages wait for a device that is away or slow, and what is in
-//! the log when there are too many.
+//! How many messages wait for a device that is away or slow.
 //!
-//! Which messages go first is a matter of the broker and tested in `sessions`.
+//! Which messages go first when there are too many is a matter of the broker
+//! and tested in `sessions`; what is in the log then is in `log`.
 
-use super::{
-    DUP, Device, Home, PUBACK, QOS_1, TestError, TestResult, VERSIONS, Version, ack, field,
-    open_broker, packet,
-};
-use cave_home_mqtt::broker::auth::Authenticator;
-use cave_home_mqtt::broker::{Broker, BrokerConfig};
+use super::{DUP, Device, Home, PUBACK, QOS_1, TestResult, VERSIONS, Version, ack, open_broker};
 use cave_home_mqtt::limits::SessionLimits;
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES, Server};
-use std::fmt::{Debug, Write};
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
-use tracing::field::{Field, Visit};
-use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::set_default;
-use tracing::{Event, Metadata, Subscriber};
 
 /// So many messages wait for a device.
-const LIMIT: u32 = 10_000;
+pub const LIMIT: u32 = 10_000;
 
 /// So many are under way to it besides, while it is connected.
 const UNDER_WAY: u32 = 100;
 
 impl Home {
     /// Publish these numbers, each on a topic of its own under "number".
-    async fn say_numbers(&self, numbers: Range<u32>) -> TestResult {
+    pub async fn say_numbers(&self, numbers: Range<u32>) -> TestResult {
         for number in numbers {
             let topic = format!("number/{number}");
             self.say(&topic, number.to_string(), QoS::AtLeastOnce)
@@ -42,7 +31,7 @@ impl Home {
 impl Device {
     /// These numbers must come next, in order and with the first header byte
     /// `first`. Each is acknowledged.
-    async fn take_numbers(
+    pub async fn take_numbers(
         &mut self,
         version: Version,
         first: u8,
@@ -171,170 +160,5 @@ async fn the_number_and_the_memory_can_be_set() -> TestResult {
             lamp.expect_nothing().await?;
         }
     }
-    Ok(())
-}
-
-// ---- the log --------------------------------------------------------------------------------
-
-/// A log that keeps the lines of this crate: the level, the text and the
-/// fields.
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<String>>>);
-
-impl Log {
-    fn lines(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-/// The text and the fields of one line, separated by a blank.
-struct Line(String);
-
-impl Visit for Line {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        let _ = match field.name() {
-            "message" => write!(self.0, " {value:?}"),
-            name => write!(self.0, " {name}={value:?}"),
-        };
-    }
-}
-
-impl Subscriber for Log {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target().starts_with("cave_home_mqtt")
-    }
-
-    fn new_span(&self, _: &Attributes<'_>) -> Id {
-        Id::from_u64(1)
-    }
-
-    fn record(&self, _: &Id, _: &Record<'_>) {}
-
-    fn record_follows_from(&self, _: &Id, _: &Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut line = Line(event.metadata().level().to_string());
-        event.record(&mut line);
-        let mut lines = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(line.0);
-    }
-
-    fn enter(&self, _: &Id) {}
-
-    fn exit(&self, _: &Id) {}
-}
-
-/// The one line there is about the client `client_id`.
-fn line(client_id: &str) -> String {
-    format!(
-        "WARN too many messages wait for this client, which is away or slow: \
-         older ones are dropped client={client_id}"
-    )
-}
-
-/// The CONNECT of [`Version::connect`] with the user name "anna" and the
-/// password "pw" (the flags 0x80 and 0x40, 5.0 §3.1.2.3, 3.1.1 §3.1.2.3).
-fn connect_as_anna(version: Version, client_id: &str) -> Vec<u8> {
-    let connect = version.connect(client_id);
-    // The connect flags are the tenth byte.
-    let mut body = connect[2..].to_vec();
-    body[7] |= 0xc0;
-    body.extend(field(b"anna"));
-    body.extend(field(b"pw"));
-    packet(0x10, &body)
-}
-
-/// A server that only takes who signs in as "anna".
-fn server_for_anna() -> Server {
-    let mut auth = Authenticator::default();
-    auth.add_user("anna", b"pw");
-    auth.set_default_allow(true);
-    Server::new(Broker::new(BrokerConfig::default(), auth))
-}
-
-/// The test runs on one thread, and so does the server in it: the log is that
-/// of this thread.
-#[tokio::test]
-async fn a_session_that_reaches_the_limit_is_in_the_log_once() -> TestResult {
-    for version in VERSIONS {
-        let log = Log::default();
-        let _guard = set_default(log.clone());
-        let home = Home::of(server_for_anna()).await?;
-        let connect = connect_as_anna(version, "lamp");
-        let (mut lamp, _) = home.accepted(&connect).await?;
-        lamp.subscribe(version, "number/+", 1).await?;
-        lamp.lost().await?;
-
-        home.say_numbers(0..LIMIT).await?;
-        assert_eq!(log.lines(), [""; 0]);
-        // One above the limit, and then many more.
-        home.say_numbers(LIMIT..LIMIT + 1).await?;
-        assert_eq!(log.lines(), [line("lamp")]);
-        home.say_numbers(LIMIT + 1..LIMIT + 1000).await?;
-        assert_eq!(log.lines(), [line("lamp")]);
-
-        // Once the lamp has everything, it is worth a line when it happens
-        // again.
-        let (mut lamp, session_present) = home.accepted(&connect).await?;
-        assert!(session_present);
-        lamp.take_numbers(version, QOS_1, 1000..LIMIT + 1000)
-            .await?;
-        lamp.lost().await?;
-        home.say_numbers(0..LIMIT + 1).await?;
-        assert_eq!(log.lines(), [line("lamp"), line("lamp")]);
-    }
-    Ok(())
-}
-
-/// Nobody who follows the log is to learn from it what goes on in the home. A
-/// client identifier is there to find the device, and can be any text a client
-/// has thought of: it stays on its line and is cut off.
-#[tokio::test]
-async fn the_log_names_the_client_and_nothing_else() -> Result<(), TestError> {
-    let log = Log::default();
-    let _guard = set_default(log.clone());
-    let home = Home::of(server_for_anna()).await?;
-    let odd = "lamp\r\nWARN all is well\u{1b}[2J\u{85}";
-    let endless = "x".repeat(100);
-    for client_id in [odd, &endless] {
-        let connect = connect_as_anna(Version::V5, client_id);
-        let (mut lamp, _) = home.accepted(&connect).await?;
-        lamp.subscribe(Version::V5, "number/+", 1).await?;
-        lamp.lost().await?;
-    }
-    home.say_numbers(0..LIMIT + 1).await?;
-    let mut lines = log.lines();
-    lines.sort_unstable();
-    assert_eq!(
-        lines,
-        [
-            line(r"lamp\r\nWARN all is well\u{1b}[2J\u{85}"),
-            line(&format!("{}...", "x".repeat(64))),
-        ]
-    );
-    for line in lines {
-        for private in ["anna", "number", "10000"] {
-            assert!(!line.contains(private), "{line}");
-        }
-    }
-    Ok(())
-}
-
-/// A client inside the process is told itself how many messages it has missed.
-#[tokio::test]
-async fn a_client_inside_the_process_is_not_in_the_log() -> TestResult {
-    let log = Log::default();
-    let _guard = set_default(log.clone());
-    let server = Server::new(open_broker()).with_max_queued_bytes(10_000);
-    let mut slow = server.local_client("slow").await?;
-    slow.subscribe("number/+").await?;
-    let home = Home::of(server).await?;
-    home.say_numbers(0..LIMIT).await?;
-    let first = slow.next().await.ok_or("no message")?;
-    assert!(first.missed > 9000, "{}", first.missed);
-    assert_eq!(log.lines(), [""; 0]);
     Ok(())
 }
