@@ -6,8 +6,10 @@
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
+use cave_home_finder::{Kind, Known};
 use cave_home_hue::home::{HueConfig, HueDevices, HueStatus, Language, PairedBridge, StoredError};
 use std::future::{Future, ready};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -45,6 +47,18 @@ impl Adapter for Hue {
         with: &With,
     ) -> impl Future<Output = Result<Running, NotNow>> + Send {
         ready(connect(*language, with))
+    }
+
+    /// The bridge that somebody has paired, also while the home runs.
+    fn known(_: &Language, folder: &Path) -> Vec<Known> {
+        let bridge = PairedBridge::load(folder).ok();
+        let known = bridge.map(|bridge| Known {
+            kind: Some(Kind::HueBridge),
+            id: Some(bridge.bridge_id().to_owned()),
+            addresses: bridge.host().parse().into_iter().collect(),
+            path: None,
+        });
+        known.into_iter().collect()
     }
 
     async fn stop(running: Running) {
@@ -120,6 +134,29 @@ mod tests {
             let read = Hue::read(&mut home_with("")?, &home);
             assert_eq!(read, Some(expected), "{language:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_bridge_that_is_paired_is_nothing_new() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-paired-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(Hue::known(&Language::English, &folder), []);
+        let certificate = "ab".repeat(32);
+        let content = format!(
+            r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "02005eaa0001",
+            "application_key": "example", "certificate": "{certificate}"}}"#
+        );
+        std::fs::write(folder.join("hue-bridge.json"), content)?;
+        let known = Hue::known(&Language::English, &folder);
+        std::fs::remove_dir_all(&folder)?;
+        let expected = Known {
+            kind: Some(Kind::HueBridge),
+            id: Some("02005eaa0001".to_owned()),
+            addresses: vec!["192.0.2.21".parse()?],
+            path: None,
+        };
+        assert_eq!(known, [expected]);
         Ok(())
     }
 }

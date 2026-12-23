@@ -11,12 +11,14 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
+use cave_home_finder::{Kind, Known};
 use cave_home_knx::IndividualAddress;
 use cave_home_knx::home::KnxConfig;
 use cave_home_knx::installation;
 use cave_home_knx::knxip::KNXIP_PORT;
 use cave_home_knx::line::Way;
 use std::future::{Future, ready};
+use std::path::Path;
 
 pub struct Knx;
 
@@ -44,6 +46,20 @@ impl Adapter for Knx {
         log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings.clone(), &with.home);
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    /// The interface at the address in the settings. Behind a name, or for all
+    /// that listen to the bus, it can be any: this home has its way to the bus.
+    fn known(settings: &KnxConfig, _: &Path) -> Vec<Known> {
+        let host = match &settings.line.way {
+            Way::Udp { host, .. } | Way::Tcp { host, .. } => host.parse().ok(),
+            Way::Routing { .. } => None,
+        };
+        vec![Known {
+            kind: Some(Kind::KnxGateway),
+            addresses: host.into_iter().collect(),
+            ..Known::default()
+        }]
     }
 
     async fn stop(running: Self::Running) {
@@ -231,6 +247,27 @@ mod tests {
                 "line 1: `fan` is not possible yet; nothing of it is in the home",
             ]
         );
+        Ok(())
+    }
+
+    /// An interface behind a name can be any of those in the house.
+    #[test]
+    fn the_interface_in_the_settings_is_nothing_new() -> TestResult {
+        for (fields, address) in [
+            ("tunneling: {host: 192.0.2.30}", Some("192.0.2.30")),
+            ("tunneling_tcp: {host: 192.0.2.30}", Some("192.0.2.30")),
+            ("tunneling: {host: interface.example.org}", None),
+            ("routing: {}", None),
+        ] {
+            let settings = read(fields)?.0.ok_or("no way")?;
+            let known = Knx::known(&settings, Path::new("/"));
+            let expected = Known {
+                kind: Some(Kind::KnxGateway),
+                addresses: address.map(str::parse).transpose()?.into_iter().collect(),
+                ..Known::default()
+            };
+            assert_eq!(known, [expected], "{fields}");
+        }
         Ok(())
     }
 }

@@ -6,6 +6,48 @@ looks: it does not sign in anywhere, and it changes nothing at a device.
 
 This page is for the day when something is missing in that list.
 
+## Seeing what was found
+
+```sh
+sudo cave-home found
+```
+
+There is a line for each new device, with what it is, where it is and what to do
+to take it in: a command to type, a line to write into `configuration.yaml`, or
+something to enter at the device. Some kinds of device your hub notices and
+cannot take in yet; it says that as well. The log has a line for a new device
+too, once.
+
+The first word of a line is the name of the device in this list. With it you can
+say that you do not want the device, and take that back:
+
+```sh
+sudo cave-home found --ignore printer:laser
+sudo cave-home found --notice printer:laser
+```
+
+Your home need not be started again for that. `sudo cave-home found --json` has
+everything that was found, for programs.
+
+### Settings
+
+Your hub looks around without a line in `configuration.yaml`. If it is to look in
+one network only, write the name the system has for it (`ip link` shows them):
+
+```yaml
+finder:
+  interfaces: [eth0]
+```
+
+To end the looking around altogether:
+
+```yaml
+finder: false
+```
+
+A home whose page only opens on the hub itself (`--portal-bind 127.0.0.1`) looks
+nowhere, unless `interfaces` says where.
+
 ## What it can find
 
 | At home | How it is noticed |

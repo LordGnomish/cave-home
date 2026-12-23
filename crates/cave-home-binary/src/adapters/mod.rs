@@ -16,6 +16,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod finder;
 mod history;
 mod hue;
 mod knx;
@@ -28,9 +29,10 @@ use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
 use cave_home_configuration::Configuration;
+use cave_home_finder::Known;
 use cave_home_hub::{BoxFuture, Home};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -38,13 +40,15 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 6] = [
+const ALL: [Entry; 7] = [
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<messages::Messages>(),
+    // The last one: what the others have is not new.
+    entry::<finder::LooksAround>(),
 ];
 
 /// How long the home waits for one adapter, at its start and at its stop. Each of
@@ -89,7 +93,17 @@ trait Adapter: 'static {
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
 
     fn stop(running: Self::Running) -> impl Future<Output = ()> + Send;
+
+    /// What it has in the home at this moment, so that nobody is told to add it.
+    /// Devices with a hardware address in the home core need not be in it.
+    fn known(_: &Self::Settings, _folder: &Path) -> Vec<Known> {
+        Vec::new()
+    }
 }
+
+/// Says what an adapter has at the moment ([`Adapter::known`]), for the data
+/// folder of the home.
+type Has = Box<dyn Fn(&Path) -> Vec<Known> + Send + Sync>;
 
 /// Why an adapter does not run.
 #[derive(Debug)]
@@ -112,6 +126,19 @@ pub struct With {
     pub address: String,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// What the adapters of this home have. [`Adapters::start`] fills it.
+    pub at_home: AtHome,
+}
+
+/// What the adapters of a home have.
+#[derive(Clone, Default)]
+pub struct AtHome(Arc<Vec<Has>>);
+
+impl AtHome {
+    /// At this moment, in the home with its data in `folder`.
+    fn now(&self, folder: &Path) -> Vec<Known> {
+        self.0.iter().flat_map(|has| has(folder)).collect()
+    }
 }
 
 /// An adapter in the list of all of them.
@@ -126,7 +153,7 @@ const fn entry<A: Adapter>() -> Entry {
         read: |reading, home| {
             let settings = A::read(reading, home)?;
             Some(Box::new(Ready::<A> {
-                settings,
+                settings: Arc::new(settings),
                 running: None,
             }))
         },
@@ -139,10 +166,12 @@ pub trait Part: Send {
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
     /// Does nothing if it does not run.
     fn stop(&mut self) -> BoxFuture<'_, ()>;
+    /// What it has in the home.
+    fn known(&self) -> Has;
 }
 
 struct Ready<A: Adapter> {
-    settings: A::Settings,
+    settings: Arc<A::Settings>,
     running: Option<A::Running>,
 }
 
@@ -164,6 +193,11 @@ impl<A: Adapter> Part for Ready<A> {
                 A::stop(running).await;
             }
         })
+    }
+
+    fn known(&self) -> Has {
+        let settings = self.settings.clone();
+        Box::new(move |folder| A::known(&settings, folder))
     }
 }
 
@@ -212,7 +246,8 @@ impl Patience {
 
 impl Adapters {
     /// Starts `parts`, one after the other.
-    pub async fn start(parts: Vec<Box<dyn Part>>, with: With) -> Self {
+    pub async fn start(parts: Vec<Box<dyn Part>>, mut with: With) -> Self {
+        with.at_home = AtHome(Arc::new(parts.iter().map(|part| part.known()).collect()));
         let (with, patience) = (Arc::new(with), Patience::begin());
         let mut adapters = Self::default();
         for part in parts {
@@ -366,6 +401,10 @@ mod tests {
                 self.diary.note(&format!("{} has stopped", self.name));
             })
         }
+
+        fn known(&self) -> Has {
+            Box::new(|_| Vec::new())
+        }
     }
 
     /// A home in a folder of its own, which is removed when the test is over.
@@ -386,6 +425,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 hiding: Arc::default(),
+                at_home: AtHome::default(),
             }))
         }
 
@@ -396,6 +436,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 hiding: Arc::default(),
+                at_home: AtHome::default(),
             }
         }
     }

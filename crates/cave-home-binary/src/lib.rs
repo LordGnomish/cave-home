@@ -57,6 +57,7 @@ pub mod bootstrap;
 pub mod cli;
 pub mod config;
 pub mod configuration;
+pub mod found;
 pub mod health;
 mod household;
 pub mod http;

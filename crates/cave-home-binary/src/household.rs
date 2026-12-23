@@ -18,7 +18,7 @@
 //!    home core saves what it knows when nobody has anything to tell it.
 
 use crate::Component;
-use crate::adapters::{self, Adapters, Part, With};
+use crate::adapters::{self, Adapters, AtHome, Part, With};
 use crate::automations;
 use crate::configuration::{HomeSettings, Reading, Settings};
 use crate::log::{hide, log_line};
@@ -185,6 +185,7 @@ impl PreparedHousehold {
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
             hiding: settings.hiding.clone(),
+            at_home: AtHome::default(),
         };
         household.adapters = Adapters::start(core.parts, with).await;
         let copy = settings.to_keep();

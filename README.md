@@ -215,6 +215,8 @@ The first command says what to change, with the file and the line, and what
 your home does not know yet. A mistake never stops the home: until it is
 corrected, that part of the file is as it was before.
 
+- **What else is at home**: `sudo cave-home found` says which new devices your home
+  has noticed, and what to do with each ([more](docs/finding-devices.md)).
 - **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
   with its address, and a press on its button when the command asks for it.
 - **Messages to the phones** of the family have a file of their own,

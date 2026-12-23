@@ -45,6 +45,12 @@ pub enum Command {
     /// Look for mistakes in `configuration.yaml` and the files it includes,
     /// without starting anything.
     CheckConfig { flags: Box<ConfigLayer> },
+    /// Show the devices that the home has found, or say that one of them is of no
+    /// interest.
+    Found {
+        wanted: Found,
+        flags: Box<ConfigLayer>,
+    },
     /// Make the Hue bridge at `address` a part of the home.
     PairHue {
         address: String,
@@ -65,6 +71,19 @@ pub enum Command {
     Version,
     /// Print help. `topic` is `None` for the top-level help.
     Help { topic: Option<String> },
+}
+
+/// What [`Command::Found`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// The new devices, for a person.
+    List,
+    /// All of them, for a program.
+    Json,
+    /// This one is of no interest.
+    Ignore(String),
+    /// It is again.
+    Notice(String),
 }
 
 /// The K3s-style cluster role a [`Command::Serve`] boots in (`cmd/k3s` has the
@@ -161,6 +180,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "devices" => parse_look(rest, Look::Devices),
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
+        "found" => parse_found(rest),
         "hue" => parse_hue(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
@@ -333,6 +353,39 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             flags,
         },
     })
+}
+
+fn parse_found(rest: &[String]) -> Result<Command, ParseError> {
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut wanted = Found::List;
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        let next = match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(Command::Help {
+                    topic: Some("found".to_string()),
+                });
+            }
+            "--data-dir" => {
+                flags.data_dir = Some(take(&mut it, arg)?);
+                continue;
+            }
+            "--json" => Found::Json,
+            "--ignore" => Found::Ignore(take(&mut it, arg)?),
+            "--notice" => Found::Notice(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        };
+        // One thing at a time.
+        if wanted != Found::List {
+            return Err(ParseError::UnexpectedArgument(arg.clone()));
+        }
+        wanted = next;
+    }
+    let flags = Box::new(flags);
+    Ok(Command::Found { wanted, flags })
 }
 
 fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
@@ -624,6 +677,29 @@ cave-home check-config — look for mistakes in the settings of your home
     )
 }
 
+/// The page about the devices that were found.
+const FOUND_PAGE: &str = "\
+cave-home found — see which new devices your home has found
+
+  While your home runs, it looks around in your network and at the USB ports
+  of your hub. This command says for each new device what it is, where it is
+  and what to do to take it in. It asks no device for anything.
+
+  It changes nothing, and your home can keep running. Its files are for the
+  user it runs as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --ignore <name>      you do not want this device: take it out of the list,
+                         also after a restart. The name is the first word of
+                         its line
+    --notice <name>      put it into the list again
+    --json               everything that was found, for a program
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  `finder: false` in the file configuration.yaml ends the looking around.
+";
+
 /// The page about a Hue bridge.
 const HUE_PAGE: &str = "\
 cave-home hue pair <address> — make your Hue bridge a part of your home
@@ -650,6 +726,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("devices") => DEVICES_PAGE.to_string(),
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
+        Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
@@ -708,6 +785,7 @@ cave-home — your home, in one place
     devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
+    found              see which new devices your home has found
     hue pair           make your Hue bridge a part of your home
     config show        show how your home is started
     version            show which build you are running
@@ -1227,6 +1305,7 @@ mod tests {
             "devices",
             "check-automations",
             "check-config",
+            "found",
             "hue pair",
             "config show",
             "version",
@@ -1248,6 +1327,7 @@ mod tests {
             "devices",
             "check-automations",
             "check-config",
+            "found",
             "hue",
             "config",
             "version",
@@ -1492,12 +1572,13 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 21] = [
+        let commands: [(&[&str], &str); 22] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
             (&["check-config"], "check-config"),
+            (&["found"], "found"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
             (&["server"], "server"),
@@ -1688,6 +1769,38 @@ mod tests {
         ] {
             assert!(!lower.contains(word), "`{word}` in: {page}");
         }
+    }
+
+    #[test]
+    fn what_was_found_is_shown_and_ignored_one_thing_at_a_time() -> TestResult {
+        let parsed = |arguments: &[&str]| parse(&argv(&[&["found"], arguments].concat()));
+        let mut flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        flags.data_dir = Some("/srv/home".to_string());
+        for (arguments, wanted) in [
+            (&[][..], Found::List),
+            (&["--json"], Found::Json),
+            (&["--ignore", "wled:1"], Found::Ignore("wled:1".to_string())),
+            (&["--notice", "wled:1"], Found::Notice("wled:1".to_string())),
+        ] {
+            let arguments = [&["--data-dir", "/srv/home"], arguments].concat();
+            let flags = flags.clone();
+            assert_eq!(parsed(&arguments)?, Command::Found { wanted, flags });
+        }
+        for (arguments, error) in [
+            (
+                &["--ignore"][..],
+                ParseError::MissingValue("--ignore".to_string()),
+            ),
+            (
+                &["--json", "--ignore", "x"],
+                ParseError::UnexpectedArgument("--ignore".to_string()),
+            ),
+            (&["x"], ParseError::UnexpectedArgument("x".to_string())),
+            (&["--port"], ParseError::UnknownFlag("--port".to_string())),
+        ] {
+            assert_eq!(parsed(arguments).err(), Some(error), "{arguments:?}");
+        }
+        Ok(())
     }
 
     #[test]
