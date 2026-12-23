@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home has of a bridge, and how it becomes what the bridge says.
 
+use super::light::Now;
 use super::link::{Link, Target, Way};
+use super::scenes::{SceneWay, Scenes};
 use super::view::{PLATFORM, Press, Thing, View};
 use cave_home_core::AreaRegistry;
 use cave_home_hub::{
     AreaEntry, Attributes, Context, Control, DeviceInfo, Event, EventOrigin, Home, NewEntity,
-    Refused,
+    OwnEntity, Refused,
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
-use time::OffsetDateTime;
 use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
 use tokio::time::Instant;
 
 /// The event of the home for a button, as in Home Assistant
@@ -28,6 +31,7 @@ type Key = (String, String);
 pub struct Shown {
     home: Home,
     link: Arc<Link>,
+    scenes: Scenes,
     /// How long something may be missing before it is taken for gone.
     patience: Duration,
     entities: BTreeMap<Key, Entity>,
@@ -40,11 +44,13 @@ pub struct Shown {
 }
 
 struct Entity {
-    id: String,
+    own: OwnEntity,
     /// What the home was told when it was added last.
     name: String,
     device: DeviceInfo,
     target: Option<Target>,
+    /// How it was when the bridge spoke of it last. Commands go by it.
+    now: Arc<Mutex<Now>>,
     /// What was reported last, `None` while it is not available.
     reported: Option<(String, Attributes)>,
     /// When a button was pressed last, and how.
@@ -61,10 +67,11 @@ pub struct Outcome {
 }
 
 impl Shown {
-    pub fn new(home: Home, link: Arc<Link>, patience: Duration) -> Self {
+    pub fn new(home: Home, link: Arc<Link>, scenes: Scenes, patience: Duration) -> Self {
         Self {
             home,
             link,
+            scenes,
             patience,
             entities: BTreeMap::new(),
             places: HashMap::new(),
@@ -100,7 +107,7 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn nothing_is_known(&mut self) -> Result<(), Refused> {
         for entity in self.entities.values_mut() {
-            entity.unavailable(&self.home)?;
+            entity.unavailable()?;
         }
         Ok(())
     }
@@ -111,20 +118,20 @@ impl Shown {
         let Some(entity) = self.entities.get_mut(&key) else {
             return Ok(());
         };
-        let known = self.home.entities().get(&entity.id);
-        let mut data = press.data.clone();
-        data["device_id"] = json!(known.and_then(|entity| entity.device_id));
-        let (origin, context) = (EventOrigin::Local, Context::new());
-        self.home
-            .bus()
-            .fire(Event::new(HUE_EVENT.to_owned(), data, origin, context));
+        if let Some(mut data) = press.data.clone() {
+            data["device_id"] = json!(entity.device_id(&self.home));
+            let (origin, context) = (EventOrigin::Local, Context::new());
+            self.home
+                .bus()
+                .fire(Event::new(HUE_EVENT.to_owned(), data, origin, context));
+        }
 
         let mut details = press.details.clone();
         details.insert("event_type".to_owned(), json!(press.event_type));
-        entity.pressed = Some((now(), details));
+        entity.pressed = Some((written(OffsetDateTime::now_utc()), details));
         if let Some((_, attributes)) = entity.reported.clone() {
             let (state, attributes) = entity.state(None, &attributes);
-            entity.report(&self.home, state, attributes)?;
+            entity.report(state, attributes)?;
         }
         Ok(())
     }
@@ -204,24 +211,35 @@ impl Shown {
                 .is_some_and(|room| to_place.contains(room));
         if has_moved {
             let name = thing.room.as_ref().and_then(|room| rooms.get(room));
-            self.place(&entity.id, name)?;
+            self.place(entity, name)?;
         }
 
         let mut attributes = thing.attributes.clone();
         if let Some(lamps) = &thing.lamps {
-            let ids: BTreeSet<&str> = lamps
+            let ids: BTreeSet<String> = lamps
                 .iter()
                 .filter_map(|lamp| self.entities.get(&("light".to_owned(), lamp.clone())))
-                .map(|entity| entity.id.as_str())
+                .filter_map(|entity| entity.own.id())
                 .collect();
             attributes.insert("entity_id".to_owned(), json!(ids));
         }
         if let Some(entity) = self.entities.get_mut(&key) {
+            if let Some(look) = &thing.look {
+                entity.now.lock().see(look);
+            }
             has_changed |= if thing.is_available {
-                let (state, attributes) = entity.state(thing.state.as_deref(), &attributes);
-                entity.report(&self.home, state, attributes)?
+                let (state, attributes) = if thing.is_scene() {
+                    let mut now = entity.now.lock();
+                    if let Some(time) = &thing.state {
+                        now.choice.by_the_bridge(time);
+                    }
+                    (now.choice.state(), attributes)
+                } else {
+                    entity.state(thing.state.as_deref(), &attributes)
+                };
+                entity.report(state, attributes)?
             } else {
-                entity.unavailable(&self.home)?
+                entity.unavailable()?
             };
         }
         Ok(has_changed)
@@ -229,10 +247,35 @@ impl Shown {
 
     /// Add `thing` to the home, or tell the home what is new about it.
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
-        let control = thing.target.clone().map(|target| {
-            let link = self.link.clone();
-            Arc::new(Way { link, target }) as Arc<dyn Control>
-        });
+        let before = self.entities.get(key);
+        let now = before.map_or_else(Arc::default, |entity| entity.now.clone());
+        let link = self.link.clone();
+        let control = if thing.is_scene() {
+            let way = SceneWay {
+                link,
+                id: thing.id.clone(),
+                is_smart: thing.is_smart,
+                now: now.clone(),
+            };
+            self.scenes.lock().insert(thing.id.clone(), way.clone());
+            Some(Arc::new(way) as Arc<dyn Control>)
+        } else {
+            thing.target.clone().map(|target| {
+                let now = now.clone();
+                let lamps = thing.lamps.iter().flatten();
+                let lamps = lamps.filter_map(|lamp| {
+                    let lamp = self.entities.get(&("light".to_owned(), lamp.clone()))?;
+                    Some(lamp.now.clone())
+                });
+                let lamps = lamps.collect();
+                Arc::new(Way {
+                    link,
+                    target,
+                    now,
+                    lamps,
+                }) as Arc<dyn Control>
+            })
+        };
         let new = NewEntity {
             platform: PLATFORM.to_owned(),
             unique_id: thing.id.clone(),
@@ -240,13 +283,16 @@ impl Shown {
             name: thing.name.clone(),
             device: Some(thing.device.clone()),
         };
-        let id = self.home.add_entity(new, control)?;
+        // The home has forgotten how it was if somebody has removed it.
+        let is_there = before.is_some_and(|entity| entity.own.id().is_some());
+        let own = self.home.add(new, control)?;
         let before = self.entities.remove(key);
         let (reported, pressed) = before
-            .map(|entity| (entity.reported, entity.pressed))
+            .map(|entity| (entity.reported.filter(|_| is_there), entity.pressed))
             .unwrap_or_default();
         let entity = Entity {
-            id,
+            own,
+            now,
             name: thing.name.clone(),
             device: thing.device.clone(),
             target: thing.target.clone(),
@@ -257,11 +303,10 @@ impl Shown {
         Ok(())
     }
 
-    /// Have the device of `entity_id` in the area `name`, which is made if it
+    /// Have the device of `entity` in the area `name`, which is made if it
     /// is not there, or in none.
-    fn place(&self, entity_id: &str, name: Option<&String>) -> Result<(), Refused> {
-        let entity = self.home.entities().get(entity_id);
-        let Some(device) = entity.and_then(|entity| entity.device_id) else {
+    fn place(&self, entity: &Entity, name: Option<&String>) -> Result<(), Refused> {
+        let Some(device) = entity.device_id(&self.home) else {
             return Ok(());
         };
         let area = match name {
@@ -291,12 +336,11 @@ impl Shown {
             .map(|thing| (thing.domain, thing.id.as_str()))
             .collect();
         let mut is_missing = false;
-        for entry in self.home.entities().list() {
-            let is_there = there.contains(&(entry.domain.as_str(), entry.unique_id.as_str()));
-            if entry.platform != PLATFORM || is_there {
+        for own in self.home.own_entities(PLATFORM) {
+            if there.contains(&(own.domain(), own.unique_id())) {
                 continue;
             }
-            let key = (entry.domain, entry.unique_id);
+            let key = (own.domain().to_owned(), own.unique_id().to_owned());
             let since = *self.missing.entry(key.clone()).or_insert_with(Instant::now);
             let owner = self.entities.get(&key).and_then(|entity| {
                 let identifier = entity.device.identifiers.first();
@@ -305,13 +349,14 @@ impl Shown {
             let is_deleted =
                 deleted.contains(&key.1) || owner.is_some_and(|owner| deleted.contains(owner));
             if is_deleted || since.elapsed() >= self.patience {
-                unless_stopped(self.home.remove_entity(&entry.entity_id))?;
+                unless_stopped(own.remove())?;
+                self.scenes.lock().remove(own.unique_id());
                 self.entities.remove(&key);
                 self.missing.remove(&key);
             } else {
                 is_missing = true;
                 if let Some(entity) = self.entities.get_mut(&key) {
-                    entity.unavailable(&self.home)?;
+                    entity.unavailable()?;
                 }
             }
         }
@@ -320,6 +365,11 @@ impl Shown {
 }
 
 impl Entity {
+    /// The device it belongs to, as the home calls it.
+    fn device_id(&self, home: &Home) -> Option<String> {
+        home.entities().get(&self.own.id()?)?.device_id
+    }
+
     /// The state and the attributes to report: those of the bridge, or for a
     /// button those of its last press.
     fn state(&self, state: Option<&str>, attributes: &Attributes) -> (String, Attributes) {
@@ -337,47 +387,44 @@ impl Entity {
     }
 
     /// Returns whether that is something new.
-    fn report(
-        &mut self,
-        home: &Home,
-        state: String,
-        attributes: Attributes,
-    ) -> Result<bool, Refused> {
+    fn report(&mut self, state: String, attributes: Attributes) -> Result<bool, Refused> {
         let new = Some((state, attributes));
         if self.reported == new {
             return Ok(false);
         }
         if let Some((state, attributes)) = &new {
-            unless_stopped(home.report(&self.id, state, attributes.clone()))?;
+            unless_stopped(self.own.report(state, attributes.clone()))?;
         }
         self.reported = new;
         Ok(true)
     }
 
     /// Returns whether that is something new.
-    fn unavailable(&mut self, home: &Home) -> Result<bool, Refused> {
-        unless_stopped(home.set_available(&self.id, false))?;
+    fn unavailable(&mut self) -> Result<bool, Refused> {
+        unless_stopped(self.own.set_available(false))?;
         Ok(self.reported.take().is_some())
     }
 }
 
 /// An error only if the home has stopped. Anything else is about one entity,
 /// which somebody has removed: it stays away, and the others stay as they are.
-fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
+fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
     match told {
         Err(Refused::Stopped) => Err(Refused::Stopped),
         Err(refused) => {
             tracing::debug!(target: "cave_home_hue", "{refused}");
             Ok(())
         }
-        Ok(_) => Ok(()),
+        Ok(()) => Ok(()),
     }
 }
 
-/// The time, as Home Assistant writes it in the state of an event.
-fn now() -> String {
+/// `time` as Home Assistant writes it in the state of an event.
+pub fn written(time: OffsetDateTime) -> String {
     let form = format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]+00:00"
     );
-    OffsetDateTime::now_utc().format(form).unwrap_or_default()
+    time.to_offset(UtcOffset::UTC)
+        .format(form)
+        .unwrap_or_default()
 }
