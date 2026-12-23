@@ -11,7 +11,7 @@ use super::view::{DOCK, Thing, things};
 use super::words;
 use crate::label::Lang;
 use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const PLATFORM: &str = "valetudo";
@@ -39,6 +39,8 @@ struct Robot {
     ways: BTreeMap<WayId, (Way, Facts)>,
     /// As the home has been told last.
     device: Option<DeviceInfo>,
+    /// What there was when somebody looked last for what is to be removed.
+    tidied: BTreeSet<Key>,
     shown: BTreeMap<Key, Shown>,
 }
 
@@ -347,7 +349,11 @@ impl Robots {
         }
         robot.device = Some(device);
         robot.hide(&things)?;
-        if facts.is_complete {
+        let keys = things.iter();
+        let keys = keys.map(|thing| (thing.domain.to_owned(), thing.part.clone()));
+        let keys: BTreeSet<Key> = keys.collect();
+        if facts.is_complete && robot.tidied != keys {
+            robot.tidied = keys;
             self.tidy(uid, &things)?;
         }
         Ok(())

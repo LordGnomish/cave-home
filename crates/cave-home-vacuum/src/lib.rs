@@ -1,34 +1,25 @@
-//! `cave-home-vacuum` — robot-vacuum state model & engine (ADR-017).
+// SPDX-License-Identifier: Apache-2.0
+//! `cave-home-vacuum` — robot vacuums in the home, without a cloud (ADR-017).
 //!
-//! This crate is the **brain** for a cloud-free robot vacuum: it owns the vacuum
-//! state machine (the Home Assistant `vacuum` entity domain + Valetudo control
-//! surface semantics, both permissive), the suction-power model, the battery and
-//! low-battery auto-return logic, the room/zone clean-request model with map
-//! validation, the fault taxonomy, and the grandma-friendly status words a
-//! household reads — all as pure, std-only logic with no vendor, radio or
-//! network dependency.
+//! - [`valetudo`] is the adapter: robots with Valetudo, at their address or on
+//!   the household's broker, as devices of the running home (ADR-035).
+//! - The other modules are decisions and words about a robot that need no robot.
 //!
-//! # Scope (Phase 1 MVP)
+//! # What the adapter uses of the other modules, and what not
 //!
-//! Implemented, real and tested here:
-//! - [`state`] — the [`VacuumState`] state set and the [`VacuumCommand`] verbs.
-//! - [`machine`] — the [`Vacuum`] state machine: command application, illegal-
-//!   transition rejection, capability gating, low-battery auto-return, fault
-//!   surfacing and gating, and clearing.
-//! - [`fan`] — the [`FanSpeed`] presets and per-vacuum [`FanCapability`] gating.
-//! - [`battery`] — the [`Battery`] value type and auto-return threshold logic.
-//! - [`map`] — the [`Segment`] / [`Zone`] value types and the validated
-//!   clean-segments request ([`VacuumMap::validate_segments`]).
-//! - [`error`] — the [`ErrorCode`] fault taxonomy.
-//! - [`label`] — EN / DE / TR status label + fault explanation/advice (Charter
-//!   §6.3, ADR-007).
+//! Used: the faults and their sentences ([`error`], [`label`]), [`Lang`], and
+//! [`Zone`] with its checked corners.
 //!
-//! The **vendor I/O adapters** (Valetudo REST/MQTT, the Roborock / Dreame / etc.
-//! vendor-cloud paths), **live map / lidar rendering**, and **cave-home-core
-//! entity/state integration** are network / hardware bound and deferred to
-//! Phase 1b — each is enumerated in `parity.manifest.toml` `[[unmapped]]` with an
-//! ADR-017 disposition. They map their wire formats onto this engine and reuse
-//! it unchanged. cave-home does not re-flash vacuum firmware (ADR-017).
+//! Not used, because the robot decides:
+//!
+//! - [`machine`] works out the state that follows a command, whether the battery
+//!   is enough for a start, and when a robot goes home to charge. The home shows
+//!   what a robot says, and changes nothing before that; the robot knows its
+//!   battery better, and drives to its dock by itself.
+//! - [`fan`] has a fixed list of speeds. Each robot names its own.
+//! - The rooms of [`map`] have numbers of 16 bits. Valetudo has words for them.
+//!
+//! They are for whoever has a robot without such a brain, and stay as they are.
 //!
 //! # Example
 //!

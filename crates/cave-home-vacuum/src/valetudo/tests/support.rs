@@ -161,6 +161,10 @@ impl House {
         Ok(())
     }
 
+    pub fn drop_robots(&mut self) {
+        self.vacuums = None;
+    }
+
     pub async fn stop(mut self) -> TestResult {
         self.stop_vacuums().await?;
         within("the stop of the home", self.home.stop()).await??;

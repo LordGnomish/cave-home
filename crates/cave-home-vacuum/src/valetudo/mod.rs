@@ -1,5 +1,112 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Robot vacuums with Valetudo in the home.
+//!
+//! Valetudo (<https://valetudo.cloud>) is what frees the robots of several
+//! makers from their cloud. It runs on the robot itself, and this is the way
+//! from there into the home. Putting it there is for the household to do
+//! (ADR-017).
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_mqtt::runtime::Server;
+//! use cave_home_vacuum::valetudo::{Address, RobotConfig, VacuumConfig, Vacuums};
+//!
+//! # async fn run(server: &Server) -> Result<(), Box<dyn std::error::Error>> {
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let config = VacuumConfig {
+//!     robots: vec![RobotConfig { address: Address::parse("192.0.2.30")?, sign_in: None }],
+//!     ..VacuumConfig::default()
+//! };
+//! // Robots that talk to the household's broker need no setting at all.
+//! let broker = server.local_client("valetudo").await?;
+//! let vacuums = Vacuums::start(config, &home, Some(broker))?;
+//! // … when the robot has answered:
+//! let data = serde_json::json!({
+//!     "entity_id": "vacuum.robbie", "cleaning_area_id": ["kitchen"],
+//! });
+//! home.services().call("vacuum", "clean_area", Some(data), None, false).await?;
+//! let picture = vacuums.picture("vacuum.robbie");
+//! // Who relies on something stops before it.
+//! vacuums.stop().await;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Two ways to a robot
+//!
+//! | | |
+//! |---|---|
+//! | its address | Valetudo's REST interface, and its events for what changes. Its address stands in the settings, somebody has found it ([`Vacuums::found`]), or the robot says it on the broker. |
+//! | the household's broker | Where Valetudo has been told to talk to it. The robot appears by itself. |
+//!
+//! A robot that is seen both ways is one robot: at its address it says by which
+//! name it is on the broker. Its address counts as long as it answers there,
+//! because it knows more (the quiet time, the mop in the dock) and because
+//! whoever asks for something hears whether it has worked. A message to a broker
+//! has no answer: there, only that the robot is not there is an error.
+//!
+//! A robot is itself and not its address: it keeps its place in the home when it
+//! gets another one, and another robot that gets the old address is another one.
+//!
+//! # What the home gets
+//!
+//! Everything that the capabilities of the robot say, and nothing else:
+//!
+//! | | |
+//! |---|---|
+//! | `vacuum` | `cleaning`, `docked`, `paused`, `idle`, `returning` or `error`; `fan_speed`, `fan_speed_list`, its `rooms` by their numbers, and in `error` what is wrong in one sentence |
+//! | `sensor` | battery, the area and the time of the last cleaning, what is left of each part, what the dock does, and what is wrong: a sentence in the language of the home, with a word in `kind` that is the same in every language |
+//! | `binary_sensor` | on its dock, charging, dust bin full, what is in place (mop, water tank), what the dock needs (fresh water, a dust bag) |
+//! | `select` | suction, water, cleaning mode |
+//! | `switch`, `time` | the quiet time with its beginning and its end, more suction on carpets |
+//! | `button` | for each part that was renewed, and for the dock: empty the bin, wash and dry the mop, stop that |
+//!
+//! Platform and unique ids are `valetudo`, and the id of the robot with a word
+//! for each thing behind a `/`.
+//!
+//! # Services
+//!
+//! Those of the home for a robot vacuum (`vacuum.start` and so on), and these:
+//!
+//! | | |
+//! |---|---|
+//! | `vacuum.clean_area` | `cleaning_area_id`: rooms of the home, as in Home Assistant 2026.5.2. They are the rooms of the robot with the same name, or those in [`VacuumConfig::rooms`]. |
+//! | `valetudo.clean_rooms` | `rooms`: names or numbers on the map of the robot; `repeats`, `in_order` |
+//! | `valetudo.clean_zone` | `zone`: `[left, top, right, bottom]` or a list of them, in centimetres of its map; `repeats` |
+//! | `valetudo.go_to` | `x`, `y`, in centimetres of its map |
+//!
+//! # States
+//!
+//! Only the robot says what its state is. A command changes nothing until the
+//! robot says what it does, and one that fails is an error of the call. What
+//! Valetudo has no event for is asked for when the status of the robot changes,
+//! after a command about it, every minute while the robot drives, and every
+//! half an hour. A robot that cannot be reached is `unavailable`, and is tried
+//! again with pauses that grow to a minute.
+//!
+//! What a robot cannot do any more is removed from the home when it has said
+//! everything about itself at its address. A robot that is gone for good is
+//! removed by a person.
+//!
+//! # Passwords
+//!
+//! Valetudo speaks plain HTTP, and its password goes over the home network as it
+//! is. It is only sent when the robot asks for it, to nothing that does not say
+//! that it is Valetudo, and never to an address that no person has written
+//! down.
+//!
+//! # The map
+//!
+//! It can be a megabyte, so it is not in a state. [`Vacuums::picture`] draws a
+//! small one: the rooms with their names, the way, the dock and the robot.
+//!
+//! # What is not here
+//!
+//! What Valetudo itself looks after (the map with its walls, the Wi-Fi, voices,
+//! timers, updates, quirks), and what `parity.manifest.toml` names. A robot that
+//! loses its power while the hub restarts is still `ready` on a broker that
+//! keeps its messages on disk, until it comes back.
 
 mod broker;
 mod control;
@@ -238,6 +345,7 @@ impl Drop for Vacuums {
     fn drop(&mut self) {
         if let Some(task) = self.task.take() {
             task.abort();
+            self.reached.clear();
         }
     }
 }

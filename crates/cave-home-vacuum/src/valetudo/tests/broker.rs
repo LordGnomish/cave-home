@@ -193,6 +193,10 @@ async fn a_robot_leaves_the_broker_and_comes_back() -> TestResult {
     robot.says("BatteryStateAttribute/level", "42").await?;
     house.until_it_is("sensor.robbie_battery", "42").await?;
     assert_eq!(house.state("vacuum.robbie").as_deref(), Some("docked"));
+    robot.says("$state", "alert").await?;
+    robot.says("BatteryStateAttribute/level", "43").await?;
+    house.until_it_is("sensor.robbie_battery", "43").await?;
+    assert_eq!(house.state("vacuum.robbie").as_deref(), Some("docked"));
     for word in ["lost", "disconnected"] {
         robot.says("$state", word).await?;
         house.until_it_is("vacuum.robbie", "unavailable").await?;
@@ -245,6 +249,26 @@ async fn what_is_no_robot_is_none() -> TestResult {
         .until_it_is("sensor.robot_vacuum_battery", "unknown")
         .await?;
     assert_eq!(house.home.devices().list().len(), 1);
+    house.stop().await
+}
+
+/// There is room for so many robots, and what is none takes none of it.
+#[tokio::test]
+async fn others_do_not_take_the_place_of_a_robot() -> TestResult {
+    let server = server();
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    let others = server.local_client("others").await?;
+    let publisher = others.publisher();
+    for number in 0..100 {
+        let topic = format!("valetudo/other{number}/$implementation");
+        publisher.publish(&topic, "Other", QoS::AtMostOnce).await?;
+    }
+    let robot = Speaker::start(&server, &robbies_topic()).await?;
+    robot.says_everything().await?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
     house.stop().await
 }
 

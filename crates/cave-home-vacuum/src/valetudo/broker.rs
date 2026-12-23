@@ -90,14 +90,14 @@ impl Heard {
         self.list("$nodes").collect()
     }
 
-    /// Note whether it is there. While it describes itself anew it is as
-    /// before.
+    /// Note whether it is there.
     fn look(&mut self) {
         let is_ours = self.value("$implementation") == Some("Valetudo");
         self.is_there = is_ours
             && match self.value("$state") {
                 Some("ready") => true,
-                Some("init") => self.is_there,
+                // It describes itself anew, or has had trouble with the broker.
+                Some("init" | "alert") => self.is_there,
                 _ => false,
             };
     }
@@ -365,7 +365,15 @@ impl Broker {
         new
     }
 
+    /// Whether another robot can be taken in. If not, the log says so once.
     fn has_room(&mut self) -> bool {
+        if self.robots.len() >= MOST_ROBOTS {
+            // What has turned out to be none does not take the place of one.
+            self.robots.retain(|_, robot| {
+                let kind = robot.value("$implementation");
+                kind.is_none_or(|kind| kind == "Valetudo")
+            });
+        }
         let has_room = self.robots.len() < MOST_ROBOTS;
         if !has_room && !std::mem::replace(&mut self.is_said_full, true) {
             tracing::warn!(

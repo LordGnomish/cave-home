@@ -309,7 +309,7 @@ impl Grid {
         dot(map.dock, "#2e7d32", 24);
         dot(map.robot, "#c62828", 30);
         // As large as can be read on a small picture, and the same for all.
-        let letters = (width.max(height) * 10 / 24).max(10);
+        let letters = (width.max(height) * 10 / 30).max(10);
         for (place, room) in map.rooms.iter().enumerate() {
             if let Some((x, y)) = self.middle(cell_of(Kind::Room(place))) {
                 let name = escaped(room.shown());

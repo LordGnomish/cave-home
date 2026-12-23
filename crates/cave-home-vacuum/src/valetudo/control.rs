@@ -34,6 +34,11 @@ impl Reached {
         };
     }
 
+    /// Nobody can be reached any more.
+    pub fn clear(&self) {
+        self.0.write().clear();
+    }
+
     /// # Errors
     /// It is not there.
     pub fn get(&self, robot: &str) -> Result<Reach, ControlError> {

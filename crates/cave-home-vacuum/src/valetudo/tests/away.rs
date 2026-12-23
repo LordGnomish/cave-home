@@ -157,6 +157,21 @@ async fn an_end_leaves_nothing_that_can_be_asked() -> TestResult {
     house.stop().await
 }
 
+/// Nobody has said that it is to stop, and nothing listens to the robot any
+/// more. It is not sent off by a home that would not see it come back.
+#[tokio::test]
+async fn robots_that_are_only_let_go() -> TestResult {
+    let mut robot = TestRobot::start(robbie()).await?;
+    let mut house = House::start(with_robot(&robot)?)?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    house.drop_robots();
+    house
+        .refusal("vacuum.start", "vacuum.robbie", json!({}))
+        .await?;
+    assert_eq!(robot.orders_so_far(), []);
+    house.stop().await
+}
+
 /// The home stops first. The robots end all the same, and by themselves.
 #[tokio::test]
 async fn a_home_that_has_stopped() -> TestResult {
