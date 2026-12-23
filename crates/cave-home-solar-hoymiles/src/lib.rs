@@ -60,6 +60,8 @@
 pub mod crc;
 pub mod family;
 pub mod frame;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod reassembly;
 pub mod telemetry;
