@@ -42,10 +42,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 37 entries under [[mapped]], 22 under [[unmapped]].
+# Counted, not estimated: 38 entries under [[mapped]], 22 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
 fill_ratio          = 0.63
-fill_ratio_basis    = "37 [[mapped]] of 59 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "38 [[mapped]] of 60 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
@@ -57,8 +57,12 @@ upstream = "homeassistant/core.py::HomeAssistant — one bus, one state machine,
 ours     = "src/home.rs::{Home,PreparedHome,HomeConfig}"
 
 [[mapped]]
-upstream = "homeassistant/helpers/entity.py::Entity.async_write_ha_state — the state is what the device reports; `unknown` before that, `unavailable` without its attributes when it cannot be reached; the name is the one of the registry"
-ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report"
+upstream = "homeassistant/helpers/entity.py::Entity.{async_write_ha_state,__async_calculate_state} — the state is what the device reports; `unknown` before that, `unavailable` when it cannot be reached, both with what the entity is and can do and without its other attributes; the name is the one of the registry"
+ours     = "src/entity.rs::Home::{report,set_available}. Other than there, the last state does not come back when the device does, only with its next report, and `entity_picture`, `attribution` and `assumed_state` are gone until then"
+
+[[mapped]]
+upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.{capabilities,supported_features,original_device_class,original_icon,unit_of_measurement}, and capability_attributes of the components — what an entity is and can do is known while its device cannot be reached, and after a restart"
+ours     = "src/abilities.rs. In a file of its own, because nothing is lost with it: a home starts without. `percentage_step` of a fan, `code_format` and `code_arm_required` are kept as well, which a service there asks the entity for"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::EntityRegistry.async_get_or_create — the same entity id for a platform, a domain and a unique id; made from the name, or from platform and unique id; the entity moves to the device its adapter names"
@@ -317,6 +321,10 @@ note     = "The file is this project's own; nothing reads or writes Home Assista
 [[spec_test]]
 designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names in every alphabet, and for one without a letter; devices shared, changed and gone; an adapter whose entity was removed and whose entity id something else has got; its entities from before a restart; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
 ours         = "tests/home/entities.rs"
+
+[[spec_test]]
+designed_for = "What an entity can do, for one of nearly every kind: known while it is away, when it is back and after a restart; a service asks for that at once and for nothing else; an adapter that does not know how its device is; the file, and a home without it"
+ours         = "tests/home/abilities.rs, tests/log.rs"
 
 [[spec_test]]
 designed_for = "Names and rooms: which name wins, the room of an entity and of its device, a room renamed and removed, a room that a device suggests, rooms whose names differ only in a sign or a mark"

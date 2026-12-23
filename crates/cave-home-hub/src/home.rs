@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The home from its start to its stop.
 
+use crate::abilities::AbilitiesFile;
 use crate::automations::Automations;
 use crate::bus::HomeBus;
 use crate::entity::Adapter;
@@ -39,7 +40,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// zone it goes by the clock given to [`PreparedHome::with_clock`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeConfig {
-    /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it.
+    /// The data folder. The home keeps [`FILE_NAME`](crate::FILE_NAME) in it,
+    /// and what its devices can do.
     pub data_dir: PathBuf,
 }
 
@@ -81,10 +83,16 @@ pub struct Inner {
     /// Told when something may have to be written.
     changed: Arc<Notify>,
     /// `None` once the home has stopped: another one may have the folder.
-    file: Mutex<Option<HomeFile>>,
+    files: Mutex<Option<Files>>,
     file_path: PathBuf,
     /// Where everything runs that the home starts, `None` once it has stopped.
     runtime: Mutex<Option<Runtime>>,
+}
+
+/// What the home writes.
+struct Files {
+    names: HomeFile,
+    abilities: AbilitiesFile,
 }
 
 impl Home {
@@ -111,9 +119,11 @@ impl Home {
         } else {
             DataFolder::take(config.data_dir)?
         };
-        let (mut file, stored) = HomeFile::open(folder)?;
-        let known = Known::from_stored(&stored).ok_or_else(|| file.damaged())?;
-        file.says(known.to_stored());
+        let (mut names, stored) = HomeFile::open(folder.clone())?;
+        let mut known = Known::from_stored(&stored).ok_or_else(|| names.damaged())?;
+        names.says(known.to_stored());
+        let abilities = AbilitiesFile::open(folder);
+        known.take_up(abilities.says());
         // One thread, as Home Assistant has one event loop. What an adapter
         // does by itself runs where the adapter runs.
         let runtime = Builder::new_multi_thread()
@@ -140,8 +150,8 @@ impl Home {
                 running,
                 tasks,
                 changed: Arc::default(),
-                file_path: file.path().to_owned(),
-                file: Mutex::new(Some(file)),
+                file_path: names.path().to_owned(),
+                files: Mutex::new(Some(Files { names, abilities })),
                 runtime: Mutex::new(Some(runtime)),
             }),
         }))
@@ -339,10 +349,10 @@ impl PreparedHome {
         home.inner.show_known();
         let is_due = home
             .inner
-            .file
+            .files
             .lock()
             .as_ref()
-            .is_some_and(HomeFile::is_due);
+            .is_some_and(|files| files.names.is_due());
         if is_due {
             home.inner.changed.notify_one();
         }
@@ -399,11 +409,21 @@ impl Inner {
         self.changed.notify_one();
     }
 
-    /// Write what the home knows, if it is not in the file already.
+    /// Write what the home knows, if it is not in its files already. The error
+    /// is that of the names and rooms: the home does well without the other
+    /// one.
     fn save(&self) -> io::Result<()> {
-        let mut file = self.file.lock();
-        let known = self.known.read().to_stored();
-        file.as_mut().map_or(Ok(()), |file| file.save(known))
+        let mut files = self.files.lock();
+        let Some(files) = files.as_mut() else {
+            return Ok(());
+        };
+        let (known, able) = {
+            let known = self.known.read();
+            (known.to_stored(), known.able())
+        };
+        let saved = files.names.save(known);
+        files.abilities.save(able);
+        saved
     }
 
     /// See [`Home::stop`]. The error is that of the last write.
@@ -422,7 +442,7 @@ impl Inner {
         let adapters = std::mem::take(&mut *self.adapters.lock());
         drop(adapters);
         let saved = self.save();
-        *self.file.lock() = None;
+        *self.files.lock() = None;
         drop(place);
         saved
     }

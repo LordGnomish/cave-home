@@ -54,7 +54,7 @@ mod water_heater;
 
 use crate::home::Inner;
 use crate::service::{Asked, Entity, Field, Fields, Whom};
-use crate::{Clock, Command, Control, ControlError, Refused};
+use crate::{Attributes, Clock, Command, Control, ControlError, Refused};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
 use futures::future::{BoxFuture, join_all};
@@ -96,8 +96,9 @@ const KINDS: [&Kind; 23] = [
 struct Kind {
     domain: &'static str,
     services: &'static [Service],
-    /// What an entity can do that does not say so (`supported_features`).
-    features: fn(&Entity) -> u32,
+    /// What an entity can do that does not say so (`supported_features`), going
+    /// by what else it says.
+    features: fn(&Attributes) -> u32,
 }
 
 /// A service of the home for the entities of one domain. It asks them with a
@@ -175,7 +176,7 @@ pub struct Offer {
     pub whom: Whom,
     pub takes: Vec<&'static str>,
     pub needs: &'static [u32],
-    pub features: fn(&Entity) -> u32,
+    pub features: fn(&Attributes) -> u32,
     pub answers: SupportsResponse,
     /// Whether an entity is asked through its [`Control`], so that one without
     /// any cannot do it.
@@ -209,6 +210,13 @@ pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
         }
     }
     general::register(services, home);
+}
+
+/// What an entity of `domain` can do that has said `said` and no
+/// `supported_features`.
+pub fn features(domain: &str, said: &Attributes) -> u32 {
+    let kind = KINDS.iter().find(|kind| kind.domain == domain);
+    kind.map_or(0, |kind| (kind.features)(said))
 }
 
 /// Whether `domain.name` is a service of the home itself.
@@ -350,7 +358,7 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<(Str
     let mut asked = Vec::new();
     for (entity, is_named, control) in there {
         let features = entity.features();
-        let features = features.unwrap_or_else(|| (offer.features)(&entity));
+        let features = features.unwrap_or_else(|| (offer.features)(&entity.state.attributes));
         let mut needs = offer.needs.iter();
         let can = offer.needs.is_empty() || needs.any(|needs| features & needs == *needs);
         let id = entity.id.clone();
