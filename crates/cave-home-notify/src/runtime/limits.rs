@@ -35,7 +35,8 @@ pub struct Limits {
     pub kept_messages: usize,
     /// The messages of a topic that wait for their time.
     pub waiting_messages: usize,
-    /// How long another server has for a message.
+    /// How long another server has for a message. After a try it has twice as long,
+    /// and after another one four times.
     pub delivery_patience: Duration,
     /// The pause after a message that another server has not taken. Each
     /// further one is twice as long, up to ten minutes.
