@@ -68,18 +68,32 @@ fn dispatch(command: &Command) -> ExitCode {
         // The following surfaces are modelled in the pure-logic core but not
         // yet wired to a *running* home (they need a client to the live
         // apiserver rather than an in-process call).
-        Command::Status => {
-            println!("Status reporting needs a running home; start it with `cave-home run`.");
-            ExitCode::SUCCESS
-        }
-        Command::NodeList
-        | Command::NodeJoin { .. }
-        | Command::Backup { .. }
-        | Command::Restore { .. } => {
-            println!("This needs a running home; start it with `cave-home run`.");
-            ExitCode::SUCCESS
-        }
+        Command::Status => not_ready(
+            "`status` is not ready yet: it cannot say how your home is doing, and nothing was \
+             changed",
+        ),
+        Command::NodeList => not_ready(
+            "`node list` is not ready yet: it cannot show the parts of your home, and nothing was \
+             changed",
+        ),
+        Command::NodeJoin { .. } => not_ready(
+            "`node join` is not ready yet: this part was not added to another home, and nothing \
+             was changed",
+        ),
+        Command::Backup { .. } => not_ready(
+            "`backup` is not ready yet: no copy was made of your home's settings and history",
+        ),
+        Command::Restore { .. } => not_ready(
+            "`restore` is not ready yet: nothing was put back, and your home is as it was",
+        ),
     }
+}
+
+/// End a command that cannot do its work yet with `sentence`, which says so.
+/// That is a failure: what the command is for has not happened.
+fn not_ready(sentence: &str) -> ExitCode {
+    eprintln!("cave-home: {sentence}");
+    ExitCode::FAILURE
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the

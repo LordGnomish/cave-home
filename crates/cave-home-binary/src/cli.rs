@@ -26,19 +26,22 @@ pub enum Command {
         role: ServeRole,
         flags: Box<ConfigLayer>,
     },
-    /// Show a short summary of how the home is doing.
+    /// Show a short summary of how the home is doing. Not ready yet, like the
+    /// other commands that say so here: the program ends with a sentence that
+    /// says it and a failing exit code.
     Status,
     /// Check that the configuration is valid without starting anything.
     ConfigCheck,
     /// Print the resolved configuration.
     ConfigShow,
-    /// Join this node to an existing home (carries the invite the wizard gives).
+    /// Join this node to an existing home (carries the invite the wizard
+    /// gives). Not ready yet.
     NodeJoin { invite: String },
-    /// List the nodes that make up this home.
+    /// List the nodes that make up this home. Not ready yet.
     NodeList,
-    /// Make a backup of the home's settings and history.
+    /// Make a backup of the home's settings and history. Not ready yet.
     Backup { dest: Option<String> },
-    /// Restore the home from a backup.
+    /// Restore the home from a backup. Not ready yet.
     Restore { src: String },
     /// Print version and build information.
     Version,
@@ -367,8 +370,10 @@ cave-home run — start your home
         Some("status") => "\
 cave-home status — see how your home is doing
 
-  Shows a short, plain summary: everything fine, something needs a look,
-  or a part is down.
+  Not ready yet: for now this command only says so, and changes nothing.
+
+  It will show a short, plain summary: everything fine, something needs a
+  look, or a part is down.
 "
         .to_string(),
         Some("config") => "\
@@ -381,6 +386,8 @@ cave-home config — work with your home's settings
         Some("node") => "\
 cave-home node — work with the parts of your home
 
+  Not ready yet: for now these commands only say so, and change nothing.
+
   node list           show the parts that make up your home
   node join <invite>  add this part to an existing home using an invite
 "
@@ -388,11 +395,15 @@ cave-home node — work with the parts of your home
         Some("backup") => "\
 cave-home backup [folder] — save a copy of your home's settings and history
 
-  If you do not say where, cave-home picks a sensible place for you.
+  Not ready yet: for now this command only says so, and makes no copy.
+  Until then you can copy the data folder of your home yourself: the
+  sign-in for your devices is in it.
 "
         .to_string(),
         Some("restore") => "\
 cave-home restore <file> — put your home back from a saved copy
+
+  Not ready yet: for now this command only says so, and puts nothing back.
 "
         .to_string(),
         Some("version") => "\
@@ -406,15 +417,17 @@ cave-home — your home, in one place
 
   What you can do:
     run             start your home and keep it running
-    status          see how your home is doing
     config check    make sure your settings are valid
     config show     print your settings
+    version         show which build you are running
+    help <topic>    explain one of these commands
+
+  Not ready yet (each of these only says so, and changes nothing):
+    status          see how your home is doing
     node list       show the parts that make up your home
     node join       add this part to an existing home
     backup          save a copy of your settings and history
     restore         put your home back from a saved copy
-    version         show which build you are running
-    help <topic>    explain one of the commands above
 
   Everything runs as one program on this node — one thing to install,
   one thing to update.
