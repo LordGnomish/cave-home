@@ -369,26 +369,26 @@ pub mod dpt9 {
             return Err(conv(format!("value {value} out of range ({MIN}..={MAX})")));
         }
 
-        // Work on the value scaled by 100, rounded to the nearest integer.
-        let mut scaled = (value * 100.0).round();
+        // Work on the value scaled by 100.
+        let mut scaled = value * 100.0;
         // Exact zero (and anything that rounds to zero) encodes as 0x0000.
-        if scaled == 0.0 {
+        if scaled.round() == 0.0 {
             return Ok([0, 0]);
         }
 
         let mut exponent: i32 = 0;
-        // Halve until the magnitude fits the signed 11-bit mantissa window.
-        // Re-round each step so the integer mantissa we finally take is the
-        // nearest representable one.
-        while !(-2048.0..=2047.0).contains(&scaled) {
-            scaled = (scaled / 2.0).round();
+        // Halve until the magnitude fits the signed 11-bit mantissa window, and
+        // round only then: rounding at each step can end next to the nearest
+        // representable value.
+        while !(-2048.0..=2047.0).contains(&scaled.round()) {
+            scaled /= 2.0;
             exponent += 1;
             if exponent > 15 {
                 return Err(conv(format!("value {value} cannot be represented")));
             }
         }
 
-        let mantissa = scaled as i32; // in -2048..=2047
+        let mantissa = scaled.round() as i32; // in -2048..=2047
         let sign_bit: u16 = if mantissa < 0 { 0x8000 } else { 0 };
         // Take the low 11 bits of the two's-complement mantissa.
         let mant_bits = (mantissa as u16) & 0x07FF;
