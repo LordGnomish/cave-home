@@ -191,15 +191,21 @@ fn the_place_of_the_other_one_can_be_shown_in_another_way() {
     let problems = Config::read(&[text]).err().unwrap_or_default();
     let others = problems.iter().map(|problem| {
         let other = problem.other.as_ref();
-        (problem.what.as_str(), other.map(|(file, line)| (file.as_str(), *line)))
+        (
+            problem.what.as_str(),
+            other.map(|(file, line)| (file.as_str(), *line)),
+        )
     });
     let others: Vec<_> = others.collect();
-    assert_eq!(others[0], ("there is one with this name already", Some(("a.yaml", 2))));
+    assert_eq!(
+        others[0],
+        ("there is one with this name already", Some(("a.yaml", 2)))
+    );
     assert_eq!(others[1].1, None);
 }
 
 #[test]
-fn what_was_read_one_by_one_can_be_one_configuration() -> TestResult {
+fn what_was_read_one_by_one_can_be_one_configuration() -> Result<(), String> {
     let read = |text| {
         let read = Config::read(&[Text::configuration("a.yaml", text)]);
         read.map_err(|problems| problems[0].to_string())
