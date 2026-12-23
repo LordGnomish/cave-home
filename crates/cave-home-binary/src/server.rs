@@ -60,6 +60,7 @@ use crate::log::{detail, log_line};
 use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
 use crate::own_port::serve;
+use crate::signals::Signals;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -550,25 +551,17 @@ const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
     false
 }
 
-/// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
+/// Launch with the real OS signals (Ctrl-C, SIGTERM, SIGHUP) as the shutdown
+/// trigger.
 ///
-/// It is waited for from the beginning, before anything of the home starts, so
-/// that one that comes during the start stops the home in order as well.
+/// They are waited for from the beginning, before anything of the home starts,
+/// so that one that comes during the start stops the home in order as well.
 ///
 /// # Errors
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    // Ctrl-C, and what an init system or `kill` sends, as in K3s.
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    };
-    run_until(cfg, shutdown).await
+    let signals = Signals::new()?;
+    run_until(cfg, signals.first()).await
 }
 
 /// The TLS terminator for the listener: a `tokio-rustls` acceptor.

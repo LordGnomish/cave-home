@@ -120,8 +120,8 @@ spec = "Async runtime + process launch: boot the control plane in-process, serve
 ours = "src/server.rs::run"
 
 [[mapped]]
-spec = "OS signal handling (SIGTERM/SIGINT) -> dependency-ordered graceful shutdown; the signals are listened for before anything of the home starts, so that one during the start stops it in order as well"
-ours = "src/server.rs::run (signal trigger) + src/supervisor.rs (ordered wind-down)"
+spec = "OS signal handling (SIGTERM/SIGINT/SIGHUP) -> dependency-ordered graceful shutdown; the signals are listened for before anything of the home starts, so that one during the start stops it in order as well. SIGHUP is left alone when whoever has started the home has it ignored, as `nohup` does"
+ours = "src/signals.rs, src/server.rs::run (signal trigger) + src/supervisor.rs (ordered wind-down)"
 
 [[mapped]]
 spec = "Per-component start/stop wiring with restart-on-failure + bounded restart budget"
@@ -494,7 +494,7 @@ designed_for = "What the log says about a home whose own port other computers ca
 ours         = "src/server.rs::tests (a_home_that_*, the_log_says_*, what_a_home_says_*), tests/program.rs::a_home_for_this_computer_says_nothing_about_others"
 
 [[spec_test]]
-designed_for = "The program as a process: exit codes and messages, the home core starts after the devices can connect, SIGTERM stops it first, then the devices and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
+designed_for = "The program as a process: exit codes and messages, the home core starts after the devices can connect, SIGTERM stops it first, then the devices and then the control plane, and so does SIGHUP unless it is ignored from the start, the password in no output; a full disk under the log takes nothing but its lines; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
 ours         = "tests/program.rs::*"
 
 [[spec_test]]
