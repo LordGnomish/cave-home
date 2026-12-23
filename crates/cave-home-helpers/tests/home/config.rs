@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What is wrong in a text is said with the line and in plain words.
+
+use cave_home_helpers::{Config, Text};
+
+/// What `text` is told, each line without the name of the file.
+fn told(text: &str) -> Vec<String> {
+    let read = Config::read(&[Text::configuration("a.yaml", text)]);
+    let problems = read.err().unwrap_or_default();
+    let said = problems.iter().map(ToString::to_string);
+    said.map(|said| said.trim_start_matches("a.yaml, ").to_owned())
+        .collect()
+}
+
+/// Each of `texts` is told what stands behind it, and nothing else.
+fn are_told(texts: &[(&str, &str)]) {
+    for (text, said) in texts {
+        assert_eq!(told(text), [*said], "{text}");
+    }
+}
+
+#[test]
+fn what_is_wrong_is_said() {
+    are_told(&[
+        (
+            "timer:\n  bath:\n    durration: 5\n",
+            "line 3, timer \"bath\": `durration` is not a setting of a timer; did you mean \
+             `duration`?",
+        ),
+        (
+            "timer:\n  bath: {duration: 5:00}\n",
+            "line 2, timer \"bath\": `5:00` can be read in two ways; write `0:5:00` for minutes \
+             and seconds, or `\"5:00\"` for hours and minutes",
+        ),
+        (
+            "timer:\n  bath:\n    duration: long\n",
+            "line 3, timer \"bath\": `duration` has to be a length of time like `\"00:05:00\"` or \
+             a number of seconds, and `long` is not",
+        ),
+        (
+            "timer:\n  bath: {duration: -5}\n",
+            "line 2, timer \"bath\": `duration` cannot be less than nothing",
+        ),
+        (
+            "input_boolean:\n  a: {initial: maybe}\n",
+            "line 2, input_boolean \"a\": `initial` has to be yes or no, and `maybe` is not",
+        ),
+        (
+            "input_boolean:\n  a: {icon: lamp}\n",
+            "line 2, input_boolean \"a\": `icon` has to be a picture like `mdi:lamp`, and `lamp` \
+             is not",
+        ),
+        (
+            "input_boolean:\n  a:\n    name:\n",
+            "line 3, input_boolean \"a\": `name` has no value; it has to be a text",
+        ),
+        (
+            "input_boolean:\n  My guests:\n",
+            "line 2, input_boolean \"My guests\": a name here has small letters from a to z, \
+             digits, and one `_` between two of them",
+        ),
+        (
+            "input_boolean:\n  a:\n  a:\n",
+            "line 3, input_boolean \"a\": there is one with this name already, in a.yaml, line 2",
+        ),
+        (
+            "input_boolean:\n  - a\n",
+            "line 2: below `input_boolean:` belong names, each with a colon",
+        ),
+        (
+            "input_boolean:\n  a: on\n",
+            "line 2, input_boolean \"a\": the settings of an input_boolean belong here, each with \
+             its name",
+        ),
+    ]);
+}
+
+#[test]
+fn what_is_wrong_with_values_and_files_is_said() {
+    are_told(&[
+        (
+            "input_number:\n  a:\n    min: 5\n",
+            "line 3, input_number \"a\": `max` is missing",
+        ),
+        (
+            "input_number:\n  a:\n    min: 5\n    max: 4\n",
+            "line 4, input_number \"a\": `max` has to be more than `min`, which is 5",
+        ),
+        (
+            "input_number:\n  a:\n    min: 5\n    min: 6\n    max: 7\n",
+            "line 4, input_number \"a\": `min` is here already, in line 3",
+        ),
+        (
+            "input_select:\n  a:\n    options:\n      - on\n      - x\n",
+            "line 4, input_select \"a\": `on` needs quotes to be a text: `\"on\"`",
+        ),
+        (
+            "input_select:\n  a:\n    options: [x]\n    initial: y\n",
+            "line 4, input_select \"a\": `initial` has to be one of the options, and `y` is not",
+        ),
+        (
+            "input_text:\n  a: {mode: letter}\n",
+            "line 2, input_text \"a\": `mode` has to be one of `text`, `password`, and `letter` is \
+             not",
+        ),
+        (
+            "input_text:\n  a: {max: 300}\n",
+            "line 2, input_text \"a\": `max` has to be a whole number from 1 to 255, and `300` is \
+             not",
+        ),
+        (
+            "input_datetime:\n  a: {name: A}\n",
+            "line 2, input_datetime \"a\": it needs `has_date: true`, `has_time: true` or both",
+        ),
+        (
+            "input_datetime:\n  a: {has_time: true, initial: \"soon\"}\n",
+            "line 2, input_datetime \"a\": `initial` has to be a time like `\"18:30:00\"`, and \
+             `soon` is not",
+        ),
+        (
+            "schedule:\n  a:\n    name: A\n    monday:\n      - from: \"10:00\"\n        to: \
+             \"11:00\"\n      - from: \"10:30\"\n        to: \"12:00\"\n",
+            "line 7, schedule \"a\": two of the times of monday overlap",
+        ),
+        (
+            "timer: !include timers.yaml\n",
+            "line 1: the file of `!include timers.yaml` is not here",
+        ),
+        (
+            "timer:\n  a:\n    name: !secret name\n",
+            "line 3, timer \"a\": `!secret` cannot be used here yet; write out what belongs here",
+        ),
+        (
+            "timer:\n\ta: 1\n",
+            "line 2: there is a tab in front of the text; only spaces can stand there",
+        ),
+        (
+            "- a\n",
+            "line 1: a configuration has sections, each with its name and a colon: `timer:` say",
+        ),
+    ]);
+}
+
+/// Everything at once, in the order of the lines, and nothing is used then.
+#[test]
+fn all_that_is_wrong_is_said_at_once() {
+    let text = "counter:\n  a: {step: x}\n  b:\ntimer:\n  c: {duration: y}\n  d: {restore: z}\n";
+    let lines: Vec<String> = told(text)
+        .iter()
+        .filter_map(|said| said.split(',').next().map(str::to_owned))
+        .collect();
+    assert_eq!(lines, ["line 2", "line 5", "line 6"]);
+}
+
+/// A configuration is mostly about other things, which are none of ours.
+#[test]
+fn the_sections_of_others_are_left_alone() -> Result<(), String> {
+    let config = Config::read(&[
+        Text::configuration(
+            "configuration.yaml",
+            "homeassistant: !include core.yaml\nautomation: !include automations.yaml\n\
+             http: {port: 80, port: 81}\ndefault_config:\ntimer: !include timers.yaml\n\
+             counter: {a: }\ncounter upstairs: {b: }\ninput_text:\n",
+        ),
+        Text::section("timer", "timers.yaml", "bath:\nkitchen: {duration: 60}\n"),
+        Text::section("timer", "more.yaml", ""),
+    ])
+    .map_err(|problems| problems[0].to_string())?;
+    let expected = ["counter.a", "counter.b", "timer.bath", "timer.kitchen"];
+    assert_eq!(config.ids(), expected);
+    Ok(())
+}
+
+#[test]
+fn a_name_can_be_there_once_in_all_files() {
+    let read = Config::read(&[
+        Text::configuration("a.yaml", "timer:\n  bath:\n"),
+        Text::section("timer", "b.yaml", "bath:\n"),
+    ]);
+    let said = read.err().map(|problems| problems[0].to_string());
+    let expected =
+        "b.yaml, line 1, timer \"bath\": there is one with this name already, in a.yaml, line 2";
+    assert_eq!(said.as_deref(), Some(expected));
+}
