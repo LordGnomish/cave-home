@@ -15,7 +15,8 @@ async fn save(
     address: &str,
     fields: &[(&str, &str)],
 ) -> Result<Answer, TestError> {
-    let token = browser.get("/").await?.token()?;
+    // The one page that has a form whatever is in the home.
+    let token = browser.get("/sign-out").await?.token()?;
     let mut all = vec![("action", "rename"), ("token", &*token)];
     all.extend_from_slice(fields);
     browser.post(address, &all).await
@@ -25,7 +26,7 @@ async fn save(
 fn name_and_room(hub: &Hub, id: &str) -> Result<(String, Option<String>), TestError> {
     let state = hub.home.states().get(id).ok_or("it is gone")?;
     let room = hub.home.entities().area_of(id);
-    Ok((state.name().to_owned(), room.map(|room| room.id)))
+    Ok((state.name(), room.map(|room| room.id)))
 }
 
 fn there(name: &str, room: &str) -> (String, Option<String>) {

@@ -24,9 +24,8 @@ impl View {
     /// out.
     pub fn of(home: &Home) -> Self {
         let mut shown = area::Home::new();
-        for room in home.areas().list() {
-            let icon = room.icon.unwrap_or_default();
-            shown.add_area(Area::new(room.id, room.name, icon));
+        for room in rooms(home) {
+            shown.add_area(room);
         }
         let mut states = HashMap::new();
         for state in home.states().all(None) {
@@ -42,6 +41,14 @@ impl View {
             states,
         }
     }
+}
+
+/// The rooms of `home`, in the order of their ids.
+pub fn rooms(home: &Home) -> Vec<Area> {
+    let rooms = home.areas().list().into_iter();
+    rooms
+        .map(|room| Area::new(room.id, room.name, room.icon.unwrap_or_default()))
+        .collect()
 }
 
 /// Which rooms there are, and where every device is.

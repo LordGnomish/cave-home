@@ -45,6 +45,10 @@ fn is_about(answer: &Answer, problem: Problem) {
         Problem::OldPage => words::OLD_PAGE,
         Problem::NoDevice => words::NO_DEVICE,
         Problem::SilentDevice => words::SILENT_DEVICE,
+        Problem::NotAll => words::NOT_ALL,
+        Problem::NoRoom => words::GONE_ROOM,
+        Problem::RoomExists => words::ROOM_EXISTS,
+        Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,
         Problem::Hub => words::HUB_PROBLEM,
     };
     assert_eq!(answer.status, problem.status(), "{answer:?}");

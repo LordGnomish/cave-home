@@ -288,8 +288,12 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let page = browser.get("/").await?.body;
     let headings: Vec<&str> = page
         .split("</h2>")
-        .filter_map(|part| part.rsplit_once("<span dir=\"auto\">"))
-        .filter_map(|(_, heading)| heading.strip_suffix("</span>"))
+        .filter_map(|part| part.rsplit_once(" dir=\"auto\">"))
+        // A room has a page, and its name leads there.
+        .filter_map(|(_, heading)| {
+            let of_a_room = heading.strip_suffix("</a>");
+            of_a_room.or_else(|| heading.strip_suffix("</span>"))
+        })
         .collect();
     assert!(headings.contains(&"Küche"), "{headings:?}");
     assert!(headings.contains(&"Büro"), "{headings:?}");
@@ -298,7 +302,7 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let room = |name: &str| {
         let sections = page.split("<section");
         let mut rooms = sections.filter(|section| section.contains("class=\"room\""));
-        rooms.find(|section| section.contains(&format!(">{name}</span>")))
+        rooms.find(|section| section.contains(&format!(" dir=\"auto\">{name}</")))
     };
     let has = |name: &str, id: &str| {
         room(name).is_some_and(|room| room.contains(&format!("data-entity=\"{id}\"")))

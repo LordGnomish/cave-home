@@ -3,7 +3,7 @@
 
 use crate::view;
 use cave_home_hub::{Clock, Home, State};
-use cave_home_portal::area::Entity;
+use cave_home_portal::area::{Area, Entity};
 use cave_home_portal::live::{device_changed, panel_changed};
 use cave_home_portal::moment::Moment;
 use cave_home_portal::page::{DeviceView, Pages};
@@ -17,6 +17,7 @@ pub struct Device {
     /// What belongs to the same device, in the order of the ids.
     others: Vec<Entity>,
     states: HashMap<String, EntityState>,
+    rooms: Vec<Area>,
 }
 
 impl Device {
@@ -24,7 +25,8 @@ impl Device {
     /// can show.
     pub fn of(home: &Home, id: &str) -> Option<Self> {
         let state = home.states().get(id)?;
-        let (shown, reported) = view::tile(&state)?;
+        let (mut shown, reported) = view::tile(&state)?;
+        shown.area = home.entities().area_of(id).map(|room| room.id);
         let mut states = HashMap::from([(shown.id.clone(), reported)]);
         let mut others = Vec::new();
         for entity in home.entities().list() {
@@ -42,6 +44,7 @@ impl Device {
             changed: changed(home.clock(), &state),
             others,
             states,
+            rooms: view::rooms(home),
         })
     }
 
@@ -52,6 +55,7 @@ impl Device {
             changed: Some(self.changed),
             others: &self.others,
             states: &self.states,
+            rooms: &self.rooms,
         })
     }
 }

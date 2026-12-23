@@ -2,9 +2,11 @@
 //! Which request is answered with what (`cave_home_portal::serving`).
 
 mod device;
+mod room;
+mod sign_out;
 
-use crate::action;
 use crate::answer::{self, Answer};
+use crate::asked::{self, Done};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -15,7 +17,6 @@ use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
 use crate::view::View;
-use crate::wish;
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
@@ -69,21 +70,24 @@ impl Site {
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
                 serving::SIGN_IN => self.entrance(&reader),
+                serving::SIGN_OUT => self.way_out(&reader),
                 serving::EVENTS => match Address::of_events(request.uri().query()) {
                     Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                     None => reader.problem(Problem::NoPage),
                 },
                 path => match Address::of(path) {
                     Some(Address::Device(id)) => self.device(&reader, &id),
+                    Some(Address::Room(id)) => self.room(&reader, &id),
                     _ => serving::file(path)
                         .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
                 },
             },
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
+                serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
                 serving::ACTION => self.action(reader, &host, request, Address::Home).await,
                 path => match Address::of(path) {
-                    Some(page @ Address::Device(_)) => {
+                    Some(page @ (Address::Device(_) | Address::Room(_))) => {
                         self.action(reader, &host, request, page).await
                     }
                     _ => reader.problem(Problem::NoPage),
@@ -165,8 +169,8 @@ impl Site {
         answer::events(Some(events.of_page(page)))
     }
 
-    /// Somebody has pressed the button of a device, or set something, on
-    /// `page`.
+    /// Somebody has pressed a button on `page`, or has set or named something
+    /// there.
     async fn action(
         &self,
         reader: Reader,
@@ -183,15 +187,13 @@ impl Site {
         let Some(form) = form(request, &[signed_in.cookie]).await else {
             return reader.problem(Problem::OldPage);
         };
-        let device = form.field(field::ENTITY).unwrap_or_default();
-        let word = form.field(field::ACTION).unwrap_or_default();
-        let value = form.field(field::VALUE).unwrap_or_default();
-        let done = match page {
-            Address::Home => action::carry_out(&self.home, device, word).await,
-            Address::Device(_) => wish::carry_out(&self.home, device, word, value).await,
-        };
-        match done {
-            Ok(()) => device::back_to(&page),
+        match asked::carry_out(&self.home, &page, &form).await {
+            Ok(done) => {
+                if done == Done::Named {
+                    self.streams.home_has_changed();
+                }
+                device::back_to(&page)
+            }
             Err(problem) => reader.problem(problem),
         }
     }

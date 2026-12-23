@@ -85,6 +85,7 @@
 mod accept;
 mod action;
 mod answer;
+mod asked;
 mod connection;
 mod device;
 mod error;
@@ -95,6 +96,7 @@ mod hex;
 mod kept;
 mod language;
 mod limits;
+mod names;
 mod origin;
 mod patience;
 mod portal;
@@ -106,6 +108,7 @@ mod socket;
 mod streams;
 #[cfg(test)]
 mod testing;
+mod together;
 mod tries;
 mod view;
 mod wish;

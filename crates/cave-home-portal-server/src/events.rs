@@ -21,7 +21,9 @@ use std::time::Duration;
 use tokio::time::{Instant, Sleep, sleep};
 
 /// How often a stream looks whether the rooms are the same. The home fires no
-/// event when a room gets another name or a device another room.
+/// event when a room gets another name or a device another room. When somebody
+/// does that on a page, the pages hear of it at once
+/// ([`Streams::home_has_changed`](crate::streams::Streams::home_has_changed)).
 const LOOK_AGAIN: Duration = LONGEST_SILENCE;
 
 /// The events for one open page.
@@ -104,12 +106,18 @@ impl Events {
             form_token: &self.form_token,
         };
         match &self.page {
-            Address::Home => {
-                let (device, state) = view::tile(&self.home.states().get(id)?)?;
-                Some(device_changed(&pages, &device, Some(&state)))
+            Address::Home => self.tile_changed(&pages, id),
+            Address::Room(room) => {
+                let is_here = self.home.entities().area_of(id)?.id == *room;
+                is_here.then(|| self.tile_changed(&pages, id))?
             }
             Address::Device(shown) => news(&self.home, &pages, shown, id),
         }
+    }
+
+    fn tile_changed(&self, pages: &Pages<'_>, id: &str) -> Option<String> {
+        let (device, state) = view::tile(&self.home.states().get(id)?)?;
+        Some(device_changed(pages, &device, Some(&state)))
     }
 
     /// The page loads itself again, and then knows the rooms as they are now.
