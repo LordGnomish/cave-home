@@ -29,6 +29,7 @@ mod opendtu;
 mod presence;
 mod sunspec;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -51,6 +52,7 @@ const ALL: &[Entry] = &[
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<vacuums::Robots>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),

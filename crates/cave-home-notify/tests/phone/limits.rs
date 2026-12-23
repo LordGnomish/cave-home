@@ -157,7 +157,7 @@ async fn a_connection_that_says_nothing_ends() -> TestResult {
         stream.write_all(said.as_bytes()).await?;
         rest(&mut stream).await?;
     }
-    assert!(hub.poll("anna", "/anna/json?poll=1").await?.is_empty());
+    assert_eq!(hub.poll("anna", "/anna/json?poll=1").await?.len(), 0);
     // A stream is not quiet in that sense: the phone has said all it has to.
     let mut phone = hub.stream("anna", "/anna/json").await?;
     tokio::time::sleep(Duration::from_millis(600)).await;
