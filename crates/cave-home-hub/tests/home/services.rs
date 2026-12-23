@@ -151,6 +151,13 @@ async fn brightness_is_a_number_or_a_part_of_a_hundred() -> TestResult {
         ("brightness_pct", json!(1), on(3)),     // 2.55
         ("brightness_pct", json!(0.1), Command::TurnOff),
         ("brightness_pct", json!(0), Command::TurnOff),
+        // `vol.Coerce` takes text with a number in it, as a file has it when
+        // the number is in quotes.
+        ("brightness", json!("128"), on(128)),
+        ("brightness", json!(" 300 "), on(255)),
+        ("brightness", json!("0"), Command::TurnOff),
+        ("brightness_pct", json!("50"), on(128)),
+        ("brightness_pct", json!("33.3"), on(85)),
     ];
     for (name, value, expected) in cases {
         let data = json!({ "entity_id": lamp.as_str(), name: value });
@@ -196,11 +203,18 @@ async fn a_call_that_is_not_valid_is_refused_and_nobody_is_asked() -> TestResult
         ("light.turn_on", json!({ "entity_id": ["light.lamp", 5] })),
         // Only alone.
         ("light.turn_on", json!({ "entity_id": ["all"] })),
-        ("light.turn_on", with("brightness", json!("5"))),
+        // `int` takes no text with a point in it.
+        ("light.turn_on", with("brightness", json!("12.9"))),
+        ("light.turn_on", with("brightness", json!("nan"))),
+        ("light.turn_on", with("brightness", json!("bright"))),
+        ("light.turn_on", with("brightness", json!(""))),
+        // Python takes it for 1.
         ("light.turn_on", with("brightness", json!(true))),
         ("light.turn_on", with("brightness", Value::Null)),
         ("light.turn_on", with("brightness_pct", json!(100.5))),
         ("light.turn_on", with("brightness_pct", json!(-1))),
+        ("light.turn_on", with("brightness_pct", json!("nan"))),
+        ("light.turn_on", with("brightness_pct", json!("inf"))),
         (
             "light.turn_on",
             json!({ "entity_id": "light.lamp", "brightness": 5, "brightness_pct": 5 }),
