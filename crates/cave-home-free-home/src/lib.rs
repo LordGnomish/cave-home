@@ -17,13 +17,13 @@
 //! scene) so the rest of the hub treats a free@home blind exactly like a
 //! Zigbee one.
 //!
-//! # Scope (Phase 1 MVP — pure logic, std-only, no network)
+//! # Scope (pure logic, no network)
 //!
 //! Implemented, real and tested here:
 //! - [`id`] — the free@home id scheme: device serial, channel id (`ch0003`),
 //!   datapoint id (`odp0000` / `idp0001`) — parse, format, round-trip.
-//! - [`function`] — the curated set of documented function IDs (switch,
-//!   dimmer, blind, room-temperature controller, scene, …).
+//! - [`function`] — the function IDs of what a household has (switch, dimmer,
+//!   blind, thermostat, weather station, door opener, wall switch, …).
 //! - [`pairing`] — the datapoint *roles* (switch on/off, set/actual brightness,
 //!   set/current temperature, move up/down) + a typed value-shape per role.
 //! - [`value`] — the datapoint value codec: typed values
@@ -39,10 +39,8 @@
 //! - [`label`] — localised, jargon-free EN / DE / TR phrases for the actions a
 //!   household actually takes (Charter §6.3, ADR-007).
 //!
-//! Deferred to Phase 1b (network/transport bound; see `parity.manifest.toml`
-//! `[[unmapped]]`): the System Access Point local HTTP REST + WebSocket update
-//! transport, authentication, the scenes/timer *programming* API, the KNX-IP
-//! bridge tie-in, and cave-home-core integration.
+//! The way to a System Access Point and the entities of the home are in
+//! `cave-home-freeathome`.
 //!
 //! # Example
 //!
@@ -85,5 +83,5 @@ pub use id::{ChannelId, DatapointId, DeviceSerial, Direction, IdError};
 pub use label::{Action, Lang, action_phrase};
 pub use mapping::DeviceKind;
 pub use pairing::{Pairing, ValueShape};
-pub use topology::{Channel, Datapoint, Device, ParseError, SysAp};
+pub use topology::{Channel, Datapoint, Device, Floor, ParseError, Place, SysAp};
 pub use value::{Value, ValueError};

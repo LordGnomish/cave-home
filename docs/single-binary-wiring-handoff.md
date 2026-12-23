@@ -27,7 +27,7 @@ binary that actually boots.
 
 | File | What |
 |------|------|
-| `cave-home-binary/src/http.rs` | std-only HTTP/1.1 request parser + response writer (10 tests) |
+| `cave-home-binary/src/http.rs` | a request and an answer as `apirest` sees them; since 2026-12-23 hyper reads them from the wire (`src/own_port.rs`) |
 | `cave-home-binary/src/apirest.rs` | HTTP → `Registry` verb mapping; `/api/v1/{nodes,pods}`, `/healthz`, `/version`, `/metrics` (10 tests) |
 | `cave-home-binary/src/node.rs` | local Node self-registration object (5 tests) |
 | `cave-home-binary/src/server.rs` | tokio runtime: bind, accept loop, supervisor, graceful shutdown (5 tests incl. real-socket + boot/shutdown) |
