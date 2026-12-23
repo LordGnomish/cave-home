@@ -176,6 +176,26 @@ mod tests {
         Ok(())
     }
 
+    /// A line about each of them would take the place of another one.
+    #[test]
+    fn there_are_few_lines_about_those_that_are_missing() -> TestResult {
+        let (output, go, lines) = slow()?;
+        output.put("first".to_owned());
+        for _ in 0..MOST + 1 {
+            output.put("more".to_owned());
+        }
+        // From now on somebody takes a line whenever there is another one.
+        let mut taken = Vec::new();
+        for _ in 0..2 * MOST {
+            output.put("more".to_owned());
+            go.send(())?;
+            taken.push(lines.recv()?);
+        }
+        let about = taken.iter().filter(|line| line.contains("missing here"));
+        assert_eq!(about.count(), 1);
+        Ok(())
+    }
+
     #[test]
     fn the_end_waits_for_the_last_line_and_for_the_gap() -> TestResult {
         let output: &'static Output = Box::leak(Box::new(Output::new()));
