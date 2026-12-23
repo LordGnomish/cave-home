@@ -335,23 +335,31 @@ fn format_temperature(celsius: f64) -> String {
     if !celsius.is_finite() {
         return String::new();
     }
-    // `{:.0}` rounds to the nearest integer without a fragile float→int cast.
-    format!("{celsius:.0}°")
+    format!("{}°", rounded(celsius, 0))
 }
 
-/// Render a float without a trailing `.0` ("62" not "62.0"), keeping one
-/// decimal otherwise: "4.2" in English, "4,2" in German and Turkish.
+/// Render a float with one decimal, or with none where that would be a zero
+/// ("62" not "62.0"): "4.2" in English, "4,2" in German and Turkish.
 fn trim_float(v: f64, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
-    if (v.fract()).abs() < f64::EPSILON {
-        return format!("{v:.0}");
-    }
-    let number = format!("{v:.1}");
+    let number = rounded(v, 1);
     match lang {
         Lang::En => number,
         Lang::De | Lang::Tr => number.replace('.', ","),
+    }
+}
+
+/// `v` with at most `decimals` decimals.
+///
+/// It is rounded first and shortened then: 61.97 is 62 and not 62.0, and what
+/// is just below zero is 0 and not -0.
+fn rounded(v: f64, decimals: usize) -> String {
+    let number = format!("{v:.decimals$}");
+    match number.strip_suffix(".0").unwrap_or(&number) {
+        "-0" => "0".to_owned(),
+        short => short.to_owned(),
     }
 }
 
