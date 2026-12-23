@@ -6,10 +6,12 @@ use super::model::{Model, SMALL, START, compare, happenings, open, settings};
 use super::questions::change;
 use super::support::{Dice, TestResult};
 use crate::store::history::{History, Sizes};
+use crate::store::log::{Log, Op};
 use crate::store::segment::{DAY, HOUR, Unreadable};
 use crate::store::{Period, Settings, Zone};
 use std::io::ErrorKind;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// `days` days of a home, each of them tidied.
 fn days(history: &History, days: std::ops::Range<i64>, model: &mut Model) -> TestResult {
@@ -350,6 +352,189 @@ fn a_clock_that_was_wrong_is_put_right() -> TestResult {
     check(&history, 71)?;
     drop(history);
     check(&open(&disk)?, 71)
+}
+
+#[test]
+fn a_record_that_was_written_twice_counts_once() -> TestResult {
+    let disk = TestDisk::default();
+    let numbers = Arc::new(AtomicU64::new(1));
+    let new_log = |record| Log::new(Arc::new(disk.clone()), numbers.clone(), 2_048, record);
+    let state = |at: i64| Op::State {
+        entity: "sensor.bath".into(),
+        at: START + at,
+        value: crate::store::Value::Nothing,
+    };
+    let shift = Op::Shift { first: 1, by: 5 };
+    let mut log = new_log(1);
+    log.tell(state(10));
+    log.write_out(0)?;
+    // The disk has the second record and does not say so.
+    log.tell(shift.clone());
+    log.write_out(0)?;
+    let mut log = new_log(2);
+    log.tell(shift);
+    log.tell(state(20));
+    log.write_out(0)?;
+    let states = open(&disk)?.states(&["sensor.bath"], START, START + DAY);
+    let times: Vec<_> = states[0].changes.iter().map(|s| s.at - START).collect();
+    assert_eq!(times, [15, 20]);
+    Ok(())
+}
+
+#[test]
+fn what_is_in_a_segment_is_not_taken_from_the_log_again() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    // As many as go to a segment before the day is over.
+    let states = (0..60).map(|n| change("sensor.bath", START + n, &n.to_string()));
+    history.record(&states.collect::<Vec<_>>());
+    history.save()?;
+    let logs = |disk: &TestDisk| -> Vec<String> {
+        let names = disk.names().into_iter();
+        names.filter(|name| name.starts_with("log-")).collect()
+    };
+    let [log] = &logs(&disk)[..] else {
+        return Err("not one log".into());
+    };
+    let content = disk.content(log).ok_or("no content")?;
+    history.tidy(START + HOUR, true)?;
+    drop(history);
+    assert!(logs(&disk).is_empty());
+    // The power failed before it was removed.
+    disk.put(log, &content);
+    open(&disk)?;
+    assert!(logs(&disk).is_empty());
+    Ok(())
+}
+
+#[test]
+fn files_that_were_written_for_nothing_are_removed() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    for day in 0..3 {
+        history.record(&[change("light.hall", START + day * DAY, "on")]);
+    }
+    history.save()?;
+    let before = disk.names();
+    disk.set_broken(Some("detail-20441"));
+    assert!(history.tidy(START + 3 * DAY + HOUR, true).is_err());
+    assert_eq!(disk.names(), before);
+    disk.set_broken(None);
+    // There seems to be room, and there is not.
+    disk.set_room(Some(disk.used() + 100));
+    assert!(history.tidy(START + 3 * DAY + HOUR, true).is_err());
+    assert_eq!(disk.names(), before);
+    disk.set_room(None);
+    history.tidy(START + 3 * DAY + HOUR, true)?;
+    let states = history.states(&["light.hall"], START, START + 3 * DAY);
+    assert_eq!(states[0].changes.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn details_stay_until_their_averages_are_there() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    history.record(&[change("sensor.bath", START, "20")]);
+    history.save()?;
+    disk.set_broken(Some("hours-"));
+    let now = START + 20 * DAY;
+    history.know_until(now);
+    assert!(history.tidy(now, true).is_err());
+    let is_average = || {
+        history
+            .state_at("sensor.bath", START + 1)
+            .map(|s| s.is_average)
+    };
+    assert_eq!(is_average(), Some(false));
+    disk.set_broken(None);
+    history.tidy(now, true)?;
+    assert_eq!(is_average(), Some(true));
+    Ok(())
+}
+
+#[test]
+fn nobody_knows_what_was_after_a_day_that_is_damaged() -> TestResult {
+    let disk = TestDisk::default();
+    let door = "binary_sensor.door";
+    let history = open(&disk)?;
+    history.record(&[change(door, START, "on")]);
+    history.record(&[change(door, START + DAY + DAY / 2, "off")]);
+    history.save()?;
+    history.tidy(START + 2 * DAY + HOUR, true)?;
+    let bath = change("sensor.bath", START + 2 * DAY + HOUR, "20");
+    history.record(&[bath]);
+    history.save()?;
+    drop(history);
+    for name in disk.names() {
+        if name.contains("-20441-") {
+            disk.put(&name, b"damaged");
+        }
+    }
+    let history = open(&disk)?;
+    let state = |history: &History, at: i64| {
+        let state = history.state_at(door, START + at);
+        state.map(|state| state.value.to_string())
+    };
+    for _ in 0..2 {
+        // It was on the day before, and may have been anything since.
+        assert_eq!(state(&history, DAY - 1).as_deref(), Some("on"));
+        assert_eq!(state(&history, DAY + 1), None);
+        assert_eq!(state(&history, 2 * DAY + 2 * HOUR), None);
+        history.tidy(START + 3 * DAY + HOUR, true)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn what_comes_late_is_the_state_on_the_days_after_it() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    let door = "binary_sensor.door";
+    history.record(&[change(door, START, "on")]);
+    for day in 0..3 {
+        history.record(&[change("light.hall", START + day * DAY, "on")]);
+    }
+    let now = START + 3 * DAY + HOUR;
+    history.tidy(now, true)?;
+    history.record(&[change(door, START + HOUR, "off")]);
+    history.tidy(now, true)?;
+    let state = history.state_at(door, START + 2 * DAY + HOUR);
+    assert_eq!(state.map(|state| state.since), Some(START + HOUR));
+    Ok(())
+}
+
+#[test]
+fn files_are_put_together_only_where_there_is_much_more_room() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    let mut n = 0;
+    let mut some = |history: &History| {
+        let states = (0..60).map(|_| {
+            n += 1;
+            change("sensor.bath", START + n, &n.to_string())
+        });
+        history.record(&states.collect::<Vec<_>>());
+        history.save()
+    };
+    for _ in 0..7 {
+        some(&history)?;
+        history.tidy(START + HOUR, true)?;
+    }
+    some(&history)?;
+    let details = |disk: &TestDisk| {
+        let names = disk.names().into_iter();
+        names.filter(|name| name.starts_with("detail")).count()
+    };
+    assert_eq!(details(&disk), 7);
+    // Enough for the eighth, which is a log less, and for one of them all.
+    disk.set_room(Some(disk.used() + 3_000));
+    let error = history.tidy(START + HOUR, true).err().map(|e| e.kind());
+    assert_eq!((error, details(&disk)), (Some(ErrorKind::StorageFull), 8));
+    disk.set_room(None);
+    history.tidy(START + HOUR, true)?;
+    assert_eq!(details(&disk), 1);
+    Ok(())
 }
 
 #[test]

@@ -8,7 +8,7 @@
 
 use super::history::{DAMAGED, History, Unfinished, day_of, set_aside};
 use super::hot::Hot;
-use super::log::log_name;
+use super::log::{UNFINISHED, log_name};
 use super::segment::{About, DAY, Entity, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::segment::{SegmentWriter, Unreadable};
 use super::value::{Description, Entry, Value};
@@ -90,7 +90,8 @@ impl History {
     }
 
     fn write(&self, about: About, entities: impl Iterator<Item = Entity>) -> Result<Arc<Segment>> {
-        let unfinished = format!("{}{}", super::log::UNFINISHED, about.number);
+        let unfinished = format!("{UNFINISHED}{}", about.number);
+        let name = about.name();
         let write = || {
             let mut writer = SegmentWriter::create(&*self.disk, about)?;
             for entity in entities {
@@ -99,8 +100,9 @@ impl History {
             writer.finish()
         };
         write().map(Arc::new).map_err(|error| {
-            // It takes room that is needed. It may have its name already.
+            // It takes room that is needed, under whichever name it has.
             let _ = self.disk.remove(&unfinished);
+            let _ = self.disk.remove(&name);
             match error {
                 Unreadable::Disk(error) => error,
                 other => Error::other(other),

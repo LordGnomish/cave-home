@@ -193,13 +193,11 @@ impl State {
     fn after_power_cut(&self, dice: &mut Dice) -> Self {
         let luck = dice.below(4);
         let mut names = self.kept.clone();
-        let kept = match luck {
-            0 => 0,
-            1 => self.since.len(),
-            _ => dice.index(self.since.len() + 1),
-        };
-        for changes in &self.since[..kept] {
-            apply(&mut names, changes);
+        for changes in &self.since {
+            // Nobody promises that they arrive in their order.
+            if luck == 1 || (luck > 1 && dice.once_in(2)) {
+                apply(&mut names, changes);
+            }
         }
         let files = self.files.iter().map(|file| {
             let mut kept = file.kept.clone();
