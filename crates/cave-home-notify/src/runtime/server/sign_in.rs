@@ -41,14 +41,12 @@ impl Server {
     /// # Errors
     /// There is a sign-in with it, and it is not right.
     pub async fn sign_in(&self, request: &Params<'_>, from: IpAddr) -> Result<Caller, Refusal> {
-        let given = match request.query(&["authorization", "auth"]) {
-            // The whole header, for whom cannot send one.
-            Some(text) => {
-                let text = URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).ok();
-                Some(text.and_then(|text| String::from_utf8(text).ok()))
-            }
-            None => request.get(&["authorization"]).map(Some),
-        };
+        // The whole header behind the `?`, for whom cannot send one.
+        let behind = request.query(&["authorization", "auth"]).map(|text| {
+            let text = URL_SAFE_NO_PAD.decode(text.trim_end_matches('=')).ok()?;
+            String::from_utf8(text).ok()
+        });
+        let given = behind.or_else(|| request.get(&["authorization"]).map(Some));
         let Some(given) = given else {
             return Ok(Caller::Nobody(from));
         };

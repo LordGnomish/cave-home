@@ -26,18 +26,17 @@ pub fn good(kind: &'static str, body: Body) -> Reply {
 
 /// `value` as one line of JSON.
 pub fn json(value: &impl Serialize) -> Reply {
-    match serde_json::to_string(value) {
-        Ok(mut text) => {
-            text.push('\n');
-            let body = Full::new(Bytes::from(text)).boxed_unsync();
-            good("application/json", body)
-        }
-        Err(_) => {
-            let mut reply = Response::new(empty());
-            *reply.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-            reply
-        }
-    }
+    let Ok(text) = serde_json::to_string(value) else {
+        let mut reply = Response::new(empty());
+        *reply.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        return reply;
+    };
+    good("application/json", full(text + "\n"))
+}
+
+/// A body that is there already.
+pub fn full(text: String) -> Body {
+    Full::new(Bytes::from(text)).boxed_unsync()
 }
 
 pub fn empty() -> Body {

@@ -90,41 +90,54 @@ impl Post {
         message: Message,
         answers: Vec<Answer>,
     ) -> Result<Arc<Message>, Full> {
-        let message = Arc::new(message);
-        let written = {
-            let mut board = self.board.lock();
-            let waiting = message.time > now();
-            // A message takes the place of one that waits and has the same
-            // name, and a word that it is to go takes it away.
-            if matches!(message.event, Event::Message | Event::MessageDelete) {
-                for id in board.waiting(&message.topic, message.sequence()) {
-                    let topic = message.topic.clone();
-                    self.happen(&mut board, Record::Cancelled { topic, id });
-                }
-            }
-            if waiting {
-                board.has_room(&message.topic)?;
-            }
-            if message.expires.is_some() {
-                let record = Record::Written {
-                    message: message.clone(),
-                    answers,
-                    waiting,
-                };
-                if let Some(number) = self.happen(&mut board, record) {
-                    self.deliver(number, &message);
-                }
-            } else {
-                let number = board.count();
-                self.deliver(number, &message);
-            }
-            if waiting {
-                self.waits.notify_one();
-            }
-            self.journal.written()
-        };
-        written.wait().await;
+        let message = self.put(message, answers)?;
+        self.journal.written().wait().await;
         Ok(message)
+    }
+
+    fn put(&self, message: Message, answers: Vec<Answer>) -> Result<Arc<Message>, Full> {
+        let message = Arc::new(message);
+        let mut board = self.board.lock();
+        let written = self.write(&mut board, &message, answers);
+        drop(board);
+        written.map(|()| message)
+    }
+
+    fn write(
+        &self,
+        board: &mut Board,
+        message: &Arc<Message>,
+        answers: Vec<Answer>,
+    ) -> Result<(), Full> {
+        // A message takes the place of one that waits and has the same name,
+        // and a word that it is to go takes it away.
+        if matches!(message.event, Event::Message | Event::MessageDelete) {
+            for id in board.waiting(&message.topic, message.sequence()) {
+                let topic = message.topic.clone();
+                self.happen(board, Record::Cancelled { topic, id });
+            }
+        }
+        let waiting = message.time > now();
+        if waiting {
+            board.has_room(&message.topic)?;
+        }
+        let number = if message.expires.is_some() {
+            let record = Record::Written {
+                message: message.clone(),
+                answers,
+                waiting,
+            };
+            self.happen(board, record)
+        } else {
+            Some(board.count())
+        };
+        if let Some(number) = number {
+            self.deliver(number, message);
+        }
+        if waiting {
+            self.waits.notify_one();
+        }
+        Ok(())
     }
 
     /// Let `record` happen, on the board and in the file.

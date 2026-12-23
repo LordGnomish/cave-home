@@ -5,8 +5,9 @@ use super::accounts::{Accounts, AccountsError, SignIn};
 use super::limits::Limits;
 use super::post::{FILE_NAME, Post};
 use super::server::Server;
+use super::services::Speaker;
 use super::settings::Settings;
-use cave_home_hub::{Context, Event, EventOrigin, Home};
+use cave_home_hub::{Context, Event, EventOrigin, Home, Refused};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,12 +31,15 @@ pub enum NotifyError {
          make the folder writable for cave-home", path.display()
     )]
     Folder { path: PathBuf, reason: io::Error },
+    #[error("the messages of your home cannot start: {0}")]
+    Home(#[from] Refused),
 }
 
 /// The messages of a running home. They end with [`stop`](Self::stop), or
 /// when this is dropped.
 pub struct Notifications {
     server: Arc<Server>,
+    speaker: Arc<Speaker>,
     closing: watch::Sender<bool>,
     /// The one who answers phones, and those who look after the time.
     answering: JoinHandle<()>,
@@ -85,6 +89,13 @@ impl Notifications {
             });
             is_heard
         });
+        let speaker = Speaker::begin(
+            home,
+            post.clone(),
+            settings.address.clone(),
+            settings.people,
+            settings.no_repeats_within,
+        )?;
         let server = Arc::new(Server::new(
             settings.address,
             post.clone(),
@@ -99,6 +110,7 @@ impl Notifications {
         Ok(Self {
             answering: tokio::spawn(server.clone().run(listener)),
             server,
+            speaker,
             closing,
             tasks,
         })
@@ -125,6 +137,7 @@ impl Notifications {
 
     /// Stop, and wait until everything is on the disk.
     pub async fn stop(mut self) {
+        self.speaker.end();
         let _ = self.closing.send(true);
         let _ = (&mut self.answering).await;
         self.tasks.shutdown().await;

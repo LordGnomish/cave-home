@@ -439,12 +439,13 @@ async fn a_rule_asks_and_waits_for_the_answer() -> TestResult {
     assert_eq!(message["priority"], 4);
     let buttons = message["actions"].clone();
     assert_eq!(buttons[0]["label"], "Yes");
-    // A person is slower than the rule, which waits by now.
+    // A person is slower than the rule, which waits by now. The engine listens
+    // to every event for it.
     let waits = || {
         let listeners = hub.home.bus().async_listeners();
         listeners
             .iter()
-            .any(|(event, count)| event == PRESSED && *count > 0)
+            .any(|(event, count)| event == "*" && *count > 0)
     };
     within(async {
         while !waits() {

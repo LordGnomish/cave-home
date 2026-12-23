@@ -11,6 +11,7 @@ mod notifications;
 mod post;
 mod secrets;
 mod server;
+mod services;
 mod settings;
 mod times;
 mod yaml;

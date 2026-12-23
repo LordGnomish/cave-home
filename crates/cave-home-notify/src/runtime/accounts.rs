@@ -266,14 +266,14 @@ impl Accounts {
         let expected = self.names.get(name).and_then(hash_of);
         let given = password.to_owned();
         let compared = expected.clone();
-        let is_right = spawn_blocking(move || match compared {
-            Some(expected) => Argon2::default()
-                .verify_password(given.as_bytes(), expected.as_str())
-                .is_ok(),
-            None => {
+        let is_right = spawn_blocking(move || {
+            let Some(expected) = compared else {
                 let _ = hash(&given);
-                false
-            }
+                return false;
+            };
+            Argon2::default()
+                .verify_password(given.as_bytes(), expected.as_str())
+                .is_ok()
         });
         let is_right = is_right.await.unwrap_or(false);
         // The password may have been made anew meanwhile.

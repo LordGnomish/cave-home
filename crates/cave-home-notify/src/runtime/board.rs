@@ -125,9 +125,9 @@ impl Board {
                 answers,
                 waiting,
             } => {
-                let shelf = self.shelves.get_mut(&message.topic)?;
-                let mut kept = shelf.delivered.iter().chain(&shelf.waiting);
-                if kept.any(|kept| kept.message.id == message.id) {
+                let place = self.shelves.get_mut(&message.topic)?;
+                let mut there = place.delivered.iter().chain(&place.waiting);
+                if there.any(|kept| kept.message.id == message.id) {
                     return None;
                 }
                 let kept = Kept {
@@ -136,7 +136,7 @@ impl Board {
                     answers,
                 };
                 if waiting {
-                    shelf.waiting.push(kept);
+                    place.waiting.push(kept);
                     return None;
                 }
                 self.deliver(kept)
@@ -165,15 +165,15 @@ impl Board {
             self.secrets
                 .insert(answer.secret.clone(), answer.says.clone());
         }
-        let shelf = self.shelves.get_mut(&kept.message.topic)?;
-        shelf.bytes += kept.message.size();
-        shelf.delivered.push_back(kept);
+        let place = self.shelves.get_mut(&kept.message.topic)?;
+        place.bytes += kept.message.size();
+        place.delivered.push_back(kept);
         // The one that has just come stays, whatever its size.
-        while shelf.delivered.len() > 1
-            && (shelf.delivered.len() > self.room.messages || shelf.bytes > self.room.bytes)
+        while place.delivered.len() > 1
+            && (place.delivered.len() > self.room.messages || place.bytes > self.room.bytes)
         {
-            if let Some(old) = shelf.delivered.pop_front() {
-                shelf.bytes = shelf.bytes.saturating_sub(old.message.size());
+            if let Some(old) = place.delivered.pop_front() {
+                place.bytes = place.bytes.saturating_sub(old.message.size());
                 forget(&mut self.secrets, &old);
             }
         }
@@ -421,7 +421,7 @@ mod tests {
             ["b", "2", "3", "4"]
         );
         let mut long = message("a", "long", 10);
-        long.message = Some("x".repeat(999));
+        long.text = Some("x".repeat(999));
         write(&mut board, long);
         assert_eq!(
             ids(&board.since(&all, &Since::All, false, 50)),

@@ -205,7 +205,7 @@ impl Draft {
         let mut message = Message::new(id, Event::Message, &self.topic, now);
         if let Some(id) = self.poll_id {
             message.event = Event::PollRequest;
-            message.message = Some("New message".to_owned());
+            message.text = Some("New message".to_owned());
             message.poll_id = Some(id);
             return Ok(message);
         }
@@ -254,7 +254,7 @@ impl Draft {
         if text.len() > LONGEST_MESSAGE {
             return Err(Refusal::too_long());
         }
-        message.message = some(Some(text)).or_else(|| Some("triggered".to_owned()));
+        message.text = some(Some(text)).or_else(|| Some("triggered".to_owned()));
         Ok(message)
     }
 }

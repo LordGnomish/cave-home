@@ -48,8 +48,8 @@ pub struct Message {
     pub topic: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    #[serde(default, rename = "message", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     /// 1 to 5. None is 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
@@ -80,7 +80,7 @@ impl Message {
             event,
             topic: topic.to_owned(),
             title: None,
-            message: None,
+            text: None,
             priority: None,
             tags: Vec::new(),
             click: None,
@@ -109,7 +109,7 @@ impl Message {
             + self.topic.len()
             + text(&self.sequence_id)
             + text(&self.title)
-            + text(&self.message)
+            + text(&self.text)
             + self.tags.iter().map(String::len).sum::<usize>()
             + text(&self.click)
             + text(&self.icon)
@@ -133,7 +133,8 @@ pub struct Action {
     #[serde(default)]
     pub id: String,
     /// `view`, `http`, `broadcast` or `copy`.
-    pub action: String,
+    #[serde(rename = "action")]
+    pub kind: String,
     #[serde(default)]
     pub label: String,
     /// Whether the message goes away when the button has been pressed.
@@ -165,7 +166,7 @@ impl Action {
         };
         [
             &self.id,
-            &self.action,
+            &self.kind,
             &self.label,
             &self.url,
             &self.method,

@@ -15,7 +15,7 @@ use super::limits::Limits;
 use super::post::Post;
 use crate::{Access, RateLimiter, Topic};
 use connection::{Patient, Seat, Seats, device};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::http::request::Parts;
 use hyper::server::conn::http1;
@@ -254,7 +254,7 @@ impl Server {
             }
             Act::Listen(topics, form) => {
                 let topics = self.may_read(&caller, topics)?;
-                self.listen(request, topics, form, caller, sockets)
+                self.listen(request, &topics, form, caller, &sockets)
             }
         }
     }
@@ -266,10 +266,12 @@ impl Server {
         if requests.known() > self.limits.connections {
             requests.forget_rested(now);
         }
-        if requests.take(&key, now) {
+        let may = requests.take(&key, now);
+        let wait = requests.wait(&key, now);
+        drop(requests);
+        if may {
             Ok(())
         } else {
-            let wait = requests.wait(&key, now);
             Err(Refusal::too_many(42901, "too many requests", Some(wait)))
         }
     }
@@ -371,9 +373,4 @@ fn options() -> Reply {
     let any = header::HeaderValue::from_static("*, Authorization");
     headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, any);
     reply
-}
-
-/// A body that is there already.
-fn full(text: String) -> reply::Body {
-    Full::new(Bytes::from(text)).boxed_unsync()
 }

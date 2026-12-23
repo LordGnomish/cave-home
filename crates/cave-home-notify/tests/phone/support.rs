@@ -2,7 +2,7 @@
 //! What the tests share: a home whose messages a phone can read.
 
 use cave_home_hub::{Home, HomeConfig};
-use cave_home_notify::{Limits, Notifications, Settings};
+use cave_home_notify::{ACCOUNTS_FILE, Limits, Notifications, SIGN_IN_FILE, Settings};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use std::fs::Permissions;
@@ -10,6 +10,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -90,6 +91,10 @@ pub fn wide() -> Limits {
     }
 }
 
+/// The files with the sign-ins of the first hub, which the others begin with:
+/// a password takes its time on purpose, and there are many tests.
+static SIGN_INS: OnceLock<[String; 2]> = OnceLock::new();
+
 /// A running home with its messages.
 pub struct Hub {
     pub scratch: Scratch,
@@ -118,12 +123,23 @@ impl Hub {
         let address = listener.local_addr()?;
         let text = format!("address: http://{address}\n{settings}");
         scratch.write("notifications.yaml", &text)?;
+        let files = [ACCOUNTS_FILE, SIGN_IN_FILE];
+        if let Some(texts) = SIGN_INS.get() {
+            for (name, text) in files.iter().zip(texts) {
+                if !scratch.path().join(name).exists() {
+                    scratch.write(name, text)?;
+                }
+            }
+        }
         let settings = Settings::read(scratch.path())?.ok_or("no settings")?;
         let home = Home::start(HomeConfig {
             data_dir: scratch.path().to_owned(),
         })?;
         let notifications =
             Notifications::start(&home, scratch.path(), settings, listener, limits).await?;
+        if SIGN_INS.get().is_none() {
+            let _ = SIGN_INS.set([scratch.read(ACCOUNTS_FILE)?, scratch.read(SIGN_IN_FILE)?]);
+        }
         Ok(Self {
             scratch,
             home,

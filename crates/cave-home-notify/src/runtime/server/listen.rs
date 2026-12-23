@@ -2,12 +2,12 @@
 //! Reading messages, as they come and those from before
 //! (<https://docs.ntfy.sh/subscribe/api/>).
 
+use super::Server;
 use super::connection::Seat;
 use super::params::Params;
 use super::refusal::Refusal;
-use super::reply::{Reply, empty, good};
+use super::reply::{Reply, empty, full, good};
 use super::sign_in::Caller;
-use super::{Server, full};
 use crate::runtime::board::Since;
 use crate::runtime::message::{Event, Message};
 use crate::runtime::post::Listener;
@@ -84,7 +84,7 @@ impl Form {
                 format!("event: {event}\ndata: {}\n\n", json())
             }
             Self::Raw if message.event == Event::Message => {
-                let text = message.message.as_deref().unwrap_or_default();
+                let text = message.text.as_deref().unwrap_or_default();
                 text.replace(['\r', '\n'], " ") + "\n"
             }
             Self::Raw => "\n".to_owned(),
@@ -124,7 +124,7 @@ impl Filter {
         };
         !message.event.is_about_message()
             || is(&self.id, Some(&message.id))
-                && is(&self.message, message.message.as_deref())
+                && is(&self.message, message.text.as_deref())
                 && is(&self.title, message.title.as_deref())
                 && (self.priorities.is_empty()
                     || self.priorities.contains(&message.priority.unwrap_or(3)))
@@ -207,10 +207,10 @@ impl Server {
     pub(super) fn listen(
         self: &Arc<Self>,
         request: &mut Parts,
-        topics: Vec<String>,
+        topics: &[String],
         form: Form,
         caller: Caller,
-        sockets: Sockets,
+        sockets: &Sockets,
     ) -> Result<Reply, Refusal> {
         let key = match form {
             Form::WebSocket => Some(websocket_key(request)?),
@@ -228,7 +228,7 @@ impl Server {
             let text = "too many streams at the same time";
             Some(seat.ok_or_else(|| Refusal::too_many(42903, text, None))?)
         };
-        let (before, listener) = self.post.listen(&topics, &since, scheduled);
+        let (before, listener) = self.post.listen(topics, &since, scheduled);
         let mut before = VecDeque::from(before);
         let topics = topics.join(",");
         if !poll {

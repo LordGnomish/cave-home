@@ -32,9 +32,9 @@ pub fn checked(mut actions: Vec<Action>) -> Result<Vec<Action>, String> {
         return Err(format!("a message has at most {MOST} buttons"));
     }
     for action in &mut actions {
-        action.action = action.action.to_lowercase();
+        action.kind = action.kind.to_lowercase();
         action.method = action.method.to_uppercase();
-        let needed = match action.action.as_str() {
+        let needed = match action.kind.as_str() {
             "view" | "http" => Some(("url", &action.url)),
             "copy" => Some(("value", &action.value)),
             "broadcast" => None,
@@ -44,7 +44,7 @@ pub fn checked(mut actions: Vec<Action>) -> Result<Vec<Action>, String> {
             return Err("a button needs a label".to_owned());
         }
         if let Some((name, "")) = needed.map(|(name, value)| (name, value.as_str())) {
-            return Err(format!("a button `{}` needs `{name}`", action.action));
+            return Err(format!("a button `{}` needs `{name}`", action.kind));
         }
         if matches!(action.method.as_str(), "GET" | "HEAD") && !action.body.is_empty() {
             return Err(format!("a button with {} has no body", action.method));
@@ -91,12 +91,12 @@ fn part(text: &str) -> Result<(Part<'_>, bool, &str), String> {
         Some(value) if end > 0 => (Some(&text[..end]), value.trim_start()),
         _ => (None, text),
     };
-    let (value, behind) = match text.chars().next() {
-        Some(quote @ ('"' | '\'')) => quoted(&text[1..], quote)?,
-        _ => {
-            let end = text.find([',', ';']).unwrap_or(text.len());
-            (text[..end].trim_end().to_owned(), &text[end..])
-        }
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''));
+    let (value, behind) = if let Some(quote) = quote {
+        quoted(&text[1..], quote)?
+    } else {
+        let end = text.find([',', ';']).unwrap_or(text.len());
+        (text[..end].trim_end().to_owned(), &text[end..])
     };
     let is_last = !behind.starts_with(',');
     let after = behind.get(1..).unwrap_or_default();
@@ -128,8 +128,8 @@ fn put(action: &mut Action, place: usize, part: Part<'_>) -> Result<(), String> 
         (Some(name), _) => name,
         (None, 0) => "action",
         (None, 1) => "label",
-        (None, 2) if matches!(action.action.to_lowercase().as_str(), "view" | "http") => "url",
-        (None, 2) if action.action.eq_ignore_ascii_case("copy") => "value",
+        (None, 2) if matches!(action.kind.to_lowercase().as_str(), "view" | "http") => "url",
+        (None, 2) if action.kind.eq_ignore_ascii_case("copy") => "value",
         (None, _) => return Err(format!("`{value}` has no name")),
     };
     if let Some(header) = name.strip_prefix("headers.") {
@@ -141,7 +141,7 @@ fn put(action: &mut Action, place: usize, part: Part<'_>) -> Result<(), String> 
         return Ok(());
     }
     let field = match name.to_lowercase().as_str() {
-        "action" => &mut action.action,
+        "action" => &mut action.kind,
         "label" => &mut action.label,
         "url" => &mut action.url,
         "method" => &mut action.method,
@@ -181,7 +181,7 @@ mod tests {
                     headers.X-Room=garden, body='{\"minutes\": 5}'";
         let actions = from_text(text)?;
         assert_eq!(actions.len(), 2);
-        assert_eq!(actions[0].action, "view");
+        assert_eq!(actions[0].kind, "view");
         assert_eq!(actions[0].label, "Open the plan");
         assert_eq!(actions[0].url, "https://example.org/plan");
         assert!(actions[0].clear);
@@ -196,7 +196,7 @@ mod tests {
     fn quotes_keep_commas_and_themselves() -> TestResult {
         let text = r#"COPY, "Yes, \"now\"; please", value='a;b' ; broadcast, Go, extras.cmd=x"#;
         let actions = from_text(text)?;
-        assert_eq!(actions[0].action, "copy");
+        assert_eq!(actions[0].kind, "copy");
         assert_eq!(actions[0].label, "Yes, \"now\"; please");
         assert_eq!(actions[0].value, "a;b");
         assert_eq!(actions[1].extras["cmd"], "x");
