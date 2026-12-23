@@ -138,9 +138,29 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     assert!(!printed.contains("did not end in time"), "{printed}");
     assert!(!printed.contains(DIGITS), "{printed}");
 
+    // The file with the key is lost, and somebody has a copy.
+    let key = folder.join(FILE_NAME);
+    let copy = fs::read(&key)?;
+    fs::remove_file(&key)?;
+    let mut home = Program::run(folder, &[]).await?;
+    let line = "your home has a new key for its Matter devices";
+    if home.said(line).is_err() {
+        home.wait_for(line).await?;
+    }
+    home.stop().await?;
+    fs::write(&key, copy)?;
+
     lamp.set(at(1, 6, 0), Value::Bool(false)).await;
     door_is_open(&lamp, false).await;
+    let without_power = lamp.stop().await?;
     let home = Program::run(folder, &[]).await?;
+    let known = does(folder, &["matter", "devices"])?;
+    assert!(
+        known.contains("Example Lamp — cannot be reached"),
+        "{known}"
+    );
+    assert!(known.contains(LAMP), "{known}");
+    let lamp = Device::start(without_power, &network).await?;
     is_so("it is there again", || {
         let known = does(folder, &["matter", "devices"])?;
         Ok(known.contains(LAMP) && !known.contains("cannot be reached"))
