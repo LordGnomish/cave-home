@@ -97,6 +97,9 @@ fn reported(domain: Domain, state: &State) -> EntityState {
     let mut shown = EntityState::on_off(&state.state);
     let attribute = |name: &str| state.attributes.get(name);
     let number = |name: &str| attribute(name).and_then(Value::as_f64);
+    if let Some(class) = attribute("device_class").and_then(Value::as_str) {
+        shown = shown.with_string("device_class", class);
+    }
     let (name, value) = match domain {
         Domain::Cover => ("position", number("current_position")),
         Domain::Climate => ("current_temperature", number("current_temperature")),

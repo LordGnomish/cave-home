@@ -11,6 +11,7 @@
 
 use crate::area::{Domain, Entity};
 use crate::label::{Lang, Phrase};
+use crate::words::{self, Words};
 
 /// A raw device reading as the rest of cave-home reports it. Deliberately
 /// loose (a string state + named numeric/string attributes) so any backend can
@@ -22,7 +23,8 @@ pub struct EntityState {
     pub state: String,
     /// Named numeric attributes (brightness 0..=255, temperature, position %, …).
     pub numbers: Vec<(String, f64)>,
-    /// Named string attributes (unit of measurement, hvac action, …).
+    /// Named string attributes (`unit`; `device_class` for what a sensor means
+    /// by on and off, …).
     pub strings: Vec<(String, String)>,
     /// Whether the device is currently reachable.
     pub available: bool,
@@ -99,12 +101,17 @@ impl EntityState {
     /// not answer.
     pub(crate) fn has_state(&self) -> bool {
         let nothing = ["", "unknown", "unavailable"];
-        !nothing.contains(&self.state.to_ascii_lowercase().as_str())
+        !nothing.contains(&self.token().as_str())
+    }
+
+    /// The state token in small letters.
+    fn token(&self) -> String {
+        self.state.to_ascii_lowercase()
     }
 
     fn is_truthy(&self) -> bool {
         matches!(
-            self.state.to_ascii_lowercase().as_str(),
+            self.token().as_str(),
             "on" | "open" | "unlocked" | "playing" | "home" | "detected" | "true"
         )
     }
@@ -237,7 +244,12 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
 fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool, Vec<Action>) {
     match domain {
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
-            let on = state.is_truthy();
+            let on = if domain == Domain::MediaPlayer {
+                // One that is paused is on (Home Assistant, state_active.ts).
+                !["off", "standby"].contains(&&*state.token())
+            } else {
+                state.is_truthy()
+            };
             let status = if on {
                 Phrase::On.text(lang).to_string()
             } else {
@@ -251,36 +263,14 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             (status, on, vec![Action { kind: action }])
         }
         Domain::Lock => {
-            let locked = state.state.eq_ignore_ascii_case("locked");
-            let status = if locked {
-                Phrase::Locked.text(lang).to_string()
-            } else {
-                Phrase::Unlocked.text(lang).to_string()
-            };
-            let action = if locked {
-                ActionKind::Unlock
-            } else {
-                ActionKind::Lock
-            };
+            let (status, offers) = lock(&state.token(), lang);
+            let actions = offers.iter().map(|&kind| Action { kind }).collect();
             // A lock counts as "active" (drawing attention) when it is *open*.
-            (status, !locked, vec![Action { kind: action }])
+            (status.to_string(), state.token() != "locked", actions)
         }
         Domain::Cover => {
-            // Prefer an explicit position attribute (0 closed .. 100 open).
-            let open = state
-                .number("position")
-                .map_or_else(|| state.is_truthy(), |p| p > 0.0);
-            let status = if open {
-                Phrase::Open.text(lang).to_string()
-            } else {
-                Phrase::Closed.text(lang).to_string()
-            };
-            let action = if open {
-                ActionKind::Close
-            } else {
-                ActionKind::Open
-            };
-            (status, open, vec![Action { kind: action }])
+            let (status, open, action) = cover(state, lang);
+            (status.to_string(), open, vec![Action { kind: action }])
         }
         Domain::Climate => {
             // Show the current room temperature, not the mode token.
@@ -308,12 +298,9 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         }
         Domain::BinarySensor => {
             let detected = state.is_truthy();
-            let status = if detected {
-                Phrase::Open.text(lang).to_string()
-            } else {
-                Phrase::Closed.text(lang).to_string()
-            };
-            (status, detected, Vec::new())
+            let [on, off] = on_and_off(state.text("device_class"), lang);
+            let status = if detected { on } else { off };
+            (status.to_string(), detected, Vec::new())
         }
         Domain::Camera => {
             // Cameras render a live thumbnail; the status line is just "On".
@@ -326,6 +313,67 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 kind: ActionKind::Run,
             }],
         ),
+    }
+}
+
+/// What a lock in the state `token` says, and what it can be asked for.
+///
+/// As in Home Assistant (frontend, src/data/lock.ts): nothing while it is on
+/// its way, and otherwise whatever it is not already.
+fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
+    use ActionKind::{Lock, Unlock};
+    match token {
+        "locked" => (Phrase::Locked.text(lang), &[Unlock]),
+        "locking" => (words::LOCKING.text(lang), &[]),
+        "unlocking" => (words::UNLOCKING.text(lang), &[]),
+        "opening" => (words::OPENING.text(lang), &[]),
+        "open" => (Phrase::Open.text(lang), &[Lock, Unlock]),
+        "jammed" => (words::JAMMED.text(lang), &[Lock, Unlock]),
+        // A state without a word is never "Locked".
+        _ => (Phrase::Unlocked.text(lang), &[Lock]),
+    }
+}
+
+/// What a door or a blind says, whether it counts as open, and what it can be
+/// asked for.
+///
+/// The state says whether it moves, and the position (0 closed .. 100 open) how
+/// far it is open. Only `closed` is closed, as in Home Assistant (frontend,
+/// `state_active.ts`), and what moves can be sent back.
+fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, ActionKind) {
+    let token = state.token();
+    let open = state
+        .number("position")
+        .map_or(token != "closed", |position| position > 0.0);
+    match (&*token, open) {
+        ("opening", _) => (words::OPENING.text(lang), true, ActionKind::Close),
+        ("closing", _) => (words::CLOSING.text(lang), true, ActionKind::Open),
+        (_, true) => (Phrase::Open.text(lang), true, ActionKind::Close),
+        (_, false) => (Phrase::Closed.text(lang), false, ActionKind::Open),
+    }
+}
+
+/// What a sensor calls `on` and `off`, in this order.
+///
+/// That depends on its class: a window is open, a battery that is `on` is
+/// nearly empty, and safety that is `on` is danger. The classes and what they
+/// mean are those of Home Assistant 2026.5.2
+/// (`homeassistant/components/binary_sensor/strings.json`); the words are
+/// ours, and fewer.
+fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
+    let phrases = |pair: [Phrase; 2]| pair.map(|phrase| phrase.text(lang));
+    let words = |pair: [Words; 2]| pair.map(|words| words.text(lang));
+    match class.unwrap_or_default() {
+        "door" | "garage_door" | "opening" | "window" => phrases([Phrase::Open, Phrase::Closed]),
+        "lock" => phrases([Phrase::Unlocked, Phrase::Locked]),
+        "carbon_monoxide" | "cold" | "gas" | "heat" | "light" | "moisture" | "motion"
+        | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper" | "vibration" => {
+            words([words::DETECTED, words::NOTHING_DETECTED])
+        }
+        "battery" => words([words::NEARLY_EMPTY, words::GOOD]),
+        "safety" => words([words::NOT_SAFE, words::SAFE]),
+        "presence" => words([words::AT_HOME, words::AWAY]),
+        _ => phrases([Phrase::On, Phrase::Off]),
     }
 }
 
@@ -494,8 +542,8 @@ mod tests {
     }
 
     /// Home Assistant, frontend 20260429.4: everything but `closed` is active
-    /// (src/common/entity/state_active.ts), and what moves can be sent back
-    /// (src/data/cover.ts, `canOpen` and `canClose`).
+    /// (`src/common/entity/state_active.ts`), and what moves can be sent back
+    /// (`src/data/cover.ts`: `canOpen`, `canClose`).
     #[test]
     fn a_cover_that_moves_is_not_closed() {
         for position in [None, Some(0.0), Some(40.0), Some(100.0)] {
@@ -537,7 +585,7 @@ mod tests {
         }
     }
 
-    /// Home Assistant, frontend 20260429.4, state_active.ts: a player that is
+    /// Home Assistant, frontend 20260429.4, `state_active.ts`: a player that is
     /// paused is on.
     #[test]
     fn a_player_is_off_when_it_says_so() {
@@ -565,8 +613,8 @@ mod tests {
     }
 
     /// Every class of Home Assistant 2026.5.2
-    /// (homeassistant/components/binary_sensor/__init__.py), and what `on` and
-    /// `off` mean there (strings.json next to it).
+    /// (`homeassistant/components/binary_sensor/__init__.py`), and what `on` and
+    /// `off` mean there (`strings.json` next to it).
     #[test]
     fn a_sensor_that_is_on_or_off_says_what_that_means() {
         for (classes, on, off) in [

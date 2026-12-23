@@ -38,6 +38,7 @@ type Row = (
     Option<&'static str>,
 );
 
+/// The devices that can be asked for something.
 fn reports() -> Vec<Row> {
     let nothing = || json!({});
     vec![
@@ -92,6 +93,34 @@ fn reports() -> Vec<Row> {
         ("lock", "locking", nothing(), Some("Locking"), None),
         // Two buttons; this is the first one.
         ("lock", "jammed", nothing(), Some("Jammed"), Some("lock")),
+        (
+            "media_player",
+            "playing",
+            nothing(),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "media_player",
+            "paused",
+            nothing(),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "scene",
+            "2026-12-23T18:00:00+00:00",
+            nothing(),
+            None,
+            Some("run"),
+        ),
+    ]
+}
+
+/// The devices that only say something, and those that say nothing.
+fn measured() -> Vec<Row> {
+    let nothing = || json!({});
+    vec![
         (
             "climate",
             "heat",
@@ -149,27 +178,6 @@ fn reports() -> Vec<Row> {
         ("binary_sensor", "on", nothing(), Some("On"), None),
         ("binary_sensor", "off", nothing(), Some("Off"), None),
         ("camera", "streaming", nothing(), Some("On"), None),
-        (
-            "media_player",
-            "playing",
-            nothing(),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        (
-            "media_player",
-            "paused",
-            nothing(),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        (
-            "scene",
-            "2026-12-23T18:00:00+00:00",
-            nothing(),
-            None,
-            Some("run"),
-        ),
         // What has reported nothing it could show, and what does not answer.
         ("light", "unknown", nothing(), Some("Not responding"), None),
         (
@@ -187,7 +195,8 @@ fn reports() -> Vec<Row> {
 async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    let rows = reports();
+    let mut rows = reports();
+    rows.extend(measured());
     let mut ids = Vec::new();
     for (number, (domain, state, attributes, ..)) in rows.iter().enumerate() {
         let name = format!("Thing {number}");

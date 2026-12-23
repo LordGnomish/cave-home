@@ -80,8 +80,10 @@ These conventions apply across all locales:
 
 Proposed 2026-12-23, together with the first page of the Portal. The
 same texts are in `crates/cave-home-portal/src/words.rs`; a test compares
-the two. The short words of a tile ("On", "Turn off", "Not responding", …)
-are in `crates/cave-home-portal/src/label.rs`.
+the two. The short words of a tile that several kinds of device share ("On",
+"Open", "Turn off", "Not responding", …) are in
+`crates/cave-home-portal/src/label.rs`. What a sensor calls on and off is up to
+its class in Home Assistant; one without a class here is "On" or "Off".
 
 `{}` is the place for a value.
 
@@ -91,6 +93,19 @@ are in `crates/cave-home-portal/src/label.rs`.
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
+| … it is closing | Kapanıyor | Closing | Schließt sich |
+| Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |
+| … it is unlocking | Kilidi açılıyor | Unlocking | Wird entriegelt |
+| … it is stuck | Sıkıştı | Jammed | Klemmt |
+| Sensor for smoke, water, motion and the like: there is some | Algılandı | Detected | Erkannt |
+| … there is none | Algılanmadı | Nothing detected | Nichts erkannt |
+| Sensor for a battery: change it soon | Bitmek üzere | Nearly empty | Fast leer |
+| … it is fine | İyi | Good | Gut |
+| Sensor for danger: there is some | Güvenli değil | Not safe | Nicht sicher |
+| … there is none | Güvenli | Safe | Sicher |
+| Sensor for a person: at home | Evde | At home | Zuhause |
+| … not at home | Dışarıda | Away | Unterwegs |
 | Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |

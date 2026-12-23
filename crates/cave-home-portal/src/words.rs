@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the pages say, in English, German and Turkish.
 //!
-//! [`crate::label::Phrase`] has the short words of a tile. Here is the rest:
-//! headings, how the first device gets in, the sign-in, what to do when
-//! something does not work. docs/ui-language.md is the source for both; its
+//! [`crate::label::Phrase`] has the short words of a tile that several kinds of
+//! device share. Here is the rest: what only a lock or a sensor says, headings,
+//! how the first device gets in, the sign-in, what to do when something does
+//! not work. docs/ui-language.md is the source for both; its
 //! table "Words on the pages of the Portal" has every text of [`ALL`], and a
 //! test compares the two.
 //!
@@ -63,6 +64,97 @@ pub const ROOM_WITHOUT_NAME: Words = Words {
     en: "Room without a name",
     de: "Raum ohne Namen",
     tr: "Adsız oda",
+};
+
+/// A door or a blind on its way.
+pub const OPENING: Words = Words {
+    en: "Opening",
+    de: "Öffnet sich",
+    tr: "Açılıyor",
+};
+
+/// The other way.
+pub const CLOSING: Words = Words {
+    en: "Closing",
+    de: "Schließt sich",
+    tr: "Kapanıyor",
+};
+
+/// A lock on its way.
+pub const LOCKING: Words = Words {
+    en: "Locking",
+    de: "Wird verriegelt",
+    tr: "Kilitleniyor",
+};
+
+/// The other way.
+pub const UNLOCKING: Words = Words {
+    en: "Unlocking",
+    de: "Wird entriegelt",
+    tr: "Kilidi açılıyor",
+};
+
+/// A lock that is stuck.
+pub const JAMMED: Words = Words {
+    en: "Jammed",
+    de: "Klemmt",
+    tr: "Sıkıştı",
+};
+
+/// A sensor for smoke, water, motion and the like has noticed some.
+pub const DETECTED: Words = Words {
+    en: "Detected",
+    de: "Erkannt",
+    tr: "Algılandı",
+};
+
+/// It has not.
+pub const NOTHING_DETECTED: Words = Words {
+    en: "Nothing detected",
+    de: "Nichts erkannt",
+    tr: "Algılanmadı",
+};
+
+/// A battery that has to be changed soon.
+pub const NEARLY_EMPTY: Words = Words {
+    en: "Nearly empty",
+    de: "Fast leer",
+    tr: "Bitmek üzere",
+};
+
+/// A battery that has not.
+pub const GOOD: Words = Words {
+    en: "Good",
+    de: "Gut",
+    tr: "İyi",
+};
+
+/// A sensor for danger has noticed some.
+pub const NOT_SAFE: Words = Words {
+    en: "Not safe",
+    de: "Nicht sicher",
+    tr: "Güvenli değil",
+};
+
+/// It has not.
+pub const SAFE: Words = Words {
+    en: "Safe",
+    de: "Sicher",
+    tr: "Güvenli",
+};
+
+/// A sensor for whether somebody is there.
+pub const AT_HOME: Words = Words {
+    en: "At home",
+    de: "Zuhause",
+    tr: "Evde",
+};
+
+/// Nobody is.
+pub const AWAY: Words = Words {
+    en: "Away",
+    de: "Unterwegs",
+    tr: "Dışarıda",
 };
 
 /// What to try when a device on mains power does not answer.
@@ -281,6 +373,19 @@ pub const ALL: &[Words] = &[
     ROOMS,
     DEVICE_WITHOUT_NAME,
     ROOM_WITHOUT_NAME,
+    OPENING,
+    CLOSING,
+    LOCKING,
+    UNLOCKING,
+    JAMMED,
+    DETECTED,
+    NOTHING_DETECTED,
+    NEARLY_EMPTY,
+    GOOD,
+    NOT_SAFE,
+    SAFE,
+    AT_HOME,
+    AWAY,
     CHECK_POWER,
     CHECK_BATTERY,
     FIRST_DEVICE,
