@@ -81,6 +81,14 @@ impl Adapter for Announced {
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Settings> {
         let written = reading.section("mqtt", settings);
+        // Who says no means it, also next to a slip.
+        let says_no = |node: &Node| {
+            let wish = node.field("discovery").map(Node::to_bool);
+            matches!(wish, Some(Ok(false)))
+        };
+        if reading.is_in_doubt("mqtt") && reading.whatever_counts("mqtt").iter().any(says_no) {
+            return None;
+        }
         // A home without the section has them all the same.
         let (is_wanted, settings) = written.unwrap_or_else(|| (true, Settings::default()));
         is_wanted.then_some(settings)
@@ -425,6 +433,20 @@ mod tests {
             let (prefix, told) = read(text)?;
             assert_eq!(prefix.as_deref(), Some("homeassistant"), "{text}");
             assert!(told.iter().any(|line| line.contains(about)), "{told:?}");
+        }
+        Ok(())
+    }
+
+    /// A slip next to it does not take the wish away.
+    #[test]
+    fn who_says_no_means_it_next_to_a_slip() -> TestResult {
+        for (text, is_there) in [
+            ("mqtt: {discovery: false, discovery_prefix: a/#}\n", false),
+            ("mqtt: {discovery: off, port: 1883, colour: red}\n", false),
+            ("mqtt: {discovery: true, discovery_prefix: a/#}\n", true),
+            ("mqtt: {discovery: [false], discovery_prefix: a}\n", true),
+        ] {
+            assert_eq!(read(text)?.0.is_some(), is_there, "{text}");
         }
         Ok(())
     }

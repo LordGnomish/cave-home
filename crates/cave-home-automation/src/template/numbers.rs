@@ -176,7 +176,12 @@ fn numbers(
     names: [&str; 2],
 ) -> Result<[f64; 3], Error> {
     let number = |value: &Value| {
-        real(value).ok_or_else(|| error(format!("`{function}` needs numbers, not {value:?}")))
+        real(value).ok_or_else(|| {
+            let kind = value.kind();
+            error(format!(
+                "`{function}` needs numbers, and not a {kind} like this"
+            ))
+        })
     };
     Ok([
         number(value)?,

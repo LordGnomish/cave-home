@@ -2,7 +2,7 @@
 //! Inverters, meters and batteries in the running home (ADR-035).
 //!
 //! ```no_run
-//! use cave_home_energy::Address;
+//! use cave_home_energy::{Address, Pace};
 //! use cave_home_hub::{Home, HomeConfig};
 //! use cave_home_solar_forecast::Site;
 //! use cave_home_solar_sunspec::home::{Place, SunSpec, SunSpecConfig};
@@ -15,6 +15,7 @@
 //!     places: vec![Place {
 //!         address: Address::read("192.0.2.10", PORT)?,
 //!         units: vec![1, 240],
+//!         pace: Pace::default(),
 //!     }],
 //!     site: Some(Site::new(52.5, 13.4)?),
 //!     ..SunSpecConfig::default()
@@ -98,6 +99,8 @@ pub struct Place {
     /// The numbers of the devices behind this address. Most inverters are 1;
     /// some have their meter behind a number of its own.
     pub units: Vec<u8>,
+    /// How often they are asked.
+    pub pace: Pace,
 }
 
 /// The settings of the adapter.
@@ -107,7 +110,6 @@ pub struct SunSpecConfig {
     /// Where the house is, to know when it is night there.
     pub site: Option<Site>,
     pub language: Lang,
-    pub pace: Pace,
 }
 
 /// Why the adapter has not started.
@@ -148,13 +150,13 @@ impl SunSpec {
                 let units = place.units.into_iter().map(Unit::new).collect();
                 let station = Station {
                     number,
-                    client: Client::new(place.address, config.pace),
+                    client: Client::new(place.address, place.pace),
                     board: Board::new(home.clone(), PLATFORM),
                     site: config.site,
                     language: config.language,
                     owners: owners.clone(),
                 };
-                runtime.spawn(station.run(units, config.pace, stopped.clone()))
+                runtime.spawn(station.run(units, place.pace, stopped.clone()))
             })
             .collect();
         Ok(Self { stop, running })
@@ -389,12 +391,14 @@ impl Station {
             Trouble::Away => tracing::warn!(
                 target: LOG,
                 "the inverter at {address}, device {number}, does not answer — check that it has \
-                 power and that `Modbus TCP` is switched on in its settings"
+                 power and that `Modbus TCP` is switched on in its settings; \
+                 for some makers `units` or `port` is another number"
             ),
             Trouble::Unknown => tracing::warn!(
                 target: LOG,
                 "the inverter at {address}, device {number}, does not say what your home \
-                 understands — switch on `SunSpec` in its settings"
+                 understands — switch on `SunSpec` in its settings; for some makers `units` is another \
+                 number"
             ),
         }
         Ok(())

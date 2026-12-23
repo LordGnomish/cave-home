@@ -537,7 +537,22 @@ impl<'t> Sizes<'t> {
             _ => None,
         };
         let from = sets.map_or_else(|| usize::from(tag.is_some()), |place| place + 1);
-        let size = self.size(&tokens[from..]);
+        let (value, condition) = match tag.map(|token| token.text) {
+            Some("for") => {
+                let is_if = |token: &Token<'_>| token.depth == 0 && token.is_name("if");
+                let end = tokens[from..].iter().position(is_if);
+                tokens[from..].split_at(end.unwrap_or(tokens.len() - from))
+            }
+            _ => (&tokens[from..], &tokens[..0]),
+        };
+        let mut size = self.size(value);
+        if let Some(place) = sets {
+            for name in tokens[1..place].iter().filter(|t| t.kind == Kind::Name) {
+                self.names.insert(name.text, size);
+            }
+        }
+        // It knows the names the loop gives.
+        size.0 = size.0.plus(self.size(condition).0);
         self.total = self.total.plus(size.0);
         let is_sorted = tokens.iter().any(|token| SORTERS.contains(&token.text));
         let known = self.largest;
@@ -547,11 +562,6 @@ impl<'t> Sizes<'t> {
             own: known.own.max(new.own),
             grown: known.grown.max(new.grown),
         };
-        if let Some(place) = sets {
-            for name in tokens[1..place].iter().filter(|t| t.kind == Kind::Name) {
-                self.names.insert(name.text, size);
-            }
-        }
     }
 
     /// How large what `tokens` say can become, and whether there can be a list
@@ -562,6 +572,7 @@ impl<'t> Sizes<'t> {
         // The places at which something is joined to a text, by their depth: one
         // that is inside another one is written out again there.
         let mut joined = BTreeSet::new();
+        let mut brackets = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|place| tokens.get(place));
             let next = tokens.get(index + 1);
@@ -607,8 +618,18 @@ impl<'t> Sizes<'t> {
                 Kind::Sign('~') => {
                     joined.insert(token.depth);
                 }
-                // And not a part of something: `value[0]`.
-                Kind::Sign('[' | '{') => has_list |= before.is_none_or(|token| !ends(token)),
+                Kind::Sign(':') if brackets.last() == Some(&'[') => {
+                    // `value[1:]` is a part of it, and one more of them.
+                    size.copies = size.copies.saturating_add(1);
+                }
+                Kind::Sign(sign @ ('[' | '{' | '(')) => {
+                    brackets.push(sign);
+                    // And not a part of something: `value[0]`.
+                    has_list |= sign != '(' && before.is_none_or(|token| !ends(token));
+                }
+                Kind::Sign(']' | '}' | ')') => {
+                    brackets.pop();
+                }
                 Kind::Sign(_) => {}
             }
         }

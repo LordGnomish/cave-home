@@ -24,7 +24,10 @@ mod by_hand;
 mod configuration;
 mod criterion;
 mod esphome;
+mod helpers;
 mod log;
+#[path = "../ports/mod.rs"]
+mod ports;
 mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]
@@ -33,3 +36,4 @@ mod stop;
 mod support;
 mod tasmota;
 mod wire;
+mod zigbee;

@@ -8,9 +8,11 @@
 //! that somebody reads.
 
 use super::answer::{Answer, answer, goes_on};
-use super::limits::{LARGEST_BODY, LARGEST_HEAD, TIME_FOR_A_BODY, TIME_FOR_A_HEAD};
+use super::crowd::Caller;
+use super::guests::Guest;
+use super::limits::{LARGEST_BODY, LARGEST_HEAD, SMALL, TIME_FOR_A_BODY, TIME_FOR_A_HEAD};
 use super::patience::Patient;
-use super::watch::Watch;
+use super::watch::{Reader, Watch};
 use super::who::{Here, Refusal};
 use super::{Port, flips};
 use crate::apirest;
@@ -28,18 +30,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::timeout;
 
-/// How far a connection has come.
-#[derive(Default)]
-struct Progress {
-    /// All of the request is there, or enough of it to refuse it.
-    has_asked: AtomicBool,
-    /// The answer is a watch.
-    is_watched: AtomicBool,
-}
-
 impl Port {
-    /// Talk to whoever has connected to this computer at `address`.
-    pub(super) async fn talk_to<T>(&self, stream: T, address: SocketAddr)
+    /// Talk to `caller`, who has connected to this computer at `address`.
+    pub(super) async fn talk_to<T>(&self, stream: T, address: SocketAddr, caller: &Caller)
     where
         T: AsyncRead + AsyncWrite + Unpin,
     {
@@ -58,23 +51,22 @@ impl Port {
                     agreed = agreed => agreed,
                 };
                 if let Ok(Ok(stream)) = stream {
-                    self.answer_over(stream, &here).await;
+                    self.answer_over(stream, &here, caller).await;
                 }
             }
-            _ => self.answer_over(stream, &here).await,
+            _ => self.answer_over(stream, &here, caller).await,
         }
     }
 
     /// Answer the request that comes over `stream`, which has arrived `here`.
-    async fn answer_over<T>(&self, stream: T, here: &Here<'_>)
+    async fn answer_over<T>(&self, stream: T, here: &Here<'_>, caller: &Caller)
     where
         T: AsyncRead + AsyncWrite + Unpin,
     {
-        let progress = Progress::default();
         let answers = service_fn(|request| async {
-            Ok::<_, Infallible>(self.answer(request, here, &progress).await)
+            Ok::<_, Infallible>(self.answer(request, here, caller).await)
         });
-        let patient = Patient::new(stream, &progress.is_watched, self.closing.clone());
+        let patient = Patient::new(stream, caller, self.closing.clone());
         let mut http = http1::Builder::new();
         http.timer(TokioTimer::new())
             .header_read_timeout(TIME_FOR_A_HEAD)
@@ -87,38 +79,114 @@ impl Port {
         let _ = until_it_ends(
             http.serve_connection(TokioIo::new(patient), answers),
             flips(&self.closing),
-            &progress.has_asked,
+            &caller.has_asked,
         )
         .await;
     }
 
     /// The answer to `request`. Nobody waits for the registry while anything is
     /// on its way.
-    async fn answer(
+    async fn answer(&self, request: Request<Incoming>, here: &Here<'_>, caller: &Caller) -> Answer {
+        caller.has_begun.store(true, Ordering::Relaxed);
+        let arrived = self.arrived(request, here, caller).await;
+        caller.has_asked.store(true, Ordering::Relaxed);
+        let done = match arrived {
+            Ok(arrived) => self.carry_out(arrived, caller).await,
+            Err(refusal) => Err(refusal),
+        };
+        done.unwrap_or_else(Answer::from)
+    }
+
+    /// Do what `caller` has asked for, or say why not.
+    async fn carry_out(&self, arrived: Arrived, caller: &Caller) -> Result<Answer, Refusal> {
+        let Arrived { request, _counts } = arrived;
+        let not_now = |why| Err(Refusal::new(StatusCode::TOO_MANY_REQUESTS, why));
+        if caller.has_left.load(Ordering::Relaxed) {
+            return not_now("your home had no time for this for too long, and nothing was done");
+        }
+        if let Some(watch) = Watch::asked_for(&request, &self.registry, &self.closing) {
+            let Some(place) = self.watches.welcome(caller.from) else {
+                return not_now("too many programs watch your home at the moment: try again soon");
+            };
+            let reader = Reader {
+                from: caller.from,
+                answers: self.answers.clone(),
+            };
+            return Ok(match watch.begins(place, reader).await {
+                Ok(watch) => {
+                    caller.is_watched.store(true, Ordering::Relaxed);
+                    goes_on(watch)
+                }
+                Err(status) => answer(apirest::status_response(&status), None),
+            });
+        }
+        let is_read_only = matches!(&*request.method, "GET" | "HEAD");
+        let mut registry = self.registry.lock().await;
+        // Nothing large is made while there is no room for the answer. That
+        // takes about as much as the objects themselves, or less.
+        let size = match &*request.method {
+            "POST" => request.body.len(),
+            _ => apirest::weight_of_objects(&registry, &request).max(request.body.len()),
+        };
+        let is_room = if is_read_only {
+            self.answers.have(caller.from, size)
+        } else {
+            // It is told in any case what has changed.
+            !self.answers.have_no_more_for(caller.from)
+        };
+        if size > SMALL && !is_room {
+            return not_now(NO_ROOM);
+        }
+        let response = apirest::handle(&mut registry, &request);
+        // Nobody else makes an answer in the meantime.
+        let guest = match response.body.len() {
+            0..=SMALL => None,
+            size if is_read_only => match self.answers.take(caller.from, size) {
+                Some(guest) => Some(guest),
+                None => return not_now(NO_ROOM),
+            },
+            size => Some(self.answers.take_anyway(caller.from, size)),
+        };
+        drop(registry);
+        Ok(answer(response, guest))
+    }
+
+    /// `request` when all of it is there, if it can be carried out `here`.
+    async fn arrived(
         &self,
         request: Request<Incoming>,
         here: &Here<'_>,
-        progress: &Progress,
-    ) -> Answer {
-        let arrived = arrived(request, here).await;
-        progress.has_asked.store(true, Ordering::Relaxed);
-        let request = match arrived {
-            Ok(request) => request,
-            Err(refusal) => return refusal.into(),
+        caller: &Caller,
+    ) -> Result<Arrived, Refusal> {
+        let (head, body) = request.into_parts();
+        here.check(&head, !body.is_end_stream())?;
+        let request = HttpRequest::new(&head, Vec::new()).ok_or_else(|| {
+            let why = "nothing here has a path like that";
+            Refusal::new(StatusCode::BAD_REQUEST, why)
+        })?;
+        let room = |size| {
+            let guest = self.bodies.take(caller.from, size);
+            guest.ok_or_else(|| Refusal::new(StatusCode::TOO_MANY_REQUESTS, NO_ROOM))
         };
-        if let Some(watch) = Watch::asked_for(&request, &self.registry, &self.closing) {
-            let Ok(place) = self.watches.clone().try_acquire_owned() else {
-                let why = "too many programs watch your home at the moment: try again soon";
-                return Refusal::new(StatusCode::TOO_MANY_REQUESTS, why).into();
-            };
-            progress.is_watched.store(true, Ordering::Relaxed);
-            return goes_on(watch.at(place));
-        }
-        let mut registry = self.registry.lock().await;
-        let response = apirest::handle(&mut registry, &request);
-        drop(registry);
-        answer(response)
+        let body = timeout(TIME_FOR_A_BODY, whole(body, room)).await;
+        let (body, counts) = body.unwrap_or_else(|_| {
+            let why = "the rest of this request did not come in time";
+            Err(Refusal::new(StatusCode::REQUEST_TIMEOUT, why))
+        })?;
+        Ok(Arrived {
+            request: HttpRequest { body, ..request },
+            _counts: counts,
+        })
     }
+}
+
+const NO_ROOM: &str = "your home has no room for something so large at the moment: try again soon";
+
+/// A request that is there.
+struct Arrived {
+    request: HttpRequest,
+    /// The bytes of its body count until it has been carried out.
+    _counts: Option<Guest>,
 }
 
 /// Go on with `connection` to its end. When the port `closes`, whoever has not
@@ -141,24 +209,12 @@ async fn until_it_ends<C: Future>(
     }
 }
 
-/// `request` when all of it is there, if it can be carried out `here`.
-async fn arrived(request: Request<Incoming>, here: &Here<'_>) -> Result<HttpRequest, Refusal> {
-    let (head, body) = request.into_parts();
-    here.check(&head, !body.is_end_stream())?;
-    let request = HttpRequest::new(&head, Vec::new()).ok_or_else(|| {
-        let why = "nothing here has a path like that";
-        Refusal::new(StatusCode::BAD_REQUEST, why)
-    })?;
-    let body = timeout(TIME_FOR_A_BODY, whole(body)).await;
-    let body = body.unwrap_or_else(|_| {
-        let why = "the rest of this request did not come in time";
-        Err(Refusal::new(StatusCode::REQUEST_TIMEOUT, why))
-    })?;
-    Ok(HttpRequest { body, ..request })
-}
-
-/// All of `body`.
-async fn whole<B>(mut body: B) -> Result<Vec<u8>, Refusal>
+/// All of `body`. If it is large there has to be `room` for so many bytes before
+/// they are read: as many as the head says, or as many as there can be.
+async fn whole<B>(
+    mut body: B,
+    room: impl Fn(usize) -> Result<Guest, Refusal>,
+) -> Result<(Vec<u8>, Option<Guest>), Refusal>
 where
     B: Body<Data = Bytes> + Unpin,
 {
@@ -168,10 +224,11 @@ where
         Err(Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, why))
     };
     // What the head has said about it.
-    if body.size_hint().lower() > LARGEST_BODY as u64 {
+    let Ok(expected @ 0..=LARGEST_BODY) = usize::try_from(body.size_hint().lower()) else {
         return too_large();
-    }
-    let mut whole = Vec::new();
+    };
+    let mut guest = (expected > SMALL).then(|| room(expected)).transpose()?;
+    let mut whole = Vec::with_capacity(expected);
     while let Some(frame) = poll_fn(|context| Pin::new(&mut body).poll_frame(context)).await {
         let frame = frame.map_err(|_| {
             let why = "the rest of this request is missing, or cannot be read";
@@ -181,10 +238,14 @@ where
             if whole.len() + data.len() > LARGEST_BODY {
                 return too_large();
             }
+            if guest.is_none() && whole.len() + data.len() > SMALL {
+                guest = Some(room(LARGEST_BODY)?);
+                whole.reserve_exact(LARGEST_BODY - whole.len());
+            }
             whole.extend_from_slice(&data);
         }
     }
-    Ok(whole)
+    Ok((whole, guest))
 }
 
 #[cfg(test)]
@@ -196,20 +257,23 @@ mod tests {
 
     use crate::node::LocalNode;
     use crate::own_port::Port;
+    use crate::own_port::crowd::Caller;
+    use crate::own_port::guests::Guests;
     use crate::own_port::limits::{
-        LARGEST_BODY, LARGEST_HEAD, TIME_FOR_A_BODY, TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER,
-        TIME_TO_HEAR, WATCHES,
+        ANSWERS, BODIES, LARGEST_BODY, LARGEST_HEAD, SMALL, TIME_FOR_A_BODY, TIME_FOR_A_HEAD,
+        TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WATCHES,
     };
     use crate::own_port::who::Names;
     use crate::server::{SharedRegistry, TlsListener, seeded_registry};
     use cave_home_apiserver_rs::gvk::GroupVersionResource;
     use cave_home_apiserver_rs::json::Value;
     use std::future::Future;
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
-    use tokio::sync::{Semaphore, watch as flag};
+    use tokio::sync::watch as flag;
     use tokio::task::JoinHandle;
     use tokio::time::{Instant, sleep, timeout};
 
@@ -223,6 +287,13 @@ mod tests {
     /// Room for everything but the largest bodies.
     const ROOM: usize = 64 * 1024;
     const PODS: &str = "/api/v1/namespaces/default/pods";
+    /// Where the programs of these tests are.
+    const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+    /// Whether `count` places for watches are free, and not one more.
+    fn are_free(port: &Port, count: usize) -> bool {
+        port.watches.take(HERE, count).is_some() && port.watches.take(HERE, count + 1).is_none()
+    }
 
     /// Take `step`, or fail the test when it has no end.
     async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
@@ -236,7 +307,8 @@ mod tests {
         /// Ends when the home is done with the connection.
         home: JoinHandle<()>,
         registry: SharedRegistry,
-        watches: Arc<Semaphore>,
+        port: Arc<Port>,
+        caller: Arc<Caller>,
         close: flag::Sender<bool>,
     }
 
@@ -248,25 +320,46 @@ mod tests {
 
     /// [`connect`] to a port that encrypts its connections with `tls`.
     fn connect_to(room: usize, tls: Option<TlsListener>) -> Result<Connection, TestError> {
-        let address: SocketAddr = "127.0.0.1:6443".parse()?;
+        Ok(connect_as(HERE, port_of("127.0.0.1", tls)?, room))
+    }
+
+    /// A port, and what closes it.
+    type OpenPort = (Arc<Port>, flag::Sender<bool>);
+
+    /// The port at `address`, which nobody has connected to yet.
+    fn port_of(address: &str, tls: Option<TlsListener>) -> Result<OpenPort, TestError> {
+        let address = address.parse()?;
         let registry = seeded_registry(&LocalNode::new("hub-01", "127.0.0.1"));
-        let watches = Arc::new(Semaphore::new(WATCHES));
         let (close, closing) = flag::channel(false);
-        let port = Port {
-            registry: registry.clone(),
-            names: Names::new("127.0.0.1", address.ip(), || "hub".to_owned()),
-            tls,
-            watches: watches.clone(),
-            closing,
-        };
-        let (program, stream) = duplex(room);
-        Ok(Connection {
-            program,
-            home: tokio::spawn(async move { port.talk_to(stream, address).await }),
+        let port = Arc::new(Port {
             registry,
-            watches,
+            names: Names::new("127.0.0.1", address, || "hub".to_owned()),
+            tls,
+            watches: Guests::of(WATCHES, address),
+            bodies: Guests::of(BODIES, address),
+            answers: Guests::of(ANSWERS, address),
+            closing,
+        });
+        Ok((port, close))
+    }
+
+    /// Connect to the port as somebody at the address `from`.
+    fn connect_as(from: IpAddr, (port, close): OpenPort, room: usize) -> Connection {
+        let (program, stream) = duplex(room);
+        let caller = Arc::new(Caller::new(from));
+        let (talks_to, talks_with) = (port.clone(), caller.clone());
+        let home = tokio::spawn(async move {
+            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 6443));
+            talks_to.talk_to(stream, address, &talks_with).await;
+        });
+        Connection {
+            program,
+            home,
+            registry: port.registry.clone(),
+            port,
+            caller,
             close,
-        })
+        }
     }
 
     impl Connection {
@@ -609,6 +702,21 @@ mod tests {
         Ok(())
     }
 
+    /// Whoever has the answer can make way for somebody else, and whoever still
+    /// reads it cannot.
+    #[tokio::test(start_paused = true)]
+    async fn the_home_knows_when_an_answer_has_left() -> TestResult {
+        let mut connection = connect(LITTLE_ROOM)?;
+        let request = head(LONG_ANSWER, "");
+        connection.program.write_all(request.as_bytes()).await?;
+        sleep(MOMENT).await;
+        let caller = connection.caller.clone();
+        assert!(!caller.is_answered.load(Ordering::Relaxed));
+        connection.rest().await?;
+        assert!(caller.is_answered.load(Ordering::Relaxed));
+        Ok(())
+    }
+
     /// A client that closes the connection as soon as it has its answer, which
     /// is what they do, is out at once.
     #[tokio::test(start_paused = true)]
@@ -631,7 +739,7 @@ mod tests {
         connection.program.write_all(request.as_bytes()).await?;
         let head = connection.until("\r\n\r\n").await?;
         assert!(is_answer(&head, 200), "{head}");
-        assert_eq!(connection.watches.available_permits(), WATCHES - 1);
+        assert!(are_free(&connection.port, WATCHES - 1));
         Ok(connection)
     }
 
@@ -655,14 +763,14 @@ mod tests {
             let Connection {
                 program,
                 home,
-                watches,
+                port,
                 ..
             } = watching(ROOM, behind).await?;
             let begun = Instant::now();
             drop(program);
             within(home).await??;
             assert_eq!(begun.elapsed(), Duration::ZERO, "{behind:?}");
-            assert_eq!(watches.available_permits(), WATCHES, "{behind:?}");
+            assert!(port.watches.take(HERE, WATCHES).is_some(), "{behind:?}");
         }
         Ok(())
     }
@@ -678,7 +786,7 @@ mod tests {
             took <= TIME_FOR_AN_ANSWER + Duration::from_secs(1),
             "{took:?}"
         );
-        assert_eq!(connection.watches.available_permits(), WATCHES);
+        assert!(connection.port.watches.take(HERE, WATCHES).is_some());
         Ok(())
     }
 
@@ -700,8 +808,7 @@ mod tests {
         let request = head("GET /api/v1/pods?watch=true", "");
         for (places, status) in [(1, 200), (0, 429)] {
             let mut connection = connect(ROOM)?;
-            let taken = u32::try_from(WATCHES - places)?;
-            let taken = connection.watches.clone().acquire_many_owned(taken).await?;
+            let taken = connection.port.watches.take(HERE, WATCHES - places);
             connection.program.write_all(request.as_bytes()).await?;
             let head = connection.until("\r\n\r\n").await?;
             assert!(is_answer(&head, status), "{head}");
@@ -711,6 +818,148 @@ mod tests {
                 "{head}"
             );
             drop(taken);
+        }
+        Ok(())
+    }
+
+    /// Whatever has half of them, a page that is open somewhere for example, the
+    /// others have the other half.
+    #[tokio::test(start_paused = true)]
+    async fn one_address_has_half_of_the_watches_when_others_reach_the_port() -> TestResult {
+        let (port, close) = port_of("0.0.0.0", None)?;
+        let request = head("GET /api/v1/pods?watch=true", "");
+        let mut open = Vec::new();
+        for (from, statuses) in [
+            ("192.0.2.7", [200, 429]),
+            ("192.0.2.8", [200, 429]),
+            ("192.0.2.9", [429, 429]),
+        ] {
+            for number in 0..=WATCHES / 2 {
+                let port = (port.clone(), close.clone());
+                let mut connection = connect_as(from.parse()?, port, ROOM);
+                connection.program.write_all(request.as_bytes()).await?;
+                let head = connection.until("\r\n\r\n").await?;
+                let status = statuses[number / (WATCHES / 2)];
+                assert!(is_answer(&head, status), "{from} {number}: {head}");
+                open.push(connection);
+            }
+        }
+        // Their places are free when they are gone.
+        for Connection { program, home, .. } in open {
+            drop(program);
+            within(home).await??;
+        }
+        assert!(port.watches.take(HERE, WATCHES / 2).is_some());
+        Ok(())
+    }
+
+    // ---- room for what is large -------------------------------------------------------
+
+    /// The status of the answer to `request` while `taken` bytes of what is on
+    /// its way to the home, and `unread` bytes of answers, are taken.
+    async fn status_with(request: &str, taken: usize, unread: usize) -> Result<String, TestError> {
+        let mut connection = connect(8 * 1024 * 1024)?;
+        connection.add_a_pod("small", 0).await?;
+        connection.add_a_pod("large", 2 * SMALL).await?;
+        let version = connection.registry.lock().await.resource_version();
+        let port = connection.port.clone();
+        let _taken = (
+            port.bodies.take(HERE, taken),
+            port.answers.take(HERE, unread),
+        );
+        connection.program.write_all(request.as_bytes()).await?;
+        let (heard, _) = connection.rest().await?;
+        let status = heard.get(9..12).ok_or("no answer")?.to_owned();
+        if status == "429" {
+            assert!(heard.contains("\r\nRetry-After: 1\r\n"), "{heard}");
+            let now = connection.registry.lock().await.resource_version();
+            assert_eq!(now, version, "something was done");
+        }
+        Ok(status)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_large_object_needs_room_on_its_way_and_a_usual_one_does_not() -> TestResult {
+        for (bytes, room, status) in [
+            (SMALL, 0, "201"),
+            (SMALL + 1, SMALL + 1, "201"),
+            (SMALL + 1, SMALL, "429"),
+        ] {
+            let object = pod_of(bytes, "web");
+            let known = head_of_an_object(&format!("Content-Length: {bytes}")) + &object;
+            assert_eq!(
+                status_with(&known, BODIES - room, 0).await?,
+                status,
+                "{bytes}"
+            );
+            // This one could become the largest one there is.
+            let room = if room > SMALL { LARGEST_BODY } else { room };
+            let chunks = head_of_an_object("Transfer-Encoding: chunked");
+            let chunks = format!("{chunks}{bytes:x}\r\n{object}\r\n0\r\n\r\n");
+            assert_eq!(
+                status_with(&chunks, BODIES - room, 0).await?,
+                status,
+                "{bytes}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Nothing is done that nobody could be told of.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_answer_needs_room_and_a_usual_one_does_not() -> TestResult {
+        let label = r#"{"metadata":{"labels":{"a":"b"}}}"#;
+        let patch = |name: &str| {
+            let length = format!("Content-Length: {}", label.len());
+            let head = head_of_an_object(&length) + label;
+            head.replacen(&format!("POST {PODS}"), &format!("PATCH {PODS}/{name}"), 1)
+        };
+        let made = pod_of(2 * SMALL, "made");
+        let made = head_of_an_object(&format!("Content-Length: {}", made.len())) + &made;
+        let with_name = |method: &str, name: &str| head(&format!("{method} {PODS}/{name}"), "");
+        for (request, without_room) in [
+            (with_name("GET", "small"), "200"),
+            (with_name("GET", "large"), "429"),
+            (head(&format!("GET {PODS}"), ""), "429"),
+            (with_name("DELETE", "small"), "200"),
+            (with_name("DELETE", "large"), "429"),
+            (patch("small"), "200"),
+            (patch("large"), "429"),
+            (made, "429"),
+        ] {
+            let line = request.lines().next().unwrap_or_default().to_owned();
+            assert_eq!(
+                status_with(&request, 0, ANSWERS).await?,
+                without_room,
+                "{line}"
+            );
+            let status = status_with(&request, 0, 0).await?;
+            assert!(["200", "201"].contains(&&*status), "{line}: {status}");
+            // A change is told whatever it takes, as long as there is some room.
+            let status = status_with(&request, 0, ANSWERS - 1).await?;
+            let is_read = line.starts_with("GET") && without_room == "429";
+            assert_eq!(status == "429", is_read, "{line}: {status}");
+        }
+        Ok(())
+    }
+
+    /// Some letters take six in the answer and one in memory.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_became_large_needs_room_as_well() -> TestResult {
+        for (taken, status) in [(0, 200), (ANSWERS, 429)] {
+            let mut connection = connect(8 * 1024 * 1024)?;
+            let nodes = GroupVersionResource::new("", "v1", "nodes");
+            let note = Value::from("\u{1}".repeat(SMALL / 2));
+            let note = cave_home_apiserver_rs::json::obj([("note", note)]);
+            let mut registry = connection.registry.lock().await;
+            registry.patch_merge(&nodes, "", "hub-01", &note)?;
+            assert!(registry.weight_of_kind(&nodes) <= SMALL);
+            drop(registry);
+            let _taken = connection.port.answers.take(HERE, taken);
+            let request = head("GET /api/v1/nodes/hub-01", "");
+            connection.program.write_all(request.as_bytes()).await?;
+            let (heard, _) = connection.rest().await?;
+            assert!(is_answer(&heard, status), "{taken}");
         }
         Ok(())
     }

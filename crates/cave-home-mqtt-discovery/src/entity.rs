@@ -27,6 +27,8 @@ const LONGEST_NAME: usize = 64;
 /// of that kind a device has.
 const LONGEST_ID: usize = 255;
 pub const MAX_NAMES: usize = 8;
+/// The most topics that say whether a thing is there.
+pub const MAX_PRESENCES: usize = 16;
 /// The most attributes a device can give a thing by itself, and the most bytes
 /// all of them can have.
 const MAX_ATTRIBUTES: usize = 128;
@@ -501,7 +503,11 @@ fn presences(fields: Fields<'_>) -> Result<(Mode, Vec<Presence>), Problem> {
     if let Some(topic) = fields.heard_on("availability_topic")? {
         presences.push(Presence::read(fields, topic, "availability_template")?);
     }
-    for entry in fields.list("availability").unwrap_or_default() {
+    let entries = fields.list("availability").unwrap_or_default();
+    if entries.len() > MAX_PRESENCES {
+        return Err(Problem::Value("availability"));
+    }
+    for entry in entries {
         let entry = entry.as_object().map(Fields);
         let entry = entry.ok_or(Problem::Value("availability"))?;
         let known = [

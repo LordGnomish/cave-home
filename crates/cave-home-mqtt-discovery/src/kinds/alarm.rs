@@ -11,7 +11,7 @@ use super::{Around, Kind, Look, NOTHING, Told, heard, worded};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
-use cave_home_hub::command::Alarm as AlarmWish;
+use cave_home_hub::command::{Alarm as AlarmWish, Code};
 use cave_home_hub::feature::alarm_control_panel::{
     ARM_AWAY, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
 };
@@ -159,7 +159,10 @@ impl Kind for Alarm {
         let Wish::Alarm { alarm, code } = wish else {
             return Err(AskError::NotSupported);
         };
-        let code = code.as_deref().filter(|code| !code.is_empty());
+        let code = code
+            .as_ref()
+            .map(Code::as_str)
+            .filter(|code| !code.is_empty());
         let is_needed = match alarm {
             AlarmWish::Disarm => self.disarms_with_code,
             AlarmWish::Trigger => self.triggers_with_code,

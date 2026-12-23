@@ -2,7 +2,7 @@
 //! What somebody can want of a thing.
 
 use crate::colors::{HueSaturation, Rgb, Xy};
-use cave_home_hub::command::{Alarm, Fan, Humidifier, Siren, Vacuum, Valve, WaterHeater};
+use cave_home_hub::command::{Alarm, Code, Fan, Humidifier, Siren, Vacuum, Valve, WaterHeater};
 use thiserror::Error;
 
 /// What somebody wants of a thing.
@@ -29,14 +29,14 @@ pub enum Wish {
     /// How far tilted, from 0 to 100.
     TiltPosition(u8),
     Lock {
-        code: Option<String>,
+        code: Option<Code>,
     },
     Unlock {
-        code: Option<String>,
+        code: Option<Code>,
     },
     /// Pull the latch of a door as well.
     Unlatch {
-        code: Option<String>,
+        code: Option<Code>,
     },
     /// The temperatures to be reached, in degrees Celsius.
     Temperature {
@@ -65,7 +65,7 @@ pub enum Wish {
     WaterHeater(WaterHeater),
     Alarm {
         alarm: Alarm,
-        code: Option<String>,
+        code: Option<Code>,
     },
     /// What is to stand on it.
     Text(String),
