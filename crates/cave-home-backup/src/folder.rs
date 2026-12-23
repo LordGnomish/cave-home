@@ -92,7 +92,7 @@ impl Files<'_> {
             copied.retain(|path, _| {
                 let is_there = found.contains_key(path);
                 if !is_there {
-                    into.forget(path);
+                    into.take_out(path);
                 }
                 is_there
             });
@@ -147,7 +147,7 @@ impl Files<'_> {
         for attempt in 0..TRIES {
             let source = Source::open(&self.root.join(path)).map_err(unreadable)?;
             let Some(mut source) = source else {
-                into.forget(path);
+                into.take_out(path);
                 return Ok(One::Gone);
             };
             // Only what is steady gets into the archive, unless it is large.

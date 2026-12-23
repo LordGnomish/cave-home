@@ -4,6 +4,7 @@
 use crate::contents::About;
 use crate::copying::{Copying, Order, Part, hex};
 use crate::folder::Files;
+use crate::held::Held;
 use crate::keep::Keep;
 use crate::key::{Lock, RecoveryKey};
 use crate::place::{Place, Unfinished};
@@ -13,8 +14,6 @@ use crate::{BackupError, owner};
 use cave_home_hub::Clock;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use rustix::fs::{FlockOperation, flock};
-use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Write};
@@ -250,7 +249,7 @@ impl Backup {
         result
     }
 
-    fn lock(&self) -> Result<File, BackupError> {
+    fn lock(&self) -> Result<Held, BackupError> {
         let path = self.data_dir.join(LOCK);
         let failed = |reason| BackupError::Settings {
             path: path.clone(),
@@ -261,11 +260,7 @@ impl Backup {
         let file = options.open(&path).map_err(failed)?;
         let about = fs::metadata(&self.data_dir).map_err(failed)?;
         owner::like(Some(&about), &path).map_err(failed)?;
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(file),
-            Err(Errno::WOULDBLOCK) => Err(BackupError::Busy),
-            Err(error) => Err(failed(error.into())),
-        }
+        Held::new(file).map_err(failed)?.ok_or(BackupError::Busy)
     }
 
     fn try_make(&self, settings: &Settings) -> Result<Made, BackupError> {

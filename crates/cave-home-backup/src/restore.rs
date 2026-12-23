@@ -14,13 +14,14 @@
 //! puts that aside, and removes everything else.
 
 use crate::contents::{Contents, Item};
+use crate::held::Held;
 use crate::key::RecoveryKey;
 use crate::reading::{Failed, Sink, open, read};
 use crate::settings::LOCK;
 use crate::{BackupError, owner};
 use cave_home_hub::{DataFolder, HomeError};
 use jiff::Timestamp;
-use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -139,7 +140,7 @@ impl Restore<'_> {
         BackupError::restoring(self.data_dir, reason)
     }
 
-    fn hold(&self, target: &Target) -> Result<(DataFolder, Option<File>), BackupError> {
+    fn hold(&self, target: &Target) -> Result<(DataFolder, Option<Held>), BackupError> {
         let folder = DataFolder::take(&target.path).map_err(|error| match error {
             HomeError::InUse { .. } => BackupError::Running {
                 folder: self.data_dir.to_owned(),
@@ -151,13 +152,8 @@ impl Restore<'_> {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok((folder, None)),
             Err(error) => return Err(self.failed(error)),
         };
-        flock(&copying, FlockOperation::NonBlockingLockExclusive).map_err(|error| {
-            if error == Errno::WOULDBLOCK {
-                BackupError::Busy
-            } else {
-                self.failed(error.into())
-            }
-        })?;
+        let copying = Held::new(copying).map_err(|error| self.failed(error))?;
+        let copying = copying.ok_or(BackupError::Busy)?;
         Ok((folder, Some(copying)))
     }
 
@@ -256,7 +252,7 @@ impl Target {
 struct Workshop {
     path: PathBuf,
     /// Open and locked: one attempt at a time.
-    _folder: File,
+    _folder: Held,
 }
 
 /// Where the workshop for `target` is.
@@ -273,7 +269,7 @@ impl Workshop {
             .mode(0o700)
             .create(&path)?;
         let folder = File::open(&path)?;
-        flock(&folder, FlockOperation::NonBlockingLockExclusive)?;
+        let folder = Held::new(folder)?.ok_or(ErrorKind::WouldBlock)?;
         let workshop = Self {
             path,
             _folder: folder,

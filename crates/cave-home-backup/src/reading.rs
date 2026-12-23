@@ -373,7 +373,7 @@ mod tests {
             copying.file(Path::new("a"), 0o600, 3, &mut &b"old"[..])?;
             copying.file(Path::new("gone"), 0o600, 3, &mut &b"old"[..])?;
             copying.file(Path::new("a"), 0o600, 5, &mut &b"newer"[..])?;
-            copying.forget(Path::new("gone"));
+            copying.take_out(Path::new("gone"));
             Ok(())
         })?;
         let mut kept = Kept::default();

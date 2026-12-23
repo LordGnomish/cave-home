@@ -117,7 +117,7 @@ impl Copying<'_> {
     }
 
     /// Say that something that was added does not belong to the home any more.
-    pub(crate) fn forget(&mut self, path: &Path) {
+    pub(crate) fn take_out(&mut self, path: &Path) {
         self.items.remove(path);
     }
 
