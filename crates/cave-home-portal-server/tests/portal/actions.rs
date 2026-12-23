@@ -18,6 +18,9 @@ use tokio::sync::mpsc::error::TryRecvError;
 
 const ON: Command = Command::TurnOn { brightness: None };
 
+static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
+static NOT_SUPPORTED: ControlError = ControlError::NotSupported;
+
 /// Press the button that asks for `action` on the tile of `entity`, on a page
 /// that was loaded just now.
 async fn press(browser: &mut Browser, entity: &str, action: &str) -> Result<Answer, TestError> {
@@ -97,8 +100,11 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
     for (number, (domain, state, action, service)) in rows.into_iter().enumerate() {
         let noted = calls.clone();
         let handler = service_handler(move |call| {
-            let mut calls = noted.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.push((call.domain, call.service, call.data));
+            let call = (call.domain, call.service, call.data);
+            noted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(call);
             async { Ok(None) }
         });
         let services = hub.home.services();
@@ -140,8 +146,7 @@ async fn a_device_that_is_not_there_has_a_page_that_says_so() -> TestResult {
 async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    static GONE: ControlError = ControlError::Unreachable(String::new());
-    let (gone, _) = hub.add_switched("light", "Gone", "off", Does::Nothing(&GONE))?;
+    let (gone, _) = hub.add_switched("light", "Gone", "off", Does::Nothing(&OUT_OF_REACH))?;
     let (away, mut asked) = hub.add_switched("light", "Away", "off", Does::AsAsked)?;
     let (new, mut new_asked) = hub.add_switched("switch", "New", "unknown", Does::AsAsked)?;
     let mut browser = hub.signed_in("en").await?;
@@ -162,8 +167,7 @@ async fn a_device_that_does_not_answer_has_a_page_that_says_so() -> TestResult {
 async fn what_the_hub_cannot_do_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
-    static CANNOT: ControlError = ControlError::NotSupported;
-    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&CANNOT))?;
+    let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
     // No part of the home has a service for doors yet.
     let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
@@ -289,7 +293,7 @@ async fn a_form_has_a_largest_size() -> TestResult {
     let mut browser = hub.signed_in("en").await?;
     let token = browser.get("/").await?.token()?;
     let origin = format!("http://{}", hub.address);
-    let mut with_size = |size: usize| {
+    let with_size = |size: usize| {
         let fields = [
             ("entity", &*lamp),
             ("action", "turn_on"),

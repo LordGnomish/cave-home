@@ -63,6 +63,13 @@ pub const LARGEST_FORM: usize = 4 * 1024;
 /// the next one.
 pub const TIME_FOR_A_FORM: Duration = Duration::from_secs(10);
 
+/// How long a device may take to be asked. Then the page says that it does not
+/// respond.
+///
+/// The script of the page waits ten seconds for an answer
+/// (cave-home-portal, `assets/portal.js`), and has to hear this one.
+pub const TIME_FOR_A_DEVICE: Duration = Duration::from_secs(8);
+
 /// Browsers that are signed in at once. One more ends the session that was
 /// used least recently. That is room for a family of eight, each with eight
 /// browsers.

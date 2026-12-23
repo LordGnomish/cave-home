@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which request is answered with what (`cave_home_portal::serving`).
 
+use crate::action;
 use crate::answer::{self, Answer};
 use crate::form::Form;
 use crate::language;
@@ -59,7 +60,7 @@ impl Site {
             },
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
-                serving::ACTION => answer::see_other(serving::SIGN_IN),
+                serving::ACTION => self.action(reader, &host, request).await,
                 _ => reader.problem(Problem::NoPage),
             },
             _ => reader.problem(Problem::NoPage),
@@ -97,6 +98,22 @@ impl Site {
         answer
     }
 
+    /// Somebody has pressed the button of a device.
+    async fn action(&self, reader: Reader, host: &str, request: Request<Incoming>) -> Answer {
+        let Some(signed_in) = self.sessions.find(reader.cookies.clone()) else {
+            return answer::see_other(serving::SIGN_IN);
+        };
+        let Some(form) = form(host, request, &[signed_in.cookie]).await else {
+            return reader.problem(Problem::OldPage);
+        };
+        let device = form.field(field::ENTITY).unwrap_or_default();
+        let word = form.field(field::ACTION).unwrap_or_default();
+        match action::carry_out(&self.home, device, word).await {
+            Ok(()) => answer::see_other(serving::HOME),
+            Err(problem) => reader.problem(problem),
+        }
+    }
+
     /// Somebody has filled in the form for signing in.
     async fn sign_in(
         &self,
@@ -105,7 +122,7 @@ impl Site {
         host: &str,
         request: Request<Incoming>,
     ) -> Answer {
-        let Some(form) = reader.form(host, request).await else {
+        let Some(form) = form(host, request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
             return if self.sessions.find(reader.cookies.clone()).is_some() {
                 answer::see_other(serving::HOME)
@@ -134,18 +151,6 @@ impl Site {
 }
 
 impl Reader {
-    /// The form in `request`, `None` if it does not come from a page that the
-    /// home has sent to this browser.
-    async fn form(&self, host: &str, request: Request<Incoming>) -> Option<Form> {
-        if !origin::is_home(request.headers(), host) {
-            return None;
-        }
-        let form = Form::read(request).await?;
-        let token = form.field(field::TOKEN)?;
-        let is_ours = self.cookies.iter().any(|cookie| cookie.is_token(token));
-        is_ours.then_some(form)
-    }
-
     /// The page for signing in. Its form belongs to the cookie of the browser,
     /// or to a new one if it has none.
     fn entrance(&self, status: StatusCode, entry: Entry<'_>) -> Answer {
@@ -176,6 +181,18 @@ impl Reader {
         };
         answer::problem(what, pages.problem(what))
     }
+}
+
+/// The form in `request`, `None` if it does not come from a page that the home
+/// at `host` has sent to the browser with one of these `cookies`.
+async fn form(host: &str, request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
+    if !origin::is_home(request.headers(), host) {
+        return None;
+    }
+    let form = Form::read(request).await?;
+    let token = form.field(field::TOKEN)?;
+    let is_ours = cookies.iter().any(|cookie| cookie.is_token(token));
+    is_ours.then_some(form)
 }
 
 /// The home that `request` is for, as the browser names it. Every request has
