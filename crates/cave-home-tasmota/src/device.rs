@@ -70,6 +70,9 @@ struct Known {
     device_name: Option<String>,
     output_names: BTreeMap<Output, String>,
     model: Option<String>,
+    /// The model that the broker has kept. It can be that of the device that
+    /// had this topic before.
+    kept_model: Option<String>,
     firmware: Option<String>,
     /// The last word of each output for its state, `None` if it was not to
     /// be read.
@@ -101,8 +104,9 @@ impl Device {
     /// new change nothing.
     ///
     /// What the broker has kept can be older than anything the device has
-    /// said itself. Apart from the last will it answers no question. A state,
-    /// a model and a version in it are used where nothing is known yet.
+    /// said itself, so it answers no question. The last will counts all the
+    /// same, and a state, a model and a version are used where nothing is
+    /// known yet.
     pub fn receive(&mut self, message: &Incoming<'_>) -> Vec<Change> {
         if message.device != self.topic {
             return Vec::new();
@@ -305,7 +309,7 @@ impl Device {
     /// What it is: the name of its module or of its template.
     #[must_use]
     pub fn model(&self) -> Option<&str> {
-        self.known.model.as_deref()
+        self.known.model()
     }
 
     /// The version of its firmware.
@@ -390,10 +394,10 @@ impl Known {
             for (output, word) in kept.outputs {
                 self.outputs.entry(output).or_insert(word);
             }
+            self.light = self.light.or(kept.light);
         }
-        self.light = self.light.or(kept.light);
-        self.model = self.model.take().or(kept.model);
         self.firmware = self.firmware.take().or(kept.firmware);
+        update(&mut self.kept_model, kept.model);
     }
 
     /// The outputs that can have a name and have not said one.
@@ -412,6 +416,10 @@ impl Known {
         self.outputs
             .iter()
             .any(|(output, word)| word.is_some() && self.is_on(*output).is_none())
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref().or(self.kept_model.as_deref())
     }
 
     /// The name of the device is that of its first output unless it has one
@@ -473,7 +481,7 @@ fn changes(before: &Known, after: &Known) -> Vec<Change> {
     }
     note(before.online != after.online, Change::Online);
     note(before.name() != after.name(), Change::Name);
-    note(before.model != after.model, Change::Model);
+    note(before.model() != after.model(), Change::Model);
     note(before.firmware != after.firmware, Change::Firmware);
     let names = |known: &Known| -> Vec<(Output, Option<String>)> {
         let outputs = known.outputs.keys().chain(known.output_names.keys());
