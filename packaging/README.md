@@ -34,9 +34,10 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
   soon as both sides have changed the file.
 - **The start waits for the network,** because the log says which address the
   computer has. Without a network the home starts a little later.
-- **The limits** in the unit are proved one by one in `trial/limits.sh`. A part
-  of the home that needs more than the network, a Zigbee stick for example,
-  has to open the unit for it (`PrivateDevices=`, `DeviceAllow=`).
+- **The limits** in the unit are proved one by one in `trial/limits.sh`. Of
+  the devices of the computer the home can open those that Zigbee sticks show
+  up as (`DeviceAllow=`, `SupplementaryGroups=`) and no other. A part that needs
+  another one has to open the unit for it.
 
 Every change on main is built and tried as well. Its version has the time and the
 commit in it, `0.0.0+20261223133634.a8adfbd`, so `apt install` takes it as an
