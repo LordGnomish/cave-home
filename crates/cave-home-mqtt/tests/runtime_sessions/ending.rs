@@ -8,8 +8,16 @@
 //! tested in `sessions`; here is what the devices and the clock have to do with
 //! it.
 
-use super::{Home, PUBACK, QOS_1, TestResult, VERSIONS, Version, ack, connect_v5, field, packet};
+use super::{
+    Home, PUBACK, QOS_1, TestResult, VERSIONS, Version, ack, connect_v5, field, open_broker,
+    packet, within,
+};
+use cave_home_mqtt::limits::SessionLimits;
+use cave_home_mqtt::runtime::{DEFAULT_MAX_STORED_SESSIONS, Server};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio::runtime::Handle;
 use tokio::time::sleep;
 
 /// DISCONNECT with Reason Code 0x00 and the Session Expiry Interval
@@ -82,6 +90,81 @@ async fn a_v5_device_cannot_have_a_session_kept_that_it_did_not_ask_for() -> Tes
     Ok(())
 }
 
+#[tokio::test]
+async fn how_many_sessions_are_stored_can_be_set() -> TestResult {
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_stored_sessions(), DEFAULT_MAX_STORED_SESSIONS);
+    assert_eq!(server.max_stored_sessions(), 1000);
+    // The broker may have been given a number of its own.
+    let mut broker = open_broker();
+    broker.set_session_limits(SessionLimits {
+        max_stored_sessions: 7,
+        ..SessionLimits::DEFAULT
+    });
+    assert_eq!(Server::new(broker).max_stored_sessions(), 7);
+
+    for (set, stored) in [(2, 2), (0, 1)] {
+        let server = Server::new(open_broker()).with_max_stored_sessions(set);
+        assert_eq!(server.max_stored_sessions(), stored);
+        let home = Home::of(server).await?;
+        for version in VERSIONS {
+            for number in 0..4 {
+                let device = home
+                    .device(version, &format!("{version:?}-{number}"), "t", 1)
+                    .await?;
+                device.lost().await?;
+            }
+            // They stay when they are back, and take nobody's place.
+            let mut back = Vec::new();
+            for number in 0..4 {
+                let connect = version.connect(&format!("{version:?}-{number}"));
+                let (device, session_present) = home.accepted(&connect).await?;
+                assert_eq!(session_present, number >= 4 - stored, "{number}");
+                back.push(device);
+            }
+            for device in &mut back {
+                device.expect_nothing().await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A session that ends in an hour, and one that has no end, do not keep the
+/// server: nothing is left of it when the stop is done.
+#[tokio::test]
+async fn a_server_that_stores_sessions_stops_at_once() -> TestResult {
+    let tasks = Handle::current().metrics().num_alive_tasks();
+    let server = Arc::new(Server::new(open_broker()));
+    let mut listeners = Vec::new();
+    let mut address = None;
+    // Every listener would keep the timer, and one of them does.
+    for _ in 0..3 {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        address = Some(listener.local_addr()?);
+        let server = server.clone();
+        listeners.push(tokio::spawn(
+            async move { server.serve_tcp(listener).await },
+        ));
+    }
+    let home = Home {
+        address: address.ok_or("no listener")?,
+        hub: server.local_client("hub").await?,
+    };
+    for version in VERSIONS {
+        let device = home
+            .device(version, &format!("{version:?}"), "t", 1)
+            .await?;
+        device.lost().await?;
+    }
+    within("the stop", server.stop()).await?;
+    for listener in listeners {
+        within("the end of a listener", listener).await???;
+    }
+    assert_eq!(Handle::current().metrics().num_alive_tasks(), tasks);
+    Ok(())
+}
+
 /// Every device of a home has its session, and one that makes up a new client
 /// identifier each time does not fill the hub.
 #[tokio::test]
@@ -94,10 +177,15 @@ async fn a_thousand_sessions_are_stored_and_the_one_away_longest_ends_first() ->
             assert!(!session_present);
             device.lost().await?;
         }
+        let mut back = Vec::new();
         for (number, stored) in [(2, true), (0, false), (1, false), (1001, true)] {
             let connect = version.connect(&format!("device-{number}"));
-            let (_, session_present) = home.accepted(&connect).await?;
+            let (device, session_present) = home.accepted(&connect).await?;
             assert_eq!(session_present, stored, "{version:?}, {number}");
+            back.push(device);
+        }
+        for device in &mut back {
+            device.expect_nothing().await?;
         }
     }
     Ok(())

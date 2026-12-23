@@ -4,8 +4,13 @@
 //! WebSocket / TLS listeners (behind the `runtime` feature) drive this
 //! core but contain no protocol logic, which keeps the broker fully
 //! unit-testable without sockets.
+//!
+//! It has no clock either. Whoever drives it tells it the time
+//! ([`Broker::advance`]), and it says when it wants to be told again
+//! ([`Broker::next_due`]).
 
 pub mod auth;
+mod away;
 pub mod hooks;
 pub mod outgoing;
 pub mod retain;
@@ -13,6 +18,7 @@ pub mod session;
 pub mod topic;
 
 use crate::broker::auth::{AclAction, Authenticator};
+use crate::broker::away::Away;
 use crate::broker::hooks::{BrokerHook, PublishDecision, PublishEvent};
 use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
@@ -32,6 +38,7 @@ use bytes::Bytes;
 use std::collections::{BTreeSet, HashMap};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Broker-wide capabilities advertised in CONNACK and applied to `QoS` /
 /// retain handling.
@@ -83,6 +90,10 @@ pub struct Broker {
     auth: Authenticator,
     retained: RetainedStore,
     sessions: HashMap<String, Session>,
+    /// Those of them whose clients are not connected.
+    away: Away,
+    /// The time, once the broker has been told ([`Self::advance`]).
+    now: Option<Instant>,
     /// [`Self::take_full_sessions`].
     full: BTreeSet<String>,
     wills: HashMap<String, Will>,
@@ -100,6 +111,8 @@ impl Broker {
             auth,
             retained: RetainedStore::default(),
             sessions: HashMap::new(),
+            away: Away::default(),
+            now: None,
             full: BTreeSet::new(),
             wills: HashMap::new(),
             next_auto: 0,
@@ -115,7 +128,7 @@ impl Broker {
         self
     }
 
-    /// Set what is kept for a client at most; without this call it is
+    /// Set what is kept in the sessions at most; without this call it is
     /// [`SessionLimits::DEFAULT`]. How many messages may be under way to a
     /// client, and how much memory they may take, is decided when it connects:
     /// these two apply to the connections accepted afterwards.
@@ -123,7 +136,7 @@ impl Broker {
         self.limits = limits;
     }
 
-    /// What is kept for a client at most ([`Self::set_session_limits`]).
+    /// What is kept in the sessions at most ([`Self::set_session_limits`]).
     #[must_use]
     pub const fn session_limits(&self) -> SessionLimits {
         self.limits
@@ -170,6 +183,64 @@ impl Broker {
         m.render_prometheus()
     }
 
+    // ---- The time --------------------------------------------------------
+
+    /// Tell the broker what time it is. The sessions end whose Session Expiry
+    /// Interval has passed since their client left, with their subscriptions
+    /// and messages (§4.1.1 `[MQTT-4.1.0-2]`).
+    ///
+    /// Call it before every packet and every end of a connection that is
+    /// brought to the broker, and at [`Self::next_due`]. What happens in
+    /// between happens at the time that was told last. A broker that is never
+    /// told the time keeps every session until there are too many. When it is
+    /// told for the first time, the clients that are away count as having left
+    /// at that moment. Time does not go back: an earlier `now` than the last
+    /// one changes nothing.
+    pub fn advance(&mut self, now: Instant) {
+        match self.now.replace(now) {
+            Some(before) if before > now => self.now = Some(before),
+            Some(_) => {}
+            None => {
+                let left: Vec<String> = self.away.clients().map(str::to_owned).collect();
+                for client_id in left {
+                    let end = self.end_of(&client_id);
+                    self.away.set_due(&client_id, end);
+                }
+            }
+        }
+        while let Some(client_id) = self.due() {
+            self.end_session(&client_id);
+        }
+    }
+
+    /// When the next session ends unless its client comes back: the moment at
+    /// which [`Self::advance`] is to be called at the latest. `None` when no
+    /// session is going to end by itself.
+    #[must_use]
+    pub fn next_due(&self) -> Option<Instant> {
+        self.away.next_due().map(|(due, _)| due)
+    }
+
+    /// A client whose session is due.
+    fn due(&self) -> Option<String> {
+        let (due, client_id) = self.away.next_due()?;
+        self.now
+            .is_some_and(|now| due <= now)
+            .then(|| client_id.to_owned())
+    }
+
+    /// When the session of `client_id` ends if its client has left now: when
+    /// the Session Expiry Interval has passed, and never with 0xFFFFFFFF
+    /// (§3.1.2.11.2).
+    fn end_of(&self, client_id: &str) -> Option<Instant> {
+        match self.sessions.get(client_id)?.session_expiry_secs {
+            u32::MAX => None,
+            seconds => self
+                .now?
+                .checked_add(Duration::from_secs(u64::from(seconds))),
+        }
+    }
+
     // ---- CONNECT ---------------------------------------------------------
 
     /// §3.1 — process a CONNECT, returning any takeover drop, the CONNACK,
@@ -214,7 +285,9 @@ impl Broker {
         // §3.1.4 — a second connection with the same id takes over.
         let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
 
-        let session_expiry = session_expiry_from(&c.properties);
+        // §3.1.2.11.2 — "If the Session Expiry Interval is absent the value 0
+        // is used."
+        let session_expiry = session_expiry_property(&c.properties).unwrap_or(0);
         let session_present = if c.clean_start {
             self.end_session(&client_id);
             false
@@ -233,6 +306,7 @@ impl Broker {
             sess.username = username;
             sess.outgoing.connect(intake);
         }
+        self.away.remove(&client_id);
         if let Some(w) = will {
             self.wills.insert(client_id.clone(), w);
         }
@@ -773,6 +847,20 @@ impl Broker {
     // ---- DISCONNECT / network teardown -----------------------------------
 
     fn on_disconnect(&mut self, client_id: &str, d: &DisconnectV5) -> Vec<Action> {
+        // §3.14.2.2.2 — the client can say anew how long its session is to be
+        // kept. It cannot have one kept that was to end with the connection:
+        // that is a Protocol Error and no valid DISCONNECT, so the Will stays,
+        // and the connection is closed as after any other one (§4.13.1).
+        let named = session_expiry_property(&d.properties);
+        if let (Some(seconds), Some(sess)) = (named, self.sessions.get_mut(client_id)) {
+            if sess.session_expiry_secs == 0 && seconds != 0 {
+                return vec![Action::Drop {
+                    client_id: client_id.to_owned(),
+                    reason: ReasonCode::ProtocolError,
+                }];
+            }
+            sess.session_expiry_secs = seconds;
+        }
         // MQTT 5.0 §3.14.4 [MQTT-3.14.4-3]: only reason code 0x00 (Normal
         // disconnection) discards the Will without publishing it. After any
         // other reason code (0x04 Disconnect with Will Message, or an error
@@ -823,44 +911,60 @@ impl Broker {
         actions
     }
 
-    /// Mark the session offline; drop it entirely if it must not persist.
+    /// The client `client_id` is not connected any more. Its session is stored,
+    /// or ends with the connection if its Session Expiry Interval is 0
+    /// (§3.1.2.11.2).
     fn detach(&mut self, client_id: &str) {
-        let (was_connected, expire) = match self.sessions.get_mut(client_id) {
-            Some(sess) => {
-                let was = sess.connected;
-                sess.connected = false;
-                sess.outgoing.disconnect();
-                (was, sess.session_expiry_secs == 0)
-            }
-            None => return,
+        let Some(sess) = self.sessions.get_mut(client_id) else {
+            return;
         };
-        if was_connected {
-            self.metrics.on_client_disconnected();
-            if let Some(h) = self.hook.clone() {
-                h.on_disconnect(client_id);
-            }
+        // After a DISCONNECT the end of the connection is no news.
+        if !std::mem::replace(&mut sess.connected, false) {
+            return;
         }
-        if expire {
+        sess.outgoing.disconnect();
+        let is_stored = sess.session_expiry_secs != 0;
+        self.metrics.on_client_disconnected();
+        if let Some(h) = self.hook.clone() {
+            h.on_disconnect(client_id);
+        }
+        if is_stored {
+            let end = self.end_of(client_id);
+            self.away.insert(client_id, end);
+            self.end_those_away_longest();
+        } else {
             self.end_session(client_id);
+        }
+    }
+
+    /// End the sessions of the clients that have been away longest, as far as
+    /// more are stored than the limit allows (§4.1.1, non-normative: "Stored
+    /// Session State can be discarded as a result of an administrator action,
+    /// including an automated response to defined conditions").
+    fn end_those_away_longest(&mut self) {
+        while self.away.len() > self.limits.max_stored_sessions.max(1) {
+            let Some(client_id) = self.away.longest().map(str::to_owned) else {
+                return;
+            };
+            self.end_session(&client_id);
         }
     }
 
     /// The session of `client_id` ends: everything that is kept for it goes.
     fn end_session(&mut self, client_id: &str) {
         self.sessions.remove(client_id);
+        self.away.remove(client_id);
         self.full.remove(client_id);
     }
 }
 
-/// §3.1.2.11 — read the Session Expiry Interval property (default 0).
-fn session_expiry_from(props: &[Property]) -> u32 {
-    props
-        .iter()
-        .find_map(|p| match p {
-            Property::SessionExpiryInterval(v) => Some(*v),
-            _ => None,
-        })
-        .unwrap_or(0)
+/// The Session Expiry Interval of a CONNECT (§3.1.2.11.2) or a DISCONNECT
+/// (§3.14.2.2.2), in seconds, if there is one.
+fn session_expiry_property(props: &[Property]) -> Option<u32> {
+    props.iter().find_map(|p| match p {
+        Property::SessionExpiryInterval(v) => Some(*v),
+        _ => None,
+    })
 }
 
 /// What the client takes on this connection: the Receive Maximum of its

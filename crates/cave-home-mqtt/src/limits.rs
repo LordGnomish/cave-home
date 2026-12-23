@@ -1,5 +1,5 @@
 //! How much of what repeats the decoders take in one control packet
-//! ([`DecodeLimits`]), and how much the broker keeps for a client
+//! ([`DecodeLimits`]), and how much the broker keeps in its sessions
 //! ([`SessionLimits`]).
 //!
 //! # One control packet
@@ -19,14 +19,15 @@
 //! limit has been exceeded" (5.0 §3.2.2.2, §3.14.2.1). 3.1.1 has no code for
 //! it; a server closes the connection (3.1.1 §4.8).
 //!
-//! # One client
+//! # The sessions
 //!
 //! What the broker keeps for a client is its session (5.0 and 3.1.1 §4.1).
 //! Most of it is messages at `QoS` 1 and 2 that the client has not
 //! acknowledged yet, and how many of them come to be there is up to other
-//! clients. Both standards leave the limit to the server: "The storage
-//! capabilities of Client and Server implementations will of course have
-//! limits in terms of capacity" (5.0 §4.1.1, 3.1.1 §4.1).
+//! clients. How many sessions there are is up to every client that asks for
+//! its session to be kept while it is away. Both standards leave the limits to
+//! the server: "The storage capabilities of Client and Server implementations
+//! will of course have limits in terms of capacity" (5.0 §4.1.1, 3.1.1 §4.1).
 
 /// The most properties in one property block unless set otherwise: 256.
 ///
@@ -107,8 +108,20 @@ pub const DEFAULT_MAX_WAITING_MESSAGES: usize = 10_000;
 /// messages have it when they take 1.6 kilobytes each.
 pub const DEFAULT_MAX_WAITING_BYTES: usize = 16 * 1024 * 1024;
 
-/// What the broker keeps for a client at most
+/// How many sessions are stored for clients that are away unless set otherwise:
+/// 1000.
+///
+/// When the power of a home comes back, or its network, all of its devices
+/// have been away, and each is to find its session. 1000 sessions are those of
+/// two hundred devices five times over. A device or an app that makes up a new
+/// client identifier each time it connects leaves a session behind each time;
+/// those are the ones that end when there are more, as nobody comes back to
+/// them.
+pub const DEFAULT_MAX_STORED_SESSIONS: usize = 1000;
+
+/// What the broker keeps in its sessions at most
 /// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
+/// All but the last limit are for each client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionLimits {
     /// The most messages at `QoS` 1 and 2 that are under way to the client at a
@@ -128,6 +141,10 @@ pub struct SessionLimits {
     /// The most memory these messages take together, in bytes, counted in the
     /// same way. A single message waits whatever its size.
     pub max_waiting_bytes: usize,
+    /// The most sessions that are stored for clients that are away. When there
+    /// is one more, the one whose client has been away longest ends (5.0
+    /// §4.1.1). 0 is taken as 1.
+    pub max_stored_sessions: usize,
 }
 
 impl SessionLimits {
@@ -137,6 +154,7 @@ impl SessionLimits {
         max_in_flight_bytes: DEFAULT_MAX_IN_FLIGHT_BYTES,
         max_waiting_messages: DEFAULT_MAX_WAITING_MESSAGES,
         max_waiting_bytes: DEFAULT_MAX_WAITING_BYTES,
+        max_stored_sessions: DEFAULT_MAX_STORED_SESSIONS,
     };
 }
 

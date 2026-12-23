@@ -26,7 +26,12 @@
 //! The reader of a connection also keeps the Keep Alive of its CONNECT
 //! ([`KeepAlive`]; 5.0 §3.1.2.10, 3.1.1 §3.1.2.10): a client that lets one
 //! and a half times its Keep Alive pass without a control packet is closed
-//! as a client whose connection is lost. The broker core has no clock.
+//! as a client whose connection is lost.
+//!
+//! The broker core has no clock. It is told the time with everything that is
+//! done with it, and one timer waits for the moment at which something is due
+//! although nothing is done: a session ends then whose client has not come
+//! back.
 //!
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
@@ -45,14 +50,15 @@ mod local;
 mod log;
 mod mailbox;
 mod outbox;
+mod timer;
 pub mod tls;
 mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
 pub use crate::limits::{
-    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS,
-    DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
+    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_STORED_SESSIONS,
+    DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
 };
 use crate::limits::{DecodeLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
@@ -515,6 +521,12 @@ struct Hub {
     /// How many `serve_*` calls and tasks of connections there are
     /// ([`Running`]).
     running: watch::Sender<usize>,
+    /// When the broker is to be told the time at the latest, `None` when there
+    /// is no need to. Set under the lock of `state`, after everything that is
+    /// done with it.
+    due: watch::Sender<Option<Instant>>,
+    /// Locked by the one that waits for that moment ([`Self::keep_time`]).
+    timekeeper: Mutex<()>,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -546,11 +558,17 @@ impl Hub {
             departed: Departed::default(),
             stopping: watch::Sender::new(false),
             running: watch::Sender::new(0),
+            due: watch::Sender::new(None),
+            timekeeper: Mutex::new(()),
         })
     }
 
     /// Do `work` under the lock of the state. Everything that is done with the
     /// broker and the registry is done here.
+    ///
+    /// The broker is told the time first ([`Broker::advance`]): a session whose
+    /// end has come is not there any more, although the [`timer`] may not have
+    /// had its turn yet.
     ///
     /// A client inside the process that was dropped while somebody else had
     /// the lock has left word of it ([`Self::leave`]), and its session is
@@ -561,10 +579,14 @@ impl Hub {
     /// can take its time.
     async fn enter<R>(&self, work: impl FnOnce(&mut State) -> R + Send) -> R {
         let mut state = self.state.lock().await;
+        state.broker.advance(Instant::now().into_std());
         for registration in self.departed.take() {
             state.disconnect(&registration);
         }
         let result = work(&mut state);
+        let due = state.broker.next_due().map(Instant::from_std);
+        self.due
+            .send_if_modified(|before| std::mem::replace(before, due) != due);
         let full = state.broker.take_full_sessions();
         drop(state);
         for client_id in full {
@@ -713,11 +735,13 @@ impl Deadline {
     }
 }
 
-/// Take one step of a connection that has not delivered its CONNECT yet:
-/// the TLS handshake, the WebSocket upgrade, reading the first frame or
-/// the next WebSocket message. Returns `None` when `deadline` passes
-/// before the step is done; the caller closes the connection then,
-/// without a packet (5.0 §3.1.4, 3.1.1 §3.1.4).
+/// Take one step that has until `deadline`. Returns `None` when that passes
+/// before the step is done.
+///
+/// For a connection that has not delivered its CONNECT yet the steps are the
+/// TLS handshake, the WebSocket upgrade, reading the first frame or the next
+/// WebSocket message; the caller closes it when `None` is returned, without a
+/// packet (5.0 §3.1.4, 3.1.1 §3.1.4).
 async fn in_time<F: Future>(deadline: Deadline, step: F) -> Option<F::Output> {
     match deadline.0 {
         Some(deadline) => timeout_at(deadline, step).await.ok(),
@@ -949,8 +973,9 @@ struct Limits {
     max_queued_bytes: usize,
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
-    /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`]
-    /// and [`Server::with_max_waiting_bytes`].
+    /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`],
+    /// [`Server::with_max_waiting_bytes`] and
+    /// [`Server::with_max_stored_sessions`].
     sessions: SessionLimits,
 }
 
@@ -965,9 +990,10 @@ impl Limits {
         sessions: SessionLimits::DEFAULT,
     };
 
-    /// What the broker is to keep for a client. What is under way to it may
-    /// take half of the queue of its connection: it comes again all at once on
-    /// the next one, and there has to be room for something next to it.
+    /// What the broker is to keep in its sessions. What is under way to a
+    /// client may take half of the queue of its connection: it comes again all
+    /// at once on the next one, and there has to be room for something next to
+    /// it.
     fn of_sessions(self) -> SessionLimits {
         let half = self.max_queued_bytes / 2;
         SessionLimits {
@@ -1045,6 +1071,26 @@ impl Limits {
 /// taken over or closed is not held to any. The listeners do not assign a
 /// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
 ///
+/// # When a session ends
+///
+/// The session of a client, with its subscriptions and the messages at `QoS`
+/// 1 and 2 it has not acknowledged, lasts as long as its connection and then as
+/// long as the client has asked for:
+///
+/// * a 5.0 client in its CONNECT, and once more in its DISCONNECT if it wants
+///   to change that (Session Expiry Interval, 5.0 §3.1.2.11.2, §3.14.2.2.2).
+///   Without one, and with 0, the session ends together with the connection;
+///   with 0xFFFFFFFF it has no end;
+/// * a 3.1.1 client with Clean Session 0, without an end (3.1.1 §3.1.2.4).
+///
+/// It ends earlier when the client begins a new one with Clean Start 1 or Clean
+/// Session 1, and when too many are stored
+/// ([`with_max_stored_sessions`](Self::with_max_stored_sessions)). The server
+/// stores nothing on disk: a [stop](Self::stop) ends all of them.
+///
+/// The `serve_*` calls see to it that a session ends on time also when nothing
+/// else happens, with one timer between them.
+///
 /// # The log
 ///
 /// The server writes one thing to the log, as a warning and with [`tracing`]:
@@ -1070,8 +1116,8 @@ impl Server {
     /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
     /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions of `broker`
     /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`],
-    /// [`DEFAULT_MAX_WAITING_MESSAGES`] and [`DEFAULT_MAX_WAITING_BYTES`]
-    /// unless it has been given others.
+    /// [`DEFAULT_MAX_WAITING_MESSAGES`], [`DEFAULT_MAX_WAITING_BYTES`] and
+    /// [`DEFAULT_MAX_STORED_SESSIONS`] unless it has been given others.
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         let limits = Limits {
@@ -1411,6 +1457,32 @@ impl Server {
         self.limits.sessions.max_waiting_bytes
     }
 
+    /// Set how many sessions are stored for clients that are away; the default
+    /// is [`DEFAULT_MAX_STORED_SESSIONS`], which gives the reason for the
+    /// number. Call it before the listeners are started.
+    ///
+    /// A session is stored for as long as its client has asked for ([when a
+    /// session ends](Self#when-a-session-ends)), but no more than this number
+    /// at the same time. When one more client leaves, the session of the one
+    /// that has been away longest ends, with its subscriptions and messages
+    /// (5.0 §4.1.1, 3.1.1 §4.1). When that client connects again, its CONNACK
+    /// says that there is no session (Session Present 0), and it subscribes
+    /// anew. The clients that are connected are not counted.
+    ///
+    /// `count` is taken as 1 when it is 0.
+    #[must_use]
+    pub const fn with_max_stored_sessions(mut self, count: usize) -> Self {
+        self.limits.sessions.max_stored_sessions = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many sessions are stored for clients that are away
+    /// ([`Self::with_max_stored_sessions`]).
+    #[must_use]
+    pub const fn max_stored_sessions(&self) -> usize {
+        self.limits.sessions.max_stored_sessions
+    }
+
     /// Make a client of the broker inside this process, under the name
     /// `name`. It needs no listener, no network connection and no sign-in,
     /// and may subscribe and publish everywhere; see [`LocalClient`].
@@ -1497,28 +1569,34 @@ impl Server {
 
     /// The accept loop of every listener: `serve` each connection in a task
     /// of its own, until the server is told to stop or the listening socket
-    /// cannot be used.
+    /// cannot be used. Next to that it keeps the [`timer`].
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
-        S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F,
+        S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F + Sync,
         F: Future<Output = ()> + Send + 'static,
     {
         let running = Running::new(&self.hub);
         // Dropped before `running`, so that the port is free once nothing
         // runs any more.
         let listener = listener;
-        while let Some((sock, _peer)) =
-            next_connection(|| listener.accept(), running.0.stopping()).await?
-        {
-            let deadline = self.limits.connect_deadline();
-            let connection = serve(self.hub.clone(), sock, self.limits, deadline);
-            let running = Running::new(&self.hub);
-            tokio::spawn(async move {
-                connection.await;
-                drop(running);
-            });
+        let accept = async {
+            while let Some((sock, _peer)) =
+                next_connection(|| listener.accept(), running.0.stopping()).await?
+            {
+                let deadline = self.limits.connect_deadline();
+                let connection = serve(self.hub.clone(), sock, self.limits, deadline);
+                let running = Running::new(&self.hub);
+                tokio::spawn(async move {
+                    connection.await;
+                    drop(running);
+                });
+            }
+            Ok(())
+        };
+        tokio::select! {
+            ended = accept => ended,
+            never = self.hub.keep_time() => match never {},
         }
-        Ok(())
     }
 
     /// Stop the server: close its listeners and all of its connections, and

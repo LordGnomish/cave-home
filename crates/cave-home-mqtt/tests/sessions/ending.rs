@@ -13,13 +13,17 @@
 //! 3.1.1 has no interval. A session with Clean Session 0 is stored until its
 //! client begins a new one (3.1.1 §3.1.2.4), or until there are too many.
 
-use super::{HUB, broker, connack, disconnect, hello, message, puback, sent, subscribe};
+use super::{
+    HUB, TestResult, broker, connack, disconnect, hello, message, puback, sent, subscribe,
+};
 use bytes::Bytes;
 use cave_home_mqtt::broker::{Action, Broker};
+use cave_home_mqtt::limits::{DEFAULT_MAX_STORED_SESSIONS, SessionLimits};
 use cave_home_mqtt::packet::QoS::AtLeastOnce;
 use cave_home_mqtt::v5::packet::{ConnectV5, Will};
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 /// So many sessions are stored for clients that are away.
 const LIMIT: u32 = 1000;
@@ -148,6 +152,154 @@ fn a_disconnect_with_an_interval_that_is_allowed_deletes_the_will() {
     }
 }
 
+// ---- the interval ---------------------------------------------------------------------------
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// A moment before so many seconds are over.
+fn just_before(seconds: u32) -> Duration {
+    (seconds * SECOND).saturating_sub(Duration::from_nanos(1))
+}
+
+/// 5.0 §4.1.1 `[MQTT-4.1.0-2]`: "The Server MUST discard the Session State when
+/// the Network Connection is closed and the Session Expiry Interval has
+/// passed."
+#[test]
+fn a_session_ends_when_its_interval_has_passed() {
+    let start = Instant::now();
+    let mut broker = home(10);
+    broker.advance(start);
+    // While the client is connected its session does not end, however long.
+    assert_eq!(broker.next_due(), None);
+    let left = start + 1000 * SECOND;
+    broker.advance(left);
+    broker.network_disconnect("lamp");
+    assert_eq!(broker.next_due(), Some(left + 10 * SECOND));
+
+    // Until then it is there, with its subscription.
+    broker.advance(left + just_before(10));
+    assert_eq!(subscribers(&mut broker), Some(1));
+    // And then it is not.
+    broker.advance(left + 10 * SECOND);
+    assert_eq!(subscribers(&mut broker), Some(0));
+    assert_eq!(broker.next_due(), None);
+    assert!(!returns_to_its_session(&mut broker, "lamp"));
+    assert_eq!(subscribers(&mut broker), Some(0));
+}
+
+/// 5.0 §3.1.2.11.2: "If the Session Expiry Interval is 0xFFFFFFFF [...], the
+/// Session does not expire." That is how a 3.1.1 session is stored. One second
+/// less is 136 years.
+#[test]
+fn a_session_without_an_end_does_not_end() {
+    let start = Instant::now();
+    let years = Duration::from_secs(136 * 365 * 24 * 60 * 60);
+    for (interval, due) in [
+        (u32::MAX, None),
+        (
+            u32::MAX - 1,
+            Some(start + Duration::from_secs(4_294_967_294)),
+        ),
+    ] {
+        let mut broker = home(interval);
+        broker.advance(start);
+        broker.network_disconnect("lamp");
+        assert_eq!(broker.next_due(), due);
+        broker.advance(start + years);
+        assert!(returns_to_its_session(&mut broker, "lamp"));
+    }
+}
+
+#[test]
+fn a_client_that_comes_back_in_time_keeps_its_session_and_the_interval_begins_anew() {
+    let start = Instant::now();
+    let mut broker = home(10);
+    broker.advance(start);
+    broker.network_disconnect("lamp");
+    broker.advance(start + 9 * SECOND);
+    let back = broker.connect(hello("lamp", 20));
+    assert_eq!(back, [connack("lamp", true, vec![])]);
+    // The interval of before does not count any more.
+    assert_eq!(broker.next_due(), None);
+    broker.advance(start + 100 * SECOND);
+    assert_eq!(subscribers(&mut broker), Some(1));
+    // The one that was named last does, from the time the client leaves.
+    broker.network_disconnect("lamp");
+    assert_eq!(broker.next_due(), Some(start + 120 * SECOND));
+    broker.advance(start + 120 * SECOND);
+    assert_eq!(subscribers(&mut broker), Some(0));
+}
+
+/// 5.0 §3.14.2.2.2. It is the DISCONNECT that ends the connection; that the
+/// connection is closed is told later and changes nothing.
+#[test]
+fn the_interval_of_a_disconnect_counts() {
+    let start = Instant::now();
+    for (connect, goodbye) in [(3600, 5), (1, 3600), (u32::MAX, 5)] {
+        let mut broker = home(connect);
+        broker.advance(start);
+        broker.handle("lamp", disconnect(ReasonCode::Success, Some(goodbye)));
+        broker.advance(start + SECOND);
+        broker.network_disconnect("lamp");
+        assert_eq!(broker.next_due(), Some(start + goodbye * SECOND));
+        broker.advance(start + just_before(goodbye));
+        assert_eq!(subscribers(&mut broker), Some(1));
+        broker.advance(start + goodbye * SECOND);
+        assert_eq!(subscribers(&mut broker), Some(0));
+    }
+    // 0xFFFFFFFF keeps the session for good.
+    let mut broker = home(5);
+    broker.advance(start);
+    broker.handle("lamp", disconnect(ReasonCode::Success, Some(u32::MAX)));
+    assert_eq!(broker.next_due(), None);
+}
+
+/// The broker says when the next session ends, and what is due ends together.
+#[test]
+fn sessions_end_in_the_order_of_their_ends() {
+    let start = Instant::now();
+    let mut broker = broker();
+    broker.advance(start);
+    // They leave in this order, and stay away for so many seconds.
+    for (client_id, seconds) in [("a", 30), ("b", 10), ("c", 20), ("d", 10), ("e", 0)] {
+        broker.connect(hello(client_id, seconds));
+        broker.network_disconnect(client_id);
+    }
+    assert_eq!(broker.session_count(), 4);
+    for (after, left, next) in [
+        (9, 4, Some(10)),
+        (10, 2, Some(20)),
+        (11, 2, Some(20)),
+        (35, 0, None),
+    ] {
+        broker.advance(start + after * SECOND);
+        assert_eq!(broker.session_count(), left, "{after}");
+        let next = next.map(|seconds| start + seconds * SECOND);
+        assert_eq!(broker.next_due(), next, "{after}");
+    }
+}
+
+/// The broker has no clock.
+#[test]
+fn without_the_time_no_interval_passes_and_the_first_time_it_is_told_counts() {
+    let mut broker = home(10);
+    broker.network_disconnect("lamp");
+    assert_eq!(broker.next_due(), None);
+    assert_eq!(subscribers(&mut broker), Some(1));
+    // Who has been away until then has been since then.
+    let start = Instant::now();
+    broker.advance(start);
+    assert_eq!(broker.next_due(), Some(start + 10 * SECOND));
+    // Time does not go back.
+    broker.advance(start + 5 * SECOND);
+    broker.advance(start);
+    broker.connect(hello("late", 10));
+    broker.network_disconnect("late");
+    broker.advance(start + 10 * SECOND);
+    assert_eq!(broker.next_due(), Some(start + 15 * SECOND));
+    assert_eq!(subscribers(&mut broker), Some(0));
+}
+
 // ---- too many -------------------------------------------------------------------------------
 
 /// The client with this number.
@@ -204,6 +356,92 @@ fn a_client_that_was_back_for_a_moment_is_not_the_one_away_longest() {
         let is_stored = returns_to_its_session(&mut broker, &device(number));
         assert_eq!(is_stored, stored, "{number}");
     }
+}
+
+#[test]
+fn how_many_are_stored_can_be_set() {
+    assert_eq!(DEFAULT_MAX_STORED_SESSIONS, 1000);
+    for (set, stored) in [(2, 2), (1, 1), (0, 1)] {
+        let mut broker = broker();
+        broker.set_session_limits(SessionLimits {
+            max_stored_sessions: set,
+            ..SessionLimits::DEFAULT
+        });
+        connect_all(&mut broker, 0..5);
+        for number in 0..5 {
+            broker.network_disconnect(&device(number));
+        }
+        assert_eq!(broker.session_count(), stored, "{set}");
+        assert!(returns_to_its_session(&mut broker, &device(4)), "{set}");
+    }
+}
+
+/// Eight clients that come and go, in an order that is mixed up and always the
+/// same, next to a plain list of who has left when. There is room for five.
+#[test]
+fn whoever_comes_and_goes_the_right_sessions_are_there() -> TestResult {
+    /// A client that is away, and when its session ends.
+    type Stored = (String, Option<Instant>);
+
+    let start = Instant::now();
+    let mut now = start;
+    let mut broker = broker();
+    broker.set_session_limits(SessionLimits {
+        max_stored_sessions: 5,
+        ..SessionLimits::DEFAULT
+    });
+    broker.advance(now);
+    let mut stored: Vec<Stored> = Vec::new();
+    let mut connected: Vec<(String, u32)> = Vec::new();
+    let mut state: u64 = 2026;
+    let mut next = |below: u64| {
+        // Knuth's MMIX generator; the high bits are the good ones.
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % below
+    };
+    let (mut returned, mut expired, mut too_many) = (0, 0, 0);
+    for _ in 0..20_000 {
+        now += Duration::from_millis(next(700));
+        broker.advance(now);
+        let before = stored.len();
+        stored.retain(|(_, end)| end.is_none_or(|end| end > now));
+        expired += before - stored.len();
+
+        let client_id = device(u32::try_from(next(8))?);
+        if let Some(at) = connected.iter().position(|(id, _)| *id == client_id) {
+            let (_, interval) = connected.remove(at);
+            broker.network_disconnect(&client_id);
+            match interval {
+                0 => {}
+                u32::MAX => stored.push((client_id, None)),
+                seconds => stored.push((client_id, Some(now + seconds * SECOND))),
+            }
+            if stored.len() > 5 {
+                stored.remove(0);
+                too_many += 1;
+            }
+        } else {
+            let interval = [0, 1, 2, 3, 5, u32::MAX][usize::try_from(next(6))?];
+            let there = stored.iter().position(|(id, _)| *id == client_id);
+            if let Some(at) = there {
+                stored.remove(at);
+                returned += 1;
+            }
+            assert_eq!(
+                broker.connect(hello(&client_id, interval)),
+                [connack(&client_id, there.is_some(), vec![])]
+            );
+            connected.push((client_id, interval));
+        }
+        assert_eq!(broker.session_count(), stored.len() + connected.len());
+        let ends = stored.iter().filter_map(|(_, end)| *end);
+        assert_eq!(broker.next_due(), ends.min());
+    }
+    // Each of the three has happened often.
+    assert!(returned > 1000 && expired > 1000 && too_many > 100);
+    Ok(())
 }
 
 /// A session that ends with its connection is not stored and takes nobody's
