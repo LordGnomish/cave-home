@@ -45,7 +45,7 @@ impl Adapter for Inverters {
 fn settings(section: &Section<'_>, home: &HomeSettings) -> SunSpecConfig {
     let mut places: Vec<Place> = Vec::new();
     let mut addresses = Addresses::default();
-    for node in house::devices(section) {
+    for node in house::devices(section, "sunspec") {
         let Some(block) = house::block(node, "an inverter", section.found) else {
             continue;
         };

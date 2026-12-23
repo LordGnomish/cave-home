@@ -7,7 +7,7 @@
 //! Assistant had for it before it asked in a dialogue: `tunneling` with a `host`,
 //! `tunneling_tcp`, or `routing`.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
@@ -135,22 +135,18 @@ fn way(node: &Node, section: &Section<'_>) -> Option<Way> {
             address: address_on_the_bus.unwrap_or(address),
         })
     } else {
-        let host = way.needed("host", |node| {
-            let host = node.to_text()?.trim().to_owned();
-            let expected = Expected::Said("the address of your KNX interface");
-            (!host.is_empty()).then_some(host).ok_or(expected)
-        });
-        let port = port(&way, "port");
+        let address = house::address(&way, KNXIP_PORT, section.found);
+        let place = address.map(|address| (address.host().to_owned(), address.port()));
         if name == "tunneling" {
             let route_back = way.take("route_back", Node::to_bool).unwrap_or_default();
             way.unused(&["local_ip"]);
-            host.map(|host| Way::Udp {
+            place.map(|(host, port)| Way::Udp {
                 host,
                 port,
                 route_back,
             })
         } else {
-            host.map(|host| Way::Tcp { host, port })
+            place.map(|(host, port)| Way::Tcp { host, port })
         }
     };
     way.finish();
