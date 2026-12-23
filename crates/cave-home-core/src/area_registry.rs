@@ -41,7 +41,8 @@ pub struct AreaEntry {
 /// Normalise a name for duplicate detection. HA's area registry compares
 /// names after folding case, whitespace and punctuation — the same fold the
 /// slug id uses — so `"Living Room"`, `"living-room"` and `"Living  Room!"`
-/// are all the same area name.
+/// are all the same area name. So are `"Büro"` and `"Buro"`: marks on letters
+/// are folded as well.
 #[must_use]
 fn normalize_name(name: &str) -> String {
     slugify(name)

@@ -200,7 +200,7 @@ note     = "The file is this project's own; nothing reads or writes Home Assista
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names without a Latin letter; devices shared, changed and gone; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
+designed_for = "Entities: unknown, reported, unavailable and back; the same id for ever; ids for names in every alphabet, and for one without a letter; devices shared, changed and gone; what is refused; a listener that uses the home; no report lost while the entity is renamed at the same time"
 ours         = "tests/home/entities.rs"
 
 [[spec_test]]

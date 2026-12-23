@@ -73,9 +73,9 @@ pub enum Refused {
     EntityWithoutIdentity,
     #[error("a device needs an identifier or a connection")]
     DeviceWithoutIdentity,
-    /// The registry of cave-home-core tells rooms apart by the letters from a
-    /// to z and the digits in their names, so there has to be one.
-    #[error("a room needs a name with a letter from a to z or a digit in it")]
+    /// The registry of cave-home-core tells rooms apart by the letters and the
+    /// digits in their names, so there has to be one.
+    #[error("a room needs a name with a letter or a digit in it")]
     RoomWithoutName,
     #[error("there is a room with the name `{0}` already")]
     RoomExists(String),

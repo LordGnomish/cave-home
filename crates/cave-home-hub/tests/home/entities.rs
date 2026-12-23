@@ -153,21 +153,29 @@ fn entities_are_told_apart_by_platform_domain_and_unique_id() -> TestResult {
     Ok(())
 }
 
-/// As in Home Assistant: without a name the id comes from the platform and
-/// the unique id (`helpers/entity_registry.py`, release 2026.5.2).
+/// As in Home Assistant: the id is the name in small ASCII letters, whatever
+/// alphabet the name is in (`util/__init__.py`, `slugify`), and without a name
+/// it comes from the platform and the unique id (`helpers/entity_registry.py`,
+/// release 2026.5.2).
 #[test]
-fn a_name_without_a_latin_letter_still_gives_an_id() -> TestResult {
+fn every_name_gives_an_id_and_so_does_none() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
-    let id = home.add_entity(entity("light", "2C3AE8", "Лампа"), None)?;
-    assert_eq!(id, "light.test_2c3ae8");
-    assert_eq!(home.states().get(&id).ok_or("no state")?.name(), "Лампа");
-    let id = home.add_entity(entity("light", "3", "  "), None)?;
-    assert_eq!(id, "light.test_3");
+    for (unique_id, name, id) in [
+        ("1", "Çalışma lambası", "light.calisma_lambasi"),
+        ("2", "Küchenlampe", "light.kuchenlampe"),
+        ("3", "Лампа", "light.lampa"),
+        ("4", "  ", "light.test_4"),
+        ("2C3AE8", "💡", "light.test_2c3ae8"),
+    ] {
+        assert_eq!(home.add_entity(entity("light", unique_id, name), None)?, id);
+    }
+    let state = home.states().get("light.lampa").ok_or("no state")?;
+    assert_eq!(state.name(), "Лампа");
     // Nothing to make an id from at all.
     let nothing = NewEntity {
-        platform: "тест".to_owned(),
-        ..entity("light", "ключ", "灯")
+        platform: "🧪".to_owned(),
+        ..entity("light", "🔑", "💡")
     };
     assert_eq!(home.add_entity(nothing, None)?, "light.unknown");
     Ok(())
