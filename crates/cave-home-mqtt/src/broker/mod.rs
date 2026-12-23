@@ -534,6 +534,18 @@ impl Broker {
 
     // ---- PUBLISH ---------------------------------------------------------
 
+    /// Whether `p` is a message at `QoS` 2 the broker has received already and
+    /// the client has not released yet (§4.3.3 `[MQTT-4.3.3-10]`): the client
+    /// sends it again when it has not seen the PUBREC, on a new connection
+    /// above all (§4.4). The PUBREC is all it is to have. The message has
+    /// been to the hook and in the metrics, and is with its subscribers.
+    fn has_received(&self, client_id: &str, p: &PublishV5) -> bool {
+        let session = self.sessions.get(client_id);
+        p.qos == QoS::ExactlyOnce
+            && p.packet_id
+                .is_some_and(|id| session.is_some_and(|s| s.incoming_qos2.contains(&id)))
+    }
+
     /// Whether the broker takes the message `p` of the client `client_id`:
     /// its topic name is valid, the hook lets it pass, and the topic rules
     /// allow it. Nothing has been stored or routed yet.
@@ -593,21 +605,11 @@ impl Broker {
     }
 
     fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
+        if let Some(pid) = p.packet_id.filter(|_| self.has_received(client_id, p)) {
+            return vec![pubrec(client_id, pid, ReasonCode::Success)];
+        }
         if let Err(reason) = self.admit_publish(client_id, p) {
             return ack_publish_error(client_id, p, reason);
-        }
-
-        // §3.3.1.2 — QoS 2 duplicate: re-acknowledge without re-routing.
-        if p.qos == QoS::ExactlyOnce {
-            if let Some(pid) = p.packet_id {
-                if self
-                    .sessions
-                    .get(client_id)
-                    .is_some_and(|s| s.incoming_qos2.contains(&pid))
-                {
-                    return vec![pubrec(client_id, pid, ReasonCode::Success)];
-                }
-            }
         }
 
         let (delivered, mut actions) = self.take_publish(client_id, p);
