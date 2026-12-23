@@ -328,3 +328,76 @@ async fn slats_that_cannot_be_stopped() -> TestResult {
     assert_eq!(features, 1 | 2 | 4 | 128);
     hub.stop().await
 }
+
+const SECOND: &str = "  travelling_time_down: 1.0\n  travelling_time_up: 1.0\n";
+
+/// A shutter that is closed, and takes a second from one end to the other.
+async fn closed(more: &str) -> Result<(Interface, Hub), TestError> {
+    let (interface, hub) = shutter(&format!("{SECOND}{more}")).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    Ok((interface, hub))
+}
+
+/// Two people, or a finger on a slider: the last place counts.
+#[tokio::test]
+async fn two_positions_at_once() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let to = |position: u8| {
+        let data = json!({ "position": position });
+        hub.call("cover.set_cover_position", "cover.shutter", data)
+    };
+    let (first, second) = tokio::join!(to(30), to(50));
+    first?;
+    second?;
+    // However many commands to go up there are, there is a stop behind them.
+    while interface.command().await? != ("3/1/1".to_owned(), UP) {}
+    hub.until_it_is("cover.shutter", "open").await?;
+    let position = hub.attributes("cover.shutter")["current_position"].as_u64();
+    assert!(
+        position.is_some_and(|at| (45..=60).contains(&at)),
+        "{position:?}"
+    );
+    hub.stop().await
+}
+
+/// It is asked to stop where it is at the moment.
+#[tokio::test]
+async fn a_stop_that_gets_lost_is_said_again() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/1/1".to_owned(), 2);
+    });
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// With a group for the position it is asked where it is when it should be there:
+/// something may be in its way.
+#[tokio::test]
+async fn a_blind_that_does_not_move() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.knows("3/2/1", byte(0))?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, move_short_address: 3/1/1, \
+                position_state_address: 3/2/1, travelling_time_down: 0.1}";
+    let hub = Hub::start(&interface, text).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    interface.questions();
+    let mut changes = Changes::of(&hub.home, "cover.shutter");
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
+        .await?;
+    interface.question("3/2/1").await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    let changes = changes.so_far();
+    assert_eq!(
+        changes.last().map(String::as_str),
+        Some("open"),
+        "{changes:?}"
+    );
+    hub.stop().await
+}

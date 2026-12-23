@@ -244,3 +244,72 @@ async fn what_a_person_has_removed_is_gone() -> TestResult {
     assert_eq!(hub.state("light.lamp").as_deref(), Some("on"));
     hub.stop().await
 }
+
+/// A finger on a slider over a slow bus: the newest place is what counts, and
+/// nobody waits behind all the others.
+#[tokio::test]
+async fn only_the_newest_value_waits() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, brightness_address: 1/0/2}\nswitch: {name: \
+                Pump, address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let to = |brightness: u8| {
+        let data = json!({ "brightness": brightness });
+        hub.call("light.turn_on", "light.lamp", data)
+    };
+    let answers = futures::future::join_all((1..=60).map(to)).await;
+    // All of them hear how the last one went.
+    for answer in answers {
+        answer?;
+    }
+    hub.call("switch.turn_on", "switch.pump", json!({})).await?;
+    let mut said = vec![interface.command().await?];
+    while said.last().is_none_or(|(address, _)| address != "1/2/1") {
+        said.push(interface.command().await?);
+    }
+    assert!(said.len() <= 5, "{said:?}");
+    let last = said.iter().rev().nth(1);
+    assert_eq!(last, Some(&("1/0/2".to_owned(), Payload::Bytes(vec![60]))));
+    hub.stop().await
+}
+
+/// Whoever does not wait any longer does not want it any more.
+#[tokio::test]
+async fn what_nobody_waits_for_is_not_sent() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}, {name: C, address: \
+                1/2/3}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(300));
+    let on = |id| hub.call("switch.turn_on", id, json!({}));
+    let impatient = tokio::time::timeout(Duration::from_millis(100), on("switch.b"));
+    let (first, impatient) = tokio::join!(on("switch.a"), impatient);
+    first?;
+    assert!(impatient.is_err());
+    on("switch.c").await?;
+    assert_eq!(interface.command().await?.0, "1/2/1");
+    assert_eq!(interface.command().await?.0, "1/2/3");
+    hub.stop().await
+}
+
+/// Two scenes at one address are two wishes.
+#[tokio::test]
+async fn every_scene_is_called() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "scene: [{name: A, address: 8/0/1, scene_number: 1}, {name: B, address: 8/0/1, \
+                scene_number: 2}, {name: C, address: 8/0/1, scene_number: 3}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let call = |id| hub.call("scene.turn_on", id, json!({}));
+    let (a, b, c) = tokio::join!(call("scene.a"), call("scene.b"), call("scene.c"));
+    a.and(b).and(c)?;
+    let mut called = Vec::new();
+    for _ in 0..3 {
+        called.push(interface.command().await?.1);
+    }
+    for number in 0..3 {
+        assert!(called.contains(&Payload::Bytes(vec![number])), "{called:?}");
+    }
+    hub.stop().await
+}

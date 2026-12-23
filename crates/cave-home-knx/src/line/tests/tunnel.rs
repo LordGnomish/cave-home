@@ -248,6 +248,8 @@ fn a_late_confirmation_is_not_mistaken_for_another() -> TestResult {
     talk.wants(2, telegram(2)?);
     talk.acks(1);
     talk.confirms(telegram(1)?, 0, false)?;
+    // It was on the bus after all, and the home hears of it once.
+    assert_eq!(talk.news(), [News::Late(telegram(1)?)]);
     // The same group, and another value, or another service.
     let mut off = telegram(2)?;
     off.payload = Payload::Small(0);
@@ -255,9 +257,17 @@ fn a_late_confirmation_is_not_mistaken_for_another() -> TestResult {
     let mut answer = telegram(2)?;
     answer.service = GroupService::Response;
     talk.confirms(answer, 2, false)?;
+    talk.confirms(telegram(1)?, 3, false)?;
     assert_eq!(talk.news(), []);
-    talk.confirms(telegram(2)?, 3, false)?;
+    talk.confirms(telegram(2)?, 4, false)?;
     assert_eq!(talk.news(), [News::Sent(2)]);
+    // One that was not on the bus says so late as well.
+    talk.wants(3, telegram(1)?);
+    talk.acks(2);
+    talk.waits(3_000);
+    assert_eq!(talk.news(), [News::NotSent(3, NotSent::NotConfirmed)]);
+    talk.confirms(telegram(1)?, 5, true)?;
+    assert_eq!(talk.news(), []);
     Ok(())
 }
 

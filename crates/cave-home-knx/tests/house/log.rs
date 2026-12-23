@@ -246,3 +246,29 @@ fan:
     );
     hub.stop().await
 }
+
+/// Nobody could stop it: whoever looks at the home and at the log knows.
+#[tokio::test]
+async fn a_blind_that_cannot_be_stopped_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, stop_address: 3/1/1, \
+                travelling_time_down: 0.2, travelling_time_up: 0.2}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", Payload::Small(1))?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/1/1".to_owned(), 9);
+    });
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    assert_eq!(
+        log.line("Shutter").await?,
+        "nothing has taken the stop for \"Shutter\" (address 3/1/1, line 1 of the file) — it \
+         goes on to its end"
+    );
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    hub.stop().await
+}
