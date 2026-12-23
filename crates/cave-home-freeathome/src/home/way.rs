@@ -104,6 +104,11 @@ impl Link {
                 tracing::debug!(target: super::LOG, "a command was refused: {error}");
                 refused()
             }
+            FreeAtHomeError::Failed(_) => {
+                tracing::debug!(target: super::LOG, "a command has failed: {error}");
+                self.troubled.notify_one();
+                ControlError::Unreachable("free@home could not carry out the command".to_owned())
+            }
             error => {
                 tracing::debug!(target: super::LOG, "a command has had no answer: {error}");
                 self.troubled.notify_one();
@@ -181,46 +186,83 @@ struct Lane {
 }
 
 /// What is known about how a blind moves.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Motion {
     /// The access point says that it does.
     is_shown: bool,
-    /// When somebody asked it to, unless it has been there since.
-    asked_at: Option<Instant>,
+    /// How often somebody has asked it to.
+    count: u64,
+    /// The times it was asked that may still move it, the last one at the end.
+    asks: Vec<Ask>,
+    /// The last time it was asked before it was stopped, and when that was.
+    stopped: Option<(Option<u64>, Instant)>,
+}
+
+/// Somebody has asked a blind to move.
+struct Ask {
+    number: u64,
+    at: Instant,
     /// Whether the access point has said since that it moves.
     has_started: bool,
-    /// When it was stopped last.
-    stopped_at: Option<Instant>,
 }
 
 impl Motion {
-    fn is_asked(&mut self) {
-        self.asked_at = Some(Instant::now());
-        self.has_started = false;
-        self.stopped_at = None;
+    /// Somebody asks it to move. Returns the number of that.
+    fn ask(&mut self) -> u64 {
+        self.count += 1;
+        self.asks.push(Ask {
+            number: self.count,
+            at: Instant::now(),
+            has_started: false,
+        });
+        self.count
+    }
+
+    /// The access point has done what was asked with this `number`.
+    fn is_taken(&mut self, number: u64) {
+        self.asks.retain(|ask| ask.number >= number);
+    }
+
+    /// It has not, and everything is as if nobody had asked.
+    fn is_refused(&mut self, number: u64) {
+        self.asks.retain(|ask| ask.number != number);
+    }
+
+    fn last(&self) -> Option<u64> {
+        self.asks.last().map(|ask| ask.number)
+    }
+
+    /// When it was stopped, if nobody has asked it to move since.
+    fn stopped_at(&self) -> Option<Instant> {
+        let stopped = self.stopped.filter(|(last, _)| *last == self.last());
+        stopped.map(|(_, at)| at)
     }
 
     /// The access point has said how it is.
     fn is_told(&mut self, moves: bool) {
-        let is_long_ago = |at: Instant| at.elapsed() >= SETTLES_WITHIN;
         self.is_shown = moves;
         if moves {
-            self.has_started = true;
-        } else {
-            let is_over = |at| self.has_started || is_long_ago(at);
-            self.asked_at = self.asked_at.filter(|at| !is_over(*at));
-            self.stopped_at = None;
+            for ask in &mut self.asks {
+                ask.has_started = true;
+            }
+            return;
         }
+        let is_stopped = self.stopped_at().is_some();
+        self.asks.retain(|ask| {
+            let is_over = is_stopped || ask.has_started || ask.at.elapsed() >= SETTLES_WITHIN;
+            !is_over
+        });
+        self.stopped = None;
     }
 
     /// Whether it may move, so that a stop is no step of the slats. Whoever
     /// stops it again after a while may see that it goes on.
     fn may_move(&self) -> bool {
-        let is_on_its_way = |at: Instant| at.elapsed() < LONGEST_WAY;
-        let is_stopped = self
-            .stopped_at
-            .is_some_and(|at| at.elapsed() < SETTLES_WITHIN);
-        !is_stopped && (self.is_shown || self.asked_at.is_some_and(is_on_its_way))
+        let stopped_at = self.stopped_at();
+        let is_stopped = stopped_at.is_some_and(|at| at.elapsed() < SETTLES_WITHIN);
+        let mut asks = self.asks.iter();
+        let is_on_its_way = asks.any(|ask| ask.at.elapsed() < LONGEST_WAY);
+        !is_stopped && (self.is_shown || is_on_its_way)
     }
 }
 
@@ -272,25 +314,20 @@ impl Way {
     }
 
     /// Stop the blind. Several stops within a moment are one: to a blind that
-    /// stands still it
-    /// would be one step of the slats.
+    /// stands still it would be one step of the slats.
     async fn stop(&self) -> Result<(), ControlError> {
         // Whoever comes second learns first what has become of the first one.
         let _turn = self.stopping.lock().await;
-        let asked_at = {
+        let last = {
             let motion = self.motion.lock();
             if !motion.may_move() {
                 return Ok(());
             }
-            motion.asked_at
+            motion.last()
         };
         self.ask(&Wish::Stop).await?;
-        let mut motion = self.motion.lock();
         // Somebody may have it move again already.
-        if motion.asked_at == asked_at {
-            motion.stopped_at = Some(Instant::now());
-        }
-        drop(motion);
+        self.motion.lock().stopped = Some((last, Instant::now()));
         Ok(())
     }
 
@@ -381,19 +418,13 @@ impl Way {
 
     /// Have the blind move. If the access point refuses, it goes on as before.
     async fn move_to(&self, pairing: Pairing, value: Value) -> Result<(), ControlError> {
-        let (before, asked) = {
-            let mut motion = self.motion.lock();
-            let before = *motion;
-            motion.is_asked();
-            (before, motion.asked_at)
-        };
+        let number = self.motion.lock().ask();
         let answer = self.in_turn(&self.main, pairing, value).await;
-        if answer == Err(refused()) {
-            let mut motion = self.motion.lock();
-            if motion.asked_at == asked {
-                motion.asked_at = before.asked_at;
-                motion.stopped_at = before.stopped_at;
-            }
+        // Without an answer nobody knows whether it moves.
+        if answer.is_ok() {
+            self.motion.lock().is_taken(number);
+        } else if answer == Err(refused()) {
+            self.motion.lock().is_refused(number);
         }
         answer
     }
@@ -557,9 +588,11 @@ mod tests {
     fn no_blind_moves_for_ever() {
         let mut motion = Motion::default();
         assert!(!motion.may_move());
-        motion.is_asked();
+        motion.ask();
         assert!(motion.may_move());
-        motion.asked_at = Instant::now().checked_sub(LONGEST_WAY);
-        assert!(motion.asked_at.is_some() && !motion.may_move());
+        let long_ago = Instant::now().checked_sub(LONGEST_WAY);
+        let long_ago = long_ago.unwrap_or_else(Instant::now);
+        motion.asks.iter_mut().for_each(|ask| ask.at = long_ago);
+        assert!(!motion.may_move());
     }
 }
