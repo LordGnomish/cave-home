@@ -639,3 +639,110 @@ pub fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::entities::{About, Thing};
+    use super::super::extra::{ExtraHeat, FILE_NAME, Records};
+    use super::super::orders::{NotDone, Order, Wish};
+    use super::super::point::{Limits, Reading, Readings, Takes, Value, What};
+    use super::super::{LOG, Pace};
+    use super::{Place, Pump};
+    use crate::Lang;
+    use cave_home_hub::{Command, Home, HomeConfig};
+    use std::error::Error;
+    use std::path::PathBuf;
+    use tokio::sync::{mpsc, oneshot};
+    use tokio::time::Instant;
+
+    fn pump(name: &str) -> Result<(Pump, PathBuf), Box<dyn Error>> {
+        let name = format!("{LOG}-pump-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&folder);
+        let home = Home::start(HomeConfig {
+            data_dir: folder.clone(),
+        })?;
+        let about = About {
+            key: "1".to_owned(),
+            name: "Heat pump".to_owned(),
+            maker: None,
+            model: None,
+            serial: None,
+        };
+        let place = Place {
+            home,
+            language: Lang::En,
+            pace: Pace::default(),
+            usual: ExtraHeat::default(),
+            records: Records::open(folder.join(FILE_NAME))?,
+            orders: mpsc::channel(1).0,
+        };
+        Ok((Pump::new(about, place), folder))
+    }
+
+    fn warm() -> Readings {
+        let target = Reading {
+            value: Some(Value::Number(47.0)),
+            takes: Some(Takes::Number(Limits {
+                min: 10.0,
+                max: 60.0,
+                step: 1.0,
+            })),
+        };
+        Readings::from([(What::HotWaterTarget.of(0), target)])
+    }
+
+    fn order(thing: Thing, command: Command) -> (Order, oneshot::Receiver<Result<(), NotDone>>) {
+        let (answer, answered) = oneshot::channel();
+        let order = Order {
+            device: "1".to_owned(),
+            thing,
+            wish: Wish::Command(command),
+            answer,
+        };
+        (order, answered)
+    }
+
+    /// It went between the call and the order. Nothing is kept for later: the
+    /// hot water would get warm hours after somebody has given up.
+    #[tokio::test]
+    async fn an_order_for_one_that_has_just_gone_is_refused() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("gone")?;
+        pump.learn(warm())?;
+        pump.is_away(&NotDone::Away)?;
+        let target = Thing::One(What::HotWaterTarget.of(0));
+        let (order, answered) = order(target, Command::Number(50.0));
+        pump.take(order, Instant::now());
+        assert_eq!(answered.await?, Err(NotDone::Away));
+        pump.learn(warm())?;
+        assert_eq!(pump.next_job(), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn what_nobody_waits_for_any_more_is_not_begun() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("given-up")?;
+        pump.learn(warm())?;
+        let (order, answered) = order(Thing::ExtraHeat, Command::ON);
+        drop(answered);
+        pump.take(order, Instant::now());
+        assert_eq!(pump.next_job(), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn what_nobody_waits_for_any_more_is_not_written() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("too-late")?;
+        pump.learn(warm())?;
+        let target = Thing::One(What::HotWaterTarget.of(0));
+        let (order, answered) = order(target, Command::Number(50.0));
+        pump.take(order, Instant::now());
+        let due = pump.next_job().ok_or("nothing to do")?;
+        drop(answered);
+        assert_eq!(pump.next_write(due), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+}

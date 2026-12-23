@@ -325,7 +325,7 @@ async fn a_slider_sends_one_value_when_it_rests() -> TestResult {
 async fn one_that_keeps_moving_is_sent_all_the_same() -> TestResult {
     let mut hub = Hub::empty().await?;
     let mut pace = quick();
-    pace.rest = std::time::Duration::from_secs(20);
+    pace.rest = std::time::Duration::from_secs(600);
     pace.longest_rest = std::time::Duration::from_millis(300);
     hub.look_after(vec![Open3e::default().table()], pace)
         .await?;
@@ -374,5 +374,25 @@ async fn it_is_the_same_heat_pump_after_a_restart() -> TestResult {
     let devices = hub.home.devices().list();
     assert_eq!(devices.len(), 1);
     pump.goes().await?;
+    hub.stop().await
+}
+
+/// The heat pump keeps what it is told in a memory that wears out.
+#[tokio::test]
+async fn there_is_a_pause_from_one_command_to_the_next() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let mut pace = quick();
+    pace.between_writes = std::time::Duration::from_millis(600);
+    hub.look_after(vec![Open3e::default().table()], pace)
+        .await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    let quiet = "switch.heat_pump_quiet_times";
+    hub.until_it_is(quiet, "off").await?;
+    let began = std::time::Instant::now();
+    for service in ["switch.turn_on", "switch.turn_off", "switch.turn_on"] {
+        hub.call(service, quiet, json!({})).await?;
+    }
+    assert!(began.elapsed() >= std::time::Duration::from_millis(1200));
+    assert_eq!(pump.written().len(), 3);
     hub.stop().await
 }
