@@ -57,3 +57,30 @@ impl EventBus for HomeBus {
         self.events.async_listeners()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use tokio::runtime::Builder;
+
+    /// While a timer does something nobody else changes anything, and in a home
+    /// that has stopped it does nothing.
+    #[test]
+    fn a_timer_takes_its_turn() -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = Builder::new_current_thread().build()?;
+        let running = Arc::new(ReentrantMutex::new(Cell::new(true)));
+        let bus = HomeBus::new(runtime.handle().clone(), running.clone());
+        let mut steps = Vec::new();
+        bus.in_turn(&mut || {
+            let turn = running.clone();
+            let is_free = thread::spawn(move || turn.try_lock().is_some()).join();
+            steps.push(is_free.ok());
+        });
+        assert_eq!(steps, [Some(false)]);
+        running.lock().set(false);
+        bus.in_turn(&mut || steps.push(None));
+        assert_eq!(steps.len(), 1);
+        Ok(())
+    }
+}

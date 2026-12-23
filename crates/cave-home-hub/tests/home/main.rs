@@ -4,6 +4,7 @@
 
 mod automations;
 mod entities;
+mod hours;
 mod restart;
 mod rooms;
 mod services;
