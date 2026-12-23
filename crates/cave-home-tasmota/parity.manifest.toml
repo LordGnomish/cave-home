@@ -1,0 +1,160 @@
+# cave-home-tasmota — clean-room manifest.
+#
+# Tasmota is GPL-3.0. This crate is implemented from its public documentation
+# for users, https://tasmota.github.io/docs/, and from the standards; the
+# firmware, its repository and other implementations were NOT read (ADR-036,
+# Charter §6.1, ADR-002). SOURCES.md lists every page, what was taken from it
+# and what the documentation leaves open.
+#
+# What is here: topics, the messages about a device's own outputs and light,
+# getting to know a device with documented commands, and switching it. Pure
+# logic: topics and payloads in, changes, questions and commands out. The hub
+# connects it to the broker and to the home core; that is not in this crate.
+
+[crate]
+name             = "cave-home-tasmota"
+upstream_repo    = "arendst/Tasmota (GPL-3.0, source NOT read)"
+upstream_license = "GPL-3.0"
+port_method      = "clean-room"
+adr              = "ADR-036"
+spec_sources     = [
+    "Tasmota public documentation, https://tasmota.github.io/docs/, read 2026-12-23 — the pages are listed in SOURCES.md",
+    "MQTT Version 5.0 (OASIS Standard, 7 March 2019) §3.1.2.5, §3.3.1.3, §4.7, and Version 3.1.1 (29 October 2014), the same sections",
+    "RFC 8259 — JSON",
+    "RFC 9542 §2.1 — 48-bit MAC addresses",
+]
+clean_room_note  = "Implemented from the documentation; source not read. Contributors who have read the firmware choose another crate."
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+
+[ratios]
+# Counted, not estimated: the areas under [[mapped]] divided by all areas in
+# this file (12 of 26). It says how much of what a home could want from these
+# devices is here, not how much of the firmware.
+fill_ratio          = 0.46
+fill_ratio_basis    = "12 [[mapped]] areas / (12 [[mapped]] + 14 [[unmapped]])"
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # computed: fill / (fill + (1-fill)*(1-adr_justified))
+test_port_ratio     = 0.0   # clean-room: tests are written from the documentation, not ported
+
+# ---- mapped ------------------------------------------------------------------
+
+[[mapped]]
+spec = "MQTT, `FullTopic`: the default layout, the order with the device first, and the other layouts the page shows; what to subscribe to; taking a topic apart and putting one together"
+ours = "src/topic.rs::FullTopic"
+
+[[mapped]]
+spec = "MQTT, `Topic` and `GroupTopic`: names a device can have, and those that cannot be told from a prefix or that every device listens to"
+ours = "src/topic.rs::DeviceTopic"
+
+[[mapped]]
+spec = "MQTT, `LWT`; MQTT 5.0 §3.1.2.5 and §3.3.1.3: online and offline, retained, by the Will, and by a sign of life"
+ours = "src/device.rs::Device::{is_online,receive} + src/report.rs"
+
+[[mapped]]
+spec = "MQTT, Commands `Power<x>`, SetOption4, SetOption26, `StateText<x>`: the states of 1 to 32 outputs, in JSON and as a word, in the household's own words too"
+ours = "src/report.rs + src/output.rs + src/device.rs::Device::is_on"
+
+[[mapped]]
+spec = "Home-Assistant, TuyaMCU, Commands `Status 11`: the regular report, with all outputs and the light"
+ours = "src/report.rs + src/device.rs"
+
+[[mapped]]
+spec = "Lights, `Dimmer`, `CT`, `White`, `HSBColor`, `Color` in both ways of SetOption17: five kinds of light and their values"
+ours = "src/light.rs"
+
+[[mapped]]
+spec = "JSON-Status-Responses, Commands `Status`: names, firmware, MAC address, alone or all in one message"
+ours = "src/report.rs + src/address.rs"
+
+[[mapped]]
+spec = "Rules, AWS-IoT, openHAB `INFO1`; Templates, Modules: model and firmware after a start, the name of a template"
+ours = "src/report.rs::Report"
+
+[[mapped]]
+spec = "What to ask a device: documented commands that change nothing, one at a time, with growing pauses and a limit"
+ours = "src/question.rs + src/device.rs::Device::next_question"
+
+[[mapped]]
+spec = "Who a device is, when it is known well enough to be shown, another device at the same topic, two devices with one topic"
+ours = "src/device.rs::{Device::is_ready,Change}"
+
+[[mapped]]
+spec = "Commands `Power<x>`: on, off and toggle for each output"
+ours = "src/command.rs::Command"
+
+[[mapped]]
+spec = "Commands `Dimmer`, `CT`, `HSBColor`, `White`: the values of a light in their documented ranges"
+ours = "src/command.rs::Command"
+
+# ---- unmapped ----------------------------------------------------------------
+
+[[unmapped]]
+area     = "Energy values (`ENERGY` in `SENSOR` and `Status 8`)"
+priority = "phase-1b"
+note     = "ADR-036: documented well (Sonoff-Pow-R2, JSON-Status-Responses). A plug that measures is a switch here. Comes with the Energy Dashboard."
+
+[[unmapped]]
+area     = "Sensors (`SENSOR`, `Status 10`): temperature, humidity, light and many more"
+priority = "phase-1b"
+note     = "ADR-036: each sensor has names of its own, spread over many pages. Needs entities for sensors in the home core first."
+
+[[unmapped]]
+area     = "Buttons and switches that send messages instead of switching (SetOption73, SetOption114, `ButtonTopic`, `SwitchTopic`)"
+priority = "phase-1b"
+note     = "ADR-036: documented (Buttons-and-Switches). A button that switches its own output is covered: the device says the new state."
+
+[[unmapped]]
+area     = "Blinds and shutters (SetOption80, `Shutter<x>`)"
+priority = "phase-1b"
+note     = "ADR-036: the motor of a blind looks like two outputs here, and a hub would show two switches. `Status 13` and the page Blinds-and-Shutters say how to tell."
+
+[[unmapped]]
+area     = "Fans (`FanSpeed`)"
+priority = "phase-2"
+note     = "ADR-036: documented for two devices only (Commands, `FanSpeed`)."
+
+[[unmapped]]
+area     = "A light split in two (SetOption37 from 128) and channels that are lights of their own (SetOption68)"
+priority = "phase-2"
+note     = "ADR-036: the commands are documented, the reports of such a device are not. Its outputs are known and can be switched."
+
+[[unmapped]]
+area     = "Steps up and down, fading, effects, wake-up light (`Dimmer +`, `Fade`, `Speed`, `Scheme`, `Wakeup`)"
+priority = "phase-2"
+note     = "ADR-036: documented commands; the home has no use for them in milestone M1."
+
+[[unmapped]]
+area     = "Prefixes of the household's own (`Prefix1` to `Prefix3`) and the tokens `%hostname%` and `%id%`"
+priority = "phase-2"
+note     = "ADR-036: a layout with them is refused with a message that names the part."
+
+[[unmapped]]
+area     = "Devices behind a gateway: Zigbee, Bluetooth, radio and infrared bridges (`ZbReceived`, `RfReceived`, `IrReceived`)"
+priority = "phase-2"
+note     = "ADR-036: their messages are left alone and not taken for the gateway's own outputs. Zigbee devices belong to cave-home-zigbee."
+
+[[unmapped]]
+area     = "Setting a device up: names, topic, MQTT address, options, firmware updates"
+priority = "phase-2"
+note     = "ADR-036: this crate asks and switches and changes no setting."
+
+[[unmapped]]
+area     = "Discovery over `tasmota/discovery/#`"
+priority = "deferred"
+note     = "ADR-036: the documentation names the topic and not what is in its messages."
+
+[[unmapped]]
+area     = "The model of a device that was set up with a module and has not started since the hub did"
+priority = "deferred"
+note     = "ADR-036: the documentation does not show the answer to `Module`. The model stays unknown until the next `INFO1`."
+
+[[unmapped]]
+area     = "Devices on a wire only"
+priority = "deferred"
+note     = "ADR-036: the documentation does not say under which name the address of the wired connection is. Without `StatusNET.Mac` such a device never becomes ready."
+
+[[unmapped]]
+area     = "`Online` and `Offline` in versions in other languages"
+priority = "deferred"
+note     = "ADR-036: the documentation says that they can differ, not how, and names no command that shows them. The device counts as online when it says something; that it is gone is not noticed."

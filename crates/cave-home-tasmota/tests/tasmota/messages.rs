@@ -133,7 +133,7 @@ fn a_regular_report_has_all_outputs() -> TestResult {
     let mut hub = Hub::with_online("tasmota")?;
     hub.hears(
         "tele/tasmota/STATE",
-        r#"{"Time":"2019-10-31T11:14:59","Uptime":"0T18:36:12","UptimeSec":66972,"Vcc":3.423,"Heap":28,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":19,"MqttCount":6,"POWER":"OFF","Wifi":{"AP":1,"SSId":"Tasmota","BSSId":"00:00:00:00:00:00","Channel":13,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:06"}}"#,
+        r#"{"Time":"2019-10-31T11:14:59","Uptime":"0T18:36:12","UptimeSec":66972,"Vcc":3.423,"Heap":28,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":19,"MqttCount":6,"POWER":"OFF","Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":13,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:06"}}"#,
     )?;
     assert_eq!(hub.outputs(), [(1, OFF)]);
     assert_eq!(hub.device.light(), None);
@@ -141,7 +141,7 @@ fn a_regular_report_has_all_outputs() -> TestResult {
     // DeepSleep: a device without any. What was heard before is gone.
     let changes = hub.hears(
         "tele/tasmota/STATE",
-        r#"{"Time":"2019-09-04T13:08:48","Epoch":1567595328,"Uptime":"0T00:00:14","UptimeSec":14,"Heap":24,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":20,"MqttCount":1,"Wifi":{"AP":1,"SSId":"MyWLAN","BSSId":"AA:FF:AA:AA:AA:AA","Channel":11,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:08","DeepSleep":300,"Heap":25160}}"#,
+        r#"{"Time":"2019-09-04T13:08:48","Epoch":1567595328,"Uptime":"0T00:00:14","UptimeSec":14,"Heap":24,"SleepMode":"Dynamic","Sleep":50,"LoadAvg":20,"MqttCount":1,"Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":11,"RSSI":100,"LinkCount":1,"Downtime":"0T00:00:08","DeepSleep":300,"Heap":25160}}"#,
     )?;
     assert_eq!(changes, [Change::Outputs]);
     assert_eq!(hub.outputs(), []);
@@ -224,7 +224,7 @@ fn an_output_whose_state_cannot_be_read_is_there_all_the_same() -> TestResult {
     let mut hub = Hub::with_online("tasmota-E8A6E4")?;
     hub.hears(
         "tele/tasmota-E8A6E4/STATE",
-        r#"{"Time":"2017-07-25T12:06:28", "Uptime":68, "Vcc":3.122, "POWER":"POWER", "Wifi":{"AP":1, "SSID":"HotelZurBirke", "RSSI":100, "APMac":"24:65:11:BF:12:D8"}}"#,
+        r#"{"Time":"2017-07-25T12:06:28", "Uptime":68, "Vcc":3.122, "POWER":"POWER", "Wifi":{"AP":1, "SSID":"Home", "RSSI":100, "APMac":"00:00:5E:00:53:F0"}}"#,
     )?;
     assert_eq!(hub.outputs(), [(1, None)]);
     hub.hears("stat/tasmota-E8A6E4/RESULT", r#"{"POWER":"OFF"}"#)?;
@@ -312,7 +312,7 @@ fn a_device_that_reports_a_brightness_is_a_light() -> TestResult {
     let mut hub = Hub::with_online("GD-30W")?;
     let changes = hub.hears(
         "stat/GD-30W/STATE",
-        r#"{"Time":"2019-10-25T19:54:18","Uptime":"0T01:45:51","UptimeSec":6351,"Heap":27,"SleepMode":"Dynamic","Sleep":0,"LoadAvg":999,"MqttCount":1,"POWER1":"ON","POWER2":"OFF","POWER3":"ON","POWER4":"OFF","POWER5":"ON","Dimmer":100,"Fade":"OFF","Speed":1,"LedTable":"OFF","Wifi":{"AP":1,"SSId":"HTPC","BSSId":"50:64:2B:5B:41:59","Channel":10,"RSSI":24,"LinkCount":1,"Downtime":"0T00:00:08"}}"#,
+        r#"{"Time":"2019-10-25T19:54:18","Uptime":"0T01:45:51","UptimeSec":6351,"Heap":27,"SleepMode":"Dynamic","Sleep":0,"LoadAvg":999,"MqttCount":1,"POWER1":"ON","POWER2":"OFF","POWER3":"ON","POWER4":"OFF","POWER5":"ON","Dimmer":100,"Fade":"OFF","Speed":1,"LedTable":"OFF","Wifi":{"AP":1,"SSId":"Home","BSSId":"00:00:5E:00:53:F0","Channel":10,"RSSI":24,"LinkCount":1,"Downtime":"0T00:00:08"}}"#,
     )?;
     assert_eq!(
         hub.outputs(),
@@ -507,7 +507,7 @@ fn values_outside_the_documented_ranges_are_not_taken() -> TestResult {
 }
 
 #[test]
-fn a_light_learns_more_about_itself_and_forgets_nothing_in_between() -> TestResult {
+fn a_light_learns_more_about_itself_and_keeps_what_it_knew() -> TestResult {
     let mut hub = Hub::with_online("lamp")?;
     hub.hears("tele/lamp/STATE", r#"{"POWER":"ON","Dimmer":40}"#)?;
     hub.hears("stat/lamp/RESULT", r#"{"CT":200}"#)?;
@@ -567,7 +567,7 @@ fn a_plug_that_measures_energy_is_not_a_light() -> TestResult {
 #[test]
 fn a_device_says_model_and_firmware_when_it_starts() -> TestResult {
     // AWS-IoT has the values themselves, openHAB an object around them.
-    let values = r#"{"Module":"Sonoff Basic","Version":"9.0.0.2(sonoff)","FallbackTopic":"cmnd/DVES_67B1E9_fb/","GroupTopic":"sonoffs"}"#;
+    let values = r#"{"Module":"Sonoff Basic","Version":"9.0.0.2(sonoff)","FallbackTopic":"cmnd/DVES_005301_fb/","GroupTopic":"sonoffs"}"#;
     for payload in [values.to_owned(), format!(r#"{{"Info1":{values}}}"#)] {
         let mut hub = Hub::with_online("tasmota")?;
         assert_eq!(
@@ -587,7 +587,7 @@ fn the_answers_to_status_are_read_wherever_they_come() -> TestResult {
     let status = r#""Status":{"Module":1,"FriendlyName":"Hall","Topic":"sonoff","ButtonTopic":"0","Power":0,"PowerOnState":0,"LedState":1,"SaveData":0,"SaveState":1,"ButtonRetain":0,"PowerRetain":0}"#;
     let firmware = r#""StatusFWR":{"Version":"5.12.0a","BuildDateTime":"2018.02.11 16:15:40","Boot":31,"Core":"2_4_0","SDK":"2.1.0(deb1901)"}"#;
     let network = r#""StatusNET":{"Hostname":"XXX","IPAddress":"192.0.2.10","Gateway":"192.0.2.1","Subnetmask":"255.255.255.0","DNSServer":"192.0.2.1","Mac":"00:00:5E:00:53:0A","Webserver":2,"WifiConfig":4}"#;
-    let state = r#""StatusSTS":{"Time":"2018.02.15 01:00:50","Uptime":"1 02:33:26","Vcc":3.504,"POWER":"OFF","Wifi":{"AP":1,"SSId":"XXX","RSSI":100,"APMac":"34:31:C4:00:00:00"}}"#;
+    let state = r#""StatusSTS":{"Time":"2018.02.15 01:00:50","Uptime":"1 02:33:26","Vcc":3.504,"POWER":"OFF","Wifi":{"AP":1,"SSId":"Home","RSSI":100,"APMac":"00:00:5E:00:53:F0"}}"#;
     let one_by_one = [
         ("stat/sonoff/STATUS", format!("{{{status}}}")),
         ("stat/sonoff/STATUS2", format!("{{{firmware}}}")),

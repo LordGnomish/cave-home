@@ -45,13 +45,15 @@ not read.**
    send. No network, no async runtime, no clock of its own, and no
    dependency on the broker or the home core; the hub wires them together.
 
-2. **Who a device is: its MAC address.** The documentation has four things
-   that tell devices apart, and three of them can be changed by the
-   household: the topic, the names, and the MQTT client identifier. The
-   fallback topic is made of only half of the MAC address. The MAC address
-   is in the answer to `Status 5`. Until a device has told it, the device has
-   no identity and the crate does not call it ready to be shown, so that
-   nothing in the home is built on an identity that changes later.
+2. **Who a device is: its MAC address.** The household can change the topic,
+   the names and the MQTT client identifier of a device, and the fallback
+   topic is made of only half of the MAC address. The address itself is in
+   the answer to `Status 5`. Until a device has told it, the device has no
+   identity and the crate does not call it ready to be shown, so that
+   nothing in the home is built on an identity that changes later. A
+   different address in the first answer after a device has connected is
+   another device; a second address after the first is a second device with
+   the same topic.
 
 3. **Its state is what it says, never what it was told.** A command changes
    nothing in the crate; the answer of the device does.

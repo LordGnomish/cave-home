@@ -17,15 +17,15 @@ Addresses are relative to `https://tasmota.github.io/docs/`.
 | Page | What was taken from it |
 |---|---|
 | `MQTT/` | A topic is made of `FullTopic` and the name of the message; the tokens `%prefix%` and `%topic%`, the default and the examples of other layouts, at most 100 characters. The three prefixes and what each is for. An empty payload asks for the current value. A power command is answered twice, in JSON on `RESULT` and as a word on `POWER`; the numbered form for devices with several relays; `SetOption4` moves the JSON to a topic named after the command. `LWT` says `Online` and `Offline`, `Online` is retained. The default topic and the fallback topic are made of the last six characters of the MAC address, the group topic is `tasmotas`, and every device should have a topic of its own. A retained power message is the usual reason for lamps that switch by themselves. `POWER_LOW` is a warning, not an output. The largest message named there is a part of a file, up to 4 kB. |
-| `Commands/` | What `Power<x>`, `Dimmer`, `CT`, `HSBColor`, `White`, `Color`, `Status`, `DeviceName`, `FriendlyName<x>`, `StateText<x>`, `Template` and `Module` do, and the ranges of their values. Numbers mean the same as the words `on`, `off` and `toggle`. `Power` and `Power1` are the same output. What each number of `Status` shows; `Status 11` shows what the regular report shows. Relays are numbered before the channels of a light. Up to 32 relays. `SetOption17`, `SetOption20`, `SetOption26`, `SetOption59`. All text settings together have at most 698 characters. The regular report comes every 300 seconds unless that is changed. |
+| `Commands/` | What `Power<x>`, `Dimmer`, `CT`, `HSBColor`, `White`, `Color`, `Status`, `DeviceName`, `FriendlyName<x>`, `StateText<x>`, `Template` and `Module` do, and the ranges of their values. Numbers mean the same as the words `on`, `off` and `toggle`. `Power` and `Power1` are the same output. What each number of `Status` shows; `Status 11` shows what the regular report shows. Relays are numbered before the channels of a light. Up to 32 relays. The options `SetOption10`, `17`, `20`, `26`, `37`, `68` and `104`. All text settings together have at most 698 characters. The regular report comes every 300 seconds unless that is changed. |
 | `JSON-Status-Responses/` | The names of the objects in the answers to `Status` and what is in them: `Status` with the number of the module and the friendly name, `StatusFWR` with the version, `StatusNET` with the MAC address, `StatusSTS` with the outputs. All of them can come in one message. The words for on and off can be the household's own. |
 | `Lights/` | The five types of light by number of channels, and which commands each has. The ranges of brightness, hue, saturation and white temperature. A light goes on when a value is set and off at brightness 0. |
 | `Home-Assistant/` | Which values a light reports, `POWER`, `Dimmer`, `CT`, `White`, `Color`, and the two ways `Color` is written. `DeviceName` names the device, `FriendlyName<x>` its outputs. The other order of topics, prefix after the device, is that of devices set up for discovery before version 8.2. Relays come before lights when the outputs are numbered. Versions in other languages can have other words for on, off, online and offline. After an outage a home should ask for the state. The topic `tasmota/discovery/#` exists. |
 | `Tasmota-Device-Manager/` | Both orders, prefix first and device first, are in use. |
-| `Rules/` | The answer to a command is an object with the name of the command and its value. A value can be an array when there are several. `INFO1` to `INFO3` come once after a start. |
+| `Rules/` | The answer to a command is an object with the name of the command and its value. A value can be an array when there are several. `INFO1` comes once after a start. A household can have its devices publish anything on any topic. |
 | `openHAB/` | The regular report, `RESULT` and `POWER` of a plug in a row. `Info1` as an object around the content of `INFO1`. |
 | `AWS-IoT/` | What `INFO1` contains. A device that connects announces itself, and asks itself for its power state. |
-| `DeepSleep/` | The same with `SetOption4`: JSON and the word on one topic. A device says `Offline` itself before it goes to sleep. `INFO3` without an object around it. The page has a section for authors of drivers that quotes a few lines of the firmware; nothing was taken from it. |
+| `DeepSleep/` | The same with `SetOption4`: JSON and the word on one topic. A device says `Offline` itself before it goes to sleep. The page has a section for authors of drivers that quotes a few lines of the firmware; nothing was taken from it. |
 | `FAQ/` | Two devices with one topic are a common mistake. A device can be out of reach for 30 seconds at a time while it looks for the time of day. |
 | `Buttons-and-Switches/` | What a device says when somebody presses a button at the wall. The contents of `SENSOR` for a switch, and that the household can choose the name of a switch there. |
 | `Templates/` | The answer to `Template`, with the name of the template in `NAME`. |
@@ -33,12 +33,13 @@ Addresses are relative to `https://tasmota.github.io/docs/`.
 | `TuyaMCU/` | A report with five outputs and one `Dimmer`, on `stat` instead of `tele`. |
 | `ADC/`, `Dynamic-Sleep/` | Regular reports of devices with one relay. |
 | `devices/Sonoff-Pow-R2/` | The energy values of a plug, in `SENSOR` and in the answer to `Status 8`. |
-| `Matter/`, `MCP230xx/`, and the Zigbee part of `Commands/` | Messages with `Power`, `Dimmer` or `STATE` in them that are not about the device's own outputs. |
+| `Matter/`, `MCP230xx/`, `Domoticz/`, and the Zigbee part of `Commands/` | Messages and topics that are not about the device's own outputs, some with `Power`, `Dimmer` or `STATE` in them. |
 | `Alexa/` | There are four friendly names. |
+| `NeoPool/` | The answer to `StateText1` has the key `StateText1`: a script for users reads it there. |
 
-The other pages for users were searched for examples of messages. The pages
-for people who develop the firmware or build it themselves were left out,
-because they are likely to quote it.
+Most of the other pages for users were searched for examples of messages, by
+text search only. The pages for people who develop the firmware or build it
+themselves were not fetched, because they are likely to quote it.
 
 ## Standards
 
@@ -78,3 +79,8 @@ where it does it.
     A question that comes too early is lost, so it is asked again.
 11. **`Status` with an empty payload** is "abbreviated", without saying what
     is left out. The crate expects the object `Status` with the names.
+12. **`Color` while a light is off.** All channels dark is read as nothing
+    being said about the color, and the last one is kept.
+13. **`White` on lights with two channels for white.** `Lights/` lists the
+    command for them, `Commands/` says it is for a single channel. It is
+    offered for every light that has white next to colors.
