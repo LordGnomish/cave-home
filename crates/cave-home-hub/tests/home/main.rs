@@ -3,15 +3,21 @@
 //! Portal and the program see it.
 
 mod automations;
+mod choices;
+mod climate;
 mod covers;
 mod data_folder;
 mod ends;
 mod entities;
+mod fans;
 mod hours;
 mod lights;
+mod locks;
+mod own_services;
 mod restart;
 mod rooms;
 mod services;
 mod stop;
 mod support;
 mod targets;
+mod valves;

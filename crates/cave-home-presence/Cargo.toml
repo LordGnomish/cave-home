@@ -1,0 +1,39 @@
+[package]
+name              = "cave-home-presence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-presence — the home knows where it is, where the sun stands and who is there: sun.sun, zones, phones and people (ADR-035)"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+# The names, attributes and decisions of the integrations sun, zone, person and
+# device_tracker, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{sun,zone,person,device_tracker}"
+
+[dependencies]
+# The place, the sun, and the rules that go by them.
+cave-home-automation = { path = "../cave-home-automation" }
+cave-home-hub        = { path = "../cave-home-hub" }
+parking_lot = "0.12"
+serde_json  = "1"
+thiserror   = "2"
+time        = { version = "0.3", features = ["formatting", "macros"] }
+tokio       = { version = "1", features = ["rt", "macros", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+time  = { version = "0.3", features = ["macros", "parsing"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[lints]
+workspace = true

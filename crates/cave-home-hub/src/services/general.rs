@@ -16,8 +16,15 @@ use std::sync::{Arc, Weak};
 /// The domain of the services that pass a call on to the others.
 const GENERAL: &str = "homeassistant";
 
+const SERVICES: [&str; 3] = ["turn_on", "turn_off", "toggle"];
+
+/// Whether `domain.name` is one of these.
+pub fn is_own(domain: &str, name: &str) -> bool {
+    domain == GENERAL && SERVICES.contains(&name)
+}
+
 pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
-    for service in ["turn_on", "turn_off", "toggle"] {
+    for service in SERVICES {
         let home = home.clone();
         services.register(
             GENERAL,

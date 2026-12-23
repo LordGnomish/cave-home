@@ -7,9 +7,8 @@
 //! fire. A notification below a subscriber's minimum priority is filtered out;
 //! a channel the subscriber cannot receive is gated out.
 //!
-//! This is a pure decision — no transport is touched. The actual sends
-//! (self-hosted push server, SMTP, SMS, webhook) are deferred to Phase 1b
-//! (ADR-021); they consume the plan this function produces.
+//! This is a pure decision — no transport is touched. The other ways out of the
+//! home go by the plan this function produces.
 
 use crate::notification::Notification;
 use crate::priority::Priority;
@@ -17,8 +16,7 @@ use crate::topic::Topic;
 
 /// A way a notification can physically reach someone.
 ///
-/// The transports themselves are Phase-1b (ADR-021); this enum is the routing
-/// decision's vocabulary.
+/// This is the vocabulary of the decision; nothing is sent here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
     /// The self-hosted push notification to the cave-home mobile app.

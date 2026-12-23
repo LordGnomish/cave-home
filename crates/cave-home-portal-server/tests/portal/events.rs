@@ -7,6 +7,7 @@ use crate::support::{Does, Hub, Scratch, TestError, TestResult};
 use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
 use cave_home_portal::serving::EVENT_HEADERS;
 use serde_json::{Value, json};
+use tokio::task::yield_now;
 
 /// The most streams of one session, and of all together.
 const OF_A_SESSION: usize = 5;
@@ -14,7 +15,10 @@ const OF_ALL: usize = 48;
 
 /// Open the stream of a page, up to the sign of life at its beginning.
 async fn listen(hub: &Hub, browser: &Browser) -> Result<Client, TestError> {
-    let mut client = hub.client().await?;
+    listen_on(hub.client().await?, browser).await
+}
+
+async fn listen_on(mut client: Client, browser: &Browser) -> Result<Client, TestError> {
     let request = browser.head("GET /events") + "Accept: text/event-stream\r\n\r\n";
     client.send(request).await?;
     let head = client.head().await?;
@@ -300,6 +304,27 @@ async fn the_streams_of_a_session_end_with_it() -> TestResult {
     hub.stop().await
 }
 
+/// It has asked for nothing for longer than all the others, but its page is
+/// open.
+#[tokio::test]
+async fn a_browser_with_an_open_page_does_not_make_room_for_another() -> TestResult {
+    const SIGNED_IN: usize = 64;
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let lamp = hub.add("light", "Lamp", Some(("off", json!({}))))?;
+    let on_the_wall = hub.signed_in("en").await?;
+    let mut stream = listen(&hub, &on_the_wall).await?;
+    let mut others = Vec::new();
+    for _ in 0..SIGNED_IN {
+        others.push(hub.signed_in("en").await?);
+    }
+    hub.report(&lamp, "on", json!({}))?;
+    assert_eq!(next_change(&mut stream).await?.0, lamp);
+    assert_eq!(others[0].get("/").await?.leads_to(), Some("/sign-in"));
+    assert_eq!(others[1].get("/").await?.status, 200);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_stop_ends_every_stream() -> TestResult {
     let folder = Scratch::new()?;
@@ -327,4 +352,37 @@ async fn a_stop_ends_every_stream() -> TestResult {
         assert_eq!(stream.rest().await?, "");
     }
     Ok(())
+}
+
+/// What the browser does not take yet waits as a list of devices, and the page
+/// is told to load itself again when it is long. The system between the two
+/// must not take hundreds of tiles that are old when they arrive.
+#[tokio::test]
+async fn a_page_that_does_not_read_is_told_nothing_old() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut lamps = Vec::new();
+    for number in 0..500 {
+        lamps.push(hub.add("light", &format!("Lamp {number}"), Some(("off", json!({}))))?);
+    }
+    let browser = hub.signed_in("en").await?;
+    let client = Client::connect_with_little_room(hub.address).await?;
+    let mut stream = listen_on(client, &browser).await?;
+    for lamp in &lamps {
+        hub.report(lamp, "on", json!({}))?;
+        // The hub has its turn, and so has the system.
+        for _ in 0..3 {
+            yield_now().await;
+        }
+    }
+    let mut changes = 0;
+    loop {
+        match stream.part().await?.as_deref() {
+            Some(HOME_CHANGED) => break,
+            Some(STILL_THERE) | None => return Err(format!("it took all {changes}").into()),
+            Some(_) => changes += 1,
+        }
+    }
+    assert!(changes < 100, "{changes} changes were on their way");
+    hub.stop().await
 }

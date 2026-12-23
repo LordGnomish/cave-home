@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+# Also when an update or a removal was broken off.
+case "$1" in
+    configure | abort-upgrade | abort-deconfigure | abort-remove) ;;
+    *) exit 0 ;;
+esac
+
+# A unit from before the package may have a user of the same name that systemd
+# has made up and that is there as long as it runs (DynamicUser). With that one
+# in the way no user is created.
+if [ -d /run/systemd/system ] && ! grep -q '^cave-home:' /etc/passwd; then
+    systemctl stop cave-home.service 2>/dev/null || true
+fi
+systemd-sysusers cave-home.conf
+
+# The settings belong to the household. They are no "conffile": an update
+# would stop with a question whenever both sides have changed it.
+if [ "$1" = configure ] && [ ! -e /etc/default/cave-home ]; then
+    install -D -m 644 /usr/share/cave-home/settings /etc/default/cave-home
+fi
+
+# Start with the computer. An update changes nothing here: this does not bring
+# back what somebody has switched off.
+deb-systemd-helper enable cave-home.service >/dev/null
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # After an update this ends the old program and starts the new one. A home
+    # that is switched off stays off.
+    deb-systemd-invoke restart cave-home.service >/dev/null || true
+fi
+
+if [ "$1" = configure ] && [ -z "$2" ]; then
+    echo "Your home is installed. It starts now, and whenever this computer starts."
+fi
+
+# A unit in /etc comes before that of a package. It belongs to whoever has put
+# it there, so this only says what to do.
+if [ "$1" = configure ] && [ -f /etc/systemd/system/cave-home.service ]; then
+    echo "Your home still starts the way you have set it up by hand before. To start"
+    echo "it the way of this package, which keeps your home as it is:"
+    echo "  sudo mv /etc/systemd/system/cave-home.service /root/"
+    if [ -f /usr/local/bin/cave-home ]; then
+        echo "  sudo mv /usr/local/bin/cave-home /root/"
+    fi
+    echo "  sudo systemctl daemon-reload"
+    echo "  sudo systemctl reenable cave-home"
+    echo "  sudo systemctl restart cave-home"
+fi
