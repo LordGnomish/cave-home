@@ -90,7 +90,8 @@ const WIFI: &str = "wlan-";
 
 /// Take out of the home and out of `memory` whom the settings do not name any
 /// more, and the switches that nobody wants: nothing would be left of them but a
-/// name. `settings` is `None` if the home is to know nothing of the network.
+/// name. The home does not remember them, as it does what a device has lost for a
+/// while. `settings` is `None` if it is to know nothing of the network.
 ///
 /// # Errors
 /// [`Refused::Stopped`]
@@ -120,7 +121,7 @@ pub fn remove_others(
             _ => continue,
         };
         if !named.contains(&(domain, own.unique_id().to_owned())) {
-            if let Err(Refused::Stopped) = own.remove() {
+            if let Err(Refused::Stopped) = own.forget() {
                 return Err(Refused::Stopped);
             }
         }
