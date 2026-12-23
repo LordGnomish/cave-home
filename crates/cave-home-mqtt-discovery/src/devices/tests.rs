@@ -719,6 +719,16 @@ fn names_and_rooms_have_an_end() -> TestResult {
     assert_eq!(devices[0].identifiers.len(), 8);
     assert_eq!(devices[0].connections.len(), 8);
     assert_eq!(room.home.areas().list().len(), MAX_ROOMS);
+    // Also if several come at once.
+    for names in [
+        vec!["d", "d1"],
+        vec!["d", "2", "3", "4", "5", "6", "7", "8"],
+    ] {
+        let device = json!({ "identifiers": names });
+        plug(&mut room, "d", json!({ "device": device }))?;
+    }
+    let devices = room.home.devices().list();
+    assert!(devices.iter().all(|device| device.identifiers.len() == 8));
     // One that is there can be suggested.
     let device = json!({ "identifiers": "c", "suggested_area": "room 5" });
     plug(&mut room, "c", json!({ "device": device }))?;
