@@ -254,7 +254,9 @@ impl FreeAtHomeClient {
         let request = RestRequest::set_datapoint(&uuid, serial, channel, datapoint, value);
         let answer: Json = serde_json::from_str(&self.send_rest(request).await?)?;
         // `{"<uuid>": {"result": "OK"}}`
-        let result = answer[&uuid]["result"].as_str().unwrap_or_default();
+        let result = answer[&uuid]["result"]
+            .as_str()
+            .ok_or_else(|| FreeAtHomeError::Decode("the answer has no result".to_string()))?;
         if result.eq_ignore_ascii_case("ok") {
             Ok(())
         } else {

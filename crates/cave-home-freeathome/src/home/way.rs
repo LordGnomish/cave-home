@@ -100,11 +100,12 @@ impl Link {
             answer = write().await;
         }
         answer.map_err(|error| match error {
-            FreeAtHomeError::Refused(_) | FreeAtHomeError::Decode(_) => {
+            FreeAtHomeError::Refused(_) => {
                 tracing::debug!(target: super::LOG, "a command was refused: {error}");
                 refused()
             }
-            FreeAtHomeError::Failed(_) => {
+            // Nobody knows what it has done.
+            FreeAtHomeError::Failed(_) | FreeAtHomeError::Decode(_) => {
                 tracing::debug!(target: super::LOG, "a command has failed: {error}");
                 self.troubled.notify_one();
                 ControlError::Unreachable("free@home could not carry out the command".to_owned())
@@ -205,8 +206,17 @@ struct Motion {
     count: u64,
     /// The times it was asked that may still move it, the last one at the end.
     asks: Vec<Ask>,
-    /// The last time it was asked before it was stopped, and when that was.
-    stopped: Option<(Option<u64>, Instant)>,
+    /// How often the access point has said that it stands still.
+    stands: u64,
+    /// The last stop, until the access point says that it stands still.
+    stopped: Option<Stopped>,
+}
+
+/// The access point has taken a stop.
+struct Stopped {
+    /// How often somebody had asked the blind to move when it was sent.
+    count: u64,
+    at: Instant,
 }
 
 /// Somebody has asked a blind to move.
@@ -221,6 +231,7 @@ impl Motion {
     /// Somebody asks it to move. Returns the number of that.
     fn ask(&mut self) -> u64 {
         self.count += 1;
+        self.asks.retain(|ask| ask.at.elapsed() < LONGEST_WAY);
         self.asks.push(Ask {
             number: self.count,
             at: Instant::now(),
@@ -239,14 +250,16 @@ impl Motion {
         self.asks.retain(|ask| ask.number != number);
     }
 
-    fn last(&self) -> Option<u64> {
-        self.asks.last().map(|ask| ask.number)
-    }
-
-    /// When it was stopped, if nobody has asked it to move since.
-    fn stopped_at(&self) -> Option<Instant> {
-        let stopped = self.stopped.filter(|(last, _)| *last == self.last());
-        stopped.map(|(_, at)| at)
+    /// The access point has taken a stop that was sent when these were the
+    /// numbers of `count` and `stands`. Somebody may have it move again already.
+    fn is_stopped(&mut self, count: u64, stands: u64) {
+        if self.stands == stands {
+            let at = Instant::now();
+            self.stopped = Some(Stopped { count, at });
+        } else {
+            // It has said so before the answer was there.
+            self.asks.retain(|ask| ask.number > count);
+        }
     }
 
     /// The access point has said how it is.
@@ -258,19 +271,21 @@ impl Motion {
             }
             return;
         }
-        let is_stopped = self.stopped_at().is_some();
+        self.stands += 1;
+        let stopped = self.stopped.take().map_or(0, |stopped| stopped.count);
         self.asks.retain(|ask| {
-            let is_over = is_stopped || ask.has_started || ask.at.elapsed() >= SETTLES_WITHIN;
-            !is_over
+            let is_over = ask.has_started || ask.at.elapsed() >= SETTLES_WITHIN;
+            ask.number > stopped && !is_over
         });
-        self.stopped = None;
     }
 
     /// Whether it may move, so that a stop is no step of the slats. Whoever
     /// stops it again after a while may see that it goes on.
     fn may_move(&self) -> bool {
-        let stopped_at = self.stopped_at();
-        let is_stopped = stopped_at.is_some_and(|at| at.elapsed() < SETTLES_WITHIN);
+        let is_stopped = self.stopped.as_ref().is_some_and(|stopped| {
+            let is_asked_since = self.asks.iter().any(|ask| ask.number > stopped.count);
+            !is_asked_since && stopped.at.elapsed() < SETTLES_WITHIN
+        });
         let mut asks = self.asks.iter();
         let is_on_its_way = asks.any(|ask| ask.at.elapsed() < LONGEST_WAY);
         !is_stopped && (self.is_shown || is_on_its_way)
@@ -329,16 +344,15 @@ impl Way {
     async fn stop(&self) -> Result<(), ControlError> {
         // Whoever comes second learns first what has become of the first one.
         let _turn = self.stopping.lock().await;
-        let last = {
+        let (count, stands) = {
             let motion = self.motion.lock();
             if !motion.may_move() {
                 return Ok(());
             }
-            motion.last()
+            (motion.count, motion.stands)
         };
         self.ask(&Wish::Stop).await?;
-        // Somebody may have it move again already.
-        self.motion.lock().stopped = Some((last, Instant::now()));
+        self.motion.lock().is_stopped(count, stands);
         Ok(())
     }
 
@@ -619,7 +633,21 @@ mod tests {
             let number = motion.ask();
             motion.is_taken(number);
         }
-        assert_eq!(motion.asks.len(), 1);
-        assert_eq!(motion.last(), Some(3));
+        let kept: Vec<_> = motion.asks.iter().map(|ask| ask.number).collect();
+        assert_eq!(kept, [3]);
+    }
+
+    #[test]
+    fn what_was_asked_long_ago_is_forgotten() {
+        let mut motion = Motion::default();
+        for _ in 0..3 {
+            motion.ask();
+        }
+        let long_ago = Instant::now().checked_sub(LONGEST_WAY);
+        let long_ago = long_ago.unwrap_or_else(Instant::now);
+        motion.asks.iter_mut().for_each(|ask| ask.at = long_ago);
+        let number = motion.ask();
+        let kept: Vec<_> = motion.asks.iter().map(|ask| ask.number).collect();
+        assert_eq!(kept, [number]);
     }
 }
