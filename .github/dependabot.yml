@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Newer Rust libraries and actions come as pull requests, once a week (Charter
+# §7). What has not come in yet stands in the second table of the workflow
+# "upstream versions".
+#
+# The small steps of a week are one pull request, and a step that needs work is one
+# of its own. Dependabot takes 0.12 to 0.13 for a small step, and in Rust it is a
+# big one. So for cargo only a change of the last number is small. There is no
+# Cargo.lock in this repository, and cargo takes most of these by itself.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:17"
+    # With the usual five, what is behind at the beginning would take months.
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # These fit together only when all of them are raised. They share the traits
+      # of `digest`, `cipher` and `aead`.
+      ciphers-and-hashes:
+        patterns: [aes, aes-gcm, ccm, hkdf, hmac, md-5, p256, pbkdf2, sha1, sha2]
+      grpc:
+        patterns: ["prost*", "tonic*"]
+      tls:
+        patterns: ["rustls*", tokio-rustls]
+      small-steps:
+        patterns: ["*"]
+        update-types: [patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:17"
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      small-steps:
+        patterns: ["*"]
+        update-types: [minor, patch]

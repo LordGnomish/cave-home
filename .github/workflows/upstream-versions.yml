@@ -2,11 +2,12 @@
 name: upstream versions
 
 # Charter §7: every project that cave-home follows stays at its current stable
-# release. This asks once a day which one that is, and is red when a crate of the
-# program has been behind for more than 21 days. The page of the run has the table.
+# release, and so do its Rust libraries. This asks once a day which one that is,
+# and is red when the program has been behind for more than 21 days. The page of
+# the run has the tables.
 #
-# In a pull request the table is there to be read. It is red only for what the
-# pull request makes older itself, or starts with an old release.
+# In a pull request they are there to be read. It is red only for what the pull
+# request makes older itself, or starts with an old release.
 
 on:
   schedule:
@@ -16,6 +17,8 @@ on:
     branches: [main]
     paths:
       - "crates/*/parity.manifest.toml"
+      - "crates/*/Cargo.toml"
+      - "Cargo.toml"
       - "docs/upstream/newest.toml"
       - "scripts/upstream-versions.py"
       - "scripts/tests/test_upstream_versions.py"
@@ -30,7 +33,7 @@ concurrency:
 
 jobs:
   versions:
-    name: releases of other projects
+    name: newer releases
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

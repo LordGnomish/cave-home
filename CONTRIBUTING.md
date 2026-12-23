@@ -109,6 +109,11 @@ Never the number alone: it says that somebody has read the new release.
 If a crate has to stay behind for a while, `newest.toml` takes an
 exception with a reason and an end date.
 
+The Rust libraries in our `Cargo.toml` files go by the same rule and
+stand in the second table of that workflow. Newer ones come as pull
+requests of Dependabot once a week: the small steps together, and each
+step that needs work alone.
+
 ## No backcompat
 
 cave-home assumes (Charter §6.2 + §8, ADR-003):
