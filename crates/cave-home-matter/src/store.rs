@@ -15,10 +15,10 @@ use crate::error::{MatterError, Result};
 use crate::identity::{Membership, compressed_fabric_id};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::net::SocketAddr;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -309,11 +309,9 @@ impl Unwritten {
             }
             let mut content = serde_json::to_vec_pretty(&self.stored)?;
             content.push(b'\n');
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&unfinished)?;
+            // For its owner only, and that is whoever the folder belongs to:
+            // also after a start by hand with `sudo`.
+            let mut file = cave_home_files::create(&unfinished)?;
             file.write_all(&content)?;
             file.sync_all()?;
             fs::rename(&unfinished, &path)?;

@@ -61,6 +61,8 @@ const TURN: Duration = Duration::from_secs(60);
 const FIRST_QUESTION: Duration = Duration::from_secs(5);
 /// In how many places a device is looked for. Everybody can announce more.
 const MOST_PLACES: usize = 8;
+/// After what time somebody is told that a device does not answer.
+const MISSED: Duration = Duration::from_secs(180);
 /// How long a device that is removed is waited for.
 const FAREWELL: Duration = Duration::from_secs(10);
 
@@ -165,6 +167,8 @@ struct Work {
     places: VecDeque<(SocketAddr, Timing)>,
     /// How often it was looked for in vain.
     round: usize,
+    /// Since when it has not been there, `None` if somebody has been told.
+    missed_since: Option<Instant>,
     /// When to make a new session, `None` if there is no need to.
     again: Option<Instant>,
     /// When that was done last, and how long to wait after that.
@@ -176,9 +180,34 @@ struct Work {
     waiting: Option<Order>,
     /// What the device is saying.
     hearing: Option<BoxFuture<'static, (Exchange, Option<Report>)>>,
-    /// When to ask for what the device could not say, and the pause after that.
-    question: Option<(Instant, Duration)>,
+    /// When to ask for what the device could not say.
+    question: Option<Question>,
     asking: Option<BoxFuture<'static, (u16, Option<Report>)>>,
+}
+
+/// A question to a device that is busy, which is asked later each time.
+#[derive(Debug, Clone, Copy)]
+struct Question {
+    at: Instant,
+    /// How long was waited for it.
+    pause: Duration,
+}
+
+impl Question {
+    fn after(pause: Duration) -> Self {
+        let at = Instant::now() + pause;
+        Self { at, pause }
+    }
+
+    /// The one after this. Only when everything has had its turn the device is
+    /// left alone for longer.
+    fn again(self, had_all_a_turn: bool) -> Self {
+        Self::after(if had_all_a_turn {
+            (self.pause * 2).min(LONGEST_PAUSE)
+        } else {
+            self.pause.min(FIRST_QUESTION)
+        })
+    }
 }
 
 impl Member {
@@ -187,6 +216,7 @@ impl Member {
     pub async fn run(mut self, first: Option<(Session, mpsc::Receiver<Exchange>)>) {
         let mut work = Work {
             pause: FIRST_PAUSE,
+            missed_since: Some(Instant::now()),
             ..Work::default()
         };
         match first {
@@ -223,7 +253,8 @@ impl Member {
         loop {
             let due = work.connection.as_ref().map(|connection| connection.due);
             // Without a session an order waits for the one that is being made.
-            let is_calling = work.connection.is_none() && work.meeting.is_some();
+            let is_due = work.again.is_some_and(|again| again <= Instant::now());
+            let is_calling = work.connection.is_none() && (work.meeting.is_some() || is_due);
             let takes_orders = work.order.is_none() && work.waiting.is_none() && !is_calling;
             let is_listening = work.hearing.is_none();
             let is_free = work.meeting.is_none();
@@ -237,7 +268,7 @@ impl Member {
                 }
                 met = whenever(&mut work.meeting) => Next::Met(met),
                 (session, report) = whenever(&mut work.asking) => Next::Told(session, report),
-                () = until(work.question.map(|(at, _)| at)) => Next::Ask,
+                () = until(work.question.map(|question| question.at)) => Next::Ask,
                 Some(order) = self.orders.recv(), if takes_orders => Next::Order(order),
                 () = until(due) => Next::Silent,
                 Ok(()) = changes.changed() => Next::Network,
@@ -258,7 +289,7 @@ impl Member {
                         entities: self.things.ids(),
                         is_there: work.connection.is_some(),
                     };
-                    let _ = answer.send((device, !work.picture.open().is_empty()));
+                    let _ = answer.send((device, work.picture.is_open()));
                 }
                 Next::Order(order) => work.take(order),
                 Next::Done(order, Ok(())) => {
@@ -291,7 +322,7 @@ impl Member {
                     if let Some(report) = report.filter(|_| work.is_with(session)) {
                         self.show(report, &mut work.picture)?;
                     }
-                    if work.picture.open().is_empty() {
+                    if !work.picture.is_open() {
                         work.question = None;
                     }
                 }
@@ -350,6 +381,7 @@ impl Member {
             return Ok(());
         };
         connection.session.close().await;
+        work.missed_since = Some(Instant::now());
         work.hearing = None;
         work.question = None;
         work.asking = None;
@@ -395,6 +427,9 @@ impl Member {
                 let _ = order.answer.send(Err(away()));
             }
             self.things.hide()?;
+            if work.is_missed() {
+                tracing::warn!(target: LOG, "{}", missed(&self.things.name(&work.picture)));
+            }
         }
         Ok(())
     }
@@ -608,6 +643,13 @@ impl Member {
 }
 
 impl Work {
+    /// Whether it is time to say that nobody has heard of the device for a
+    /// while. That is said once.
+    fn is_missed(&mut self) -> bool {
+        let is_time = |since: &mut Instant| since.elapsed() >= MISSED;
+        self.missed_since.take_if(is_time).is_some()
+    }
+
     fn is_with(&self, session: u16) -> bool {
         let connection = self.connection.as_ref();
         connection.is_some_and(|connection| connection.session.id() == session)
@@ -626,28 +668,29 @@ impl Work {
 
     /// If there is something the device could not say, it is asked for soon.
     fn wonder(&mut self) {
-        if self.question.is_none() && !self.picture.open().is_empty() {
-            self.question = Some((Instant::now() + FIRST_QUESTION, FIRST_QUESTION * 2));
+        if self.question.is_none() && self.picture.is_open() {
+            self.question = Some(Question::after(FIRST_QUESTION));
         }
     }
 
     /// Ask for what the device could not say, in the session there is. While it
     /// is asked, the pause after that begins.
     fn ask(&mut self) {
-        let open = self.picture.open();
-        let question = self.question.take().filter(|_| !open.is_empty());
-        let (Some(connection), Some((_, pause))) = (&self.connection, question) else {
+        let question = self.question.take().filter(|_| self.picture.is_open());
+        let (Some(connection), Some(question)) = (&self.connection, question) else {
             return;
         };
-        if self.asking.is_none() {
+        if self.asking.is_some() {
+            self.question = Some(question.again(true));
+        } else {
+            let (open, is_last) = self.picture.next_questions();
+            self.question = Some(question.again(is_last));
             let session = connection.session.clone();
             self.asking = Some(Box::pin(async move {
                 let report = session.read(&open).await.ok();
                 (session.id(), report)
             }));
         }
-        let next = (pause * 2).min(LONGEST_PAUSE);
-        self.question = Some((Instant::now() + pause, next));
     }
 
     fn take(&mut self, order: Order) {
@@ -810,8 +853,16 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
 }
 
 /// The error for a device that cannot be told anything at the moment.
-fn away() -> ControlError {
+pub fn away() -> ControlError {
     ControlError::Unreachable("it is not connected to your home".to_owned())
+}
+
+/// What somebody reads in the log about a device that is not there.
+fn missed(name: &str) -> String {
+    format!(
+        "`{name}`, a Matter device, has not answered for some minutes. Check that it has power and \
+         is in your home network. Your home goes on looking for it"
+    )
 }
 
 /// Resolves when there is something and it is ready.
@@ -844,6 +895,22 @@ async fn until(time: Option<Instant>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It does not help a busy device to be asked all the time, and one that is
+    /// busy for an hour is still asked every few minutes.
+    #[test]
+    fn a_busy_device_is_asked_later_each_time() {
+        let begin = Instant::now();
+        let first = Question::after(FIRST_QUESTION);
+        let all = std::iter::successors(Some(first), |one| Some(one.again(true)));
+        let all: Vec<Question> = all.take(9).collect();
+        let pauses: Vec<u64> = all.iter().map(|one| one.pause.as_secs()).collect();
+        assert_eq!(pauses, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
+        for one in all {
+            let wait = one.at - begin;
+            assert!(wait >= one.pause && wait < one.pause + Duration::from_secs(5));
+        }
+    }
 
     #[test]
     fn the_place_that_has_worked_comes_soon() {

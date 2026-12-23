@@ -244,6 +244,15 @@ async fn answer(write: &mut (impl AsyncWriteExt + Unpin), how: &str, line: &str)
     timeout(PATIENCE, write.write_all(line.as_bytes())).await?
 }
 
+/// Whether somebody takes orders in `folder`.
+///
+/// # Errors
+/// Why not, for the person who has asked.
+pub fn is_there(folder: &Path) -> Result<(), String> {
+    let home = Client::connect(folder.join(FILE_NAME));
+    home.map(drop).map_err(|error| not_there(folder, &error))
+}
+
 /// Give the home that runs with its data in `folder` an order: `words`, for
 /// `to`. `say` is given what it tells meanwhile. This waits until it is done.
 ///

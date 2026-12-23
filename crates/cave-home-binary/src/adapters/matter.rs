@@ -154,6 +154,9 @@ impl Devices {
             self.started().await.map_err(|why| sentence(&why))?;
         }
         let matter = self.running().await.ok_or_else(stopped)?;
+        if matter.is_adding() {
+            say.say("Your home is adding another device at the moment. This one is next.");
+        }
         say.say(
             "Your home looks for the device. This can take two minutes: leave it switched on, and \
              close to your router.",
@@ -175,11 +178,11 @@ impl Devices {
     }
 
     async fn list(&self) -> String {
-        let devices = match self.running().await {
-            Some(matter) => matter.devices().await,
-            None => Vec::new(),
+        let (devices, left) = match self.running().await {
+            Some(matter) => (matter.devices().await, matter.left_over()),
+            None => (Vec::new(), Vec::new()),
         };
-        if devices.is_empty() {
+        if devices.is_empty() && left.is_empty() {
             return "There is no Matter device in your home yet: `cave-home matter add` with the \
                     code from its box brings one in."
                 .to_owned();
@@ -198,8 +201,17 @@ impl Devices {
                 format!("{name}{how}{}", self.lines(&device.entities))
             }
         };
-        let devices: Vec<String> = devices.iter().map(about).collect();
-        devices.join("\n")
+        let mut parts: Vec<String> = devices.iter().map(about).collect();
+        if !left.is_empty() {
+            parts.push(format!(
+                "These belong to a key your home does not have any more. If you have a saved copy \
+                 of `{FILE_NAME}`, stop your home, put it back, and start your home again. \
+                 Without one, remove each of them, reset the device, and add it again: then it has \
+                 the name it comes with, and rules with that name work again.{}",
+                self.lines(&left)
+            ));
+        }
+        parts.join("\n")
     }
 
     /// The device that somebody calls `name`: one of its names in a rule, or its
@@ -221,8 +233,20 @@ impl Devices {
         Ok((matter, device.ok_or_else(none)?))
     }
 
+    /// Whether `name` is something of a device from an earlier key.
+    async fn is_left_over(&self, name: &str) -> bool {
+        let matter = self.running().await;
+        matter.is_some_and(|matter| matter.left_over().iter().any(|one| one == name))
+    }
+
     /// Says what is lost with a device, and changes nothing.
     async fn would_remove(&self, name: &str) -> Result<String, String> {
+        if self.is_left_over(name).await {
+            return Ok(format!(
+                "This removes `{name}` from your home, and what else belonged to that device. The \
+                 device itself does not hear that."
+            ));
+        }
         let (_, device) = self.find(name).await?;
         let name = called(&device.name);
         Ok(if device.entities.is_empty() {
@@ -234,6 +258,15 @@ impl Devices {
     }
 
     async fn remove(&self, name: &str) -> Result<String, String> {
+        if self.is_left_over(name).await {
+            let matter = self.running().await.ok_or_else(stopped)?;
+            let gone = matter.forget_left_over(name).unwrap_or_default();
+            return Ok(format!(
+                "Not in your home any more: {}. Reset the device, as its manual says, before you \
+                 add it again.",
+                gone.join(", ")
+            ));
+        }
         let (matter, device) = self.find(name).await?;
         let name = called(&device.name);
         match matter.remove_device(&device.id).await {
