@@ -4,6 +4,7 @@
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/condition.py`
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +29,17 @@ pub enum Condition {
         entity_id: String,
         /// State value (or list of accepted values).
         state: ConditionStateValue,
+    },
+
+    /// Entity has been in one of the given states for longer than
+    /// `milliseconds`: `for` of Home Assistant. What counts is the state it is
+    /// in now, also if the one before is one of them as well.
+    ///
+    /// # Upstream: `homeassistant/helpers/condition.py::state` (`for_period`)
+    Lasting {
+        entity_id: String,
+        state: ConditionStateValue,
+        milliseconds: u64,
     },
 
     /// Entity numeric state is within bounds. An entity that is not there
@@ -123,6 +135,14 @@ impl Condition {
             Self::State { entity_id, state } => {
                 Ok(sm.get(entity_id).is_some_and(|s| state.matches(&s.state)))
             }
+            Self::Lasting {
+                entity_id,
+                state,
+                milliseconds,
+            } => Ok(sm.get(entity_id).is_some_and(|s| {
+                let lasted = now - s.last_changed;
+                state.matches(&s.state) && lasted > Duration::from_millis(*milliseconds)
+            })),
             Self::NumericState {
                 entity_id,
                 above,

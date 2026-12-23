@@ -100,6 +100,19 @@ pub enum Trigger {
         /// `"start"` or `"shutdown"`.
         event: String,
     },
+
+    /// Fire when what a state, `numeric_state` or template trigger describes
+    /// has lasted for `milliseconds` without a break, counted from the moment
+    /// in which that trigger fires.
+    ///
+    /// This is `for` of Home Assistant. How a wait ends is told in `watch.rs`.
+    ///
+    /// # Upstream: `CONF_FOR` in `state.py` and `numeric_state.py` there, and in
+    ///   `homeassistant/components/template/trigger.py`
+    Lasting {
+        trigger: Box<Self>,
+        milliseconds: u64,
+    },
 }
 
 impl Trigger {
@@ -118,6 +131,7 @@ impl Trigger {
                 // "start", and any other value, subscribes to start.
                 _ => Some(crate::event_bus::EVENT_HASS_START),
             },
+            Self::Lasting { trigger, .. } => trigger.subscribed_event_type(),
             // `Event`: event_type is dynamic; engine matches manually.
             // The others: no event, but the clock.
             Self::Event { .. }
@@ -134,8 +148,8 @@ impl Trigger {
     ///
     /// A `numeric_state` or `template` trigger holds for as long as the
     /// value is inside the limits or the template is true. That a rule starts
-    /// only when this *becomes* so is the part of the engine, which watches
-    /// each trigger.
+    /// only when this *becomes* so, and only when it has lasted, is the part
+    /// of the engine, which watches each trigger.
     pub fn matches(
         &self,
         event: &Event,
@@ -182,6 +196,7 @@ impl Trigger {
                     _ => crate::event_bus::EVENT_HASS_START,
                 }),
             Self::Time { .. } | Self::Weekly { .. } | Self::TimePattern { .. } => Ok(false),
+            Self::Lasting { trigger, .. } => trigger.matches(event, sm),
         }
     }
 

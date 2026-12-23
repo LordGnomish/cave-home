@@ -15,8 +15,8 @@
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -90,8 +90,16 @@ impl Drop for Run {
     }
 }
 
-/// The automations by id, as those who ask for them see them.
-type Automations = Arc<RwLock<HashMap<String, Automation>>>;
+/// The automations by id.
+type Automations = Arc<RwLock<HashMap<String, Known>>>;
+
+/// What the engine knows of an automation.
+struct Known {
+    /// As those who ask for it see it.
+    automation: Automation,
+    /// Its triggers, for as long as somebody holds its handle.
+    triggers: Weak<Vec<Attached>>,
+}
 
 /// A rule at work: what its triggers start.
 struct Rule {
@@ -104,13 +112,18 @@ struct Rule {
 }
 
 impl Follower for Rule {
-    fn start(&self, context: Context) {
-        // A rule that is turned off watches as well: what changes in the
-        // meantime is no news when it is turned on again.
+    /// A rule that is turned off watches as well: what changes in the
+    /// meantime is no news when it is turned on again.
+    fn is_on(&self) -> bool {
         let automations = self.automations.read();
-        let is_on = automations.get(&self.id).is_some_and(|a| a.enabled);
+        let rule = automations.get(&self.id);
+        let is_on = rule.is_some_and(|rule| rule.automation.enabled);
         drop(automations);
-        if !is_on || !all_met(&self.conditions, &self.home.sm) {
+        is_on
+    }
+
+    fn start(&self, context: Context) {
+        if !self.is_on() || !all_met(&self.conditions, &self.home.sm) {
             return;
         }
         let Some(run) = Run::start(&self.running) else {
@@ -127,9 +140,9 @@ impl Follower for Rule {
             let _run = run;
             match script.run(&home, Some(context)).await {
                 Ok(()) => {
-                    if let Some(a) = automations.write().get_mut(&id) {
-                        a.run_count += 1;
-                        a.last_triggered = Some(home.sm.clock().utc_now());
+                    if let Some(rule) = automations.write().get_mut(&id) {
+                        rule.automation.run_count += 1;
+                        rule.automation.last_triggered = Some(home.sm.clock().utc_now());
                     }
                 }
                 Err(err) => {
@@ -139,8 +152,8 @@ impl Follower for Rule {
                         error = %err,
                         "automation actions failed"
                     );
-                    if let Some(a) = automations.write().get_mut(&id) {
-                        a.error_count += 1;
+                    if let Some(rule) = automations.write().get_mut(&id) {
+                        rule.automation.error_count += 1;
                     }
                 }
             }
@@ -151,7 +164,7 @@ impl Follower for Rule {
 /// Handle returned from [`AutomationEngine::register`]. Once it is dropped the
 /// automation's triggers do not start it any more.
 pub struct AutomationHandle {
-    _triggers: Vec<Attached>,
+    _triggers: Arc<Vec<Attached>>,
 }
 
 /// The automation runtime.
@@ -223,16 +236,26 @@ impl AutomationEngine {
             run_count: 0,
             error_count: 0,
         };
+        let known = Known {
+            automation,
+            triggers: Weak::new(),
+        };
         // Before its triggers, because the first of them may start it.
-        let before = self.automations.write().insert(id.clone(), automation);
+        let before = self.automations.write().insert(id.clone(), known);
         let attached: HassResult<Vec<Attached>> = triggers
             .iter()
             .map(|trigger| Attached::new(trigger, &self.sm, &self.bus, rule.clone()))
             .collect();
         match attached {
-            Ok(triggers) => Ok(AutomationHandle {
-                _triggers: triggers,
-            }),
+            Ok(triggers) => {
+                let triggers = Arc::new(triggers);
+                if let Some(rule) = self.automations.write().get_mut(&id) {
+                    rule.triggers = Arc::downgrade(&triggers);
+                }
+                Ok(AutomationHandle {
+                    _triggers: triggers,
+                })
+            }
             Err(error) => {
                 self.put_back(id, before);
                 Err(error)
@@ -241,7 +264,7 @@ impl AutomationEngine {
     }
 
     /// Have `before` under `id` again, or nothing if there was nothing.
-    fn put_back(&self, id: String, before: Option<Automation>) {
+    fn put_back(&self, id: String, before: Option<Known>) {
         let mut automations = self.automations.write();
         match before {
             Some(before) => automations.insert(id, before),
@@ -260,9 +283,22 @@ impl AutomationEngine {
     }
 
     /// Disable an automation by id. Returns true if found.
+    ///
+    /// A trigger that waits for what has to last does not wait any longer.
     #[must_use]
     pub fn disable(&self, id: &str) -> bool {
-        self.set_enabled(id, false)
+        let found = self.set_enabled(id, false);
+        // Behind the flag: a wait that begins until then ends here, and
+        // afterwards none begins.
+        let automations = self.automations.read();
+        let triggers = automations.get(id).and_then(|rule| rule.triggers.upgrade());
+        // Not needed any more, and a trigger that starts its rule at the moment
+        // asks for it while it holds what `stop_waiting` needs.
+        drop(automations);
+        for trigger in triggers.iter().flat_map(|triggers| triggers.iter()) {
+            trigger.stop_waiting();
+        }
+        found
     }
 
     /// Enable an automation by id. Returns true if found.
@@ -274,8 +310,8 @@ impl AutomationEngine {
     /// Set the `enabled` flag of automation `id`; `false` when no
     /// automation has that id.
     fn set_enabled(&self, id: &str, enabled: bool) -> bool {
-        self.automations.write().get_mut(id).is_some_and(|a| {
-            a.enabled = enabled;
+        self.automations.write().get_mut(id).is_some_and(|rule| {
+            rule.automation.enabled = enabled;
             true
         })
     }
@@ -283,13 +319,15 @@ impl AutomationEngine {
     /// Snapshot of registered automations.
     #[must_use]
     pub fn list(&self) -> Vec<Automation> {
-        self.automations.read().values().cloned().collect()
+        let automations = self.automations.read();
+        automations.values().map(|a| a.automation.clone()).collect()
     }
 
     /// Lookup a single automation.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Automation> {
-        self.automations.read().get(id).cloned()
+        let automations = self.automations.read();
+        automations.get(id).map(|a| a.automation.clone())
     }
 
     /// Manually fire an automation (bypassing triggers, but conditions
@@ -300,10 +338,11 @@ impl AutomationEngine {
             .automations
             .read()
             .get(id)
-            .map(|a| {
+            .map(|rule| {
+                let config = &rule.automation.config;
                 (
-                    a.config.actions.clone(),
-                    a.config.alias.clone().unwrap_or_else(|| id.to_owned()),
+                    config.actions.clone(),
+                    config.alias.clone().unwrap_or_else(|| id.to_owned()),
                 )
             })
             .ok_or_else(|| crate::error::HassError::Other(format!("unknown automation: {id}")))?;

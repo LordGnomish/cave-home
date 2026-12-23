@@ -90,10 +90,19 @@ impl Clock {
     /// Waits for `time` from now on. It is no matter for this whether somebody
     /// sets the clock.
     pub(crate) fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
-        let hands = self.0.face.hands.clone();
         // From now on, not from the moment somebody begins to wait.
-        let end = hands.read().running + time;
+        self.sleep_until(self.running() + time)
+    }
+
+    /// Waits until the clock has been [running](Self::running) for `end`.
+    pub(crate) fn sleep_until(&self, end: Duration) -> impl Future<Output = ()> + Send + 'static {
+        let hands = self.0.face.hands.clone();
         async move { hands.sleep_until(end).await }
+    }
+
+    /// How long this clock has been running, which nobody can set.
+    pub(crate) fn running(&self) -> Duration {
+        self.0.face.hands.read().running
     }
 
     pub(crate) fn utc_now(&self) -> OffsetDateTime {

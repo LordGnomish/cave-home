@@ -229,13 +229,17 @@ impl Template {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
-        let rendered = self.render(variables)?;
-        let lower = rendered.trim().to_ascii_lowercase();
-        let is_number_but_zero = lower
-            .parse::<f64>()
-            .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
-        Ok(is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable"))
+        self.render(variables).map(|rendered| is_yes(&rendered))
     }
+}
+
+/// Whether what a template rendered is a yes ([`Template::render_bool`]).
+pub(crate) fn is_yes(rendered: &str) -> bool {
+    let lower = rendered.trim().to_ascii_lowercase();
+    let is_number_but_zero = lower
+        .parse::<f64>()
+        .is_ok_and(|n| n.is_finite() && n.abs() > 0.0);
+    is_number_but_zero || matches!(lower.as_str(), "true" | "yes" | "on" | "enable")
 }
 
 /// What templates can use, for a look at one before it ever runs. The answers
