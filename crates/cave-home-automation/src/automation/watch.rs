@@ -519,7 +519,7 @@ impl Verdict {
 }
 
 /// The starts that are to come. There can be more than one: see
-/// [`Watch::judge_state`].
+/// [`judge_state`].
 #[derive(Default)]
 struct Waits {
     next: VecDeque<Wait>,

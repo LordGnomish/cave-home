@@ -2,7 +2,7 @@
 //! The rooms and devices of a home in a template: `area_entities('Kitchen')`.
 //!
 //! The engine knows neither. A home that has them says so
-//! ([`StateMachine::set_places`]).
+//! ([`StateMachine::set_places`](crate::state::StateMachine::set_places)).
 //!
 //! # Upstream: `homeassistant/helpers/template/extensions/{areas,devices}.py`
 

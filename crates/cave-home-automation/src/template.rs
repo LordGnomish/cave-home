@@ -3,7 +3,7 @@
 //!
 //! Uses [`minijinja`] (Rust crate) as the Jinja2-class engine and
 //! registers the HA-flavoured globals/filters listed in
-//! [`Template::register_extensions`].
+//! `register` in its modules.
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
 

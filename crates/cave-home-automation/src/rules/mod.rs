@@ -43,11 +43,11 @@
 //!
 //! | | |
 //! |---|---|
-//! | rule | `id`, `alias`, `description`, `mode: single`, `initial_state`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`), `numeric_state` (`above`, `below`), `template`, these three with `for`; `time` (`at`, `weekday`), `time_pattern` (`hours`, `minutes`, `seconds`), `event` (`event_type`, `event_data`) |
-//! | condition | `state` (`match`, `for`), `numeric_state`, `time` (`after`, `before`, `weekday`), `template`, `and`, `or`, `not`, the short forms of the last four |
-//! | step | `action` (`target`, `data`), `delay`, `choose`, `if`, `repeat` with `count`, `wait_for_trigger` for one trigger, `sequence`, a condition |
-//! | any part | `enabled: false`, which leaves it out |
+//! | rule | `id`, `alias`, `description`, `mode` with `max` and `max_exceeded`, `initial_state`, `variables`, `trigger_variables`, `triggers`, `conditions`, `actions` |
+//! | trigger | `state` (`from`, `to`, `not_from`, `not_to`, `attribute`), `numeric_state` (`above`, `below`, `attribute`, `value_template`), `template`, these three with `for`; `time` (`at` as a time, an entity or a template, `weekday`), `time_pattern`, `event` (`event_type`, `event_data`, `context`), `homeassistant`; `light.turned_on` and the others that go from one state to another; each with `id`, `alias`, `variables` |
+//! | condition | `state` (`match`, `for`, `attribute`), `numeric_state`, `time`, `template`, `trigger`, `and`, `or`, `not`, their short forms, `light.is_on` and its like |
+//! | step | `action` (`target`, `data`, `response_variable`), `delay`, `wait_template`, `wait_for_trigger`, `choose`, `if`, `repeat` (`count`, `while`, `until`, `for_each`), `parallel`, `sequence`, `variables`, `event`, `scene`, `stop`, a condition; `continue_on_error` on each |
+//! | any part | `enabled`, also as a template |
 //!
 //! The older names `trigger`, `condition` and `action` of a rule, `platform`
 //! and `service` are taken as well, one thing where a list is expected, and
@@ -60,10 +60,15 @@
 //! are no rules, because a home that runs half of what a person wrote does
 //! something nobody has written.
 //!
-//! Fields that change nothing here are taken, and a [`Note`] says so: `max`,
-//! `max_exceeded`, `trace` and `hide_entity` of a rule, `alias` and `id` of a
-//! trigger, `alias` of a condition, a step and an option, `metadata` of a
-//! step, and `continue_on_timeout` without a `timeout`.
+//! Those are the triggers and conditions that go by the sun, a zone, a device
+//! or a message from outside, floors and labels as a target, blueprints, and
+//! other files (`!include`, `!secret`).
+//!
+//! Fields that change nothing here are taken, and a [`Note`] says so: `trace`
+//! and `hide_entity` of a rule, `max` of one that runs once at a time, `alias`
+//! of a condition, a step and an option, `metadata` of a step,
+//! `response_variable` of `stop`, and `continue_on_timeout` without a
+//! `timeout`.
 //!
 //! # Texts without quotes
 //!
@@ -79,6 +84,17 @@
 //! as well, so `states('sensor.cellar') > 65` is told: `| float(0)` makes a
 //! number of it. What cannot be seen without the states ends in an error when
 //! the template runs, and a condition with an error is not met.
+//!
+//! They know the states, the variables of the rule, `trigger`, `this`, `wait`,
+//! `repeat` and `context`, and the rooms and devices of a home that has them.
+//! One that a trigger or a wait asks is asked again when what it has looked at
+//! changes, and every minute if it asks for the time.
+//!
+//! # A rule in two forms
+//!
+//! [`AutomationConfig::plan`] is what the rule says. Its lists hold the parts
+//! of it that are simple enough for them, for whoever looks for the entities
+//! and actions in a rule. Without a plan the lists say everything.
 
 mod conditions;
 mod domains;
