@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home asks of the bridge, and what it hears back.
 
-use super::bridge::Seen;
+use super::bridge::{Obeys, Seen};
 use super::house::{House, ROOMS, house, quick};
 use super::support::{TestError, TestResult, within};
 use crate::home::devices::Pace;
@@ -138,12 +138,14 @@ async fn a_lamp_is_given_a_colour_and_a_white() -> TestResult {
 #[tokio::test]
 async fn the_state_is_what_the_bridge_says_and_not_what_was_asked() -> TestResult {
     let house = House::start(house(2, &["Kitchen"])).await?;
-    house.bridge.behave(|manners| manners.silent = true);
+    house
+        .bridge
+        .behave(|manners| manners.obeys = Obeys::Silently);
     house
         .light("turn_on", json!({"entity_id": "light.lamp_1"}))
         .await?;
     assert_eq!(house.bridge.commands().len(), 1);
-    house.bridge.behave(|manners| manners.silent = false);
+    house.bridge.behave(|manners| manners.obeys = Obeys::Aloud);
     // The bridge has taken it. What it says next is about another lamp.
     house
         .light("turn_on", json!({"entity_id": "light.lamp_2"}))
@@ -187,7 +189,7 @@ async fn a_command_that_fails_says_so() -> TestResult {
 #[tokio::test]
 async fn a_bridge_that_does_not_answer_keeps_nobody_waiting_for_ever() -> TestResult {
     let house = House::start(house(20, &["Kitchen"])).await?;
-    house.bridge.behave(|manners| manners.mute = true);
+    house.bridge.behave(|manners| manners.obeys = Obeys::Never);
     let started = Instant::now();
     let refused = refusal(house.light("turn_on", json!({"entity_id": "all"})).await)?;
     // One of them has waited in vain, and the others have not tried.
@@ -199,7 +201,7 @@ async fn a_bridge_that_does_not_answer_keeps_nobody_waiting_for_ever() -> TestRe
     assert!(refused.contains("light.lamp_20"), "{refused}");
     assert!(house.bridge.commands().len() < 5);
     // It is there all the same, so everything goes on.
-    house.bridge.behave(|manners| manners.mute = false);
+    house.bridge.behave(|manners| manners.obeys = Obeys::Aloud);
     house.is("light.lamp_1", "off").await?;
     let on = json!({"entity_id": "light.lamp_1"});
     let again = async {

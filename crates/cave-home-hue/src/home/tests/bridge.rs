@@ -39,14 +39,24 @@ pub struct Manners {
     pub resources: Option<String>,
     /// It answers so many commands with "too many requests".
     pub busy: usize,
-    /// It takes commands and never answers them.
-    pub mute: bool,
     /// It answers commands with this instead of obeying them.
     pub refusal: Option<(u16, Value)>,
-    /// It does what it is told and does not say so in the event stream.
-    pub silent: bool,
+    /// What it does with commands.
+    pub obeys: Obeys,
     /// It waits so long before it answers a request for everything.
     pub delay: Duration,
+}
+
+/// What the bridge does with commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Obeys {
+    /// It does what it is told and says so in the event stream.
+    #[default]
+    Aloud,
+    /// It does what it is told and does not say so.
+    Silently,
+    /// It never answers.
+    Never,
 }
 
 /// A request that has reached the bridge.
@@ -117,13 +127,13 @@ impl TestBridge {
 
     /// Something happens at the bridge, and it says so: `data` of an event of
     /// the type `kind` (`add`, `update` or `delete`).
-    pub fn happens(&self, kind: &str, data: Value) -> Result<(), TestError> {
-        self.inner.change(kind, &data, true)
+    pub fn happens(&self, kind: &str, data: &Value) -> Result<(), TestError> {
+        self.inner.change(kind, data, true)
     }
 
     /// Something happens while nobody hears of it.
-    pub fn happens_unheard(&self, kind: &str, data: Value) -> Result<(), TestError> {
-        self.inner.change(kind, &data, false)
+    pub fn happens_unheard(&self, kind: &str, data: &Value) -> Result<(), TestError> {
+        self.inner.change(kind, data, false)
     }
 
     /// Send `text` in the event stream as it is.
@@ -245,7 +255,7 @@ impl Inner {
                 (200, manners.resources.unwrap_or(everything))
             }
             ("PUT", path) => {
-                if manners.mute {
+                if manners.obeys == Obeys::Never {
                     return std::future::pending().await;
                 }
                 if manners.busy > 0 {
@@ -255,7 +265,7 @@ impl Inner {
                 if let Some((status, body)) = manners.refusal {
                     return (status, body.to_string());
                 }
-                self.obey(path, &request.body, !manners.silent)
+                self.obey(path, &request.body, manners.obeys == Obeys::Aloud)
             }
             _ => (
                 404,

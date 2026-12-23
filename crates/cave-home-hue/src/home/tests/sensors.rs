@@ -72,7 +72,7 @@ async fn every_sensor_says_what_it_measures() -> TestResult {
 
     house.bridge.happens(
         "update",
-        json!([
+        &json!([
             {"id": "motion", "type": "motion", "motion": {
                 "motion_report": {"changed": "2026-12-23T10:00:00Z", "motion": true}}},
             {"id": "contact", "type": "contact",
@@ -84,7 +84,7 @@ async fn every_sensor_says_what_it_measures() -> TestResult {
     // Switched off in the Hue app: nobody knows then.
     house.bridge.happens(
         "update",
-        json!([{"id": "motion", "type": "motion", "enabled": false}]),
+        &json!([{"id": "motion", "type": "motion", "enabled": false}]),
     )?;
     house
         .is("binary_sensor.hall_sensor_motion", "unknown")
@@ -97,7 +97,7 @@ fn press(house: &House, id: &str, event: &str) -> Result<(), TestError> {
     let report = json!({"updated": "2026-12-23T10:00:00Z", "event": event});
     house.bridge.happens(
         "update",
-        json!([{"id": id, "type": "button", "button": {"button_report": report, "last_event": event}}]),
+        &json!([{"id": id, "type": "button", "button": {"button_report": report, "last_event": event}}]),
     )
 }
 
@@ -148,7 +148,7 @@ async fn a_button_is_an_event_of_the_home() -> TestResult {
 
     house.bridge.happens(
         "update",
-        json!([{"id": "dial", "type": "relative_rotary", "relative_rotary": {"rotary_report": {
+        &json!([{"id": "dial", "type": "relative_rotary", "relative_rotary": {"rotary_report": {
             "updated": "2026-12-23T10:00:00Z", "action": "start",
             "rotation": {"direction": "clock_wise", "steps": 30, "duration": 400}}}}]),
     )?;
@@ -168,7 +168,7 @@ async fn a_button_is_an_event_of_the_home() -> TestResult {
     // A look at everything finds the old report, and nobody has pressed.
     house
         .bridge
-        .happens("update", json!([{"id": "l9", "type": "light"}]))?;
+        .happens("update", &json!([{"id": "l9", "type": "light"}]))?;
     let looks = || {
         house
             .bridge
@@ -181,7 +181,7 @@ async fn a_button_is_an_event_of_the_home() -> TestResult {
     until("it has looked", || looks() > before).await?;
     house.bridge.happens(
         "update",
-        json!([{"id": "button1", "type": "button", "metadata": {"control_id": 1}}]),
+        &json!([{"id": "button1", "type": "button", "metadata": {"control_id": 1}}]),
     )?;
     press(&house, "button2", "short_release")?;
     let event = within(events.recv()).await?.ok_or("no event")?;
@@ -224,7 +224,7 @@ async fn rules_from_a_file_switch_the_lamps() -> TestResult {
     }
     house.bridge.happens(
         "update",
-        json!([{"id": "motion", "type": "motion", "motion": {
+        &json!([{"id": "motion", "type": "motion", "motion": {
             "motion_report": {"changed": "2026-12-23T10:00:00Z", "motion": true}}}]),
     )?;
     house.is("light.lamp_1", "on").await?;

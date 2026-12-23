@@ -253,7 +253,7 @@ mod tests {
         let line = "data: Küche\n".as_bytes();
         // Between the two bytes of the `ü`.
         let (first, second) = line.split_at(8);
-        assert!(lb.push(first).is_empty());
+        assert_eq!(lb.push(first), Vec::<String>::new());
         assert_eq!(lb.pending(), 8);
         assert_eq!(lb.push(second), vec!["data: Küche".to_string()]);
         assert_eq!(lb.pending(), 0);

@@ -166,7 +166,7 @@ fn a_file_that_cannot_be_used_is_told_and_left_as_it_is() -> TestResult {
 }
 
 #[test]
-fn a_person_reads_plain_words_in_three_languages() -> TestResult {
+fn a_person_reads_plain_words_in_three_languages() {
     let not_saved = PairingError::NotSaved {
         reason: std::io::Error::other("a reason for the log"),
     };
@@ -190,5 +190,4 @@ fn a_person_reads_plain_words_in_three_languages() -> TestResult {
             assert!(texts.insert(text), "twice: {text}");
         }
     }
-    Ok(())
 }

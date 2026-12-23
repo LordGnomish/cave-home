@@ -68,10 +68,9 @@ impl fmt::Debug for ReqwestTransport {
 /// and nothing else.
 pub(crate) fn base_url(host: &str) -> HueResult<String> {
     let host = host.trim();
-    let host = match host.parse::<Ipv6Addr>() {
-        Ok(address) => format!("[{address}]"),
-        Err(_) => host.to_owned(),
-    };
+    let host = host
+        .parse::<Ipv6Addr>()
+        .map_or_else(|_| host.to_owned(), |address| format!("[{address}]"));
     let is_plain = !host.contains(['/', '\\', '?', '#', '@']);
     Url::parse(&format!("https://{host}/"))
         .ok()

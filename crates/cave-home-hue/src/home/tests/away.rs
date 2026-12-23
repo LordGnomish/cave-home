@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A bridge that goes away, comes back, or does not behave like one.
 
+use super::bridge::KEY;
 use super::house::{House, bridge_itself, connect, house, lamp, quick, until};
-use super::support::{Scratch, TestResult, within};
+use super::support::{Log, Scratch, TestResult, within};
 use crate::home::devices::Pace;
 use crate::home::{HueStatus, Language, PairedBridge, StoredError};
 use cave_home_hub::{Home, HomeConfig};
@@ -24,16 +25,16 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
 
     house.bridge.happens_unheard(
         "update",
-        json!([
+        &json!([
             {"id": "l1", "type": "light", "on": {"on": true}},
             {"id": "d1", "type": "device", "metadata": {"name": "Stove"}},
         ]),
     )?;
     let gone = json!([{"id": "l2", "type": "light"}, {"id": "d2", "type": "device"}]);
-    house.bridge.happens_unheard("delete", gone)?;
+    house.bridge.happens_unheard("delete", &gone)?;
     house
         .bridge
-        .happens_unheard("add", json!(lamp(9, "New lamp")))?;
+        .happens_unheard("add", &json!(lamp(9, "New lamp")))?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_1", "on").await?;
     house.is("light.lamp_3", "off").await?;
@@ -46,7 +47,7 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     // And it hears again what happens.
     house.bridge.happens(
         "update",
-        json!([{"id": "l3", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l3", "type": "light", "on": {"on": true}}]),
     )?;
     house.is("light.lamp_3", "on").await?;
     house.stop().await
@@ -141,17 +142,17 @@ async fn an_event_that_is_none_does_not_end_the_others() -> TestResult {
     }
     house.bridge.happens(
         "update",
-        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
     )?;
     house.is("light.lamp_1", "on").await?;
 
     // Something it does not know: it looks for itself.
     house
         .bridge
-        .happens_unheard("add", json!(lamp(9, "New lamp")))?;
+        .happens_unheard("add", &json!(lamp(9, "New lamp")))?;
     house.bridge.happens(
         "update",
-        json!([{"id": "l9", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l9", "type": "light", "on": {"on": true}}]),
     )?;
     house.is("light.new_lamp", "on").await?;
     house.stop().await
@@ -179,7 +180,7 @@ async fn a_slow_bridge_is_waited_for() -> TestResult {
         .await?;
     house.bridge.happens(
         "update",
-        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
     )?;
     house.is("light.lamp_1", "on").await?;
     house.stop().await
@@ -194,7 +195,7 @@ async fn a_stream_that_has_gone_deaf_is_noticed() -> TestResult {
     let house = House::start_at(house(1, &["Kitchen"]), pace).await?;
     house.bridge.happens_unheard(
         "update",
-        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
     )?;
     house.is("light.lamp_1", "on").await?;
     house.stop().await
@@ -236,6 +237,45 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
 }
 
 #[tokio::test]
+async fn the_log_says_what_happens_and_not_the_key() -> TestResult {
+    let log = Log::listen()?;
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    house
+        .light("turn_on", json!({"entity_id": "light.lamp_1"}))
+        .await?;
+    house.bridge.behave(|manners| manners.forgotten = true);
+    house.bridge.comes_back().await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::PairAgain
+        })
+        .await?;
+    house.bridge.goes_away().await;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::Away
+        })
+        .await?;
+    house.bridge.behave(|manners| manners.forgotten = false);
+    house.bridge.is_replaced().await?;
+    house
+        .until("the home knows", || {
+            house.devices.status() == HueStatus::OtherBridge
+        })
+        .await?;
+    house.stop().await?;
+    let text = log.text();
+    for status in ["PairAgain", "Away", "OtherBridge"] {
+        assert!(
+            text.contains(&format!("not there ({status})")),
+            "{status}: {text}"
+        );
+    }
+    assert!(!text.contains(KEY));
+    Ok(())
+}
+
+#[tokio::test]
 async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
     let house_1 = House::start(house(1, &["Kitchen"])).await?;
     let before = house_1.bridge.seen().len();
@@ -254,7 +294,7 @@ async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
     within(house_2.home.stop()).await??;
     house_2.bridge.happens(
         "update",
-        json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
+        &json!([{"id": "l1", "type": "light", "on": {"on": true}}]),
     )?;
     house_2
         .until("it has ended", || {

@@ -250,7 +250,11 @@ impl House {
     }
 
     /// Wait until `is_so`, or fail with `what`.
-    pub async fn until(&self, what: &str, is_so: impl Fn() -> bool) -> Result<(), TestError> {
+    pub async fn until(
+        &self,
+        what: &str,
+        is_so: impl Fn() -> bool + Send + Sync,
+    ) -> Result<(), TestError> {
         until(what, is_so).await
     }
 
@@ -305,7 +309,7 @@ pub fn connect(folder: &Scratch, home: &Home, pace: Pace) -> Result<HueDevices, 
     Ok(HueDevices::start_at(&config, home, pace)?)
 }
 
-pub async fn until(what: &str, is_so: impl Fn() -> bool) -> Result<(), TestError> {
+pub async fn until(what: &str, is_so: impl Fn() -> bool + Send + Sync) -> Result<(), TestError> {
     let waiting = async {
         while !is_so() {
             tokio::time::sleep(Duration::from_millis(5)).await;

@@ -74,13 +74,14 @@ impl Abilities {
                 hs_to_xy(h, s)
             }
             Some(LightColor::Xy(x, y)) => (x, y),
-            Some(LightColor::Rgb(r, g, b)) => {
-                let (x, y, _) = rgb_to_xy(r, g, b);
+            Some(LightColor::Rgb(red, green, blue)) => {
+                let (x, y, _) = rgb_to_xy(red, green, blue);
                 (x, y)
             }
             Some(LightColor::Hs(h, s)) => hs_to_xy(h, s),
         };
-        let is_color = [xy.0, xy.1].iter().all(|part| (0.0..=1.0).contains(part));
+        let is_part = |part: &f64| (0.0..=1.0).contains(part);
+        let is_color = is_part(&xy.0) && is_part(&xy.1);
         if !self.has_colors || !is_color {
             return Err(ControlError::NotSupported);
         }

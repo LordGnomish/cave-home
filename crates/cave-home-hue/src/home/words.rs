@@ -57,3 +57,20 @@ impl Part {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_called_by_its_device_and_in_the_language_of_the_home() {
+        for (part, language, name) in [
+            (Part::Motion, Language::English, "Flur Motion"),
+            (Part::Motion, Language::German, "Flur Bewegung"),
+            (Part::Temperature, Language::Turkish, "Flur Sıcaklık"),
+            (Part::Button(3), Language::German, "Flur Taste 3"),
+        ] {
+            assert_eq!(part.name("Flur", language), name);
+        }
+    }
+}

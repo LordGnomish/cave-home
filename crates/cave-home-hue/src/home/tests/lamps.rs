@@ -57,7 +57,7 @@ async fn a_change_from_outside_is_there_within_a_second() -> TestResult {
     let pressed = Instant::now();
     house.bridge.happens(
         "update",
-        json!([
+        &json!([
             {"id": "l1", "type": "light", "on": {"on": true}, "dimming": {"brightness": 40.0}},
             {"id": "r1-lamps", "type": "grouped_light", "on": {"on": true}},
         ]),
@@ -82,14 +82,14 @@ async fn a_lamp_without_power_is_not_available() -> TestResult {
         |status| json!([{"id": "d1-radio", "type": "zigbee_connectivity", "status": status}]);
     house
         .bridge
-        .happens("update", radio("connectivity_issue"))?;
+        .happens("update", &radio("connectivity_issue"))?;
     house.is("light.lamp_1", "unavailable").await?;
     // Nobody asks it for anything.
     house
         .light("turn_on", json!({"entity_id": "light.lamp_1"}))
         .await?;
     assert!(house.bridge.commands().is_empty());
-    house.bridge.happens("update", radio("connected"))?;
+    house.bridge.happens("update", &radio("connected"))?;
     house.is("light.lamp_1", "off").await?;
     house.stop().await
 }
@@ -99,7 +99,7 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
     let house = House::start(house(3, &["Kitchen", "Hall"])).await?;
     house.bridge.happens(
         "update",
-        json!([{"id": "d1", "type": "device", "metadata": {"name": "Über dem Tisch"}}]),
+        &json!([{"id": "d1", "type": "device", "metadata": {"name": "Über dem Tisch"}}]),
     )?;
     until("the new name is there", || {
         house
@@ -112,14 +112,14 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
     let lamp_1 = json!({"rid": "d1", "rtype": "device"});
     house.bridge.happens(
         "update",
-        json!([{"id": "r1", "type": "room", "children": [{"rid": "d3", "rtype": "device"}]}]),
+        &json!([{"id": "r1", "type": "room", "children": [{"rid": "d3", "rtype": "device"}]}]),
     )?;
     house
         .bridge
-        .happens("add", json!(group("room", "r9", "Pantry", &[])))?;
+        .happens("add", &json!(group("room", "r9", "Pantry", &[])))?;
     house.bridge.happens(
         "update",
-        json!([{"id": "r9", "type": "room", "children": [lamp_1]}]),
+        &json!([{"id": "r9", "type": "room", "children": [lamp_1]}]),
     )?;
     until("the lamp is in the pantry", || {
         house.room("light.lamp_1").as_deref() == Some("Pantry")
@@ -130,7 +130,7 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
     // The kitchen gets another name, and everything in it stays there.
     house.bridge.happens(
         "update",
-        json!([{"id": "r1", "type": "room", "metadata": {"name": "Cooking"}}]),
+        &json!([{"id": "r1", "type": "room", "metadata": {"name": "Cooking"}}]),
     )?;
     until("the room has its new name", || {
         house.room("light.lamp_3").as_deref() == Some("Cooking")
@@ -148,7 +148,7 @@ async fn a_new_name_a_new_room_and_no_lamp_any_more() -> TestResult {
 
     house.bridge.happens(
         "delete",
-        json!([{"id": "l2", "type": "light"}, {"id": "d2", "type": "device"}]),
+        &json!([{"id": "l2", "type": "light"}, {"id": "d2", "type": "device"}]),
     )?;
     until("the lamp is gone", || {
         house.home.states().get("light.lamp_2").is_none()
@@ -163,10 +163,10 @@ async fn a_lamp_and_a_zone_that_are_added_appear() -> TestResult {
     let house = House::start(house(2, &["Kitchen"])).await?;
     house
         .bridge
-        .happens("add", json!(lamp(3, "Reading lamp")))?;
+        .happens("add", &json!(lamp(3, "Reading lamp")))?;
     house
         .bridge
-        .happens("add", json!(group("zone", "z1", "Evening", &["l1", "l3"])))?;
+        .happens("add", &json!(group("zone", "z1", "Evening", &["l1", "l3"])))?;
     house.is("light.evening", "off").await?;
     house.is("light.reading_lamp", "off").await?;
     assert_eq!(house.room("light.reading_lamp"), None);
