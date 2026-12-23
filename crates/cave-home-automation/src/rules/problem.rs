@@ -235,6 +235,8 @@ pub enum Part {
     Choice,
     Target,
     Duration,
+    /// Not of a rule, but of the list of zones.
+    Zone,
 }
 
 /// What a field needs.
@@ -247,6 +249,13 @@ pub enum Expected {
     WholeNumber,
     TrueOrFalse,
     Duration,
+    /// A duration that can be negative.
+    Offset,
+    /// The id of a zone.
+    Zone,
+    Latitude,
+    Longitude,
+    Metres,
     /// `17:30`, with seconds or without.
     TimeOfDay,
     /// `mon` to `sun`.
@@ -265,6 +274,8 @@ pub enum Found {
     Text(String),
     List,
     Fields,
+    /// Something that is nobody's business, a wrong number of a place.
+    Hidden,
 }
 
 /// A field that Home Assistant has and that changes nothing here.
@@ -602,6 +613,7 @@ impl fmt::Display for Part {
             Self::Choice => return f.write_str("an option"),
             Self::Target => return f.write_str("a target"),
             Self::Duration => return f.write_str("a duration"),
+            Self::Zone => return f.write_str("a zone"),
             Self::Trigger(kind) => (kind, "trigger"),
             Self::Condition(kind) => (kind, "condition"),
             Self::Step(kind) => (kind, "step"),
@@ -632,6 +644,14 @@ impl fmt::Display for Expected {
             Self::WholeNumber => "a whole number",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
+            Self::Offset => {
+                "a duration such as `\"00:05:00\"` or `minutes: 5`, with a minus in front for \
+                 before"
+            }
+            Self::Zone => "the id of a zone, such as `zone.home`",
+            Self::Latitude => "a number from -90 to 90, with a point and no comma",
+            Self::Longitude => "a number from -180 to 180, with a point and no comma",
+            Self::Metres => "a number of metres",
             Self::TimeOfDay => "a time of day such as `\"17:30\"`",
             Self::Weekday => "a day of the week such as `mon`",
             Self::Fields => "fields with a name and a colon",
@@ -646,6 +666,7 @@ impl fmt::Display for Found {
             Self::Text(text) => write!(f, "`{text}`"),
             Self::List => f.write_str("a list"),
             Self::Fields => f.write_str("a block of fields"),
+            Self::Hidden => f.write_str("what stands there"),
         }
     }
 }
