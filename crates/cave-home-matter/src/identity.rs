@@ -9,6 +9,7 @@ use crate::crypto::{Key, KeyPair, PublicKey, derive};
 use crate::error::MatterError;
 use crate::mac::hmac_sha256;
 use hmac::Mac;
+use std::fmt;
 
 /// The name a home has in the network, which says nothing about it (4.3.2.2).
 ///
@@ -47,7 +48,7 @@ pub fn destination_id(
 }
 
 /// What a member has that shows that it is one.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Membership {
     pub(crate) root: Certificate,
     /// Its own certificate, as it was given to it.
@@ -58,6 +59,14 @@ pub struct Membership {
     /// That of the group of all members.
     pub(crate) group: Key,
     own: Member,
+}
+
+/// It does not show its keys.
+impl fmt::Debug for Membership {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = f.debug_struct("Membership");
+        shown.field("node", &self.own.node).finish_non_exhaustive()
+    }
 }
 
 impl Membership {

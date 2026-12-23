@@ -71,8 +71,8 @@ fn a_device_says_how_fast_it_answers() {
         (slow.idle_ms, slow.active_ms, slow.threshold_ms),
         (5000, 800, 1000)
     );
-    // Nobody waits longer than an hour, or for nonsense.
-    assert_eq!(timing(&[("SII", "99999999")]).idle_ms, 3_600_000);
+    // Everybody can say this, so nobody waits for long, or for nonsense.
+    assert_eq!(timing(&[("SII", "99999999")]).idle_ms, 5000);
     assert_eq!(timing(&[("SII", "soon")]).idle_ms, 500);
 }
 
@@ -158,6 +158,9 @@ fn there_is_room_for_so_many_devices() {
         network.announce(Kind::Waiting, waiting(&format!("{number:04}"), &text));
     }
     assert_eq!(network.changes().borrow().len(), 1024);
+    // Those that belong to a home have a room of their own.
+    network.announce(Kind::Member, waiting("AA", &[]));
+    assert!(network.member("AA").is_some());
     // One that is known can still say something new.
     network.announce(Kind::Waiting, waiting("0007", &[("D", "9"), ("CM", "1")]));
     let found = network.waiting(&code(Discriminator::Long(9), None));

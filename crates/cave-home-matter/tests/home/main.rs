@@ -16,6 +16,9 @@ mod joining;
 mod kinds;
 mod lamps;
 mod log;
+mod network;
+#[path = "../common/relay.rs"]
+mod relay;
 mod store;
 mod support;
 

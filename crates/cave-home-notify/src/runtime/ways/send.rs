@@ -2,6 +2,7 @@
 //! Handing one message to a server of somebody else.
 
 use crate::runtime::message::Message;
+use crate::runtime::now;
 use crate::runtime::settings::{Kind, Way};
 use lettre::message::header::ContentType;
 use lettre::message::{Mailbox, MessageBuilder};
@@ -14,6 +15,10 @@ use reqwest::{Certificate, Client, RequestBuilder, Response, StatusCode};
 use serde_json::json;
 use std::error::Error;
 use std::time::Duration;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc2822;
+use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 /// Why a message was not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +49,7 @@ impl Failure {
     }
 
     /// The server is there, and has trouble with this message.
-    fn others_first(why: impl Into<String>) -> Self {
+    pub fn others_first(why: impl Into<String>) -> Self {
         Self {
             why: why.into(),
             then: Then::OthersFirst,
@@ -84,6 +89,9 @@ enum Form {
 
 pub struct Mail {
     server: AsyncSmtpTransport<Tokio1Executor>,
+    /// Where it is, once more.
+    place: (String, u16),
+    patience: Duration,
     from: Mailbox,
     to: Mailbox,
 }
@@ -145,6 +153,8 @@ impl Sender {
                 };
                 Ok(Self::Mail(Box::new(Mail {
                     server: transport.build(),
+                    place: (server.clone(), *port),
+                    patience,
                     from: mailbox(from)?,
                     to: mailbox(to)?,
                 })))
@@ -179,6 +189,11 @@ fn client(patience: Duration, certificate: Option<&[u8]>) -> Result<Client, Stri
     let mut client = Client::builder()
         .user_agent("cave-home")
         .timeout(patience)
+        // Whoever has taken longer than this to connect is not there, and
+        // whoever has a message and does not answer is. For the same reason each
+        // message has a connection of its own: an old one may lead nowhere.
+        .connect_timeout(patience / 2)
+        .pool_max_idle_per_host(0)
         // A message goes where the person who wrote the address wants it.
         .redirect(Policy::none());
     if let Some(pem) = certificate {
@@ -241,11 +256,14 @@ impl Web {
                 "its certificate is not one to trust — `certificate` can name a file with the \
                  right one",
             )),
-            Err(error) if error.is_timeout() => Err(Failure::later("it does not answer")),
+
             Err(error) if error.is_builder() => {
                 Err(Failure::never("its password or its address cannot be sent"))
             }
-            Err(_) => Err(Failure::later("it cannot be reached")),
+            Err(error) if error.is_connect() => Err(Failure::later("it cannot be reached")),
+            // It has the message, and this may be about the message.
+            Err(error) if error.is_timeout() => Err(Failure::others_first("it does not answer")),
+            Err(_) => Err(Failure::others_first("it hangs up without an answer")),
         }
     }
 }
@@ -263,6 +281,21 @@ fn is_about_certificate(error: &reqwest::Error) -> bool {
     false
 }
 
+/// How long `Retry-After` asks to wait: it has seconds, or a date (RFC 9110,
+/// section 10.2.3). What cannot be read asks for nothing more than usual.
+fn asked_for(text: &str, now: u64) -> Duration {
+    let until = || {
+        OffsetDateTime::parse(text, &Rfc2822)
+            .ok()?
+            .unix_timestamp()
+            .try_into()
+            .ok()
+    };
+    let seconds = text.parse().ok();
+    let seconds = seconds.or_else(|| until().map(|until: u64| until.saturating_sub(now)));
+    Duration::from_secs(seconds.unwrap_or(0))
+}
+
 /// What an answer means for the message.
 fn verdict(answer: &Response) -> Result<(), Failure> {
     let status = answer.status();
@@ -276,14 +309,13 @@ fn verdict(answer: &Response) -> Result<(), Failure> {
     );
     if may_work || status.is_server_error() {
         let wait = answer.headers().get(RETRY_AFTER);
-        let wait = wait.and_then(|wait| wait.to_str().ok()?.parse().ok());
+        let wait = wait.map(|wait| asked_for(wait.to_str().unwrap_or_default(), now()));
         let why = format!("it cannot take them at the moment (answer {number})");
         // Whoever says how long, or that there are too many, means all.
         if wait.is_some() || status == StatusCode::TOO_MANY_REQUESTS {
-            let wait = Duration::from_secs(wait.unwrap_or(0));
             return Err(Failure {
                 why,
-                then: Then::AllWait(wait),
+                then: Then::AllWait(wait.unwrap_or_default()),
             });
         }
         return Err(Failure::others_first(why));
@@ -322,6 +354,14 @@ impl Mail {
             .body(body)
     }
 
+    /// Whether somebody takes connections there. The error of a letter does not
+    /// say whether there was one.
+    async fn is_there(&self) -> bool {
+        let connection = TcpStream::connect((self.place.0.as_str(), self.place.1));
+        let connection = timeout(self.patience / 2, connection).await;
+        connection.is_ok_and(|connection| connection.is_ok())
+    }
+
     async fn send(&self, message: &Message) -> Result<(), Failure> {
         let letter = self
             .letter(message)
@@ -339,12 +379,33 @@ impl Mail {
             Failure::others_first(format!(
                 "the mail server cannot take it at the moment{answer}"
             ))
-        } else if error.is_timeout() {
-            Failure::later("the mail server does not answer")
         } else if error.is_tls() {
             Failure::later("the certificate of the mail server is not one to trust")
+        } else if self.is_there().await {
+            Failure::others_first("the mail server does not answer")
         } else {
             Failure::later("the mail server cannot be reached")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_to_wait_is_seconds_or_a_date() {
+        let now = 784_111_777; // Sun, 06 Nov 1994 08:49:37 GMT
+        for (text, expected) in [
+            ("120", 120),
+            ("Sun, 06 Nov 1994 08:50:07 GMT", 30),
+            ("Sun, 06 Nov 1994 08:49:07 GMT", 0),
+            ("-5", 0),
+            ("soon", 0),
+            ("", 0),
+        ] {
+            let expected = Duration::from_secs(expected);
+            assert_eq!(asked_for(text, now), expected, "{text}");
+        }
     }
 }
