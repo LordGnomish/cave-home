@@ -13,6 +13,7 @@ its name leads there.
 | KNX | `knx:` |
 | Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | What has happened | `recorder:` |
+| The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
 ## Passwords
