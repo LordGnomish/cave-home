@@ -318,6 +318,44 @@ async fn the_wifi_for_guests_is_switched_and_no_other() -> TestResult {
     house.stop().await
 }
 
+/// The family has taken it for itself. What is for the family has no switch.
+#[tokio::test]
+async fn a_wifi_that_is_for_guests_no_more_has_no_switch() -> TestResult {
+    let house = House::with(things(), quick(300)).await?;
+    let (home, mind) = (house.home.clone(), house.console.mind.clone());
+    let guests = "switch.kestrel_guests";
+    until_it_is(&home, guests, "on").await?;
+    let is_guest = |is: bool| {
+        if let Some(wifi) = mind.things.lock().wifi.last_mut() {
+            wifi["is_guest"] = json!(is);
+        }
+        json!({"_id": "wifi-2", "is_guest": is})
+    };
+    mind.network("wlanconf:sync", &is_guest(false));
+    until(&home, "the switch is gone", || {
+        !ids(&home).contains(&guests.to_owned())
+    })
+    .await?;
+    mind.network("wlanconf:sync", &is_guest(true));
+    until_it_is(&home, guests, "on").await?;
+
+    // The same while the hub does not listen.
+    within("the stop", house.unifi.stop()).await?;
+    is_guest(false);
+    let mut settings = config(&house.scratch, &house.console);
+    quick(300)(&mut settings);
+    let unifi = Unifi::start(settings, &home)?;
+    until_it_is(&home, MIRAS, "home").await?;
+    until(&home, "the switch is gone", || {
+        !ids(&home).contains(&guests.to_owned())
+    })
+    .await?;
+    within("the stop", unifi.stop()).await?;
+    home.stop().await?;
+    house.console.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_wifi_that_the_console_does_not_mark_is_for_guests_if_the_household_says_so() -> TestResult
 {
