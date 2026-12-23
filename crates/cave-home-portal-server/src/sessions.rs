@@ -300,9 +300,10 @@ mod tests {
     use hyper::header::{COOKIE, HeaderValue};
     use std::collections::BTreeMap;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use tokio::time::advance;
+    use tokio::time::{advance, timeout};
 
     const PASSWORD: &str = "acde-fhjk-mnpr";
+    const MOMENT: Duration = Duration::from_millis(1);
     const SECOND: Duration = Duration::from_secs(1);
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -329,9 +330,36 @@ mod tests {
             advance(LONGEST_ABSENCE).await;
             assert!(is_in(&sessions, &cookie));
         }
-        advance(LONGEST_ABSENCE + Duration::from_millis(1)).await;
+        advance(LONGEST_ABSENCE + MOMENT).await;
         assert!(!is_in(&sessions, &cookie));
         assert!(sessions.to_keep(&[], SystemTime::now()).is_empty());
+        // So does one that nobody comes with any more.
+        begun(&sessions)?;
+        advance(LONGEST_ABSENCE).await;
+        assert_eq!(sessions.to_keep(&[], SystemTime::now()).len(), 1);
+        advance(MOMENT).await;
+        assert!(sessions.to_keep(&[], SystemTime::now()).is_empty());
+        Ok(())
+    }
+
+    /// The file is written when it is news who is signed in.
+    #[tokio::test(start_paused = true)]
+    async fn it_is_news_when_a_session_begins_or_ends() -> TestResult {
+        let sessions = none();
+        let is_news = async || timeout(SECOND, sessions.changed()).await.is_ok();
+        assert!(!is_news().await);
+        let cookie = begun(&sessions)?;
+        assert!(is_news().await);
+        assert!(is_in(&sessions, &cookie));
+        assert!(!is_news().await, "it is only used");
+        sessions.end(sessions.id(&cookie));
+        assert!(is_news().await);
+
+        let cookie = begun(&sessions)?;
+        assert!(is_news().await);
+        advance(LONGEST_ABSENCE + MOMENT).await;
+        assert!(!is_in(&sessions, &cookie));
+        assert!(is_news().await);
         Ok(())
     }
 

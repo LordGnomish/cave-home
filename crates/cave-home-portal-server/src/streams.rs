@@ -209,14 +209,27 @@ impl Drop for Stream {
 }
 
 #[cfg(test)]
+impl Streams {
+    /// Nobody can open or end a stream until this is dropped.
+    pub fn hold(&self) -> impl Drop + '_ {
+        self.0.lock()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{Next, Stream, Streams};
-    use crate::limits::WAITING_DEVICES;
+    use crate::limits::{STREAMS_OF_A_SESSION, WAITING_DEVICES};
     use crate::sessions::Id;
+    use crate::testing::TestResult;
     use cave_home_hub::{Context, Event, EventOrigin};
     use serde_json::{Value, json};
+    use std::future::poll_fn;
     use std::sync::Arc;
     use std::task::{Poll, Waker};
+    use std::time::Duration;
+    use tokio::task::yield_now;
+    use tokio::time::{Instant, timeout};
 
     const SOMEBODY: Id = Id([7; 32]);
 
@@ -345,6 +358,46 @@ mod tests {
         assert_eq!(told(&other), (vec![], true));
         // One that comes too late has never begun.
         assert_eq!(told(&streams.open(SOMEBODY)), (vec![], true));
+    }
+
+    /// The clock stands still, so it shows whether anybody had to wait.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_waits_is_told_at_once() -> TestResult {
+        let switch = |streams: &Arc<Streams>| {
+            switched(streams, "light.a");
+            Vec::new()
+        };
+        let end_its_session = |streams: &Arc<Streams>| {
+            streams.end_of(SOMEBODY);
+            Vec::new()
+        };
+        let end_all = |streams: &Arc<Streams>| {
+            streams.end();
+            Vec::new()
+        };
+        let take_its_place = |streams: &Arc<Streams>| {
+            let others = (0..STREAMS_OF_A_SESSION).map(|_| streams.open(SOMEBODY));
+            others.collect::<Vec<_>>()
+        };
+        for (happens, told) in [
+            (switch as fn(&_) -> _, Some(device("light.a"))),
+            (end_its_session, None),
+            (end_all, None),
+            (take_its_place, None),
+        ] {
+            let streams = Arc::new(Streams::default());
+            let stream = streams.open(SOMEBODY);
+            let begun = Instant::now();
+            let waits = poll_fn(|context| stream.poll_next(context));
+            let then = async {
+                yield_now().await;
+                happens(&streams)
+            };
+            let (next, _others) = tokio::join!(timeout(Duration::from_secs(1), waits), then);
+            assert_eq!(next?, told);
+            assert_eq!(begun.elapsed(), Duration::ZERO);
+        }
+        Ok(())
     }
 
     #[test]

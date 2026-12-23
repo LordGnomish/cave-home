@@ -277,6 +277,11 @@ mod tests {
         fs::remove_dir(folder.path().join(FILE_NAME))?;
         file.save(sessions(2, 1000));
         assert_eq!(open(&folder)?.1.len(), 2);
+        // When it happens again it is said again.
+        fs::remove_file(folder.path().join(FILE_NAME))?;
+        fs::create_dir(folder.path().join(FILE_NAME))?;
+        file.save(sessions(3, 1000));
+        assert_eq!(said.take().len(), 1);
         Ok(())
     }
 }

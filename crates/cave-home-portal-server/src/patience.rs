@@ -164,6 +164,7 @@ mod tests {
     use tokio::io::{
         AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf, duplex,
     };
+    use tokio::task::yield_now;
     use tokio::time::{Instant, sleep, sleep_until, timeout};
 
     /// What fits into the connection while nobody reads.
@@ -333,13 +334,29 @@ mod tests {
     }
 
     /// There is never a moment in which nothing can be done, so the clock is
-    /// the real one.
+    /// the real one. Other connections have their turn all the same.
     #[tokio::test]
     async fn a_browser_that_never_stops_sending_is_not_listened_to_for_ever() -> TestResult {
         let begun = Instant::now();
         let mut hub = Patient::new(Endless);
-        timeout(4 * TIME_TO_HEAR, hub.shutdown()).await??;
+        let another = async {
+            yield_now().await;
+            begun.elapsed()
+        };
+        let (done, waited) = tokio::join!(timeout(4 * TIME_TO_HEAR, hub.shutdown()), another);
+        done??;
         assert!(begun.elapsed() >= TIME_TO_HEAR);
+        assert!(waited < TIME_TO_HEAR / 2, "{waited:?}");
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_browser_that_has_gone_quiet_is_not_listened_to_for_ever() -> TestResult {
+        let (mut hub, mut browser) = connection();
+        browser.write_all(b"a long story").await?;
+        let begun = Instant::now();
+        timeout(4 * TIME_TO_HEAR, hub.shutdown()).await??;
+        assert_eq!(begun.elapsed(), TIME_TO_HEAR);
         Ok(())
     }
 }

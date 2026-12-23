@@ -236,3 +236,50 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     let host = hosts.next()?.to_str().ok()?;
     hosts.next().is_none().then_some(host)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Reader;
+    use crate::testing::{Hub, TestResult};
+    use cave_home_portal::label::Lang;
+    use hyper::StatusCode;
+    use std::collections::BTreeMap;
+    use std::thread;
+    use std::time::{Duration, UNIX_EPOCH};
+    use tokio::runtime::Handle;
+    use tokio::time::advance;
+
+    /// Somebody signs in anew at the very moment at which another page of the
+    /// same browser opens its stream.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_ends_while_a_stream_is_opened_has_none() -> TestResult {
+        let hub = Hub::new()?;
+        let site = &hub.show.site;
+        let cookies = vec![hub.signed_in()?];
+        let today = UNIX_EPOCH + Duration::from_secs(20_000 * 24 * 60 * 60);
+        let used = || site.sessions.to_keep(&[], today);
+        advance(Duration::from_secs(60)).await;
+        let before = used();
+        let id = *before.keys().next().ok_or("nobody is signed in")?;
+        let runtime = Handle::current();
+        let answer = thread::scope(|threads| {
+            let held = site.streams.hold();
+            let page = threads.spawn(|| {
+                let _runtime = runtime.enter();
+                let lang = Lang::En;
+                site.events(Reader { lang, cookies }, false).status()
+            });
+            // It is waiting for the stream once it has used its session.
+            while used() == before {
+                thread::yield_now();
+            }
+            site.sessions.end(id);
+            drop(held);
+            page.join()
+        });
+        assert_eq!(answer.map_err(|_| "a panic")?, StatusCode::SEE_OTHER);
+        assert_eq!(site.streams.sessions(), []);
+        assert_eq!(used(), BTreeMap::new());
+        Ok(())
+    }
+}

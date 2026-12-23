@@ -205,6 +205,19 @@ async fn a_question_for_the_head_opens_no_stream() -> TestResult {
     // There is no length that would be the one of a stream.
     assert_eq!(head.header("content-length"), None);
     assert_eq!(client.answer().await?.status, 404);
+
+    // So no open page has to make room for one.
+    let lamp = hub.add("light", "Lamp", Some(("off", json!({}))))?;
+    let mut streams = Vec::new();
+    for _ in 0..OF_A_SESSION {
+        streams.push(listen(&hub, &browser).await?);
+    }
+    client.send(browser.head("HEAD /events") + "\r\n").await?;
+    assert_eq!(client.head().await?.status, 200);
+    hub.report(&lamp, "on", json!({}))?;
+    for stream in &mut streams {
+        assert_eq!(next_change(stream).await?.0, lamp);
+    }
     hub.stop().await
 }
 

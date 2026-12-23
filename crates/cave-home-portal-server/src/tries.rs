@@ -229,8 +229,12 @@ mod tests {
             waited(&tries, computer(1), false).await;
         }
         assert_eq!(waited(&tries, computer(1), true).await, 10_000);
-        // From here on the address begins anew.
-        assert_eq!(waited(&tries, computer(1), false).await, 0);
+        // From here on the address begins anew. What all of them have tried
+        // still counts.
+        for _ in 0..5 {
+            assert!(waited(&tries, computer(1), false).await <= 500);
+        }
+        assert_eq!(waited(&tries, computer(1), false).await, 1000);
     }
 
     #[tokio::test(start_paused = true)]

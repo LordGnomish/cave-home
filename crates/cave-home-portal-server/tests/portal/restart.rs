@@ -2,10 +2,12 @@
 //! Who is signed in after the hub was started again.
 
 use crate::client::Browser;
-use crate::support::{Hub, Scratch, TestError, TestResult, settings};
+use crate::support::{Hub, Scratch, TestError, TestResult, settings, within};
 use cave_home_portal_server::PreparedPortal;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::time::Duration;
+use tokio::time::sleep;
 
 const SESSIONS: &str = "portal-sessions.json";
 const SIGN_IN: &str = "portal-sign-in.txt";
@@ -107,10 +109,10 @@ async fn the_file_has_nothing_that_opens_the_home() -> TestResult {
     let digits = |character: char| !character.is_ascii_hexdigit();
     let mut tried = 0;
     for value in text.split(digits).filter(|value| value.len() == 64) {
-        let mut thief = hub.browser("en");
+        let mut browser = hub.browser("en");
         let name = "cave-home-session".to_owned();
-        thief.cookies.insert(name, value.to_owned());
-        assert!(!is_in(&hub, &thief).await?);
+        browser.cookies.insert(name, value.to_owned());
+        assert!(!is_in(&hub, &browser).await?);
         tried += 1;
     }
     assert_eq!(tried, 1, "{text}");
@@ -129,6 +131,13 @@ async fn a_new_password_signs_everybody_out() -> TestResult {
     fs::remove_file(folder.path().join(SIGN_IN))?;
     let hub = Hub::start(folder.path()).await?;
     assert_ne!(hub.password, before);
+    let path = folder.path().join(SESSIONS);
+    within(async {
+        while fs::read_to_string(&path).is_ok_and(|list| !list.contains("\"sessions\": {}")) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
     assert!(!is_in(&hub, &browser).await?);
     let browser = hub.signed_in("en").await?;
     hub.stop().await?;
@@ -146,7 +155,8 @@ async fn a_new_password_signs_everybody_out() -> TestResult {
 async fn a_damaged_file_costs_everybody_one_sign_in_and_nothing_else() -> TestResult {
     let newer = "{ \"version\": 2, \"sessions\": {} }";
     let not_hex = "{ \"version\": 1, \"sessions\": { \"abc\": 1 } }";
-    let too_much = " ".repeat(1024 * 1024);
+    // Nobody reads so far.
+    let too_much = " ".repeat(1024 * 1024) + "{ \"version\": 1, \"sessions\": {} }";
     for content in ["", "{", "[]", newer, not_hex, &too_much, "\u{feff}{}"] {
         let folder = Scratch::new()?;
         let hub = Hub::start(folder.path()).await?;
@@ -198,9 +208,9 @@ async fn a_hub_that_loses_its_power_signs_nobody_out() -> TestResult {
     let hub = Hub::start(folder.path()).await?;
     let browser = hub.signed_in("en").await?;
     let path = folder.path().join(SESSIONS);
-    crate::support::within(async {
+    within(async {
         while !path.exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            sleep(Duration::from_millis(5)).await;
         }
     })
     .await?;

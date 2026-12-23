@@ -48,11 +48,15 @@ mod tests {
     //! wait, so that what it shows is what was waited for.
 
     use crate::limits::{
-        TIME_FOR_A_DEVICE, TIME_FOR_A_FORM, TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, WAITING_DEVICES,
+        LARGEST_FORM, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM, TIME_FOR_A_HEAD,
+        TIME_FOR_AN_ANSWER, WAITING_DEVICES,
     };
+    use crate::sessions::{Cookie, Id};
+    use crate::streams::Stream;
     use crate::testing::{Hub, TestError, TestResult};
     use cave_home_hub::Attributes;
     use cave_home_portal::live::HOME_CHANGED;
+    use std::task::{Context, Poll, Waker};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio::time::{Instant, sleep};
@@ -131,20 +135,25 @@ mod tests {
         Ok(())
     }
 
+    /// The head of a form for `address` with this many bytes, from the browser
+    /// that has `cookie`.
+    fn head_of_a_form(address: &str, cookie: &Cookie, length: usize) -> String {
+        let value = cookie.for_a_visitor();
+        let cookie = value.split(';').next().unwrap_or_default();
+        format!(
+            "POST {address} HTTP/1.1\r\nHost: hub\r\nCookie: {cookie}\r\nContent-Type: \
+             application/x-www-form-urlencoded\r\nContent-Length: {length}\r\n\r\n"
+        )
+    }
+
     /// The head of a form for a button and the beginning of its body, of which
     /// something is missing.
     fn beginning_of_a_form(hub: &Hub) -> Result<(String, String), TestError> {
         let cookie = hub.signed_in()?;
-        let value = cookie.for_a_visitor();
-        let cookie_header = value.split(';').next().ok_or("no cookie")?;
         let id = hub.add_lamp("Lamp")?;
         let body = format!("entity={id}&action=turn_on&token={}", cookie.form_token());
-        let head = format!(
-            "POST /action HTTP/1.1\r\nHost: hub\r\nCookie: {cookie_header}\r\nContent-Type: \
-             application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
-            body.len()
-        );
         let (first, last) = body.split_at(body.len() - 1);
+        let head = head_of_a_form("/action", &cookie, body.len());
         Ok((head + first, last.to_owned()))
     }
 
@@ -160,6 +169,26 @@ mod tests {
         assert!(heard.starts_with("HTTP/1.1 403"), "{heard}");
         assert_eq!(took, TIME_FOR_A_FORM);
         assert_eq!(begun.elapsed(), TIME_FOR_A_FORM);
+        Ok(())
+    }
+
+    /// The head says how large it will be.
+    #[tokio::test(start_paused = true)]
+    async fn a_form_that_will_be_too_large_is_not_waited_for_at_all() -> TestResult {
+        let hub = Hub::new()?;
+        let cookie = hub.signed_in()?;
+        for (length, waits) in [
+            (LARGEST_FORM, TIME_FOR_A_FORM),
+            (LARGEST_FORM + 1, Duration::ZERO),
+        ] {
+            let mut connection = hub.connect(ROOM);
+            let browser = &mut connection.browser;
+            let request = head_of_a_form("/action", &cookie, length);
+            browser.write_all(request.as_bytes()).await?;
+            let (heard, took) = rest(browser).await?;
+            assert!(heard.starts_with("HTTP/1.1 403"), "{heard}");
+            assert_eq!(took, waits, "{length} bytes");
+        }
         Ok(())
     }
 
@@ -262,6 +291,42 @@ mod tests {
     }
 
     /// The page was closed: the stream is gone at once.
+    /// While the clock stands still all sessions were used at the same moment.
+    /// Then it can be any of them that makes room for another one, also one
+    /// with an open page.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_that_makes_room_takes_its_stream_along() -> TestResult {
+        let hub = Hub::new()?;
+        let site = &hub.show.site;
+        let mut pages = Vec::new();
+        for _ in 0..SESSIONS {
+            let signed_in = site.sessions.find(vec![hub.signed_in()?]);
+            let id = signed_in.ok_or("nobody is signed in")?.id;
+            if pages.len() < STREAMS {
+                pages.push((id, site.streams.open(id)));
+            }
+        }
+        let mut connection = hub.connect(ROOM);
+        let browser = &mut connection.browser;
+        for _ in 0..SESSIONS {
+            let visitor = Cookie::new()?;
+            let (password, token) = (site.sign_in.password(), visitor.form_token());
+            let form = format!("name=family&password={password}&token={token}");
+            let request = head_of_a_form("/sign-in", &visitor, form.len()) + &form;
+            browser.write_all(request.as_bytes()).await?;
+            let head = until(browser, "\r\n\r\n").await?;
+            assert!(head.starts_with("HTTP/1.1 303"), "{head}");
+        }
+        let context = Context::from_waker(Waker::noop());
+        for (id, page) in &pages {
+            let is_over = page.poll_next(&context) == Poll::Ready(None);
+            assert_ne!(is_over, site.sessions.touch(*id));
+        }
+        let is_in = |(id, _): &&(Id, Stream)| site.sessions.touch(*id);
+        assert!(pages.iter().filter(is_in).count() < STREAMS);
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_page_that_is_closed_ends_its_stream() -> TestResult {
         let hub = Hub::new()?;

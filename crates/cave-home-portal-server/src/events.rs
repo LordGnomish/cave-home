@@ -162,6 +162,10 @@ mod tests {
         hub.home.areas().rename(&room.id, "Bathroom")?;
         assert_eq!(next(&mut events).await, home_changed());
         assert_eq!(next(&mut events).await, still_there(LONGEST_SILENCE));
+        let other = hub.home.areas().create("Attic")?;
+        assert_eq!(next(&mut events).await, home_changed());
+        hub.home.entities().set_area(&lamp, Some(&other.id))?;
+        assert_eq!(next(&mut events).await, home_changed());
         hub.home.areas().remove(&room.id)?;
         assert_eq!(next(&mut events).await, home_changed());
         Ok(())

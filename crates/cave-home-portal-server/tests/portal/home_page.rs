@@ -253,7 +253,16 @@ async fn nothing_jumps_from_one_load_to_the_next() -> TestResult {
     }
     let mut browser = hub.signed_in("en").await?;
     let before = places(&browser.get("/").await?.body);
-    assert!(before.len() >= ids.len(), "{before:?}");
+    // The rooms are in the order of their ids, and so are the devices in each.
+    // Attic, bath, hall and study were made as the second, third, first and
+    // fourth.
+    let mut expected = Vec::new();
+    for (place, number) in [(1, 1), (2, 2), (3, 0), (4, 3)] {
+        for name in ["a", "b", "c", "d"] {
+            expected.push(format!("room-{place}-light.{name}_{number}"));
+        }
+    }
+    assert!(before.ends_with(&expected), "{before:?}");
     for id in &ids {
         hub.report(id, "off", json!({ "brightness": 3 }))?;
         hub.home.set_available(id, false)?;
