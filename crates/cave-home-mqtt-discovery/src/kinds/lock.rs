@@ -5,6 +5,7 @@ use super::{Around, Kind, Look, Told, form, heard, is_assumed, worded};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
 use crate::wish::{AskError, Wish};
+use cave_home_hub::command::Code;
 use minijinja::Value;
 use regex::Regex;
 
@@ -118,12 +119,13 @@ impl Kind for Lock {
             ),
             _ => return Err(AskError::NotSupported),
         };
+        let code = code.as_ref().map(Code::as_str);
         if let Some((_, format)) = &self.code {
-            if !format.is_match(code.as_deref().unwrap_or_default()) {
+            if !format.is_match(code.unwrap_or_default()) {
                 return Err(AskError::Code);
             }
         }
-        let code = code.as_deref().filter(|code| !code.is_empty());
+        let code = code.filter(|code| !code.is_empty());
         let own = [("code", code.map_or_else(|| Value::from(()), Value::from))];
         let payload = worded(self.command_template.as_ref(), &**word, around, own)?;
         if self.is_assumed {
