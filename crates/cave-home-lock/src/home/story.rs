@@ -366,6 +366,12 @@ mod tests {
             story.hears_of(Deed::of_the_home(Action::Unlock), now + wait);
             assert_eq!(way(&story), expected, "{wait:?}");
         }
+        // The rest of it is of the same one.
+        let mut story = locked(now);
+        story.is_in(2, now);
+        story.hears_of(Deed::of_the_home(Action::Unlock), now);
+        story.is_in(3, now + SECOND);
+        assert_eq!(way(&story), Some(Way::Home));
         // It is no reason for a state it does not lead to.
         let mut story = locked(now);
         story.is_in(3, now);

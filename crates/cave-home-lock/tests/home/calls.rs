@@ -6,6 +6,8 @@ use crate::support::{FRONT_DOOR, Hub, Scratch, TestError, TestResult, pace};
 use cave_home_lock::home::{NukiConfig, Pace};
 use serde_json::json;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 /// A bridge that is asked by itself once in an hour, and may call.
 fn quiet(bridge: &Bridge) -> Result<NukiConfig, TestError> {
@@ -84,6 +86,14 @@ async fn only_the_bridge_knows_where_to_call() -> TestResult {
             "{path}"
         );
     }
+    // Nobody calls by opening a page.
+    let mut stream = TcpStream::connect(place.trim_start_matches("http://")).await?;
+    let path = url.split_once("/nuki/").ok_or("no path")?.1;
+    let request = format!("GET /nuki/{path} HTTP/1.1\r\nHost: home\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await?;
+    assert!(answer.starts_with("HTTP/1.1 405"), "{answer}");
     assert_eq!(bridge.asked("list").len(), looks);
     hub.stop().await
 }

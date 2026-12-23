@@ -45,6 +45,15 @@ async fn a_lock_is_in_the_home_with_everything_it_says() -> TestResult {
     };
     assert_eq!(device.name.as_deref(), Some("Front door"));
     assert_eq!(device.sw_version.as_deref(), Some("4.9.3"));
+    assert_eq!(device.serial_number.as_deref(), Some(ID));
+    assert_eq!(
+        device.manufacturer.as_deref(),
+        Some("Nuki Home Solutions GmbH")
+    );
+    assert_eq!(
+        device.model.as_deref(),
+        Some("Smart Lock (3rd or 4th generation)")
+    );
     assert!(
         device
             .identifiers

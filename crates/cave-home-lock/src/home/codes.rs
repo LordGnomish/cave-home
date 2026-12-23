@@ -271,7 +271,24 @@ mod tests {
     }
 
     #[test]
+    fn every_type_of_device_that_is_known_has_a_kind() {
+        let kinds = (0..=u8::MAX).filter_map(|code| Some((code, kind(code)?.0)));
+        let expected = [
+            (0, Kind::Lock),
+            (2, Kind::Opener),
+            (3, Kind::Lock),
+            (4, Kind::Lock),
+            (5, Kind::Lock),
+        ];
+        assert!(kinds.eq(expected));
+    }
+
+    #[test]
     fn an_action_has_the_number_of_its_kind_of_device() {
+        for (kind, codes) in [(Kind::Lock, 1..=6), (Kind::Opener, 1..=5)] {
+            let known = (0..=u8::MAX).filter(|code| Action::from_code(kind, *code).is_some());
+            assert!(known.eq(codes), "{kind:?}");
+        }
         for kind in [Kind::Lock, Kind::Opener] {
             for code in 0..=u8::MAX {
                 if let Some(action) = Action::from_code(kind, code) {
