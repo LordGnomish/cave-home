@@ -11,7 +11,7 @@
 //! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
 //! | `GET` [`Address::Room`] | [`Pages::room`], with [`PAGE_HEADERS`] |
 //! | `POST` [`Address::Room`] with the fields of [`ACTION`] | `303 See Other` to the same address, or as for [`ACTION`] |
-//! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], and [`field::TOKEN`] | the same, for everything in the home or in the room |
+//! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAMED`] for everything closed | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
@@ -200,6 +200,10 @@ pub mod field {
     pub const ACTION: &str = "action";
     /// How much, or which one: for what the page of a device offers.
     pub const VALUE: &str = "value";
+    /// The id of something that has its name in the question before it closes.
+    /// It is there once for each of them, and nothing else closes with them but
+    /// the blinds.
+    pub const NAMED: &str = "named";
     /// The code of a lock. It is for the lock alone: a server hands it on, and
     /// writes it down nowhere.
     pub const CODE: &str = "code";

@@ -272,6 +272,7 @@ async fn what_the_question_has_not_named_stays_as_it_is() -> TestResult {
     // No other device closes because its name is in the form.
     let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
     for id in [lamp, "cover.none".to_owned()] {
+        hub.report(&blind, "open", class("blind"))?;
         let answer = press_with(&mut browser, "/action", everything, &[id]).await?;
         is_about(&answer, Problem::NotAll, words::NOT_ALL);
         assert_eq!(asked(&mut blind_asked), close);

@@ -77,6 +77,12 @@ impl Pages<'_> {
             let attributes = [("method", "post"), ("action", &*action)];
             markup.element("form", &attributes, |form| {
                 hidden(form, field::ACTION, what.word());
+                if what == Together::EverythingClosed {
+                    // What somebody has read, and nothing that comes later.
+                    for other in &kinds.others {
+                        hidden(form, field::NAMED, &other.id);
+                    }
+                }
                 hidden(form, field::TOKEN, self.form_token);
                 form.element("button", &[("type", "submit")], |button| {
                     self.caption(button, icon, says);

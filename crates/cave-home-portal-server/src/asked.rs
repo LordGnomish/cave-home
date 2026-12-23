@@ -47,7 +47,7 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
         let (value, code) = (field(field::VALUE), field(field::CODE));
         wish::carry_out(home, device, word, value, code).await?;
     } else if let Some(what) = Together::from_word(word) {
-        together::carry_out(home, room, what).await?;
+        together::carry_out(home, room, what, &form.values(field::NAMED)).await?;
     } else {
         action::carry_out(home, device, word).await?;
     }

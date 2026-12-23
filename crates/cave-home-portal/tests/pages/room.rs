@@ -314,8 +314,8 @@ fn the_answer_says_what_the_question_has_named() -> TestResult {
         page_of(&home, &states, Lang::En)?,
         page_of_a_room(&home, &states, "a", Lang::En)?,
     ] {
-        let question = page.only("details")?;
-        assert_eq!(question.all("bdi").len(), 2);
+        let place = page.by_id("together").ok_or("no buttons")?;
+        assert_eq!(place.all("bdi").len(), 2);
         for (what, form) in for_all(&page) {
             let expected: &[&str] = match what {
                 Together::EverythingClosed => &["cover.5", "cover.6"],
