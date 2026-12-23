@@ -83,7 +83,7 @@ impl Notifications {
         });
         let (settings, accounts, post, ways) = opened??;
         let takes = ways.clone();
-        post.forward(Box::new(move |message| takes.take(message)));
+        post.forward(Box::new(move |message, shared| takes.take(message, shared)));
         let (closing, closes) = watch::channel(false);
         let bus = home.bus().clone();
         let answered = Box::new(move |says| {
