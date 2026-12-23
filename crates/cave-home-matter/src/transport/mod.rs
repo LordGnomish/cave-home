@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Matter transports — UDP (operational) + BLE (commissioning).
+//! A plain socket, and a queue in memory in the place of Bluetooth. The devices
+//! in the home are reached through [`crate::link`], which uses neither.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/transport/raw/
 

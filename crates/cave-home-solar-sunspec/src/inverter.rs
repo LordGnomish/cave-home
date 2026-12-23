@@ -34,10 +34,13 @@
 //!  36  St       Operating state              enum16
 //! ```
 //!
-//! The float models 111/112/113 widen every measurement to `float32`
-//! (2 registers each) and carry no scale-factor points; their `St` operating
-//! state sits at a different offset. cave-home decodes the float variant via
-//! [`InverterReading::decode_float`].
+//! The float models 111/112/113 have the same measurements as `float32`
+//! (2 registers each) and no scale factors, so everything sits elsewhere
+//! (<https://github.com/sunspec/models>, `json/model_113.json`):
+//! ```text
+//!   0  A        14  PhVphA    20  W        22  Hz       30  WH
+//!  36  DCW      38  TmpCab    46  St
+//! ```
 
 use crate::fault::DecodeError;
 use crate::point;
@@ -148,9 +151,9 @@ impl InverterReading {
     /// Minimum payload length for the integer models (through `St` at 36).
     const INT_MIN_LEN: usize = 37;
     /// `St` register offset within the float models 111/112/113.
-    const FLOAT_ST_OFFSET: usize = 38;
-    /// Minimum payload length for the float models (through `St` at 38).
-    const FLOAT_MIN_LEN: usize = 39;
+    const FLOAT_ST_OFFSET: usize = 46;
+    /// Minimum payload length for the float models (through `St` at 46).
+    const FLOAT_MIN_LEN: usize = 47;
 
     /// Decode an integer inverter model (101 / 102 / 103).
     ///
@@ -233,12 +236,12 @@ impl InverterReading {
         };
 
         let ac_current_a = f(0)?;
-        let ac_voltage_v = f(8)?;
-        let ac_power_w = f(12)?;
-        let frequency_hz = f(14)?;
-        let lifetime_energy_wh = f(22)?;
-        let dc_power_w = f(29)?;
-        let temperature_c = f(31)?;
+        let ac_voltage_v = f(14)?;
+        let ac_power_w = f(20)?;
+        let frequency_hz = f(22)?;
+        let lifetime_energy_wh = f(30)?;
+        let dc_power_w = f(36)?;
+        let temperature_c = f(38)?;
         let state = OperatingState::from_register(
             point::uint16(payload, Self::FLOAT_ST_OFFSET)?.unwrap_or(0),
         );
@@ -256,6 +259,47 @@ impl InverterReading {
         })
     }
 
+    /// Decode the newer model for whatever makes power, 701: whole numbers with
+    /// their scale factors at the end (<https://github.com/sunspec/models>,
+    /// `json/model_701.json`).
+    /// ```text
+    ///   0  ACType    2  InvSt     4  Alrm       8  W (114)     12  A (111)
+    ///  14  LNV (112)  15  Hz (113)  17  TotWhInj (118)  34  TmpCab (120)
+    /// ```
+    ///
+    /// # Errors
+    /// [`DecodeError::OutOfBounds`] if the payload is too short.
+    pub fn decode_der(payload: &[u16]) -> Result<Self, DecodeError> {
+        let scale = |offset| -> Result<ScaleFactor, DecodeError> {
+            let exponent = point::sunssf(payload, offset)?;
+            Ok(exponent.map_or_else(ScaleFactor::unity, ScaleFactor::new))
+        };
+        let signed = |value: usize, factor: usize| -> Result<Option<f64>, DecodeError> {
+            let factor = scale(factor)?;
+            Ok(point::int16(payload, value)?.map(|raw| factor.apply_i16(raw)))
+        };
+        let (volts, hertz, energy) = (scale(112)?, scale(113)?, scale(118)?);
+        let phase = match point::uint16(payload, 0)? {
+            Some(1) => InverterPhase::Split,
+            Some(2) => InverterPhase::Three,
+            _ => InverterPhase::Single,
+        };
+        // The same states in the same order as in the older models, from 0.
+        let state = point::uint16(payload, 2)?;
+        let state = state.map_or(0, |state| state.saturating_add(1));
+        Ok(Self {
+            phase,
+            ac_power_w: signed(8, 114)?,
+            ac_current_a: signed(12, 111)?,
+            ac_voltage_v: point::uint16(payload, 14)?.map(|raw| volts.apply_u16(raw)),
+            frequency_hz: point::uint32(payload, 15)?.map(|raw| hertz.apply_u32(raw)),
+            dc_power_w: None,
+            lifetime_energy_wh: point::uint64(payload, 17)?.map(|raw| energy.apply(whole(raw))),
+            temperature_c: signed(34, 120)?,
+            state: OperatingState::from_register(state),
+        })
+    }
+
     /// Lifetime energy in kilowatt-hours, if implemented.
     #[must_use]
     pub fn lifetime_energy_kwh(&self) -> Option<f64> {
@@ -267,6 +311,57 @@ impl InverterReading {
     pub fn ac_power_kw(&self) -> Option<f64> {
         self.ac_power_w.map(|w| w / 1000.0)
     }
+}
+
+/// `value` as a float, which has room for the energy of every roof to the
+/// watt-hour.
+fn whole(value: u64) -> f64 {
+    let high = u32::try_from(value >> 32).unwrap_or(u32::MAX);
+    let low = u32::try_from(value & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+    f64::from(high).mul_add(4_294_967_296.0, f64::from(low))
+}
+
+/// What can be wrong with an inverter (`Evt1`), one word for each bit, from
+/// the lowest on.
+pub const EVENTS: [&str; 17] = [
+    "ground_fault",
+    "dc_over_voltage",
+    "ac_disconnected",
+    "dc_disconnected",
+    "grid_disconnected",
+    "cabinet_open",
+    "manual_shutdown",
+    "over_temperature",
+    "over_frequency",
+    "under_frequency",
+    "ac_over_voltage",
+    "ac_under_voltage",
+    "string_fuse_blown",
+    "under_temperature",
+    "memory_lost",
+    "hardware_test_failed",
+    // Only in model 701: something the maker of the inverter knows about.
+    "other",
+];
+
+/// What the inverter model in `payload` says is wrong.
+///
+/// # Errors
+/// [`DecodeError::UnsupportedModel`] if `model_id` is none for an inverter,
+/// and [`DecodeError::OutOfBounds`] if the payload is too short.
+pub fn inverter_events(model_id: u16, payload: &[u16]) -> Result<Vec<&'static str>, DecodeError> {
+    let offset = match model_id {
+        101..=103 => 38,
+        111..=113 => 48,
+        701 => 4,
+        _ => return Err(DecodeError::UnsupportedModel { model_id }),
+    };
+    let flags = point::bitfield32(payload, offset)?;
+    let events = EVENTS.iter().enumerate();
+    Ok(events
+        .filter(|(bit, _)| flags >> bit & 1 == 1)
+        .map(|(_, name)| *name)
+        .collect())
 }
 
 #[cfg(test)]
@@ -404,13 +499,13 @@ mod tests {
             p[off + 1] = (b & 0xFFFF) as u16;
         };
         put(&mut p, 0, 13.6); // A
-        put(&mut p, 8, 240.2); // PhVphA
-        put(&mut p, 12, 3200.0); // W
-        put(&mut p, 14, 60.01); // Hz
-        put(&mut p, 22, 250_000.0); // WH
-        put(&mut p, 29, 3300.0); // DCW
-        put(&mut p, 31, 41.5); // TmpCab
-        p[38] = 4; // St == MPPT
+        put(&mut p, 14, 240.2); // PhVphA
+        put(&mut p, 20, 3200.0); // W
+        put(&mut p, 22, 60.01); // Hz
+        put(&mut p, 30, 250_000.0); // WH
+        put(&mut p, 36, 3300.0); // DCW
+        put(&mut p, 38, 41.5); // TmpCab
+        p[46] = 4; // St == MPPT
         p
     }
 
@@ -431,8 +526,8 @@ mod tests {
     fn float_model_unimplemented_point_is_none() -> TestResult {
         let mut p = build_float_111();
         let nan = f32::NAN.to_bits();
-        p[31] = (nan >> 16) as u16;
-        p[32] = (nan & 0xFFFF) as u16;
+        p[38] = (nan >> 16) as u16;
+        p[39] = (nan & 0xFFFF) as u16;
         let r = InverterReading::decode_float(111, &p)?;
         assert!(r.temperature_c.is_none());
         Ok(())

@@ -46,7 +46,7 @@ impl Log {
     }
 
     /// The lines that contain `text`.
-    fn lines(&self, text: &str) -> Vec<String> {
+    pub fn lines(&self, text: &str) -> Vec<String> {
         let about = |line: &&String| line.contains(text);
         self.all().iter().filter(about).cloned().collect()
     }
