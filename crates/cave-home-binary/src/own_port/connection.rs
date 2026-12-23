@@ -204,21 +204,31 @@ mod tests {
     use crate::server::{SharedRegistry, TlsListener, seeded_registry};
     use cave_home_apiserver_rs::gvk::GroupVersionResource;
     use cave_home_apiserver_rs::json::Value;
+    use std::future::Future;
     use std::net::SocketAddr;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
     use tokio::sync::{Semaphore, watch as flag};
     use tokio::task::JoinHandle;
-    use tokio::time::{Instant, sleep};
+    use tokio::time::{Instant, sleep, timeout};
 
     type TestError = Box<dyn std::error::Error + Send + Sync>;
     type TestResult = Result<(), TestError>;
 
     const MOMENT: Duration = Duration::from_millis(1);
+    /// Longer than any step takes. The clock is there at once when nothing else
+    /// goes on.
+    const FOR_EVER: Duration = Duration::from_secs(60 * 60);
     /// Room for everything but the largest bodies.
     const ROOM: usize = 64 * 1024;
     const PODS: &str = "/api/v1/namespaces/default/pods";
+
+    /// Take `step`, or fail the test when it has no end.
+    async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
+        let done = timeout(FOR_EVER, step).await;
+        done.map_err(|_| "this would go on for ever".into())
+    }
 
     /// A connection to the port, and what goes on behind it.
     struct Connection {
@@ -264,7 +274,7 @@ mod tests {
         async fn until(&mut self, end: &str) -> Result<String, TestError> {
             let mut read = Vec::new();
             while !read.ends_with(end.as_bytes()) {
-                read.push(self.program.read_u8().await?);
+                read.push(within(self.program.read_u8()).await??);
             }
             Ok(String::from_utf8(read)?)
         }
@@ -274,14 +284,14 @@ mod tests {
         async fn rest(&mut self) -> Result<(String, Duration), TestError> {
             let begun = Instant::now();
             let mut rest = String::new();
-            self.program.read_to_string(&mut rest).await?;
+            within(self.program.read_to_string(&mut rest)).await??;
             Ok((rest, begun.elapsed()))
         }
 
         /// How long the home still has to do with the connection.
         async fn ends(&mut self) -> Result<Duration, TestError> {
             let begun = Instant::now();
-            (&mut self.home).await?;
+            within(&mut self.home).await??;
             Ok(begun.elapsed())
         }
 
@@ -432,11 +442,12 @@ mod tests {
             let _ = writes.shutdown().await;
         };
         let mut heard = String::new();
-        let ((), read) = tokio::join!(sends, reads.read_to_string(&mut heard));
+        let reads = reads.read_to_string(&mut heard);
+        let ((), read) = within(async { tokio::join!(sends, reads) }).await?;
         read?;
         let beginning: String = heard.chars().take(300).collect();
         assert!(is_answer(&heard, status), "{beginning}");
-        (&mut connection.home).await?;
+        within(&mut connection.home).await??;
         Ok(())
     }
 
@@ -649,7 +660,7 @@ mod tests {
             } = watching(ROOM, behind).await?;
             let begun = Instant::now();
             drop(program);
-            home.await?;
+            within(home).await??;
             assert_eq!(begun.elapsed(), Duration::ZERO, "{behind:?}");
             assert_eq!(watches.available_permits(), WATCHES, "{behind:?}");
         }
