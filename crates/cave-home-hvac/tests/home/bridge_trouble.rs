@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What does not go as it should between the home and a bridge.
+
+use crate::bridge::{HEATING, HOT_WATER};
+use crate::support::{Changes, Hub, TestResult, impatient, quick, within};
+use crate::vitocal::{Mood, Vitocal, winter, word};
+use cave_home_hvac::home::{NotStarted, Open3e, TableError, What};
+use cave_home_mqtt::packet::QoS;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+#[tokio::test]
+async fn a_command_that_is_not_carried_out_is_an_error() -> TestResult {
+    for mood in [Mood::Stubborn, Mood::Guarded] {
+        let mut hub = Hub::empty().await?;
+        // One that says that it has not done it need not be waited for.
+        let pace = if mood == Mood::Guarded {
+            quick()
+        } else {
+            impatient()
+        };
+        hub.look_after(vec![Open3e::default().table()], pace)
+            .await?;
+        let mut model = winter();
+        model.mood = mood;
+        let pump = Vitocal::connect(hub.address, model).await?;
+        hub.until_it_is(HOT_WATER, "47").await?;
+        let began = std::time::Instant::now();
+        let why = hub
+            .refused("number.set_value", HOT_WATER, json!({ "value": 50 }))
+            .await?;
+        assert!(why.contains("has not done it"), "{why}");
+        assert!(began.elapsed() < Duration::from_secs(12));
+        assert_eq!(hub.state(HOT_WATER).as_deref(), Some("47"));
+        // The next one is not held up by it.
+        pump.with(|model| model.mood = Mood::Willing);
+        hub.call("number.set_value", HOT_WATER, json!({ "value": 51 }))
+            .await?;
+        assert_eq!(hub.state(HOT_WATER).as_deref(), Some("51"));
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bridge_that_loses_its_power_takes_the_heat_pump_with_it() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    let mut model = pump.goes().await?;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    hub.until_it_is(HEATING, "unavailable").await?;
+    // Somebody has turned it at the device meanwhile, and one thing is gone.
+    if let Some((_, target)) = model.points.get_mut(&396) {
+        *target = json!(44.0);
+    }
+    model.points.remove(&2488);
+    let _pump = Vitocal::connect(hub.address, model).await?;
+    hub.until_it_is(HOT_WATER, "44").await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    let power = "sensor.heat_pump_electricity_use";
+    assert_eq!(hub.state(power).as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_bridge_that_says_nothing_any_more_is_noticed() -> TestResult {
+    tokio::time::pause();
+    let hub = Hub::with_open3e().await?;
+    // It is there by its own word, and its cable to the heat pump is not.
+    hub.says("open3e/LWT", "online").await?;
+    hub.says("open3e/DomesticHotWaterTemperatureSetpoint", "47.0")
+        .await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    let began = tokio::time::Instant::now();
+    while hub.state(HOT_WATER).as_deref() != Some("unavailable") {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert!(began.elapsed() < Duration::from_secs(20 * 60));
+    }
+    assert!(began.elapsed() >= Duration::from_secs(14 * 60));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_sensor_that_is_not_connected_has_no_value() -> TestResult {
+    let outside = "sensor.heat_pump_outside_temperature";
+    for is_json in [false, true] {
+        let hub = Hub::with_open3e().await?;
+        let mut model = winter();
+        model.is_json = is_json;
+        let pump = Vitocal::connect(hub.address, model).await?;
+        hub.until_it_is(outside, "-3.5").await?;
+        pump.changes(274, "/SensorStatus", word(1, "interruption"));
+        hub.until_it_is(outside, "unknown").await?;
+        pump.changes(274, "/SensorStatus", word(0, "no_error"));
+        hub.until_it_is(outside, "-3.5").await?;
+        // No winter is that cold.
+        pump.changes(274, "/Actual", json!(-3276.8));
+        hub.until_it_is(outside, "unknown").await?;
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn nonsense_is_not_shown() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    let supply = "sensor.heat_pump_supply_temperature";
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.until_it_is(HEATING, "auto").await?;
+    hub.until_it_is(supply, "31.4").await?;
+    let mut changes = Changes::of(&hub.home);
+    // Longer than anything a heat pump says: nobody looks at it.
+    let long = format!("51.0{}", " ".repeat(70_000));
+    pump.changes(396, "", json!(long));
+    pump.changes(268, "", json!("{\"Actual\":"));
+    pump.changes(396, "", json!("warm"));
+    hub.until_it_is(HOT_WATER, "unknown").await?;
+    pump.changes(396, "", json!("NaN"));
+    pump.changes(396, "", json!(48.0));
+    hub.until_it_is(HOT_WATER, "48").await?;
+    assert_eq!(changes.so_far(HOT_WATER), ["unknown", "48"]);
+    assert_eq!(hub.state(supply).as_deref(), Some("31.4"));
+    // A word that nobody knows yet.
+    pump.changes(1415, "/Mode", word(77, "Something new"));
+    hub.until_it_is(HEATING, "unknown").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn faults_are_a_problem_with_their_names() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    let mut model = winter();
+    model.is_json = true;
+    let pump = Vitocal::connect(hub.address, model).await?;
+    let fault = "binary_sensor.heat_pump_fault";
+    hub.until_it_is(fault, "off").await?;
+    pump.with(|model| {
+        let list = json!({ "Count": 1, "ListEntries": [
+            { "Error": word(9, "InterruptionOutsideSensor"), "DateTime": "2026-01-05 07:12:00" },
+        ] });
+        model.points.insert(265, ("ErrorDtcList", list));
+    });
+    pump.changes(265, "/Count", json!(1));
+    hub.until_it_is(fault, "on").await?;
+    hub.until_it_has(fault, "errors", json!(["InterruptionOutsideSensor"]))
+        .await?;
+    hub.stop().await
+}
+
+/// A Vitocal does not have all data points there are. Each is asked for by
+/// itself, and one without an answer is left alone for an hour.
+#[tokio::test]
+async fn what_the_heat_pump_does_not_have_is_not_asked_for_again_and_again() -> TestResult {
+    // With nothing but the clock and the process, half an hour is over soon.
+    tokio::time::pause();
+    let hub = Hub::empty().await?;
+    let mut box_ = hub.server.local_client("open3e").await?;
+    box_.subscribe("open3e/cmnd").await?;
+    let answers = box_.publisher();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let notes = asked.clone();
+    let answering = tokio::spawn(async move {
+        while let Some(message) = box_.next().await {
+            let request: Value = serde_json::from_slice(&message.payload).unwrap_or_default();
+            let number = request["data"][0].as_u64().unwrap_or_default();
+            notes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(number);
+            let (topic, value) = match number {
+                396 => ("open3e/DomesticHotWaterTemperatureSetpoint", "47.0"),
+                2369 => ("open3e/HeatPumpCompressorStatistical/hours", "6120.0"),
+                _ => continue,
+            };
+            let _ = answers.publish(topic, value, QoS::AtMostOnce).await;
+        }
+    });
+    let mut hub = hub;
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    asked.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    tokio::time::sleep(Duration::from_secs(30 * 60 + 5)).await;
+    let count = |number: u64| {
+        let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.iter().filter(|one| **one == number).count()
+    };
+    // Once a minute what changes all the time, and every ten what is counted.
+    assert_eq!(count(396), 30);
+    assert_eq!(count(2369), 3);
+    // The second circuit.
+    assert!(count(1416) <= 3, "{}", count(1416));
+    hub.stop().await?;
+    within("the end of the answers", answering).await??;
+    Ok(())
+}
+
+/// `Open3E` can say everything by itself, with `-r` and `-t`. Then it need not be
+/// asked.
+#[tokio::test]
+async fn a_bridge_that_speaks_by_itself_is_not_asked() -> TestResult {
+    tokio::time::pause();
+    let mut hub = Hub::empty().await?;
+    let mut box_ = hub.server.local_client("open3e").await?;
+    box_.subscribe("open3e/cmnd").await?;
+    hub.look_after(vec![Open3e::default().table()], quick())
+        .await?;
+    let says = box_.publisher();
+    for _ in 0..40 {
+        let topic = "open3e/DomesticHotWaterTemperatureSetpoint";
+        says.publish(topic, "47.0", QoS::AtMostOnce).await?;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+    hub.stop().await?;
+    let mut asked = 0;
+    while let Some(message) = box_.next().await {
+        let request: Value = serde_json::from_slice(&message.payload)?;
+        asked += u32::from(request["data"][0] == 396);
+    }
+    // Once, before it had said anything.
+    assert!(asked <= 1, "{asked}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn nobody_is_told_that_something_is_done_when_nobody_was_there() -> TestResult {
+    let hub = Hub::with_open3e().await?;
+    // Values without a bridge that listens to commands.
+    hub.says("open3e/DomesticHotWaterTemperatureSetpoint", "47.0")
+        .await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    let why = hub
+        .refused("number.set_value", HOT_WATER, json!({ "value": 50 }))
+        .await?;
+    assert!(why.contains("does not answer"), "{why}");
+    let beyond = hub
+        .refused("number.set_value", HOT_WATER, json!({ "value": 80 }))
+        .await?;
+    assert!(beyond.contains("10 to 60"), "{beyond}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_table_that_makes_no_sense_is_not_started() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let good = Open3e::default().table();
+    let mut twice = good.clone();
+    twice.values.extend(good.values.first().cloned());
+    let mut nameless = good.clone();
+    nameless.id = " ".to_owned();
+    let mut endless = good.clone();
+    for entry in &mut endless.values {
+        if let (What::HotWaterTarget, Some(command)) = (entry.value, &mut entry.command) {
+            command.max = None;
+        }
+    }
+    let hot_water = "hot_water_target".to_owned();
+    for (tables, wrong) in [
+        (
+            vec![twice],
+            TableError::Twice("supply_temperature".to_owned()),
+        ),
+        (vec![nameless], TableError::NoId),
+        (vec![endless], TableError::NoLimits(hot_water)),
+        (
+            vec![good.clone(), good],
+            TableError::TwoWithOneId("open3e".to_owned()),
+        ),
+    ] {
+        let config = hub.config(tables, quick()).await?;
+        match cave_home_hvac::home::HeatPumps::start(config, &hub.home).await {
+            Err(NotStarted::Table(error)) => assert_eq!(error, wrong),
+            Err(other) => return Err(other.into()),
+            Ok(_) => return Err(format!("{wrong} was not noticed").into()),
+        }
+    }
+    hub.look_after(Vec::new(), quick()).await?;
+    assert_eq!(hub.shown(), Vec::<(String, String)>::new());
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn it_ends_in_every_order() -> TestResult {
+    // The home before the adapter.
+    let mut hub = Hub::with_open3e().await?;
+    let pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.home.stop().await?;
+    pump.changes(396, "", json!(48.0));
+    hub.stop_adapter().await?;
+    // The broker before the adapter.
+    let mut hub = Hub::with_open3e().await?;
+    let _pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.server.stop().await;
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    hub.stop_adapter().await?;
+    // And the adapter alone: what it has added stays.
+    let mut hub = Hub::with_open3e().await?;
+    let _pump = Vitocal::connect(hub.address, winter()).await?;
+    hub.until_it_is(HOT_WATER, "47").await?;
+    hub.stop_adapter().await?;
+    assert_eq!(hub.state(HOT_WATER).as_deref(), Some("unavailable"));
+    assert!(!hub.home.services().has_service("heat_pump", "extra_heat"));
+    hub.stop().await
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entities, as the adapter of a device family adds them, and their states.
 
-use crate::support::{Scratch, TestResult, attributes, device, entity};
+use crate::support::{Scratch, TestResult, attributes, device, entity, notes};
 use cave_home_hub::{Attributes, Event, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -497,5 +497,34 @@ fn no_report_is_lost_when_the_entity_is_renamed_at_the_same_time() -> TestResult
         state.attributes["friendly_name"],
         Value::from(format!("Meter {}", ROUNDS - 1))
     );
+    Ok(())
+}
+
+/// A word that a device reports is a word. Whether it can be reached is what
+/// its adapter says.
+#[tokio::test]
+async fn a_device_that_reports_the_word_unavailable_can_be_reached() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let (control, mut asked) = notes();
+    let lamp = home.add_entity(entity("light", "1", "Lamp"), control)?;
+    home.report(&lamp, "unavailable", Attributes::new())?;
+    let ask = || {
+        let data = json!({ "entity_id": lamp });
+        let services = home.services();
+        services.call("light", "turn_on", Some(data), None, false)
+    };
+    ask().await?;
+    assert!(asked.try_recv().is_ok());
+    // What is gone is gone, also when it is said twice.
+    home.set_available(&lamp, false)?;
+    home.set_available(&lamp, false)?;
+    ask().await?;
+    assert!(asked.try_recv().is_err());
+    home.set_available(&lamp, true)?;
+    assert!(home.states().is_state(&lamp, "unknown"));
+    ask().await?;
+    assert!(asked.try_recv().is_ok());
+    home.stop().await?;
     Ok(())
 }

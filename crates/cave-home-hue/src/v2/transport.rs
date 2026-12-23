@@ -17,7 +17,7 @@ use crate::errors::{HueError, HueResult};
 use crate::tls::BridgeCertificate;
 use crate::v2::controllers::base::{V2Envelope, V2Request};
 use async_trait::async_trait;
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, Response, Url};
 use serde_json::Value;
 use std::fmt;
 use std::net::Ipv6Addr;
@@ -46,6 +46,10 @@ const KEEP_ALIVE_TRIES: u32 = 3;
 /// The longest answer that is read. Everything a full bridge knows is a small
 /// part of it.
 const LONGEST_ANSWER: usize = 16 * 1024 * 1024;
+
+/// The same for what is asked without a key, of something that may be no
+/// bridge at all. A bridge says who it is in some hundred bytes.
+const LONGEST_INTRODUCTION: usize = 64 * 1024;
 
 /// A live [`V2Request`] transport pointed at one Hue bridge.
 #[derive(Clone)]
@@ -159,8 +163,39 @@ impl ReqwestTransport {
         path: &str,
         body: Option<Value>,
     ) -> HueResult<(u16, String)> {
-        let url = format!("{}/{path}", self.base_url);
+        let (mut resp, url) = self.send(method, path, body).await?;
         let failed = |e: reqwest::Error| HueError::Transport(format!("request {url}: {e:?}"));
+        let longest = if self.app_key.is_empty() {
+            LONGEST_INTRODUCTION
+        } else {
+            LONGEST_ANSWER
+        };
+        let status = resp.status().as_u16();
+        let mut text = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
+            text.extend_from_slice(&chunk);
+            if text.len() > longest {
+                return Err(HueError::Transport(format!("answer of {url}: too long")));
+            }
+        }
+        Ok((status, String::from_utf8_lossy(&text).into_owned()))
+    }
+
+    /// The same for the status alone. The text of the answer is not read.
+    pub(crate) async fn status(&self, method: Method, path: &str) -> HueResult<u16> {
+        let (resp, _) = self.send(method, path, None).await?;
+        Ok(resp.status().as_u16())
+    }
+
+    /// Send a request. Returns the beginning of the answer, and where it is
+    /// from.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> HueResult<(Response, String)> {
+        let url = format!("{}/{path}", self.base_url);
         let mut rb = self.client.request(method, &url).timeout(ANSWER_LIMIT);
         if !self.app_key.is_empty() {
             rb = rb.header(APP_KEY_HEADER, &self.app_key);
@@ -168,16 +203,10 @@ impl ReqwestTransport {
         if let Some(body) = body {
             rb = rb.json(&body);
         }
-        let mut resp = rb.send().await.map_err(failed)?;
-        let status = resp.status().as_u16();
-        let mut text = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(failed)? {
-            text.extend_from_slice(&chunk);
-            if text.len() > LONGEST_ANSWER {
-                return Err(HueError::Transport(format!("answer of {url}: too long")));
-            }
+        match rb.send().await {
+            Ok(resp) => Ok((resp, url)),
+            Err(e) => Err(HueError::Transport(format!("request {url}: {e:?}"))),
         }
-        Ok((status, String::from_utf8_lossy(&text).into_owned()))
     }
 
     async fn execute(
