@@ -21,6 +21,9 @@
 #                    crate    = "cave-home-porch"   # without it, for every crate
 #                    reason   = "Its new dimmers need another bulb."
 #                    until    = 2027-01-31          # the last day on which it counts
+#
+#                For a Rust library it is `library = "sprocket"` in place of the
+#                first two.
 
 [releases]
 # Home Assistant, and the libraries with which it speaks to devices.

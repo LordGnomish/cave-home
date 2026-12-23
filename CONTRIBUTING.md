@@ -86,7 +86,7 @@ we track tags a new stable, we adopt it.
 
 The release that a crate follows stands in its `parity.manifest.toml`:
 `upstream_repo` names the projects, `upstream_release` their releases
-(`"home-assistant/core 2026.12.3, xknx 4.1.1"`), and remarks go in
+(`"example/lamps 3.0.1, example/heating 5.2.0"`), and remarks go in
 brackets. Where the newest release of a project is asked for stands in
 [`docs/upstream/newest.toml`](docs/upstream/newest.toml). The workflow
 "upstream versions" compares the two every day, and it is red when a
