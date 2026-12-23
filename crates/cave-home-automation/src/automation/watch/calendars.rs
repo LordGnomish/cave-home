@@ -145,8 +145,9 @@ impl Course {
         let back = self.shown + elapsed - now;
         (self.shown, self.running) = (now, running);
         if back >= SECOND {
-            // What has not started the rule yet is still to come.
-            self.since = now;
+            // What has not started the rule yet is still to come, also what has
+            // begun since somebody has set the clock.
+            self.since = now - elapsed;
         }
         if back >= DAY {
             self.begun.clear();

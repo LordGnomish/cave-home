@@ -266,8 +266,8 @@ async fn a_clock_that_is_set() -> TestResult {
     assert_eq!(said(&mut home).await.len(), 1, "ten");
     hands.set(TEN - Duration::from_secs(300));
     // What nobody has heard of yet is still to come, though the clock has shown
-    // that time before.
-    let early = TEN - Duration::from_secs(120);
+    // that time before, and nobody has looked at it since.
+    let early = TEN - Duration::from_secs(298);
     family.has(&[
         ("early", early, ELEVEN),
         ("ten", TEN, ELEVEN),
