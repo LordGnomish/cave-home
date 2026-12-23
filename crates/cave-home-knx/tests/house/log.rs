@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What only the log can say: one sentence each time it begins, in words a
+//! household understands.
+
+use crate::hub::{Hub, config};
+use crate::interface::Interface;
+use crate::support::{TestError, TestResult, within};
+use cave_home_knx::Payload;
+use cave_home_knx::knxip::{Status, Transport};
+use serde_json::json;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+use tokio::sync::Notify;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::{Event, Level, Metadata, Subscriber};
+
+/// What the adapter writes into the log.
+#[derive(Clone, Default)]
+struct Log {
+    lines: Arc<Mutex<Vec<String>>>,
+    news: Arc<Notify>,
+}
+
+impl Log {
+    /// The log of this thread, for as long as the guard lives. A test has one
+    /// thread, and the adapter runs on it.
+    fn new() -> (Self, DefaultGuard) {
+        let log = Self::default();
+        let guard = set_default(log.clone());
+        (log, guard)
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.clone()
+    }
+
+    /// Wait until there is a line with `text` in it.
+    async fn line(&self, text: &str) -> Result<String, TestError> {
+        within(&format!("`{text}` in the log"), async {
+            loop {
+                let found = self.lines().into_iter().find(|line| line.contains(text));
+                if let Some(line) = found {
+                    return line;
+                }
+                self.news.notified().await;
+            }
+        })
+        .await
+        .map_err(|error| format!("{error}: {:?}", self.lines()).into())
+    }
+
+    /// Wait until there are `count` lines with `text` in them.
+    async fn lines_with(&self, text: &str, count: usize) -> TestResult {
+        within(&format!("`{text}` {count} times in the log"), async {
+            while self.count(text) < count {
+                self.news.notified().await;
+            }
+        })
+        .await
+    }
+
+    fn count(&self, text: &str) -> usize {
+        let lines = self.lines();
+        lines.iter().filter(|line| line.contains(text)).count()
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.target().starts_with("cave_home_knx") && *metadata.level() <= Level::INFO
+    }
+
+    fn new_span(&self, _span: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut sentence = Sentence::default();
+        event.record(&mut sentence);
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.push(sentence.0);
+        drop(lines);
+        self.news.notify_one();
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+/// The text of a line.
+#[derive(Default)]
+struct Sentence(String);
+
+impl Visit for Sentence {
+    fn record_debug(&mut self, _field: &Field, value: &dyn fmt::Debug) {
+        self.0 = format!("{value:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.behaves(|conduct| conduct.refuses = Some(Status::NoMoreConnections));
+    let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
+    let hub = Hub::start_with(config(interface.way(), text)?)?;
+    interface.asked(4).await?;
+    assert_eq!(
+        log.lines(),
+        [
+            "there is no connection to the KNX interface at 127.0.0.1: all its connections are in \
+             use; end another program that uses it, or have one more connection set up in it"
+        ]
+    );
+    interface.behaves(|conduct| {
+        conduct.refuses = None;
+        conduct.wants_key = true;
+    });
+    log.line("those who have a key (KNX Secure)").await?;
+    interface.behaves(|conduct| conduct.wants_key = false);
+    let up = log.line("connected to").await?;
+    assert_eq!(up, "connected to the KNX interface at 127.0.0.1");
+    interface.hangs_up();
+    log.line("it has ended the connection").await?;
+    interface.opened(2).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "\nswitch:\n  - {name: Garden, address: 1/1/1, state_address: 1/2/1}\n";
+    let hub = Hub::start(&interface, text).await?;
+    let line = log.line("nothing in the house").await?;
+    assert_eq!(
+        line,
+        "nothing in the house tells the state of \"Garden\" (address 1/2/1, line 3 of the file)"
+    );
+    // It is asked again after each command, and nothing is said about it.
+    for _ in 0..2 {
+        interface.questions();
+        hub.call("switch.turn_on", "switch.garden", json!({}))
+            .await?;
+        interface.question("1/2/1").await?;
+    }
+    // After it has answered once it is worth a sentence again.
+    interface.says("1/2/1", Payload::Small(1))?;
+    hub.until_it_is("switch.garden", "on").await?;
+    assert_eq!(log.count("nothing in the house"), 1);
+    hub.call("switch.turn_off", "switch.garden", json!({}))
+        .await?;
+    log.lines_with("nothing in the house", 2).await?;
+    hub.stop().await
+}
+
+/// Not even the interface gets rid of the questions. Each one makes room for
+/// the next all the same.
+#[tokio::test]
+async fn a_cable_nobody_is_on_is_told_for_each_address() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.behaves(|conduct| conduct.nobody_takes_it = true);
+    let text = "
+sensor:
+  - {name: One, state_address: 6/0/1, type: temperature}
+  - {name: Two, state_address: 6/0/2, type: temperature}
+  - {name: Three, state_address: 6/0/3, type: temperature}
+";
+    let hub = Hub::start(&interface, text).await?;
+    for name in ["One", "Two", "Three"] {
+        log.line(&format!("the state of \"{name}\"")).await?;
+    }
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_value_of_another_type_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "sensor: {name: Roof, state_address: 6/0/1, type: temperature}";
+    let hub = Hub::start(&interface, text).await?;
+    for value in [1, 2, 3] {
+        interface.says("6/0/1", Payload::Bytes(vec![value]))?;
+    }
+    interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
+    hub.until_it_is("sensor.roof", "21.0").await?;
+    assert_eq!(log.count("Roof"), 1, "{:?}", log.lines());
+    let line = log.line("Roof").await?;
+    assert_eq!(
+        line,
+        "what is told about \"Roof\" (address 6/0/1, line 1 of the file) is of another kind than \
+         the file says"
+    );
+    hub.stop().await
+}
+
+/// Groups that are not in the file are nobody's business.
+#[tokio::test]
+async fn a_telegram_that_wants_a_key_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "sensor: {name: Roof, state_address: 6/0/1, type: temperature}";
+    let hub = Hub::start(&interface, text).await?;
+    for address in ["6/0/2", "6/0/1", "6/0/1"] {
+        interface.says_secured(address)?;
+    }
+    interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
+    hub.until_it_is("sensor.roof", "21.0").await?;
+    assert_eq!(log.count("KNX Secure"), 1, "{:?}", log.lines());
+    assert_eq!(
+        log.line("KNX Secure").await?,
+        "what is said at the address 6/0/1 is only for those who have a key (KNX Secure), which \
+         cave-home cannot do yet"
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn what_the_file_has_and_the_home_has_not_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "
+binary_sensor:
+  - {name: Button, state_address: 1/1/1, context_timeout: 1}
+fan:
+  - {name: Bath, address: 1/1/3}
+";
+    let hub = Hub::start(&interface, text).await?;
+    let lines = log.lines();
+    assert_eq!(
+        lines[..2],
+        [
+            "KNX file, line 3, binary sensor \"Button\": `context_timeout` is not possible yet; the \
+             binary sensor works without it",
+            "KNX file, line 4: `fan` is not possible yet; nothing of it is in the home",
+        ]
+    );
+    hub.stop().await
+}
