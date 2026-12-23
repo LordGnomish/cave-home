@@ -11,10 +11,10 @@ example or test.
 | Nuki forum, [topic 39340](https://developer.nuki.io/t/39340) | trigger 171 stands for Matter as well as for HomeKit |
 | Nuki forum, topics [28227](https://developer.nuki.io/t/28227) and [20806](https://developer.nuki.io/t/20806) | a lock that connects again says that it is there and little else; a command for what is so already is answered and changes no state |
 | Nuki forum, [topic 41440](https://developer.nuki.io/t/41440) | bridges with the firmware 2.18.0 write control characters into `/callback/list` |
-| Home Assistant 2026.5.2 (Apache-2.0), `homeassistant/components/{nuki,lock,mqtt/lock.py,event}` | entities, classes, names, attributes, services, `nuki_event` |
+| Home Assistant (Apache-2.0), the release in `parity.manifest.toml`: `homeassistant/components/{nuki,lock,event}` and `mqtt/lock.py` | entities, classes, names, attributes, services, `nuki_event` |
 
-Not opened: `pynuki` (GPL-3.0), which the integration of Home Assistant uses, and
-every other library for Nuki.
+Not opened, in no version: `pynuki` (GPL-3.0), which the integration of Home
+Assistant uses, and every other library for Nuki.
 
 Read out of the documentation and not tried with a device:
 

@@ -29,7 +29,7 @@ spec_sources     = [
     "Home Assistant `lock` entity domain — states (locked/unlocked/locking/unlocking/jammed/open/unknown) and LockEntityFeature.OPEN capability (Apache-2.0)",
     "Home Assistant lock service semantics — lock/unlock/open commands (Apache-2.0)",
     "Nuki MQTT API 1.6, Bridge HTTP API 1.13.3, error codes of the Smart Lock API 2.3.1 and the Opener API 1.1.0 (public documentation, see SOURCES.md)",
-    "Home Assistant 2026.5.2 `components/nuki` — entities, classes, names, services, `nuki_event` (Apache-2.0)",
+    "Home Assistant 2026.12.3 `components/{nuki,lock,event}` and `components/mqtt/lock.py` — entities, classes, names, services, `nuki_event` (Apache-2.0)",
     "First-party safety logic: jam surfacing, optimistic confirm/fail settling, keypad brute-force lock-out (ADR-016)",
 ]
 ported_at        = "2026-05-29"

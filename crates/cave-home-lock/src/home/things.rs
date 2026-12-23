@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a device says about itself, and what the home shows of it.
 //!
-//! The entities, their classes and their ids are those of Home Assistant,
-//! release 2026.5.2 (`components/nuki`), with the differences that the
-//! documentation of [`home`](super) lists.
+//! The entities, their classes and their ids are those of Home Assistant
+//! (`components/nuki`, the release is in `parity.manifest.toml`), with the
+//! differences that the documentation of [`home`](super) lists.
 
 use super::codes::{self, CONTINUOUS, Door, Kind, NukiId};
 use super::story::Deed;
