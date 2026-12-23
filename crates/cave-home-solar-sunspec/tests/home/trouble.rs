@@ -192,6 +192,7 @@ async fn a_device_that_is_no_inverter_is_told_in_the_log_once() -> TestResult {
     let lines = log.lines();
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].contains("switch on `SunSpec` in its settings"));
+    assert!(lines[0].contains("`units`"), "{lines:?}");
     assert_eq!(home.shown(), []);
     // Somebody switches it on.
     other.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
