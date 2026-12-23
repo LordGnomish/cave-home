@@ -11,7 +11,7 @@ use super::said::Device;
 use crate::DeviceClass;
 
 /// A kind of device that opens and closes.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kind {
     /// Its `widget`, or its `uiClass` if none of the widgets is it.
     key: &'static str,
@@ -25,7 +25,7 @@ pub struct Kind {
 }
 
 /// How far something is, from 0 to 100.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Axis {
     pub state: &'static str,
     pub set: &'static str,
@@ -34,7 +34,7 @@ pub struct Axis {
 }
 
 /// The slats of a blind or of a pergola.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slats {
     pub place: Option<Axis>,
     pub open: Option<Step>,
@@ -208,8 +208,8 @@ const CLASSES: [Kind; 14] = [
 ];
 
 impl Kind {
-    /// What `device` is, `None` if it does not open or close.
-    pub fn of(device: &Device) -> Option<&'static Self> {
+    /// What `device` is by itself, `None` if it does not open or close.
+    fn of(device: &Device) -> Option<&'static Self> {
         const ALL: (&[Kind], &[Kind]) = (&WIDGETS, &CLASSES);
         let mut widgets = ALL.0.iter();
         let mut classes = ALL.1.iter();
@@ -218,9 +218,35 @@ impl Kind {
             .or_else(|| classes.find(|kind| kind.key == device.class))
     }
 
-    /// Whether the box itself does not know what it moves.
-    pub fn is_a_guess(&self) -> bool {
-        self.key == GENERIC
+    /// What `device` is, when the household says that it is a `wish`.
+    ///
+    /// What the box calls a garage door or a gate stays one, so that nobody
+    /// closes it together with the blinds. An awning goes out with "down" and
+    /// comes in with "up". The box knows that of its own awnings; of any other
+    /// motor that is to be one, everything is turned round.
+    pub fn wished(device: &Device, wish: Option<DeviceClass>) -> Option<Self> {
+        let kind = *Self::of(device)?;
+        let is_sure = kind.class.is_a_way_in() && kind.key != GENERIC;
+        let Some(class) = wish.filter(|_| !is_sure) else {
+            return Some(kind);
+        };
+        let is_turned = class == DeviceClass::Awning && kind.class != DeviceClass::Awning;
+        if !is_turned {
+            return Some(Self { class, ..kind });
+        }
+        Some(Self {
+            class,
+            open: kind.close,
+            close: kind.open,
+            place: kind.place.map(|axis| Axis {
+                is_inverted: !axis.is_inverted,
+                ..axis
+            }),
+            // These speak of a shutter.
+            closed: None,
+            slats: None,
+            ..kind
+        })
     }
 }
 

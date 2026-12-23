@@ -57,7 +57,9 @@ impl Line {
     pub fn new(config: &GarageConfig) -> Result<Self, String> {
         // A connection for each question: on one that the device has given up
         // in the meantime, nobody would know whether an order has arrived.
-        let http = http::client().pool_max_idle_per_host(0).build();
+        let http = http::client(config.pace.answer)
+            .pool_max_idle_per_host(0)
+            .build();
         Ok(Self {
             http: http.map_err(|error| error.without_url().to_string())?,
             base: format!("http://{}:{}", config.host, config.port),

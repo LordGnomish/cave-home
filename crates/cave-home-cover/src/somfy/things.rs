@@ -35,7 +35,8 @@ pub struct Wish {
     /// What it is called in the home.
     pub name: Option<String>,
     /// What it moves, for a motor of which the box does not know that. What the
-    /// box calls a garage door or a gate stays one.
+    /// box calls a garage door or a gate stays one. A motor that only knows up
+    /// and down is turned round for an awning, which comes in with "up".
     pub class: Option<DeviceClass>,
 }
 
@@ -53,6 +54,8 @@ pub struct Order {
     pub parameters: Vec<Value>,
     /// Which way it goes then, as far as that is known.
     pub way: Option<Way>,
+    /// Where it is then, from 0 for closed to 100, if it goes somewhere.
+    pub goal: Option<u8>,
 }
 
 /// What is known about a device besides what it says itself.
@@ -245,7 +248,7 @@ pub fn things(device: &Device, beside: &Beside, control: &Arc<dyn Control>) -> V
         control: None,
     };
     let mut things = Vec::new();
-    if let Some(kind) = Kind::of(device) {
+    if let Some(kind) = &Kind::wished(device, beside.wish.class) {
         let (state, shown) = cover(device, kind, beside);
         things.push(Thing {
             control: Some(control.clone()),
@@ -426,7 +429,7 @@ fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
         },
     };
     let shown = json!({
-        "device_class": class(kind, &beside.wish).word(),
+        "device_class": kind.class.word(),
         "supported_features": features(device, kind),
         "is_closed": is_closed,
         "current_position": position,
@@ -436,14 +439,21 @@ fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
     (state.to_owned(), shown)
 }
 
-/// What it is. What the box calls a garage door or a gate stays one, so that
-/// nobody closes it together with the blinds.
-pub fn class(kind: &Kind, wish: &Wish) -> DeviceClass {
-    if kind.class.is_a_way_in() && !kind.is_a_guess() {
-        kind.class
-    } else {
-        wish.class.unwrap_or(kind.class)
-    }
+/// Whether `device`, which is a `wish` for the household, is at the `goal` of an
+/// order.
+pub fn is_at(device: &Device, wish: Option<DeviceClass>, goal: u8) -> bool {
+    let Some(kind) = Kind::wished(device, wish) else {
+        return false;
+    };
+    let position = kind.place.as_ref().and_then(|axis| place(device, axis));
+    let said = kind.closed.and_then(|state| device.word(state));
+    let by_word = match goal {
+        0 => said == Some("closed"),
+        100 => said == Some("open"),
+        _ => false,
+    };
+    // A motor is content when it is nearly there.
+    position.map_or(by_word, |position| position.abs_diff(goal) <= 1)
 }
 
 /// Which way it moves, as it says itself (`moving_offset` in `cover.py`).
@@ -509,14 +519,19 @@ const WITHOUT_DURATION: [&str; 2] = ["tiltPositive", "tiltNegative"];
 /// `command` in the words of the box.
 ///
 /// # Errors
-/// `device` cannot do that.
-pub fn order(device: &Device, command: &Command) -> Result<Order, ControlError> {
+/// `device`, which is a `wish` for the household, cannot do that.
+pub fn order(
+    device: &Device,
+    wish: Option<DeviceClass>,
+    command: &Command,
+) -> Result<Order, ControlError> {
     let plain = |step: Option<Step>, way: Option<Way>| {
         let (command, parameters) = step?;
         Some(Order {
             command,
             parameters: parameters.iter().map(|one| json!(one)).collect(),
             way,
+            goal: None,
         })
     };
     let to = |axis: Option<&Axis>, percent: u8| {
@@ -530,21 +545,29 @@ pub fn order(device: &Device, command: &Command) -> Result<Order, ControlError> 
             command: axis.set,
             parameters: vec![json!(axis.turned(percent))],
             way,
+            goal: None,
         })
     };
-    let order = match (command, Kind::of(device)) {
+    let goes_to = |goal: u8, order: Option<Order>| {
+        let goal = Some(goal);
+        order.map(|order| Order { goal, ..order })
+    };
+    let order = match (command, &Kind::wished(device, wish)) {
         (Command::Press, _) => saved(device).map(|(command, parameters)| Order {
             command,
             parameters,
             way: None,
+            goal: None,
         }),
         (Command::Cover(command), Some(kind)) => {
             let slats = kind.slats.as_ref();
             match command {
-                Cover::Open => plain(Some((kind.open, &[])), Some(Way::Opening)),
-                Cover::Close => plain(Some((kind.close, &[])), Some(Way::Closing)),
+                Cover::Open => goes_to(100, plain(Some((kind.open, &[])), Some(Way::Opening))),
+                Cover::Close => goes_to(0, plain(Some((kind.close, &[])), Some(Way::Closing))),
                 Cover::Stop | Cover::StopTilt => plain(Some(("stop", &[])), None),
-                Cover::Position(percent) => to(kind.place.as_ref(), percent.get()),
+                Cover::Position(percent) => {
+                    goes_to(percent.get(), to(kind.place.as_ref(), percent.get()))
+                }
                 Cover::OpenTilt => plain(slats.and_then(|one| one.open), Some(Way::Opening)),
                 Cover::CloseTilt => plain(slats.and_then(|one| one.close), Some(Way::Closing)),
                 Cover::TiltPosition(percent) => {
@@ -589,7 +612,7 @@ mod tests {
         }]});
         let setup = Setup::read(&said).ok_or("no setup")?;
         let gate = setup.devices.first().ok_or("no gate")?;
-        let opens = order(gate, &Command::Cover(Cover::Open)).map(|order| order.command);
+        let opens = order(gate, None, &Command::Cover(Cover::Open)).map(|order| order.command);
         assert_eq!(opens, Ok("open"));
         for command in [
             Command::Cover(Cover::Close),
@@ -598,7 +621,7 @@ mod tests {
             Command::Press,
             Command::ON,
         ] {
-            let refused = order(gate, &command);
+            let refused = order(gate, None, &command);
             assert_eq!(refused, Err(ControlError::NotSupported), "{command:?}");
         }
         Ok(())

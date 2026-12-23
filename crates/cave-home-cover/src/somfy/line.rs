@@ -118,7 +118,7 @@ impl Line {
             .with_no_client_auth();
         // Every connection shows its certificate.
         settings.resumption = Resumption::disabled();
-        let http = http::client()
+        let http = http::client(SHORT)
             .use_preconfigured_tls(settings)
             .build()
             .map_err(|error| error.without_url().to_string())?;

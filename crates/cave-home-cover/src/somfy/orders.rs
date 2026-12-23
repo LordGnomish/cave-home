@@ -12,18 +12,22 @@ use super::Pace;
 use super::failures::Failure;
 use super::line::{Failed, Line};
 use super::said::{Device, Progress};
-use super::things::{self, Order, Way};
+use super::things::{self, Order, Way, Wish};
 use crate::shown::now;
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
-use tokio::sync::{Mutex as Turn, Notify, oneshot};
+use tokio::sync::{Mutex as Turn, Notify, Semaphore, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 
 /// How many orders are remembered whose id nobody knows yet: the news can be
 /// faster than the answer to an order.
 const EARLY: usize = 32;
+
+/// How many orders the box gets at the same time. It is a small computer, and
+/// says so when they are too many.
+const TOGETHER: usize = 4;
 
 const AWAY: &str = "your Somfy box does not answer at the moment";
 
@@ -37,8 +41,13 @@ pub struct Shared {
     pub runs: Mutex<Runs>,
     /// Told when there is something to show or to ask for.
     pub news: Notify,
-    /// Orders go out one after the other, in the order in which they come.
-    turn: Turn<()>,
+    /// What the household says of its devices, by their names in the app.
+    wishes: BTreeMap<String, Wish>,
+    /// The orders for one motor go out one after the other, in the order in
+    /// which they come. Those for others do not wait for them.
+    turns: Mutex<HashMap<String, Arc<Turn<()>>>>,
+    /// So many go out at the same time, besides those that stop something.
+    room: Semaphore,
 }
 
 /// What the box does because of the home.
@@ -52,8 +61,8 @@ pub struct Runs {
     /// gone out yet is not to go out any more.
     last: HashMap<String, u64>,
     count: u64,
-    /// Why the last order for a device came to nothing.
-    problems: HashMap<String, String>,
+    /// Why the last order for a device came to nothing, and where it was to go.
+    problems: HashMap<String, (String, Option<u8>)>,
     /// When the button of a device was pressed last.
     pressed: HashMap<String, String>,
 }
@@ -62,6 +71,7 @@ struct Run {
     device: String,
     number: u64,
     way: Option<Way>,
+    goal: Option<u8>,
     since: Instant,
     /// For whoever has given the order.
     tell: Option<oneshot::Sender<Result<(), String>>>,
@@ -119,7 +129,10 @@ impl Runs {
         if self.is_last(&run.device, run.number) {
             match &result {
                 Ok(()) => drop(self.problems.remove(&run.device)),
-                Err(why) => drop(self.problems.insert(run.device.clone(), why.clone())),
+                Err(why) => drop(
+                    self.problems
+                        .insert(run.device.clone(), (why.clone(), run.goal)),
+                ),
             }
         }
         let why = result.clone().err();
@@ -136,7 +149,17 @@ impl Runs {
     }
 
     pub fn problem(&self, device: &str) -> Option<String> {
-        self.problems.get(device).cloned()
+        self.problems.get(device).map(|(why, _)| why.clone())
+    }
+
+    /// `device` is somewhere, and `is_at` says whether that is a place. A
+    /// problem is none any more when that is where it was to go, whoever has
+    /// brought it there.
+    pub fn is_somewhere(&mut self, device: &str, is_at: impl Fn(u8) -> bool) {
+        let problem = self.problems.get(device);
+        if problem.and_then(|(_, goal)| *goal).is_some_and(is_at) {
+            self.problems.remove(device);
+        }
     }
 
     pub fn pressed(&self, device: &str) -> Option<String> {
@@ -160,19 +183,28 @@ impl Runs {
 }
 
 impl Shared {
-    pub fn new(pace: Pace) -> Arc<Self> {
+    pub fn new(pace: Pace, wishes: BTreeMap<String, Wish>) -> Arc<Self> {
         Arc::new(Self {
             pace,
             line: Mutex::default(),
             devices: Mutex::default(),
             runs: Mutex::default(),
             news: Notify::new(),
-            turn: Turn::default(),
+            wishes,
+            turns: Mutex::default(),
+            room: Semaphore::new(TOGETHER),
         })
     }
 
     pub fn connected_by(&self, line: Option<Arc<Line>>) {
         *self.line.lock() = line;
+    }
+
+    /// What the household says of `device`.
+    pub fn wish(&self, device: &Device) -> Wish {
+        let wish = self.wishes.get(&device.label);
+        let wish = wish.or_else(|| self.wishes.get(&device.url));
+        wish.cloned().unwrap_or_default()
     }
 
     fn device(&self, url: &str) -> Result<(Arc<Line>, Device), ControlError> {
@@ -191,7 +223,8 @@ impl Shared {
     /// Have the box do `command` with the device `url`. An order whose answer
     /// is lost is not given again: the motor may be running already.
     async fn give(&self, url: &str, command: Command) -> Result<(), ControlError> {
-        let order = things::order(&self.device(url)?.1, &command)?;
+        let device = self.device(url)?.1;
+        let order = things::order(&device, self.wish(&device).class, &command)?;
         let number = self.runs.lock().wanted(url);
         let mut pause = self.pace.busy_pause;
         let mut left = self.pace.busy_times;
@@ -211,10 +244,19 @@ impl Shared {
         }
         self.news.notify_one();
         match timeout(self.pace.first_word, answer).await {
+            // The box can have brought it there by itself.
+            Ok(Ok(Err(_))) if self.has_arrived(url, &order) => Ok(()),
             Ok(Ok(Err(why))) => Err(ControlError::Unsuitable(format!("it did not move: {why}"))),
             // It moves, or has moved, or nobody has said anything yet.
             _ => Ok(()),
         }
+    }
+
+    /// Whether the device `url` is where `order` was to bring it.
+    fn has_arrived(&self, url: &str, order: &Order) -> bool {
+        let device = self.devices.lock().get(url).cloned();
+        let goal = order.goal.zip(device);
+        goal.is_some_and(|(goal, device)| things::is_at(&device, self.wish(&device).class, goal))
     }
 
     async fn once(
@@ -223,7 +265,13 @@ impl Shared {
         number: u64,
         order: &Order,
     ) -> Result<oneshot::Receiver<Result<(), String>>, Refusal> {
-        let _turn = self.turn.lock().await;
+        let turn = self.turns.lock().entry(url.to_owned()).or_default().clone();
+        let _turn = turn.lock().await;
+        let _room = if order.command == "stop" {
+            None
+        } else {
+            self.room.acquire().await.ok()
+        };
         let (line, device) = self.device(url).map_err(Refusal::Other)?;
         if !self.runs.lock().is_last(url, number) {
             return Err(Refusal::Late);
@@ -243,6 +291,7 @@ impl Shared {
             device: url.to_owned(),
             number,
             way: order.way,
+            goal: order.goal,
             since: Instant::now(),
             tell: Some(tell),
         };

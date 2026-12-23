@@ -339,7 +339,8 @@ async fn what_the_device_says_no_with_is_a_sentence() -> TestResult {
         assert!(said.contains(expected), "{said}");
         assert!(!said.contains("example"), "{said}");
     }
-    assert_eq!(state(&house.home, ID), "closed");
+    // While the question is out, the door is on its way for a moment.
+    house.until_state(ID, "closed").await?;
     house.stop().await
 }
 

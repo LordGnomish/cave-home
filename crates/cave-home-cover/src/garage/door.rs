@@ -46,7 +46,8 @@ struct Known {
     mac: Option<String>,
     /// Where the door is on its way to, and until when it has time.
     goes: Option<(Order, Instant)>,
-    problem: Option<String>,
+    /// Why it has not arrived, and where it was to go.
+    problem: Option<(Order, String)>,
 }
 
 impl Garage {
@@ -178,11 +179,18 @@ impl Keeper {
             if let Some(why) = known.follow(said) {
                 tracing::warn!(target: LOG, "your garage door: {why}");
             }
-            (known.goes.map(|(order, _)| order), known.problem.clone())
+            let problem = known.problem.clone();
+            (known.goes.map(|(order, _)| order), problem)
         };
         let control: Arc<dyn Control> = Arc::new(TheDoor(self.shared.clone()));
         let name = self.shared.config.name.as_deref();
-        let all = things(said, name, goes, problem.as_deref(), &control);
+        let all = things(
+            said,
+            name,
+            goes,
+            problem.as_ref().map(|(_, why)| &**why),
+            &control,
+        );
         self.shown.show(all)?;
         let before = std::mem::replace(&mut *self.status.lock(), GarageStatus::Connected);
         match before {
@@ -213,30 +221,35 @@ impl Known {
     /// See what has become of the last order. Returns what a person should
     /// know, once.
     fn follow(&mut self, said: &Said) -> Option<String> {
-        let (order, until) = self.goes?;
-        let has_arrived = match order {
+        let has_arrived = |order: Order| match order {
             Order::Open => said.door == Door::Open,
             Order::Close => said.door == Door::Closed,
         };
-        if has_arrived {
+        // It may only have been slow, or somebody has helped.
+        self.problem = self
+            .problem
+            .take()
+            .filter(|(order, _)| !has_arrived(*order));
+        let (order, until) = self.goes?;
+        if has_arrived(order) {
             self.goes = None;
-            self.problem = None;
             return None;
         }
-        if said.is_blocked != Some(true) && Instant::now() < until {
+        // Whoever drives through below a door that opens does not stop it.
+        let is_blocked = order == Order::Close && said.is_blocked == Some(true);
+        if !is_blocked && Instant::now() < until {
             return None;
         }
         self.goes = None;
-        let what = match order {
+        let mut why = match order {
             Order::Open => "it was to open, and has not",
             Order::Close => "it was to close, and has not",
-        };
-        let why = if said.is_blocked == Some(true) {
-            format!("{what}: something is in its way")
-        } else {
-            what.to_owned()
-        };
-        self.problem = Some(why.clone());
+        }
+        .to_owned();
+        if is_blocked {
+            why.push_str(": something is in its way");
+        }
+        self.problem = Some((order, why.clone()));
         Some(why)
     }
 }
@@ -293,7 +306,21 @@ impl Shared {
         if order == Order::Close && said.is_blocked == Some(true) {
             return Err(no("something is in the way of the door"));
         }
-        self.line.give(order).await.map_err(|failed| match failed {
+        // From here on the door may move, whether anybody hears of it or not:
+        // the answer can be lost, and whoever has asked may not wait for it.
+        let before = {
+            let mut known = self.known.lock();
+            let until = Instant::now() + self.config.pace.travel;
+            let goes = known.goes.replace((order, until));
+            (goes, known.problem.take())
+        };
+        let _wake = Wake(&self.news);
+        let given = self.line.give(order).await;
+        if let Err(Failed::Refused(_)) = given {
+            let mut known = self.known.lock();
+            (known.goes, known.problem) = before;
+        }
+        given.map_err(|failed| match failed {
             Failed::Silence(_) => away(
                 "your OpenGarage has not said whether it has heard: look at the door before you \
                  try it again",
@@ -312,13 +339,16 @@ impl Shared {
             Failed::Refused(number) => {
                 no(&format!("your OpenGarage says no, with number {number}"))
             }
-        })?;
-        {
-            let mut known = self.known.lock();
-            known.goes = Some((order, Instant::now() + self.config.pace.travel));
-            known.problem = None;
-        }
-        self.news.notify_one();
-        Ok(())
+        })
+    }
+}
+
+/// Has somebody look at the door when an order has gone out, whatever becomes of
+/// whoever has given it.
+struct Wake<'a>(&'a Notify);
+
+impl Drop for Wake<'_> {
+    fn drop(&mut self) {
+        self.0.notify_one();
     }
 }

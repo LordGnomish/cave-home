@@ -66,6 +66,12 @@ can be `awning`, `blind`, `curtain`, `door`,
 `garage`, `gate`, `shade`, `shutter` or `window`. What the box itself calls a
 garage door or a gate stays one.
 
+**An awning on an older motor.** Such a motor only knows up and down, and an
+awning comes in with "up". When you say that it moves an `awning`, your home turns
+the two round: "close" brings it in. Try that on a calm day before you rely on a
+rule. The motor does not say where it is, so nobody notices if it goes the wrong
+way.
+
 ## What is in your home then
 
 | Behind the box | In your home |

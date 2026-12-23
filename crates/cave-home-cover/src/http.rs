@@ -27,12 +27,15 @@ pub enum NoAnswer {
     TooLong,
 }
 
-/// A client for one device in the house.
-pub fn client() -> ClientBuilder {
+/// A client for one device in the house, which has so long for an answer. What
+/// it has not taken `within` that time is given up by the system as well, and
+/// does not arrive when nobody counts on it any more.
+pub fn client(within: Duration) -> ClientBuilder {
     Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT)
+        .tcp_user_timeout(within)
 }
 
 /// Ask, and read all of an answer of at most `most` bytes. All of it has to be

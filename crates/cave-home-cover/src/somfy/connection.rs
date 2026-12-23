@@ -84,7 +84,7 @@ impl Somfy {
         let status = Arc::new(Mutex::new(SomfyStatus::Connecting));
         let mut connection = Connection {
             shown: Shown::new(home.clone(), PLATFORM),
-            shared: Shared::new(config.pace),
+            shared: Shared::new(config.pace, config.wishes.clone()),
             config: config.clone(),
             status: status.clone(),
             known,
@@ -358,12 +358,12 @@ impl Connection {
     /// What is known about `device` besides what it says.
     fn beside(&self, device: &Device) -> Beside {
         let url = device.url.as_str();
-        let wishes = &self.config.wishes;
-        let wish = wishes.get(&device.label).or_else(|| wishes.get(url));
+        let wish = self.shared.wish(device);
         let room = device.room.as_ref();
-        let runs = self.shared.runs.lock();
+        let mut runs = self.shared.runs.lock();
+        runs.is_somewhere(url, |goal| things::is_at(device, wish.class, goal));
         Beside {
-            wish: wish.cloned().unwrap_or_default(),
+            wish,
             room: room.and_then(|id| self.rooms.get(id).cloned()),
             way: runs.way(url),
             problem: runs.problem(url),
