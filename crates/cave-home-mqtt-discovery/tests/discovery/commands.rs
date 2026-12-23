@@ -6,6 +6,7 @@ use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::service_handler;
 use cave_home_mqtt_discovery::{AskError, Color, LightWish, Wish};
 use serde_json::{Value, json};
+use std::task::{Context, Waker};
 
 #[tokio::test]
 async fn a_lamp_is_switched_by_the_services_of_the_home() -> TestResult {
@@ -294,6 +295,31 @@ async fn a_device_nobody_reaches_is_an_error() -> TestResult {
     hub.call("lock.lock", json!({ "entity_id": "lock.door" }))
         .await?;
     assert_eq!(hub.state("lock.door").as_deref(), Some("unavailable"));
+    hub.stop().await
+}
+
+/// The adapter has one thread with the test here, and has its turn after
+/// somebody has given up.
+#[tokio::test]
+async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lamp = plug_in(&hub, "reading").await?;
+    let adapter = hub.adapter.as_ref().ok_or("no adapter")?;
+    let on = adapter.ask("light.reading", Wish::TurnOn(LightWish::default()));
+    let mut on = Box::pin(on);
+    let begun = on.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(begun.is_pending(), "{begun:?}");
+    drop(on);
+    adapter
+        .ask("light.reading", Wish::TurnOff { transition: None })
+        .await?;
+    assert_eq!(lamp.hear().await?.1, r#"{"state":"OFF"}"#);
+    // Nobody at all is a call that has nothing to do.
+    for whom in ["none", "all"] {
+        let whom = json!({ "entity_id": whom });
+        hub.call("cover.open_cover", whom).await?;
+    }
     hub.stop().await
 }
 

@@ -453,7 +453,38 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
     room.say("state", "ON", false)?;
     room.say("state", &format!("OFF{}", " ".repeat(MAX_MESSAGE)), false)?;
     room.devices.hear("state", &[0xff, 0xfe], false, room.now)?;
+    let long = format!(r#"{{"a": 1, "b": 2}}{}"#, " ".repeat(MAX_MESSAGE));
+    room.say("more", &long, false)?;
+    assert_eq!(count(&room), own + 1);
+    room.say("more", &long[..MAX_MESSAGE], false)?;
+    assert_eq!(count(&room), own + 2);
     assert!(room.home.states().is_state(&id, "on"));
+    Ok(())
+}
+
+/// What the home knows from before has its place, also if nobody has announced
+/// it again yet.
+#[test]
+fn a_home_has_so_many_things() -> TestResult {
+    let folder = Folder::new("full")?;
+    let mut room = Room::new(folder.home()?);
+    let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
+    room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
+    let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
+    // There is room for two.
+    for number in [MAX_ENTITIES, MAX_ENTITIES + 1, MAX_ENTITIES + 2] {
+        add(&mut room, number)?;
+    }
+    assert_eq!(room.devices.held.len(), 2);
+    // One that is known takes no more of it.
+    add(&mut room, 2)?;
+    add(&mut room, 0)?;
+    assert_eq!(room.devices.held.len(), 3);
+    // One goes, and there is room for one.
+    room.say("homeassistant/switch/p2/config", "", false)?;
+    add(&mut room, 0)?;
+    add(&mut room, 1)?;
+    assert_eq!(room.devices.held.len(), 3);
     Ok(())
 }
 

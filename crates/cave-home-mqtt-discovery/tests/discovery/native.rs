@@ -79,6 +79,30 @@ async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends(
     hub.stop().await
 }
 
+/// It was announced before the restart, and since then the hub speaks to it.
+#[tokio::test]
+async fn one_from_before_the_restart_goes_as_well() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let info = json!({ "name": "Announced", "connections": [["mac", ADDRESS]] });
+    let topic = "homeassistant/switch/plug/config";
+    let device = hub.device("plug").await?;
+    device.say(topic, announced(&info)).await?;
+    let lamp = plug_in(&hub, "reading").await?;
+    drop((device, lamp));
+    hub.stop().await?;
+
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let native = hub.home.add_entity(plug(), None)?;
+    hub.listen().await?;
+    let device = hub.device("plug").await?;
+    device.say(topic, announced(&info)).await?;
+    hub.until_it_is_gone("switch.announced").await?;
+    // The lamp has not said anything yet, and is no matter of this.
+    assert_eq!(hub.ids(), ["light.reading".to_owned(), native]);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn others_with_a_similar_address_are_shown() -> TestResult {
     let scratch = Scratch::new()?;
