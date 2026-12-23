@@ -21,8 +21,8 @@ use std::collections::BTreeSet;
 /// enters it here.
 const KNOWN: [&str; 3] = [
     "( ) [ ] { } ; , : . ... ? = => === !== ! && || - * < > >=",
-    "async await catch const delete else false finally for if in let new of \
-     return true try undefined",
+    "async await catch const continue delete else false finally for if in \
+     let new of return true try undefined",
     "abort AbortController activeElement add addEventListener appendChild \
      assign body clear clearTimeout cloneNode close closest content \
      createElement credentials data dataset Date document DOMParser entries \

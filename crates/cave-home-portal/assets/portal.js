@@ -113,7 +113,16 @@
     }
     const template = document.createElement("template");
     template.innerHTML = html;
+    const forms = [...template.content.querySelectorAll("form")];
+    const actions = forms.map((form) => form.getAttribute("action"));
     for (const place of here) {
+      // On a page a form also says where it comes back to.
+      for (const [number, form] of forms.entries()) {
+        form.setAttribute("action", `${actions[number]}#${place.id}`);
+      }
+      // Something has changed that the tile does not show. A new one would
+      // take the press of a finger that is on its button.
+      if (place.innerHTML === template.innerHTML) continue;
       const before = saysOf(place);
       put(place, template.content.cloneNode(true));
       const after = saysOf(place);
