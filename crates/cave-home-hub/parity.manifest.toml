@@ -122,7 +122,7 @@ ours     = "src/services/climate.rs. Other than there, a device that goes on is 
 
 [[mapped]]
 upstream = "homeassistant/components/lock/__init__.py::{async_setup,LockEntity.add_default_code} — lock, unlock, open, and the code a lock wants"
-ours     = "src/services/lock.rs, src/command.rs::Code"
+ours     = "src/services/lock.rs, src/command.rs::Code. Other than there, whoever listens to the event `call_service` does not hear the code that somebody has typed: it says `***`, whatever the service (src/bus.rs). A `code_format` with a look ahead or behind, a back reference or `\\Z`, which Python reads and the crate `regex` does not, makes every call an error, because nobody can tell whether the code fits (src/services/pattern.rs)"
 
 [[mapped]]
 upstream = "homeassistant/components/fan/__init__.py::{async_setup,FanEntity._async_adjust_speed,FanEntity._valid_preset_mode_or_raise}, homeassistant/util/percentage.py::{percentage_to_ranged_value,ranged_value_to_percentage} — on, off, a speed, faster and slower, a mode, from side to side, a direction"
@@ -138,11 +138,11 @@ ours     = "src/services/valve.rs. Other than there, a toggle opens a valve that
 
 [[mapped]]
 upstream = "homeassistant/components/water_heater/__init__.py::{async_setup,async_service_temperature_set,async_service_away_mode,WaterHeaterEntity.async_handle_set_operation_mode} — on, off, a temperature, a mode, and saving energy while nobody is there"
-ours     = "src/services/water_heater.rs. Other than there, a temperature beyond the limits that the device has reported is an error"
+ours     = "src/services/water_heater.rs. Other than there, a temperature beyond the `min_temp` and the `max_temp` that the device has reported is an error, and so is one beyond 0 and 60 °C where it has reported none"
 
 [[mapped]]
 upstream = "homeassistant/components/{text,date,time}/__init__.py::async_setup, homeassistant/components/datetime/__init__.py::_async_set_value — a text of a length and a form that the device has reported; a date, a time, and both by the clock of the home"
-ours     = "src/services/{text,date}.rs"
+ours     = "src/services/{text,date,pattern}.rs. Other than there, a `pattern` is read like the `code_format` of a lock, a date with a time has hyphens and colons, as `2026-12-24 07:30:15.5+01:00`, and a time has two or three numbers. Home Assistant also takes the first without these signs, a month, a week or a day of the year alone, an hour alone, 24:00, a comma before the fraction, a small `t` or `z`, and a time with more numbers than three, of which it leaves out the rest"
 
 [[mapped]]
 upstream = "homeassistant/components/siren/__init__.py::{async_setup,process_turn_on_params} — on with a tone, for a time, as loud as somebody likes; off, toggle"
@@ -150,7 +150,7 @@ ours     = "src/services/siren.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/alarm_control_panel/__init__.py::{async_setup,AlarmControlPanelEntity.check_code_arm_required} — arm for four occasions, disarm, sound it, each with the code that somebody has typed"
-ours     = "src/services/alarm_control_panel.rs"
+ours     = "src/services/alarm_control_panel.rs. The code is left out of the event of the call, as that for a lock"
 
 [[mapped]]
 upstream = "homeassistant/components/media_player/__init__.py::{async_setup,_promote_media_fields,MediaPlayerEntity.async_toggle,MediaPlayerEntity.async_media_play_pause,MediaPlayerEntity.async_volume_up,MediaPlayerEntity.async_volume_down} — on, off, play, pause, forth and back, how loud, a source, something to play now or later, several players together"

@@ -64,8 +64,10 @@ pub mod climate {
 }
 
 /// A lock (`LockEntityFeature`, `components/lock/__init__.py`). Every lock can
-/// be locked and unlocked. One that wants a code says so with `code_format`, a
-/// regular expression.
+/// be locked and unlocked.
+///
+/// One that wants a code says so with `code_format`, a regular expression of the
+/// crate `regex`: one that only Python can read fits no code.
 pub mod lock {
     /// Open the door as well.
     pub const OPEN: u32 = 1;
@@ -168,6 +170,8 @@ pub mod humidifier {
 /// `components/water_heater/__init__.py`). It has none of them if it does not
 /// say.
 pub mod water_heater {
+    /// A temperature in °C. Its limits are `min_temp` and `max_temp`, and 0 and
+    /// 60 for a device that does not say: one that can be hotter has to say so.
     pub const TARGET_TEMPERATURE: u32 = 1;
     /// The words in `operation_list`.
     pub const OPERATION_MODE: u32 = 2;

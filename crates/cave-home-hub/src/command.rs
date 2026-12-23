@@ -6,6 +6,7 @@
 //! through its [`Control`](crate::Control), checked and in the form its device
 //! has said it knows: see [`crate::feature`] for how it says that.
 
+use std::fmt;
 use std::num::NonZeroU8;
 use std::time::Duration;
 
@@ -49,7 +50,10 @@ pub use time::{Date, OffsetDateTime, Time};
 ///
 /// There is no toggle: the home decides by the state it knows, as Home
 /// Assistant does (`ToggleEntity.async_toggle`, `helpers/entity.py`).
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Where it is printed a [`Text`](Self::Text) does not show what it says, which
+/// may be a password.
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Command {
     /// Switch a light or a switch on.
@@ -98,6 +102,46 @@ pub enum Command {
     DateTime(OffsetDateTime),
     /// Install a new version of its software.
     Install(Install),
+}
+
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, says): (&str, &dyn fmt::Debug) = match self {
+            Self::Press => return f.write_str("Press"),
+            Self::Text(_) => return f.write_str("Text(..)"),
+            Self::Lock(lock, code) => return with_code(f, "Lock", lock, code.as_ref()),
+            Self::Alarm(alarm, code) => return with_code(f, "Alarm", alarm, code.as_ref()),
+            Self::TurnOn(on) => ("TurnOn", on),
+            Self::TurnOff(off) => ("TurnOff", off),
+            Self::Cover(cover) => ("Cover", cover),
+            Self::Climate(climate) => ("Climate", climate),
+            Self::Fan(fan) => ("Fan", fan),
+            Self::Select(option) => ("Select", option),
+            Self::Number(number) => ("Number", number),
+            Self::Activate(time) => ("Activate", time),
+            Self::Valve(valve) => ("Valve", valve),
+            Self::Siren(siren) => ("Siren", siren),
+            Self::Vacuum(vacuum) => ("Vacuum", vacuum),
+            Self::LawnMower(mower) => ("LawnMower", mower),
+            Self::MediaPlayer(player) => ("MediaPlayer", player),
+            Self::Humidifier(humidifier) => ("Humidifier", humidifier),
+            Self::WaterHeater(heater) => ("WaterHeater", heater),
+            Self::Date(date) => ("Date", date),
+            Self::Time(time) => ("Time", time),
+            Self::DateTime(moment) => ("DateTime", moment),
+            Self::Install(install) => ("Install", install),
+        };
+        f.debug_tuple(name).field(says).finish()
+    }
+}
+
+fn with_code(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    what: &dyn fmt::Debug,
+    code: Option<&Code>,
+) -> fmt::Result {
+    f.debug_tuple(name).field(what).field(&code).finish()
 }
 
 impl Command {
@@ -331,8 +375,8 @@ impl Code {
     }
 }
 
-impl std::fmt::Debug for Code {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Code(..)")
     }
 }
@@ -510,7 +554,7 @@ pub enum Humidifier {
 pub enum WaterHeater {
     On,
     Off,
-    /// Within the `min_temp` and `max_temp` it has reported.
+    /// Within the `min_temp` and `max_temp` it has reported, or 0 and 60.
     Temperature {
         to: f64,
         /// Take up this mode as well. It may be one that it has not reported.

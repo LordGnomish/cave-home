@@ -4,7 +4,8 @@
 //! expression (`components/text/__init__.py`). More than 255 it never is,
 //! because no state is longer.
 
-use super::{Kind, Service, is_like};
+use super::pattern::is_like;
+use super::{Kind, Service};
 use crate::service::Entity;
 use crate::{Command, ControlError};
 use serde_json::Value;

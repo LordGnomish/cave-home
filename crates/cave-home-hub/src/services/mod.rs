@@ -44,6 +44,7 @@ mod light;
 mod lock;
 mod media_player;
 mod number;
+mod pattern;
 mod scene;
 mod select;
 mod siren;
@@ -62,7 +63,6 @@ use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_han
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
 use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
-use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
@@ -147,14 +147,6 @@ impl Service {
 /// This command, whatever the entity does at the moment.
 fn always(command: Command) -> Choose {
     Box::new(move |_| Ok(command.clone()))
-}
-
-/// Whether `text` is of the form that `pattern` says, `None` if nobody can read
-/// that. It counts from the beginning on, and not necessarily to the end
-/// (`re.match` in Python).
-fn is_like(pattern: &str, text: &str) -> Option<bool> {
-    let pattern = Regex::new(&format!("^(?:{pattern})")).ok()?;
-    Some(pattern.is_match(text))
 }
 
 /// Whether a cover or a valve is closed, as it says itself or by its position.

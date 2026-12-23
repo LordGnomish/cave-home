@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The event bus of the home.
 
-use cave_home_automation::event_bus::{FilterFn, ListenerFn};
+use cave_home_automation::event_bus::{EVENT_CALL_SERVICE, FilterFn, ListenerFn};
 use cave_home_automation::{Event, EventBus, InMemoryEventBus, ListenerHandle};
 use parking_lot::ReentrantMutex;
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -22,6 +23,10 @@ use tokio::runtime::Handle;
 /// A listener with a mistake in it ends nobody else: neither whoever has fired
 /// the event, an adapter that has reported a state say, nor the listeners behind
 /// it (`async_fire_internal`, `core.py`).
+///
+/// Whoever hears of a call does not hear the code that somebody has typed for it:
+/// that is for the lock or the alarm alone. In Home Assistant it stands in the
+/// event.
 #[derive(Debug)]
 pub struct HomeBus {
     events: InMemoryEventBus,
@@ -41,7 +46,10 @@ impl HomeBus {
 }
 
 impl EventBus for HomeBus {
-    fn fire(&self, event: Event) {
+    fn fire(&self, mut event: Event) {
+        if event.event_type == EVENT_CALL_SERVICE {
+            hide_code(&mut event.data);
+        }
         let _entered = self.runtime.enter();
         self.events.fire(event);
     }
@@ -79,6 +87,13 @@ impl EventBus for HomeBus {
 
     fn async_listeners(&self) -> Vec<(String, usize)> {
         self.events.async_listeners()
+    }
+}
+
+/// Take the code out of `call`, the data of the event of a call.
+fn hide_code(call: &mut Value) {
+    if let Some(code) = call.pointer_mut("/service_data/code") {
+        *code = json!("***");
     }
 }
 
