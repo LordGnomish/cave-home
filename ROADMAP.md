@@ -128,7 +128,7 @@ Surplus management arrives with EVCC; the rest of Tier 1 covers
 vendor-agnostic inverter monitoring and production forecasting.
 
 - **EVCC port** (`cave-home-solar-evcc`): line-by-line port of
-  evcc-io/evcc (Apache-2.0). Surplus management, EV charging, heat-
+  evcc-io/evcc (MIT). Surplus management, EV charging, heat-
   pump load shifting tied into the M3 automation engine.
 - **SunSpec models** (`cave-home-solar-sunspec`): spec-based Rust
   implementation of SunSpec Alliance public Modbus models, covering

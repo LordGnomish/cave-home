@@ -263,7 +263,7 @@ mod tests {
             1,
             ChargeMode::PvOnly,
         )?;
-        assert_eq!(s.amps(), 16.0);
+        assert!((s.amps() - 16.0).abs() < f64::EPSILON);
         Ok(())
     }
 
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn now_charges_at_max_regardless_of_sun() -> TestResult {
         let s = decide_current(0.0, CurrentLimits::typical_32a(), V, 1, ChargeMode::Now)?;
-        assert_eq!(s.amps(), 32.0);
+        assert!((s.amps() - 32.0).abs() < f64::EPSILON);
         Ok(())
     }
 
