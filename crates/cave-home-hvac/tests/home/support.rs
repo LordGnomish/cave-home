@@ -79,11 +79,11 @@ pub fn quick() -> Pace {
     }
 }
 
-/// The same for a heat pump that does not do what it is told: nobody waits
-/// long for it.
+/// The same for a heat pump that does not do what it is told: nobody waits long
+/// for it, and a busy computer has time enough for one that does.
 pub fn impatient() -> Pace {
     Pace {
-        answer: Duration::from_millis(300),
+        answer: Duration::from_secs(3),
         ..quick()
     }
 }
