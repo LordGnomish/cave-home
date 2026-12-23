@@ -226,7 +226,7 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
     let line = within("the line", async {
         loop {
             let lines = log.lines();
-            let line = lines.iter().find(|line| line.contains("belongs there"));
+            let line = lines.iter().find(|line| line.contains("another device"));
             if let Some(line) = line {
                 return line.clone();
             }
@@ -235,7 +235,7 @@ async fn another_device_at_the_same_address_is_left_alone() -> TestResult {
     })
     .await?;
     assert!(
-        line.contains("is not the device that belongs there"),
+        line.contains("start your home again if you have replaced it"),
         "{line}"
     );
     assert_eq!(hub.state(PLUG).as_deref(), Some("unavailable"));
@@ -340,4 +340,23 @@ fn settings_that_cannot_be_right() -> TestResult {
     let twice = start(&["garage.example.com", "GARAGE.example.com"]);
     assert_eq!(twice, Some(StartError::Twice("GARAGE.example.com".into())));
     Ok(())
+}
+
+/// Somebody has copied the address with a blank behind it.
+#[tokio::test]
+async fn an_address_with_a_blank() -> TestResult {
+    let scratch = Scratch::new()?;
+    let node = Setup::new("plug", "Plug", "00:00:5E:00:53:43");
+    let node = node.with(&ListEntitiesSwitchResponse {
+        key: 1,
+        ..ListEntitiesSwitchResponse::default()
+    });
+    let node = node.plug_in().await?;
+    let mut config = at(&node);
+    config.host = " 127.0.0.1 ".into();
+    let hub = Hub::start(&scratch, vec![config.clone()])?;
+    hub.until_it_is("switch.plug", "unknown").await?;
+    let twice = Esphome::start(vec![at(&node), config], hub.home.clone());
+    assert_eq!(twice.err(), Some(StartError::Twice("127.0.0.1".into())));
+    hub.stop().await
 }
