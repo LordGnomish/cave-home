@@ -76,6 +76,23 @@ impl EntityState {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Whether there is something to show for a device of `domain`.
+    ///
+    /// A device that is reachable but has not reported is not "off", and a
+    /// lock not "unlocked": nobody knows. The home core says `unknown` for it
+    /// and `unavailable` for one that does not answer. A scene has nothing to
+    /// report, so it can be run without.
+    fn is_known(&self, domain: Domain) -> bool {
+        let state = self.state.to_ascii_lowercase();
+        self.available
+            && match state.as_str() {
+                "unavailable" => false,
+                "unknown" => domain == Domain::Scene,
+                "" => domain == Domain::Scene || !self.numbers.is_empty(),
+                _ => true,
+            }
+    }
+
     fn is_truthy(&self) -> bool {
         matches!(
             self.state.to_ascii_lowercase().as_str(),
@@ -147,10 +164,11 @@ pub struct Tile {
 ///
 /// This is the function the (deferred) live-state stream feeds, once per update.
 /// It is total: an unknown state or a missing attribute degrades to a safe,
-/// jargon-free status rather than erroring.
+/// jargon-free status rather than erroring. A device that has not reported is
+/// shown like one that does not answer, without an action.
 #[must_use]
 pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
-    if !state.available {
+    if !state.is_known(entity.domain) {
         return Tile {
             name: entity.name.clone(),
             status: Phrase::Unavailable.text(lang).to_string(),
@@ -232,9 +250,13 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
-                Some(v) => state
-                    .text("unit")
-                    .map_or_else(|| trim_float(v), |u| format!("{} {u}", trim_float(v))),
+                Some(v) => {
+                    let number = trim_float(v, lang);
+                    match state.text("unit") {
+                        Some(unit) => format!("{number} {unit}"),
+                        None => number,
+                    }
+                }
                 None if !state.state.is_empty() => state.state.clone(),
                 None => Phrase::Unavailable.text(lang).to_string(),
             };
@@ -274,15 +296,18 @@ fn format_temperature(celsius: f64) -> String {
 }
 
 /// Render a float without a trailing `.0` ("62" not "62.0"), keeping one
-/// decimal otherwise ("4.2").
-fn trim_float(v: f64) -> String {
+/// decimal otherwise: "4.2" in English, "4,2" in German and Turkish.
+fn trim_float(v: f64, lang: Lang) -> String {
     if !v.is_finite() {
         return String::new();
     }
     if (v.fract()).abs() < f64::EPSILON {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}")
+        return format!("{v:.0}");
+    }
+    let number = format!("{v:.1}");
+    match lang {
+        Lang::En => number,
+        Lang::De | Lang::Tr => number.replace('.', ","),
     }
 }
 

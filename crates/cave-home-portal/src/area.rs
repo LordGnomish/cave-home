@@ -186,11 +186,15 @@ impl Home {
             .collect()
     }
 
-    /// Entities not assigned to any room. The Portal groups these under an
-    /// "Other" view so nothing is ever silently hidden.
+    /// Entities not assigned to any room, or to one that does not exist. The
+    /// Portal groups these under an "Other" view so nothing is ever silently
+    /// hidden.
     #[must_use]
     pub fn unassigned(&self) -> Vec<&Entity> {
-        self.entities.iter().filter(|e| e.area.is_none()).collect()
+        self.entities
+            .iter()
+            .filter(|e| e.area.as_deref().is_none_or(|id| self.area(id).is_none()))
+            .collect()
     }
 
     /// `true` when the home has no rooms and no devices (drives the empty state).
