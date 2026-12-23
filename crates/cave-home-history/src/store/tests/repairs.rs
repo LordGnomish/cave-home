@@ -548,9 +548,9 @@ fn what_is_said_after_a_start_is_not_from_before_a_move() -> TestResult {
     disk.set_room(None);
     history.record(&[change("light.hall", START + 4 * DAY, "on")]);
     history.save()?;
-    disk.refuse(Some("detail-"));
+    disk.refuse(Some("-1-"));
     // Each try to close the day uses up a number.
-    for _ in 0..9 {
+    for _ in 0..90 {
         assert!(history.tidy(START + 5 * DAY + HOUR, false).is_err());
     }
     assert!(history.remove("sensor.first").is_err());

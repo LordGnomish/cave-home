@@ -166,7 +166,6 @@ impl History {
     ) -> Result<Self, Unreadable> {
         let mut found = Found::read(&*disk)?;
         found.clean(&*disk)?;
-        let numbers = Arc::new(AtomicU64::new(found.highest + 1));
         let mut view = View {
             holes: found.holes,
             ..View::default()
@@ -174,6 +173,10 @@ impl History {
         let mut record = 0;
         let ops = in_order(found.records, &mut record);
         let moves = moves_of(&ops);
+        // A file with a lower number would be one from before the move.
+        let moved = moves.iter().map(|it| it.before).max();
+        let highest = found.highest.max(moved.unwrap_or(0));
+        let numbers = Arc::new(AtomicU64::new(highest + 1));
         // What the files know, under the ids of now. What the logs know comes
         // to it at the end, for a move there is not about the later files.
         let mut filed = View::default();
