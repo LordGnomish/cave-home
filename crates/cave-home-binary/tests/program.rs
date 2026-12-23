@@ -583,7 +583,8 @@ impl Home {
     /// `GET /healthz` must be answered with 200.
     fn expect_healthy(&self) -> TestResult {
         let mut stream = connect(self.api)?;
-        stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\n\r\n")?;
+        let request = format!("GET /healthz HTTP/1.1\r\nHost: {}\r\n\r\n", self.api);
+        stream.write_all(request.as_bytes())?;
         let mut answer = String::new();
         stream.read_to_string(&mut answer)?;
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -1485,7 +1486,7 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     let text = [
         rule("Stairs"),
         rule("Hall").replace("light.stairs", "light.hal"),
-        rule("Attic").replace("light.toggle", "lawn_mower.dock"),
+        rule("Attic").replace("light.toggle", "light.togle"),
         rule("Cellar").replace("light.stairs", "light.hal"),
         rule("Porch").replace("light.stairs", "light.hal"),
         DUSK.to_owned(),
@@ -1501,7 +1502,7 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
             format!(
                 "line 10, rule \"Hall\" and 2 more rules: your home does not know `light.hal` {UNKNOWN}"
             ),
-            "line 19, rule \"Attic\": your home has no action `lawn_mower.dock` yet, and the rule \
+            "line 19, rule \"Attic\": your home has no action `light.togle` yet, and the rule \
              stops at that step"
                 .to_owned(),
             format!("line 46, rule 6: your home does not know `sensor.daylight` {UNKNOWN}"),

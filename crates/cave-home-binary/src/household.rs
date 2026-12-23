@@ -277,6 +277,7 @@ impl Page {
         };
         let portal = PreparedPortal::prepare(PortalConfig {
             data_dir: config.data_dir.clone(),
+            name: None,
             device_sign_in: DeviceAccess {
                 address: hub,
                 name: USER_NAME.to_owned(),

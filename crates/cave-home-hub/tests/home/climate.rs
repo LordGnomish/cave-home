@@ -2,7 +2,7 @@
 //! The services of `climate` (`components/climate/__init__.py` of Home
 //! Assistant 2026.5.2).
 
-use crate::support::{OneDevice, TestResult};
+use crate::support::{OneDevice, TestResult, attributes, entity, notes};
 use cave_home_hub::command::{Climate, Command, HvacMode, Percent, Temperature};
 use cave_home_hub::feature::climate::{
     FAN_MODE, PRESET_MODE, SWING_HORIZONTAL_MODE, SWING_MODE, TARGET_HUMIDITY, TARGET_TEMPERATURE,
@@ -306,6 +306,28 @@ async fn a_service_is_for_what_the_device_has_said_it_can_do() -> TestResult {
     Ok(())
 }
 
+/// One of two has no temperature to set. That is an error before anybody is
+/// asked, and the other one is not either.
+#[tokio::test]
+async fn nobody_is_asked_if_one_that_is_named_cannot_do_it() -> TestResult {
+    let mut heater = OneDevice::new("climate")?;
+    heater.says("heat", &json!({ "supported_features": TARGET_TEMPERATURE }))?;
+    let (control, mut others) = notes();
+    let air = heater
+        .home
+        .add_entity(entity("climate", "2", "Air"), control)?;
+    let looks = attributes([("supported_features", json!(FAN_MODE))]);
+    heater.home.report(&air, "fan_only", looks)?;
+    let services = heater.home.services();
+    let data = json!({ "entity_id": [heater.id, air], "temperature": 20 });
+    let answer = services.call("climate", "set_temperature", Some(data), None, false);
+    let error = answer.await.err().ok_or("it was not refused")?;
+    assert_eq!(error.to_string(), "climate.air: the device cannot do that");
+    assert!(heater.asked.try_recv().is_err());
+    assert!(others.try_recv().is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_device_without_limits_has_the_usual_ones() -> TestResult {
     let mut heater = OneDevice::new("climate")?;
@@ -340,6 +362,7 @@ async fn a_device_goes_on_in_a_mode_it_has() -> TestResult {
     for (modes, expected) in [
         (json!(["off", "dry"]), Some(HvacMode::Dry)),
         (json!(["cool", "off"]), Some(HvacMode::Cool)),
+        (json!(["fan_only", "off"]), Some(HvacMode::FanOnly)),
         (
             json!(["off", "cool", "heat", "heat_cool"]),
             Some(HvacMode::HeatCool),

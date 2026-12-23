@@ -201,9 +201,8 @@ impl Home {
 async fn healthz(api: SocketAddr) -> Result<String, TestError> {
     within("/healthz", async {
         let mut stream = TcpStream::connect(api).await?;
-        stream
-            .write_all(b"GET /healthz HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
-            .await?;
+        let request = format!("GET /healthz HTTP/1.1\r\nHost: {api}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await?;
         let mut answer = String::new();
         stream.read_to_string(&mut answer).await?;
         Ok(answer)

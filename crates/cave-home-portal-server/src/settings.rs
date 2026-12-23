@@ -12,6 +12,10 @@ pub struct PortalConfig {
     /// people of the home, `portal-sign-in.txt`, and who is signed in,
     /// `portal-sessions.json`.
     pub data_dir: PathBuf,
+    /// What somebody who lives there calls the home. It is above every page and
+    /// in the title of its tab. Without a name, or with nothing but blanks, the
+    /// pages say "Our home" in the language of whoever reads them.
+    pub name: Option<String>,
     /// What a person enters in a device, for the page of a home that has none
     /// yet.
     pub device_sign_in: DeviceAccess,

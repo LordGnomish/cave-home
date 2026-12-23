@@ -207,6 +207,8 @@ pub struct Browser {
     pub from: IpAddr,
     language: &'static str,
     pub cookies: BTreeMap<String, String>,
+    /// The address each of them is for, with everything below it.
+    paths: BTreeMap<String, String>,
 }
 
 impl Browser {
@@ -216,6 +218,7 @@ impl Browser {
             from: THIS_COMPUTER,
             language,
             cookies: BTreeMap::new(),
+            paths: BTreeMap::new(),
         }
     }
 
@@ -225,14 +228,40 @@ impl Browser {
             "{line} HTTP/1.1\r\nHost: {}\r\nAccept-Language: {}\r\n",
             self.address, self.language
         );
-        if !self.cookies.is_empty() {
-            let cookies = self.cookies.iter();
-            let cookies: Vec<String> = cookies
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect();
+        let address = line.split(' ').nth(1).unwrap_or_default();
+        let is_for = |path: &String| address.starts_with(path.as_str());
+        let cookies: Vec<String> = self
+            .cookies
+            .iter()
+            .filter(|(name, _)| self.paths.get(*name).is_none_or(is_for))
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        if !cookies.is_empty() {
             head = format!("{head}Cookie: {}\r\n", cookies.join("; "));
         }
         head
+    }
+
+    /// Do what `answer` says about cookies.
+    pub fn keep_cookies_of(&mut self, answer: &Answer) -> TestResult {
+        let headers = answer.headers.iter();
+        for (_, cookie) in headers.filter(|(name, _)| name == "set-cookie") {
+            let mut parts = cookie.split("; ");
+            let (name, value) = parts
+                .next()
+                .and_then(|pair| pair.split_once('='))
+                .ok_or("a cookie without a value")?;
+            self.cookies.insert(name.to_owned(), value.to_owned());
+            for attribute in parts {
+                if let Some(path) = attribute.strip_prefix("Path=") {
+                    self.paths.insert(name.to_owned(), path.to_owned());
+                }
+                if attribute == "Max-Age=0" {
+                    self.cookies.remove(name);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A form with these fields, sent from the page `origin`.
@@ -256,14 +285,7 @@ impl Browser {
         let mut client = Client::connect_from(self.from, self.address).await?;
         client.send(request).await?;
         let answer = client.answer().await?;
-        if let Some(cookie) = answer.header("set-cookie") {
-            let (name, value) = cookie
-                .split(';')
-                .next()
-                .and_then(|pair| pair.split_once('='))
-                .ok_or("a cookie without a value")?;
-            self.cookies.insert(name.to_owned(), value.to_owned());
-        }
+        self.keep_cookies_of(&answer)?;
         Ok(answer)
     }
 

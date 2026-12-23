@@ -447,7 +447,7 @@ const KIND_AND_DATA: &str =
 ";
 const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
                          unless you say otherwise: only programs on this
-                         computer reach it)
+                         computer reach it, and no web page)
     --port <number>      the network port of your home itself (6443 unless you
                          say otherwise)
 ";

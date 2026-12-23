@@ -136,6 +136,18 @@ spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by 
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
+spec = "The home's own port answers programs and no web page. Before anything is done and before the body of a request is there: `Host`, or the whole address in the first line, names this computer with the port (a loopback address, localhost, the address that was reached, what stands after --bind, and the name of the computer, also with .local, when others can reach the port), or it is 403 with the address to use, alone, as `kubectl` shows it in each of its steps; `Origin` and `Sec-Fetch-Site` are those of the port itself if they are there, or it is 403, and no answer has a CORS header; POST, PUT, PATCH, and DELETE with a body, say that they have JSON, YAML or a patch, or it is 415"
+ours = "src/own_port/who.rs"
+
+[[mapped]]
+spec = "HTTP on the home's own port (RFC 9110, RFC 9112), read by hyper: one request for each connection, which ends with the answer; a request that is cut off or can be read in two ways is not carried out; a path with `..` or with percent signs that stand for `/`, `%` or no letter is 400; a method that is not known is 501, one that is not for the path 405 with `Allow`; HEAD, 100-continue, chunks"
+ours = "src/own_port/connection.rs, src/http.rs::plain_path, src/apirest.rs::handle"
+
+[[mapped]]
+spec = "How much one program can have of the home's own port, each number in one place with its reason: 128 connections, 64 of one address when others can reach the port, 32 watches; a head of 16 KiB in 10 seconds, an object of 3 MiB in 30, an answer or an event that is read in 30; two seconds for the other side to be done (RFC 9112, section 9.6), and a computer that is gone without a word is noticed. Nobody waits for the store while anything is on its way, and at the stop only answers that are on their way have a second"
+ours = "src/own_port/limits.rs, src/own_port/{patience,guests,watch}.rs, src/own_port.rs::serve, src/accept.rs::Arrivals::place"
+
+[[mapped]]
 spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
 ours = "src/sign_in.rs::SignIn"
 
@@ -376,7 +388,11 @@ designed_for = "The order of a stop: while the devices are stopped and one of th
 ours         = "tests/hub.rs::the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read"
 
 [[spec_test]]
-designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection"
+designed_for = "Who is answered on the home's own port, what a request is and what is none, and how much one program can have: over real sockets, exactly at each limit and one above; how long something may take, in memory with a clock that is moved, encrypted as well"
+ours         = "tests/own_port/{who,http,limits}.rs::*, src/own_port/**::tests::*, src/http.rs::tests::*"
+
+[[spec_test]]
+designed_for = "What the home does after an error of accept(2), as in cave-home-mqtt: which error is which, the pauses, a stop in the middle of one; and what the log is told: a shortage once and its end once, ten seconds after an attempt has failed last and not before a connection has been taken, nothing about a single connection; the same when all places are taken"
 ours         = "src/accept.rs::tests::*"
 
 [[spec_test]]

@@ -88,6 +88,16 @@ cave-home-sign-in             = { path = "../cave-home-sign-in" }
 # The page of the home, the Portal, for the phones of the family.
 cave-home-portal-server       = { path = "../cave-home-portal-server" }
 
+# HTTP/1.1 on the home's own port, as in the server of the Portal: since 1.12 it
+# can limit the size of a head. The adapters of hyper-util are for the sockets
+# and the clock of tokio.
+hyper      = { version = "1.12", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# Has the system notice that the other side of a connection is gone without a
+# word: neither the standard library nor tokio has a call for that. tokio
+# brings it along anyway.
+socket2    = { version = "0.6", features = ["all"] }
+
 # TLS for the apiserver listener (off by default; the plain-HTTP path is the
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
 # so no aws-lc-sys C/network build is pulled in.
