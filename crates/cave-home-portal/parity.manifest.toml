@@ -39,7 +39,8 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
-    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20260429.4 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{cover,lock}.ts), core 2026.5.2 (components/{binary_sensor,cover,lock,sensor})",
+    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20260429.4 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{cover,light,lock}.ts, src/dialogs/more-info/controls/more-info-{cover,light}.ts, src/components/ha-control-slider.ts), core 2026.5.2 (components/{binary_sensor,cover,light,lock,sensor})",
+    "EN 12464-1: from how many kelvin on light looks warm, neither, or cool",
     "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
     "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
 ]
@@ -110,8 +111,16 @@ spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a fo
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
+spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. Every part is a form and works without a script; a form can ask for exactly what the page offers"
+ours = "src/page/device.rs::DeviceView + src/control.rs::{Control,Wish} + src/moment.rs::Moment"
+
+[[mapped]]
+spec = "Sliders for a finger, a key and without a script: a button for the next ten at each end; a light follows the finger, one call after the other and three a second at most; a cover is asked when the finger lets go, and a key that is held down counts when it is let go. A slider stays under the finger and is where the device says it is two seconds later"
+ours = "assets/portal.js + src/page/device.rs"
+
+[[mapped]]
 spec = "An open page follows the home: events for a changed device, a changed home and a sign of life (WHATWG HTML, server-sent events), and the script that takes them"
-ours = "src/live.rs::{device_changed,HOME_CHANGED,STILL_THERE,LONGEST_SILENCE} + assets/portal.js"
+ours = "src/live.rs::{device_changed,panel_changed,HOME_CHANGED,STILL_THERE,LONGEST_SILENCE} + assets/portal.js"
 
 [[mapped]]
 spec = "The browsers a household has. Chrome 66, Firefox 58, Safari 12.1 (iOS 12.2) and later run the script: iPads since 2013, Android with a Chrome of 2018 or later, televisions of LG and Samsung since 2020. An older browser cannot read it or stops at its first line, and has the page without a script: every button is a form, and the page says that it stands still"
@@ -119,7 +128,7 @@ ours = "assets/portal.js + assets/portal.css"
 
 [[mapped]]
 spec = "What the server needs: addresses, form fields, headers with a Content-Security-Policy without anything inline, files with a version in their address"
-ours = "src/serving.rs::{file,File,PAGE_HEADERS,EVENT_HEADERS,field}"
+ours = "src/serving.rs::{Address,file,File,PAGE_HEADERS,EVENT_HEADERS,field}"
 
 # ---- unmapped (NOT in this crate; ADR-019 Phase 1b disposition) ------------
 
@@ -136,7 +145,7 @@ note     = "ADR-019: battery_charging, connectivity, plug, power, running and up
 [[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page; a light has no control for brightness or colour, a thermostat none for the temperature, a sensor no history graph."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the temperature of a thermostat, the code of a lock and the volume of a speaker, and no line of the last day. Names and rooms cannot be changed on a page yet."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

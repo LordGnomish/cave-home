@@ -20,6 +20,7 @@
 //! | `lose light.sofa` | the lamp has no power any more |
 //! | `add switch Fan` | a new plug is there |
 //! | `rename light.sofa Reading lamp` | somebody gives the lamp another name |
+//! | `room light.sofa Attic` | the lamp is in another room, a new one perhaps |
 //! | `remove light.sofa` | the lamp has left the home |
 //! | `stop` | the program ends, as with Ctrl-D |
 
@@ -279,15 +280,21 @@ fn add(home: &Home, domain: &str, name: &str) -> Result<String, Box<dyn Error>> 
     Ok(id)
 }
 
+/// Have the device `id` in the room called `room`. It is there already when the
+/// folder is not new.
+fn place(home: &Home, id: &str, room: &str) -> Result<(), Box<dyn Error>> {
+    let known = home.areas().list().into_iter();
+    let known = known.into_iter().find(|area| area.name == room);
+    let area = known.map_or_else(|| home.areas().create(room), Ok)?;
+    home.entities().set_area(id, Some(&area.id))?;
+    Ok(())
+}
+
 fn furnish(home: &Home) -> Result<(), Box<dyn Error>> {
     for (room, devices) in ROOMS {
-        // They are there already when the folder is not new.
-        let rooms = home.areas().list().into_iter();
-        let known = rooms.into_iter().find(|area| area.name == room);
-        let area = known.map_or_else(|| home.areas().create(room), Ok)?;
         for (domain, name, state, attributes) in devices {
             let id = add(home, domain, name)?;
-            home.entities().set_area(&id, Some(&area.id))?;
+            place(home, &id, room)?;
             home.report(&id, state, serde_json::from_str(attributes)?)?;
         }
     }
@@ -310,6 +317,7 @@ fn happens(home: &Home, line: &str) -> Result<(), Box<dyn Error>> {
             home.report(&id, "off", Attributes::new())?;
         }
         "rename" => drop(home.entities().rename(which, Some(rest))?),
+        "room" => place(home, which, rest)?,
         "remove" => home.remove_entity(which)?,
         _ => return Err("see the top of examples/portal.rs".into()),
     }

@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 12 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.50
-fill_ratio_basis    = "12 [[mapped]] of 24 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 13 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.52
+fill_ratio_basis    = "13 [[mapped]] of 25 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+honest_ratio        = 1.00  # 0.52 / (0.52 + (1-0.52)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -81,6 +81,10 @@ ours = "src/view.rs::View, src/language.rs::of_reader, src/site.rs::Site::home"
 [[mapped]]
 spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. Answers: 303, or the page about a device that is gone, a device that does not respond, an old page or a problem of the hub"
 ours = "src/action.rs::carry_out"
+
+[[mapped]]
+spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of covers and 24 of lights. The stream of the page has the device, what belongs to it, and nothing else"
+ours = "src/device.rs::Device, src/wish.rs::carry_out, src/site/device.rs"
 
 [[mapped]]
 spec = "The events of an open page: every change from the moment its headers are sent, a sign of life in time, `home` when something comes, goes or gets another name or room and when a browser does not keep up; five streams for a session and 48 for all, of which one more ends the oldest, so that six visible pages of one browser take turns; a stream ends with its session"
