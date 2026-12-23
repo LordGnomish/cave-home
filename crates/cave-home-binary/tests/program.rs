@@ -115,6 +115,17 @@ fn config_show_names_the_port_and_the_file_for_the_devices() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn config_show_names_the_address_and_the_port_of_the_home_itself() -> TestResult {
+    let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+        .args(["config", "show"])
+        .output()?;
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout)?;
+    assert!(text.contains("127.0.0.1:6443"), "{text}");
+    Ok(())
+}
+
 /// How often a start is tried again because another program took one of the
 /// free ports in the meantime.
 const ATTEMPTS: usize = 20;

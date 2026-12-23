@@ -1024,6 +1024,18 @@ mod tests {
     }
 
     #[test]
+    fn a_server_without_settings_listens_where_one_with_the_defaults_does() -> TestResult {
+        let server = RuntimeConfig::server(node());
+        assert_eq!(server.bind_addr, "127.0.0.1");
+        assert_eq!(server.bind_port, 6443);
+        let defaults = Config::from_layers(&[ConfigLayer::defaults()])?;
+        let started = RuntimeConfig::for_role(ServeRole::Server, &defaults);
+        assert_eq!(server.bind_addr, started.bind_addr);
+        assert_eq!(server.bind_port, started.bind_port);
+        Ok(())
+    }
+
+    #[test]
     fn a_server_opens_each_of_its_ports_on_the_address_that_belongs_to_it() -> TestResult {
         let mut flags = ConfigLayer::empty(Layer::Flags);
         flags.bind_addr = Some("127.0.0.2".to_string());

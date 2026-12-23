@@ -478,10 +478,21 @@ mod tests {
         let cfg = Config::from_layers(&[ConfigLayer::defaults()])?;
         assert_eq!(cfg.node_name, "cave-home");
         assert_eq!(cfg.role, NodeRole::Hub);
-        assert_eq!(cfg.bind_port, 8123);
+        assert_eq!(cfg.bind_port, 6443);
         assert_eq!(cfg.log_level, LogLevel::Info);
         // Hub enables every pillar.
         assert_eq!(cfg.components, Component::ALL.into_iter().collect());
+        Ok(())
+    }
+
+    #[test]
+    fn the_home_itself_is_only_open_to_programs_on_this_computer_by_default() -> TestResult {
+        let cfg = Config::from_layers(&[ConfigLayer::defaults()])?;
+        // `cavehomectl get` looks for the home at this address and this port
+        // (`DEFAULT_SERVER` in crates/cave-home-cli/src/commands/get.rs).
+        let home: std::net::SocketAddr = format!("{}:{}", cfg.bind_addr, cfg.bind_port).parse()?;
+        assert_eq!(home, "127.0.0.1:6443".parse()?);
+        assert!(home.ip().is_loopback());
         Ok(())
     }
 
@@ -757,8 +768,8 @@ mod tests {
     fn devices_connect_to_port_1883_by_default() -> TestResult {
         let cfg = with_flags(&flags_layer())?;
         assert_eq!(cfg.device_port, 1883);
-        // The port of the home itself stays what it was.
-        assert_eq!(cfg.bind_port, 8123);
+        // The home itself has another one.
+        assert_eq!(cfg.bind_port, 6443);
         Ok(())
     }
 
@@ -783,7 +794,7 @@ mod tests {
                 &layer(Layer::Flags, flags),
             )?;
             assert_eq!(cfg.device_port, expected);
-            assert_eq!(cfg.bind_port, 8123);
+            assert_eq!(cfg.bind_port, 6443);
         }
         Ok(())
     }
@@ -806,10 +817,10 @@ mod tests {
         home.bind_port = Some(1883);
         assert_eq!(with_flags(&home).err(), Some(ConfigError::SamePort(1883)));
         let mut devices = flags_layer();
-        devices.device_port = Some(8123);
+        devices.device_port = Some(6443);
         assert_eq!(
             with_flags(&devices).err(),
-            Some(ConfigError::SamePort(8123))
+            Some(ConfigError::SamePort(6443))
         );
     }
 
@@ -913,7 +924,7 @@ mod tests {
         flags.device_port = Some(2883);
         flags.data_dir = Some("/data".to_string());
         let summary = with_flags(&flags)?.summary();
-        assert!(summary.contains("192.168.1.2:8123"), "{summary}");
+        assert!(summary.contains("192.168.1.2:6443"), "{summary}");
         assert!(summary.contains("192.0.2.7:2883"), "{summary}");
         let file = format!("/data/{}", crate::sign_in::FILE_NAME);
         assert!(summary.contains(&file), "{summary}");

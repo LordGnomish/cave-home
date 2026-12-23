@@ -802,6 +802,41 @@ mod tests {
         assert!(help.contains("--device-bind <address>"), "{help}");
     }
 
+    /// What `help` says about `option`: its line and those that go on with it.
+    fn about(help: &str, option: &str) -> Option<String> {
+        let mut lines = help.lines().skip_while(|line| {
+            line.trim_start()
+                .strip_prefix(option)
+                .is_none_or(|rest| !rest.starts_with(' '))
+        });
+        let mut text = lines.next()?.to_string();
+        for line in lines.take_while(|line| !line.trim_start().starts_with("--")) {
+            text.push_str(line);
+        }
+        Some(text)
+    }
+
+    #[test]
+    fn the_help_names_the_address_and_the_port_that_apply_without_the_option() -> TestResult {
+        let help = help_text(Some("run"));
+        let defaults = ConfigLayer::defaults();
+        let options = [
+            ("--bind", defaults.bind_addr),
+            ("--port", defaults.bind_port.map(|port| port.to_string())),
+            ("--device-bind", defaults.device_addr),
+            (
+                "--device-port",
+                defaults.device_port.map(|port| port.to_string()),
+            ),
+        ];
+        for (option, default) in options {
+            let default = default.ok_or_else(|| format!("no default for `{option}`"))?;
+            let text = about(&help, option).ok_or_else(|| format!("nothing on `{option}`"))?;
+            assert!(text.contains(&default), "{default} is not in: {text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn the_help_explains_the_device_port_in_the_words_of_the_home() {
         let help = help_text(Some("run"));
