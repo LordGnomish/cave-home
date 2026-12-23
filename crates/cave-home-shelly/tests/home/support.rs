@@ -257,6 +257,15 @@ impl Hub {
         .await
     }
 
+    pub async fn until_there_is_no_trouble(&self) -> TestResult {
+        within("the end of the trouble", async {
+            while self.trouble().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
     pub async fn until_it_has_trouble(&self, trouble: Trouble) -> TestResult {
         self.until_there_is_trouble().await?;
         let has = self.trouble();

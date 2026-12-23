@@ -25,7 +25,8 @@
 //! Names, rooms and entity ids survive a restart, in one file in the data
 //! folder ([`FILE_NAME`]), which one home at a time has for itself. States do
 //! not: after a start an entity is `unavailable` until its adapter adds it
-//! again.
+//! again. What it can do is known all the time, from another file that nothing
+//! is lost with.
 //!
 //! # An adapter
 //!
@@ -90,6 +91,7 @@
 //! Where a person or an automation meets the home, it behaves as Home
 //! Assistant does, release 2026.5.2.
 
+mod abilities;
 mod automations;
 mod bus;
 pub mod color;
