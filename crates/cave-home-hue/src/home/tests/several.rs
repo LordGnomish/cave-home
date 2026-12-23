@@ -42,7 +42,7 @@ fn kept(folder: &Scratch) -> Result<BTreeMap<String, String>, TestError> {
     for entry in fs::read_dir(folder.path())? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("hue-") {
+        if name.starts_with("hue-") && !name.ends_with(".forgotten") {
             let content: Value =
                 serde_json::from_slice(&fs::read(entry.path())?).unwrap_or_default();
             let id = content["bridge_id"].as_str().unwrap_or_default();
@@ -57,6 +57,76 @@ fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
         .map(|(name, id)| ((*name).to_owned(), (*id).to_owned()))
         .collect()
+}
+
+/// The home network has given all of them another address, and the home keeps
+/// both at the same moment.
+#[tokio::test]
+async fn two_bridges_that_move_at_once_are_both_kept() -> TestResult {
+    let folder = Scratch::new()?;
+    let first = TestBridge::start(vec![bridge_itself()]).await?;
+    first.behave(|manners| manners.pressed = true);
+    let other = second("Study").await?;
+    let mut one = pair(&folder, &first).await?;
+    let mut two = pair(&folder, &other).await?;
+    for number in 0..100 {
+        one = one.at(format!("192.0.2.1:{}", 1000 + number));
+        two = two.at(format!("192.0.2.2:{}", 1000 + number));
+        let (one_kept, two_kept) = tokio::join!(
+            one.keep_address(folder.path()),
+            two.keep_address(folder.path())
+        );
+        one_kept?;
+        two_kept?;
+        let all: Result<Vec<_>, _> = PairedBridge::all(folder.path()).into_iter().collect();
+        assert_eq!(all?, [one.clone(), two.clone()], "{number}");
+    }
+    // Nothing is left of the writing.
+    assert_eq!(fs::read_dir(folder.path())?.count(), 2);
+    Ok(())
+}
+
+/// The data folder was copied without its file, say.
+#[tokio::test]
+async fn a_bridge_that_nobody_has_forgotten_keeps_its_lamps() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    house
+        .home
+        .entities()
+        .rename("light.lamp_1", Some("Reading"))?;
+    let path = house.folder.path().join(FILE_NAME);
+    let content = fs::read(&path)?;
+    fs::remove_file(&path)?;
+    house.is("light.lamp_1", "unavailable").await?;
+    tokio::time::sleep(quick().look_again * 4).await;
+    assert_eq!(house.state("light.lamp_1")?.name(), "Reading");
+    within(house.devices.stop()).await?;
+    let nobody = connect(&house.folder, &house.home, quick());
+    assert!(nobody.is_err());
+
+    fs::write(&path, &content)?;
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house.is("light.lamp_1", "off").await?;
+    assert_eq!(house.state("light.lamp_1")?.name(), "Reading");
+
+    // A person says that it is gone, by what is printed on it.
+    within(house.devices.stop()).await?;
+    fs::remove_file(&path)?;
+    PairedBridge::forget_lost(house.folder.path(), "005301")?;
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house
+        .until("no lamp is left", || house.state("light.lamp_1").is_err())
+        .await?;
+    house
+        .until("that is done", || {
+            !house
+                .folder
+                .path()
+                .join("hue-bridge-005301.forgotten")
+                .exists()
+        })
+        .await?;
+    house.stop().await
 }
 
 /// How it is with each bridge.
@@ -102,11 +172,15 @@ async fn each_bridge_has_a_file_and_the_first_one_stays_as_it_is() -> TestResult
     two.forget(folder.path())?;
     assert_eq!(kept(&folder)?, files(&[(FILE_NAME, FIRST)]));
 
+    // Whoever is paired again is not forgotten any more.
+    let marker = folder.path().join(format!("hue-bridge-{SECOND}.forgotten"));
+    assert!(marker.exists());
     // The file of the first one is free again.
     PairedBridge::load(folder.path())?.forget(folder.path())?;
     assert!(PairedBridge::all(folder.path()).is_empty());
     pair(&folder, &other).await?;
     assert_eq!(kept(&folder)?, files(&[(FILE_NAME, SECOND)]));
+    assert!(!marker.exists());
     Ok(())
 }
 
@@ -311,13 +385,22 @@ async fn a_bridge_says_whether_it_still_knows_the_home() -> TestResult {
     let folder = Scratch::new()?;
     let mut bridge = second("Study").await?;
     let paired = pair(&folder, &bridge).await?;
-    assert!(within(paired.is_known_at(&bridge.host())).await?);
+    assert_eq!(
+        within(paired.is_known_at(&bridge.host())).await?,
+        Some(true)
+    );
     bridge.behave(|manners| manners.forgotten = true);
-    assert!(!within(paired.is_known_at(&bridge.host())).await?);
+    assert_eq!(
+        within(paired.is_known_at(&bridge.host())).await?,
+        Some(false)
+    );
     bridge.behave(|manners| manners.forgotten = false);
+    // Without an answer nobody can say.
+    bridge.goes_away().await;
+    assert_eq!(within(paired.is_known_at(&bridge.host())).await?, None);
     bridge.is_replaced().await?;
     let limit = Duration::from_secs(30);
     let known = tokio::time::timeout(limit, paired.is_known_at(&bridge.host())).await?;
-    assert!(!known);
+    assert_eq!(known, Some(false));
     Ok(())
 }

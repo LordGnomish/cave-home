@@ -315,8 +315,20 @@ async fn a_bridge_is_found_paired_and_forgotten() -> TestResult {
     );
     let (is_good, said) = hue(folder, &["forget", "005302"], "").await?;
     assert!(!is_good && said.contains("005301"), "{said}");
-    let (is_good, said) = hue(folder, &["forget", "005301"], "").await?;
-    assert!(is_good, "{said}");
+    // And somebody has to say yes.
+    for answer in ["", "no\n"] {
+        let (is_good, said) = hue(folder, &["forget", "005301"], answer).await?;
+        assert!(
+            !is_good && said.contains(&first.host) && said.contains("005301"),
+            "{said}"
+        );
+        assert!(folder.join("hue-bridge.json").exists());
+    }
+    let (is_good, said) = hue(folder, &["forget", "005301"], "yes\n").await?;
+    assert!(
+        is_good && said.contains("forgotten the bridge 005301"),
+        "{said}"
+    );
     assert!(!folder.join("hue-bridge.json").exists());
     assert!(folder.join("hue-bridge-00005e005303.json").exists());
     Ok(())
