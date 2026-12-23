@@ -263,6 +263,35 @@ fn who_is_recorded_is_decided_as_home_assistant_does() {
     assert_eq!(chosen(&include, &exclude), ["light.a"]);
 }
 
+/// Six hundred random settings, each asked of the code of Home Assistant itself
+/// (`tests/data/ask_home_assistant.py`).
+#[test]
+fn whoever_home_assistant_records_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
+    let asked = include_str!("../../tests/data/home_assistant.json");
+    let asked: serde_json::Value = serde_json::from_str(asked)?;
+    let words = |json: &serde_json::Value| -> Vec<String> {
+        let list = json.as_array().into_iter().flatten();
+        list.filter_map(|word| Some(word.as_str()?.to_owned()))
+            .collect()
+    };
+    let chosen = |json: &serde_json::Value| Choice {
+        kinds: words(&json[0]).into_iter().collect(),
+        entity_ids: words(&json[1]).into_iter().collect(),
+        globs: words(&json[2]),
+    };
+    let ids = words(&asked["ids"]);
+    let filters = asked["filters"].as_array().ok_or("no filters")?;
+    assert_eq!((ids.len(), filters.len()), (6, 600));
+    for filter in filters {
+        let (include, exclude) = (chosen(&filter[0]), chosen(&filter[1]));
+        for (id, expected) in ids.iter().zip(filter[2].as_array().ok_or("no answer")?) {
+            let found = wants(&include, &exclude, id);
+            assert_eq!(Some(found), expected.as_bool(), "{id}: {filter}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn a_pattern_fits_as_in_python() {
     let fits = [

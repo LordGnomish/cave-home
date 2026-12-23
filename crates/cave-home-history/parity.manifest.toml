@@ -38,7 +38,7 @@ spec_sources     = [
     "Linear-interpolation percentile (NIST/Excel PERCENTILE.INC method) for median and p95",
     "Steinarsson, S. (2013) 'Downsampling Time Series for Visual Representation' — Largest-Triangle-Three-Buckets (LTTB) algorithm, public MSc thesis",
     "Pelkonen et al. (2015) 'Gorilla: A Fast, Scalable, In-Memory Time Series Database', PVLDB 8(12) — delta-of-delta times and XOR numbers",
-    "home-assistant/core 2026.5.2 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py, homeassistant/helpers/entityfilter.py — read for the behaviour",
+    "home-assistant/core 2026.12.3 (Apache-2.0), homeassistant/components/recorder/{const,__init__,core,statistics}.py and homeassistant/components/sensor/recorder.py, homeassistant/helpers/entityfilter.py — read for the behaviour",
     "home-assistant/frontend 20260429.0 (Apache-2.0), src/data/history.ts — which attributes its history draws",
     "ADR-023 retention-ladder model (raw / 1-min / 1-hr tiers) — cave-home design doc",
 ]
