@@ -224,14 +224,17 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     home.stop().await?;
     let why = refuses(folder, &["matter", "devices"], "")?;
     assert!(why.contains("does not run at the moment"), "{why}");
-    // Nobody is asked for a code that nobody can use.
-    let output = asked(folder, &["matter", "add"], &format!("{DIGITS}\n"))?;
+    Ok(())
+}
+
+/// Nobody types a code that nobody can use.
+#[test]
+fn a_code_is_asked_for_only_while_the_home_runs() -> TestResult {
+    let folder = Scratch::new()?;
+    let output = asked(folder.path(), &["matter", "add"], &format!("{DIGITS}\n"))?;
     assert!(!output.status.success());
-    let (said, why) = (
-        String::from_utf8(output.stdout)?,
-        String::from_utf8(output.stderr)?,
-    );
-    assert_eq!(said, "");
+    assert_eq!(String::from_utf8(output.stdout)?, "");
+    let why = String::from_utf8(output.stderr)?;
     assert!(why.contains("does not run at the moment"), "{why}");
     Ok(())
 }

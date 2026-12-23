@@ -586,7 +586,8 @@ fn lock() -> TestResult<Memory> {
 #[tokio::test]
 async fn an_order_for_a_lock_is_for_now() -> TestResult {
     let relay = Relay::new().await?;
-    let mut memory = lock()?.talkative();
+    // It says that it is slow, so everything is tried again for half a minute.
+    let mut memory = lock()?.patient();
     memory.seen_at = Some(relay.address);
     let house = House::new().await?;
     let device = Device::start(memory, &house.network).await?;
@@ -600,9 +601,9 @@ async fn an_order_for_a_lock_is_for_now() -> TestResult {
     assert!(told.is_err());
     assert!(took < Duration::from_secs(15), "{took:?}");
     relay.cut(false);
-    house.is("lock.example_lamp", "locked").await?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_secs(20)).await;
     assert_eq!(device.heard(), []);
+    house.is("lock.example_lamp", "locked").await?;
     // The next one is another one.
     house.call("lock.unlock", unlock).await?;
     house.is("lock.example_lamp", "unlocked").await
@@ -614,16 +615,18 @@ async fn an_order_for_a_lock_without_an_answer_is_not_given_again_later() -> Tes
     let (house, device) = House::with(lock()?.talkative()).await?;
     device.refuse(0x101, 1, NO_ANSWER);
     let unlock = json!({"entity_id": "lock.example_lamp"});
+    let begin = std::time::Instant::now();
     let told = house.call("lock.unlock", unlock).await;
+    let took = begin.elapsed();
     assert!(told.is_err());
-    let heard = device.heard().len();
+    assert!(took < Duration::from_secs(15), "{took:?}");
     device.refuse(0x101, 1, 0);
     device.end_sessions().await;
     let (full, resumed) = device.sessions();
     until(|| device.sessions() != (full, resumed)).await?;
     house.is("lock.example_lamp", "locked").await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(device.heard().len(), heard);
+    assert_eq!(device.heard().len(), 1);
     Ok(())
 }
 
