@@ -3,10 +3,10 @@
 
 use super::control::{Order, not_connected};
 use super::entities::{identifier, is_ours, one_line};
-use super::place::Place;
+use super::place::{ONLINE, Place};
 use cave_home_hub::{Command, ControlError, Home, Refused};
 use cave_home_mqtt::runtime::Message;
-use cave_home_tasmota::{Change, DeviceTopic, FullTopic, MacAddress, Outgoing, Output, TopicError};
+use cave_home_tasmota::{DeviceTopic, FullTopic, MacAddress, Outgoing, Output, TopicError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -27,13 +27,16 @@ pub const MAX_DEVICES: usize = 254;
 /// And when another device has the same topic, only that one would hear it.
 /// That there are two would be noticed after the last question, and until
 /// then the home would take them for one.
+///
+/// It is the same when a device says that it goes. It may listen for a moment
+/// longer, and is not the one that is to answer.
 const FIRST_MOMENT: Duration = Duration::from_millis(500);
 
 /// How long after a gap in the messages all devices are asked again. There may
 /// be more gaps right behind the first one.
 const SETTLING: Duration = Duration::from_secs(1);
 
-const ONLINE: &[u8] = b"Online";
+/// What the last will of a device says when it is not there.
 const OFFLINE: &[u8] = b"Offline";
 
 /// The devices that are there, and those that have been and may come back.
@@ -61,8 +64,9 @@ enum About {
     Online,
     /// The last will: it is not.
     Offline,
-    /// It has taken its last will away, because it has another topic from now
-    /// on (`SetOption10`).
+    /// The last will has been taken away. A device does that when it has
+    /// another topic from now on (`SetOption10`), and a person who clears what
+    /// the broker has kept.
     Moved,
     /// Anything else.
     Other,
@@ -143,16 +147,11 @@ impl Devices {
             }
         };
         let topic = incoming.device().clone();
-        match about {
-            About::Moved => {
-                self.forget(&topic)?;
-                return Ok(None);
-            }
+        if about == About::Other && is_kept {
             // What was kept for later can be older than the last change, or
             // from another device, and it comes in any order. The device is
             // asked instead.
-            About::Other if is_kept => return Ok(None),
-            _ => {}
+            return Ok(None);
         }
 
         if !self.places.contains_key(&topic) {
@@ -161,61 +160,63 @@ impl Devices {
             if !is_new || !self.has_room(&topic) {
                 return Ok(None);
             }
-            let place = Place::new(&self.full_topic, &topic);
+            let last_will = self.last_wills.of(topic.as_str());
+            let place = Place::new(&self.full_topic, &topic, last_will);
             self.places.insert(topic.clone(), place);
         }
         let Some(place) = self.places.get_mut(&topic) else {
             return Ok(None);
         };
-        if about == About::Online {
-            if is_kept && place.is_there() {
-                // It was fetched once more, and is no news.
+        match about {
+            // It was fetched once more, and is no news.
+            About::Online if is_kept && place.is_there() => return Ok(None),
+            About::Offline if is_kept && !place.is_there() => return Ok(None),
+            // It has just begun, unless it was there before the hub was.
+            About::Online => place.starts(if is_kept { now } else { now + FIRST_MOMENT }),
+            About::Offline | About::Moved => {
+                place.leaves(&self.home, about == About::Moved, now + FIRST_MOMENT)?;
                 return Ok(None);
             }
-            // It has just begun, unless it was there before the hub was.
-            place.starts(
-                &self.full_topic,
-                if is_kept { now } else { now + FIRST_MOMENT },
-            );
+            About::Other => {}
         }
-        let changes = place.device.receive(&incoming);
-        if !place.is_there() {
-            place.leaves(&self.full_topic, &incoming)?;
-            if place.address.is_none() {
-                self.places.remove(&topic);
-            }
-            return Ok(None);
-        }
+        let changes = place.hears(&incoming, now);
 
-        let address = place.device.address();
+        let address = place.says_it_is();
         if let Some(address) = address.filter(|_| address != place.address) {
             if !self.is_remembered(address) {
                 self.note_full(&topic);
                 self.forget(&topic)?;
                 return Ok(None);
             }
-            self.moves_in(&topic, address)?;
+            self.moves_in(&topic, address, now)?;
         }
         let Some(place) = self.places.get_mut(&topic) else {
             return Ok(None);
         };
-        if changes.contains(&Change::SharedTopic) {
-            place.note_shared();
-        }
         place.show(&self.home, &self.orders, &changes)?;
         Ok(place.ask(now))
     }
 
     /// The device at `topic` has said that it is `address`, and is another one
     /// than the one that was there before, if there was one.
-    fn moves_in(&mut self, topic: &DeviceTopic, address: MacAddress) -> Result<(), Refused> {
-        let elsewhere = |place: &Place| place.address == Some(address);
-        let before = self.places.iter().find(|(_, place)| elsewhere(place));
-        if let Some(before) = before.map(|(before, _)| before.clone()) {
-            self.forget(&before)?;
+    fn moves_in(
+        &mut self,
+        topic: &DeviceTopic,
+        address: MacAddress,
+        now: Instant,
+    ) -> Result<(), Refused> {
+        for place in self.places.values_mut() {
+            if place.address == Some(address) {
+                // Where it was before there can be somebody else.
+                place.is_left(now + FIRST_MOMENT)?;
+            } else if place.is_shared_with(address) {
+                // What the home knows of the one that has stayed there can be
+                // from this one, its name for example.
+                place.starts_over(now);
+            }
         }
         let place = self.places.get_mut(topic);
-        place.map_or(Ok(()), |place| place.is_taken_by(address))
+        place.map_or(Ok(()), |place| place.is_taken_by(Some(address)))
     }
 
     /// Nobody is reached at `topic` any more. The home still knows the device
@@ -227,11 +228,18 @@ impl Devices {
 
     /// Whether another device can be taken in. If not, the log says so.
     fn has_room(&mut self, topic: &DeviceTopic) -> bool {
-        let has_room = self.places.len() < MAX_DEVICES;
-        if !has_room {
-            self.note_full(topic);
+        if self.places.len() < MAX_DEVICES {
+            return true;
         }
-        has_room
+        // A device that is there comes before somebody who may be.
+        let mut places = self.places.iter();
+        let vacant = places.find(|(_, place)| place.is_vacant());
+        let Some(vacant) = vacant.map(|(vacant, _)| vacant.clone()) else {
+            self.note_full(topic);
+            return false;
+        };
+        self.places.remove(&vacant);
+        true
     }
 
     /// Whether the home knows the device with this address, or can still get
@@ -285,20 +293,14 @@ impl Devices {
     /// Whether it is time to make up for messages that are missing. Everybody
     /// is asked again then, and the [last wills](Self::last_wills) have to be
     /// fetched once more: a device can have come or gone.
-    ///
-    /// The home keeps what it was told last until a device has answered. A
-    /// state that goes and comes back would start automations.
     pub fn makes_up(&mut self, now: Instant) -> bool {
         if self.makes_up_at.is_none_or(|at| now < at) {
             return false;
         }
         self.makes_up_at = None;
-        for (topic, place) in &mut self.places {
-            let last_will = self.last_wills.of(topic.as_str());
-            let online = self.full_topic.incoming(&last_will, ONLINE, true);
-            if let (true, Ok(online)) = (place.is_there(), online) {
-                place.starts(&self.full_topic, now);
-                place.device.receive(&online);
+        for place in self.places.values_mut() {
+            if place.is_there() {
+                place.starts_over(now);
             }
         }
         true
@@ -309,10 +311,13 @@ impl Devices {
         self.last_wills.of("+")
     }
 
-    /// The questions that are due.
+    /// The questions that are due. A topic where nobody has answered them is
+    /// that of nobody then.
     pub fn due(&mut self, now: Instant) -> Vec<Outgoing> {
         let places = self.places.values_mut();
-        places.filter_map(|place| place.ask(now)).collect()
+        let questions = places.filter_map(|place| place.ask(now)).collect();
+        self.places.retain(|_, place| !place.is_over());
+        questions
     }
 
     /// What to tell the device with this address, and where it is reached now.
@@ -331,6 +336,14 @@ impl Devices {
             .filter(|place| place.is_there())
             .ok_or_else(not_connected)?
             .messages(output, command)
+    }
+
+    /// The device with this address was told something for `output`.
+    pub fn has_told(&mut self, address: MacAddress, output: Output) {
+        let mut places = self.places.values_mut();
+        if let Some(place) = places.find(|place| place.address == Some(address)) {
+            place.has_told(output);
+        }
     }
 
     /// Nobody speaks for the devices any more.

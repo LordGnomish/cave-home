@@ -2,13 +2,13 @@
 //! The network itself: formed once, the same after a restart, and open only
 //! when somebody wants it to be.
 
-use crate::devices::Device;
-use crate::stick::{Fault, Stick, WELL_KNOWN};
 use crate::support::{Scratch, TestResult, add, config, is_set_up, is_so, start, waiting};
 use cave_home_zigbee::mesh::{
     DEVICES_FILE, Eui64, Kind, Mesh, MeshError, MeshEvent, MeshStatus, NETWORK_FILE, Port,
 };
 use cave_home_zigbee::pairing::InstallCode;
+use cave_home_zigbee_stick::devices::Device;
+use cave_home_zigbee_stick::stick::{Fault, Stick, WELL_KNOWN};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
@@ -338,12 +338,38 @@ async fn the_network_of_somebody_else_is_not_thrown_away() -> TestResult {
     mesh.stop().await?;
     assert_eq!(stick.with(|world| world.network.clone()), before);
 
-    // Unless somebody says so.
-    let mut config = config(&stick, &ours);
-    config.replace_other_network = true;
-    let mesh = Mesh::start(config)?;
-    crate::support::running(&mesh).await?;
-    assert_ne!(stick.with(|world| world.network.clone()), before);
+    // Unless somebody says so, and that is for once. Whoever goes away meanwhile
+    // has not said it.
+    let mesh = Mesh::start(config(&stick, &ours))?;
+    waiting(&mesh).await?;
+    tokio::select! {
+        biased;
+        done = mesh.begin_anew() => return Err(format!("it is quick: {done:?}").into()),
+        () = std::future::ready(()) => {}
+    }
+    let asked = stick.with(|world| world.connections);
+    is_so("it is asked again", || {
+        stick.with(|world| world.connections) > asked + 2
+    })
+    .await?;
+    assert_eq!(stick.with(|world| world.network.clone()), before);
+    mesh.begin_anew().await?;
+    let new = stick.with(|world| world.network.clone());
+    assert_ne!(new, before);
+    let again = mesh.begin_anew().await;
+    assert!(matches!(again, Err(MeshError::NothingToReplace)));
+    stick.with(|world| {
+        world.network = before.clone();
+        world.plugged = false;
+    });
+    waiting(&mesh).await?;
+    stick.with(|world| world.plugged = true);
+    is_so(
+        "it waits for somebody",
+        || matches!(&*mesh.status().borrow(), MeshStatus::Waiting(why) if why.contains("another")),
+    )
+    .await?;
+    assert_eq!(stick.with(|world| world.network.clone()), before);
     mesh.stop().await?;
     Ok(())
 }
@@ -401,19 +427,13 @@ async fn a_lost_network_file_is_said_to_be_missing() -> TestResult {
     }
 
     // Unless somebody says so, and then the devices are not in the new one.
-    let mut config = config(&stick, &scratch);
-    config.replace_other_network = true;
-    let mesh = Mesh::start(config)?;
+    let mesh = Mesh::start(config(&stick, &scratch))?;
     let (known, mut events) = mesh.subscribe();
     assert_eq!(known.len(), 1);
-    crate::support::running(&mesh).await?;
+    waiting(&mesh).await?;
+    mesh.begin_anew().await?;
     assert_eq!(mesh.devices(), []);
-    assert_eq!(events.recv().await, Some(MeshEvent::Removed(Eui64(PLUG))));
-    is_so("they are not kept", || {
-        std::fs::read_to_string(scratch.path().join(DEVICES_FILE))
-            .is_ok_and(|text| !text.contains(&Eui64(PLUG).to_string()))
-    })
-    .await?;
+    assert_eq!(events.recv().await, Some(MeshEvent::NewNetwork));
     mesh.stop().await?;
     let mesh = start(&stick, &scratch).await?;
     assert_eq!(mesh.devices(), []);
@@ -432,10 +452,14 @@ async fn a_new_network_that_is_interrupted_is_a_new_one() -> TestResult {
     mesh.stop().await?;
     std::fs::remove_file(scratch.path().join(NETWORK_FILE))?;
     stick.with(|world| world.fault = Some(Fault::GoesBeforeForming));
-    let mut settings = config(&stick, &scratch);
-    settings.replace_other_network = true;
-    let mesh = Mesh::start(settings)?;
+    let mesh = Mesh::start(config(&stick, &scratch))?;
     waiting(&mesh).await?;
+    let begun = tokio::spawn({
+        let mesh = mesh.clone();
+        async move { mesh.begin_anew().await }
+    });
+    is_so("it is pulled out", || stick.with(|world| !world.plugged)).await?;
+    begun.abort();
     mesh.stop().await?;
     stick.with(|world| {
         world.fault = None;
@@ -462,6 +486,14 @@ async fn another_stick_is_not_taken_for_the_one_before() -> TestResult {
         "{why}"
     );
     assert_eq!(other.with(|world| world.formed), 0);
+    mesh.stop().await?;
+
+    // It is a new one because the first is broken. Its devices are added again.
+    let mesh = Mesh::start(config(&other, &scratch))?;
+    waiting(&mesh).await?;
+    mesh.begin_anew().await?;
+    mesh.stop().await?;
+    let mesh = start(&other, &scratch).await?;
     mesh.stop().await?;
     Ok(())
 }

@@ -228,7 +228,18 @@ impl Inner {
                     .free_sequence(|sequence| question(short, sequence))
                     .await;
                 let message = (letter.message)(sequence, short);
+                let heard = |heard| self.with_known(address, |known| known.heard = heard);
+                if !sleepy {
+                    // Whoever waits here can go at any moment. Unless it
+                    // arrives, it is asked at the next look whether the device
+                    // is there.
+                    heard(None);
+                }
                 let arrived = self.deliver(&ncp, short, letter, &message, urgency).await;
+                if arrived && !sleepy {
+                    // The device itself has confirmed it.
+                    heard(Some(Instant::now()));
+                }
                 let outcome = match asked {
                     None => arrived.then(Vec::new),
                     Some(mut asked) if arrived => {
@@ -257,11 +268,6 @@ impl Inner {
                 return Err(MeshError::NotReady);
             }
             tries += 1;
-            if !sleepy {
-                // Whether it is there has to be found out. It is asked at the
-                // next look, also if nobody waits here any more by then.
-                self.with_known(address, |known| known.heard = None);
-            }
             if sleepy && patient {
                 let spoken = timeout_at(deadline, speaks).await;
                 spoken.map_err(|_| MeshError::NoAnswer)?;
@@ -279,6 +285,7 @@ impl Inner {
         &self,
         address: Eui64,
         cluster: u16,
+        urgency: Urgency,
         message: &(dyn Fn(u8, u16) -> Vec<u8> + Send + Sync),
         answer: impl Fn(&[u8]) -> Option<T> + Send + Sync,
     ) -> Result<T, MeshError> {
@@ -290,7 +297,7 @@ impl Inner {
         };
         let question = |short, sequence| Some(Question::Zdo { short, sequence });
         let answer = |bytes: Vec<u8>| answer(&bytes);
-        self.try_until(address, &letter, Urgency::Question, question, answer)
+        self.try_until(address, &letter, urgency, question, answer)
             .await
     }
 

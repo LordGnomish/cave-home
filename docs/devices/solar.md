@@ -10,6 +10,12 @@ Many inverters speak SunSpec over the network, among them those of Fronius,
 SMA, SolarEdge and Kostal. Switch it on in the settings of the inverter: it is
 called `Modbus TCP`, sometimes `Modbus` or `SunSpec`.
 
+| Maker | `port` | `units` | In the settings of the inverter |
+| ----- | ------ | ------- | ------------------------------- |
+| [SMA](https://files.sma.de/downloads/SunSpecModbus-TI-en-11.pdf) | `502` | `126`, if nobody has changed it | |
+| [Kostal Plenticore](https://documents.kostal.com/PLENTICORE-G3/BA/en-GB/473015051.html) | `1502` | `71`, if nobody has changed it | the order of the bytes is `big-endian (ABCD) Sunspec` |
+| most others | `502`, or `1502` | `1` | |
+
 ```yaml
 sunspec:
   - host: 192.0.2.10
@@ -20,11 +26,12 @@ sunspec:
 | ----- | ---------- |
 | `host` | the address of the inverter |
 | `port` | `502` if you leave it out; some makers have `1502` |
-| `units` | the numbers of the devices behind that address, `1` if you leave it out. A meter that is connected to the inverter often has a number of its own; it is in the manual, `240` or `200` say |
+| `units` | the numbers of the devices behind that address, `1` if you leave it out. A meter that is connected to the inverter often has a number of its own; it is in the manual, `240` say |
 | `scan_interval` | how many seconds are between two questions, `10` if you leave it out |
 
 An inverter with one address needs no list: `sunspec:` with `host:` below it is
-enough. At night many inverters are gone from the network. They are `sleeping`
+enough. An address stands there once, with all its `units`. Whoever has no
+inverter any more takes the line `sunspec:` out as well. At night many inverters are gone from the network. They are `sleeping`
 then, with 0 W, and that is no fault. Your home knows when it is night if
 `latitude` and `longitude` stand in the section `homeassistant`.
 

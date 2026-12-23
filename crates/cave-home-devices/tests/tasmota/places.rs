@@ -152,9 +152,12 @@ async fn a_device_that_was_set_up_anew_is_what_it_is_now() -> TestResult {
         ..one
     };
     let _relay = relay.plug_in(&hub).await?;
-    hub.until_it_is(LAMP, "on").await?;
-    hub.until("the end of the light", |hub| hub.ids() == [LAMP])
-        .await?;
+    // This output was a switch before, and is the same one again.
+    hub.until_it_is("switch.reading_lamp_1", "on").await?;
+    hub.until("the end of the light", |hub| {
+        hub.ids() == ["switch.reading_lamp_1"]
+    })
+    .await?;
     hub.stop().await
 }
 
