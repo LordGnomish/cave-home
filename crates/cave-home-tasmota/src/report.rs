@@ -14,6 +14,7 @@ use crate::address::MacAddress;
 use crate::light::LightReport;
 use crate::message::Incoming;
 use crate::output::Output;
+use crate::question::Question;
 use crate::text::setting;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -38,6 +39,13 @@ pub struct Report {
     pub light: LightReport,
     /// All outputs the device has are in it, and the light if it has one.
     pub is_complete: bool,
+    /// The name of its template, whether that is in use or not.
+    pub template: Option<String>,
+    /// Whether it is set up with the template, module 0 (documentation,
+    /// Modules).
+    pub uses_template: Option<bool>,
+    /// The questions it answers, with something of use or not.
+    pub answers: Vec<Question>,
 }
 
 impl Report {
@@ -73,6 +81,9 @@ impl Report {
             }
         }
         report.outputs.retain(|_, word| word.as_deref() != Some(""));
+        if report.is_complete {
+            report.answers.push(Question::State);
+        }
         report
     }
 
@@ -84,22 +95,38 @@ impl Report {
         for (name, value) in values {
             match (name.as_str(), value) {
                 ("StatusSTS", Value::Object(state)) => self.read_state(state, true),
-                ("Status", Value::Object(status)) => self.read_output_names(status),
+                ("Status", Value::Object(status)) => self.read_status(status),
                 ("StatusFWR", Value::Object(firmware)) => {
                     self.firmware = firmware.get("Version").and_then(filled);
+                    self.answers.push(Question::Firmware);
                 }
                 ("StatusNET", Value::Object(network)) => {
                     let address = network.get("Mac").and_then(Value::as_str);
                     self.address = address.and_then(|address| address.parse().ok());
+                    self.answers.push(Question::Address);
                 }
                 ("Info1", Value::Object(start)) => self.read_start(start),
-                ("DeviceName", name) => self.device_name = setting(name),
-                ("StateText1", word) => self.off_word = filled(word),
-                ("StateText2", word) => self.on_word = filled(word),
+                ("DeviceName", name) => {
+                    self.device_name = setting(name);
+                    self.answers.push(Question::DeviceName);
+                }
+                ("StateText1", word) => {
+                    self.off_word = filled(word);
+                    self.answers.push(Question::OffWord);
+                }
+                ("StateText2", word) => {
+                    self.on_word = filled(word);
+                    self.answers.push(Question::OnWord);
+                }
+                ("NAME", name) if values.contains_key("GPIO") => {
+                    self.template = filled(name);
+                    self.answers.push(Question::Template);
+                }
                 (key, value) => {
-                    let output = Output::in_name(key, "FriendlyName");
-                    if let (Some(output), Some(name)) = (output, setting(value)) {
-                        self.output_names.insert(output, name);
+                    if let Some(output) = Output::in_name(key, "FriendlyName") {
+                        self.output_names
+                            .extend(setting(value).map(|name| (output, name)));
+                        self.answers.push(Question::OutputName(output));
                     }
                 }
             }
@@ -127,11 +154,17 @@ impl Report {
     fn read_start(&mut self, values: &Values) {
         self.model = values.get("Module").and_then(filled);
         self.firmware = values.get("Version").and_then(filled);
+        if self.firmware.is_some() {
+            self.answers.push(Question::Firmware);
+        }
     }
 
-    /// The friendly names in the answer to `Status`: the first one, or one
-    /// for each output.
-    fn read_output_names(&mut self, status: &Values) {
+    /// The answer to `Status`: the number of the module, and the friendly
+    /// name of the first output or one for each.
+    fn read_status(&mut self, status: &Values) {
+        let module = status.get("Module").and_then(Value::as_u64);
+        self.uses_template = module.map(|number| number == 0);
+        self.answers.push(Question::Status);
         let names = match status.get("FriendlyName") {
             Some(Value::Array(names)) => names.as_slice(),
             Some(name) => std::slice::from_ref(name),

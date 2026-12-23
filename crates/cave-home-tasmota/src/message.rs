@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Messages of devices.
+//! Messages of devices, and for them.
 
 use crate::topic::DeviceTopic;
 use serde_json::Value;
@@ -8,6 +8,20 @@ use serde_json::Value;
 /// documentation names, a part of a file with up to 4 kB (MQTT, "Transfer
 /// files over MQTT"). What devices say about themselves is much shorter.
 const LARGEST_PAYLOAD: usize = 16 * 1024;
+
+/// A message for a device.
+///
+/// It is to be published **without the retain flag**. A command that the
+/// broker keeps is carried out again whenever the device connects; the
+/// documentation calls lamps that switch by themselves for that reason a
+/// common mistake (MQTT, "Retained MQTT Messages").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    /// Where to publish it.
+    pub topic: String,
+    /// What to publish. Empty for a question about the current value.
+    pub payload: String,
+}
 
 /// A message of a device, made by [`FullTopic::incoming`].
 ///

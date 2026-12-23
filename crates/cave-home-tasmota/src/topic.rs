@@ -142,6 +142,11 @@ impl FullTopic {
         }
     }
 
+    /// The topic of a command for a device.
+    pub(crate) fn command(&self, device: &DeviceTopic, command: &str) -> String {
+        self.write(COMMAND, device.as_str(), command)
+    }
+
     fn write(&self, prefix: &str, device: &str, about: &str) -> String {
         let mut topic = String::new();
         for level in &self.levels {

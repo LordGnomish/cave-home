@@ -3,29 +3,45 @@
 
 use crate::address::MacAddress;
 use crate::light::Light;
-use crate::message::Incoming;
+use crate::message::{Incoming, Outgoing};
 use crate::output::Output;
+use crate::question::{Interview, Question, Turn};
 use crate::report::Report;
 use crate::text::given_name;
-use crate::topic::DeviceTopic;
+use crate::topic::{DeviceTopic, FullTopic};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
-/// One device, and everything it has said about itself.
+/// How many friendly names a device has (documentation, Alexa).
+const FRIENDLY_NAMES: u8 = 4;
+
+/// One device, everything it has said about itself, and what to ask it next.
 ///
 /// It knows what the device says, never what it was told: a command changes
 /// nothing here, the answer to it does.
 #[derive(Clone, Debug)]
 pub struct Device {
+    full_topic: FullTopic,
     topic: DeviceTopic,
     known: Known,
-    /// Whether it has sent a report about all of its outputs since it
-    /// connected.
-    has_reported: bool,
+    /// What it was asked since it connected.
+    interview: Interview,
 }
 
 /// What a message has changed. The new value is in the [`Device`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// Another device has taken this topic. The one that was here is `was`;
+    /// whether it is reached at another topic now is not known here. What was
+    /// known belonged to it and is forgotten.
+    Replaced {
+        /// The address of the device that was here before.
+        was: MacAddress,
+    },
+    /// Two devices have this topic. Both hear what is sent to one, and
+    /// nobody can tell their messages apart until the household gives each a
+    /// topic of its own. The one that answered first counts.
+    SharedTopic,
     /// Its [`address`](Device::address) is known.
     Address,
     /// Whether it [`is_online`](Device::is_online).
@@ -43,6 +59,8 @@ pub enum Change {
     Output(Output),
     /// Its [`light`](Device::light): what it can do, or one of its values.
     Light,
+    /// It [`is_ready`](Device::is_ready) to be shown in the home.
+    Ready,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,20 +74,25 @@ struct Known {
     /// The last word of each output for its state, `None` if it was not to
     /// be read.
     outputs: BTreeMap<Output, Option<String>>,
+    /// Whether these are all it has.
+    has_all_outputs: bool,
     /// The household's own words for off and on.
     off_word: Option<String>,
     on_word: Option<String>,
     light: Option<Light>,
+    uses_template: bool,
+    ready: bool,
 }
 
 impl Device {
     /// The device that is reached at `topic`. Nothing else is known of it.
     #[must_use]
-    pub fn new(topic: DeviceTopic) -> Self {
+    pub fn new(full_topic: FullTopic, topic: DeviceTopic) -> Self {
         Self {
+            full_topic,
             topic,
             known: Known::default(),
-            has_reported: false,
+            interview: Interview::default(),
         }
     }
 
@@ -81,12 +104,85 @@ impl Device {
             return Vec::new();
         }
         let before = self.known.clone();
-        let report = Report::read(message);
+        let mut report = Report::read(message);
         self.note_connection(message, &report);
-        let is_complete = report.is_complete;
-        self.known.learn(report, self.has_reported);
-        self.has_reported |= is_complete;
-        changes(&before, &self.known)
+        let shared_topic = self.note_address(&mut report);
+        let has_reported = self.interview.is_answered(Question::State);
+        self.interview.note_answers(&report.answers);
+        self.known.learn(report, has_reported);
+        self.known.ready |= self.is_introduced();
+        let mut changes = changes(&before, &self.known);
+        changes.extend(shared_topic);
+        changes
+    }
+
+    /// What to ask the device now, `None` if there is nothing to ask at the
+    /// moment.
+    ///
+    /// To be called after every message of the device, and about once a
+    /// second in between: a question without an answer is repeated after a
+    /// while, a limited number of times. `now` is the time of a clock that
+    /// does not go back.
+    ///
+    /// There is one question at a time, and only for what the device has not
+    /// said by itself since it connected.
+    pub fn next_question(&mut self, now: Instant) -> Option<Outgoing> {
+        if self.known.online != Some(true) {
+            return None;
+        }
+        for question in self.questions() {
+            match self.interview.turn(question, now) {
+                Turn::Ask => {
+                    let (command, payload) = question.command();
+                    return Some(Outgoing {
+                        topic: self.full_topic.command(&self.topic, &command),
+                        payload: payload.to_owned(),
+                    });
+                }
+                Turn::Wait => return None,
+                Turn::GiveUp => {}
+            }
+        }
+        None
+    }
+
+    /// The open questions, the most important one first. Names come before
+    /// the state, so that a device has its name when it becomes ready.
+    fn questions(&self) -> Vec<Question> {
+        let known = &self.known;
+        let mut questions = vec![
+            Question::Address,
+            Question::DeviceName,
+            Question::Status,
+            Question::State,
+        ];
+        if self.interview.is_closed(Question::Status) {
+            questions.extend(known.nameless_outputs().map(Question::OutputName));
+        }
+        if known.has_a_word_nobody_knows() {
+            questions.extend([Question::OffWord, Question::OnWord]);
+        }
+        questions.push(Question::Firmware);
+        if known.uses_template && known.model.is_none() {
+            questions.push(Question::Template);
+        }
+        questions.retain(|question| !self.interview.is_closed(*question));
+        questions
+    }
+
+    /// Whether enough is known to show it, and nothing better will come soon:
+    /// who it is, all of its outputs, and their names, or that it does not
+    /// say them.
+    fn is_introduced(&self) -> bool {
+        let is_closed = |question| self.interview.is_closed(question);
+        self.known.address.is_some()
+            && self.known.has_all_outputs
+            && is_closed(Question::DeviceName)
+            && is_closed(Question::Status)
+            && self
+                .known
+                .nameless_outputs()
+                .all(|output| is_closed(Question::OutputName(output)))
     }
 
     /// Whether it is online: what its last will says, or that it is online
@@ -101,9 +197,41 @@ impl Device {
             !message.retained && !message.is_last_will() && self.known.online != Some(true);
         let online = if is_alive { Some(true) } else { report.online };
         if online == Some(true) {
-            self.has_reported = false;
+            self.interview = Interview::default();
         }
         self.known.online = online.or(self.known.online);
+        // Nothing can be done with a device that has not said who it is. If
+        // it was only out of reach when it was asked, it gets another chance.
+        if report.is_complete
+            && self.known.address.is_none()
+            && self.interview.is_given_up(Question::Address)
+        {
+            self.interview = Interview::default();
+        }
+    }
+
+    /// Whether it is still the same device that speaks.
+    ///
+    /// A different address in the first answer since the device connected is
+    /// that of another device. A second address after the first one is that of
+    /// a second device: both have heard the question. It is taken out of the
+    /// report then, and the first one stays.
+    fn note_address(&mut self, report: &mut Report) -> Option<Change> {
+        let is_new = report.address.is_some() && self.known.address.is_some();
+        if !is_new || report.address == self.known.address {
+            return None;
+        }
+        if self.interview.is_answered(Question::Address) {
+            report.address = None;
+            let was_noted = std::mem::replace(&mut self.interview.has_two_devices, true);
+            return (!was_noted).then_some(Change::SharedTopic);
+        }
+        self.known = Known {
+            online: self.known.online,
+            ..Known::default()
+        };
+        self.interview = Interview::default();
+        None
     }
 
     /// Where it is reached.
@@ -143,7 +271,16 @@ impl Device {
         self.known.firmware.as_deref()
     }
 
-    /// The outputs it has spoken of, by number.
+    /// Whether it is known who it is, which outputs it has and what the
+    /// household calls them, or that the device does not say so. A hub adds it
+    /// to the home now, under its [`address`](Self::address).
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        self.known.ready
+    }
+
+    /// The outputs it has spoken of, by number. When it is
+    /// [ready](Self::is_ready), these are all.
     pub fn outputs(&self) -> impl Iterator<Item = Output> {
         self.known.outputs.keys().copied()
     }
@@ -179,6 +316,7 @@ impl Known {
 
         if report.is_complete {
             self.outputs = report.outputs;
+            self.has_all_outputs = true;
         } else {
             for (output, word) in report.outputs {
                 let known = self.outputs.entry(output).or_default();
@@ -193,6 +331,28 @@ impl Known {
         update(&mut self.off_word, report.off_word);
         update(&mut self.on_word, report.on_word);
         self.output_names.extend(report.output_names);
+        self.uses_template = report.uses_template.unwrap_or(self.uses_template);
+        if self.uses_template && self.model.is_none() {
+            self.model = report.template;
+        }
+    }
+
+    /// The outputs that can have a name and have not said one.
+    fn nameless_outputs(&self) -> impl Iterator<Item = Output> {
+        let outputs = self.outputs.keys().copied();
+        outputs.filter(|output| {
+            *output != Output::FIRST
+                && output.number() <= FRIENDLY_NAMES
+                && !self.output_names.contains_key(output)
+        })
+    }
+
+    /// Whether an output has a word for its state that is not to be
+    /// understood.
+    fn has_a_word_nobody_knows(&self) -> bool {
+        self.outputs
+            .iter()
+            .any(|(output, word)| word.is_some() && self.is_on(*output).is_none())
     }
 
     /// The name of the device is that of its first output unless it has one
@@ -248,7 +408,10 @@ fn changes(before: &Known, after: &Known) -> Vec<Change> {
             changes.push(change);
         }
     };
-    note(before.address != after.address, Change::Address);
+    match before.address {
+        Some(was) => note(after.address != Some(was), Change::Replaced { was }),
+        None => note(after.address.is_some(), Change::Address),
+    }
     note(before.online != after.online, Change::Online);
     note(before.name() != after.name(), Change::Name);
     note(before.model != after.model, Change::Model);
@@ -267,5 +430,6 @@ fn changes(before: &Known, after: &Known) -> Vec<Change> {
         );
     }
     note(before.light() != after.light(), Change::Light);
+    note(!before.ready && after.ready, Change::Ready);
     changes
 }
