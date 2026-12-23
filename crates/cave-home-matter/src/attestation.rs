@@ -253,10 +253,13 @@ impl Proof {
             Declaration::from_der(declaration).map_err(|_| NotGenuine::Declaration)?;
         self.check_product(&device, &middle, &declaration)?;
 
+        // An authority can be there for one maker only (6.2.3.1).
+        let is_for_it =
+            |authority: &X509| authority.maker().is_none() || authority.maker() == middle.maker();
         let is_known = trusted
             .0
             .iter()
-            .any(|authority| middle.is_signed_by(authority).is_ok());
+            .any(|authority| is_for_it(authority) && middle.is_signed_by(authority).is_ok());
         let is_signed = trusted
             .0
             .iter()

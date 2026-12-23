@@ -4,7 +4,7 @@
 
 use super::kinds::{Kind, Shows, entities};
 use super::member::Order;
-use super::picture::{BASIC, BRIDGED, Picture, one_line};
+use super::picture::{BASIC, BRIDGED, Changes, Picture, one_line};
 use super::states::{Shown, locked_by, press, presses, shown};
 use super::tell::Way;
 use super::words::Language;
@@ -22,6 +22,9 @@ use tokio::sync::{mpsc, oneshot};
 /// The name of this device family in the home.
 pub const PLATFORM: &str = "matter";
 const LOG: &str = "cave_home_matter";
+
+/// What a device is called that has no name.
+const NAMELESS: &str = "Matter";
 
 /// The clusters whose events are shown.
 pub const SWITCHES: u32 = 0x3B;
@@ -54,6 +57,8 @@ pub struct Things {
     /// Whether what the home remembers of the device from before has been
     /// compared with what it is.
     is_tidy: bool,
+    /// Whether somebody has removed an entity the device still has.
+    is_incomplete: bool,
 }
 
 /// The way from the home to one entity.
@@ -95,22 +100,30 @@ impl Things {
             entities: BTreeMap::new(),
             used_by: BTreeMap::new(),
             is_tidy: false,
+            is_incomplete: false,
         }
     }
 
+    /// The ids of all entities, also of those the device has not shown since
+    /// the last start.
     pub fn ids(&self) -> Vec<String> {
-        let mut ids: Vec<_> = self
-            .entities
-            .values()
-            .filter_map(|one| one.own.id())
-            .collect();
+        let mut ids: Vec<_> = self.known().filter_map(|one| one.id()).collect();
         ids.sort_unstable();
         ids
     }
 
     /// What the device is called.
     pub fn name(&self, picture: &Picture) -> String {
-        self.device(picture, 0).name.unwrap_or_default()
+        if !picture.is_empty() {
+            return self.device(picture, 0).name.unwrap_or_default();
+        }
+        // It has not answered since the last start. The home may remember.
+        let own = format!("deviceid_{}-MatterNodeDevice", self.instance);
+        let own = (PLATFORM.to_owned(), own);
+        let all = self.home.devices().list();
+        let device = all.into_iter().find(|one| one.identifiers.contains(&own));
+        let name = device.and_then(|device| device.name_by_user.or(device.name));
+        name.unwrap_or_else(|| NAMELESS.to_owned())
     }
 
     /// The identifier of the thing that `endpoint` belongs to.
@@ -149,7 +162,7 @@ impl Things {
             manufacturer: line(1).or_else(|| picture.line(0, BASIC, 1)),
             model: label.or(product),
             // A device without a name is still something in the home.
-            name: name.or_else(|| Some("Matter".to_owned())),
+            name: name.or_else(|| Some(NAMELESS.to_owned())),
             sw_version: line(10),
             hw_version: line(8),
             serial_number: serial,
@@ -158,10 +171,15 @@ impl Things {
         }
     }
 
+    fn unique_id(&self, picture: &Picture, endpoint: u16, kind: &Kind) -> String {
+        let whole = self.identity(picture, picture.whole(endpoint));
+        let (cluster, attribute) = kind.about;
+        format!("{whole}-{endpoint}-{}-{cluster}-{attribute}", kind.key)
+    }
+
     /// `kind` of `endpoint` as an entity of the home.
     fn entity(&self, picture: &Picture, endpoint: u16, kind: &Kind) -> NewEntity {
-        let whole = picture.whole(endpoint);
-        let device = self.device(picture, whole);
+        let device = self.device(picture, picture.whole(endpoint));
         let (cluster, attribute) = kind.about;
         // Several outlets of one plug strip are told apart by their numbers.
         let is_one_of_many =
@@ -175,11 +193,7 @@ impl Things {
         };
         NewEntity {
             platform: PLATFORM.to_owned(),
-            unique_id: format!(
-                "{}-{endpoint}-{}-{cluster}-{attribute}",
-                self.identity(picture, whole),
-                kind.key
-            ),
+            unique_id: self.unique_id(picture, endpoint, kind),
             domain: kind.domain.to_owned(),
             name: one_line(&name).unwrap_or(name),
             device: Some(device),
@@ -193,18 +207,48 @@ impl Things {
         said.and_then(crate::tlv::Value::truth) != Some(false)
     }
 
-    /// Have the home know the device as `picture` shows it.
+    /// Have the home know the device as `picture` shows it, of which `changes`
+    /// is new.
     ///
     /// # Errors
     /// [`Refused::Stopped`]: there is no home any more to tell anything.
-    pub fn show(&mut self, picture: &Picture) -> Result<(), Refused> {
+    pub fn show(&mut self, picture: &Picture, changes: &Changes) -> Result<(), Refused> {
+        let endpoints = match changes {
+            Changes::Of(places) if !self.is_incomplete => {
+                // Nothing has come, and nothing has gone.
+                let shown: Vec<_> = self
+                    .entities
+                    .iter()
+                    .map(|(key, one)| (key.0, one.kind))
+                    .collect();
+                for (endpoint, kind) in shown {
+                    if places.contains(&endpoint) {
+                        self.show_one(picture, endpoint, &kind)?;
+                    }
+                }
+                return Ok(());
+            }
+            _ => picture.endpoints(),
+        };
+        self.is_incomplete = false;
+        // What the home remembers from before the last start.
+        let name = |one: &OwnEntity| (one.domain().to_owned(), one.unique_id().to_owned());
+        let mut before = BTreeMap::new();
+        if !self.is_tidy {
+            before.extend(self.known().map(|one| (name(&one), one)));
+        }
         let mut there = BTreeSet::new();
-        for endpoint in picture.endpoints() {
+        for endpoint in endpoints {
             for kind in entities(picture, endpoint) {
                 let key = (endpoint, kind.key);
                 there.insert(key);
+                let id = (
+                    kind.domain.to_owned(),
+                    self.unique_id(picture, endpoint, &kind),
+                );
+                let is_known = before.remove(&id).is_some() || self.entities.contains_key(&key);
                 // One whose value nobody has said yet may never have one.
-                if !self.entities.contains_key(&key) && kind.is_empty(picture, endpoint) {
+                if !is_known && kind.is_empty(picture, endpoint) {
                     continue;
                 }
                 self.show_one(picture, endpoint, &kind)?;
@@ -218,7 +262,10 @@ impl Things {
         }
         if !self.is_tidy {
             self.is_tidy = true;
-            self.remove_others()?;
+            // The device has not got them any more.
+            for gone in before.values() {
+                unless_stopped(&gone.remove())?;
+            }
         }
         Ok(())
     }
@@ -266,7 +313,7 @@ impl Things {
         // something new to say.
         match told {
             Err(Refused::Stopped) => return Err(Refused::Stopped),
-            Err(_) => {}
+            Err(_) => self.is_incomplete = true,
             Ok(()) => {
                 self.entities.insert(key, entity);
             }
@@ -305,7 +352,7 @@ impl Things {
         match (event.cluster, event.event) {
             (LOCKS, LOCK_OPERATION) => {
                 self.used_by.insert(endpoint, locked_by(&event.data));
-                self.show(picture)
+                self.show(picture, &Changes::Of([endpoint].into()))
             }
             (SWITCHES, number) => {
                 let Some((kind, details)) = press(number, &event.data) else {
@@ -347,17 +394,6 @@ impl Things {
         let all = self.home.own_entities(PLATFORM);
         all.into_iter()
             .filter(|one| one.unique_id().starts_with(&self.instance))
-    }
-
-    /// Remove what the home remembers of the device from before its last start,
-    /// and the device has not got any more.
-    fn remove_others(&self) -> Result<(), Refused> {
-        let name = |one: &OwnEntity| (one.domain().to_owned(), one.unique_id().to_owned());
-        let own: BTreeSet<_> = self.entities.values().map(|one| name(&one.own)).collect();
-        for known in self.known().filter(|one| !own.contains(&name(one))) {
-            unless_stopped(&known.remove())?;
-        }
-        Ok(())
     }
 
     /// Remove everything the home has of the device.
