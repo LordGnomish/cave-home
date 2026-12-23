@@ -96,7 +96,7 @@ impl Shown {
                 }
             }
         }
-        outcome.is_missing = self.forget(view, deleted)?;
+        outcome.is_missing = self.remove_missing(view, deleted)?;
         Ok(outcome)
     }
 
@@ -294,7 +294,7 @@ impl Shown {
     /// somebody looks may come back: a bridge that has just started does not
     /// know everything yet, and with an entity the name and the room are lost
     /// that a person has given it.
-    fn forget(&mut self, view: &View, deleted: &HashSet<String>) -> Result<bool, Refused> {
+    fn remove_missing(&mut self, view: &View, deleted: &HashSet<String>) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things
             .iter()
