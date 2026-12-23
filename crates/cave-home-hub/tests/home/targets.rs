@@ -482,13 +482,17 @@ async fn a_general_service_refuses_what_nobody_takes() -> TestResult {
         "{answer:?}"
     );
     let (_, mut lamp) = add(&home, "light.table", "off", &json!({}))?;
-    let slip = kitchen("brightnes", json!(7));
-    let answer = call(&home, "homeassistant.turn_on", slip).await;
-    let said = answer.err().map(|error| error.to_string());
-    let refused = "service validation error: light.turn_on does not take `brightnes`; \
-                   switch.turn_on does not take `brightnes`";
-    assert_eq!(said.as_deref(), Some(refused));
-    assert!(lamp.try_recv().is_err() && plug.try_recv().is_err());
+    // For whomever the call is: nobody in any home takes this.
+    let slip = || kitchen("brightnes", json!(7));
+    let mut for_a_lamp = slip();
+    for_a_lamp["entity_id"] = json!("light.table");
+    for slip in [slip(), for_a_lamp, json!({ "brightnes": 7 })] {
+        let answer = call(&home, "homeassistant.turn_on", slip).await;
+        let said = answer.err().map(|error| error.to_string());
+        let refused = "service validation error: homeassistant.turn_on does not take `brightnes`";
+        assert_eq!(said.as_deref(), Some(refused));
+        assert!(lamp.try_recv().is_err() && plug.try_recv().is_err());
+    }
     // So bright is no lamp. That is no reason to leave the plug off.
     let slip = kitchen("brightness_pct", json!(400));
     let answer = call(&home, "homeassistant.turn_on", slip).await;

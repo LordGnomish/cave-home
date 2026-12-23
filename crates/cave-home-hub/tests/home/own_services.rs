@@ -541,8 +541,8 @@ async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
     let soon = json!({ "area_id": "kitchen", "duration": "soon" });
     let refused = kitchen.call("homeassistant.turn_on", soon).await;
     let said = refused.err().map(|error| error.to_string());
-    let expected = "service validation error: light.turn_on does not take `duration`; \
-                    timer.turn_on takes seconds, or a time like `00:01:30`, for `duration`";
+    let expected = "service validation error: timer.turn_on takes seconds, or a time like \
+                    `00:01:30`, for `duration`";
     assert_eq!(said.as_deref(), Some(expected));
     assert_eq!(noted.all(), []);
     Ok(())

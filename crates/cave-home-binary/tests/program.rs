@@ -1555,6 +1555,80 @@ fn a_room_that_is_called_by_its_name_is_said_with_what_to_write() -> TestResult 
     Ok(())
 }
 
+/// A general action takes everything and passes it on to the kinds of whatever
+/// it is for. What ends the rule there, or does nothing, is said at the start as
+/// for every other action.
+#[test]
+fn what_a_general_action_does_in_vain_is_said_at_the_start() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let known = data_dir.path().join(cave_home_hub::FILE_NAME);
+    let content = fs::read_to_string(&known)?;
+    let list = r#""entities": ["#;
+    let (before, after) = content.split_once(list).ok_or("no entities")?;
+    let door =
+        r#"{ "entity_id": "lock.door", "platform": "test", "unique_id": "3", "name": "Door" }"#;
+    fs::write(&known, format!("{before}{list}{door},{after}"))?;
+    let general = |alias: &str, step: &str| {
+        let rule = rule(alias);
+        let before = rule.split("  actions:").next().unwrap_or_default();
+        format!("{before}  actions:\n    - {{ action: homeassistant.{step} }}\n")
+    };
+    let (lamp, hall) = (
+        "target: { entity_id: light.stairs }",
+        "target: { area_id: hall }",
+    );
+    let both = "target: { entity_id: [light.stairs, switch.stairs] }";
+    let all = "target: { entity_id: [light.stairs, lock.door, switch.stairs] }";
+    let text = [
+        // Nothing takes this.
+        general(
+            "Slip",
+            &format!("turn_on, {lamp}, data: {{ brightnes: 7 }}"),
+        ),
+        general(
+            "Hall",
+            &format!("turn_on, {hall}, data: {{ brightnes: 7 }}"),
+        ),
+        // A lamp takes it, and nothing so bright.
+        general(
+            "Glare",
+            &format!("turn_on, {lamp}, data: {{ brightness_pct: 400 }}"),
+        ),
+        // A lamp takes it, and a plug does not. One in a room is not told.
+        general(
+            "Both",
+            &format!("turn_on, {both}, data: {{ brightness_pct: 40 }}"),
+        ),
+        general(
+            "Room",
+            &format!("turn_on, {hall}, data: {{ brightness_pct: 40 }}"),
+        ),
+        // The others go off.
+        general("Away", &format!("turn_off, {all}")),
+        general("Nobody", "turn_off"),
+        // On purpose.
+        general("None", "turn_off, target: { entity_id: none }"),
+        general("Night", &format!("toggle, {both}")),
+    ];
+    fs::write(data_dir.path().join(RULES), text.concat())?;
+    let said = about_rules(data_dir.path())?;
+    let expected = [
+        "line 1, rule \"Slip\" and 1 more rule: homeassistant.turn_on does not take `brightnes`, \
+         and the rule stops at that step",
+        "line 15, rule \"Glare\": light.turn_on takes 0 to 100 for `brightness_pct`, and the rule \
+         stops at that step",
+        "line 22, rule \"Both\": switch.turn_on does not take `brightness_pct`, and the rule stops \
+         at that step",
+        "line 36, rule \"Away\": `homeassistant.turn_off` does nothing for `lock.door`: there is no \
+         `lock.turn_off`",
+        "line 43, rule \"Nobody\": `homeassistant.turn_off` does nothing without an `entity_id` or \
+         an `area_id`: whom it is for",
+    ];
+    let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
+    assert_eq!(said[..said.len() - 1], expected);
+    Ok(())
+}
+
 #[test]
 fn what_the_home_has_is_not_worth_a_line() -> TestResult {
     let data_dir = home_with_stairs()?;
