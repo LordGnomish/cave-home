@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The end: nothing of the Portal runs any more, and its port is free.
+
+use crate::support::{Hub, Scratch, TestResult, settings, within};
+use cave_home_hub::{Home, HomeConfig};
+use cave_home_portal_server::PreparedPortal;
+use std::net::UdpSocket;
+use std::os::fd::OwnedFd;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+
+#[tokio::test]
+async fn a_stop_closes_every_connection_and_frees_the_port() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let address = hub.address;
+    let mut silent = hub.client().await?;
+    let mut idle = hub.client().await?;
+    idle.send("GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n")
+        .await?;
+    assert_eq!(idle.answer().await?.status, 404);
+
+    hub.stop().await?;
+    TcpListener::bind(address).await?;
+    assert_eq!(silent.rest().await?, "");
+    assert_eq!(idle.rest().await?, "");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_portal_runs_until_its_caller_says_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (address, home) = (hub.address, hub.home.clone());
+    let mut client = hub.client().await?;
+    let (say, said) = oneshot::channel::<()>();
+    let running = tokio::spawn(hub.portal.run_until(async {
+        let _ = said.await;
+    }));
+    client
+        .send("GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n")
+        .await?;
+    assert_eq!(client.answer().await?.status, 404);
+    assert!(!running.is_finished());
+
+    say.send(()).map_err(|()| "the Portal has ended")?;
+    within(running).await???;
+    TcpListener::bind(address).await?;
+    within(home.stop()).await??;
+    Ok(())
+}
+
+/// Whoever starts a Portal and forgets it leaves nothing behind.
+#[tokio::test]
+async fn a_portal_that_is_only_dropped_ends_as_well() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut client = hub.client().await?;
+    client
+        .send("GET /attic HTTP/1.1\r\nHost: hub\r\n\r\n")
+        .await?;
+    assert_eq!(client.answer().await?.status, 404);
+    let (address, home) = (hub.address, hub.home.clone());
+    drop(hub);
+    // The port is closed before the last connection is.
+    assert_eq!(client.rest().await?, "");
+    TcpListener::bind(address).await?;
+    within(home.stop()).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_listening_socket_that_cannot_be_used_ends_it_with_a_sentence() -> TestResult {
+    // No socket that connections arrive at: accept(2) says so as soon as
+    // there is something to be read.
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    socket.set_nonblocking(true)?;
+    let address = socket.local_addr()?;
+    let listener = std::net::TcpListener::from(OwnedFd::from(socket));
+    let listener = TcpListener::from_std(listener)?;
+
+    let folder = Scratch::new()?;
+    let prepared = PreparedPortal::prepare(settings(folder.path()).0)?;
+    let home = Home::start(HomeConfig {
+        data_dir: folder.path().to_owned(),
+    })?;
+    let portal = prepared.start(listener, home.clone());
+    UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
+    let ended = within(portal.run_until(std::future::pending())).await?;
+    let error = ended.err().ok_or("it ended without an error")?;
+    let says = error.to_string();
+    assert!(
+        says.starts_with("the page of your home can no longer be opened"),
+        "{says}"
+    );
+    within(home.stop()).await??;
+    Ok(())
+}
