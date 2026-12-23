@@ -381,23 +381,26 @@ async fn large_answers_have_so_much_room_and_not_more() -> TestResult {
 /// `kubectl` lists the objects again then.
 #[tokio::test]
 async fn a_watch_from_before_the_history_is_told_so() -> TestResult {
+    // Nothing in the home changes these, as it does with pods.
+    const TEXTS: &str = "/api/v1/namespaces/default/configmaps";
     let home = Home::start().await?;
     for name in ["first", "second", "third", "fourth"] {
-        let object = large_pod(name, LARGEST_BODY - 1000);
-        let request = home.with_body(&format!("POST {PODS}"), "", &object);
+        let object = large_pod(name, LARGEST_BODY - 1000).replacen("Pod", "ConfigMap", 1);
+        let request = home.with_body(&format!("POST {TEXTS}"), "", &object);
         assert_eq!(home.ask(request).await?.status, 201);
     }
-    let watch = home.head(&format!("GET {PODS}?watch=true&resourceVersion=1"), "");
-    let answer = home.ask(&watch).await?;
+    let watch = |after: &str| home.head(&format!("GET {TEXTS}?watch=true{after}"), "");
+    let answer = home.ask(watch("&resourceVersion=1")).await?;
     assert_eq!(answer.status, 410, "{answer:?}");
     assert!(answer.body.contains(r#""reason":"Expired""#), "{answer:?}");
     // Whoever does not say from when hears what is there.
-    let (mut watch, status) = home.watching().await?;
-    assert_eq!(status, 200);
-    let mut told = String::new();
-    while !told.contains(r#""name":"fourth""#) {
-        told += &watch.part().await?.ok_or("the watch is over")?;
+    let mut from_the_beginning = Client::connect(home.address).await?;
+    from_the_beginning.send(watch("")).await?;
+    assert_eq!(from_the_beginning.head().await?.status, 200);
+    for name in ["first", "second", "third", "fourth"] {
+        let event = from_the_beginning.part().await?.ok_or("it is over")?;
+        assert!(event.contains(&format!(r#""name":"{name}""#)), "{name}");
+        assert!(event.ends_with("\"type\":\"ADDED\"}\n"), "{name}");
     }
-    assert!(told.contains(r#""name":"first""#));
     home.stop().await
 }
