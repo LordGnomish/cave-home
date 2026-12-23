@@ -28,6 +28,7 @@ use cave_home_unifi_network::{Presence, Stay};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -121,6 +122,8 @@ pub fn remove_others(
 pub struct NetworkWire {
     pub station: Arc<Station>,
     pub site: String,
+    /// Whether the console did not have the site when it was asked last.
+    is_lost: AtomicBool,
 }
 
 /// Everything Network knows that the home wants to know.
@@ -141,6 +144,14 @@ struct Clock {
 }
 
 impl NetworkWire {
+    pub const fn new(station: Arc<Station>, site: String) -> Self {
+        Self {
+            station,
+            site,
+            is_lost: AtomicBool::new(false),
+        }
+    }
+
     /// What is in this list, and the time by the clock of the console if it says
     /// so.
     async fn list(&self, what: &str) -> Result<(Vec<Value>, Option<Clock>)> {
@@ -153,22 +164,32 @@ impl NetworkWire {
         let answer: Envelope<Value> = answer.json_body()?;
         Ok((answer.into_data()?, clock))
     }
-}
 
-#[async_trait]
-impl Wire for NetworkWire {
-    type All = NetworkAll;
-
-    async fn open(&self) -> Result<(Ears, NetworkAll)> {
-        let client = &self.station.client;
-        client.ensure_session().await?;
-        // First listen, then look: what changes in between is heard.
-        let url = client.console().network_events_ws_url(&self.site);
-        let stream = self.station.listen(url).await?;
-        Ok((Ears::new([stream]), self.look().await?))
+    /// An error if the console does not have the site.
+    async fn has_site(&self) -> Result<()> {
+        let sites = NetworkApi::new(&self.station.client).sites().await?;
+        let is_there = sites.iter().any(|site| site.name == self.site);
+        self.is_lost.store(!is_there, Ordering::Relaxed);
+        if is_there {
+            Ok(())
+        } else {
+            Err(UnifiError::NoSuchSite(self.site.clone()))
+        }
     }
 
-    async fn look(&self) -> Result<NetworkAll> {
+    /// Why the console has refused: it does so as well when it does not have
+    /// the site.
+    async fn why(&self, refused: UnifiError) -> UnifiError {
+        if !matches!(refused, UnifiError::Unauthorized(_)) {
+            return refused;
+        }
+        match self.has_site().await {
+            Err(missing @ UnifiError::NoSuchSite(_)) => missing,
+            _ => refused,
+        }
+    }
+
+    async fn everything(&self) -> Result<NetworkAll> {
         let (active, known, wifi) = tokio::join!(
             self.list("stat/sta"),
             self.list("rest/user"),
@@ -187,6 +208,34 @@ impl Wire for NetworkWire {
             wifi,
             clock,
         })
+    }
+}
+
+#[async_trait]
+impl Wire for NetworkWire {
+    type All = NetworkAll;
+
+    async fn open(&self) -> Result<(Ears, NetworkAll)> {
+        let client = &self.station.client;
+        client.ensure_session().await?;
+        if self.is_lost.load(Ordering::Relaxed) {
+            // To try it all the same would be to sign in once more each time.
+            self.has_site().await?;
+        }
+        // First listen, then look: what changes in between is heard.
+        let url = client.console().network_events_ws_url(&self.site);
+        let stream = match self.station.listen(url).await {
+            Err(refused) => return Err(self.why(refused).await),
+            Ok(stream) => stream,
+        };
+        Ok((Ears::new([stream]), self.look().await?))
+    }
+
+    async fn look(&self) -> Result<NetworkAll> {
+        match self.everything().await {
+            Err(refused) => Err(self.why(refused).await),
+            all => all,
+        }
     }
 
     fn is_open(&self) {
@@ -746,10 +795,8 @@ mod tests {
             follow: vec![mira],
             ..NetworkSettings::default()
         };
-        let wire = Arc::new(NetworkWire {
-            station: parts.station.clone(),
-            site: settings.site.clone(),
-        });
+        let wire = NetworkWire::new(parts.station.clone(), settings.site.clone());
+        let wire = Arc::new(wire);
         let mut side = NetworkSide::new(
             parts.home.clone(),
             settings,

@@ -375,10 +375,8 @@ impl Unifi {
 
         let network = config.network.map(|settings| {
             let look = Arc::new(Notify::new());
-            let wire = Arc::new(NetworkWire {
-                station: station.clone(),
-                site: settings.site.clone(),
-            });
+            let wire = NetworkWire::new(station.clone(), settings.site.clone());
+            let wire = Arc::new(wire);
             let side = NetworkSide::new(
                 home.clone(),
                 settings,
@@ -472,6 +470,7 @@ fn refusal(error: &UnifiError) -> ControlError {
         UnifiError::InvalidArgument(why) => unsuitable(why),
         UnifiError::Login(_)
         | UnifiError::SecondFactor
+        | UnifiError::NoSuchSite(_)
         | UnifiError::Unauthorized(_)
         | UnifiError::Forbidden(_) => unsuitable(
             "your UniFi console does not allow that with the account or the key it was given",
@@ -499,6 +498,7 @@ mod tests {
         for error in [
             UnifiError::Login(String::new()),
             UnifiError::SecondFactor,
+            UnifiError::NoSuchSite(String::new()),
             UnifiError::Unauthorized(String::new()),
             UnifiError::Forbidden(String::new()),
             UnifiError::from_status(400, ""),

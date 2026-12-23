@@ -148,6 +148,7 @@ impl Report {
             UnifiError::Login(_) | UnifiError::Unauthorized(_) => Trouble::NotSignedIn,
             UnifiError::RateLimited { .. } => Trouble::TooManyAttempts,
             UnifiError::SecondFactor => Trouble::SecondFactor,
+            UnifiError::NoSuchSite(_) => Trouble::NoSuchSite,
             UnifiError::Forbidden(_) => Trouble::NotAllowed,
             UnifiError::Http { status: 404, .. } => Trouble::NotThere,
             _ => Trouble::NoAnswer,
