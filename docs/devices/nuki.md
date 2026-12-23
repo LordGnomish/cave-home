@@ -58,7 +58,9 @@ nuki:
 
 - With a `code` of 4 to 12 digits nobody unlocks or opens the door from the page
   without it, and a rule needs it in `code`. Nobody needs it for locking. After
-  five wrong ones in a row your home takes none for five minutes.
+  five wrong ones in a row your home takes none for five minutes. If there is a
+  mistake in this section, nobody unlocks the door from the page until you have
+  corrected it.
 - `people` are the names behind the numbers that the lock has for each of you.
   When somebody has used the lock, the number is in the attribute
   `last_action_user`.
@@ -85,7 +87,7 @@ automation:
         for:
           minutes: 5
     actions:
-      - action: notify.notify
+      - action: notify.family
         data:
           message: The front door is open
 ```

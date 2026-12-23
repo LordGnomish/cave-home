@@ -177,15 +177,10 @@ impl Device {
     /// It has said `text` on the topic `name`. `is_kept`: the broker says so,
     /// which has kept it for whoever asks.
     fn says(&mut self, name: &'static str, text: &str, is_kept: bool) {
-        let before = self.said.get(name);
-        let is_old = is_kept
-            && match before {
-                // It is fetched once more, and is no news.
-                Some(before) if before.text == text => before.is_old && !self.was_there,
-                // It has been said since, and the message was lost.
-                Some(_) => !self.is_there,
-                None => !self.was_there,
-            };
+        // What it has said since it is there is no older for being fetched
+        // once more.
+        let is_known = self.said.get(name).is_some_and(|before| !before.is_old);
+        let is_old = is_kept && !self.was_there && !is_known;
         let text = text.to_owned();
         self.said.insert(name, Said { text, is_old });
     }
@@ -582,6 +577,16 @@ mod tests {
                     comes,
                     there_before,
                     ("state", "1", KEPT),
+                ],
+                None,
+            ),
+            (
+                &[
+                    comes,
+                    ("state", "1", NOW),
+                    goes,
+                    comes,
+                    ("state", "3", KEPT),
                 ],
                 None,
             ),

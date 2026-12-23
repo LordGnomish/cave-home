@@ -138,40 +138,61 @@ impl Control for Handle {
     }
 }
 
-/// The code of the household, if it has one. It is compared as a keypad does
-/// it ([`CodeCredential`]): after some wrong ones in a row nobody gets in for a
-/// while, whatever the code.
-pub struct Guard {
-    state: Option<Mutex<Watch>>,
-    pause: Duration,
+/// Who may unlock a door from the home.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Unlocking {
+    /// Everybody who can use the home, and its rules.
+    #[default]
+    Free,
+    /// Whoever knows the code that the household has chosen.
+    WithCode(LockCode),
+    /// Nobody. The door can still be locked.
+    Never,
 }
 
-struct Watch {
+/// Looks after that. The code is compared as a keypad does it
+/// ([`CodeCredential`]): after some wrong ones in a row nobody gets in for a
+/// while, whatever the code.
+pub enum Guard {
+    Free,
+    Code {
+        watch: Mutex<Watch>,
+        pause: Duration,
+    },
+    Never,
+}
+
+pub struct Watch {
     credential: CodeCredential,
     /// Since when no code is taken.
     closed: Option<Instant>,
 }
 
 impl Guard {
-    pub fn new(code: Option<&LockCode>, pause: Duration) -> Self {
-        let state = code.map(|code| {
-            Mutex::new(Watch {
-                credential: CodeCredential::enroll(code),
-                closed: None,
-            })
-        });
-        Self { state, pause }
+    pub fn new(unlocking: &Unlocking, pause: Duration) -> Self {
+        match unlocking {
+            Unlocking::Free => Self::Free,
+            Unlocking::WithCode(code) => Self::Code {
+                watch: Mutex::new(Watch {
+                    credential: CodeCredential::enroll(code),
+                    closed: None,
+                }),
+                pause,
+            },
+            Unlocking::Never => Self::Never,
+        }
     }
 
     pub const fn needs_code(&self) -> bool {
-        self.state.is_some()
+        matches!(self, Self::Code { .. })
     }
 
     fn check(&self, code: Option<&str>, now: Instant) -> Answer {
-        let Some(state) = &self.state else {
-            return Ok(());
-        };
-        state.lock().check(code, now, self.pause)
+        match self {
+            Self::Free => Ok(()),
+            Self::Code { watch, pause } => watch.lock().check(code, now, *pause),
+            Self::Never => Err(NotDone::NotFromHere),
+        }
     }
 }
 
@@ -209,14 +230,19 @@ mod tests {
 
     #[test]
     fn a_household_without_a_code_needs_none() {
-        let guard = Guard::new(None, PAUSE);
+        let guard = Guard::new(&Unlocking::Free, PAUSE);
         assert!(!guard.needs_code());
         assert_eq!(guard.check(None, Instant::now()), Ok(()));
+        let guard = Guard::new(&Unlocking::Never, PAUSE);
+        assert!(!guard.needs_code());
+        for code in [None, Some("4711")] {
+            assert_eq!(guard.check(code, Instant::now()), Err(NotDone::NotFromHere));
+        }
     }
 
     #[test]
     fn after_five_wrong_codes_the_right_one_has_to_wait() -> TestResult {
-        let guard = Guard::new(Some(&LockCode::parse("4711")?), PAUSE);
+        let guard = Guard::new(&Unlocking::WithCode(LockCode::parse("4711")?), PAUSE);
         let now = Instant::now();
         assert_eq!(guard.check(None, now), Err(NotDone::NeedsCode));
         assert_eq!(guard.check(Some("4711"), now), Ok(()));

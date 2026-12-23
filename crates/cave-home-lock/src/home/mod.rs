@@ -131,10 +131,11 @@
 //!
 //! # A code of the household
 //!
-//! With [`NukiConfig::code`] everything that lets somebody in needs that code:
+//! With [`Unlocking::WithCode`] everything that lets somebody in needs that code:
 //! unlocking, opening, lock 'n' go, and an Opener that is to open. Rules give it
 //! in the field `code`. Locking needs none. After five wrong ones in a row no
-//! code is taken for [`Pace::wrong_codes`].
+//! code is taken for [`Pace::wrong_codes`]. With [`Unlocking::Never`] a door can
+//! be locked from the home, and not unlocked.
 //!
 //! # A lock that is reached in two ways
 //!
@@ -159,9 +160,9 @@ mod things;
 mod words;
 
 pub use bridge::Token;
+pub use orders::Unlocking;
 
 use crate::Lang;
-use crate::code::LockCode;
 use board::Board;
 use bridge::{Bridge, Calls, listener};
 use cave_home_hub::service::ServiceHandle;
@@ -200,9 +201,8 @@ pub struct NukiConfig {
     /// the address at which they see this computer. Without it, a change is seen
     /// when the bridge is asked the next time ([`Pace::poll`]).
     pub listen: Option<SocketAddr>,
-    /// The code that the household has chosen for unlocking from the home. Nobody
-    /// needs it for locking.
-    pub code: Option<LockCode>,
+    /// Who may unlock a door from the home. Everybody may lock it.
+    pub unlocking: Unlocking,
     /// The names of people, by the number a lock has for each of them. The number
     /// is in the attribute `last_action_user`.
     pub people: BTreeMap<u32, String>,
@@ -303,12 +303,12 @@ impl Nuki {
             broker,
             bridges,
             listen,
-            code,
+            unlocking,
             people,
             language,
             pace,
         } = config;
-        let guard = Arc::new(Guard::new(code.as_ref(), pace.wrong_codes));
+        let guard = Arc::new(Guard::new(&unlocking, pace.wrong_codes));
         let looks = Looks {
             language,
             people,

@@ -146,6 +146,8 @@ pub enum NotDone {
     WrongCode,
     #[error("the wrong code was given too often — wait {} min and try it again", .0.div_ceil(60))]
     TooManyCodes(u64),
+    #[error("your home does not unlock this door — look into the settings of your locks")]
+    NotFromHere,
     #[error("{0}")]
     Fault(Fault),
 }
@@ -259,6 +261,7 @@ mod tests {
             NotDone::CannotDoThat,
             NotDone::NeedsCode,
             NotDone::WrongCode,
+            NotDone::NotFromHere,
         ];
         let faults = faults.into_iter().map(NotDone::Fault);
         for sentence in faults.chain(others).map(|why| why.to_string()) {

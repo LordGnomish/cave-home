@@ -21,6 +21,7 @@ mod history;
 mod hue;
 mod knx;
 mod messages;
+mod nuki;
 mod presence;
 mod tasmota;
 
@@ -43,6 +44,7 @@ const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
+    entry::<nuki::Nuki>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<messages::Messages>(),

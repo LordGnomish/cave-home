@@ -71,6 +71,7 @@ cave-home-configuration       = { path = "../cave-home-configuration" }
 cave-home-core                = { path = "../cave-home-core" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
+cave-home-lock                = { path = "../cave-home-lock" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
 

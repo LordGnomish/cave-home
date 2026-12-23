@@ -4,12 +4,12 @@
 use crate::lock::Lock;
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestError, TestResult, error};
 use cave_home_lock::LockCode;
-use cave_home_lock::home::NukiConfig;
+use cave_home_lock::home::{NukiConfig, Unlocking};
 use serde_json::json;
 
 async fn house(scratch: &Scratch) -> Result<(Hub, Lock), TestError> {
     let config = NukiConfig {
-        code: Some(LockCode::parse("4711")?),
+        unlocking: Unlocking::WithCode(LockCode::parse("4711")?),
         ..NukiConfig::default()
     };
     let hub = Hub::with(scratch, config).await?;
@@ -68,5 +68,28 @@ async fn whoever_tries_codes_has_to_wait() -> TestResult {
             .await,
     );
     assert!(said.contains("wait 5 min"), "{said}");
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_door_can_be_locked_where_nobody_unlocks_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let config = NukiConfig {
+        unlocking: Unlocking::Never,
+        ..NukiConfig::default()
+    };
+    let hub = Hub::with(&scratch, config).await?;
+    let mut lock = Lock::at(&hub).await?;
+    for service in ["lock.unlock", "lock.open", "nuki.lock_n_go"] {
+        let said = error(
+            hub.call(service, FRONT_DOOR, json!({ "code": "4711" }))
+                .await,
+        );
+        assert!(said.contains("does not unlock this door"), "{said}");
+    }
+    let asked = hub.asks("lock.lock", json!({}));
+    assert_eq!(lock.is_told().await?, "2");
+    lock.tells("commandResponse", "0").await?;
+    asked.await??;
     hub.stop().await
 }
