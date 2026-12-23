@@ -5,6 +5,7 @@
 use crate::strip::{Says, Strip, kitchen, many, television};
 use crate::support::{Changes, Hub, TestResult, impatient};
 use serde_json::json;
+use std::time::Duration;
 
 const LIGHT: &str = "light.television";
 
@@ -106,7 +107,12 @@ async fn an_answer_that_is_none_is_no_strip() -> TestResult {
         Says::Text(200, report.to_string())
     };
     let large = |report: &mut serde_json::Value| report["x"] = json!("x".repeat(300_000));
-    let long_head = format!("HTTP/1.1 200 X\r\nX: {}\r\n\r\n", "x".repeat(100_000));
+    let good = strip.with(|model| json!({ "state": model.state, "info": model.info }).to_string());
+    let long_head = format!(
+        "HTTP/1.1 200 X\r\nX: {}\r\nContent-Length: {}\r\n\r\n{good}",
+        "x".repeat(100_000),
+        good.len()
+    );
     let endless = {
         let mut bytes = b"HTTP/1.1 200 X\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         for _ in 0..40 {
@@ -122,6 +128,7 @@ async fn an_answer_that_is_none_is_no_strip() -> TestResult {
         Says::Text(200, "[".repeat(100_000)),
         Says::Text(404, "nothing".to_owned()),
         Says::Text(302, String::new()),
+        Says::Text(500, good),
         report(&large),
         report(&|report| report["info"]["mac"] = json!("")),
         report(&|report| report["info"] = json!(null)),
@@ -189,5 +196,27 @@ async fn a_strip_with_two_addresses_is_in_the_home_once() -> TestResult {
     hub.call("light.turn_off", LIGHT, json!({})).await?;
     assert_eq!(first.commands().len(), 1);
     assert_eq!(hub.state(LIGHT).as_deref(), Some("off"));
+    hub.stop().await
+}
+
+/// Each pause is longer than the one before. A busy computer asks less often,
+/// never more.
+#[tokio::test]
+async fn a_strip_that_is_not_there_is_asked_less_and_less() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    strip.says("/json/si", Says::Text(503, String::new()));
+    let hub = Hub::with(&[&strip])?;
+    // 10, 20 and 40 milliseconds, and then 80 each time.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let asked = strip.times("GET /json/si");
+    assert!(asked <= 9, "{asked}");
+    // The same for a line.
+    strip.is_well();
+    strip.says("/ws", Says::Text(503, String::new()));
+    hub.until_it_is(LIGHT, "on").await?;
+    let before = strip.times("GET /ws");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let asked = strip.times("GET /ws") - before;
+    assert!(asked <= 9, "{asked}");
     hub.stop().await
 }

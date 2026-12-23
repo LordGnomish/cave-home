@@ -43,9 +43,7 @@ impl FromStr for Address {
             let text = text.trim();
             let text = text.strip_prefix("http://").unwrap_or(text);
             let text = text.strip_suffix('/').unwrap_or(text);
-            // Names and passwords are not for here.
-            let is_plain = !text.contains(['@', '/', '?', '#']);
-            let place: Authority = is_plain.then(|| text.parse().ok()).flatten()?;
+            let place: Authority = text.parse().ok()?;
             let port = match place.as_str().strip_prefix(place.host()) {
                 Some("") => 80,
                 Some(port) => port
@@ -53,6 +51,7 @@ impl FromStr for Address {
                     .parse()
                     .ok()
                     .filter(|port| *port > 0)?,
+                // There is a name before it, or a password.
                 None => return None,
             };
             let host = place.host();

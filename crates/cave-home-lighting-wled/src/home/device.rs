@@ -22,10 +22,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-/// How many wishes of different kinds wait for a strip that is busy. Whoever
-/// has another one waits until there is room.
-const MOST_WAITING: usize = 32;
-
 /// The most a list of effects or palettes has.
 const NAMES: usize = 64 * 1024;
 
@@ -228,14 +224,13 @@ impl Work {
             self.look_after_line(Instant::now()).await;
             self.ask_next(Instant::now());
             let wake = self.next_moment();
-            let has_room = self.waiting.len() < MOST_WAITING;
             // In this order: what the strip has said before it answered is
             // older than the answer.
             let event = tokio::select! {
                 biased;
                 event = heard(&mut self.line) => event,
                 event = answered(&mut self.asked) => event,
-                Some(order) = wishes.recv(), if has_room => Event::Wanted(order),
+                Some(order) = wishes.recv() => Event::Wanted(order),
                 () = until(wake) => Event::Time,
             };
             let now = Instant::now();
@@ -386,13 +381,7 @@ impl Work {
             *owes = None;
         }
         match Message::read(&said) {
-            Message::Report(report) => {
-                if report.strip.is_some() && !self.in_doubt {
-                    // From now on it tells by itself.
-                    self.look_at = None;
-                }
-                self.hear(*report, now)
-            }
+            Message::Report(report) => self.hear(*report, now),
             _ => Ok(()),
         }
     }

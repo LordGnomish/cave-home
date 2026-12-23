@@ -249,3 +249,20 @@ impl Places {
         self.owners.lock().retain(|_, owner| *owner != place);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Pace;
+
+    #[test]
+    fn a_pause_is_twice_as_long_as_the_one_before_and_never_too_long() {
+        let pace = Pace::default();
+        let mut pause = pace.first_pause;
+        let mut pauses = Vec::new();
+        for _ in 0..7 {
+            pauses.push(pause.as_secs());
+            pause = pace.next_pause(pause);
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30]);
+    }
+}

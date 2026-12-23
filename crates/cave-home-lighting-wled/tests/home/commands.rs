@@ -341,3 +341,48 @@ async fn a_strip_that_loses_power_during_a_command_says_so() -> TestResult {
     hub.until_it_is(LIGHT, "unavailable").await?;
     hub.stop().await
 }
+
+/// Nobody waits for each of them in turn when the strip is silent.
+#[tokio::test]
+async fn a_silent_strip_is_not_told_what_waits() -> TestResult {
+    let strip = Strip::plug_in(television()).await?;
+    let hub = Hub::at_pace(&[&strip], impatient())?;
+    hub.until_it_is(LIGHT, "on").await?;
+    for path in ["/json/state", "/json/si"] {
+        strip.says(path, Says::Nothing);
+    }
+    let speed = hub.refused("wled.turn_on", LIGHT, json!({ "speed": 1 }));
+    let effect = hub.refused("wled.turn_on", LIGHT, json!({ "effect": "Blink" }));
+    let (speed, effect) = tokio::join!(speed, effect);
+    assert!(speed?.contains("it does not answer"));
+    assert!(effect?.contains("it does not answer"));
+    assert_eq!(strip.commands().len(), 1);
+    hub.until_it_is(LIGHT, "unavailable").await?;
+    hub.stop().await
+}
+
+/// The same wish for two parts is two wishes.
+#[tokio::test]
+async fn a_wish_for_one_part_does_not_cover_that_for_another() -> TestResult {
+    let strip = Strip::plug_in(kitchen()).await?;
+    let hub = Hub::with(&[&strip])?;
+    hub.until_it_is("light.kitchen_sink", "on").await?;
+    strip.answers_commands(false);
+    let mut people = JoinSet::new();
+    for id in ["light.kitchen_main", "light.kitchen", "light.kitchen_sink"] {
+        let data = json!({ "entity_id": id, "brightness": 7 });
+        people.spawn(call(hub.home.clone(), "light.turn_on".to_owned(), data));
+        strip.is_asked(COMMAND, 1).await?;
+    }
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    strip.answers_commands(true);
+    while let Some(done) = within("all of them", people.join_next()).await? {
+        done??;
+    }
+    for id in ["light.kitchen_main", "light.kitchen", "light.kitchen_sink"] {
+        assert_eq!(hub.attribute(id, "brightness"), json!(7), "{id}");
+    }
+    hub.stop().await
+}

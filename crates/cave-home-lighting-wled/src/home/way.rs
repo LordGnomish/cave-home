@@ -136,7 +136,6 @@ impl Line {
     pub async fn next(&mut self) -> Option<Bytes> {
         match self.0.next().await?.ok()? {
             Message::Text(text) => Some(Bytes::from(text)),
-            Message::Close(_) => None,
             // Something for others. It is there all the same.
             _ => Some(Bytes::new()),
         }

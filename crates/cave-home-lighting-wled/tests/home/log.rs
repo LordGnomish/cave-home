@@ -131,13 +131,20 @@ async fn a_strip_with_two_addresses_is_named_once() -> TestResult {
     let (log, _listening) = Log::new();
     let one = Strip::plug_in(television()).await?;
     let other = Strip::plug_in(television()).await?;
+    // One that is written twice is one address.
+    let hub = Hub::with(&[&one, &one])?;
+    hub.until_it_is("light.television", "on").await?;
+    one.line(1).await?;
+    assert_eq!(one.times("GET /json/si"), 1);
+    assert!(log.lines.lock().is_empty());
+    hub.stop().await?;
     let hub = Hub::with(&[&one, &other])?;
     let line = log.line(1).await?;
     assert!(
         line.contains("is in your home by another address already"),
         "{line}"
     );
-    one.is_asked("GET /json/si", 1).await?;
+    one.is_asked("GET /json/si", 2).await?;
     other.is_asked("GET /json/si", 1).await?;
     let second = if line.contains(&one.address.to_string()) {
         &one

@@ -38,10 +38,7 @@ pub enum NotDone {
 
 impl From<NotDone> for ControlError {
     fn from(why: NotDone) -> Self {
-        match why {
-            NotDone::CannotDoThat => Self::NotSupported,
-            why => Self::Unreachable(why.to_string()),
-        }
+        Self::Unreachable(why.to_string())
     }
 }
 

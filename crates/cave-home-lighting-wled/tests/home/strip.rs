@@ -321,6 +321,11 @@ async fn serve(shared: Arc<Shared>, mut stream: TcpStream) -> Option<()> {
     let what = format!("{method} {path}");
     shared.asked.lock().push((what.clone(), body.clone()));
     shared.asked_now.notify_waiters();
+    // It has room for a few connections, and the home is to leave them free.
+    let is_line = path == "/ws";
+    if !is_line && header(&head, "connection") != Some("close") {
+        return write(&mut stream, 400, "close it").await;
+    }
     let says = shared.model.lock().says.get(path).cloned();
     match says {
         Some(Says::Text(status, text)) => return write(&mut stream, status, &text).await,

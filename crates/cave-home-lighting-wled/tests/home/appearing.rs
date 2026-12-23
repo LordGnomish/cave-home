@@ -93,6 +93,10 @@ async fn a_strip_with_several_parts_is_a_light_for_each_and_one_for_all() -> Tes
         ]
     );
     assert_eq!(hub.home.devices().list().len(), 1);
+    // As in Home Assistant each of them says what it is itself.
+    strip.app(|model| model.state["on"] = json!(false));
+    hub.until_it_is("light.kitchen_main", "off").await?;
+    assert_eq!(hub.state("light.kitchen_sink").as_deref(), Some("on"));
     hub.stop().await
 }
 
