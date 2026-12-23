@@ -149,7 +149,7 @@ note     = "The home has no triggers that belong to a device. The announcement i
 [[unmapped]]
 area     = "Fans, humidifiers, valves, water heaters (fan.py, humidifier.py, valve.py, water_heater.py)"
 priority = "phase-1b"
-note     = "The Portal shows no card for them yet. The announcement is named in the log."
+note     = "Not reached in the first step, which has the kinds a home has most of. The announcement is named in the log."
 
 [[unmapped]]
 area     = "Alarm panels and sirens (alarm_control_panel.py, siren.py)"
