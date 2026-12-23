@@ -62,7 +62,7 @@ ours     = "src/entity.rs::Home::{report,add_unavailable,set_available}. Other t
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::RegistryEntry.{capabilities,supported_features,original_device_class,original_icon,unit_of_measurement}, and capability_attributes of the components — what an entity is and can do is known while its device cannot be reached, and after a restart"
-ours     = "src/abilities.rs. In a file of its own, because nothing is lost with it: a home starts without. `percentage_step` of a fan, `code_format` and `code_arm_required` are kept as well, which a service there asks the entity for"
+ours     = "src/abilities.rs. In a file of its own, because nothing is lost with it: a home starts without, and it is written a minute after a change and not a second. `percentage_step` of a fan, `code_format` and `code_arm_required` are kept as well, which a service there asks the entity for"
 
 [[mapped]]
 upstream = "homeassistant/helpers/entity_registry.py::EntityRegistry.async_get_or_create — the same entity id for a platform, a domain and a unique id; made from the name, or from platform and unique id; the entity moves to the device its adapter names"

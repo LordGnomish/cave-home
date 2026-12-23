@@ -407,7 +407,7 @@ impl Inner {
         let now = abilities::of(domain, said);
         if now != self.abilities(entity_id) {
             self.known.write().set_abilities(entity_id, now);
-            self.has_changed();
+            self.due_abilities.has_changed();
         }
     }
 

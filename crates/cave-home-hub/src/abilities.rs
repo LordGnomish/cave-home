@@ -31,8 +31,9 @@
 //!
 //! Every device says the same again with its first report, so nothing is lost
 //! with this file. One that cannot be read is as good as none, while the names
-//! and rooms ([`crate::storage`]) stop the start then. And whoever looks after
-//! those does not have to look for them between the effects of a lamp.
+//! and rooms ([`crate::storage`]) stop the start then, and a change can wait a
+//! minute before it is written. And whoever looks after the names does not have to
+//! look for them between the effects of a lamp.
 
 use crate::storage::write_whole;
 use crate::{Attributes, DataFolder, services};
@@ -227,10 +228,12 @@ fn read(path: &Path) -> io::Result<Vec<Able>> {
 #[cfg(test)]
 mod tests {
     use super::{AbilitiesFile, Able, FILE_NAME};
+    use crate::testing::Log;
     use crate::{Attributes, DataFolder};
     use serde_json::json;
     use std::error::Error;
-    use std::fs;
+    use std::path::PathBuf;
+    use std::{fs, io};
 
     fn lamp(effect: &str) -> Vec<Able> {
         vec![Able {
@@ -241,13 +244,20 @@ mod tests {
         }]
     }
 
+    /// A new folder of this name.
+    fn folder(name: &str) -> Result<PathBuf, io::Error> {
+        let name = format!("cave-home-hub-{name}-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path)?;
+        Ok(path)
+    }
+
     /// As for the names and rooms: the new file has its name, and the disk does
     /// not say that it has kept that. The lamp is as it was before then.
     #[test]
     fn after_an_error_the_file_is_written_whatever_it_may_say() -> Result<(), Box<dyn Error>> {
-        let name = format!("cave-home-hub-abilities-{}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        let _ = fs::remove_dir_all(&path);
+        let path = folder("abilities")?;
         let mut file = AbilitiesFile::open(DataFolder::take(path.as_path())?);
         file.save(lamp("Candle"));
         let whole = std::mem::replace(&mut file.folder, DataFolder::that_keeps_nothing(&path)?);
@@ -256,6 +266,29 @@ mod tests {
         file.folder = whole;
         file.save(lamp("Candle"));
         assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Candle"));
+        fs::remove_dir_all(&path)?;
+        Ok(())
+    }
+
+    /// A disk that is full stays so for a while. It is said once, and again when
+    /// it has been all right in between.
+    #[test]
+    fn that_it_cannot_be_written_is_said_once() -> Result<(), Box<dyn Error>> {
+        let log = Log::default();
+        let _listening = tracing::subscriber::set_default(log.clone());
+        let path = folder("said-once")?;
+        let mut file = AbilitiesFile::open(DataFolder::take(path.as_path())?);
+        for lines in 1..=2 {
+            let whole = std::mem::replace(&mut file.folder, DataFolder::that_keeps_nothing(&path)?);
+            file.save(lamp("Candle"));
+            file.save(lamp("Sea"));
+            let said = log.said();
+            let start = "what your devices can do is not saved (";
+            assert!(said.iter().all(|line| line.starts_with(start)), "{said:?}");
+            assert_eq!(said.len(), lines);
+            file.folder = whole;
+            file.save(lamp("Candle"));
+        }
         fs::remove_dir_all(&path)?;
         Ok(())
     }
