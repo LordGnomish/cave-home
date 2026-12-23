@@ -782,6 +782,13 @@ pub const OLD_PAGE_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Ana sayfaya dön ve düğmeye yeniden bas.",
 };
 
+/// The same for somebody who is back on that page.
+pub const OLD_PAGE_AGAIN: Words = Words {
+    en: "Nothing was changed. Try again.",
+    de: "Es wurde nichts geändert. Versuche es noch einmal.",
+    tr: "Hiçbir şey değişmedi. Yeniden dene.",
+};
+
 /// The device a button belongs to does not exist any more.
 pub const NO_DEVICE: Words = Words {
     en: "This device is no longer in your home",
@@ -794,6 +801,13 @@ pub const NO_DEVICE_NEXT: Words = Words {
     en: "Go back to your home. If you still use the device, add it again.",
     de: "Geh zurück zu deinem Zuhause. Wenn du das Gerät noch benutzt, füge es neu hinzu.",
     tr: "Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle.",
+};
+
+/// The same for somebody who is on another page.
+pub const NO_DEVICE_AGAIN: Words = Words {
+    en: "If you still use it, add it again.",
+    de: "Wenn du es noch benutzt, füge es neu hinzu.",
+    tr: "Hâlâ kullanıyorsan onu yeniden ekle.",
 };
 
 /// The device a button belongs to did not answer.
@@ -830,6 +844,13 @@ pub const GONE_ROOM: Words = Words {
     tr: "Bu oda artık evinde değil",
 };
 
+/// What to do about a device that was to go there.
+pub const OTHER_ROOM_NEXT: Words = Words {
+    en: "Nothing was changed. Choose another room.",
+    de: "Es wurde nichts geändert. Wähle einen anderen Raum.",
+    tr: "Hiçbir şey değişmedi. Başka bir oda seç.",
+};
+
 /// A room was to get the name of another one.
 pub const ROOM_EXISTS: Words = Words {
     en: "There is a room with this name already",
@@ -846,9 +867,9 @@ pub const ROOM_NEEDS_A_NAME: Words = Words {
 
 /// What to do about a name that a room cannot have.
 pub const OTHER_NAME_NEXT: Words = Words {
-    en: "Nothing was changed. Go back and write another name.",
-    de: "Es wurde nichts geändert. Geh zurück und schreib einen anderen Namen.",
-    tr: "Hiçbir şey değişmedi. Geri dön ve başka bir ad yaz.",
+    en: "Nothing was changed. Write another name.",
+    de: "Es wurde nichts geändert. Schreib einen anderen Namen.",
+    tr: "Hiçbir şey değişmedi. Başka bir ad yaz.",
 };
 
 /// Something else went wrong in the hub.
@@ -972,13 +993,16 @@ pub const ALL: &[Words] = &[
     NO_PAGE_NEXT,
     OLD_PAGE,
     OLD_PAGE_NEXT,
+    OLD_PAGE_AGAIN,
     NO_DEVICE,
     NO_DEVICE_NEXT,
+    NO_DEVICE_AGAIN,
     SILENT_DEVICE,
     SILENT_DEVICE_NEXT,
     NOT_ALL,
     NOT_ALL_NEXT,
     GONE_ROOM,
+    OTHER_ROOM_NEXT,
     ROOM_EXISTS,
     ROOM_NEEDS_A_NAME,
     OTHER_NAME_NEXT,

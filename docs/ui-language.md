@@ -193,16 +193,19 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
 | Form no longer valid | Bu sayfa çok uzun süre açık kaldı | This page was open for too long | Diese Seite war zu lange offen |
 | … what to do | Hiçbir şey değişmedi. Ana sayfaya dön ve düğmeye yeniden bas. | Nothing was changed. Go back to your home and press the button again. | Es wurde nichts geändert. Geh zurück zu deinem Zuhause und drücke den Knopf noch einmal. |
+| … what to do, on that page itself | Hiçbir şey değişmedi. Yeniden dene. | Nothing was changed. Try again. | Es wurde nichts geändert. Versuche es noch einmal. |
 | Device was removed | Bu cihaz artık evinde değil | This device is no longer in your home | Dieses Gerät ist nicht mehr in deinem Zuhause |
 | … what to do | Ana sayfaya dön. Cihazı hâlâ kullanıyorsan onu yeniden ekle. | Go back to your home. If you still use the device, add it again. | Geh zurück zu deinem Zuhause. Wenn du das Gerät noch benutzt, füge es neu hinzu. |
+| … what to do, on a page about something else | Hâlâ kullanıyorsan onu yeniden ekle. | If you still use it, add it again. | Wenn du es noch benutzt, füge es neu hinzu. |
 | Device did not take the command | Cihaz yanıt vermiyor | The device is not responding | Das Gerät antwortet nicht |
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
 | All lights or blinds: one of them did not take the command | Bazı cihazlar yanıt vermedi | Not everything has responded | Nicht alles hat geantwortet |
 | … what to do | Nelerin değişmediğine bak ve elektriği var mı, kontrol et. | Look what has not changed, and check that it has power. | Sieh nach, was sich nicht geändert hat, und prüfe, ob es Strom hat. |
 | Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
+| … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
 | Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
 | Room: a name without a letter or a digit | Odanın adında harf ya da rakam olmalı | A room needs a name with letters or digits | Ein Raum braucht einen Namen mit Buchstaben oder Ziffern |
-| … what to do, for both | Hiçbir şey değişmedi. Geri dön ve başka bir ad yaz. | Nothing was changed. Go back and write another name. | Es wurde nichts geändert. Geh zurück und schreib einen anderen Namen. |
+| … what to do, for both | Hiçbir şey değişmedi. Başka bir ad yaz. | Nothing was changed. Write another name. | Es wurde nichts geändert. Schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
 

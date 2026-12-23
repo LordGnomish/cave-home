@@ -13,6 +13,9 @@ impl Pages<'_> {
         let title = format!("{} – {}", says(words::SIGN_OUT), self.theme.brand);
         self.card(&title, |main| {
             main.text_in("h1", &[], says(words::SIGN_OUT));
+            if let Some(why) = self.why() {
+                main.text_in("p", &[("class", "wrong"), ("role", "alert")], &why);
+            }
             for what in SignOut::ALL {
                 let form = [("method", "post"), ("action", serving::SIGN_OUT)];
                 main.element("form", &form, |form| {

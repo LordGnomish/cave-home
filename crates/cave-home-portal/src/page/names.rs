@@ -9,11 +9,9 @@
 use super::{ANY_DIRECTION, Pages, hidden, shown};
 use crate::area::{Area, Entity};
 use crate::html::Markup;
-use crate::serving::{Address, LONGEST_NAME, RENAME, field};
+use crate::page::Problem;
+use crate::serving::{Address, LONGEST_NAME, NAMES, RENAME, field};
 use crate::words::{self, Words};
-
-/// The id of the part with the form.
-const NAMES: &str = "names";
 
 impl Pages<'_> {
     /// The form for the name of `device` and its room, which is one of `rooms`
@@ -80,7 +78,12 @@ impl Pages<'_> {
         action: &str,
         fields: impl FnOnce(&mut Markup),
     ) {
-        main.element("details", &[("id", NAMES), ("class", NAMES)], |details| {
+        let mut place = vec![("id", NAMES), ("class", NAMES)];
+        if self.refused.and_then(Problem::place) == Some(NAMES) {
+            // Whoever is back from it writes another name.
+            place.push(("open", ""));
+        }
+        main.element("details", &place, |details| {
             details.text_in("summary", &[], heading.text(self.lang));
             let form = [("method", "post"), ("action", action)];
             details.element("form", &form, |form| {

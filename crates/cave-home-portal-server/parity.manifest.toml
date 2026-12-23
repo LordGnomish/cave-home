@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 17 entries under [[mapped]], 11 under [[unmapped]].
-fill_ratio          = 0.61
-fill_ratio_basis    = "17 [[mapped]] of 28 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 18 entries under [[mapped]], 11 under [[unmapped]].
+fill_ratio          = 0.62
+fill_ratio_basis    = "18 [[mapped]] of 29 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
+honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -63,8 +63,12 @@ spec = "One sign-in for the people of the home, made at the first start; compare
 ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]
-spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. A connection ends with a try that did not succeed, so it has one of these places once. After a try that did not succeed the browser is sent back to the page for signing in (303), which says why, once, and when the next try has to wait; so somebody can go back to every page. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
-ours = "src/tries.rs::Tries, src/message.rs::Message"
+spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. A connection ends with a try that did not succeed, so it has one of these places once. After a try that did not succeed the browser is sent back to the page for signing in, which says why, and when the next try has to wait. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
+ours = "src/tries.rs::Tries"
+
+[[mapped]]
+spec = "No page is the answer to a form that a browser sends by itself, so somebody can go back to every page. When the form has led to nothing the browser is sent back to the page it is from (303), which says why, once: a cookie for that address tells it, and lasts a minute. A form of the script, which stays on its page, is answered with the page about the problem and its status"
+ours = "src/message.rs::Message, src/site.rs::Reader::refused"
 
 [[mapped]]
 spec = "Sessions: a cookie of 256 random bits (HttpOnly, SameSite=Lax, Path=/, Max-Age), of which a hash is kept in a file; 90 days without use; 64 at once, the one used least recently goes first; another one at every sign-in; a new password ends all. A wrong date after a start changes nothing"
@@ -83,7 +87,7 @@ spec = "Where a device finds the hub: at the address at which the reader has ope
 ours = "src/site.rs::found_at"
 
 [[mapped]]
-spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. Answers: 303, or the page about a device that is gone, a device that does not respond, an old page or a problem of the hub"
+spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What can go wrong: a device that is gone, a device that does not respond, an old page, a problem of the hub"
 ours = "src/action.rs::carry_out"
 
 [[mapped]]

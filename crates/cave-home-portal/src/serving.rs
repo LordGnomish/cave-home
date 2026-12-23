@@ -5,7 +5,7 @@
 //! | request | answer |
 //! |---|---|
 //! | `GET` [`HOME`] | [`Pages::home`], with [`PAGE_HEADERS`] |
-//! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or [`Pages::problem`] with [`Problem::status`] |
+//! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`] | `303 See Other` to [`HOME`] as soon as the device has been told, or what is below for a form that leads to nothing |
 //! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
 //! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
 //! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
@@ -14,7 +14,7 @@
 //! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], and [`field::TOKEN`] | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
-//! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`] |
+//! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
 //! | `GET` [`Address::events`] | the events for that page |
 //! | `GET` [`SIGN_IN`] | [`Pages::sign_in`], with [`PAGE_HEADERS`] |
@@ -23,14 +23,19 @@
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
 //! Other`, from [`HOME`], [`ACTION`], [`EVENTS`] and every [`Address`] alike:
-//! the script of the page follows and opens the sign-in. It makes no difference
-//! whether a form comes from the script or from the browser itself; the answer
-//! is the same.
+//! the script of the page follows and opens the sign-in.
 //!
-//! No page is the answer to a password: a browser could not go back to it
-//! later. There is one exception. A browser that keeps no cookies cannot be
-//! told on the next page what was wrong, so it gets that page as the answer,
-//! with `403 Forbidden`.
+//! No page is the answer to a form that a browser sends by itself: nobody could
+//! go back to it later, because the browser would have to send the form once
+//! more. When it leads to nothing the answer is `303 See Other` to the page the
+//! form is from, at [`Problem::place`] if there is one, and that page says once
+//! why ([`Pages::refused`]). There is one exception. A browser that keeps no
+//! cookies cannot be told on the next page why it is not signed in, so it gets
+//! that page as the answer, with `403 Forbidden`.
+//!
+//! The script of a page is told at once, with [`Pages::problem`] and
+//! [`Problem::status`]. A browser that shows the answer to a form itself asks
+//! for `text/html`, and the script for anything (`Accept`).
 //!
 //! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
@@ -39,6 +44,8 @@
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
+//! [`Pages::refused`]: crate::page::Pages::refused
+//! [`Problem::place`]: crate::page::Problem::place
 //! [`Problem::status`]: crate::page::Problem::status
 
 use crate::palette::{Colour, Palette, WHITES};
@@ -64,6 +71,9 @@ pub const SIGN_OUT: &str = "/sign-out";
 /// The word that gives a device or a room another name, in
 /// [`field::ACTION`].
 pub const RENAME: &str = "rename";
+
+/// The id of the part of a page that has the form for [`RENAME`].
+pub const NAMES: &str = "names";
 
 /// How many characters a name can have that somebody writes on a page. A name
 /// that a device has given itself may be longer.

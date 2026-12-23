@@ -33,7 +33,7 @@ impl Site {
             return answer::see_other(serving::SIGN_IN);
         };
         if !self.origins.is_home(request.headers(), host) {
-            return reader.problem(Problem::OldPage);
+            return reader.refused(Problem::OldPage, serving::SIGN_OUT);
         }
         let id = signed_in.id;
         let form = form(request, &[signed_in.cookie]).await;
@@ -47,7 +47,7 @@ impl Site {
                 self.sessions.end_all();
                 self.streams.end_all();
             }
-            None => return reader.problem(Problem::OldPage),
+            None => return reader.refused(Problem::OldPage, serving::SIGN_OUT),
         }
         answer::with_cookie(answer::see_other(serving::SIGN_IN), &Cookie::for_nobody())
     }

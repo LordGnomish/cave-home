@@ -5,9 +5,8 @@ use super::{Reader, Site};
 use crate::answer::{self, Answer};
 use crate::device::Device;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{self, Address};
+use cave_home_portal::serving;
 use hyper::StatusCode;
-use hyper::header::{HeaderValue, LOCATION};
 
 impl Site {
     /// The page of the device `id`.
@@ -22,13 +21,4 @@ impl Site {
         let html = device.page(&reader.pages(&token));
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }
-}
-
-/// Send the browser back to the page a form is from.
-pub(super) fn back_to(address: &Address) -> Answer {
-    let mut answer = answer::see_other(serving::HOME);
-    if let Ok(address) = HeaderValue::from_str(&address.path()) {
-        answer.headers_mut().insert(LOCATION, address);
-    }
-    answer
 }

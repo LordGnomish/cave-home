@@ -87,6 +87,7 @@
 //!     theme: &Theme::default_in(Lang::Tr),
 //!     lang: Lang::Tr,
 //!     form_token: "from the server",
+//!     refused: None,
 //! };
 //! let html = pages.home(&HomeView {
 //!     home: &home,

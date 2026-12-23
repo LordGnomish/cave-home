@@ -327,6 +327,8 @@
     notice.textContent = text;
     if (seconds) gone = setTimeout(() => show(""), seconds * 1000);
   };
+  // The page may have come with one: a form has led to nothing.
+  if (notice.textContent) show(notice.textContent, 30);
 
   // What to say about a button. That the home cannot be heard is more
   // important, and says why the button did nothing.

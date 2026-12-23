@@ -13,6 +13,7 @@
 //! | `home` | the home |
 //! | `start` | the home without a device |
 //! | `room` | the living room |
+//! | `refused-1` … `refused-9` | the living room after a form that led to nothing |
 //! | `sign-in`, `wrong-entry`, `wrong-again`, `later-entry`, `failed-entry`, `no-cookie` | the page for signing in |
 //! | `sign-out` | the page for signing out |
 //! | `problem-1` … `problem-9` | the pages for when something went wrong |
@@ -210,10 +211,15 @@ fn printed(arguments: &[String]) -> Option<String> {
         _ => return None,
     };
     let theme = Theme::default_in(lang);
+    let problem = |number: &str| {
+        let number: usize = number.parse().ok()?;
+        Problem::ALL.get(number.checked_sub(1)?).copied()
+    };
     let pages = Pages {
         theme: &theme,
         lang,
         form_token: "example",
+        refused: what.strip_prefix("refused-").and_then(problem),
     };
     let home = if what == "start" {
         Home::new()
@@ -243,7 +249,7 @@ fn printed(arguments: &[String]) -> Option<String> {
                 password_file: "device-sign-in.txt",
             },
         }),
-        "room" => pages.room(&RoomView {
+        room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,
             devices: &home.entities_in("living"),
             states: &states,
@@ -261,9 +267,6 @@ fn printed(arguments: &[String]) -> Option<String> {
         "failed-entry" => pages.sign_in(Entry::Failed { name: "family" }),
         "no-cookie" => pages.sign_in(Entry::NoCookie { name: "family" }),
         "sign-out" => pages.sign_out(),
-        problem => {
-            let number: usize = problem.strip_prefix("problem-")?.parse().ok()?;
-            pages.problem(*Problem::ALL.get(number.checked_sub(1)?)?)
-        }
+        other => pages.problem(problem(other.strip_prefix("problem-")?)?),
     })
 }

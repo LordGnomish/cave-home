@@ -27,8 +27,8 @@ use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
 use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
-use hyper::header::HOST;
-use hyper::{Method, Request, StatusCode};
+use hyper::header::{ACCEPT, HOST};
+use hyper::{HeaderMap, Method, Request, StatusCode};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -52,8 +52,10 @@ struct Reader {
     /// How the pages look, with the name of the home.
     theme: Theme,
     cookies: Vec<Cookie>,
-    /// What the page for signing in has to say.
+    /// What the page has to say about the form before.
     message: Option<Message>,
+    /// Whether the browser shows the answer, and not the script of a page.
+    sees_the_answer: bool,
 }
 
 impl Site {
@@ -62,31 +64,41 @@ impl Site {
         let Some(host) = host(&request).map(str::to_owned) else {
             return answer::nothing(StatusCode::BAD_REQUEST);
         };
-        let lang = language::of_reader(request.headers());
+        let (path, headers) = (request.uri().path(), request.headers());
+        let lang = language::of_reader(headers);
+        let message = has_forms(path).then(|| Message::of(headers, path));
+        let message = message.flatten();
         let reader = Reader {
             lang,
             theme: self.theme(lang),
-            cookies: Cookie::of(request.headers()),
-            message: Message::of(request.headers()),
+            cookies: Cookie::of(headers),
+            message,
+            sees_the_answer: is_for_a_page(headers),
         };
-        let path = request.uri().path();
         match *request.method() {
             // hyper leaves out the body of an answer to `HEAD`.
-            Method::GET | Method::HEAD => match path {
-                serving::HOME => self.home(&reader, &host),
-                serving::SIGN_IN => self.entrance(&reader),
-                serving::SIGN_OUT => self.way_out(&reader),
-                serving::EVENTS => match Address::of_events(request.uri().query()) {
-                    Some(page) => self.events(reader, page, request.method() == Method::HEAD),
-                    None => reader.problem(Problem::NoPage),
-                },
-                path => match Address::of(path) {
-                    Some(Address::Device(id)) => self.device(&reader, &id),
-                    Some(Address::Room(id)) => self.room(&reader, &id),
-                    _ => serving::file(path)
-                        .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
-                },
-            },
+            Method::GET | Method::HEAD => {
+                let answer = match path {
+                    serving::HOME => self.home(&reader, &host),
+                    serving::SIGN_IN => self.entrance(&reader),
+                    serving::SIGN_OUT => self.way_out(&reader),
+                    serving::EVENTS => match Address::of_events(request.uri().query()) {
+                        Some(page) => self.events(reader, page, request.method() == Method::HEAD),
+                        None => reader.problem(Problem::NoPage),
+                    },
+                    path => match Address::of(path) {
+                        Some(Address::Device(id)) => self.device(&reader, &id),
+                        Some(Address::Room(id)) => self.room(&reader, &id),
+                        _ => serving::file(path)
+                            .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
+                    },
+                };
+                if message.is_none() {
+                    return answer;
+                }
+                // Whatever the answer is, that was the time to say it.
+                answer::with_cookie(answer, &Message::no_cookie(path))
+            }
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
                 serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
@@ -116,12 +128,9 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        let Some(message) = reader.message else {
-            let name = People::USER_NAME;
-            return reader.entrance(StatusCode::OK, Entry::First { name });
-        };
-        let page = reader.entrance(StatusCode::OK, message.entry());
-        answer::with_cookie(page, &Message::no_cookie())
+        let name = People::USER_NAME;
+        let entry = reader.message.and_then(Message::entry);
+        reader.entrance(StatusCode::OK, entry.unwrap_or(Entry::First { name }))
     }
 
     /// Who comes with these cookies, `None` if nobody is signed in with one of
@@ -194,20 +203,21 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
+        let path = page.path();
         if !self.origins.is_home(request.headers(), host) {
-            return reader.problem(Problem::OldPage);
+            return reader.refused(Problem::OldPage, &path);
         }
         let Some(form) = form(request, &[signed_in.cookie]).await else {
-            return reader.problem(Problem::OldPage);
+            return reader.refused(Problem::OldPage, &path);
         };
         match asked::carry_out(&self.home, &page, &form).await {
             Ok(done) => {
                 if done == Done::Named {
                     self.streams.home_has_changed();
                 }
-                device::back_to(&page)
+                answer::see_other(&path)
             }
-            Err(problem) => reader.problem(problem),
+            Err(problem) => reader.refused(problem, &path),
         }
     }
 
@@ -271,7 +281,25 @@ impl Reader {
             theme: &self.theme,
             lang: self.lang,
             form_token,
+            refused: match self.message {
+                Some(Message::Refused(problem)) => Some(problem),
+                _ => None,
+            },
         }
+    }
+
+    /// The answer to a form that has led to nothing because of `problem`: back
+    /// to the `page` it is from, which says so then, or for the script the page
+    /// about the problem ([`serving`](cave_home_portal::serving)).
+    fn refused(&self, problem: Problem, page: &str) -> Answer {
+        if !self.sees_the_answer {
+            return self.problem(problem);
+        }
+        let back = problem.place().map_or_else(
+            || answer::see_other(page),
+            |place| answer::see_other(&format!("{page}#{place}")),
+        );
+        answer::with_cookie(back, &Message::Refused(problem).cookie(page))
     }
 
     /// The page for signing in. Its form belongs to the cookie of the browser,
@@ -304,6 +332,24 @@ async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
     let token = form.field(field::TOKEN)?;
     let is_ours = cookies.iter().any(|cookie| cookie.is_token(token));
     is_ours.then_some(form)
+}
+
+/// Whether there is a page at `path` that somebody can come back to from a
+/// form.
+fn has_forms(path: &str) -> bool {
+    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path) || Address::of(path).is_some()
+}
+
+/// Whether a browser with these `headers` will show the answer. It asks for a
+/// page then, and for the script of one it asks for anything (WHATWG Fetch,
+/// "fetching", `Accept`).
+fn is_for_a_page(headers: &HeaderMap) -> bool {
+    let mut accepted = headers.get_all(ACCEPT).iter();
+    accepted.any(|types| {
+        types
+            .to_str()
+            .is_ok_and(|types| types.contains("text/html"))
+    })
 }
 
 /// The home that `request` is for, as the browser names it. Every request has
@@ -389,6 +435,7 @@ mod tests {
                     theme: site.theme(Lang::En),
                     cookies,
                     message: None,
+                    sees_the_answer: false,
                 };
                 site.events(reader, Address::Home, false).status()
             });

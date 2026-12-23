@@ -68,6 +68,10 @@ pub struct Pages<'a> {
     /// the page: it must not be anything that opens the home by itself, like
     /// the value of the cookie of a sign-in.
     pub form_token: &'a str,
+    /// Why the form this reader has just sent has led to nothing, if it has.
+    /// The page they are back on says it. That it says it once is for the
+    /// server to see to.
+    pub refused: Option<Problem>,
 }
 
 /// What the page of the home shows.
@@ -204,6 +208,27 @@ impl Problem {
             Self::Hub => (words::HUB_PROBLEM, words::HUB_PROBLEM_NEXT),
         }
     }
+
+    /// What to try next, for somebody who is back on the page of the form.
+    /// Nobody has to go anywhere from there: the page is a new one.
+    const fn next_here(self) -> Words {
+        match self {
+            Self::OldPage => words::OLD_PAGE_AGAIN,
+            Self::NoDevice => words::NO_DEVICE_AGAIN,
+            Self::NoRoom => words::OTHER_ROOM_NEXT,
+            other => other.words().1,
+        }
+    }
+
+    /// The id of the part of a page where somebody can put it right, if that is
+    /// not where they were.
+    #[must_use]
+    pub const fn place(self) -> Option<&'static str> {
+        match self {
+            Self::NoRoom | Self::RoomExists | Self::RoomWithoutName => Some(serving::NAMES),
+            _ => None,
+        }
+    }
 }
 
 /// The class of a section with a room.
@@ -286,10 +311,21 @@ impl Pages<'_> {
         });
         // The script puts a text into these two. A screen reader says what
         // changes in them, once it is done with what it is saying.
-        for (id, class) in [("spoken", "unseen"), ("notice", "notice")] {
-            let attributes = [("id", id), ("class", class), ("role", "status")];
-            body.text_in("div", &attributes, "");
-        }
+        let spoken = [("id", "spoken"), ("class", "unseen"), ("role", "status")];
+        body.text_in("div", &spoken, "");
+        let why = self.why();
+        let role = why.as_ref().map_or("status", |_| "alert");
+        let notice = [("id", "notice"), ("class", "notice"), ("role", role)];
+        body.text_in("div", &notice, &why.unwrap_or_default());
+    }
+
+    /// Why the form before has led to nothing ([`Pages::refused`]): what
+    /// somebody notices, and what to try next.
+    fn why(&self) -> Option<String> {
+        let problem = self.refused?;
+        let sentences = [problem.words().0, problem.next_here()];
+        let [what, next] = sentences.map(|words| words.text(self.lang));
+        Some(format!("{what}. {next}"))
     }
 
     /// The tile of one device, the way it is in the page of the home. `state`

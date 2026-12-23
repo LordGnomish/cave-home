@@ -81,7 +81,8 @@ async fn a_button_that_did_nothing_leads_back_to_its_page() -> TestResult {
         let answer = browser.submit(forms, &fields).await?;
         says_once(&mut browser, &answer, page, Problem::NotAll).await?;
     }
-    // One that comes from another page is no other.
+    // One that comes from another page does nothing either.
+    hub.report(&lamp, "on", json!({}))?;
     let fields = [
         ("entity", &*lamp),
         ("action", "turn_off"),

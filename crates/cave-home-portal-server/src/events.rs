@@ -104,6 +104,7 @@ impl Events {
             theme: &Theme::default_in(self.lang),
             lang: self.lang,
             form_token: &self.form_token,
+            refused: None,
         };
         match &self.page {
             Address::Home => self.tile_changed(&pages, id),
