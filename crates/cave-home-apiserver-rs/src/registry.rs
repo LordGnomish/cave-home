@@ -1066,4 +1066,264 @@ mod tests {
         );
         Ok(())
     }
+
+    // --- the end of the history, and of all objects ---------------------------
+
+    /// A pod called `name` with a note of so many letters.
+    fn noted(name: &str, letters: usize) -> Value {
+        let mut pod = pod("default", name);
+        pod.insert("note", Value::from("x".repeat(letters)));
+        pod
+    }
+
+    /// Room for three events of each kind, and for a good many bytes.
+    fn three_events() -> Registry {
+        Registry::with_limits(Limits {
+            events: 3,
+            ..Limits::default()
+        })
+    }
+
+    /// What a watch from `after` tells until it has nothing more to tell.
+    fn told(r: &Registry, after: u64) -> Result<Vec<(WatchEventKind, String)>> {
+        let mut position = r.watch_from(&pods(), after)?;
+        let mut told = Vec::new();
+        while let Some((kind, object)) = r.watch_next(&pods(), &mut position, |_| true)? {
+            told.push((kind, meta::read_meta(object).name));
+        }
+        Ok(told)
+    }
+
+    #[test]
+    fn the_history_of_a_kind_has_so_many_events_and_not_one_more() -> TestResult {
+        let mut r = three_events();
+        let services = GroupVersionResource::new("", "v1", "services");
+        r.create(&services, pod("default", "s"))?; // rv 1
+        for name in ["a", "b", "c", "d", "e"] {
+            r.create(&pods(), pod("default", name))?; // rv 2 to 6
+        }
+        let expired = |after| match r.watch_since(&pods(), after) {
+            Err(status) => Some((status.reason, status.code)),
+            Ok(_) => None,
+        };
+        // The events 4, 5 and 6 are there. Whoever has seen 3 misses nothing.
+        for after in [1, 2] {
+            assert_eq!(
+                expired(after),
+                Some((StatusReason::Expired, 410)),
+                "{after}"
+            );
+            assert_eq!(told(&r, after).map_err(|s| s.code), Err(410), "{after}");
+        }
+        for (after, events) in [(3, 3), (4, 2), (6, 0)] {
+            assert_eq!(r.watch_since(&pods(), after)?.len(), events, "{after}");
+            assert_eq!(told(&r, after)?.len(), events, "{after}");
+        }
+        // Each kind has a history of its own.
+        assert_eq!(r.watch_since(&services, 1)?.len(), 0);
+        assert_eq!(r.watch_since(&services, 0)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_history_of_a_kind_has_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (history, events) in [(3 * weight, 3), (3 * weight - 1, 2)] {
+            let mut r = Registry::with_limits(Limits {
+                history,
+                ..Limits::default()
+            });
+            for name in ["a", "b", "c", "d", "e"] {
+                r.create(&pods(), noted(name, 1000))?;
+            }
+            assert_eq!(r.history_weight(&pods()), events * weight);
+            assert_eq!(r.watch_since(&pods(), 5 - events as u64)?.len(), events);
+            assert!(r.watch_since(&pods(), 4 - events as u64).is_err());
+        }
+        Ok(())
+    }
+
+    /// What is made and deleted again leaves nothing behind but that.
+    #[test]
+    fn what_was_deleted_does_not_stay() -> TestResult {
+        let mut r = Registry::new();
+        let limits = Limits::default();
+        for number in 0..60 {
+            let name = format!("pod-{number}");
+            r.create(&pods(), noted(&name, 3_000_000))?;
+            r.delete(&pods(), "default", &name)?;
+        }
+        assert_eq!(r.weight(), 0);
+        let history = r.history_weight(&pods());
+        assert!(history <= limits.history, "{history}");
+        Ok(())
+    }
+
+    /// Whoever does not say from when hears what is there, as in Kubernetes
+    /// ("Get State and Start at Any"), however much has happened before.
+    #[test]
+    fn a_watch_from_the_beginning_tells_what_is_there() -> TestResult {
+        use WatchEventKind::{Added, Deleted, Modified};
+        let mut r = three_events();
+        for name in ["d", "c", "b", "a"] {
+            r.create(&pods(), pod("default", name))?;
+        }
+        r.delete(&pods(), "default", "c")?;
+        r.patch_merge(&pods(), "default", "d", &Value::object())?;
+        // In the order in which they have changed last.
+        let names: Vec<_> = r.watch_since(&pods(), 0)?;
+        let names: Vec<_> = names
+            .iter()
+            .map(|event| (event.kind, meta::read_meta(&event.object).name))
+            .collect();
+        let there = ["b", "a", "d"].map(|name| (Added, name.to_owned()));
+        assert_eq!(names, there);
+        assert_eq!(told(&r, 0)?, there);
+
+        // And then what happens, also in between.
+        let mut position = r.watch_from(&pods(), 0)?;
+        let next = |r: &Registry, position: &mut WatchPosition| {
+            let next = r.watch_next(&pods(), position, |_| true)?;
+            Ok::<_, Status>(next.map(|(kind, object)| (kind, meta::read_meta(object).name)))
+        };
+        assert_eq!(next(&r, &mut position)?, Some((Added, "b".into())));
+        r.delete(&pods(), "default", "a")?;
+        r.patch_merge(&pods(), "default", "d", &Value::object())?;
+        assert_eq!(next(&r, &mut position)?, Some((Deleted, "a".into())));
+        assert_eq!(next(&r, &mut position)?, Some((Modified, "d".into())));
+        assert_eq!(next(&r, &mut position)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_watch_that_was_left_behind_hears_that() -> TestResult {
+        let mut r = three_events();
+        r.create(&pods(), pod("default", "a"))?;
+        let mut left_behind = r.watch_from(&pods(), 1)?;
+        let mut goes_along = left_behind;
+        let mut is_about_others = left_behind;
+        for number in 0..10 {
+            r.create(&pods(), pod("default", &format!("pod-{number}")))?;
+            let next = r.watch_next(&pods(), &mut goes_along, |_| true)?;
+            assert!(next.is_some(), "{number}");
+            // What is about something else has been looked at as well.
+            let next = r.watch_next(&pods(), &mut is_about_others, |_| false)?;
+            assert_eq!(next, None);
+        }
+        let next = r.watch_next(&pods(), &mut left_behind, |_| true);
+        assert_eq!(next.map_err(|s| s.reason), Err(StatusReason::Expired));
+        Ok(())
+    }
+
+    /// The versions begin anew with every start of the home.
+    #[test]
+    fn a_version_from_before_the_start_is_not_known() -> TestResult {
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "a"))?;
+        assert!(r.watch_from(&pods(), 1).is_ok());
+        for known in [
+            r.watch_from(&pods(), 2).err(),
+            r.watch_since(&pods(), 2).err(),
+        ] {
+            assert_eq!(known.map(|s| s.code), Some(410));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn all_objects_together_have_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (objects, fits) in [(3 * weight, true), (3 * weight - 1, false)] {
+            let mut r = Registry::with_limits(Limits {
+                objects,
+                ..Limits::default()
+            });
+            let services = GroupVersionResource::new("", "v1", "services");
+            r.create(&pods(), noted("a", 1000))?;
+            r.create(&services, noted("b", 1000))?;
+            let version = r.resource_version();
+            let third = r.create(&pods(), noted("c", 1000));
+            assert_eq!(third.is_ok(), fits);
+            if let Err(status) = third {
+                assert_eq!(status.reason, StatusReason::InsufficientStorage);
+                assert_eq!(status.code, 507);
+                assert_eq!(r.resource_version(), version);
+                assert!(r.get(&pods(), "default", "c").is_err());
+                // There is room again when something is gone.
+                r.delete(&services, "default", "b")?;
+                r.create(&pods(), noted("c", 1000))?;
+            }
+            // What does not grow can change, and what grows cannot.
+            let longer = obj([("note", Value::from("x".repeat(3 * weight)))]);
+            let shorter = obj([("note", Value::from("x"))]);
+            let grown = r.patch_merge(&pods(), "default", "a", &longer);
+            assert_eq!(grown.map_err(|s| s.code), Err(507));
+            let mut grown = r.get(&pods(), "default", "a")?;
+            grown.insert("note", Value::from("x".repeat(3 * weight)));
+            assert_eq!(
+                r.update(&pods(), grown.clone()).map_err(|s| s.code),
+                Err(507)
+            );
+            grown.insert("status", Value::from("x".repeat(3 * weight)));
+            let status = r.update_status(&pods(), grown);
+            assert_eq!(status.map_err(|s| s.code), Err(507));
+            r.patch_merge(&pods(), "default", "a", &shorter)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_bytes_of_all_objects_are_counted_as_they_come_and_go() -> TestResult {
+        let mut r = Registry::new();
+        let sum = |r: &Registry| {
+            let there = r.list(&pods(), &ListOptions::default())?.items;
+            Ok::<usize, Status>(there.iter().map(Value::weight).sum())
+        };
+        r.create(&pods(), noted("a", 10))?;
+        r.create(&pods(), noted("b", 1000))?;
+        assert_eq!(r.weight(), sum(&r)?);
+        let long = obj([("note", Value::from("x".repeat(5000)))]);
+        r.patch_merge(&pods(), "default", "a", &long)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        let mut b = r.get(&pods(), "default", "b")?;
+        b.insert("status", Value::from("fine"));
+        b.insert("metadata", {
+            let mut meta = b.get("metadata").cloned().ok_or("no metadata")?;
+            meta.insert("finalizers", Value::Array(vec![Value::from("wait")]));
+            meta
+        });
+        let b = r.update(&pods(), b)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        r.update_status(&pods(), b)?;
+        assert_eq!(r.weight(), sum(&r)?);
+        // It waits for somebody, and is still there.
+        r.delete(&pods(), "default", "b")?;
+        assert_eq!(r.weight(), sum(&r)?);
+        r.delete(&pods(), "default", "a")?;
+        assert_eq!(r.weight(), sum(&r)?);
+        assert_eq!(r.weight_of(&pods(), "default", "b"), r.weight());
+        assert_eq!(r.weight_of(&pods(), "default", "a"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn one_object_has_so_many_bytes_and_not_one_more() -> TestResult {
+        let weight = Registry::new().create(&pods(), noted("a", 1000))?.weight();
+        for (object, code) in [(weight, None), (weight - 1, Some(413))] {
+            let mut r = Registry::with_limits(Limits {
+                object,
+                ..Limits::default()
+            });
+            let made = r.create(&pods(), noted("a", 1000));
+            assert_eq!(made.err().map(|s| s.code), code);
+            r.create(&pods(), noted("b", 0))?;
+            let long = obj([("note", Value::from("x".repeat(weight)))]);
+            let grown = r.patch_merge(&pods(), "default", "b", &long);
+            assert_eq!(
+                grown.map_err(|s| s.reason),
+                Err(StatusReason::RequestEntityTooLarge)
+            );
+        }
+        Ok(())
+    }
 }

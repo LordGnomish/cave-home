@@ -166,6 +166,10 @@ mod tests {
         assert_eq!(StatusReason::BadRequest.code(), 400);
         assert_eq!(StatusReason::MethodNotAllowed.code(), 405);
         assert_eq!(StatusReason::InternalError.code(), 500);
+        assert_eq!(StatusReason::Expired.code(), 410);
+        assert_eq!(StatusReason::Expired.as_str(), "Expired");
+        assert_eq!(StatusReason::RequestEntityTooLarge.code(), 413);
+        assert_eq!(StatusReason::InsufficientStorage.code(), 507);
     }
 
     #[test]

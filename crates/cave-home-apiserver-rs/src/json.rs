@@ -1104,4 +1104,91 @@ mod tests {
         );
         Ok(())
     }
+
+    // --- how much memory an object takes --------------------------------------
+
+    #[test]
+    fn the_weight_of_a_value_is_that_of_its_parts() -> TestResult {
+        let weight = |text: &str| Ok::<_, ParseError>(Value::parse(text)?.weight());
+        let nothing = weight("null")?;
+        assert_eq!(weight("true")?, nothing);
+        assert_eq!(weight("[]")?, nothing);
+        assert_eq!(weight("{}")?, nothing);
+        assert!(weight("\"\"")? >= nothing);
+        assert_eq!(weight("\"aaaa\"")? + 6, weight("\"aaaaaaaaaa\"")?);
+        // A number is short on its way and is a whole value here.
+        let (one, many) = (weight("[0]")?, weight(&format!("[0{}]", ",0".repeat(999)))?);
+        assert_eq!(many - one, 999 * nothing);
+        // An entry has a name, and a map has room for some of them at once.
+        assert!(weight(r#"{"a":0}"#)? > 11 * (nothing + size_of::<String>()));
+        assert!(weight(r#"[{"a":0},{"a":0}]"#)? > 2 * weight(r#"{"a":0}"#)?);
+        let entries = |count: usize| {
+            let entries = (0..count).map(|number| (format!("{number:04}"), Value::Null));
+            Value::Object(entries.collect()).weight()
+        };
+        assert!(entries(1000) >= 1000 * (nothing + size_of::<String>() + 4));
+        assert!(entries(1000) > entries(999));
+        Ok(())
+    }
+
+    /// What is too large is not made at all.
+    #[test]
+    fn an_object_is_read_up_to_a_weight_and_not_further() -> TestResult {
+        let many = (0..100).map(|number| format!(r#""k{number:03}":[{number}]"#));
+        let many = format!("{{{}}}", many.collect::<Vec<_>>().join(","));
+        for text in [
+            "0",
+            r#""text""#,
+            r#"[1,[2,{"a":"b","c":{"d":null}}],"e"]"#,
+            &many,
+        ] {
+            let value = Value::parse(text)?;
+            let weight = value.weight();
+            assert_eq!(Value::parse_within(text, weight)?, value, "{text}");
+            assert_eq!(
+                Value::parse_within(text, weight - 1),
+                Err(ParseError::TooLarge),
+                "{text}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A few letters are not to become hundreds in the answer.
+    #[test]
+    fn a_number_is_not_written_much_longer_than_it_was_sent() -> TestResult {
+        for (sent, written) in [
+            ("1e300", "1e300"),
+            ("-1.5e300", "-1.5e300"),
+            ("1e-300", "1e-300"),
+            ("1e22", "1e22"),
+        ] {
+            let value = Value::parse(sent)?;
+            assert_eq!(value.to_json_string(), written);
+            assert_eq!(Value::parse(written)?, value);
+        }
+        Ok(())
+    }
+
+    // --- the second reader ----------------------------------------------------
+
+    /// As `the_time_for_a_string_grows_like_its_length`.
+    #[test]
+    fn the_second_reader_takes_as_long_as_the_first() -> TestResult {
+        let text = "\u{fc}x\u{1f600}".repeat(200_000);
+        let begun = std::time::Instant::now();
+        let value = parse(&format!("\"{text}\\n{text}\""))?;
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+        assert_eq!(value, Value::from(format!("{text}\n{text}")));
+        Ok(())
+    }
+
+    #[test]
+    fn the_second_reader_goes_as_deep_as_the_first() {
+        let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
+        for (depth, is_read) in [(128, true), (129, false), (100_000, false)] {
+            assert_eq!(Value::parse(&nested(depth)).is_ok(), is_read, "{depth}");
+            assert_eq!(parse(&nested(depth)).is_ok(), is_read, "{depth}");
+        }
+    }
 }
