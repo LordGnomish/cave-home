@@ -1,0 +1,538 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The page of one device: how it is and since when, what can be set, and what
+//! else the same device measures or does.
+//!
+//! What can be set is for [`crate::control`] to say. All of it are forms, so
+//! that it works without a script. A slider has a button at each end that goes
+//! a step further, and another one that sends where the slider is. The script
+//! hides that one and sends by itself.
+
+use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
+use crate::area::{Area, Domain, Entity};
+use crate::control::{self, Control, Moves, Part};
+use crate::html::{Attribute, Markup};
+use crate::icon;
+use crate::label::{Lang, Phrase};
+use crate::moment::Moment;
+use crate::palette::Colour;
+use crate::serving::{Address, field};
+use crate::viewmodel::{self, EntityState};
+use crate::words::{self, Words};
+use std::collections::HashMap;
+
+/// What the page of one device shows.
+#[derive(Clone, Copy)]
+pub struct DeviceView<'a> {
+    /// The device, for its name, its kind and its room.
+    pub device: &'a Entity,
+    /// When its state has changed last.
+    pub changed: Option<Moment>,
+    /// What else belongs to the same device: the temperature next to the
+    /// motion.
+    pub others: &'a [Entity],
+    /// The state of each of them, by its id. One without a state is shown like
+    /// one that does not answer.
+    pub states: &'a HashMap<String, EntityState>,
+    /// The rooms of the home. The device can be brought to any of them.
+    pub rooms: &'a [Area],
+}
+
+/// The id of the part of the page that is about the device alone.
+const HERE: &str = "here";
+
+/// The id of its name.
+const NAME: &str = "device";
+
+/// For the script: the device is asked while a finger still moves, and not only
+/// when it lets go.
+const FOLLOWS: Attribute<'static> = ("data-follows", "yes");
+
+/// The colour the field for all others has when the light shows none.
+const NO_COLOUR: Colour = control::PLAIN_WHITE;
+
+/// Where the forms of a device go, and what each of them sends.
+struct Forms<'a> {
+    address: String,
+    device: &'a str,
+    token: &'a str,
+}
+
+impl Forms<'_> {
+    /// A form that asks for `word`. What it sends besides is in `content`.
+    fn form(
+        &self,
+        markup: &mut Markup,
+        attributes: &[Attribute<'_>],
+        word: &str,
+        content: impl FnOnce(&mut Markup),
+    ) {
+        let mut all = vec![("method", "post"), ("action", &*self.address)];
+        all.extend_from_slice(attributes);
+        markup.element("form", &all, |form| {
+            hidden(form, field::ENTITY, self.device);
+            hidden(form, field::ACTION, word);
+            hidden(form, field::TOKEN, self.token);
+            content(form);
+        });
+    }
+}
+
+/// A slider with a button at each end.
+struct Slider {
+    /// The word for it in a form, and its id.
+    word: &'static str,
+    label: Words,
+    /// Where it begins. All of them end at 100.
+    least: u8,
+    now: Option<u8>,
+    /// What it stands for now, in words.
+    says: Option<String>,
+    buttons: [Words; 2],
+    /// What the buttons move it to, `None` where nobody knows from where.
+    steps: [Option<u8>; 2],
+    /// What its ends mean, if that is not nothing and all.
+    ends: Option<[Words; 2]>,
+    follows: bool,
+}
+
+impl Pages<'_> {
+    /// The page of one device.
+    #[must_use]
+    pub fn device(&self, view: &DeviceView<'_>) -> String {
+        let DeviceView {
+            device,
+            changed,
+            others,
+            states,
+            rooms,
+        } = *view;
+        let address = Address::Device(device.id.clone());
+        let name = shown(&device.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+        let title = format!("{name} – {}", self.theme.brand);
+        let room = rooms
+            .iter()
+            .find(|room| device.area.as_deref() == Some(&*room.id));
+        self.document(&title, Some(&address), |body| {
+            self.ways_back(body, room);
+            body.element("main", &[], |main| {
+                let place = [
+                    ("id", HERE),
+                    ("data-entity", &*device.id),
+                    ("data-panel", "yes"),
+                    ("aria-labelledby", NAME),
+                ];
+                main.element("section", &place, |section| {
+                    self.panel_in(section, device, states.get(&device.id), changed);
+                });
+                if !others.is_empty() {
+                    let others = Section {
+                        id: "same-device".to_owned(),
+                        class: None,
+                        heading: words::SAME_DEVICE.text(self.lang),
+                        icon: None,
+                        room: None,
+                        devices: others.iter().collect(),
+                    };
+                    self.section(main, &others, states, &address);
+                }
+                let action = format!("{}#{HERE}", address.forms());
+                self.name_and_room(main, device, !others.is_empty(), rooms, &action);
+            });
+            self.below(body, &address);
+        })
+    }
+
+    /// The part of the page of `device` that is about the device alone, the way
+    /// it is in the page. `state` is as in [`DeviceView::states`].
+    #[must_use]
+    pub fn panel(
+        &self,
+        device: &Entity,
+        state: Option<&EntityState>,
+        changed: Option<Moment>,
+    ) -> String {
+        let mut markup = Markup::default();
+        self.panel_in(&mut markup, device, state, changed);
+        markup.finish()
+    }
+
+    fn panel_in(
+        &self,
+        markup: &mut Markup,
+        device: &Entity,
+        state: Option<&EntityState>,
+        changed: Option<Moment>,
+    ) {
+        let unknown = EntityState::unavailable();
+        let state = state.unwrap_or(&unknown);
+        let controls = control::controls(device.domain, state);
+        let address = Address::Device(device.id.clone());
+        let forms = Forms {
+            address: format!("{}#{HERE}", address.forms()),
+            device: &device.id,
+            token: self.form_token,
+        };
+        let tile = viewmodel::tile(device, state, self.lang);
+        markup.element("div", &[("class", "panel")], |panel| {
+            panel.element("div", &looks(device, state, &tile), |div| {
+                div.element("span", &[("class", "icon")], |span| {
+                    span.drawing(icon::drawing(&tile.icon, tile.active));
+                });
+                div.element("div", &[("class", "about")], |about| {
+                    let name = shown(&tile.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+                    about.text_in("h1", &[("id", NAME), ANY_DIRECTION], name);
+                    self.status(about, device, state, &tile);
+                    self.facts(about, state, &controls);
+                    if let Some(changed) = changed {
+                        let said = words::LAST_CHANGE.text(self.lang);
+                        let said = said.replace("{}", &changed.text(self.lang));
+                        about.text_in("p", &[("class", "hint")], &said);
+                    }
+                });
+                if let Some(Control::Move(part @ Part::Cover, moves)) = controls.first() {
+                    self.moves(div, &forms, *part, *moves);
+                }
+                if device.domain == Domain::Cover {
+                    // The button of its tile does not know what it can do.
+                    return;
+                }
+                for one in tile.actions.iter().map(|action| action.kind) {
+                    forms.form(div, &[], one.word(), |form| {
+                        let button = [("type", "submit")];
+                        form.text_in("button", &button, one.caption(self.lang));
+                    });
+                }
+            });
+            for control in &controls {
+                self.control(panel, &forms, control, &controls);
+            }
+        });
+    }
+
+    /// How bright a light is and in which colour, or how far a blind is open.
+    fn facts(&self, about: &mut Markup, state: &EntityState, controls: &[Control]) {
+        let percent = |now: u8| in_percent(self.lang).replace("{}", &now.to_string());
+        let mut spot = None;
+        let mut facts = Vec::new();
+        for control in controls {
+            match control {
+                Control::Brightness(Some(now))
+                | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
+                Control::White(Some(_)) => {
+                    let kelvin = state.number("color_temp_kelvin").map(control::white);
+                    facts.extend(kelvin.map(|white| white.text(self.lang).to_owned()));
+                }
+                Control::Colour(Some(now)) => {
+                    spot = Some(*now);
+                    facts.push(control::name(*now).text(self.lang).to_owned());
+                }
+                _ => {}
+            }
+        }
+        if facts.is_empty() {
+            return;
+        }
+        about.element("p", &[("class", "facts")], |p| {
+            if let Some(colour) = spot {
+                p.spot(colour);
+            }
+            p.text(&facts.join(" · "));
+        });
+    }
+
+    /// Something that can be set. `all` are the controls it is one of.
+    fn control(&self, panel: &mut Markup, forms: &Forms<'_>, control: &Control, all: &[Control]) {
+        let percent = |now: u8| in_percent(self.lang).replace("{}", &now.to_string());
+        let buttons_of = |of: Part| {
+            all.iter().find_map(|control| match control {
+                Control::Move(part, moves) if *part == of => Some(*moves),
+                _ => None,
+            })
+        };
+        let near = |now: Option<u8>, least: u8| {
+            now.map_or([None; 2], |now| control::steps(now, least).map(Some))
+        };
+        match control {
+            Control::Brightness(now) => {
+                let off = Phrase::Off.text(self.lang);
+                let slider = Slider {
+                    word: control::BRIGHTNESS,
+                    label: words::BRIGHTNESS,
+                    least: 1,
+                    now: *now,
+                    says: Some(now.map_or_else(|| off.to_owned(), percent)),
+                    buttons: [words::DARKER, words::BRIGHTER],
+                    // A light that is off can still become brighter.
+                    steps: now.map_or([None, Some(10)], |_| near(*now, 1)),
+                    ends: None,
+                    follows: true,
+                };
+                self.slider(panel, forms, &slider, None);
+            }
+            Control::White(now) => {
+                let slider = Slider {
+                    word: control::WHITE,
+                    label: words::WHITE_LIGHT,
+                    least: 0,
+                    now: *now,
+                    says: None,
+                    buttons: [words::WARMER, words::COLDER],
+                    steps: near(*now, 0),
+                    ends: Some([words::WARM, words::COLD]),
+                    follows: true,
+                };
+                self.slider(panel, forms, &slider, None);
+            }
+            Control::Position(part, now) => {
+                let slider = Slider {
+                    word: part.position(),
+                    label: match part {
+                        Part::Cover => words::HOW_FAR_OPEN,
+                        Part::Slats => words::SLATS,
+                    },
+                    least: 0,
+                    now: *now,
+                    says: now.map(percent),
+                    buttons: [words::CLOSE_A_LITTLE, words::OPEN_A_LITTLE],
+                    steps: near(*now, 0),
+                    ends: None,
+                    // A motor that gets a new end three times a second would
+                    // start anew each time.
+                    follows: false,
+                };
+                let moves = buttons_of(*part).filter(|_| *part == Part::Slats);
+                self.slider(panel, forms, &slider, moves);
+            }
+            Control::Move(Part::Slats, moves) => {
+                // With a slider they are below that.
+                let is_a_slider = |one: &Control| matches!(one, Control::Position(Part::Slats, _));
+                if !all.iter().any(is_a_slider) {
+                    panel.element("div", &[("class", "control")], |control| {
+                        control.text_in("p", &[("class", "label")], self.says(words::SLATS));
+                        self.moves(control, forms, Part::Slats, *moves);
+                    });
+                }
+            }
+            // It is with the name of the device.
+            Control::Move(Part::Cover, _) => {}
+            Control::Colour(now) => {
+                let has_whites = all.iter().any(|one| matches!(one, Control::White(_)));
+                self.colours(panel, forms, *now, !has_whites);
+            }
+            Control::Effect { now, all } => self.effects(panel, forms, now.as_deref(), all),
+        }
+    }
+
+    const fn says(&self, words: Words) -> &'static str {
+        words.text(self.lang)
+    }
+
+    /// A slider, and below it the buttons for the same, if there are any.
+    fn slider(&self, panel: &mut Markup, forms: &Forms<'_>, slider: &Slider, moves: Option<Moves>) {
+        let mut attributes = vec![("class", "control")];
+        if slider.ends.is_none() {
+            attributes.push(("data-says", in_percent(self.lang)));
+        }
+        panel.element("div", &attributes, |control| {
+            control.element(
+                "label",
+                &[("class", "label"), ("for", slider.word)],
+                |label| {
+                    label.text(self.says(slider.label));
+                    if let Some([first, last]) = slider.ends {
+                        let ends = [first, last].map(|end| self.says(end));
+                        let ends = format!(" (0: {}, 100: {})", ends[0], ends[1]);
+                        label.text_in("span", &[("class", "unseen")], &ends);
+                    }
+                },
+            );
+            if slider.ends.is_none() {
+                // For the eye. The slider says it itself.
+                let level = [("class", "level"), ("aria-hidden", "true")];
+                let says = slider.says.as_deref().unwrap_or_default();
+                control.text_in("span", &level, says);
+            }
+            control.element("div", &[("class", "slider")], |row| {
+                self.step(row, forms, slider, 0);
+                forms.form(row, &[("class", "slide")], slider.word, |form| {
+                    let (least, now) = (slider.least, slider.now.unwrap_or(slider.least));
+                    let (least, now) = (least.to_string(), now.to_string());
+                    let mut input = vec![
+                        ("type", "range"),
+                        ("id", slider.word),
+                        ("name", field::VALUE),
+                        ("min", &*least),
+                        ("max", "100"),
+                        ("value", &*now),
+                    ];
+                    if slider.word == control::WHITE {
+                        input.push(("class", "white"));
+                    }
+                    if slider.follows {
+                        input.push(FOLLOWS);
+                    }
+                    if slider.now.is_none() && slider.says.is_none() {
+                        input.push(("data-unknown", "yes"));
+                    }
+                    if let Some(says) = &slider.says {
+                        input.push(("aria-valuetext", says));
+                    }
+                    form.void("input", &input);
+                    self.set(form, slider.label);
+                });
+                self.step(row, forms, slider, 1);
+            });
+            if let Some(ends) = slider.ends {
+                control.element("p", &[("class", "ends"), ("aria-hidden", "true")], |p| {
+                    for end in ends {
+                        p.text_in("span", &[], self.says(end));
+                    }
+                });
+            }
+            if let Some(moves) = moves {
+                self.moves(control, forms, Part::Slats, moves);
+            }
+        });
+    }
+
+    /// The button at one end of a slider: 0 is the left one.
+    fn step(&self, row: &mut Markup, forms: &Forms<'_>, slider: &Slider, end: usize) {
+        let to = slider.steps[end];
+        let value = to.or(slider.now).unwrap_or(slider.least).to_string();
+        let by = ["-10", "10"][end];
+        let attributes = [("class", "step"), ("data-step", by)];
+        forms.form(row, &attributes, slider.word, |form| {
+            hidden(form, field::VALUE, &value);
+            let mut button = vec![("type", "submit")];
+            if to.is_none() {
+                button.push(("disabled", ""));
+            } else if to == slider.now {
+                // It goes no further. The button keeps the focus.
+                button.push(("aria-disabled", "true"));
+            }
+            form.element("button", &button, |button| {
+                button.drawing(icon::drawing(["minus", "plus"][end], false));
+                let says = self.says(slider.buttons[end]);
+                button.text_in("span", &[("class", "unseen")], says);
+            });
+        });
+    }
+
+    /// The button that sends what a slider, a field or a list is at.
+    fn set(&self, form: &mut Markup, what: Words) {
+        let button = [("type", "submit"), ("class", "set")];
+        form.element("button", &button, |button| {
+            button.text(self.says(words::SET));
+            let what = format!(": {}", self.says(what));
+            button.text_in("span", &[("class", "unseen")], &what);
+        });
+    }
+
+    /// The buttons that open, stop and close a part of a cover.
+    fn moves(&self, markup: &mut Markup, forms: &Forms<'_>, part: Part, moves: Moves) {
+        let captions = [
+            Phrase::ActionOpen.text(self.lang),
+            self.says(words::STOP),
+            Phrase::ActionClose.text(self.lang),
+        ];
+        let can = [moves.open, moves.stop, moves.close];
+        markup.element("div", &[("class", "moves")], |div| {
+            for ((word, caption), can) in part.moves().into_iter().zip(captions).zip(can) {
+                let Some(can) = can else {
+                    continue;
+                };
+                forms.form(div, &[], word, |form| {
+                    let mut button = vec![("type", "submit")];
+                    if !can {
+                        button.push(("aria-disabled", "true"));
+                    }
+                    form.element("button", &button, |button| {
+                        button.text(caption);
+                        if part == Part::Slats {
+                            let of = format!(": {}", self.says(words::SLATS));
+                            button.text_in("span", &[("class", "unseen")], &of);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// The colours, and a field for all others.
+    fn colours(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<Colour>, has_white: bool) {
+        const LABEL: &str = "colours";
+        let white = has_white.then_some((words::PLAIN_WHITE, control::PLAIN_WHITE));
+        let attributes = [
+            ("class", "control"),
+            ("role", "group"),
+            ("aria-labelledby", LABEL),
+        ];
+        panel.element("div", &attributes, |group| {
+            let label = [("class", "label"), ("id", LABEL)];
+            group.text_in("p", &label, self.says(words::COLOUR));
+            group.element("div", &[("class", "colours")], |colours| {
+                for (name, colour) in white.into_iter().chain(control::COLOURS) {
+                    forms.form(colours, &[], control::COLOUR, |form| {
+                        hidden(form, field::VALUE, &colour.to_string());
+                        form.element("button", &[("type", "submit")], |button| {
+                            button.spot(colour);
+                            button.text_in("span", &[], self.says(name));
+                        });
+                    });
+                }
+            });
+            forms.form(group, &[("class", "other")], control::COLOUR, |form| {
+                let label = [("for", control::COLOUR)];
+                form.text_in("label", &label, self.says(words::OTHER_COLOUR));
+                let now = now.unwrap_or(NO_COLOUR).to_string();
+                let input = [
+                    ("type", "color"),
+                    ("id", control::COLOUR),
+                    ("name", field::VALUE),
+                    ("value", &*now),
+                    FOLLOWS,
+                ];
+                form.void("input", &input);
+                self.set(form, words::OTHER_COLOUR);
+            });
+        });
+    }
+
+    /// The effects of a light, by the names it has for them.
+    fn effects(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<&str>, all: &[String]) {
+        forms.form(panel, &[("class", "control")], control::EFFECT, |form| {
+            let label = [("class", "label"), ("for", control::EFFECT)];
+            form.text_in("label", &label, self.says(words::EFFECT));
+            let select = [
+                ("id", control::EFFECT),
+                ("name", field::VALUE),
+                ("required", ""),
+            ];
+            form.element("select", &select, |select| {
+                if now.is_none() {
+                    let none = [("value", ""), ("selected", ""), ("disabled", "")];
+                    select.text_in("option", &none, self.says(words::CHOOSE_EFFECT));
+                }
+                for effect in all {
+                    let mut option = vec![("value", &**effect), ANY_DIRECTION];
+                    if now == Some(effect) {
+                        option.push(("selected", ""));
+                    }
+                    select.text_in("option", &option, effect);
+                }
+            });
+            self.set(form, words::EFFECT);
+        });
+    }
+}
+
+/// A number in percent. The sign is where the language has it, and `{}` where
+/// the number is.
+const fn in_percent(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "{}%",
+        // A space that does not end a line.
+        Lang::De => "{}\u{a0}%",
+        Lang::Tr => "%{}",
+    }
+}

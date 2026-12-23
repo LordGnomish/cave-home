@@ -2,9 +2,12 @@
 
 ## Status
 
-**Accepted** — 2026-05-31. Phase-1 ships the **native-API wire codec**
-(`cave-home-esphome`); the transport, encryption and message bodies are
-Phase-1b / Phase-2.
+**Accepted** — 2026-05-31. Phase-1 shipped the **native-API wire codec**
+(`cave-home-esphome`), and what is below describes that. Since 2026-12-23 the
+transport, the encryption, the message bodies and the adapter for the home are
+there as well, and `cave-home run` starts it from the section `esphome:`
+(`docs/devices/esphome.md`). What is still missing is in
+`parity.manifest.toml`.
 
 ## Context
 
