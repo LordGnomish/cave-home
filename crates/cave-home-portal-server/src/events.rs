@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What an open page is sent (`cave_home_portal::live`).
 //!
-//! hyper asks for the next event when the browser has taken enough of those
-//! before. The tile is made only then, so it is never older than that.
+//! hyper asks for the next event when there is room for it on the way to the
+//! browser, which is not much (`crate::socket`). The tile is made only then, so
+//! what a page hears is never older than those few that are on their way.
 
 use crate::streams::{Next, Stream};
 use crate::view::{self, Places};

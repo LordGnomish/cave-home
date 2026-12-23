@@ -373,8 +373,8 @@ mod tests {
         Ok(())
     }
 
-    /// Nobody tells the hub that a phone has left. Its stream ends when it has
-    /// not taken an event for so long.
+    /// This browser is there and does not read. When one has left without a word
+    /// it is the system that notices, after as long (`crate::socket`).
     #[tokio::test(start_paused = true)]
     async fn a_page_that_does_not_read_loses_its_stream() -> TestResult {
         let hub = Hub::new()?;

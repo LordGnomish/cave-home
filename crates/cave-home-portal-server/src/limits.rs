@@ -40,11 +40,14 @@ pub const LARGEST_HEAD: usize = 16 * 1024;
 /// takes a few milliseconds.
 pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 
-/// How long an answer, or an event, may take to leave the hub. Then the
-/// connection is closed.
+/// How long an answer, or an event, may take to leave the hub: the system has
+/// to take all of it, and the browser has to acknowledge what the system has
+/// sent (`crate::socket`). Then the connection is closed.
 ///
-/// The page of a home with 200 devices has 195 KB. At 7 KB a second, which is a
-/// phone at the edge of its network, it is there in time.
+/// The page of a home with 200 lamps has 160 KB. At 7 KB a second, which is a
+/// phone at the edge of its network, it is there after 23 seconds. The script
+/// of the page waits for it as long as this (cave-home-portal,
+/// `assets/portal.js`).
 pub const TIME_FOR_AN_ANSWER: Duration = Duration::from_secs(30);
 
 /// How long the hub waits for a browser to be done when the hub has answered
@@ -88,9 +91,10 @@ pub const STREAMS: usize = 48;
 /// The devices that wait to be told to one page. With one more the page is
 /// told to load itself again.
 ///
-/// The events for so many devices have 28 KB, as much as the page of a home with
-/// 26 devices. A page with more of them waiting does not keep up, and loading
-/// it once brings everything. Few scenes have as many lamps.
+/// The events for so many lamps have 28 KB, as much as the page of a home with
+/// 33 of them. In a larger home the page is larger than that, but it is loaded
+/// once and has everything in it, however much more happens until then. Few
+/// scenes have as many lamps.
 pub const WAITING_DEVICES: usize = 32;
 
 /// Browsers that are signed in at once. One more ends the session that was
@@ -110,7 +114,7 @@ pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// when a session ends.
 pub const LONGEST_COOKIE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 
-/// How often a wrong name or password is looked at.
+/// How often a wrong password is looked at.
 pub struct Pace {
     /// So many wrong tries make nobody wait.
     pub free: u32,

@@ -6,8 +6,8 @@
 //! does then comes to the page as every other change does.
 //!
 //! What a form asks for is only done if the tile of the device has the button
-//! at this moment. So a page that is a day old cannot unlock a door that was
-//! locked since.
+//! at this moment. So a button on an old page does nothing when the device is
+//! as wanted already.
 
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::view;
