@@ -415,11 +415,13 @@ impl Pages<'_> {
                     if slider.follows {
                         input.push(FOLLOWS);
                     }
-                    if slider.now.is_none() && slider.says.is_none() {
-                        input.push(("data-unknown", "yes"));
-                    }
                     if let Some(says) = &slider.says {
                         input.push(("aria-valuetext", says));
+                    } else if slider.now.is_none() {
+                        // The handle stands somewhere. Where that is says
+                        // nothing about the device.
+                        input.push(("data-unknown", "yes"));
+                        input.push(("aria-valuetext", self.says(words::UNKNOWN)));
                     }
                     form.void("input", &input);
                     self.set(form, slider.label);
