@@ -424,8 +424,8 @@ async fn say(
     topic: &str,
     payload: &'static str,
 ) -> Result<Accepted, TestError> {
-    let published = publisher.publish(topic, payload, QoS::AtLeastOnce);
-    Ok(within("a publication", published).await??)
+    let outcome = publisher.publish(topic, payload, QoS::AtLeastOnce);
+    Ok(within("a publication", outcome).await??)
 }
 
 // ---- what the client hears -------------------------------------------------------------
@@ -456,6 +456,24 @@ async fn a_local_client_hears_what_devices_publish() -> TestResult {
             "{version:?}"
         );
     }
+    Ok(())
+}
+
+/// The properties of a 5.0 message (§3.3.2.3) are left out. Nothing else is.
+#[tokio::test]
+async fn a_message_with_properties_arrives_without_them() -> TestResult {
+    let home = Served::open().await?;
+    let mut hub = home.hub(&["t"]).await?;
+    let mut meter = home.device(Version::V5, &Hello::new("meter")).await?;
+    // Packet identifier 7; the Payload Format Indicator (0x01) and a User
+    // Property (0x26), nine bytes together.
+    let mut body = field(b"t");
+    body.extend_from_slice(&[0x00, 0x07, 0x09, 0x01, 0x01]);
+    body.extend_from_slice(&[0x26, 0x00, 0x01, b'a', 0x00, 0x01, b'b']);
+    body.extend_from_slice(b"21.5");
+    meter.send(&packet(0x32, &body)).await?;
+    meter.expect_first(0x40).await?;
+    assert_eq!(hub.all(), [live("t", b"21.5")]);
     Ok(())
 }
 
@@ -633,8 +651,8 @@ async fn devices_get_what_a_local_client_publishes() -> TestResult {
         // The packets of a server that has sent this device no other
         // message above QoS 0: their identifiers are 1 and 2.
         for (qos, number) in EVERY_QOS {
-            let published = publisher.publish("cmnd/lamp/POWER", "TOGGLE", qos);
-            assert_eq!(published.await?, Accepted::ForSubscribers);
+            let outcome = publisher.publish("cmnd/lamp/POWER", "TOGGLE", qos);
+            assert_eq!(outcome.await?, Accepted::ForSubscribers);
             let id = u16::from(number);
             let expected = version.publish("cmnd/lamp/POWER", b"TOGGLE", number, false, id);
             lamp.expect(&expected).await?;
@@ -865,8 +883,8 @@ async fn a_slow_client_hears_the_last_word_of_every_device() -> TestResult {
         }
     }
     for reading in 0..READINGS {
-        let published = devices.publish("tele/meter/SENSOR", reading.to_string(), QoS::AtMostOnce);
-        published.await?;
+        let outcome = devices.publish("tele/meter/SENSOR", reading.to_string(), QoS::AtMostOnce);
+        outcome.await?;
     }
 
     let received = hub.all();
@@ -884,6 +902,39 @@ async fn a_slow_client_hears_the_last_word_of_every_device() -> TestResult {
         u64::try_from(received.len())? + missed,
         u64::try_from(2 * LAMPS + READINGS)?
     );
+    Ok(())
+}
+
+/// The retained messages of a subscription arrive all at once. What does not
+/// fit is missing and counted like everything else, and can be asked for in
+/// smaller portions.
+#[tokio::test]
+async fn retained_messages_that_do_not_fit_can_be_asked_for_again() -> TestResult {
+    const LAMPS: usize = 100;
+    let server = Server::new(open_broker()).with_max_queued_bytes(64 * 1024);
+    let home = Served::start(server).await?;
+    let others = home.local("others").await?;
+    let devices = others.publisher();
+    let state = "x".repeat(1024);
+    for lamp in 0..LAMPS {
+        let topic = format!("tele/lamp-{lamp}/STATE");
+        let kept = devices.publish_retained(&topic, state.clone(), QoS::AtLeastOnce);
+        assert_eq!(kept.await?, Accepted::NoSubscribers);
+    }
+
+    let mut hub = home.hub(&["tele/#"]).await?;
+    let received = hub.all();
+    let missed: u64 = received.iter().map(|message| message.missed).sum();
+    assert!(missed > 0);
+    assert_eq!(
+        u64::try_from(received.len())? + missed,
+        u64::try_from(LAMPS)?
+    );
+    for lamp in 0..LAMPS {
+        let topic = format!("tele/lamp-{lamp}/STATE");
+        hub.subscribe(&topic).await?;
+        assert_eq!(hub.all(), [stored(&topic, state.as_bytes())]);
+    }
     Ok(())
 }
 
@@ -913,8 +964,8 @@ async fn topics_and_filters_that_are_not_valid_are_refused() -> TestResult {
     Ok(())
 }
 
-/// A message that the server would not take from a device it does not take
-/// from the process either: devices could not read it.
+/// What is too large from a device is too large from the process as well, to
+/// the byte.
 #[tokio::test]
 async fn a_message_above_the_maximum_packet_size_is_refused() -> TestResult {
     let server = Server::new(open_broker()).with_max_packet_size(200);
@@ -995,27 +1046,26 @@ async fn a_stop_hands_out_what_waits_and_then_ends_the_client() -> TestResult {
     let home = Served::open().await?;
     let mut hub = home.hub(&["#"]).await?;
     let publisher = hub.publisher();
-    let mut lamps = Vec::new();
-    for (version, client_id) in [(Version::V5, "lamp-1"), (Version::V311, "lamp-2")] {
-        let mut lamp = home.device(version, &Hello::with_will(client_id)).await?;
-        lamp.publish("stat/lamp/POWER", b"ON", 1, false).await?;
-        lamps.push(lamp);
-    }
+    let mut lamp = home.device(Version::V5, &Hello::with_will("lamp")).await?;
+    lamp.publish("stat/lamp/POWER", b"ON", 1, false).await?;
+    let mut plug = home
+        .device(Version::V311, &Hello::with_will("plug"))
+        .await?;
+    plug.publish("stat/plug/POWER", b"ON", 1, false).await?;
 
     within("the stop", home.server.stop()).await?;
 
-    // What the lamps said, and then the end. Their Wills are not among it:
-    // the lamps are well, it is the home that goes.
-    let on = || live("stat/lamp/POWER", b"ON");
-    assert_eq!(hub.hear().await?, on());
-    assert_eq!(hub.hear().await?, on());
+    // What the devices said, and then the end. Their Wills are not among
+    // it: the devices are well, it is the home that goes.
+    assert_eq!(hub.hear().await?, live("stat/lamp/POWER", b"ON"));
+    assert_eq!(hub.hear().await?, live("stat/plug/POWER", b"ON"));
     assert_eq!(within("the end", hub.next()).await?, None);
     assert_eq!(within("the end", hub.next()).await?, None);
 
     // Nothing can be done with it any more, and there will be no other.
     let closed = LocalClientError::Closed;
-    let published = publisher.publish("t", "1", QoS::AtMostOnce).await;
-    assert_eq!(published, Err(closed));
+    let outcome = publisher.publish("t", "1", QoS::AtMostOnce).await;
+    assert_eq!(outcome, Err(closed));
     let retained = publisher.publish_retained("t", "1", QoS::AtMostOnce).await;
     assert_eq!(retained, Err(closed));
     assert_eq!(hub.subscribe("t").await, Err(closed));
@@ -1054,15 +1104,15 @@ async fn a_client_that_is_dropped_is_gone_at_once() -> TestResult {
     let nobody = say(&portal.publisher(), "stat/lamp/POWER", "ON").await?;
     assert_eq!(nobody, Accepted::NoSubscribers);
     // ... a publisher does not keep it ...
-    let published = publisher.publish("t", "1", QoS::AtMostOnce).await;
-    assert_eq!(published, Err(LocalClientError::Closed));
+    let outcome = publisher.publish("t", "1", QoS::AtMostOnce).await;
+    assert_eq!(outcome, Err(LocalClientError::Closed));
     // ... and its name is free, for a client that starts with nothing.
     let mut hub = home.hub(&[]).await?;
     say(&portal.publisher(), "stat/lamp/POWER", "ON").await?;
     assert!(hub.is_empty());
     // The old publisher does not speak for the new client.
-    let published = publisher.publish("t", "1", QoS::AtMostOnce).await;
-    assert_eq!(published, Err(LocalClientError::Closed));
+    let outcome = publisher.publish("t", "1", QoS::AtMostOnce).await;
+    assert_eq!(outcome, Err(LocalClientError::Closed));
     Ok(())
 }
 
@@ -1073,8 +1123,8 @@ async fn a_client_that_is_closed_can_still_take_what_had_arrived() -> TestResult
     let publisher = hub.publisher();
     say(&publisher, "stat/lamp/POWER", "ON").await?;
     hub.close().await;
-    let published = publisher.publish("stat/lamp/POWER", "OFF", QoS::AtMostOnce);
-    assert_eq!(published.await, Err(LocalClientError::Closed));
+    let outcome = publisher.publish("stat/lamp/POWER", "OFF", QoS::AtMostOnce);
+    assert_eq!(outcome.await, Err(LocalClientError::Closed));
     // Another client can have the name now, and is not the same.
     let mut next = home.hub(&["stat/#"]).await?;
     say(&next.publisher(), "stat/lamp/POWER", "OFF").await?;
@@ -1087,6 +1137,55 @@ async fn a_client_that_is_closed_can_still_take_what_had_arrived() -> TestResult
     say(&next.publisher(), "stat/lamp/POWER", "ON").await?;
     assert_eq!(next.all(), [live("stat/lamp/POWER", b"ON")]);
     Ok(())
+}
+
+/// Clients come and go on four threads while messages arrive for all of
+/// them. Each hears its own messages and nothing of the one before it, and a
+/// name is free as soon as its client has been dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clients_come_and_go_while_the_broker_is_busy() -> TestResult {
+    const ROUNDS: usize = 200;
+    let server = Arc::new(Server::new(open_broker()));
+    let noise = server.local_client("noise").await?;
+    let publisher = noise.publisher();
+    let talking = tokio::spawn(async move {
+        while publisher
+            .publish("noise", "x", QoS::AtMostOnce)
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    });
+    let mut tasks = Vec::new();
+    for task in 0..4 {
+        let server = server.clone();
+        tasks.push(tokio::spawn(async move {
+            let name = format!("client-{task}");
+            for round in 0..ROUNDS {
+                let mut client = server.local_client(&name).await?;
+                client.subscribe("noise").await?;
+                client.subscribe(&name).await?;
+                let publisher = client.publisher();
+                let said = publisher.publish(&name, round.to_string(), QoS::AtMostOnce);
+                assert_eq!(said.await?, Accepted::ForSubscribers);
+                loop {
+                    let message = client.hear().await?;
+                    if message.topic == name {
+                        assert_eq!(message.payload, round.to_string());
+                        break;
+                    }
+                }
+            }
+            Ok::<(), TestError>(())
+        }));
+    }
+    for task in tasks {
+        within("a task whose clients come and go", task).await???;
+    }
+    noise.close().await;
+    within("the end of the noise", talking).await??;
+    within("the stop", server.stop()).await
 }
 
 #[tokio::test]

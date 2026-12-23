@@ -31,12 +31,17 @@
 //! A listener goes on after an error of `accept` that passes, and ends when
 //! its listening socket cannot be used ([`accept`]).
 //!
+//! The program the server runs in has clients of its own ([`LocalClient`]).
+//! In the registry such a client stands where a connection would, with a
+//! mailbox ([`mailbox`]) in the place of a writer. It has neither a
+//! connection nor a task.
+//!
 //! [`Server::stop`] ends all of it: the listeners, the connections and
-//! their tasks.
+//! their tasks, and the clients inside the process.
 
 mod accept;
 pub mod frame;
-#[cfg(test)]
+mod local;
 mod mailbox;
 mod outbox;
 pub mod tls;
@@ -52,7 +57,11 @@ use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use accept::next_connection;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
-use outbox::{Outbox, outbox};
+use local::Departed;
+pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
+pub use mailbox::Message;
+use mailbox::Slot;
+use outbox::{Full, Outbox, outbox};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
@@ -60,7 +69,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, MutexGuard, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
@@ -78,7 +87,8 @@ enum ConnMsg {
 /// What a network connection holds once the broker has accepted its CONNECT:
 /// the client identifier it speaks for, the number that tells it from every
 /// other connection that has been, or will be, registered under that
-/// identifier, and the Keep Alive of the CONNECT.
+/// identifier, and the Keep Alive of the CONNECT. A client inside the
+/// process holds one as well, without a Keep Alive.
 struct Registration {
     client_id: String,
     conn_id: u64,
@@ -118,13 +128,42 @@ impl KeepAlive {
     }
 }
 
-/// The network connection registered under a client identifier.
+/// Where the packets go that the broker addresses to a client.
+enum Destination {
+    /// To the writer of its network connection.
+    Connection(Outbox),
+    /// Into the mailbox of a client inside the process ([`local`]).
+    Mailbox(Slot),
+}
+
+/// The network connection registered under a client identifier, or the
+/// client inside the process that has it.
 struct Registered {
     conn_id: u64,
-    outbox: Outbox,
+    destination: Destination,
 }
 
 impl Registered {
+    /// Hand over a packet the broker addresses to the client.
+    ///
+    /// A mailbox takes messages, and every one of them. The other packets
+    /// for a client inside the process are the answers to its requests; it
+    /// has them already ([`State::request`]).
+    ///
+    /// # Errors
+    /// [`Full`] when the packet does not fit into the queue of the
+    /// connection ([`Outbox::send`]).
+    fn send(&self, packet: PacketV5) -> Result<(), Full> {
+        match (&self.destination, packet) {
+            (Destination::Connection(outbox), packet) => outbox.send(packet),
+            (Destination::Mailbox(slot), PacketV5::Publish(message)) => {
+                slot.post(message);
+                Ok(())
+            }
+            (Destination::Mailbox(_), _) => Ok(()),
+        }
+    }
+
     /// Have the broker's side of the connection closed by its writer, after
     /// everything that is already queued for it. A 5.0 client is first sent
     /// DISCONNECT with `reason` (5.0 §3.14, `[MQTT-4.13.2-1]`); 3.1.1 has no
@@ -133,20 +172,28 @@ impl Registered {
     /// reading and gives the writer a limited time
     /// ([`Server::with_close_timeout`]). A DISCONNECT that does not fit
     /// into the queue is left out.
+    ///
+    /// For a client inside the process there is nothing to do: its mailbox
+    /// hands out what is in it and then ends, as soon as the slot is gone,
+    /// which goes together with the entry in the registry.
     fn close(&self, reason: ReasonCode) {
+        let Destination::Connection(outbox) = &self.destination else {
+            return;
+        };
         let disconnect = PacketV5::Disconnect(DisconnectV5 {
             reason_code: reason,
             properties: vec![],
         });
-        let _ = self.outbox.send(disconnect);
-        self.outbox.close();
+        let _ = outbox.send(disconnect);
+        outbox.close();
     }
 }
 
 /// The broker and the registry of the network connections its clients are
-/// connected on, keyed by client identifier. Both change together, under
-/// one lock: the broker's answer to a packet is queued to the connections
-/// that are registered at that moment.
+/// connected on, keyed by client identifier; the clients inside the process
+/// are in it too. Both change together, under one lock: the broker's answer
+/// to a packet is queued to the connections that are registered at that
+/// moment.
 struct State {
     broker: Broker,
     conns: HashMap<String, Registered>,
@@ -161,6 +208,28 @@ impl State {
         self.conns
             .get(&registration.client_id)
             .is_some_and(|registered| registered.conn_id == registration.conn_id)
+    }
+
+    /// Register a client the broker has accepted, under a number that no
+    /// other registration has or will have.
+    fn register(
+        &mut self,
+        client_id: String,
+        destination: Destination,
+        keep_alive: KeepAlive,
+    ) -> Registration {
+        self.last_conn += 1;
+        let conn_id = self.last_conn;
+        let registered = Registered {
+            conn_id,
+            destination,
+        };
+        self.conns.insert(client_id.clone(), registered);
+        Registration {
+            client_id,
+            conn_id,
+            keep_alive,
+        }
     }
 
     /// Process the CONNECT of the network connection behind `outbox`.
@@ -268,21 +337,10 @@ impl State {
             self.apply(for_others);
             return None;
         }
-        self.last_conn += 1;
-        let conn_id = self.last_conn;
-        self.conns.insert(
-            client_id.clone(),
-            Registered {
-                conn_id,
-                outbox: outbox.clone(),
-            },
-        );
+        let destination = Destination::Connection(outbox.clone());
+        let registration = self.register(client_id, destination, keep_alive);
         self.apply(for_others);
-        Some(Registration {
-            client_id,
-            conn_id,
-            keep_alive,
-        })
+        Some(registration)
     }
 
     /// Bring a packet from a connection to the broker. Returns `false`,
@@ -368,7 +426,9 @@ impl State {
     /// the first Will is published, so a Will reaches the retained messages
     /// and the stored sessions, and no client: one that has been sent
     /// DISCONNECT must not be sent anything after it (5.0
-    /// `[MQTT-3.14.4-1]`).
+    /// `[MQTT-3.14.4-1]`). It reaches no client inside the process either:
+    /// that would take every device for broken at the moment the home itself
+    /// goes.
     fn stop(&mut self) {
         let closed = std::mem::take(&mut self.conns);
         for registered in closed.values() {
@@ -398,7 +458,7 @@ impl State {
                     let fits = self
                         .conns
                         .get(&client_id)
-                        .is_none_or(|registered| registered.outbox.send(packet).is_ok());
+                        .is_none_or(|registered| registered.send(packet).is_ok());
                     if !fits {
                         pending.extend(self.lost(&client_id));
                     }
@@ -421,7 +481,11 @@ impl State {
 /// The [`State`] shared by every connection of a [`Server`], and what the
 /// server needs to stop.
 struct Hub {
+    /// To be locked with [`Self::enter`].
     state: Mutex<State>,
+    /// The clients inside the process that have been dropped and could not
+    /// be taken out of `state` at that moment ([`Self::leave`]).
+    departed: Departed,
     /// Whether the server has been told to stop. Set under the lock of
     /// `state`, so that no CONNECT is accepted once the connections have
     /// been closed.
@@ -457,16 +521,32 @@ impl Hub {
                 conns: HashMap::new(),
                 last_conn: 0,
             }),
+            departed: Departed::default(),
             stopping: watch::Sender::new(false),
             running: watch::Sender::new(0),
         })
+    }
+
+    /// Take the lock of the state. Everything that is done with the broker
+    /// and the registry begins here.
+    ///
+    /// A client inside the process that was dropped while somebody else had
+    /// the lock has left word of it ([`Self::leave`]), and its session is
+    /// ended before anything else happens. So nothing that begins after a
+    /// client has been dropped finds it.
+    async fn enter(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state.lock().await;
+        for registration in self.departed.take() {
+            state.disconnect(&registration);
+        }
+        state
     }
 
     /// Tell the listeners and the connections to end: the registered
     /// connections first ([`State::stop`]), then everything else, which
     /// waits for [`Self::stopping`].
     async fn stop(&self) {
-        let mut state = self.state.lock().await;
+        let mut state = self.enter().await;
         state.stop();
         self.stopping.send_replace(true);
         drop(state);
@@ -496,7 +576,7 @@ impl Hub {
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
-        let mut state = self.state.lock().await;
+        let mut state = self.enter().await;
         if *self.stopping.borrow() {
             return None;
         }
@@ -505,12 +585,12 @@ impl Hub {
 
     /// [`State::handle`].
     async fn handle(&self, registration: &Registration, packet: PacketV5) -> bool {
-        self.state.lock().await.handle(registration, packet)
+        self.enter().await.handle(registration, packet)
     }
 
     /// [`State::keep_alive_timeout`].
     async fn keep_alive_timeout(&self, registration: &Registration) {
-        self.state.lock().await.keep_alive_timeout(registration);
+        self.enter().await.keep_alive_timeout(registration);
     }
 
     /// The end of a network connection, whichever side ended it: the broker
@@ -531,7 +611,7 @@ impl Hub {
         close_timeout: Duration,
     ) {
         if let Some(registration) = registration {
-            self.state.lock().await.disconnect(&registration);
+            self.enter().await.disconnect(&registration);
         }
         if !writer_ended {
             outbox.close();
@@ -914,6 +994,12 @@ impl Limits {
 /// takes a session over is held to its own, and a connection that is being
 /// taken over or closed is not held to any. The listeners do not assign a
 /// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
+///
+/// # The program's own clients
+///
+/// The program the server runs in does not connect to its own port to hear
+/// what devices publish and to send them messages. [`Self::local_client`]
+/// gives it a client inside the process.
 pub struct Server {
     hub: Arc<Hub>,
     limits: Limits,
@@ -951,6 +1037,9 @@ impl Server {
     /// Packet Size (§3.2.2.3.6) and must not send larger packets
     /// (`[MQTT-3.2.2-15]`); 3.1.1 has no way to announce it. The limit is
     /// for packets the server receives. What it sends is not limited by it.
+    ///
+    /// A [`LocalClient`] is held to the same limit: it cannot publish a
+    /// message that a client on the network could not have sent.
     ///
     /// `bytes` is taken as 1 when it is 0, a value the property cannot
     /// carry: with a limit of 1 no packet is read at all. A value above
@@ -1094,6 +1183,9 @@ impl Server {
     /// retained messages a subscription matches, or what a session has
     /// kept for a client that comes back.
     ///
+    /// As much may wait for a [`LocalClient`]. It is not closed when that is
+    /// not enough: messages are dropped, and it is told how many.
+    ///
     /// `bytes` is taken as 1 when it is 0. With so small a limit one packet
     /// waits or is being written at a time, and a second one for the same
     /// client meanwhile closes the connection.
@@ -1141,6 +1233,26 @@ impl Server {
     #[must_use]
     pub const fn close_timeout(&self) -> Duration {
         self.limits.close_timeout
+    }
+
+    /// Make a client of the broker inside this process, under the name
+    /// `name`. It needs no listener, no network connection and no sign-in,
+    /// and may subscribe and publish everywhere; see [`LocalClient`].
+    ///
+    /// It can be made at any time. Made before the listeners are started, it
+    /// misses nothing that devices publish.
+    ///
+    /// The name can be any text. The broker knows the client as
+    /// `$local/<name>`, and no client on the network can have an identifier
+    /// that begins like this
+    /// ([`LOCAL_CLIENT_PREFIX`](crate::broker::LOCAL_CLIENT_PREFIX)).
+    ///
+    /// # Errors
+    /// [`LocalClientError::NameInUse`] while there is another one with this
+    /// name; [`LocalClientError::Closed`] when the server has been
+    /// [stopped](Self::stop).
+    pub async fn local_client(&self, name: &str) -> Result<LocalClient, LocalClientError> {
+        self.hub.connect_local(name, self.limits).await
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
@@ -1266,6 +1378,10 @@ impl Server {
     /// is therefore sent the Will of another one. Both standards allow a
     /// server that shuts down to publish the Wills after its next start
     /// (§3.1.2.5); this one does not, it stores nothing for a next start.
+    ///
+    /// A [`LocalClient`] is ended as well: it can still take the messages
+    /// that wait for it, and is not sent the Wills either. The stop does not
+    /// wait for it.
     ///
     /// The `serve_*` calls have to be able to finish: this waits for each
     /// of them that has not been dropped. Run them in tasks of their own,

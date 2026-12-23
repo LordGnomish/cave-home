@@ -243,7 +243,10 @@ impl Mailbox {
     ///
     /// Nothing is lost when the future is dropped before it is done: a
     /// message is taken in the same step in which it is returned.
-    pub(super) async fn next(&mut self) -> Option<Message> {
+    ///
+    /// One caller at a time: a message wakes one, and so does the end.
+    /// [`LocalClient::next`](super::LocalClient::next) sees to that.
+    pub(super) async fn next(&self) -> Option<Message> {
         // While there is always another message, nothing below ever waits.
         // Tokio's budget gives other tasks their turn in between.
         consume_budget().await;
@@ -321,7 +324,7 @@ mod tests {
     }
 
     /// Everything the client can take without waiting, in order.
-    fn taken(mailbox: &mut Mailbox) -> Vec<Message> {
+    fn taken(mailbox: &Mailbox) -> Vec<Message> {
         let mut taken = Vec::new();
         while let Some(Some(message)) = mailbox.next().now_or_never() {
             taken.push(message);
@@ -350,7 +353,7 @@ mod tests {
 
     #[test]
     fn messages_are_handed_out_whole_and_in_order() {
-        let (slot, mut mailbox) = mailbox(usize::MAX);
+        let (slot, mailbox) = mailbox(usize::MAX);
         slot.post(PublishV5 {
             qos: QoS::AtLeastOnce,
             retain: true,
@@ -363,7 +366,7 @@ mod tests {
         });
         post(&slot, &[("tele/lamp/LWT", ""), ("tele/lamp/LWT", "Online")]);
         assert_eq!(
-            taken(&mut mailbox),
+            taken(&mailbox),
             [
                 Message {
                     qos: QoS::AtLeastOnce,
@@ -379,17 +382,17 @@ mod tests {
                 message("tele/lamp/LWT", "Online", 0),
             ]
         );
-        assert_eq!(taken(&mut mailbox), []);
+        assert_eq!(taken(&mailbox), []);
     }
 
     #[test]
     fn as_many_messages_wait_as_the_limit_allows() {
         let posted = [("a", "1"), ("b", "1"), ("c", "1")];
         // Room for three messages exactly: nothing is missing.
-        let (slot, mut waiting) = mailbox(3 * one());
+        let (slot, waiting) = mailbox(3 * one());
         post(&slot, &posted);
         assert_eq!(
-            taken(&mut waiting),
+            taken(&waiting),
             [
                 message("a", "1", 0),
                 message("b", "1", 0),
@@ -398,13 +401,13 @@ mod tests {
         );
         // A message that has been taken does not count any more.
         post(&slot, &posted);
-        assert_eq!(taken(&mut waiting).len(), 3);
+        assert_eq!(taken(&waiting).len(), 3);
 
         // One byte less: the oldest is dropped, and the next one says so.
-        let (slot, mut waiting) = mailbox(3 * one() - 1);
+        let (slot, waiting) = mailbox(3 * one() - 1);
         post(&slot, &posted);
         assert_eq!(
-            taken(&mut waiting),
+            taken(&waiting),
             [message("b", "1", 1), message("c", "1", 0)]
         );
     }
@@ -413,7 +416,7 @@ mod tests {
     fn a_message_that_a_newer_one_replaces_is_dropped_first() {
         // The door has said once that it is open; the meter does not stop
         // talking. What the door said stays.
-        let (slot, mut mailbox) = mailbox(4 * one());
+        let (slot, mailbox) = mailbox(4 * one());
         post(
             &slot,
             &[
@@ -426,7 +429,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            taken(&mut mailbox),
+            taken(&mailbox),
             [
                 message("d", "1", 0),
                 message("m", "3", 2),
@@ -438,7 +441,7 @@ mod tests {
 
     #[test]
     fn the_newest_message_of_a_topic_is_dropped_only_when_no_other_is_left() {
-        let (slot, mut mailbox) = mailbox(3 * one());
+        let (slot, mailbox) = mailbox(3 * one());
         post(&slot, &[("a", "1"), ("b", "1"), ("a", "2")]);
         // The first one on "a" makes room.
         post(&slot, &[("c", "1")]);
@@ -448,7 +451,7 @@ mod tests {
         // message on it replaces nothing.
         post(&slot, &[("b", "2")]);
         assert_eq!(
-            taken(&mut mailbox),
+            taken(&mailbox),
             [
                 message("c", "1", 3),
                 message("d", "1", 0),
@@ -458,21 +461,21 @@ mod tests {
         // A message that was taken is not replaced either.
         post(&slot, &[("c", "2"), ("c", "3")]);
         assert_eq!(
-            taken(&mut mailbox),
+            taken(&mailbox),
             [message("c", "2", 0), message("c", "3", 0)]
         );
     }
 
     #[test]
     fn the_count_of_missing_messages_stands_where_they_are_missing() {
-        let (slot, mut mailbox) = mailbox(4 * one());
+        let (slot, mailbox) = mailbox(4 * one());
         post(&slot, &[("a", "1"), ("b", "1"), ("a", "2"), ("c", "1")]);
         // Drops the first on "a", which is in front of "b".
         post(&slot, &[("c", "2")]);
         // Drops the first on "c", which is in front of the second on "c".
         post(&slot, &[("d", "1")]);
         assert_eq!(
-            taken(&mut mailbox),
+            taken(&mailbox),
             [
                 message("b", "1", 1),
                 message("a", "2", 0),
@@ -485,17 +488,17 @@ mod tests {
     #[test]
     fn a_large_message_makes_room_for_itself_and_is_kept_whatever_its_size() {
         let large = "x".repeat(10 * one());
-        let (slot, mut mailbox) = mailbox(3 * one());
+        let (slot, mailbox) = mailbox(3 * one());
         post(&slot, &[("a", "1"), ("b", "1"), ("c", "1"), ("l", &large)]);
-        assert_eq!(taken(&mut mailbox), [message("l", &large, 3)]);
+        assert_eq!(taken(&mailbox), [message("l", &large, 3)]);
         // It is the one that waits; the next one does not fit next to it.
         post(&slot, &[("l", &large), ("a", "2")]);
-        assert_eq!(taken(&mut mailbox), [message("a", "2", 1)]);
+        assert_eq!(taken(&mailbox), [message("a", "2", 1)]);
 
         // Under the smallest limit the newest message is always there.
-        let (slot, mut mailbox) = super::mailbox(1);
+        let (slot, mailbox) = super::mailbox(1);
         post(&slot, &[("a", "1"), ("a", "2"), ("b", "1")]);
-        assert_eq!(taken(&mut mailbox), [message("b", "1", 2)]);
+        assert_eq!(taken(&mailbox), [message("b", "1", 2)]);
     }
 
     /// A client that takes a message now and then, and more than it can
@@ -504,7 +507,7 @@ mod tests {
     fn every_message_is_handed_out_or_counted_and_the_newest_of_a_topic_always_arrives()
     -> TestResult {
         const TOPICS: u64 = 8;
-        let (slot, mut mailbox) = mailbox(16 * memory_of(&message("t0", "00000", 0)));
+        let (slot, mailbox) = mailbox(16 * memory_of(&message("t0", "00000", 0)));
         let mut state: u64 = 2026;
         let mut posted: u64 = 0;
         let mut newest = HashMap::new();
@@ -524,7 +527,7 @@ mod tests {
                 newest.insert(topic, payload);
             }
         }
-        received.extend(taken(&mut mailbox));
+        received.extend(taken(&mailbox));
 
         // Nothing is missing without having been counted, and something is.
         let missed: u64 = received.iter().map(|message| message.missed).sum();
@@ -549,14 +552,14 @@ mod tests {
             for _ in 0..posted {
                 slot.post(publish("t0", "00000"));
             }
-            assert_eq!(taken(&mut mailbox).len(), fit);
+            assert_eq!(taken(&mailbox).len(), fit);
         }
         Ok(())
     }
 
     #[test]
     fn when_the_slot_is_gone_what_waits_is_handed_out_and_then_comes_the_end() {
-        let (slot, mut mailbox) = mailbox(usize::MAX);
+        let (slot, mailbox) = mailbox(usize::MAX);
         post(&slot, &[("a", "1"), ("b", "1")]);
         drop(slot);
         assert_eq!(
@@ -591,7 +594,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_client_that_waits_is_woken_by_a_message_and_by_the_end() -> TestResult {
-        let (slot, mut mailbox) = mailbox(usize::MAX);
+        let (slot, mailbox) = mailbox(usize::MAX);
         let client = tokio::spawn(async move {
             let mut received = Vec::new();
             while let Some(message) = mailbox.next().await {
@@ -622,7 +625,7 @@ mod tests {
     /// and again.
     #[tokio::test]
     async fn a_wait_that_is_given_up_loses_nothing() -> TestResult {
-        let (slot, mut mailbox) = mailbox(usize::MAX);
+        let (slot, mailbox) = mailbox(usize::MAX);
         // Given up before there was a message.
         assert_eq!(mailbox.next().now_or_never(), None);
         slot.post(publish("a", "1"));
@@ -646,7 +649,7 @@ mod tests {
     /// gives the other tasks their turn in between.
     #[tokio::test]
     async fn a_client_that_always_finds_a_message_lets_other_tasks_run() -> TestResult {
-        let (slot, mut mailbox) = mailbox(usize::MAX);
+        let (slot, mailbox) = mailbox(usize::MAX);
         for _ in 0..10_000 {
             slot.post(publish("a", "1"));
         }

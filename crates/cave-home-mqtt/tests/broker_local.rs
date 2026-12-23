@@ -151,6 +151,11 @@ fn a_local_client_needs_no_sign_in_and_has_its_name_to_itself() {
     );
     assert_eq!(broker.session_count(), 2);
     assert_eq!(broker.metrics().clients_connected, 2);
+    // Any text is a name.
+    for name in ["", "kitchen/display", "Küche"] {
+        assert_eq!(broker.connect_local(name), Some(format!("$local/{name}")));
+        assert_eq!(broker.connect_local(name), None);
+    }
 }
 
 /// 5.0 §3.1.3.1 `[MQTT-3.1.3-8]`: Reason Code 0x85, Client Identifier not
