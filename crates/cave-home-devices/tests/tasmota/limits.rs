@@ -22,6 +22,8 @@ async fn beyond_the_limit_no_device_is_taken_in_until_there_is_a_place() -> Test
     while asked.len() < MAX_DEVICES {
         asked.insert(ear.next().await?.0);
     }
+    // Nobody wants a place for a device that is not there.
+    hub.says("tele/away/LWT", "Offline").await?;
     for number in 1..=3 {
         hub.says(&format!("tele/more{number}/LWT"), "Online")
             .await?;
@@ -58,16 +60,14 @@ async fn beyond_the_limit_no_device_is_taken_in_until_there_is_a_place() -> Test
     hub.stop().await
 }
 
-/// A device that is not there and has never said who it is takes no place.
+/// A device that has never said who it is and is gone again takes no place.
 #[tokio::test]
-async fn a_device_that_is_not_there_takes_no_place() -> TestResult {
+async fn a_device_that_nobody_knows_and_that_is_gone_takes_no_place() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
-    for number in 0..MAX_DEVICES {
+    for number in 1..=MAX_DEVICES {
         let topic = format!("tele/plug{number}/LWT");
-        if number % 2 == 0 {
-            hub.says(&topic, "Online").await?;
-        }
+        hub.says(&topic, "Online").await?;
         hub.says(&topic, "Offline").await?;
     }
     let _lamp = lamp().plug_in(&hub).await?;

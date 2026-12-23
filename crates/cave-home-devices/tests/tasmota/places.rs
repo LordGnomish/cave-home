@@ -23,7 +23,7 @@ async fn a_device_that_gets_another_topic_is_the_same_device() -> TestResult {
         let mut lamp = lamp.leaves().await?;
         hub.says_for_later("tele/lamp/LWT", left_behind).await?;
         hub.until_it_is(LAMP, "unavailable").await?;
-        lamp.topic = "bedroom_lamp".to_owned();
+        lamp.topic = "window_lamp".to_owned();
         lamp.outputs = vec![true];
         let mut lamp = lamp.plug_in(&hub).await?;
         hub.until_it_is(LAMP, "on").await?;
@@ -31,7 +31,7 @@ async fn a_device_that_gets_another_topic_is_the_same_device() -> TestResult {
 
         // It hears commands at its new topic, and is seen there.
         hub.call("switch.turn_off", LAMP, json!({})).await?;
-        assert_eq!(lamp.command().await?.topic, "cmnd/bedroom_lamp/POWER1");
+        assert_eq!(lamp.command().await?.topic, "cmnd/window_lamp/POWER1");
         hub.until_it_is(LAMP, "off").await?;
         lamp.press(0)?;
         hub.until_it_is(LAMP, "on").await?;
@@ -50,7 +50,7 @@ async fn a_device_is_where_it_was_heard_last() -> TestResult {
     hub.until_it_is(LAMP, "off").await?;
     let mut changes = Changes::of(&hub.home);
     let lamp = Device {
-        topic: "bedroom_lamp".to_owned(),
+        topic: "window_lamp".to_owned(),
         outputs: vec![true],
         ..lamp()
     };

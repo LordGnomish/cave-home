@@ -6,6 +6,7 @@
 //! moves to the next moment somebody waits for. There are no sockets here: a
 //! simulated device would answer in real time.
 
+use crate::log::Log;
 use crate::support::{Scratch, TestError, TestResult, broker};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::Home;
@@ -112,6 +113,39 @@ async fn every_device_is_asked_in_its_own_time() -> TestResult {
         assert_eq!(topic, expected_topic);
         assert!((at - expected_at).abs() < 0.1, "{topic} after {at} seconds");
     }
+    home.stop().await
+}
+
+/// It was in the home before, and nobody can say whether it is the same one.
+#[tokio::test(start_paused = true)]
+async fn a_lamp_that_comes_back_and_never_says_who_it_is_is_named_in_the_log() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut home = Silence::new().await?;
+    let address = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#;
+    let report = r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#;
+    for (topic, payload) in [
+        ("tele/lamp/LWT", "Online"),
+        ("stat/lamp/STATUS5", address),
+        ("stat/lamp/RESULT", r#"{"DeviceName":"Reading lamp"}"#),
+        ("stat/lamp/STATUS", r#"{"Status":{"Module":1}}"#),
+        ("tele/lamp/STATE", report),
+    ] {
+        home.says(topic, payload).await?;
+    }
+    home.questions().await;
+    let id = "switch.reading_lamp";
+    assert!(home.home.states().is_state(id, "on"));
+    home.says("tele/lamp/LWT", "Offline").await?;
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.says("stat/lamp/POWER", "ON").await?;
+    home.questions().await;
+    assert!(home.home.states().is_state(id, "unavailable"));
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("does not say which device it is"),
+        "{lines:?}"
+    );
     home.stop().await
 }
 
