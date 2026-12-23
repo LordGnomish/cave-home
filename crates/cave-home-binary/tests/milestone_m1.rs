@@ -188,6 +188,28 @@ fn packet(first: u8, body: &[&[u8]]) -> Result<Vec<u8>, TestError> {
     Ok(out)
 }
 
+/// PUBLISH at `QoS` 0 from a 5.0 client, without properties (§3.3), with a
+/// payload of any length: the Remaining Length takes as many bytes as it
+/// needs (§1.5.5).
+fn publish(topic: &str, payload: &[u8]) -> Vec<u8> {
+    let topic = field(topic);
+    let mut left = topic.len() + 1 + payload.len();
+    let mut out = vec![0x30];
+    loop {
+        let digit = u8::try_from(left % 128).unwrap_or(0);
+        left /= 128;
+        if left == 0 {
+            out.push(digit);
+            break;
+        }
+        out.push(digit | 0x80);
+    }
+    out.extend(topic);
+    out.push(0x00);
+    out.extend_from_slice(payload);
+    out
+}
+
 /// The CONNECT of the lamp, MQTT 3.1.1 (§3.1): Clean Session, Keep Alive 30
 /// seconds, and the user name and the password if it has some.
 fn lamp_connect(login: Option<(&str, &str)>) -> Result<Vec<u8>, TestError> {
@@ -544,5 +566,91 @@ async fn a_hub_that_can_take_no_more_devices_stops_with_an_error() -> TestResult
         .ok_or("the hub stopped without an error")?;
     assert!(error.to_string().contains("your devices"), "{error}");
     TcpListener::bind(api).await?;
+    Ok(())
+}
+
+/// A socket that takes datagrams and no connections, in the place of a
+/// listener: `accept` fails with an error of the socket itself as soon as
+/// something arrives at the address.
+fn unusable_listener() -> Result<(TcpListener, SocketAddr), TestError> {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    socket.set_nonblocking(true)?;
+    let address = socket.local_addr()?;
+    let listener = std::net::TcpListener::from(std::os::fd::OwnedFd::from(socket));
+    Ok((TcpListener::from_std(listener)?, address))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_whose_own_port_cannot_be_used_stops_with_an_error() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
+    let (failing, address) = unusable_listener()?;
+    let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let devices = device_listener.local_addr()?;
+    let running = tokio::spawn(run_until_on_listeners(
+        config,
+        failing,
+        Some(device_listener),
+        std::future::pending(),
+    ));
+    std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
+
+    within("the end of the hub", running)
+        .await??
+        .err()
+        .ok_or("the hub stopped without an error")?;
+    // Device messaging has been stopped as well.
+    TcpListener::bind(devices).await?;
+    Ok(())
+}
+
+// ---- the order of a stop --------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_home_answers_while_a_stop_waits_for_a_device_that_does_not_read() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let home = Home::boot(data_dir.path()).await?;
+    let mut lamp = Device::lamp(&home).await?;
+    lamp.send(&packet(
+        0x82,
+        &[&[0x00, 0x01], &field("stat/all"), &[0x00]],
+    )?)
+    .await?;
+    lamp.expect(&[0x90, 0x03, 0x00, 0x01, 0x00]).await?;
+    // From here on the lamp does not read. 12 messages of 1 MiB are on
+    // their way to it: less than waits for a device at most, more than its
+    // connection holds.
+    let mut display = Device::display(&home).await?;
+    let message = publish("stat/all", &vec![0x5a; 1024 * 1024]);
+    for _ in 0..12 {
+        display.send(&message).await?;
+    }
+    // The hub has taken all of them once PINGREQ is answered with PINGRESP
+    // (5.0 §3.12, §3.13).
+    display.send(&[0xc0, 0x00]).await?;
+    display.expect(&[0xd0, 0x00]).await?;
+
+    let Home {
+        api,
+        devices,
+        stop,
+        running,
+        ..
+    } = home;
+    let _ = stop.send(());
+    // The display is disconnected: the devices are being stopped, and that
+    // lasts as long as the lamp is given to read, five seconds.
+    display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
+    // One of them is for a hub that stops everything else at the same time
+    // or before: its own port is closed by then.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let healthy = healthz(api).await?;
+    assert!(healthy.starts_with("HTTP/1.1 200"), "{healthy}");
+    assert!(!running.is_finished(), "nothing waited for the lamp");
+
+    within("the stop of the hub", running).await???;
+    TcpListener::bind(api).await?;
+    TcpListener::bind(devices).await?;
+    drop(lamp);
     Ok(())
 }
