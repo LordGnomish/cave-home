@@ -141,11 +141,7 @@ pub(super) fn rules(document: &Document, found: &mut Findings) -> Vec<Rule> {
             return Vec::new();
         }
     };
-    let mut reader = Reader {
-        found,
-        names: Names::new(),
-        pairs: 0,
-    };
+    let mut reader = Reader::new(found);
     let mut rules = Vec::new();
     for item in items {
         if reader.found.is_full() {
@@ -160,6 +156,16 @@ pub(super) fn rules(document: &Document, found: &mut Findings) -> Vec<Rule> {
 struct Draft {
     rule: Rule,
     id: Option<Place>,
+}
+
+impl<'f> Reader<'f> {
+    pub(super) fn new(found: &'f mut Findings) -> Self {
+        Self {
+            found,
+            names: Names::new(),
+            pairs: 0,
+        }
+    }
 }
 
 impl Reader<'_> {

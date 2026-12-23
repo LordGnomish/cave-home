@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+//! cave-home-presence — the home knows where it is, where the sun stands and
+//! who is there.
+//!
+//! [`Presence::start`] puts four kinds of things into the home, with the names
+//! and attributes they have in Home Assistant, release 2026.5.2, and keeps
+//! them up to date until [`Presence::stop`]:
+//!
+//! | | |
+//! |---|---|
+//! | `sun.sun` | `above_horizon` or `below_horizon`, where the sun stands, and when it rises, sets and so on next |
+//! | `zone.…` | how many people are in it; `zone.home` is always there |
+//! | `device_tracker.…` | a phone: `home`, `not_home`, or the name of the zone it is in |
+//! | `person.…` | the same for a person, from all of their devices |
+//!
+//! It also has the bus of the home say when something with a position comes
+//! into a zone or goes out of it, which is what `trigger: zone` of a rule
+//! waits for, and tells the clock of the home where it stands, by which the
+//! rules with the sun go. So it starts **before** the rules are added: a home
+//! that does not know where it is refuses those that need it.
+//!
+//! ```no_run
+//! use cave_home_automation::place::Place;
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_presence::{Person, Phone, Presence, PresenceConfig, Seen};
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//! let config = PresenceConfig {
+//!     // Latitude, longitude, and metres above the sea.
+//!     place: Some(Place::new(41.01, 28.98, 40.0)?),
+//!     phones: vec![Phone::new("ayse_phone", "Ayşe's phone")],
+//!     people: vec![Person {
+//!         id: "ayse".to_owned(),
+//!         name: "Ayşe".to_owned(),
+//!         devices: vec!["device_tracker.ayse_phone".to_owned()],
+//!         // Ayşe has agreed.
+//!         is_followed: true,
+//!     }],
+//!     ..PresenceConfig::default()
+//! };
+//! let presence = Presence::start(config, home.clone())?;
+//! // Whoever looks after the network, whenever the phone is there:
+//! presence.report("device_tracker.ayse_phone", Seen::OnNetwork)?;
+//! assert!(home.states().is_state("person.ayse", "home"));
+//! // Who relies on the home stops before it.
+//! presence.stop().await;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Privacy
+//!
+//! - Nobody is followed until it is switched on for them
+//!   ([`Person::is_followed`], [`Presence::follow`]). A report about anybody
+//!   else is refused and leaves no trace.
+//! - The home knows where somebody **is**, for as long as it runs, and not
+//!   where they were. Nothing of it is in a file. Whoever records states has to
+//!   leave `person` and `device_tracker` out to keep it that way.
+//! - Neither the place of the home nor a position is ever in a line of the log,
+//!   in an error or in a `{:?}`.
+//!
+//! # After a start
+//!
+//! Nobody knows who is there until a phone is reported, and `unknown` says so.
+//! A rule that starts when somebody comes home had better name where they come
+//! from (`from: not_home`), or it starts then as well.
+
+mod config;
+mod error;
+mod find;
+mod people;
+mod presence;
+mod seen;
+mod sun;
+mod view;
+
+pub use config::{DEFAULT_CONSIDER_HOME, Person, Phone, PresenceConfig, Zone};
+pub use error::PresenceError;
+pub use presence::Presence;
+pub use seen::Seen;

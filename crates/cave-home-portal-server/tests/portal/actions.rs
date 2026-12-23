@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::mpsc::error::TryRecvError;
 
-const ON: Command = Command::TurnOn { brightness: None };
+const ON: Command = Command::ON;
 
 static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
 static NOT_SUPPORTED: ControlError = ControlError::NotSupported;
@@ -71,8 +71,8 @@ async fn a_button_asks_the_device_and_leads_back_home() -> TestResult {
         let answer = press(&mut browser, id, action).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{id} {action}: {answer:?}");
     }
-    assert_eq!(lamp_asked.try_recv(), Ok(Command::TurnOff));
-    assert_eq!(fan_asked.try_recv(), Ok(Command::TurnOff));
+    assert_eq!(lamp_asked.try_recv(), Ok(Command::OFF));
+    assert_eq!(fan_asked.try_recv(), Ok(Command::OFF));
     assert_eq!(fan_asked.try_recv(), Ok(ON));
     for asked in [&mut lamp_asked, &mut fan_asked] {
         assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
@@ -168,7 +168,7 @@ async fn what_the_hub_cannot_do_has_a_page_that_says_so() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let (odd, _) = hub.add_switched("switch", "Odd", "off", Does::Nothing(&NOT_SUPPORTED))?;
-    // No part of the home has a service for doors yet.
+    // Nothing in the home leads to this door.
     let door = hub.add("lock", "Door", Some(("locked", json!({}))))?;
     let mut browser = hub.signed_in("en").await?;
     let answer = press(&mut browser, &odd, "turn_on").await?;
@@ -217,6 +217,31 @@ async fn a_device_that_is_as_wanted_already_is_not_asked_again() -> TestResult {
     assert_eq!(asked.try_recv(), Ok(ON));
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
     assert!(hub.home.states().is_state(&lamp, "on"));
+    hub.stop().await
+}
+
+/// A bolt takes a second or two. Whoever presses again meanwhile, on a page
+/// that does not follow, sees the home and no problem.
+#[tokio::test]
+async fn what_is_under_way_already_is_not_asked_for_again() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    hub.add("switch", "Fan", Some(("on", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/").await?.token()?;
+    for (domain, state, action) in [
+        ("lock", "locking", "lock"),
+        ("lock", "unlocking", "unlock"),
+        ("lock", "opening", "unlock"),
+        ("cover", "opening", "open"),
+        ("cover", "closing", "close"),
+    ] {
+        // No part of the home has a service for them, so to ask for one would
+        // be a problem of the hub.
+        let id = hub.add(domain, &format!("Thing {state}"), Some((state, json!({}))))?;
+        let answer = press_with(&mut browser, &id, action, &token).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{id} {action}: {answer:?}");
+    }
     hub.stop().await
 }
 
