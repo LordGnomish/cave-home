@@ -339,3 +339,95 @@ async fn the_end_comes_in_any_order() -> TestResult {
     assert_eq!(nowhere.join().ok(), Some(true));
     Ok(())
 }
+
+/// The strings are there in the list, and cannot be read.
+#[tokio::test]
+async fn a_model_that_is_refused_is_left_out() -> TestResult {
+    let log = Log::listen();
+    let mut strings = vec![0; 28];
+    strings[6] = 1;
+    strings[19] = 900;
+    let chain = Chain::new()
+        .who("Sunmaker", "Roof 8", "R-1000")
+        .model(103, &inverter(5000, 10_000, RUNNING))
+        .model(160, &strings)
+        .end();
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &chain);
+    let of_strings = OF_INVERTER + 50 + 2;
+    device.is(Mood::RefusesAt(of_strings, 2));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is(POWER, "5000").await?;
+    let string = "sensor.roof_8_string_1_power";
+    assert_eq!(home.state(string), None);
+    device.is(Mood::Well);
+    home.until_it_is(string, "900").await?;
+    device.is(Mood::RefusesAt(of_strings, 2));
+    home.until_it_is(string, "unavailable").await?;
+    device.put(1, OF_INVERTER, &inverter(4000, 10_000, RUNNING));
+    home.until_it_is(POWER, "4000").await?;
+    assert_eq!(log.lines(), [""; 0]);
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Nothing is left of a device whose only model is refused.
+#[tokio::test]
+async fn a_meter_that_refuses_is_not_available() -> TestResult {
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &roof(5000, 10_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is("sensor.meter_power", "0").await?;
+    device.is(Mood::RefusesAt(OF_METER, 4));
+    home.until_it_is("sensor.meter_power", "unavailable")
+        .await?;
+    assert_eq!(home.state(POWER).as_deref(), Some("5000"));
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// After a power cut the inverter is back before the meter behind it.
+#[tokio::test]
+async fn a_meter_that_comes_later_is_found() -> TestResult {
+    let mut device = Device::plug_in().await?;
+    let whole = roof(5000, 10_000, RUNNING, [0, 1000, 1000]);
+    device.put(1, BASE, &whole);
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is("sensor.meter_power", "0").await?;
+    device.unplug().await;
+    device.clear(1);
+    let alone = Chain::new()
+        .who("Sunmaker", "Roof 8", "R-1000")
+        .model(103, &inverter(700, 11_000, RUNNING))
+        .end();
+    device.put(1, BASE, &alone);
+    device.plug_in_again().await?;
+    home.until_they_are(&[(POWER, "700"), ("sensor.meter_power", "unavailable")])
+        .await?;
+    // It looks for it now and then, and not all the time.
+    let heads = || {
+        device
+            .asked()
+            .iter()
+            .filter(|asked| asked.2 == BASE)
+            .count()
+    };
+    let before = heads();
+    device.is_asked(20).await?;
+    assert_eq!(heads(), before);
+    home.clock.pass(Duration::from_secs(6 * 60));
+    device.is_asked(20).await?;
+    assert_eq!(heads(), before + 1);
+    device.put(1, BASE, &whole);
+    home.clock.pass(Duration::from_secs(6 * 60));
+    home.until_it_is("sensor.meter_power", "0").await?;
+    let found = heads();
+    home.clock.pass(Duration::from_secs(6 * 60));
+    device.is_asked(20).await?;
+    assert_eq!(heads(), found);
+    adapter.stop().await;
+    home.stop().await
+}

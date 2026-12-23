@@ -108,3 +108,21 @@ fn a_house_that_takes_less_than_nothing_does_not_add_up() {
     house.roofs[1].value = Some(799.95);
     assert_eq!(house.rest(Span::Day), Some(Answer::Known(0.0)));
 }
+
+/// The battery gives 3000 W, and 2850 of them come out of the inverter.
+#[test]
+fn what_an_inverter_loses_is_no_mistake() {
+    let night = |roof: f64, gives: f64| House {
+        grid: Some(part("Meter", 0.0)),
+        roofs: vec![part("Hybrid", roof)],
+        batteries: vec![battery(gives, true)],
+        cars: Vec::new(),
+    };
+    assert_eq!(night(2850.0, 3000.0).sun(Span::Now), Answer::Known(0.0));
+    assert_eq!(night(3.8, 4.0).sun(Span::Day), Answer::Known(0.0));
+    // A tenth of it, and what the meters may be apart.
+    assert_eq!(night(2610.0, 3000.0).sun(Span::Now), Answer::Known(0.0));
+    assert_eq!(night(2590.0, 3000.0).sun(Span::Now), Answer::DoesNotAddUp);
+    // One that is charged loses nothing here.
+    assert_eq!(night(-3110.0, -3000.0).sun(Span::Now), Answer::DoesNotAddUp);
+}

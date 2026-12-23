@@ -212,3 +212,31 @@ async fn an_inverter_that_is_gone_from_the_list() -> TestResult {
     within("the stop", adapter.stop()).await?;
     home.stop().await
 }
+
+/// It gave a little when it went in the evening, and gets up some time after
+/// the sun.
+#[tokio::test]
+async fn an_inverter_sleeps_until_it_gets_up() -> TestResult {
+    let log = Log::listen();
+    let garage = |power| {
+        let mut garage = inverter("1", "Garage", power, (4000.0, 1001.5));
+        // This one does not say what comes from the panels.
+        garage["INV"]["0"]["Power DC"] = json!(null);
+        garage
+    };
+    let dtu = Dtu::start(Manner::New, vec![garage(3.0)]).await?;
+    let home = home()?;
+    let adapter = ask(&home, &dtu)?;
+    home.until_it_is(POWER, "3").await?;
+    // Half past ten in the evening, and twenty past five in the morning.
+    home.clock.pass(hours(9) + hours(1) / 2);
+    dtu.has(vec![silent(garage(0.0))]);
+    home.until_it_is(POWER, "0").await?;
+    home.clock.pass(hours(7) - hours(1) / 6);
+    dtu.device.is_asked("GET /api/livedata/status", 10).await?;
+    assert_eq!(home.state(POWER).as_deref(), Some("0"));
+    assert_eq!(home.state("sensor.garage_dc_power"), None);
+    assert_eq!(log.lines(), [""; 0]);
+    adapter.stop().await;
+    home.stop().await
+}

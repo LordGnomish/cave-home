@@ -205,3 +205,19 @@ async fn a_charge_point_can_be_a_heat_pump() -> TestResult {
     adapter.stop().await;
     home.stop().await
 }
+
+/// The only inverter is off at night, and evcc says 0 for all it has made.
+#[tokio::test]
+async fn a_counter_that_is_not_read_stays_as_it_is() -> TestResult {
+    let evcc = SmallEvcc::start(noon(), Lines::Open).await?;
+    let home = home()?;
+    let adapter = listen(&home, &evcc)?;
+    home.until_they_are(&HOUSE).await?;
+    evcc.change("pvEnergy", &json!(0));
+    evcc.change("pvPower", &json!(0));
+    home.until_it_is("sensor.home_solar_power", "0").await?;
+    let made = home.state("sensor.home_solar_energy");
+    assert_eq!(made.as_deref(), Some("9000.5"));
+    adapter.stop().await;
+    home.stop().await
+}

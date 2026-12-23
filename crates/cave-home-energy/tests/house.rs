@@ -242,6 +242,13 @@ async fn a_part_that_says_nothing_is_named() -> TestResult {
         .await?;
     // A meter that is wired the wrong way around.
     home.says("sensor.meter", "-5000", "W")?;
+    home.until_it_is("sensor.grid_power", "-5000").await?;
+    // The inverter may be asked a few seconds after the meter.
+    home.clock.pass(Duration::from_secs(50));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let rest = home.state("sensor.rest_of_the_home_power");
+    assert_eq!(rest.as_deref(), Some("700"));
+    home.clock.pass(Duration::from_secs(11));
     home.until_it_is("sensor.rest_of_the_home_power", "unknown")
         .await?;
     let wrong = home.attribute("sensor.rest_of_the_home_power", "does_not_add_up");

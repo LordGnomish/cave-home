@@ -87,6 +87,16 @@ async fn a_clear_day_in_june() -> TestResult {
     assert_eq!(unique_id.as_deref(), Some("energy_production_today"));
     assert_eq!(home.state(REALLY), None);
 
+    // It is worked out anew every five minutes.
+    home.clock.pass(Duration::from_secs(4 * 60));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!((number(&home, LEFT)? - left).abs() < 1e-9);
+    home.clock.pass(Duration::from_secs(2 * 60));
+    home.until("less is left", |home| {
+        number(home, LEFT).is_ok_and(|now| now < left)
+    })
+    .await?;
+
     // What was tomorrow is today, and at night nothing comes.
     let tomorrow = number(&home, TOMORROW)?;
     home.clock.pass(hours(14));
@@ -197,8 +207,11 @@ async fn what_really_came() -> TestResult {
     assert_eq!(by_hour(&home, REALLY), [hour("08", 0.7), hour("09", 1.9)]);
     let expected = home.attribute(REALLY, "expected").as_f64();
     let expected = expected.ok_or("nothing was expected")?;
-    // Twelve minutes in the morning.
+    // Ten minutes in the morning.
     assert!((0.3..1.0).contains(&expected), "{expected}");
+    home.clock.pass(Duration::from_secs(60));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(home.attribute(REALLY, "expected").as_f64(), Some(expected));
     let began = home.attribute(REALLY, "last_reset");
     let began = began.as_str().unwrap_or_default();
     assert!(began.starts_with("2021-06-21T08:50:"), "{began}");

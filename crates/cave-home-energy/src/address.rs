@@ -89,4 +89,15 @@ mod tests {
         assert!(read("me:secret@192.0.2.10").is_err());
         assert!(read("192.0.2.10/page").is_err());
     }
+
+    #[test]
+    fn the_error_names_the_place_only() {
+        for text in ["me:secret@192.0.2.10", "http://me:sec@ret@192.0.2.10/"] {
+            let told = Address::read(text, 80).err().map(|error| error.to_string());
+            let told = told.unwrap_or_default();
+            assert!(told.contains("`192.0.2.10"), "{told}");
+            assert!(!told.contains("me:"), "{told}");
+            assert!(!told.contains("ret"), "{told}");
+        }
+    }
 }

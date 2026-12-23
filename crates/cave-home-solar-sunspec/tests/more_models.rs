@@ -211,3 +211,12 @@ fn what_an_inverter_says_is_wrong() -> TestResult {
     assert!(inverter_events(1, &registers).is_err());
     Ok(())
 }
+
+/// No inverter has more than these.
+#[test]
+fn only_so_many_strings_are_read() -> TestResult {
+    let mut registers = vec![0; 8 + 20 * 100];
+    registers[6] = 100;
+    assert_eq!(decode_strings(&registers)?.len(), 64);
+    Ok(())
+}

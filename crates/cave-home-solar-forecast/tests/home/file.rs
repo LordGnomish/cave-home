@@ -43,7 +43,7 @@ fn a_house_with_two_roofs() -> TestResult {
     assert_eq!(roofs.production.len(), 2);
 
     let small = "{latitude: 1, longitude: 2, production: sensor.a, \
-                 roofs: [{modules_power: 1, declination: 0, azimuth: 0}]}";
+                 roofs: [{modules_power: 50, declination: 0, azimuth: 0}]}";
     let roofs = Roofs::from_text(small)?;
     assert_eq!(roofs.production, ["sensor.a"]);
     assert_eq!(roofs.clouds_today, None);
@@ -89,7 +89,15 @@ fn what_is_wrong_is_told_with_its_line() {
         ),
         (
             in_house("latitude: 52.5", "latitude: 95"),
-            "latitude must be between the poles",
+            "line 3: latitude must be between the poles",
+        ),
+        (
+            in_house("longitude: 13.4", "longitude: 200"),
+            "line 4: longitude must be",
+        ),
+        (
+            in_house("modules_power: 6200", "modules_power: 6.2"),
+            "line 7: `modules_power` is in watts",
         ),
         (
             in_house("latitude: 52.5", "latitude: north"),

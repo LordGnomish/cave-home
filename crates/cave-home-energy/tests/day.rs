@@ -45,10 +45,11 @@ fn a_day_on_which_the_clocks_are_turned_is_shorter_or_longer() -> TestResult {
 
 #[test]
 fn a_counter_that_begins_again_goes_on_from_there() {
-    let mut counter = Counter::from(100.0);
+    let now = datetime!(2021-06-01 12:00 UTC);
+    let mut counter = Counter::from(100.0, now);
     let mut hear = |values: &[f64]| {
         for value in values {
-            counter.hear(*value);
+            counter.hear(*value, now);
         }
         counter.sum()
     };
@@ -58,11 +59,11 @@ fn a_counter_that_begins_again_goes_on_from_there() {
     // nothing.
     assert!((hear(&[1.9, -3.0, 2.5]) - 6.5).abs() < 1e-9);
     // Nine tenths is still a little less.
-    let mut counter = Counter::from(0.0);
-    counter.hear(10.0);
-    counter.hear(9.0);
+    let mut counter = Counter::from(0.0, now);
+    counter.hear(10.0, now);
+    counter.hear(9.0, now);
     assert!((counter.sum() - 10.0).abs() < 1e-9);
-    counter.hear(8.9);
+    counter.hear(8.9, now);
     assert!((counter.sum() - 18.9).abs() < 1e-9);
 }
 
@@ -161,5 +162,84 @@ fn other_counters_begin_anew() -> TestResult {
     assert_eq!(hear(noon, ONE, 5.0), (Some(noon), Some(0.0)));
     let later = datetime!(2021-06-01 13:00 UTC);
     assert_eq!(hear(later, TWO, 7.0), (Some(later), Some(0.0)));
+    Ok(())
+}
+
+/// An inverter says 0 in the evening, and its number again later.
+#[test]
+fn a_counter_that_is_0_for_a_while_has_not_counted_its_whole_life() {
+    let evening = datetime!(2021-06-01 21:00 UTC);
+    let mut counter = Counter::from(16_000.0, evening);
+    for (value, sum) in [
+        (16_010.0, 10.0),
+        (0.0, 10.0),
+        (16_010.0, 10.0),
+        (16_011.0, 11.0),
+    ] {
+        counter.hear(value, evening);
+        assert!(
+            (counter.sum() - sum).abs() < 1e-9,
+            "{value}: {}",
+            counter.sum()
+        );
+    }
+}
+
+/// The sum of two inverters, of which one is not there for a night.
+#[test]
+fn a_counter_that_falls_to_a_large_number_has_not_begun_again() {
+    let evening = datetime!(2021-06-01 21:00 UTC);
+    let mut counter = Counter::from(9000.0, evening);
+    for (value, sum) in [
+        (9010.0, 10.0),
+        (4000.0, 10.0),
+        (4000.5, 10.5),
+        (9010.5, 10.5),
+    ] {
+        counter.hear(value, evening);
+        assert!(
+            (counter.sum() - sum).abs() < 1e-9,
+            "{value}: {}",
+            counter.sum()
+        );
+    }
+}
+
+/// 20 kWh at once, and 100 more for each hour in which nothing was heard.
+#[test]
+fn how_much_a_counter_can_have_counted() {
+    let noon = datetime!(2021-06-01 12:00 UTC);
+    let counted = |more: f64, hours: i64| {
+        let mut counter = Counter::from(1000.0, noon);
+        counter.hear(1000.0 + more, noon + time::Duration::hours(hours));
+        counter.sum()
+    };
+    for (more, hours, sum) in [
+        (19.0, 0, 19.0),
+        (21.0, 0, 0.0),
+        (219.0, 2, 219.0),
+        (221.0, 2, 0.0),
+        // The clock was put back in between.
+        (19.0, -5, 19.0),
+        (21.0, -5, 0.0),
+    ] {
+        assert!((counted(more, hours) - sum).abs() < 1e-9, "{more} {hours}");
+    }
+}
+
+/// An inverter is taken out of a sum for good.
+#[test]
+fn a_counter_that_says_a_little_less_for_good_goes_on_the_next_day() -> TestResult {
+    let mut meters = Meters(DaySums::default());
+    let noon = datetime!(2021-06-01 12:00 UTC);
+    meters.say(noon, Some(30_000.0), Some(50.0))?;
+    let evening = datetime!(2021-06-01 23:59 UTC);
+    meters.say(evening, Some(28_000.0), Some(50.0))?;
+    assert_eq!(meters.counted(evening)?, "Some(\"12:00\") 0.0 0.0");
+    let midnight = datetime!(2021-06-02 00:01 UTC);
+    meters.say(midnight, Some(28_000.0), Some(50.0))?;
+    let next = datetime!(2021-06-02 12:00 UTC);
+    meters.say(next, Some(28_012.0), Some(50.5))?;
+    assert_eq!(meters.counted(next)?, "Some(\"00:00\") 12.0 0.5");
     Ok(())
 }

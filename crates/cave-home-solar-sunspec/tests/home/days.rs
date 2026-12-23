@@ -54,8 +54,14 @@ async fn an_inverter_sleeps_and_gets_up_and_disappears_at_noon() -> TestResult {
     assert_eq!(home.state(POWER).as_deref(), Some("0"));
     let of_meter = home.state("sensor.meter_power");
     assert_eq!(of_meter.as_deref(), Some("unavailable"));
+    // What it has never said is not there at night either.
+    assert_eq!(home.state("sensor.roof_8_dc_power"), None);
 
-    home.clock.pass(hours(9));
+    // Twenty past five: the sun is up, and the inverter is not yet.
+    home.clock.pass(hours(7) + hours(1) / 3);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(home.state(STATUS).as_deref(), Some("sleeping"));
+    home.clock.pass(hours(1) + hours(2) / 3);
     device.put(1, BASE, &roof(120, 42_010, RUNNING, [100, 1100, 9000]));
     device.plug_in_again().await?;
     home.until_they_are(&[(POWER, "120"), ("sensor.meter_power", "100")])
@@ -86,6 +92,37 @@ async fn an_inverter_sleeps_and_gets_up_and_disappears_at_noon() -> TestResult {
     assert_eq!(times, 1);
     device.plug_in_again().await?;
     home.until_it_is(POWER, "120").await?;
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Some answer all night, and say 0 for what they have made.
+#[tokio::test]
+async fn a_total_of_0_is_none() -> TestResult {
+    let newer = |power: u16, energy: u16| {
+        let mut values = vec![0xFFFF; 153];
+        for (at, value) in [(0, 1), (2, 3), (4, 0), (5, 0), (8, power)] {
+            values[at] = value;
+        }
+        values[17..21].copy_from_slice(&[0, 0, 0, energy]);
+        values[113..121].fill(0);
+        Chain::new()
+            .who("Sunmaker", "Roof 9", "R-9000")
+            .model(701, &values)
+            .end()
+    };
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &newer(70, 0));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    let (power, energy) = ("sensor.roof_9_ac_power", "sensor.roof_9_total_energy");
+    home.until_it_is(power, "70").await?;
+    assert_eq!(home.state(energy), None);
+    device.put(1, BASE, &newer(80, 42_000));
+    home.until_it_is(energy, "42").await?;
+    device.put(1, BASE, &newer(0, 0));
+    home.until_it_is(power, "0").await?;
+    assert_eq!(home.state(energy).as_deref(), Some("42"));
     adapter.stop().await;
     home.stop().await
 }
