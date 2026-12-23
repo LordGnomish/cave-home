@@ -14,7 +14,7 @@
 
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 /// The highest number a preset can have.
 const LAST_PRESET: u64 = 250;
@@ -25,8 +25,10 @@ const MOST_PARTS: usize = 64;
 /// How many characters of a name are kept.
 const LONGEST: usize = 64;
 
-/// The names a device has for effects it does not have.
-const NOT_THERE: [&str; 2] = ["RSVD", "-"];
+/// What the names of effects have in them that a device does not have, and what
+/// others of them are called.
+const RESERVED: &str = "RSVD";
+const NOT_THERE: &str = "-";
 
 /// The numbers of the palettes that somebody has made, and of those that came
 /// with an add-on. The first one has the last number, and so on downwards. Before
@@ -109,6 +111,10 @@ pub struct Part {
     pub intensity: u8,
     /// How cold its white is: from 0 to 255, or in Kelvin if it is more.
     pub temperature: Option<u16>,
+    /// What it can show, if it says that itself. Since 16.0.0 it does.
+    pub abilities: Option<Abilities>,
+    /// The lights it has, by their numbers on the device.
+    pub lights: Range<u32>,
 }
 
 /// What a device is.
@@ -121,9 +127,14 @@ pub struct Info {
     pub version: Option<String>,
     pub brand: Option<String>,
     pub product: Option<String>,
+    /// The kind of computer it is, in small letters.
     pub hardware: Option<String>,
     /// Whether it tells of changes by itself, over a WebSocket.
     pub pushes: bool,
+    /// For how many seconds it has been running.
+    pub uptime: Option<u32>,
+    /// Whether its lights are an area and not a line.
+    pub is_matrix: bool,
     /// When its presets were changed last.
     pub presets_changed: Option<u64>,
     /// Another one means that its effects may be others.
@@ -235,7 +246,10 @@ impl Part {
             None => place,
         };
         let id = u8::try_from(id).ok().filter(|_| id < MOST_PARTS)?;
-        let light = |name| fields.get(name).and_then(Value::as_u64);
+        let light = |name| {
+            let light = fields.get(name).and_then(Value::as_u64)?;
+            Some(u32::try_from(light).unwrap_or(u32::MAX))
+        };
         let ends = light("start").zip(light("stop"));
         if ends.is_some_and(|(start, stop)| stop <= start) {
             return None;
@@ -252,6 +266,8 @@ impl Part {
             speed: value("sx", 0),
             intensity: value("ix", 0),
             temperature: fields.get("cct").and_then(number),
+            abilities: fields.get("lc").and_then(byte).map(Abilities::of),
+            lights: ends.map_or(0..0, |(start, stop)| start..stop),
         };
         Some((id, part))
     }
@@ -282,10 +298,15 @@ impl Info {
             version: text("ver"),
             brand: text("brand"),
             product: text("product"),
-            hardware: text("arch"),
+            hardware: text("arch").map(|name| name.to_lowercase()),
             pushes: fields
                 .get("ws")
                 .is_some_and(|clients| clients.as_u64().is_some()),
+            uptime: fields.get("uptime").and_then(Value::as_u64).map(|seconds| {
+                // A device counts in 32 bits.
+                u32::try_from(seconds).unwrap_or(u32::MAX)
+            }),
+            is_matrix: led("matrix").is_some_and(Value::is_object),
             presets_changed: fields
                 .get("fs")
                 .and_then(|files| files.get("pmt")?.as_u64()),
@@ -302,10 +323,28 @@ impl Info {
         })
     }
 
-    /// What the part `id` can show.
+    /// What the part `id` of `strip` can show.
+    ///
+    /// Before 16.0.0 there is only a list. It has a place for every number, says
+    /// the documentation (<https://kno.wled.ge/interfaces/json-api/#light-capabilities>),
+    /// or one for every part that there is, as the client library has it. That is
+    /// not the same where a part in the middle has been deleted.
     #[must_use]
-    pub fn abilities(&self, id: u8) -> Abilities {
-        self.each.get(usize::from(id)).copied().unwrap_or(self.all)
+    pub fn abilities(&self, strip: &Strip, id: u8) -> Abilities {
+        let own = strip.parts.get(&id).and_then(|part| part.abilities);
+        let place = if self.each.len() == strip.parts.len() {
+            strip.parts.range(..id).count()
+        } else {
+            usize::from(id)
+        };
+        let of_the_list = || self.each.get(place).copied();
+        own.or_else(of_the_list).unwrap_or(self.all)
+    }
+
+    /// What all of its parts can show.
+    #[must_use]
+    pub const fn abilities_of_all(&self) -> Abilities {
+        self.all
     }
 
     /// All palettes of a device whose list of them is `built_in`.
@@ -318,8 +357,8 @@ impl Info {
 }
 
 /// The palettes that a device has and its list has not. Those that somebody has
-/// made have no names; they are called as in Home Assistant (`Device`,
-/// `models.py`, python-wled 0.22.0).
+/// made have no names; they and those of an add-on without a name are called as in
+/// Home Assistant (`Device`, `models.py`, python-wled).
 fn more_palettes(fields: &Map<String, Value>) -> BTreeMap<u8, String> {
     let has_ranges = fields.contains_key("cpalmax");
     let own = if has_ranges {
@@ -327,16 +366,19 @@ fn more_palettes(fields: &Map<String, Value>) -> BTreeMap<u8, String> {
     } else {
         OWN_PALETTES_BEFORE
     };
-    let count = fields.get("cpalcount").and_then(number).unwrap_or(0);
-    let mut palettes: BTreeMap<u8, String> = own
-        .rev()
-        .zip(1..=count)
-        .map(|(id, place)| (id, format!("Custom {place}")))
-        .collect();
-    let added = fields.get("umpalnames").and_then(Value::as_array);
-    let added = ADDED_PALETTES.rev().zip(added.into_iter().flatten());
-    palettes.extend(added.filter_map(|(id, name)| Some((id, line(name)?))));
-    palettes
+    let count = |name| fields.get(name).and_then(number).unwrap_or(0);
+    let own = own.rev().zip(1..=count("cpalcount"));
+    let own = own.map(|(id, place)| (id, format!("Custom {place}")));
+    if !has_ranges {
+        return own.collect();
+    }
+    let added = ADDED_PALETTES.rev().zip(1..=count("umpalcount"));
+    let added = added.map(|(id, place)| {
+        let names = fields.get("umpalnames");
+        let name = names.and_then(|names| line(names.get(usize::from(place) - 1)?));
+        (id, name.unwrap_or_else(|| format!("Usermod {place}")))
+    });
+    own.chain(added).collect()
 }
 
 /// Things of a device that have a number and a name: its effects, its
@@ -356,7 +398,7 @@ impl Names {
         };
         let names = (0..=u8::MAX).zip(&names).filter_map(|(id, name)| {
             let name = line(name)?;
-            (!NOT_THERE.contains(&&*name)).then_some((id, name))
+            (!name.contains(RESERVED) && name != NOT_THERE).then_some((id, name))
         });
         Some(Self(names.collect()))
     }
@@ -444,13 +486,15 @@ impl Presets {
             }
             let name = one.get("n").and_then(line);
             let name = name.unwrap_or_else(|| format!("Preset {id}"));
-            let goes_through = one
-                .get("playlist")
-                .and_then(|list| list.get("ps")?.as_array());
-            if goes_through.is_some_and(|presets| !presets.is_empty()) {
-                playlists.insert(id, name);
-            } else {
-                presets.insert(id, name);
+            match one.get("playlist").and_then(|list| list.get("ps")) {
+                Some(Value::Array(shown)) if !shown.is_empty() => {
+                    playlists.insert(id, name);
+                }
+                // Somebody has written one look there, and that is no list.
+                Some(Value::Number(shown)) if shown.as_u64() != Some(0) => {}
+                _ => {
+                    presets.insert(id, name);
+                }
             }
         }
         Some(Self {
@@ -496,22 +540,37 @@ pub(crate) fn whole(number: f64) -> u16 {
     low
 }
 
-/// Red, green, blue and white in `value`, a list of numbers or a text of three
-/// times two digits.
+/// Red, green, blue and white in `value`: a list of numbers, a text of two digits
+/// for each, or an object. The white can be missing.
+///
+/// Saved looks have others as well, which are no color: any one, or a white in
+/// Kelvin.
 fn color(value: &Value) -> Option<[u8; 4]> {
-    if let Some(text) = value.as_str() {
-        let digits = text.strip_prefix('#').unwrap_or(text);
-        if digits.len() != 6 {
-            return None;
+    match value {
+        Value::String(text) => {
+            let digits = text.strip_prefix('#').unwrap_or(text);
+            let without_white = digits.len() == 6;
+            if !without_white && digits.len() != 8 {
+                return None;
+            }
+            let color = u32::from_str_radix(digits, 16).ok()?;
+            let color = if without_white { color << 8 } else { color };
+            Some(color.to_be_bytes())
         }
-        let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-        return Some([red, green, blue, 0]);
+        Value::Array(values) if (1..=4).contains(&values.len()) => {
+            let mut color = [0; 4];
+            for (part, value) in color.iter_mut().zip(values) {
+                *part = byte(value).unwrap_or(0);
+            }
+            Some(color)
+        }
+        Value::Object(values) => {
+            let part = |name| values.get(name).map(byte);
+            let white = part("w").unwrap_or(Some(0));
+            Some([part("r")??, part("g")??, part("b")??, white?])
+        }
+        _ => None,
     }
-    let mut color = [0; 4];
-    for (part, value) in color.iter_mut().zip(value.as_array()?) {
-        *part = byte(value).unwrap_or(0);
-    }
-    Some(color)
 }
 
 /// The number in `value`.

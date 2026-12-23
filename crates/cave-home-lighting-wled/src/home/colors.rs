@@ -10,7 +10,7 @@ pub const COLDEST: u16 = 6535;
 /// The white of a strip in Kelvin, for what it calls it: from 0 to 255, or in
 /// Kelvin already.
 pub fn kelvin(said: u16) -> u16 {
-    if said > u16::from(u8::MAX) {
+    if is_kelvin(Some(said)) {
         return said;
     }
     let span = u32::from(COLDEST - WARMEST);
@@ -22,11 +22,35 @@ pub fn kelvin(said: u16) -> u16 {
 /// `now`.
 pub fn temperature(kelvin: u16, now: Option<u16>) -> u16 {
     let kelvin = kelvin.clamp(WARMEST, COLDEST);
-    if now.is_some_and(|now| now > u16::from(u8::MAX)) {
+    if is_kelvin(now) {
         return kelvin;
     }
     let above = u32::from(kelvin - WARMEST) * u32::from(u8::MAX);
     u16::try_from(above / u32::from(COLDEST - WARMEST)).unwrap_or(0)
+}
+
+/// `coldness`, from 0 to 255, for a strip that calls the white it has now `now`.
+pub fn in_the_form_of(now: Option<u16>, coldness: u8) -> u16 {
+    let coldness = u16::from(coldness);
+    if is_kelvin(now) {
+        kelvin(coldness)
+    } else {
+        coldness
+    }
+}
+
+/// How cold the white is that a strip calls `said`, from 0 to 255.
+pub fn relative(said: u16) -> u8 {
+    let coldness = if is_kelvin(Some(said)) {
+        temperature(said, None)
+    } else {
+        said
+    };
+    u8::try_from(coldness).unwrap_or(u8::MAX)
+}
+
+fn is_kelvin(said: Option<u16>) -> bool {
+    said.is_some_and(|said| said > u16::from(u8::MAX))
 }
 
 #[cfg(test)]
@@ -49,5 +73,13 @@ mod tests {
         assert_eq!(temperature(4000, Some(127)), 112);
         assert_eq!(temperature(4000, Some(2700)), 4000);
         assert_eq!(temperature(1000, Some(2700)), 2000);
+    }
+
+    #[test]
+    fn a_strip_hears_how_cold_it_is_to_be_in_its_own_form() {
+        assert_eq!(in_the_form_of(None, 39), 39);
+        assert_eq!(in_the_form_of(Some(255), 39), 39);
+        assert_eq!(in_the_form_of(Some(2700), 39), 2693);
+        assert_eq!((relative(39), relative(255), relative(2700)), (39, 255, 39));
     }
 }

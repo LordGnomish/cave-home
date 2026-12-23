@@ -4,14 +4,16 @@
 //!
 //! The entities, their unique ids and their attributes are those of Home
 //! Assistant (`components/wled/{light,select,number,switch}.py`,
-//! `components/{light,number}/__init__.py`, release 2026.5.2). A value of a
-//! light that is off is `null` there and here.
+//! `components/{light,number}/entity.py`). A value of a light that is off is
+//! `null` there and here.
 
-use super::colors::{COLDEST, WARMEST, kelvin, temperature};
+use super::colors::{COLDEST, WARMEST, in_the_form_of, kelvin, relative, temperature};
 use super::orders::{Effect, NotDone, Task, Wish};
 use crate::Lang;
 use crate::change::{Change, Target};
 use crate::message::{Abilities, Info, Names, Nightlight, Part, Presets, Strip, whole};
+use crate::white::{self, Wiring};
+use cave_home_hub::color::Whites;
 use cave_home_hub::command::{Color, TurnOff, TurnOn};
 use cave_home_hub::feature::light::{EFFECT, TRANSITION};
 use cave_home_hub::{Attributes, Command, DeviceInfo, NewEntity, color};
@@ -24,9 +26,10 @@ pub const PLATFORM: &str = "wled";
 
 const UNKNOWN: &str = "unknown";
 
-/// The longest transition, in tenths of a second
+/// The longest transition, in tenths of a second. A strip has 16 bits for the
+/// milliseconds, and begins again at 0 with a longer one
 /// (<https://kno.wled.ge/interfaces/json-api/#state-object>).
-const LONGEST_TRANSITION: u16 = 650;
+const LONGEST_TRANSITION: u16 = 655;
 
 /// Something of a strip that is an entity in the home.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,6 +81,8 @@ pub struct Known<'a> {
     pub effects: &'a Names,
     pub palettes: &'a Names,
     pub presets: &'a Presets,
+    /// How its lights are connected, if it was asked for that.
+    pub wiring: Option<&'a Wiring>,
 }
 
 impl Known<'_> {
@@ -239,13 +244,28 @@ impl Known<'_> {
         })
     }
 
+    /// What the part `id` can be told to show.
+    fn color_modes(&self, part: &Part, id: u8) -> &'static [&'static str] {
+        let abilities = self.info.abilities(self.strip, id);
+        let is_mixed = self
+            .wiring
+            .is_some_and(|wiring| wiring.is_mixed(&part.lights, self.info.is_matrix));
+        color_modes(abilities, is_mixed)
+    }
+
+    /// How a warm and a cold white are mixed.
+    fn blend(&self) -> i64 {
+        self.wiring.map_or(0, Wiring::blend)
+    }
+
     /// The attributes of a light that is the part `id`.
     fn part(&self, part: &Part, id: u8, is_on: bool) -> Attributes {
-        let abilities = self.info.abilities(id);
-        let mode = color_mode(abilities, part.color);
+        let abilities = self.info.abilities(self.strip, id);
+        let modes = self.color_modes(part, id);
+        let mode = color_mode(modes, full_white(abilities), part.color);
         let mut attributes = named([
             ("supported_features", json!(EFFECT | TRANSITION)),
-            ("supported_color_modes", json!(color_modes(abilities))),
+            ("supported_color_modes", json!(modes)),
             ("color_mode", of_light(is_on, mode)),
             ("effect_list", json!(self.effects.list())),
             ("effect", of_light(is_on, self.effects.name(part.effect))),
@@ -263,7 +283,7 @@ impl Known<'_> {
         }
         let white = part.temperature.filter(|_| mode == "color_temp");
         let white = white.map(kelvin);
-        if has_temperature(abilities) {
+        if abilities.temperature {
             attributes.extend(named([
                 ("min_color_temp_kelvin", json!(WARMEST)),
                 ("max_color_temp_kelvin", json!(COLDEST)),
@@ -271,12 +291,23 @@ impl Known<'_> {
             ]));
         }
         let shown = part.color.filter(|_| mode != "color_temp");
-        if abilities.color && abilities.white {
+        let mixed = shown.map(|[red, green, blue, white]| {
+            let coldness = part.temperature.map_or(0, relative);
+            let (warm, cold) = white::split(white, coldness, self.blend());
+            (red, green, blue, cold, warm)
+        });
+        if modes.contains(&"rgbw") {
             attributes.extend(named([("rgbw_color", of_light(is_on, shown))]));
         }
-        if abilities.color || has_temperature(abilities) {
-            let has_white = abilities.white;
-            let color = || shown.map(|color| Seen::color(color, has_white));
+        if modes.contains(&"rgbww") {
+            attributes.extend(named([("rgbww_color", of_light(is_on, mixed))]));
+        }
+        if abilities.color || abilities.temperature {
+            let color = || match mode {
+                "rgbww" => mixed.map(Seen::mixed),
+                "rgbw" => shown.map(Seen::with_white),
+                _ => shown.map(|[red, green, blue, _]| Seen::color(red, green, blue)),
+            };
             let seen = white.map(Seen::white).or_else(color);
             attributes.extend(named([
                 ("hs_color", of_light(is_on, seen.map(|seen| seen.hs))),
@@ -338,21 +369,24 @@ impl Known<'_> {
 
     /// The part `id` goes on.
     fn light_up(&self, id: u8, on: &TurnOn) -> Result<Change, NotDone> {
+        let now = || self.strip.parts.get(&id).and_then(|part| part.temperature);
         let (color, temperature) = match on.color {
             None => (None, None),
             Some(Color::Kelvin(kelvin)) => {
-                let now = self.strip.parts.get(&id).and_then(|part| part.temperature);
                 let kelvin = u16::try_from(kelvin).unwrap_or(u16::MAX);
-                // A strip that shows a color shows its white only when the color
-                // goes.
-                let has_white = self.info.abilities(id).white;
-                let color = has_white.then_some([0, 0, 0, u8::MAX]);
-                (color, Some(temperature(kelvin, now)))
+                // How cold a white is can be seen when there is one.
+                let color = full_white(self.info.abilities(self.strip, id));
+                (Some(color), Some(temperature(kelvin, now())))
             }
             Some(Color::Rgb(red, green, blue)) => (Some([red, green, blue, 0]), None),
             Some(Color::Rgbw(red, green, blue, white)) => (Some([red, green, blue, white]), None),
+            Some(Color::Rgbww(red, green, blue, cold, warm)) => {
+                let (white, coldness) = white::combine(warm, cold, self.blend());
+                let temperature = in_the_form_of(now(), coldness);
+                (Some([red, green, blue, white]), Some(temperature))
+            }
             // The home converts them into one that is in the attributes.
-            Some(Color::Hs(..) | Color::Xy(..) | Color::Rgbww(..) | Color::White) => {
+            Some(Color::Hs(..) | Color::Xy(..) | Color::White) => {
                 return Err(NotDone::CannotDoThat);
             }
         };
@@ -409,17 +443,31 @@ impl Seen {
         }
     }
 
-    /// `has_white` says that the light has white lamps as well.
-    fn color([red, green, blue, white]: [u8; 4], has_white: bool) -> Self {
-        let white = if has_white { white } else { 0 };
-        let (red, green, blue) = color::rgbw_to_rgb(red, green, blue, white);
+    fn color(red: u8, green: u8, blue: u8) -> Self {
         Self {
             hs: color::rgb_to_hs(red, green, blue),
             rgb: (red, green, blue),
             xy: color::rgb_to_xy(red, green, blue),
         }
     }
+
+    fn with_white([red, green, blue, white]: [u8; 4]) -> Self {
+        let (red, green, blue) = color::rgbw_to_rgb(red, green, blue, white);
+        Self::color(red, green, blue)
+    }
+
+    /// With a cold white and a warm one behind the colors.
+    fn mixed((red, green, blue, cold, warm): (u8, u8, u8, u8, u8)) -> Self {
+        let (red, green, blue) = color::rgbww_to_rgb(red, green, blue, cold, warm, WHITES);
+        Self::color(red, green, blue)
+    }
 }
+
+/// The whites of every strip, for the arithmetic of the home.
+const WHITES: Whites = Whites {
+    warmest: WARMEST as u32,
+    coldest: COLDEST as u32,
+};
 
 fn turn_on(on: &TurnOn) -> Change {
     Change {
@@ -496,30 +544,48 @@ fn with_colons(mac: &str) -> String {
 
 /// What a light with these abilities can be told to show
 /// (`LIGHT_CAPABILITIES_COLOR_MODE_MAPPING`, `components/wled/const.py`), in
-/// the order of the alphabet.
-const fn color_modes(abilities: Abilities) -> &'static [&'static str] {
+/// the order of the alphabet. `is_mixed` says that it has a warm and a cold white
+/// of its own.
+const fn color_modes(abilities: Abilities, is_mixed: bool) -> &'static [&'static str] {
     match (abilities.color, abilities.white, abilities.temperature) {
         (false, false, false) => &["onoff"],
-        (true, false, _) => &["rgb"],
+        (true, false, false) => &["rgb"],
         (false, true, false) => &["brightness"],
         (true, true, false) => &["rgbw"],
         (false, _, true) => &["color_temp"],
+        (true, false, true) => &["color_temp", "rgb"],
+        (true, true, true) if is_mixed => &["color_temp", "rgbww"],
         (true, true, true) => &["color_temp", "rgbw"],
     }
 }
 
-/// Whether the white of a light can be warm and cold. Home Assistant leaves that
-/// out for one that has colors and no white of its own.
-const fn has_temperature(abilities: Abilities) -> bool {
-    abilities.temperature && (abilities.white || !abilities.color)
+/// All of the white of a light: that of its white lamps, or what all of its colors
+/// make together. How cold it is can be seen then.
+const fn full_white(abilities: Abilities) -> [u8; 4] {
+    if abilities.white {
+        [0, 0, 0, u8::MAX]
+    } else {
+        [u8::MAX, u8::MAX, u8::MAX, 0]
+    }
 }
 
-/// What a light shows. One that has both shows its white if it has no color.
-const fn color_mode(abilities: Abilities, color: Option<[u8; 4]>) -> &'static str {
-    match color_modes(abilities) {
-        [only] => only,
-        _ if matches!(color, Some([0, 0, 0, _])) => "color_temp",
-        _ => "rgbw",
+/// Which of its `modes` a light shows, which has not said that. All of its white
+/// (`full`) and nothing else is a white from warm to cold (`color_mode`,
+/// `components/wled/light.py`).
+fn color_mode(
+    modes: &'static [&'static str],
+    full: [u8; 4],
+    color: Option<[u8; 4]>,
+) -> &'static str {
+    let is_full = color.is_some_and(|color| match full {
+        [0, 0, 0, _] => color == full,
+        // It has no white, whatever it says of that.
+        _ => color[..3] == full[..3],
+    });
+    match modes {
+        [white, _] if is_full => white,
+        [.., other] => other,
+        [] => UNKNOWN,
     }
 }
 
@@ -546,6 +612,7 @@ mod tests {
             effects: &names,
             palettes: &names,
             presets: &presets,
+            wiring: None,
         };
         let faster = Effect {
             name: None,

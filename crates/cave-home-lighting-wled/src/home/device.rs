@@ -11,10 +11,12 @@ use super::way::{Again, Line, NoAnswer, Question, REPORT, ask};
 use super::{Address, LOG, Pace, Places};
 use crate::Lang;
 use crate::change::Target;
-use crate::message::{Info, Message, Names, Presets, Report, Strip};
+use crate::message::{Abilities, Info, Message, Names, Presets, Report, Strip};
+use crate::white::Wiring;
 use cave_home_hub::{Attributes, Home, NewEntity, OwnEntity, Refused};
 use futures::future::BoxFuture;
 use hyper::body::Bytes;
+use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use std::future::pending;
 use std::sync::Arc;
@@ -28,6 +30,20 @@ const NAMES: usize = 64 * 1024;
 /// The most the file with the presets has. All of them with many parts are
 /// some hundred kilobytes.
 const PRESETS: usize = 1024 * 1024;
+
+/// The most the configuration has.
+const CONFIG: usize = 64 * 1024;
+
+/// What a strip can do that is asked for its wiring.
+const EVERYTHING: Abilities = Abilities {
+    color: true,
+    white: true,
+    temperature: true,
+};
+
+/// The moment at which a strip has started is not exact: it counts whole seconds,
+/// and a message takes its time.
+const ABOUT: Duration = Duration::from_secs(2);
 
 /// A connection that lasted this long was a good one.
 const GOOD: Duration = Duration::from_secs(60);
@@ -52,9 +68,14 @@ pub struct Device {
 struct Work {
     device: Device,
     seen: Option<(Info, Strip)>,
+    /// When the strip has started, as far as it has said that.
+    started: Option<Instant>,
     effects: Lesson<Names>,
     palettes: Lesson<Names>,
     presets: Lesson<Presets>,
+    /// How its lights are connected, for a strip that can do everything. There is
+    /// nothing in it if the strip does not say that.
+    wiring: Lesson<Option<Wiring>>,
     entities: BTreeMap<Thing, Entity>,
     waiting: VecDeque<Waiting>,
     /// The question the strip is thinking about.
@@ -113,6 +134,7 @@ enum Errand {
     Effects,
     Palettes,
     Presets,
+    Wiring,
     Order(Vec<oneshot::Sender<Answer>>),
 }
 
@@ -124,9 +146,12 @@ enum LineTo {
     Open {
         line: Box<Line>,
         since: Instant,
-        heard: Instant,
+        /// When it is to be asked how it is, if it says nothing until then.
+        ask_at: Instant,
         /// Since when it owes an answer.
         owes: Option<Instant>,
+        /// Whether it had no memory for what it wanted to say last.
+        is_busy: bool,
     },
 }
 
@@ -186,6 +211,11 @@ impl<T: Default> Lesson<T> {
         }
     }
 
+    /// It may be another one, whatever the strip calls it.
+    fn again(&mut self) {
+        self.version = None;
+    }
+
     /// The strip was away: it may be another one now.
     fn start_over(&mut self) {
         self.version = None;
@@ -216,9 +246,11 @@ impl Work {
         Self {
             device,
             seen: None,
+            started: None,
             effects: Lesson::new(pause),
             palettes: Lesson::new(pause),
             presets: Lesson::new(pause),
+            wiring: Lesson::new(pause),
             entities: BTreeMap::new(),
             waiting: VecDeque::new(),
             asked: None,
@@ -330,10 +362,12 @@ impl Work {
         let palettes = ("/json/pal", NAMES, answer);
         // It is large for a small computer.
         let presets = ("/presets.json", PRESETS, answer * 3);
+        let wiring = ("/json/cfg", CONFIG, answer);
         let lists = [
             (self.effects.due(now), Errand::Effects, effects),
             (self.palettes.due(now), Errand::Palettes, palettes),
             (self.presets.due(now), Errand::Presets, presets),
+            (self.wiring.due(now), Errand::Wiring, wiring),
         ];
         // The one that waits longest: one that hangs again and again holds up none
         // that nobody has asked for yet.
@@ -363,6 +397,7 @@ impl Work {
             Some(Errand::Effects) => &mut self.effects.at,
             Some(Errand::Palettes) => &mut self.palettes.at,
             Some(Errand::Presets) => &mut self.presets.at,
+            Some(Errand::Wiring) => &mut self.wiring.at,
         };
         *at = Some(now);
         self.asked = None;
@@ -374,16 +409,17 @@ impl Work {
         if self.asked.is_none() {
             moments.push(self.look_at);
             if !self.in_doubt {
-                moments.extend([self.effects.at, self.palettes.at, self.presets.at]);
+                let lists = [self.effects.at, self.palettes.at, self.presets.at];
+                moments.extend(lists);
+                moments.push(self.wiring.at);
             }
         }
         moments.push(match &self.line {
             LineTo::Closed(at) => self.wants_line().then_some(*at),
             LineTo::Opening(_) => None,
-            LineTo::Open { heard, owes, .. } => Some(owes.as_ref().map_or_else(
-                || *heard + self.device.pace.heartbeat,
-                |since| *since + self.device.pace.answer,
-            )),
+            LineTo::Open { ask_at, owes, .. } => {
+                Some(owes.map_or(*ask_at, |since| since + self.device.pace.answer))
+            }
         });
         moments.into_iter().flatten().min()
     }
@@ -407,8 +443,8 @@ impl Work {
                 owes: Some(since), ..
             } if *since + pace.answer <= now => self.close_line(now),
             LineTo::Open {
-                line, heard, owes, ..
-            } if owes.is_none() && *heard + pace.heartbeat <= now => {
+                line, ask_at, owes, ..
+            } if owes.is_none() && *ask_at <= now => {
                 *owes = Some(now);
                 if !line.ask(pace.answer).await {
                     self.close_line(now);
@@ -426,8 +462,9 @@ impl Work {
         self.line = LineTo::Open {
             line,
             since: now,
-            heard: now,
+            ask_at: now + self.device.pace.heartbeat,
             owes: None,
+            is_busy: false,
         };
     }
 
@@ -451,11 +488,27 @@ impl Work {
             self.close_line(now);
             return Ok(());
         };
-        if let LineTo::Open { heard, owes, .. } = &mut self.line {
-            *heard = now;
+        let said = Message::read(&said);
+        if let LineTo::Open {
+            ask_at,
+            owes,
+            is_busy,
+            ..
+        } = &mut self.line
+        {
+            let pace = self.device.pace;
+            // It wanted to say something, and has more memory a moment later. One
+            // that stays like that is not asked all the time.
+            let was_busy = std::mem::replace(is_busy, said == Message::Busy);
+            let pause = if *is_busy && !was_busy {
+                pace.again[0]
+            } else {
+                pace.heartbeat
+            };
+            *ask_at = now + pause;
             *owes = None;
         }
-        match Message::read(&said) {
+        match said {
             Message::Report(report) => self.hear(*report, now),
             _ => Ok(()),
         }
@@ -486,6 +539,16 @@ impl Work {
             Errand::Presets => {
                 let presets = answer.ok().and_then(|text| Presets::read(&text));
                 self.presets.learned(presets, now, pace);
+                self.show()
+            }
+            Errand::Wiring => {
+                let wiring = match answer {
+                    Ok(text) => Some(Wiring::read(&text)),
+                    // It has no such page, and is not asked for it all the time.
+                    Err(NoAnswer::Strange) => Some(None),
+                    Err(_) => None,
+                };
+                self.wiring.learned(wiring, now, pace);
                 self.show()
             }
             Errand::Order(answers) => self.done(answers, answer, now),
@@ -534,6 +597,22 @@ impl Work {
             if !self.device.places.take(&info.mac, self.device.place) {
                 return self.goes(Trouble::Twice, now);
             }
+            // It can have other software or other files after a start, and does
+            // not always know the date of them.
+            let running = info
+                .uptime
+                .map(|seconds| Duration::from_secs(seconds.into()));
+            let started = running.and_then(|running| now.checked_sub(running));
+            let before = std::mem::replace(&mut self.started, started);
+            if before
+                .zip(started)
+                .is_some_and(|(before, started)| started > before + ABOUT)
+            {
+                self.effects.again();
+                self.palettes.again();
+                self.presets.again();
+                self.wiring.again();
+            }
             self.effects.is_now(info.effects_version.clone(), now);
             self.palettes.is_now(info.palettes_version.clone(), now);
             let presets = format!("{:?}", info.presets_changed);
@@ -548,20 +627,31 @@ impl Work {
             (strip, known) => strip.or(known),
         };
         self.seen = report.info.or(known_info).zip(strip);
+        if let Some((info, strip)) = &self.seen {
+            let each = strip.parts.keys().map(|id| info.abilities(strip, *id));
+            let each: Vec<Abilities> = each.collect();
+            if each.contains(&EVERYTHING) {
+                let version = format!("{each:?} {:?}", info.abilities_of_all());
+                self.wiring.is_now(version, now);
+            }
+        }
         self.show()
     }
 
     /// Have in the home what the strip has said, as soon as it has said
     /// everything once.
     fn show(&mut self) -> Result<(), Refused> {
-        if !(self.effects.is_tried && self.palettes.is_tried && self.presets.is_tried) {
+        let lists = self.effects.is_tried && self.palettes.is_tried && self.presets.is_tried;
+        if !lists || (self.wiring.version.is_some() && !self.wiring.is_tried) {
             return Ok(());
         }
-        let Some(known) = self
-            .seen
-            .as_ref()
-            .map(|seen| known(seen, &self.effects, &self.palettes, &self.presets))
-        else {
+        let Some(known) = known(
+            self.seen.as_ref(),
+            &self.effects,
+            &self.palettes,
+            &self.presets,
+            &self.wiring,
+        ) else {
             return Ok(());
         };
         let device = &self.device;
@@ -571,9 +661,10 @@ impl Work {
                 entity.hide()?;
             }
         }
+        let things: Vec<Thing> = entities.keys().copied().collect();
         for (thing, entity) in entities {
             let before = self.entities.remove(&thing);
-            let mut entity = match before {
+            let entity = match before {
                 Some(before) if before.added == entity || before.is_removed() => before,
                 before => Entity {
                     own: device.add(&entity, thing)?,
@@ -581,12 +672,25 @@ impl Work {
                     shown: before.and_then(|before| before.shown),
                 },
             };
-            let state = known.state(thing);
+            self.entities.insert(thing, entity);
+        }
+        // The light for the whole strip names those of its parts, and knows them
+        // when all of them are there.
+        let parts = self.entities.iter();
+        let parts = parts.filter(|(thing, _)| matches!(thing, Thing::Part(_)));
+        let parts: Vec<String> = parts.filter_map(|(_, part)| part.own.id()).collect();
+        for thing in things {
+            let Some(entity) = self.entities.get_mut(&thing) else {
+                continue;
+            };
+            let mut state = known.state(thing);
+            if let Some((_, attributes)) = state.as_mut().filter(|_| thing == Thing::Strip) {
+                attributes.insert("group_entities".to_owned(), json!(parts));
+            }
             if let Some((state, attributes)) = state.as_ref().filter(|_| entity.shown != state) {
                 unless_stopped(entity.own.report(state, attributes.clone()))?;
             }
             entity.shown = state;
-            self.entities.insert(thing, entity);
         }
         Ok(())
     }
@@ -643,9 +747,11 @@ impl Work {
         for waiting in std::mem::take(&mut self.waiting) {
             answer_all(waiting.answers, &Err(NotDone::NoAnswer));
         }
+        self.started = None;
         self.effects.start_over();
         self.palettes.start_over();
         self.presets.start_over();
+        self.wiring.start_over();
         let mut entities = self.entities.values_mut();
         let hidden = entities.try_for_each(Entity::hide);
         // They are added again when it is back: it can be in the home by
@@ -667,10 +773,13 @@ impl Work {
             .entities
             .get(&thing)
             .is_some_and(|entity| entity.shown.is_some());
-        let known = self
-            .seen
-            .as_ref()
-            .map(|seen| known(seen, &self.effects, &self.palettes, &self.presets));
+        let known = known(
+            self.seen.as_ref(),
+            &self.effects,
+            &self.palettes,
+            &self.presets,
+            &self.wiring,
+        );
         let known = known.filter(|_| is_shown);
         let task = known.map_or(Err(NotDone::NoAnswer), |known| known.task(thing, &wish));
         let task = match task {
@@ -785,20 +894,23 @@ fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
     })
 }
 
-/// Everything a strip has said.
-const fn known<'a>(
-    (info, strip): &'a (Info, Strip),
+/// Everything a strip has said, if it has said something.
+fn known<'a>(
+    seen: Option<&'a (Info, Strip)>,
     effects: &'a Lesson<Names>,
     palettes: &'a Lesson<Names>,
     presets: &'a Lesson<Presets>,
-) -> Known<'a> {
-    Known {
+    wiring: &'a Lesson<Option<Wiring>>,
+) -> Option<Known<'a>> {
+    let (info, strip) = seen?;
+    Some(Known {
         info,
         strip,
         effects: &effects.value,
         palettes: &palettes.value,
         presets: &presets.value,
-    }
+        wiring: wiring.value.as_ref(),
+    })
 }
 
 fn answer_all(answers: Vec<oneshot::Sender<Answer>>, answer: &Answer) {
@@ -842,7 +954,6 @@ mod tests {
     use cave_home_hub::{Command, Event, HomeConfig};
     use futures::SinkExt;
     use parking_lot::Mutex;
-    use serde_json::json;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::net::TcpListener;

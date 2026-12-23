@@ -6,6 +6,7 @@
 //! - [`message`] — what a strip says: how it is, what it is, its effects,
 //!   palettes, presets and playlists.
 //! - [`change`] — what it is told.
+//! - [`white`] — how it makes a white of a warm and a cold one.
 //! - [`color`], [`segment`], [`state`], [`command`] — a model of the state for
 //!   somebody who works one out: colors, white from warm to cold, segments, the
 //!   nightlight, commands that are checked against their limits.
@@ -66,6 +67,7 @@ pub mod label;
 pub mod message;
 pub mod segment;
 pub mod state;
+pub mod white;
 
 pub use color::{Hsv, Rgb, Rgbw, kelvin_to_rgb};
 pub use command::{Command, CommandError, headline};
