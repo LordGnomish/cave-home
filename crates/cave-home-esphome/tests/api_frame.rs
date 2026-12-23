@@ -203,3 +203,16 @@ fn frame_round_trips_for_many_sizes() -> TestResult {
     }
     Ok(())
 }
+
+/// A length that nobody waits for: it is refused before the message arrives.
+#[test]
+fn frame_decode_within_refuses_a_longer_message() -> Result<(), EsphomeError> {
+    let longest = ApiFrame::new(7, vec![1; 300]);
+    let bytes = longest.encode();
+    let read = ApiFrame::decode_within(&bytes, 300)?;
+    assert!(matches!(read, FrameDecode::Frame { frame, .. } if frame == longest));
+    let too_long = Err(EsphomeError::TooLong(300));
+    assert_eq!(ApiFrame::decode_within(&bytes, 299), too_long);
+    assert_eq!(ApiFrame::decode_within(&bytes[..3], 299), too_long);
+    Ok(())
+}
