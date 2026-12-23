@@ -31,6 +31,8 @@
 
 #![doc(html_root_url = "https://docs.rs/cave-home-mqtt")]
 
+#[cfg(feature = "runtime")]
+mod backlog;
 pub mod bridge;
 pub mod broker;
 pub mod codec;
