@@ -68,7 +68,7 @@
 //! |---|---|
 //! | `notify.<person>` | one person, by their name in small letters |
 //! | `notify.family`, `notify.notify` | everybody, or the people in `target` |
-//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family` |
+//! | `notify.send_message` | the entities in `entity_id`: `notify.<person>`, `notify.family`; and those in the rooms in `area_id` |
 //!
 //! They take what those of Home Assistant 2026.5.2 take. In `data` a person can
 //! have: `priority` (1 to 5, or `min`, `low`, `default`, `high`, `max`),
@@ -99,6 +99,13 @@
 //!       event_data:
 //!         action: I_GO
 //! ```
+//!
+//! If two people have the same way in `also`, a message to both goes there once,
+//! as the message of the first of them.
+//!
+//! With `no_repeats_within: 60` in `notifications.yaml` the home does not say the
+//! same to the same person twice within 60 seconds. The same is: the same words
+//! with the same `data`, so what becomes more urgent is said again.
 //!
 //! # Who can read what
 //!

@@ -86,6 +86,10 @@ async fn a_fan_is_switched_and_set() -> TestResult {
     fan.says("off", &everything())?;
     let command = fan.asks("toggle", &json!({})).await?;
     assert_eq!(command, Command::Fan(on(None, None)));
+    // One that only goes on and off is not asked for a speed.
+    fan.says("off", &json!({ "supported_features": TURN_ON }))?;
+    let command = fan.asks("turn_on", &json!({ "percentage": 40 })).await?;
+    assert_eq!(command, Command::Fan(on(None, None)));
     Ok(())
 }
 
@@ -104,9 +108,14 @@ async fn faster_and_slower_go_by_the_speeds_a_fan_has() -> TestResult {
         (json!(null), json!(100.0 / 3.0), json!({}), 33, 0),
         // Between two of them.
         (json!(40), json!(25.0), json!({}), 75, 25),
-        // As many as there are percent, if the fan does not say.
+        // Only one.
+        (json!(0), json!(100.0), json!({}), 100, 0),
+        (json!(100), json!(100.0), json!({}), 100, 0),
+        // As many as there are percent, if the fan does not say, or nonsense.
         (json!(50), json!(null), json!({}), 51, 49),
         (json!(50), json!(1.0), json!({}), 51, 49),
+        (json!(50), json!(0), json!({}), 51, 49),
+        (json!(50), json!(-25.0), json!({}), 51, 49),
         (
             json!(50),
             json!(25.0),

@@ -59,10 +59,10 @@
 //! ```
 
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::marker::PhantomData;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The characters of a password. Missing are 0/o/q, 1/i/l, 2/z, 5/s, 6/b/8,
@@ -348,10 +348,7 @@ fn create<P: Purpose>(
     password: &str,
     suffix: &str,
 ) -> io::Result<bool> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(data_dir)?;
+    cave_home_files::create_folder(data_dir)?;
     let name = P::FILE_NAME.trim_end_matches(".txt");
     let unfinished = data_dir.join(format!(".{name}-{suffix}"));
     let linked = write_private(&unfinished, &content::<P>(password))
@@ -387,11 +384,7 @@ fn content<P: Purpose>(password: &str) -> String {
 /// Write `content` to a new file that only its owner may read from the moment
 /// it exists, and wait until it is on the disk.
 fn write_private(path: &Path, content: &str) -> io::Result<()> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = cave_home_files::create(path)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()
 }

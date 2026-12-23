@@ -20,9 +20,9 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -327,20 +327,13 @@ fn unfinished(folder: &Path) -> PathBuf {
 /// A new, empty file under that name, for its owner only, in a folder that is
 /// made if it is missing. What an interrupted write has left is removed.
 fn create_unfinished(folder: &Path) -> io::Result<File> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
+    cave_home_files::create_folder(folder)?;
     let path = unfinished(folder);
     match fs::remove_file(&path) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
+    cave_home_files::create(&path)
 }
 
 fn save(folder: &Path, stored: &Stored) -> io::Result<()> {

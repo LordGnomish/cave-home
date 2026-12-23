@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What is in the log when more messages wait for a device than its session
-//! keeps, and when there is no room for another retained message.
+//! keeps, when there is no room for another retained message, and when a device
+//! is not let in.
 //!
 //! All tests of this process share one log, which is there before the first
 //! server is ([`installed`]). Each looks for the lines about its own clients.
@@ -12,8 +13,11 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
 use std::fmt::{Debug, Write};
+use std::net::Ipv4Addr;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use tokio::io::BufReader;
+use tokio::net::TcpSocket;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::set_global_default;
@@ -170,6 +174,38 @@ async fn the_log_names_the_client_and_nothing_else() -> TestResult {
     );
     // Neither the user name nor the topic nor the payload.
     for private in ["anna", "number", "10000"] {
+        assert_eq!(log.lines(private), [""; 0]);
+    }
+    Ok(())
+}
+
+/// Whoever has typed the password into the device does not see why it stays
+/// away. The address says which device it is, and nothing of what was typed is
+/// in the line.
+#[tokio::test]
+async fn a_device_that_is_not_let_in_is_in_the_log_with_its_address() -> TestResult {
+    let log = installed();
+    let home = Home::of(server_for_anna()).await?;
+    for (version, code, last) in [(Version::V311, 0x04, 21), (Version::V5, 0x86, 22)] {
+        let address = Ipv4Addr::new(127, 0, 0, last);
+        let mut connect = connect_as_anna(version, "porch");
+        // The last letter of the password.
+        *connect.last_mut().ok_or("no CONNECT")? = b'x';
+        let socket = TcpSocket::new_v4()?;
+        socket.bind((address, 0).into())?;
+        let mut porch = Device(BufReader::new(socket.connect(home.address).await?));
+        porch.send(&connect).await?;
+        // The code is the fourth byte of the CONNACK.
+        let connack = porch.next().await?.ok_or("no answer")?;
+        assert_eq!((connack[0], connack[3]), (0x20, code), "{version:?}");
+        assert_eq!(porch.next().await?, None);
+        let expected = format!(
+            "WARN a device at {address} could not sign in to your home: its user name or its \
+             password is wrong"
+        );
+        assert_eq!(log.lines(&address.to_string()), [expected]);
+    }
+    for private in ["anna", "porch", "px"] {
         assert_eq!(log.lines(private), [""; 0]);
     }
     Ok(())

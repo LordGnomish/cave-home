@@ -28,26 +28,37 @@
 //! What Home Assistant has and this home does not is refused like anything
 //! unknown, so that nobody takes it for done.
 
+mod alarm_control_panel;
 mod button;
 mod climate;
 mod cover;
+mod date;
 mod fan;
 mod general;
+mod humidifier;
+mod lawn_mower;
 mod light;
 mod lock;
+mod media_player;
 mod number;
 mod scene;
 mod select;
+mod siren;
 mod switch;
 mod target;
+mod text;
+mod update;
+mod vacuum;
 mod valve;
+mod water_heater;
 
 use crate::home::Inner;
 use crate::service::{Asked, Entity, Field, Fields, Whom};
-use crate::{Command, Control, ControlError, Refused};
+use crate::{Clock, Command, Control, ControlError, Refused};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
 use futures::future::{BoxFuture, join_all};
+use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
@@ -55,7 +66,7 @@ use std::time::Duration;
 use target::Target;
 
 /// The services of all domains that have entities.
-const KINDS: [&Kind; 11] = [
+const KINDS: [&Kind; 23] = [
     &light::LIGHT,
     &switch::SWITCH,
     &cover::COVER,
@@ -67,6 +78,18 @@ const KINDS: [&Kind; 11] = [
     &number::NUMBER,
     &scene::SCENE,
     &valve::VALVE,
+    &water_heater::WATER_HEATER,
+    &text::TEXT,
+    &siren::SIREN,
+    &alarm_control_panel::ALARM,
+    &media_player::MEDIA_PLAYER,
+    &humidifier::HUMIDIFIER,
+    &vacuum::VACUUM,
+    &lawn_mower::LAWN_MOWER,
+    &update::UPDATE,
+    &date::DATE,
+    &date::TIME,
+    &date::DATETIME,
 ];
 
 /// What there is to ask of the entities of one domain.
@@ -106,6 +129,27 @@ const fn plain(
         needs,
         read,
     }
+}
+
+/// This command, whatever the entity does at the moment.
+fn always(command: Command) -> Choose {
+    Box::new(move |_| Ok(command.clone()))
+}
+
+/// Whether `text` is of the form that `pattern` says, `None` if nobody can read
+/// that. It counts from the beginning on, and not necessarily to the end
+/// (`re.match` in Python).
+fn is_like(pattern: &str, text: &str) -> Option<bool> {
+    let pattern = Regex::new(&format!("^(?:{pattern})")).ok()?;
+    Some(pattern.is_match(text))
+}
+
+/// Whether a cover or a valve is closed, as it says itself or by its position.
+/// One that has just begun to open still is.
+fn is_closed(device: &Entity) -> bool {
+    let said = device.state.attributes.get("is_closed");
+    said.and_then(Value::as_bool)
+        .unwrap_or_else(|| device.is("closed") || device.number("current_position") == Some(0.0))
 }
 
 /// `value`, which is at least 0, as a byte.
@@ -201,8 +245,9 @@ pub fn offer(services: &ServiceRegistry, home: &Weak<Inner>, offer: Offer) -> Se
         let (home, offer) = (home.clone(), offer.clone());
         service_handler(move |call| carry_out(home.clone(), offer.clone(), call))
     };
+    let home = home.clone();
     let check = move |data: &Value| {
-        let checked = checked(&offer, data);
+        let checked = checked(&offer, data, running(&home)?.states.clock());
         checked.map_err(|why| invalid(domain, name, &why))
     };
     services.register(
@@ -221,7 +266,7 @@ fn invalid(domain: &str, service: &str, why: &str) -> HassError {
 }
 
 /// The `data` of a call of `offer`, with whom it is for in one form.
-fn checked(offer: &Offer, data: &Value) -> Result<Value, String> {
+fn checked(offer: &Offer, data: &Value, clock: &Clock) -> Result<Value, String> {
     let mut fields = named_values(data)?;
     let is_known = |name: &str| offer.takes.contains(&name) || target::TARGETS.contains(&name);
     if let Some(name) = fields.keys().find(|name| !is_known(name)) {
@@ -231,7 +276,7 @@ fn checked(offer: &Offer, data: &Value) -> Result<Value, String> {
         "needs an `entity_id`, an `area_id` or a `device_id`: whom it is for".to_owned()
     })?;
     // Only whether it can be read.
-    drop((offer.read)(Fields::new(&fields))?);
+    drop((offer.read)(Fields::new(&fields, clock))?);
     target.write(&mut fields);
     Ok(Value::Object(fields))
 }
@@ -279,7 +324,7 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<(Str
     let fields = named_values(&call.data).map_err(refused)?;
     let target = Target::read(&fields).map_err(refused)?;
     let target = target.ok_or_else(|| refused("is for nobody".to_owned()))?;
-    let ask = (offer.read)(Fields::checked(&fields)).map_err(refused)?;
+    let ask = (offer.read)(Fields::checked(&fields, home.states.clock())).map_err(refused)?;
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;

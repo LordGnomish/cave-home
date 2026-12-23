@@ -114,7 +114,8 @@ pub struct Settings {
     pub(super) programs: BTreeSet<String>,
     pub(super) ways: Vec<Way>,
     pub(super) upstream: Option<String>,
-    /// For how many seconds the home does not say the same again.
+    /// For how many seconds the home does not say the same again: the same words
+    /// with the same `data`.
     pub(super) no_repeats_within: u64,
     pub(super) access: Access,
 }
@@ -125,12 +126,13 @@ pub struct Person {
     /// The name of the topic, the account and the service.
     pub id: String,
     pub name: String,
-    /// The other ways their messages take, each from a priority on.
+    /// The other ways their messages take, each from a priority on. A message to
+    /// several people goes once to a way that they share, as that of the first.
     pub also: Vec<(String, Priority)>,
 }
 
 /// Another way out of the home.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Way {
     pub name: String,
     pub kind: Kind,
@@ -141,7 +143,18 @@ pub struct Way {
     pub secret: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Shows which one it is. Its secret is not for others, and the address of a
+/// webhook often has one in it.
+impl fmt::Debug for Way {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Way")
+            .field("name", &self.name)
+            .field("has_secret", &self.secret.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum Kind {
     /// Another server for the ntfy app.
     Ntfy {

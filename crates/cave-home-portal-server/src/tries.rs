@@ -45,6 +45,8 @@ const BETWEEN_LINES: Duration = Duration::from_secs(60);
 pub enum Tried {
     Right,
     Wrong,
+    /// The same, and the next one of this address has to wait.
+    WrongAgain,
     /// Too many others are waiting. Nobody has looked at it.
     NotNow,
 }
@@ -175,8 +177,13 @@ impl Tries {
         }
         of_one.was_wrong(now);
         self.say(address, &mut of_one, now);
+        let has_to_wait = of_one.next(&TRIES_OF_ONE_ADDRESS).is_some();
         drop(of_one);
-        Tried::Wrong
+        if has_to_wait {
+            Tried::WrongAgain
+        } else {
+            Tried::Wrong
+        }
     }
 
     /// A place for a try of `address`, `None` if too many wait already.
@@ -268,8 +275,9 @@ mod tests {
     /// Have `address` try once and return how long it waited, in milliseconds.
     async fn waited(tries: &Tries, address: IpAddr, is_right: bool) -> u128 {
         let begun = Instant::now();
-        let expected = if is_right { Tried::Right } else { Tried::Wrong };
-        assert_eq!(tries.look_at(address, || is_right).await, expected);
+        let outcome = tries.look_at(address, || is_right).await;
+        assert_ne!(outcome, Tried::NotNow);
+        assert_eq!(outcome == Tried::Right, is_right);
         begun.elapsed().as_millis()
     }
 
@@ -299,6 +307,24 @@ mod tests {
         }
         let expected = [0, 0, 0, 0, 0, 1, 2, 4, 8, 10, 10, 10];
         assert_eq!(pauses, expected.map(|seconds| seconds * 1000));
+    }
+
+    /// So the page can say it before somebody waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_wrong_try_says_whether_the_next_one_has_to_wait() {
+        let tries = quiet();
+        let is = |address, is_right| tries.look_at(computer(address), move || is_right);
+        for _ in 0..4 {
+            assert_eq!(is(1, false).await, Tried::Wrong);
+        }
+        for _ in 0..3 {
+            assert_eq!(is(1, false).await, Tried::WrongAgain);
+            assert_eq!(is(2, true).await, Tried::Right);
+        }
+        assert_eq!(is(2, false).await, Tried::Wrong);
+        // A right one is the end of it.
+        assert_eq!(is(1, true).await, Tried::Right);
+        assert_eq!(is(1, false).await, Tried::Wrong);
     }
 
     /// The pause runs from the last try, so whoever takes their time to type
@@ -419,7 +445,8 @@ mod tests {
         assert_eq!(waiting.len(), WAITING_TRIES_OF_ONE_ADDRESS);
         assert_eq!(refused, 10 - WAITING_TRIES_OF_ONE_ADDRESS);
         // One that has had its turn leaves its place to the next one.
-        assert!(matches!(waiting.join_next().await, Some(Ok(Tried::Wrong))));
+        let first = waiting.join_next().await;
+        assert!(matches!(first, Some(Ok(Tried::WrongAgain))), "{first:?}");
         assert_eq!(begun.elapsed(), Duration::from_secs(10));
         // This one comes last, and it is right.
         assert_eq!(waited(&tries, computer(1), true).await, 40_000);
