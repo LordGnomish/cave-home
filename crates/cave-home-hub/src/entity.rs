@@ -212,6 +212,19 @@ impl Home {
         .collect()
     }
 
+    /// Whether an adapter has taken this entity out of the home
+    /// ([`OwnEntity::remove`]), and [`add`](Self::add) is going to put it back as
+    /// it was.
+    ///
+    /// For an adapter that has rooms of its own for its things. It is a new
+    /// thing for the adapter and not for the home: where a person has put it, it
+    /// stays.
+    #[must_use]
+    pub fn remembers(&self, platform: &str, domain: &str, unique_id: &str) -> bool {
+        let known = self.inner.known.read();
+        known.remembers(platform, domain, unique_id)
+    }
+
     /// Add `entity`, and have its entity id.
     ///
     /// An adapter uses [`add`](Self::add) instead. What it says by an entity id

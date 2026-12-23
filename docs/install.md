@@ -164,6 +164,11 @@ home is away for a few seconds. Your devices, your rules, your settings
 and the passwords stay as they are. The old file may stay in the
 folder Downloads.
 
+If you go back to an older file, put back the
+[copy of your home](#save-your-home) from that time as well. A newer cave-home
+may write the names and rooms of your home, `names-and-rooms.json`, in a way
+that an older one does not read. That one then does not start, and says so.
+
 ## Save your home
 
 Everything your home knows is in one folder. These lines put a copy of it into

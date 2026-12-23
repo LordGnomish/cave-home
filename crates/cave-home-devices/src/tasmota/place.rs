@@ -13,6 +13,7 @@
 //! that says that nobody is there it may be about somebody else, so whoever is
 //! there is asked before the home believes it ([`Presence::InDoubt`]).
 
+use super::MAX_DEVICES;
 use super::control::{Order, Outlet};
 use super::entities::{
     LIGHT, PLATFORM, attributes, belongs_to, entities, mireds, on_the_wheel, one_line, percent,
@@ -301,7 +302,10 @@ impl Place {
         anybody.receive(message);
         let first = self.says_it_is();
         let other = anybody.address().filter(|other| first != Some(*other));
-        self.others.extend(other);
+        // As many of them as the home has room for.
+        if self.others.len() < MAX_DEVICES {
+            self.others.extend(other);
+        }
         if !self.is_said_shared {
             self.is_said_shared = true;
             tracing::warn!(

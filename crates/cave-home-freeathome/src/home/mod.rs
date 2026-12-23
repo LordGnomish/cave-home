@@ -124,7 +124,7 @@ impl Default for Pace {
             look_soon: Duration::from_millis(500),
             look_gap: Duration::from_secs(10),
             look_again: Duration::from_secs(15 * 60),
-            // Its name and its room are lost with it, and until then it is
+            // It is not on the page any more then, and until then it is
             // unavailable.
             patience: Duration::from_secs(60 * 60),
             // As long as `local-abbfreeathome` waits (`WS_PRIMING_SECONDS`,
