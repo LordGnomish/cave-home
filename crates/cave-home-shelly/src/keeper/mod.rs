@@ -39,7 +39,7 @@ pub enum Known {
 }
 
 impl Known {
-    fn mac(&self) -> &str {
+    pub fn mac(&self) -> &str {
         match self {
             Self::First(known) => &known.info.mac,
             Self::Later(known) => &known.info.mac,
@@ -140,6 +140,7 @@ impl Keeper {
                 DeviceStatus {
                     address: device.address.clone(),
                     name: None,
+                    mac: None,
                     trouble: None,
                 },
             );
@@ -186,12 +187,7 @@ impl Keeper {
             password: None,
             expected: None,
             coiot_port: crate::config::COIOT_PORT,
-            shown: Shown::new(
-                shared.home.clone(),
-                shared.language,
-                orders.clone(),
-                shared.ways.clone(),
-            ),
+            shown: Shown::new(shared.home.clone(), shared.language, orders.clone()),
             orders,
             known: None,
             heard: Instant::now(),
@@ -229,6 +225,13 @@ impl Keeper {
             if let Some((line, said)) = self.call.take() {
                 let end = self.later(*line, Some(said)).await;
                 self.ended(end, None)?;
+                // One that has only called, and has not become known, is
+                // nobody to wait for: it calls again, or is told by its
+                // address.
+                let is_nobody = self.known.is_none() || self.told.is_some();
+                if self.address.is_none() && self.call.is_none() && is_nobody {
+                    return Ok(());
+                }
                 continue;
             }
             let now = Instant::now();
@@ -267,7 +270,11 @@ impl Keeper {
             return Ok(());
         };
         let mac = known.mac().to_owned();
-        if self.is_late(Instant::now()) || self.shared.places.take(&mac, &self.seat).is_err() {
+        let is_late = self.is_late(Instant::now());
+        if let Some(memory) = self.shared.memory.as_ref().filter(|_| is_late) {
+            memory.forget(&mac);
+        }
+        if is_late || self.shared.places.take(&mac, &self.seat).is_err() {
             self.known = None;
             return Ok(());
         }
@@ -296,7 +303,9 @@ impl Keeper {
 
     /// When a device that sleeps has been silent for too long.
     fn deadline(&self) -> Option<Instant> {
-        Some(self.heard + self.sleeps()?.mul_f64(PERIODS))
+        // One that is gone already cannot be late.
+        let period = self.sleeps().filter(|_| self.told.is_none())?;
+        Some(self.heard + period.mul_f64(PERIODS))
     }
 
     fn is_late(&self, now: Instant) -> bool {
@@ -416,6 +425,7 @@ impl Keeper {
             }
             if let Some(known) = &self.known {
                 status.name = Some(known.name());
+                status.mac = Some(known.mac().to_owned());
             }
         }
     }

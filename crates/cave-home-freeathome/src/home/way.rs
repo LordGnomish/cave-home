@@ -102,7 +102,7 @@ impl Link {
         answer.map_err(|error| match error {
             FreeAtHomeError::Refused(_) | FreeAtHomeError::Decode(_) => {
                 tracing::debug!(target: super::LOG, "a command was refused: {error}");
-                ControlError::Unreachable("free@home has refused the command".to_owned())
+                refused()
             }
             error => {
                 tracing::debug!(target: super::LOG, "a command has had no answer: {error}");
@@ -115,6 +115,10 @@ impl Link {
 
 fn gone() -> ControlError {
     ControlError::Unreachable("free@home is not responding".to_owned())
+}
+
+fn refused() -> ControlError {
+    ControlError::Unreachable("free@home has refused the command".to_owned())
 }
 
 /// What a channel takes commands for, and where.
@@ -177,7 +181,7 @@ struct Lane {
 }
 
 /// What is known about how a blind moves.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Motion {
     /// The access point says that it does.
     is_shown: bool,
@@ -185,7 +189,7 @@ struct Motion {
     asked_at: Option<Instant>,
     /// Whether the access point has said since that it moves.
     has_started: bool,
-    /// When it was stopped, unless it has gone on since.
+    /// When it was stopped last.
     stopped_at: Option<Instant>,
 }
 
@@ -202,7 +206,6 @@ impl Motion {
         self.is_shown = moves;
         if moves {
             self.has_started = true;
-            self.stopped_at = self.stopped_at.filter(|at| !is_long_ago(*at));
         } else {
             let is_over = |at| self.has_started || is_long_ago(at);
             self.asked_at = self.asked_at.filter(|at| !is_over(*at));
@@ -210,10 +213,14 @@ impl Motion {
         }
     }
 
-    /// Whether it may move, so that a stop is no step of the slats.
+    /// Whether it may move, so that a stop is no step of the slats. Whoever
+    /// stops it again after a while may see that it goes on.
     fn may_move(&self) -> bool {
         let is_on_its_way = |at: Instant| at.elapsed() < LONGEST_WAY;
-        self.stopped_at.is_none() && (self.is_shown || self.asked_at.is_some_and(is_on_its_way))
+        let is_stopped = self
+            .stopped_at
+            .is_some_and(|at| at.elapsed() < SETTLES_WITHIN);
+        !is_stopped && (self.is_shown || self.asked_at.is_some_and(is_on_its_way))
     }
 }
 
@@ -264,7 +271,8 @@ impl Way {
         self.pressed.lock().take()
     }
 
-    /// Stop the blind, once for each time it moves. To one that stands still it
+    /// Stop the blind. Several stops within a moment are one: to a blind that
+    /// stands still it
     /// would be one step of the slats.
     async fn stop(&self) -> Result<(), ControlError> {
         // Whoever comes second learns first what has become of the first one.
@@ -280,7 +288,6 @@ impl Way {
         let mut motion = self.motion.lock();
         // Somebody may have it move again already.
         if motion.asked_at == asked_at {
-            motion.asked_at = None;
             motion.stopped_at = Some(Instant::now());
         }
         drop(motion);
@@ -359,7 +366,7 @@ impl Way {
     async fn ask(&self, wish: &Wish) -> Result<(), ControlError> {
         let (pairing, value) = self.target.command(wish)?;
         if let Wish::Open | Wish::Close | Wish::Position(_) = wish {
-            self.motion.lock().is_asked();
+            return self.move_to(pairing, value).await;
         }
         match wish {
             // Every press counts.
@@ -370,6 +377,25 @@ impl Way {
             Wish::Eco(_) => self.in_turn(&self.eco, pairing, value).await,
             _ => self.in_turn(&self.main, pairing, value).await,
         }
+    }
+
+    /// Have the blind move. If the access point refuses, it goes on as before.
+    async fn move_to(&self, pairing: Pairing, value: Value) -> Result<(), ControlError> {
+        let (before, asked) = {
+            let mut motion = self.motion.lock();
+            let before = *motion;
+            motion.is_asked();
+            (before, motion.asked_at)
+        };
+        let answer = self.in_turn(&self.main, pairing, value).await;
+        if answer == Err(refused()) {
+            let mut motion = self.motion.lock();
+            if motion.asked_at == asked {
+                motion.asked_at = before.asked_at;
+                motion.stopped_at = before.stopped_at;
+            }
+        }
+        answer
     }
 
     async fn in_turn(

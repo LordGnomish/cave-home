@@ -29,10 +29,30 @@ pub struct Picture {
     all: BTreeMap<Attribute, Value>,
 }
 
+/// What has changed in a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changes {
+    /// What these endpoints say, and nothing about what there is.
+    Of(BTreeSet<u16>),
+    All,
+}
+
+impl Changes {
+    fn add(&mut self, at: Attribute) {
+        // What there is, how it is called, and what belongs together.
+        let is_about_all = [DESCRIPTOR, BASIC, BRIDGED].contains(&at.cluster);
+        if is_about_all || at.attribute >= COMMANDS {
+            *self = Self::All;
+        } else if let Self::Of(endpoints) = self {
+            endpoints.insert(at.endpoint);
+        }
+    }
+}
+
 impl Picture {
-    /// Take in what the device says. Returns whether anything is new.
-    pub fn take(&mut self, reports: Vec<AttributeReport>) -> bool {
-        let mut is_new = false;
+    /// Take in what the device says. Returns what is new.
+    pub fn take(&mut self, reports: Vec<AttributeReport>) -> Changes {
+        let mut changes = Changes::Of(BTreeSet::new());
         for report in reports {
             // A device may not want to tell something. What it has told before
             // stays.
@@ -41,7 +61,7 @@ impl Picture {
                 if let Some(Value::Array(items)) = self.all.get_mut(&report.at) {
                     if items.len() < LONGEST_LIST {
                         items.push(value);
-                        is_new = true;
+                        changes.add(report.at);
                     }
                 }
                 continue;
@@ -50,11 +70,19 @@ impl Picture {
                 continue;
             }
             if self.all.len() < MOST_ATTRIBUTES || self.all.contains_key(&report.at) {
-                self.all.insert(report.at, value);
-                is_new = true;
+                // An entity can hang on whether something is there.
+                match self.all.insert(report.at, value) {
+                    Some(before) if before != Value::Null => changes.add(report.at),
+                    _ => changes = Changes::All,
+                }
             }
         }
-        is_new
+        changes
+    }
+
+    /// Whether the device has said nothing yet.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
     }
 
     pub fn get(&self, endpoint: u16, cluster: u32, attribute: u32) -> Option<&Value> {
@@ -165,10 +193,15 @@ mod tests {
             is_added,
         };
         let mut picture = Picture::default();
-        assert!(picture.take(vec![report(Value::Array(vec![]), false)]));
+        assert_eq!(
+            picture.take(vec![report(Value::Array(vec![]), false)]),
+            Changes::All
+        );
         let more = || report(Value::from(1_u8), true);
-        assert!(picture.take((0..LONGEST_LIST).map(|_| more()).collect()));
-        assert!(!picture.take(vec![more()]));
+        let one = Changes::Of([1].into());
+        let taken = picture.take((0..LONGEST_LIST).map(|_| more()).collect());
+        assert_eq!(taken, one);
+        assert_eq!(picture.take(vec![more()]), Changes::Of([].into()));
         let items = picture.get(1, 2, 3).and_then(Value::items);
         assert_eq!(items.map(<[Value]>::len), Some(LONGEST_LIST));
     }
@@ -186,8 +219,8 @@ mod tests {
         };
         let mut picture = Picture::default();
         let most = u32::try_from(MOST_ATTRIBUTES).unwrap_or(u32::MAX);
-        assert!(picture.take((0..most).map(report).collect()));
-        assert!(!picture.take(vec![report(most)]));
+        assert_eq!(picture.take((0..most).map(report).collect()), Changes::All);
+        assert_eq!(picture.take(vec![report(most)]), Changes::Of([].into()));
         assert!(picture.get(1, 2, most).is_none());
     }
 }

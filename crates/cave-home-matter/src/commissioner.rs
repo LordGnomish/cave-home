@@ -38,6 +38,9 @@ const OPERATIONAL_CREDENTIALS: u32 = 0x3E;
 /// was.
 const FAIL_SAFE: u16 = 120;
 
+/// How long devices that were found are still called after the search is over.
+const MORE: Duration = Duration::from_secs(10);
+
 /// Which country the device is in. Nobody has told us, and this says so
 /// (11.10.7.4).
 const NO_COUNTRY: &str = "XX";
@@ -72,8 +75,43 @@ pub enum JoinError {
          try again"
     )]
     Lost,
-    #[error("the device was added, but your home could not remember it ({0}) — add it once more")]
+    #[error(
+        "your home could not remember the device ({0}), so it has let it go again — add it once \
+         more"
+    )]
     NotSaved(String),
+    /// The same, and the device could not be told.
+    #[error(
+        "your home could not remember the device ({0}) — reset the device as its manual says, and \
+         add it once more"
+    )]
+    NotLetGo(String),
+}
+
+/// Have the device say in the app of another maker which home this is. It only
+/// looks nicer, and whoever has added the device remembers it before.
+pub async fn sign(session: &Session) {
+    let label = Value::structure([(0, Some(Value::from(HOME_LABEL)))]);
+    let _ = ask(session, OPERATIONAL_CREDENTIALS, 9, label).await;
+}
+
+/// Have the device in `session` forget the home. Returns whether it says that
+/// it has.
+pub async fn leave(session: &Session) -> bool {
+    // Which of its homes we are. The others are none of our business, so
+    // nobody guesses.
+    let own = Attribute {
+        endpoint: 0,
+        cluster: OPERATIONAL_CREDENTIALS,
+        attribute: 5,
+    };
+    let index = session.read_one(own).await.ok();
+    let Some(index) = index.and_then(|index| index.number::<u8>()) else {
+        return false;
+    };
+    let fields = Value::structure([(0, Some(Value::from(index)))]);
+    let left = ask(session, OPERATIONAL_CREDENTIALS, 0x0A, fields).await;
+    left.is_ok()
 }
 
 /// What adding a device takes.
@@ -164,6 +202,18 @@ impl Hub {
         calls: mpsc::Sender<Exchange>,
     ) -> Result<Added, JoinError> {
         let session = self.open(code).await?;
+        self.take_in(session, calls).await
+    }
+
+    /// Make the device in `session` a member of the home.
+    ///
+    /// # Errors
+    /// It is none, and is as it was.
+    pub(crate) async fn take_in(
+        &self,
+        session: Session,
+        calls: mpsc::Sender<Exchange>,
+    ) -> Result<Added, JoinError> {
         let joined = self.join(&session, calls).await;
         if joined.is_err() {
             // It waits again at once, and not only when its time is over. If
@@ -179,7 +229,7 @@ impl Hub {
     }
 
     /// A session with the device `code` belongs to.
-    async fn open(&self, code: &SetupCode) -> Result<Session, JoinError> {
+    pub(crate) async fn open(&self, code: &SetupCode) -> Result<Session, JoinError> {
         let mut changes = self.network.changes();
         let end = Instant::now() + self.patience;
         let mut tried: Vec<Announcement> = Vec::new();
@@ -191,6 +241,10 @@ impl Hub {
                     continue;
                 }
                 for address in device.in_order() {
+                    // There can be more of them than anybody can call.
+                    if Instant::now() >= end + MORE {
+                        return Err(error);
+                    }
                     let session =
                         with_passcode(&self.link, address, device.timing(), code.passcode);
                     match session.await {
@@ -257,9 +311,6 @@ impl Hub {
             member.close().await;
             return Err(error);
         }
-        let label = Value::structure([(0, Some(Value::from(HOME_LABEL)))]);
-        // It only looks nicer.
-        let _ = ask(&member, OPERATIONAL_CREDENTIALS, 9, label).await;
         Ok(Added {
             node,
             maker,
@@ -362,6 +413,9 @@ impl Hub {
             changes.borrow_and_update();
             if let Some(device) = self.network.member(&instance) {
                 for address in device.in_order() {
+                    if Instant::now() >= end {
+                        break;
+                    }
                     let timing = device.timing();
                     let way = (address, timing);
                     let met =
