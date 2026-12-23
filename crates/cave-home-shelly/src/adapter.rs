@@ -29,6 +29,9 @@ pub struct DeviceStatus {
     pub address: Address,
     /// The name of the device, as soon as it is known.
     pub name: Option<String>,
+    /// Its MAC address, as soon as it is known. With it in
+    /// [`ShellyDevice::mac`], no other device is let in at this address.
+    pub mac: Option<String>,
     /// What is the matter with it, `None` if nothing is, or if it has not
     /// answered yet since the start.
     pub trouble: Option<Trouble>,

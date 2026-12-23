@@ -140,6 +140,7 @@ impl Keeper {
                 DeviceStatus {
                     address: device.address.clone(),
                     name: None,
+                    mac: None,
                     trouble: None,
                 },
             );

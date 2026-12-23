@@ -128,4 +128,14 @@ mod tests {
             assert_eq!(error, Err(said));
         }
     }
+
+    #[test]
+    fn a_password_in_an_address_is_not_repeated() {
+        for text in ["http://admin:open@192.0.2.10", "admin:o@pen@192.0.2.10"] {
+            let error = text.parse::<Address>().err().map(|error| error.to_string());
+            let error = error.unwrap_or_default();
+            assert!(error.contains("192.0.2.10"), "{error}");
+            assert!(!error.contains("pen"), "{error}");
+        }
+    }
 }
