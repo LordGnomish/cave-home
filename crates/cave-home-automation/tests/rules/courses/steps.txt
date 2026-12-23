@@ -1,0 +1,707 @@
+Courses of events for the variables, the modes and the steps of a rule.
+
+=== light at night with a level that is calculated
+zone Europe/Berlin
+start 2026-01-14T23:10:00+01:00
+state sensor.lux 4
+state light.hall off
+actions light.turn_on light.turn_off
+--- rules
+- alias: Hall at night
+  mode: restart
+  variables:
+    level: "{{ (states('sensor.lux') | float(0) * 5) | round | int }}"
+    lamp: light.hall
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.hall
+      to: "on"
+      id: motion
+  conditions:
+    - "{{ level < 60 }}"
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: "{{ lamp }}"
+      data:
+        brightness_pct: "{{ level }}"
+        transition: "{{ 1.5 }}"
+    - delay:
+        seconds: "{{ level * 3 }}"
+    - action: light.turn_off
+      target:
+        entity_id: "{{ lamp }}"
+--- course
++0 set binary_sensor.hall off
++5 set binary_sensor.hall on
++10 set binary_sensor.hall off
++20 set binary_sensor.hall on
++100 set sensor.lux 90
++1 set binary_sensor.hall off
++1 set binary_sensor.hall on
++100
+
+=== what the trigger says
+zone Europe/Berlin
+start 2026-01-14T18:00:00+01:00
+state sensor.t 19 {"friendly_name": "Bath", "unit_of_measurement": "°C"}
+state light.a off
+actions notify.phone
+--- rules
+- alias: Tell
+  triggers:
+    - trigger: state
+      entity_id: [light.a, light.b]
+      id: lamp
+    - trigger: numeric_state
+      entity_id: sensor.t
+      above: 21
+      alias: Warm
+    - trigger: event
+      event_type: button
+      event_data: {side: left}
+    - trigger: time_pattern
+      minutes: "/10"
+  actions:
+    - action: notify.phone
+      data:
+        title: "{{ trigger.platform }} {{ trigger.id }} {{ trigger.idx }}"
+        message: >-
+          {% if trigger.platform == 'state' %}
+            {{ trigger.entity_id }} {{ trigger.from_state.state if trigger.from_state else 'new' }}
+            {{ trigger.to_state.state }} {{ trigger.to_state.attributes.brightness | default('-') }}
+          {% elif trigger.platform == 'numeric_state' %}
+            {{ trigger.to_state.name }}: {{ trigger.to_state.state }}{{ trigger.to_state.attributes.unit_of_measurement }}
+            over {{ trigger.above }} {{ trigger.below }} {{ trigger.alias }}
+          {% elif trigger.platform == 'event' %}
+            {{ trigger.event.data.side }} {{ trigger.event.event_type }} {{ trigger.event.data.count + 1 }}
+          {% else %}
+            {{ trigger.now.strftime('%H:%M') }}
+          {% endif %}
+        why: "{{ trigger.description }}"
+--- course
++1 set light.a on {"brightness": 40}
++1 set light.b on
++1 set sensor.t 21.5 {"friendly_name": "Bath", "unit_of_measurement": "°C"}
++1 event button {"side": "right", "count": 1}
++1 event button {"side": "left", "count": 1}
++700
+
+=== variables are asked in their order and changed in blocks
+actions test.say
+--- rules
+- alias: Scopes
+  variables:
+    a: 1
+    b: "{{ a + 1 }}"
+    c: "{{ b * 10 }}"
+    list: ["{{ c }}", x]
+    block: {deep: "{{ c }}", flat: "text"}
+  triggers:
+    - trigger: event
+      event_type: go
+  actions:
+    - variables:
+        d: "{{ list[0] + 1 }}"
+        e: "{{ d + 1 }}"
+    - action: test.say
+      data: {abc: "{{ [a, b, c] }}", d: "{{ d }}", e: "{{ e }}", deep: "{{ block.deep }}", list: "{{ list }}"}
+    - if: "{{ d == 21 }}"
+      then:
+        - variables: {d: 5, inner: "{{ 'x' * 3 }}"}
+        - action: test.say
+          data: {d: "{{ d }}", inner: "{{ inner }}"}
+    - action: test.say
+      data: {d: "{{ d }}", inner: "{{ inner | default('gone') }}"}
+    - repeat:
+        count: 2
+        sequence:
+          - variables: {d: "{{ d + repeat.index }}"}
+    - action: test.say
+      data: {d: "{{ d }}", repeat: "{{ repeat is defined }}"}
+--- course
++1 event go
+
+=== types of what a template gives
+actions test.say
+--- rules
+- alias: Types
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.say
+      data:
+        number: "{{ 5 }}"
+        point: "{{ 5.0 }}"
+        text: "{{ '007' }}"
+        bool: "{{ true }}"
+        switch: "{{ 'on' }}"
+        none: "{{ none }}"
+        list: "{{ [1, 'a'] }}"
+        block: "{{ {'a': 1} }}"
+        mixed: "a {{ 5 }}"
+        spaces: "  {{ 5 }} "
+        plain: "5"
+        real: 5
+        date: "{{ '2026-01-14' }}"
+        nested: [{x: "{{ 1 + 1 }}"}, "{{ 'y' }}"]
+        empty: "{{ '' }}"
+        "{{ 'na' ~ 'me' }}": 1
+--- course
++1 event go
+
+=== single does not start again
+actions test.a test.b
+--- rules
+- alias: Single
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.a
+      data: {n: "{{ trigger.event.data.n }}"}
+    - delay: 10
+    - action: test.b
+      data: {n: "{{ trigger.event.data.n }}"}
+--- course
++1 event go {"n": 1}
++3 event go {"n": 2}
++20 event go {"n": 3}
++20
+
+=== restart begins again
+actions test.a test.b
+--- rules
+- alias: Restart
+  mode: restart
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.a
+      data: {n: "{{ trigger.event.data.n }}"}
+    - delay: 10
+    - action: test.b
+      data: {n: "{{ trigger.event.data.n }}"}
+--- course
++1 event go {"n": 1}
++3 event go {"n": 2}
++3 event go {"n": 3}
++20
+
+=== queued waits for its turn
+actions test.a test.b
+--- rules
+- alias: Queued
+  mode: queued
+  max: 3
+  max_exceeded: silent
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.a
+      data: {n: "{{ trigger.event.data.n }}"}
+    - delay: 10
+    - action: test.b
+      data: {n: "{{ trigger.event.data.n }}"}
+--- course
++1 event go {"n": 1}
++1 event go {"n": 2}
++1 event go {"n": 3}
++1 event go {"n": 4}
++10 event go {"n": 5}
++60
+
+=== parallel runs side by side
+actions test.a test.b
+--- rules
+- alias: Parallel
+  mode: parallel
+  max: 2
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.a
+      data: {n: "{{ trigger.event.data.n }}", current: "{{ state_attr('automation.parallel', 'current') }}"}
+    - delay: 10
+    - action: test.b
+      data: {n: "{{ trigger.event.data.n }}"}
+--- course
++1 event go {"n": 1}
++3 event go {"n": 2}
++3 event go {"n": 3}
++20
+
+=== wait for a template
+state sensor.door shut
+actions test.say
+--- rules
+- alias: Wait
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - wait_template: "{{ is_state('sensor.door', trigger.event.data.until) }}"
+      timeout: "00:01:00"
+    - action: test.say
+      data: {done: "{{ wait.completed }}", left: "{{ wait.remaining }}"}
+    - wait_template: "{{ is_state('sensor.door', 'shut') }}"
+      timeout: {seconds: 30}
+      continue_on_timeout: false
+    - action: test.say
+      data: {last: "{{ wait.completed }}"}
+--- course
++1 event go {"until": "shut"}
++1 event go {"until": "open"}
++20 set sensor.door open
++5 set sensor.door shut
++5 event go {"until": "open"}
++70 set sensor.door open
++1 event go {"until": "open"}
++60 set sensor.door shut
++10
+
+=== wait for one of several triggers
+actions test.say
+--- rules
+- alias: Washing
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - wait_for_trigger:
+        - trigger: event
+          event_type: taken
+          id: out
+        - trigger: state
+          entity_id: binary_sensor.lid
+          to: "on"
+          for: "00:00:05"
+          id: lid
+      timeout: 60
+    - action: test.say
+      data:
+        id: "{{ wait.trigger.id if wait.trigger else 'nobody' }}"
+        left: "{{ wait.remaining | round(1) }}"
+        done: "{{ wait.completed }}"
+--- course
++1 event go
++10 event taken
++1 event go
++1 set binary_sensor.lid off
++10 set binary_sensor.lid on
++10 event go
++100
+
+=== a wait of no time and one without an end
+actions test.say
+--- rules
+- alias: Zero
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - wait_for_trigger: [{trigger: event, event_type: never}]
+      timeout: 0
+    - action: test.say
+      data: {wait: "{{ wait }}"}
+    - wait_for_trigger: [{trigger: event, event_type: later}]
+    - action: test.say
+      data: {left: "{{ wait.remaining }}", n: "{{ wait.trigger.event.data.n }}"}
+--- course
++1 event go
++500 event later {"n": 4}
++1
+
+=== choose, if and conditions between the steps
+state sensor.mode party
+actions test.say
+--- rules
+- alias: Ways
+  triggers: [{trigger: event, event_type: go}]
+  variables: {mode: "{{ states('sensor.mode') }}"}
+  actions:
+    - choose:
+        - conditions: "{{ mode == 'quiet' }}"
+          sequence: [{action: test.say, data: {way: quiet}}]
+        - conditions:
+            - condition: template
+              value_template: "{{ mode == 'party' }}"
+            - "{{ trigger.event.data.loud }}"
+          sequence: [{action: test.say, data: {way: "loud {{ mode }}"}}]
+      default: [{action: test.say, data: {way: other}}]
+    - if:
+        - condition: trigger
+          id: "0"
+      then: [{action: test.say, data: {way: "first"}}]
+      else: [{action: test.say, data: {way: "second"}}]
+    - sequence:
+        - condition: template
+          value_template: "{{ false }}"
+        - action: test.say
+          data: {way: never}
+    - action: test.say
+      data: {way: between}
+    - condition: "{{ trigger.event.data.loud }}"
+    - action: test.say
+      data: {way: end}
+--- course
++1 event go {"loud": true}
++1 event go {"loud": false}
++1 set sensor.mode quiet
++1 event go {"loud": true}
+
+=== repeat in its four forms
+state counter.x 0
+actions test.say
+--- rules
+- alias: Rounds
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - repeat:
+        count: "{{ trigger.event.data.n }}"
+        sequence:
+          - action: test.say
+            data: {round: "{{ repeat.index }} {{ repeat.first }} {{ repeat.last }}"}
+    - variables: {left: 3}
+    - repeat:
+        while: "{{ left > 0 }}"
+        sequence:
+          - variables: {left: "{{ left - 1 }}"}
+          - action: test.say
+            data: {left: "{{ left }}", index: "{{ repeat.index }}"}
+          - delay: 1
+    - repeat:
+        until:
+          - condition: template
+            value_template: "{{ repeat.index >= 2 }}"
+        sequence:
+          - action: test.say
+            data: {until: "{{ repeat.index }}", last: "{{ repeat.last is defined }}"}
+    - repeat:
+        for_each: [red, {name: green, n: 2}, "{{ trigger.event.data.n }}"]
+        sequence:
+          - action: test.say
+            data: {item: "{{ repeat.item }}", name: "{{ repeat.item.name | default('-') if repeat.item is mapping else '-' }}"}
+    - repeat:
+        for_each: "{{ ['a', 'b'] }}"
+        sequence:
+          - repeat:
+              count: 2
+              sequence:
+                - action: test.say
+                  data: {inner: "{{ repeat.index }} {{ repeat.item | default('none') }}"}
+          - action: test.say
+            data: {outer: "{{ repeat.item }}"}
+--- course
++1 event go {"n": 2}
++10
+
+=== a repeat without an end is ended
+actions test.say test.after
+--- rules
+- alias: Endless
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - repeat:
+        while: "{{ true }}"
+        sequence:
+          - variables: {n: "{{ repeat.index }}"}
+          - if: "{{ repeat.index % 2500 == 0 }}"
+            then: [{action: test.say, data: {n: "{{ repeat.index }}"}}]
+    - action: test.after
+- alias: Endless until
+  triggers: [{trigger: event, event_type: until}]
+  actions:
+    - repeat:
+        until: "{{ false }}"
+        sequence:
+          - if: "{{ repeat.index % 5000 == 0 }}"
+            then: [{action: test.say, data: {n: "{{ repeat.index }}"}}]
+    - action: test.after
+--- course
++1 event go
++1 event until
++1
+
+=== side by side with what each of them sets
+actions test.say
+--- rules
+- alias: Side by side
+  variables: {x: 0}
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - parallel:
+        - sequence:
+            - wait_for_trigger: [{trigger: event, event_type: a}]
+              timeout: 10
+            - variables: {x: "{{ x + 1 }}"}
+            - action: test.say
+              data: {branch: 1, done: "{{ wait.completed }}", x: "{{ x }}"}
+        - sequence:
+            - wait_for_trigger: [{trigger: event, event_type: b}]
+              timeout: 10
+            - variables: {x: "{{ x + 1 }}"}
+            - action: test.say
+              data: {branch: 2, done: "{{ wait.completed }}", x: "{{ x }}"}
+        - action: test.say
+          data: {branch: 3}
+    - action: test.say
+      data: {after: "{{ x }}", wait: "{{ wait is defined }}"}
+--- course
++1 event go
++3 event a
++20
+
+=== stop, with an error and without
+actions test.say
+--- rules
+- alias: Stop
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - if: "{{ trigger.event.data.how == 'stop' }}"
+      then:
+        - stop: "That is enough"
+    - if: "{{ trigger.event.data.how == 'error' }}"
+      then:
+        - stop: "That is wrong"
+          error: true
+          continue_on_error: true
+    - action: test.say
+      data: {how: "{{ trigger.event.data.how }}"}
+--- course
++1 event go {"how": "stop"}
++1 event go {"how": "error"}
++1 event go {"how": "on"}
+
+=== going on after an error
+actions test.say
+answer test.broken "error"
+--- rules
+- alias: Go on
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.broken
+      continue_on_error: true
+    - action: test.say
+      data: {n: 1}
+    - if: "{{ true }}"
+      continue_on_error: true
+      then:
+        - action: test.broken
+        - action: test.say
+          data: {n: never}
+    - action: test.say
+      data: {n: 2}
+    - action: test.say
+      continue_on_error: true
+      data: {n: "{{ 1 / 0 }}"}
+    - action: test.say
+      data: {n: 3}
+    - action: test.missing
+      continue_on_error: true
+    - action: test.say
+      data: {n: "never as well"}
+- alias: Ends
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.broken
+    - action: test.say
+      data: {n: "not this"}
+--- course
++1 event go
+
+=== the answer of an action
+actions test.say
+answer weather.get_forecasts {"weather.home": {"forecast": [{"t": 4, "sky": "snow"}, {"t": 6, "sky": "sun"}]}}
+--- rules
+- alias: Forecast
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: weather.get_forecasts
+      target: {entity_id: weather.home}
+      data: {type: daily}
+      response_variable: answer
+    - action: test.say
+      data:
+        first: "{{ answer['weather.home'].forecast[0].t }}"
+        warm: "{{ answer['weather.home'].forecast | map(attribute='t') | max }}"
+        snow: "{{ answer['weather.home'].forecast | selectattr('sky', 'eq', 'snow') | list | count }}"
+    - action: test.say
+      response_variable: nothing
+    - action: test.say
+      data: {n: never}
+--- course
++1 event go
+
+=== what is turned off
+actions test.say
+--- rules
+- alias: Off
+  trigger_variables: {wants: true}
+  triggers:
+    - trigger: event
+      event_type: go
+    - trigger: event
+      event_type: off
+      enabled: false
+    - trigger: event
+      event_type: maybe
+      enabled: "{{ wants }}"
+      id: maybe
+    - trigger: event
+      event_type: never
+      enabled: "{{ not wants }}"
+  conditions:
+    - condition: template
+      value_template: "{{ false }}"
+      enabled: false
+  actions:
+    - action: test.say
+      data: {n: 1}
+      enabled: false
+    - action: test.say
+      data: {n: 2, id: "{{ trigger.id }}"}
+      enabled: "{{ 1 + 1 == 2 }}"
+    - action: test.say
+      data: {n: 3}
+      enabled: "{{ 'no' }}"
+    - stop: enough
+      enabled: false
+    - action: test.say
+      data: {n: 4}
+--- course
++1 event go
++1 event off
++1 event maybe
++1 event never
+
+=== events that a rule sends
+actions test.say
+--- rules
+- alias: Sender
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - event: told
+      event_data:
+        n: "{{ trigger.event.data.n + 1 }}"
+        list: [1, "{{ 2 }}"]
+    - action: test.say
+      data: {who: sender}
+- alias: Hearer
+  triggers:
+    - trigger: event
+      event_type: told
+      event_data: {n: 6}
+  actions:
+    - action: test.say
+      data: {who: hearer, data: "{{ trigger.event.data }}"}
+--- course
++1 event go {"n": 5}
++1 event go {"n": 6}
+
+=== scenes and scripts are actions
+actions scene.turn_on script.turn_on script.good_night light.toggle
+--- rules
+- alias: Calls
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - scene: scene.evening
+    - action: scene.turn_on
+      target: {entity_id: scene.night}
+      data: {transition: "{{ 2 }}"}
+    - action: script.good_night
+      data: {who: "{{ trigger.event.data.who }}"}
+    - action: script.turn_on
+      target: {entity_id: script.good_night}
+      data: {variables: {who: "{{ trigger.event.data.who }}"}}
+    - action: "light.{{ trigger.event.data.what }}"
+      target: {entity_id: "light.a, light.b"}
+    - service_template: "light.{{ trigger.event.data.what }}"
+      data_template: {entity_id: "light.{{ trigger.event.data.who }}"}
+--- course
++1 event go {"who": "me", "what": "toggle"}
+
+=== delays in every form
+actions test.say
+--- rules
+- alias: Delays
+  triggers: [{trigger: event, event_type: go}]
+  variables: {m: 1, t: "00:00:05"}
+  actions:
+    - delay: "{{ t }}"
+    - action: test.say
+      data: {n: 1}
+    - delay: "00:{{ '%02d' % m }}:00"
+    - action: test.say
+      data: {n: 2}
+    - delay: "{{ m * 7 }}"
+    - action: test.say
+      data: {n: 3}
+    - delay: {minutes: "{{ m }}", seconds: 30}
+    - action: test.say
+      data: {n: 4}
+    - delay: "{{ {'milliseconds': 1500} }}"
+    - action: test.say
+      data: {n: 5}
+    - delay: 0
+    - action: test.say
+      data: {n: 6}
+    - delay: "{{ 'soon' }}"
+    - action: test.say
+      data: {n: never}
+--- course
++1 event go
++300
+
+=== this and context
+actions test.say
+--- rules
+- id: "17"
+  alias: This one
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.say
+      data:
+        id: "{{ this.entity_id }} {{ this.state }} {{ this.attributes.id }} {{ this.attributes.friendly_name }}"
+        last: "{{ this.attributes.last_triggered is none }}"
+        mode: "{{ this.attributes.mode }} {{ this.attributes.current }}"
+        parent: "{{ context.parent_id == trigger.event.context.id }} {{ context.id == trigger.event.context.id }}"
+--- course
++1 event go
++1 event go
+
+=== variables of a trigger
+actions test.say
+--- rules
+- alias: By trigger
+  variables: {who: "somebody", size: 1}
+  triggers:
+    - trigger: event
+      event_type: go
+      variables: {who: "{{ trigger.event.data.name }}", extra: 5}
+    - trigger: event
+      event_type: come
+  actions:
+    - action: test.say
+      data: {who: "{{ who }}", extra: "{{ extra | default('no') }}", size: "{{ size }}"}
+--- course
++1 event go {"name": "Ada"}
++1 event come
+
+=== an error in a variable stops the rule
+actions test.say
+--- rules
+- alias: Wrong
+  variables: {n: "{{ trigger.event.data.n + 1 }}"}
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.say
+      data: {n: "{{ n }}"}
+--- course
++1 event go {"n": "x"}
++1 event go {"n": 1}
+
+=== a rule turns itself off
+actions test.say
+--- rules
+- alias: Once
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.say
+      data: {n: 1}
+    - action: automation.turn_off
+      target: {entity_id: automation.once}
+      data: {stop_actions: false}
+    - action: test.say
+      data: {n: 2}
+--- course
++1 event go
++1 event go

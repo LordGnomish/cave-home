@@ -37,7 +37,7 @@ pub struct Call {
 pub struct Home {
     pub states: Arc<StateMachine>,
     pub engine: Arc<AutomationEngine>,
-    services: Arc<ServiceRegistry>,
+    pub services: Arc<ServiceRegistry>,
     bus: Arc<dyn EventBus>,
     write: UnboundedSender<Option<Call>>,
     calls: UnboundedReceiver<Option<Call>>,
@@ -183,6 +183,24 @@ impl Home {
         self.bus.async_listen_dyn(event_type, Arc::new(note))
     }
 
+    /// Writes down every call of an action from now on, also of one that is
+    /// not there or fails.
+    pub fn heard_calls(&self) -> Heard {
+        let calls = Arc::<Mutex<Vec<(OffsetDateTime, String, Value)>>>::default();
+        let (list, clock) = (calls.clone(), self.states.clock().clone());
+        let listening = self.listen("call_service", move |event| {
+            let text = |name: &str| event.data[name].as_str().unwrap_or_default();
+            let name = format!("{}.{}", text("domain"), text("service"));
+            let data = event.data["service_data"].clone();
+            let mut calls = list.lock().unwrap_or_else(PoisonError::into_inner);
+            calls.push((clock.now(), name, data));
+        });
+        Heard {
+            calls,
+            _listening: listening,
+        }
+    }
+
     /// Takes the rule that was added first out of the home.
     pub fn remove_first(&mut self) {
         drop(self.rules.remove(0));
@@ -217,6 +235,19 @@ impl Home {
     /// the time a rule waits passes at once.
     pub async fn next_call(&mut self) -> Option<Call> {
         self.calls.recv().await.flatten()
+    }
+}
+
+/// The calls of actions since somebody began to listen.
+pub struct Heard {
+    calls: Arc<Mutex<Vec<(OffsetDateTime, String, Value)>>>,
+    _listening: ListenerHandle,
+}
+
+impl Heard {
+    pub fn calls(&self) -> Vec<(OffsetDateTime, String, Value)> {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *calls)
     }
 }
 

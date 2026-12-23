@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Runs courses of events in Home Assistant and says which actions its rules call.
 
-    python upstream.py courses.yaml > upstream.json
+    python upstream.py ../rules/courses > /dev/null
+
+Each file `name.txt` in the folder has several courses, and the answers go to
+`name.json` next to it. `read` below says what the lines mean; the Rust test
+`tests/rules/courses.rs` reads the same files.
 
 It wants an environment with `homeassistant==2026.5.2`, `time-machine` and what
 the components ask for (see README.md). Time does not pass by itself: the loop
@@ -12,12 +16,14 @@ import asyncio
 import datetime as dt
 import json
 import logging
+import os
+import pathlib
 import selectors
 import sys
 import tempfile
+import time
 
 import time_machine
-import yaml
 
 logging.disable(logging.CRITICAL)
 
@@ -177,8 +183,55 @@ async def run(course, folder):
     return calls
 
 
+def read(text):
+    """The courses of a file."""
+    courses = []
+    for block in text.split("\n=== ")[1:]:
+        head, rest = block.split("\n--- rules\n")
+        rules, steps = rest.split("\n--- course\n")
+        lines = head.split("\n")
+        course = {"name": lines[0], "rules": rules, "states": {}, "actions": [], "answers": {}, "course": []}
+        for line in lines[1:]:
+            word, _, value = line.partition(" ")
+            if word == "state":
+                entity_id, state = value.split(" ", 1)
+                course["states"][entity_id] = state_in(state)
+            elif word == "actions":
+                course["actions"] += value.split()
+            elif word == "answer":
+                name, answer = value.split(" ", 1)
+                course["actions"].append(name)
+                course["answers"][name] = json.loads(answer)
+            elif word:
+                course[word] = value
+        for line in steps.strip().split("\n"):
+            words = line.split(" ", 3)
+            step = {"after": float(words[0].lstrip("+"))}
+            if len(words) > 1 and words[1] == "set":
+                step["set"] = {words[2]: state_in(words[3])}
+            elif len(words) > 1 and words[1] == "remove":
+                step["set"] = {words[2]: None}
+            elif len(words) > 1:
+                step[words[1]] = words[2]
+                step["data"] = json.loads(words[3]) if len(words) > 3 else {}
+            course["course"].append(step)
+        courses.append(course)
+    return courses
+
+
+def state_in(text):
+    """`on` or `on {"brightness": 3}`"""
+    state, bracket, attributes = text.partition(" {")
+    return {"state": state, "attributes": json.loads(bracket[1:] + attributes) if bracket else {}}
+
+
 def one(course):
     start = dt.datetime.fromisoformat(course.get("start", "2026-01-14T12:00:00+00:00"))
+    os.environ["TZ"] = course.get("zone", "UTC")
+    time.tzset()
+    # A trigger by the clock fires up to half a second late there, by chance.
+    from homeassistant.helpers import event
+    event.RANDOM_MICROSECOND_MIN = event.RANDOM_MICROSECOND_MAX = 0
     loop = Turned(start)
     asyncio.set_event_loop(loop)
     try:
@@ -189,17 +242,20 @@ def one(course):
 
 
 def main():
-    with open(sys.argv[1], encoding="utf-8") as file:
-        courses = yaml.safe_load(file)
-    wanted = sys.argv[2:]
-    found = {}
-    for course in courses:
-        if not wanted or course["name"] in wanted:
-            try:
-                found[course["name"]] = one(course)
-            except Exception as error:  # what it says is the finding
-                found[course["name"]] = f"{type(error).__name__}: {error}"
-    json.dump(found, sys.stdout, indent=1, ensure_ascii=False)
+    folder, wanted = pathlib.Path(sys.argv[1]), sys.argv[2:]
+    for path in sorted(folder.glob("*.txt")):
+        found = {}
+        for course in read("\n" + path.read_text(encoding="utf-8")):
+            if not wanted or course["name"] in wanted:
+                try:
+                    found[course["name"]] = one(course)
+                except Exception as error:  # what it says is the finding
+                    found[course["name"]] = f"{type(error).__name__}: {error}"
+                print(course["name"], json.dumps(found[course["name"]], ensure_ascii=False))
+        if not wanted:
+            lines = [f" {json.dumps(name, ensure_ascii=False)}: {json.dumps(calls, ensure_ascii=False)}"
+                     for name, calls in found.items()]
+            path.with_suffix(".json").write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
