@@ -62,6 +62,12 @@ pub enum ProblemKind {
         old: &'static str,
         new: &'static str,
     },
+    /// `not:` next to `or:` in one block: two conditions, and the dash in
+    /// front of the second is missing.
+    SecondCondition {
+        first: &'static str,
+        second: &'static str,
+    },
     /// A field that has to be there is not.
     Missing { field: &'static str, part: Part },
     /// Neither `above` nor `below`.
@@ -324,6 +330,10 @@ impl fmt::Display for ProblemKind {
             Self::TwoNames { old, new } => write!(
                 f,
                 "`{old}` is the older name of `{new}`; keep one of the two"
+            ),
+            Self::SecondCondition { first, second } => write!(
+                f,
+                "`{second}` starts a second condition next to `{first}`; put a dash in front of it"
             ),
             Self::Missing { field, part } => write!(f, "{part} needs `{field}`"),
             Self::NoLimit { part } => write!(f, "{part} needs `above` or `below`"),
