@@ -807,6 +807,52 @@ mod tests {
         }
     }
 
+    /// What the overview calls each command that cannot do its work yet, and
+    /// the page that explains it.
+    const NOT_READY: [(&str, &str); 5] = [
+        ("status", "status"),
+        ("node list", "node"),
+        ("node join", "node"),
+        ("backup", "backup"),
+        ("restore", "restore"),
+    ];
+
+    #[test]
+    fn the_overview_marks_the_commands_that_are_not_ready_yet() -> TestResult {
+        let overview = help_text(None);
+        let (ready, not_ready) = overview
+            .split_once("Not ready yet")
+            .ok_or("nothing is marked")?;
+        let lists = |part: &str, command: &str| {
+            part.lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix(command)
+                    .is_some_and(|rest| rest.starts_with("  "))
+            })
+        };
+        for (command, _) in NOT_READY {
+            assert!(!lists(ready, command), "{command}: {overview}");
+            assert!(lists(not_ready, command), "{command}: {overview}");
+        }
+        for command in ["run", "config check", "config show", "version"] {
+            assert!(lists(ready, command), "{command}: {overview}");
+            assert!(!lists(not_ready, command), "{command}: {overview}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_of_a_command_that_is_not_ready_yet_says_so() {
+        for (_, topic) in NOT_READY {
+            let page = help_text(Some(topic));
+            assert!(page.contains("Not ready yet"), "{page}");
+        }
+        for topic in ["run", "config", "version"] {
+            let page = help_text(Some(topic));
+            assert!(!page.contains("Not ready yet"), "{page}");
+        }
+    }
+
     #[test]
     fn unknown_help_topic_falls_back_to_overview() {
         let overview = help_text(None);

@@ -697,3 +697,49 @@ fn a_home_for_this_computer_says_nothing_about_others() -> TestResult {
     );
     Ok(())
 }
+
+// ---- commands that are not ready yet -----------------------------------------------------
+
+#[test]
+fn a_command_that_is_not_ready_yet_says_so_and_fails() -> TestResult {
+    let scratch = Scratch::new()?;
+    let copy = scratch.path().join("copy");
+    let copy = copy.to_string_lossy();
+    let invite = "invite-from-the-other-home";
+    // The command, as it is typed, and what did not happen.
+    let commands: [(&[&str], &str, &str); 6] = [
+        (&["status"], "`status`", "nothing was changed"),
+        (&["node", "list"], "`node list`", "nothing was changed"),
+        (
+            &["node", "join", invite],
+            "`node join`",
+            "nothing was changed",
+        ),
+        (&["backup"], "`backup`", "no copy was made"),
+        (&["backup", &copy], "`backup`", "no copy was made"),
+        (&["restore", &copy], "`restore`", "nothing was put back"),
+    ];
+    for (arguments, name, not_done) in commands {
+        let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
+            .args(arguments)
+            .output()?;
+        let message = refused(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        // One sentence that names the command and says what did not happen.
+        assert_eq!(message.lines().count(), 1, "{message}");
+        assert!(message.contains(name), "{message}");
+        assert!(message.contains("not ready yet"), "{message}");
+        assert!(message.contains(not_done), "{message}");
+        // To start the home would not help.
+        assert!(!message.contains("run"), "{message}");
+        // An invitation is for the other home, and not for the log.
+        assert!(!message.contains(invite), "{message}");
+        for word in TECHNICAL.iter().chain(&["cluster", "k3s", "etcd"]) {
+            assert!(!message.to_ascii_lowercase().contains(word), "{message}");
+        }
+    }
+    // Nothing was made where the copy was to be.
+    assert_eq!(fs::read_dir(scratch.path())?.count(), 0);
+    Ok(())
+}
