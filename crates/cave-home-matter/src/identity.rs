@@ -4,7 +4,8 @@
 //! What Matter calls a fabric is a home here: the devices whose certificates
 //! come from one root key.
 
-use crate::crypto::{Key, PublicKey, derive};
+use crate::cert::{Certificate, Member, check_chain};
+use crate::crypto::{Key, KeyPair, PublicKey, derive};
 use crate::error::MatterError;
 use crate::mac::hmac_sha256;
 use hmac::Mac;
@@ -43,4 +44,70 @@ pub fn destination_id(
     mac.update(&fabric.to_le_bytes());
     mac.update(&node.to_le_bytes());
     mac.finalize().into_bytes().into()
+}
+
+/// What a member has that shows that it is one.
+#[derive(Debug, Clone)]
+pub struct Membership {
+    pub(crate) root: Certificate,
+    /// Its own certificate, as it was given to it.
+    pub(crate) certificate: Vec<u8>,
+    /// The one between the two, if there is one.
+    pub(crate) middle: Option<Vec<u8>>,
+    pub(crate) key: KeyPair,
+    /// That of the group of all members.
+    pub(crate) group: Key,
+    own: Member,
+}
+
+impl Membership {
+    /// The membership of whoever has `key`, by the certificates as they travel
+    /// and the key `epoch` that every member of the home is given.
+    ///
+    /// # Errors
+    /// The certificates do not belong together, or to another key.
+    pub fn new(
+        root: &[u8],
+        certificate: Vec<u8>,
+        middle: Option<Vec<u8>>,
+        key: KeyPair,
+        epoch: &Key,
+    ) -> Result<Self, MatterError> {
+        let root = Certificate::from_bytes(root)?;
+        let own = Certificate::from_bytes(&certificate)?;
+        let between = middle.as_deref().map(Certificate::from_bytes).transpose()?;
+        let member = check_chain(&own, between.as_ref(), &root)?;
+        if own.key() != key.public() {
+            return Err(MatterError::Crypto(
+                "the certificate has another key".into(),
+            ));
+        }
+        let name = compressed_fabric_id(root.key(), member.fabric)?;
+        Ok(Self {
+            group: group_key(epoch, &name)?,
+            root,
+            certificate,
+            middle,
+            key,
+            own: member,
+        })
+    }
+
+    #[must_use]
+    pub const fn node(&self) -> u64 {
+        self.own.node
+    }
+
+    #[must_use]
+    pub const fn fabric(&self) -> u64 {
+        self.own.fabric
+    }
+
+    /// The name of the home in the network.
+    ///
+    /// # Errors
+    /// None that can happen.
+    pub fn home_name(&self) -> Result<[u8; 8], MatterError> {
+        compressed_fabric_id(self.root.key(), self.own.fabric)
+    }
 }

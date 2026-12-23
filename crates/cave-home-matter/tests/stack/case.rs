@@ -2,7 +2,7 @@
 //! The session of two members of a home (Matter core specification, 4.14.2).
 
 use crate::TestResult;
-use cave_home_matter::case::{Answer, Initiator, Responder, Resumption, Second};
+use cave_home_matter::case::{Answer, Established, Initiator, Responder, Resumption};
 use cave_home_matter::cert::Certificate;
 use cave_home_matter::crypto::KeyPair;
 use cave_home_matter::identity::Membership;
@@ -36,7 +36,7 @@ impl Home {
     }
 }
 
-type Both = (cave_home_matter::case::Established, cave_home_matter::case::Established);
+type Both = (Established, Established);
 
 /// Have `hub` call `device`, with what they remember of the last time.
 fn meet(
@@ -50,9 +50,7 @@ fn meet(
     let remembers = |id: &[u8; 16]| of_device.filter(|known| known.id == *id).cloned();
     match Responder::on_sigma1(device, 0x2222, &sigma1, remembers)? {
         Answer::Full(second, sigma2) => {
-            let Second::Full(of_hub, sigma3) = first.on_sigma2(hub, &sigma2)? else {
-                return Err("a full answer was taken for a short one".into());
-            };
+            let (of_hub, sigma3) = first.on_sigma2(hub, &sigma2)?;
             Ok(((of_hub, second.on_sigma3(device, &sigma3)?), false))
         }
         Answer::Resumed(of_device, sigma2) => {
@@ -70,7 +68,10 @@ fn two_members_of_a_home_have_the_same_keys_in_the_end() -> TestResult {
     assert!(!is_resumed);
     assert_eq!(of_hub.keys, of_device.keys);
     assert_eq!((of_hub.peer.node, of_device.peer.node), (2, 1));
-    assert_eq!((of_hub.peer_session, of_device.peer_session), (0x2222, 0x1111));
+    assert_eq!(
+        (of_hub.peer_session, of_device.peer_session),
+        (0x2222, 0x1111)
+    );
     Ok(())
 }
 
@@ -80,8 +81,7 @@ fn a_session_goes_on_without_certificates() -> TestResult {
     let (hub, device) = (home.member(1)?, home.member(2)?);
     let ((one, other), _) = meet(&hub, &device, 2, None, None)?;
     let known = (one.resumption.clone(), other.resumption.clone());
-    let ((of_hub, of_device), is_resumed) =
-        meet(&hub, &device, 2, Some(&known.0), Some(&known.1))?;
+    let ((of_hub, of_device), is_resumed) = meet(&hub, &device, 2, Some(&known.0), Some(&known.1))?;
     assert!(is_resumed);
     assert_eq!(of_hub.keys, of_device.keys);
     assert_ne!(of_hub.keys, one.keys);
@@ -145,9 +145,7 @@ fn a_changed_message_ends_the_conversation() -> TestResult {
     else {
         return Err("there was nothing to resume".into());
     };
-    let Second::Full(_, mut sigma3) = first.clone().on_sigma2(&hub, &sigma2)? else {
-        return Err("there was nothing to resume".into());
-    };
+    let (_, mut sigma3) = first.clone().on_sigma2(&hub, &sigma2)?;
     if let Some(byte) = sigma3.iter_mut().nth_back(9) {
         *byte ^= 1;
     }

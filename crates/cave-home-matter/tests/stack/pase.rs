@@ -34,7 +34,10 @@ fn both_sides_have_the_same_keys_in_the_end() -> TestResult {
     assert_eq!(of_hub.keys, of_device.keys);
     assert_ne!(of_hub.keys.i2r_key, of_hub.keys.r2i_key);
     // Each of them calls the session by the number of the other one.
-    assert_eq!((of_hub.peer_session, of_device.peer_session), (0x2222, 0x1111));
+    assert_eq!(
+        (of_hub.peer_session, of_device.peer_session),
+        (0x2222, 0x1111)
+    );
     Ok(())
 }
 
