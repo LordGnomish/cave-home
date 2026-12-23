@@ -13,6 +13,7 @@ use cave_home_configuration::Value;
 use cave_home_lighting_wled::Lang;
 use cave_home_lighting_wled::home::{Address, Wled, WledConfig};
 use std::future::{Future, ready};
+use std::path::Path;
 use std::slice;
 
 pub struct LightStrips;
@@ -76,6 +77,9 @@ fn language_of(home: &HomeSettings) -> Lang {
 mod tests {
     use super::*;
     use crate::configuration::testing::{home_with, told};
+    use cave_home_finder::{Found, Kind, Known, Language, Notice, Place, Standing, Step};
+    use std::collections::BTreeMap;
+    use std::net::IpAddr;
 
     /// The addresses in a file with this `text`, and what there is to say about it.
     fn read(text: &str) -> std::io::Result<(Vec<String>, Vec<String>)> {
@@ -129,6 +133,48 @@ mod tests {
                 format!("line 6: there is nothing behind `wled`; it {needs}"),
             ]
         );
+        Ok(())
+    }
+
+    /// The home gives somebody this line when it has found a strip.
+    #[test]
+    fn what_was_found_can_be_written_down_as_it_is_said() -> std::io::Result<()> {
+        let strip = |port: u16| Found {
+            id: "wled:02005eaa0001".to_owned(),
+            kind: Kind::Wled,
+            name: Some("Shelf".to_owned()),
+            model: None,
+            unique_id: "02005eaa0001".to_owned(),
+            place: Place::Network(vec![([192, 0, 2, 30], port).into()]),
+            details: BTreeMap::new(),
+            also: Vec::new(),
+            standing: Standing::New,
+            is_here: true,
+        };
+        for (port, expected) in [(80, "192.0.2.30"), (8080, "192.0.2.30:8080")] {
+            let step = Notice::of(&strip(port), Language::English, "").step;
+            let Step::Line(line) = step else {
+                return Err(std::io::Error::other(format!("{step:?}")));
+            };
+            let (devices, told) = read(&line)?;
+            assert_eq!((devices, told), (vec![expected.to_owned()], Vec::new()));
+        }
+        Ok(())
+    }
+
+    /// Also while it is away. One behind a name is known as soon as it has
+    /// answered.
+    #[test]
+    fn a_strip_in_the_settings_is_nothing_new() -> std::io::Result<()> {
+        let text = "wled: [192.0.2.30, shelf.example.net, \"http://192.0.2.31/\"]\n";
+        let settings = LightStrips::read(&mut home_with(text)?, &HomeSettings::default());
+        let known = settings.map(|settings| LightStrips::known(&settings, Path::new("")));
+        let expected = [[192, 0, 2, 30], [192, 0, 2, 31]].map(|address| Known {
+            kind: Some(Kind::Wled),
+            addresses: vec![IpAddr::from(address)],
+            ..Known::default()
+        });
+        assert_eq!(known, Some(expected.to_vec()));
         Ok(())
     }
 
