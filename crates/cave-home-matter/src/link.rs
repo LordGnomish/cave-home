@@ -15,7 +15,7 @@ use crate::session::{SessionKeys, Timing};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
@@ -116,6 +116,8 @@ struct State {
 
 struct Inner {
     socket: UdpSocket,
+    /// Whether the socket speaks IPv6, and IPv4 in the clothes of it.
+    is_v6: bool,
     state: Mutex<State>,
     calls: mpsc::Sender<Exchange>,
     /// What says only that something has arrived, for the task that listens:
@@ -249,6 +251,20 @@ fn first_counter() -> u32 {
 }
 
 impl Link {
+    /// Listen on a free port of all networks of this computer. What others
+    /// begin comes out of the receiver.
+    ///
+    /// # Errors
+    /// There is no network.
+    pub async fn everywhere() -> Result<(Self, mpsc::Receiver<Exchange>)> {
+        let any = |ip: IpAddr| Self::open(SocketAddr::new(ip, 0));
+        match any(Ipv6Addr::UNSPECIFIED.into()).await {
+            // A computer without IPv6 still finds the devices that have both.
+            Err(_) => any(Ipv4Addr::UNSPECIFIED.into()).await,
+            link => link,
+        }
+    }
+
     /// Listen on `address`. What others begin comes out of the receiver.
     ///
     /// # Errors
@@ -264,8 +280,10 @@ impl Link {
             next_exchange: u16::from_le_bytes(random()),
             ..State::default()
         };
+        let is_v6 = socket.local_addr().is_ok_and(|address| address.is_ipv6());
         let inner = Arc::new(Inner {
             socket,
+            is_v6,
             state: Mutex::new(state),
             calls,
             acks,
@@ -509,7 +527,7 @@ impl Session {
         if let Some((bytes, address)) = goodbye {
             // One that is lost is made up for: the device notices by itself
             // that nobody answers any more.
-            let _ = self.link.inner.socket.send_to(&bytes, address).await;
+            let _ = self.link.inner.send(&bytes, address).await;
         }
     }
 }
@@ -643,7 +661,7 @@ impl Exchange {
             let (address, patience) = next?;
             // An error of the network is like a message that is lost: the next
             // one may find a way.
-            let _ = self.link.socket.send_to(&bytes, address).await;
+            let _ = self.link.send(&bytes, address).await;
             match timeout(patience, &mut has_arrived).await {
                 Ok(Ok(())) => return Ok(()),
                 Ok(Err(_)) => return Err(closed()),
@@ -692,10 +710,13 @@ async fn listen(inner: Arc<Inner>, mut acks: mpsc::UnboundedReceiver<Message>) {
         tokio::select! {
             Some((ack, address)) = acks.recv() => {
                 // One that is lost is asked for again.
-                let _ = inner.socket.send_to(&ack, address).await;
+                let _ = inner.send(&ack, address).await;
             }
             received = inner.socket.recv_from(&mut bytes) => match received {
                 Ok((length, from)) => {
+                    // An IPv4 address is one, also on a socket for IPv6.
+                    let ip = from.ip().to_canonical();
+                    let from = if ip.is_ipv4() { SocketAddr::new(ip, from.port()) } else { from };
                     if let Some(message) = bytes.get(..length).filter(|_| length <= LONGEST) {
                         // What is no message, or not for us, is nobody's concern.
                         if let Err(error) = inner.hear(message, from) {
@@ -719,6 +740,17 @@ enum Heard {
 }
 
 impl Inner {
+    /// Send `bytes` to `address`. An error is like a message that is lost.
+    async fn send(&self, bytes: &[u8], address: SocketAddr) -> std::io::Result<usize> {
+        let address = match address {
+            SocketAddr::V4(old) if self.is_v6 => {
+                SocketAddr::new(old.ip().to_ipv6_mapped().into(), old.port())
+            }
+            address => address,
+        };
+        self.socket.send_to(bytes, address).await
+    }
+
     fn hear(self: &Arc<Self>, bytes: &[u8], from: SocketAddr) -> Result<()> {
         // There is one task that listens, so nothing comes in between.
         let heard = self.state.lock().hear(bytes, from)?;
