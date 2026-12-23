@@ -3,7 +3,7 @@
 
 use crate::bridge::{HEATING, HOT_WATER};
 use crate::log::{Log, own};
-use crate::support::{Hub, TestResult, impatient, quick};
+use crate::support::{Hub, TestResult, impatient, quick, within};
 use crate::vitocal::{Mood, Vitocal, winter};
 use cave_home_hub::{Clock, TestClock};
 use cave_home_hvac::home::{ExtraHeat, HeatPumps, NotStarted, Open3e};
@@ -344,7 +344,19 @@ async fn what_was_changed_while_the_hub_was_off_stays() -> TestResult {
     let (mut hub, hands, pump) = at_noon().await?;
     hub.call("switch.turn_on", EXTRA, json!({})).await?;
     hub.restart(hands.clock()).await?;
+    // Until this is said, answers from before may still be on their way.
+    let mut ear = hub.server.local_client("ear").await?;
+    ear.subscribe("open3e/DomesticHotWaterTemperatureSetpoint")
+        .await?;
     pump.changes(396, "", json!(42.0));
+    within("the new temperature", async {
+        while let Some(message) = ear.next().await {
+            if &message.payload[..] == b"42.0" {
+                break;
+            }
+        }
+    })
+    .await?;
     hands.pass(Duration::from_secs(3 * 60 * 60));
     hub.look_after(vec![Open3e::default().table()], quick())
         .await?;

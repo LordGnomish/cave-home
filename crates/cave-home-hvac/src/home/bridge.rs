@@ -340,7 +340,6 @@ impl Device {
         for question in &mut self.questions {
             if ask.is_some_and(|ask| question.is_for(ask)) {
                 question.tries = 0;
-                question.is_given_up = false;
                 question.next = now + Duration::from_secs(u64::from(question.ask.every.max(1)));
             }
         }
