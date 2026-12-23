@@ -3287,6 +3287,526 @@
   ]
  },
  {
+  "name": "template on and off",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "off",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "None",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "x",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp"
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "brightness": 5
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "transition": 2,
+      "flash": "short"
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp",
+      "transition": 3
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with brightness",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "bri_tpl": "{{ value.split(',')[1] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,0",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,x",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "off,20",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "brightness": 77
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with a temperature",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "bri_tpl": "{{ value.split(',')[1] }}",
+   "clr_temp_tpl": "{{ value.split(',')[2] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100,250",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,x",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,None",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "color_temp_kelvin": 3000
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with a temperature in Kelvin",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "clr_temp_k": true,
+   "clr_temp_tpl": "{{ value.split(',')[2] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100,2500",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "color_temp_kelvin": 3000
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with colours",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "bri_tpl": "{{ value.split(',')[1] }}",
+   "r_tpl": "{{ value.split(',')[3] }}",
+   "g_tpl": "{{ value.split(',')[4] }}",
+   "b_tpl": "{{ value.split(',')[5] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100,,255,128,0",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,,x,1,2",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,,None,None,None",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "hs_color": [
+       30,
+       50
+      ],
+      "brightness": 128
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with colours and no brightness",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "r_tpl": "{{ value.split(',')[3] }}",
+   "g_tpl": "{{ value.split(',')[4] }}",
+   "b_tpl": "{{ value.split(',')[5] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100,,255,128,0",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "hs_color": [
+       30,
+       50
+      ],
+      "brightness": 128
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "hs_color": [
+       250,
+       100
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with everything",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "bri_tpl": "{{ value.split(',')[1] }}",
+   "r_tpl": "{{ value.split(',')[3] }}",
+   "g_tpl": "{{ value.split(',')[4] }}",
+   "b_tpl": "{{ value.split(',')[5] }}",
+   "clr_temp_tpl": "{{ value.split(',')[2] }}",
+   "fx_list": [
+    "a",
+    "b"
+   ],
+   "fx_tpl": "{{ value.split(',')[6] }}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on,100,250,None,None,None,a",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,None,255,0,0,b",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,100,300,,,,c",
+     false
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "on,50,300,None,None,None",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "effect": "b"
+     }
+    ]
+   },
+   {
+    "say": [
+     "state",
+     "off",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template without states",
+  "component": "light",
+  "config": {
+   "schema": "template",
+   "name": "Lamp",
+   "cmd_t": "set",
+   "cmd_on_tpl": "on{{ brightness }}",
+   "cmd_off_tpl": "off",
+   "bri_tpl": "x",
+   "clr_temp_tpl": "x",
+   "r_tpl": "{{ value.split(',')[3] }}",
+   "g_tpl": "{{ value.split(',')[4] }}",
+   "b_tpl": "{{ value.split(',')[5] }}"
+  },
+  "steps": [
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "brightness": 9
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "hs_color": [
+       10,
+       20
+      ]
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp",
+      "color_temp_kelvin": 4000
+     }
+    ]
+   },
+   {
+    "call": [
+     "light.turn_off",
+     {
+      "entity_id": "light.lamp"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template and no template for the state",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on",
+     false
+    ]
+   },
+   {
+    "call": [
+     "light.turn_on",
+     {
+      "entity_id": "light.lamp"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template with two colours of three",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}",
+   "r_tpl": "1",
+   "g_tpl": "1"
+  },
+  "steps": [
+   {
+    "say": [
+     "state",
+     "on",
+     false
+    ]
+   }
+  ]
+ },
+ {
+  "name": "template that does not say how to go off",
+  "component": "light",
+  "config": {
+   "name": "Lamp",
+   "cmd_t": "set",
+   "stat_t": "state",
+   "schema": "template",
+   "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}",
+   "stat_tpl": "{{ value.split(',')[0] }}"
+  },
+  "steps": []
+ },
+ {
   "name": "binary sensor",
   "component": "binary_sensor",
   "config": {

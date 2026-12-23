@@ -161,6 +161,22 @@ case("JSON with a transition and a flash", "light", J | {"flsh_tsht": 3}, call("
 case("JSON without a transition", "light", J | {"trns": False, "flsh": False}, call("light.turn_on", E, transition=2))
 case("JSON without states", "light", {"schema": "json", "name": "Lamp", "cmd_t": "set", "brightness": True, "sup_clrm": ["color_temp", "hs"]}, call("light.turn_on", E, brightness=100, color_temp_kelvin=4000), call("light.turn_on", E, hs_color=[50, 50]), call("light.turn_off", E))
 
+# ---- light, with templates --------------------------------------------------
+M = L | {"schema": "template", "cmd_on_tpl": "on{% if brightness is defined %},b{{ brightness }}{% endif %}{% if color_temp is defined %},c{{ color_temp }}{% endif %}{% if red is defined %},{{ red }}/{{ green }}/{{ blue }}/{{ hue }}/{{ sat }}{% endif %}{% if effect is defined %},{{ effect }}{% endif %}{% if flash is defined %},{{ flash }}{% endif %}{% if transition is defined %},t{{ transition }}{% endif %}", "cmd_off_tpl": "off{% if transition is defined %},t{{ transition }}{% endif %}", "stat_tpl": "{{ value.split(',')[0] }}"}
+BRI = {"bri_tpl": "{{ value.split(',')[1] }}"}
+RGB = {"r_tpl": "{{ value.split(',')[3] }}", "g_tpl": "{{ value.split(',')[4] }}", "b_tpl": "{{ value.split(',')[5] }}"}
+case("template on and off", "light", M, say("state", "on"), say("state", "off"), say("state", "None"), say("state", ""), say("state", "x"), call("light.turn_on", E), call("light.turn_on", E, brightness=5), call("light.turn_on", E, transition=2, flash="short"), call("light.turn_off", E, transition=3))
+case("template with brightness", "light", M | BRI, say("state", "on,100"), say("state", "on,0"), say("state", "on,x"), say("state", "on"), say("state", "off,20"), call("light.turn_on", E, brightness=77))
+case("template with a temperature", "light", M | BRI | {"clr_temp_tpl": "{{ value.split(',')[2] }}"}, say("state", "on,100,250"), say("state", "on,100,x"), say("state", "on,100,None"), call("light.turn_on", E, color_temp_kelvin=3000))
+case("template with a temperature in Kelvin", "light", M | {"clr_temp_k": True, "clr_temp_tpl": "{{ value.split(',')[2] }}"}, say("state", "on,100,2500"), call("light.turn_on", E, color_temp_kelvin=3000))
+case("template with colours", "light", M | BRI | RGB, say("state", "on,100,,255,128,0"), say("state", "on,100,,x,1,2"), say("state", "on,100,,None,None,None"), call("light.turn_on", E, hs_color=[30, 50], brightness=128))
+case("template with colours and no brightness", "light", M | RGB, say("state", "on,100,,255,128,0"), call("light.turn_on", E, hs_color=[30, 50], brightness=128), call("light.turn_on", E, hs_color=[250, 100]))
+case("template with everything", "light", M | BRI | RGB | {"clr_temp_tpl": "{{ value.split(',')[2] }}", "fx_list": ["a", "b"], "fx_tpl": "{{ value.split(',')[6] }}"}, say("state", "on,100,250,None,None,None,a"), say("state", "on,100,None,255,0,0,b"), say("state", "on,100,300,,,,c"), say("state", "on,50,300,None,None,None"), call("light.turn_on", E, effect="b"), say("state", "off"))
+case("template without states", "light", {"schema": "template", "name": "Lamp", "cmd_t": "set", "cmd_on_tpl": "on{{ brightness }}", "cmd_off_tpl": "off", "bri_tpl": "x", "clr_temp_tpl": "x"} | RGB, call("light.turn_on", E, brightness=9), call("light.turn_on", E, hs_color=[10, 20]), call("light.turn_on", E, color_temp_kelvin=4000), call("light.turn_off", E))
+case("template and no template for the state", "light", {k: v for k, v in M.items() if k != "stat_tpl"}, say("state", "on"), call("light.turn_on", E))
+case("template with two colours of three", "light", M | {"r_tpl": "1", "g_tpl": "1"}, say("state", "on"))
+case("template that does not say how to go off", "light", {k: v for k, v in M.items() if k != "cmd_off_tpl"})
+
 # ---- binary sensor ----------------------------------------------------------
 B = {"name": "Door", "stat_t": "b"}
 case("binary sensor", "binary_sensor", B | {"dev_cla": "door"}, say("b", "ON"), say("b", "OFF"), say("b", "None"), say("b", "x"), say("b", " "), say("b", "ON", True))

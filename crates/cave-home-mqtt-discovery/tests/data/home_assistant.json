@@ -7147,6 +7147,1409 @@
   {
    "entities": [
     {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": "onoff",
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,short,t2.0",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "off,t3.0",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 100,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 100,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 100,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": "brightness",
+      "brightness": 100,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "supported_color_modes": [
+       "brightness"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,b77",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 100,
+      "color_temp_kelvin": 4000,
+      "hs_color": [
+       26.812,
+       34.87
+      ],
+      "rgb_color": [
+       255,
+       206,
+       166
+      ],
+      "xy_color": [
+       0.42,
+       0.365
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 100,
+      "color_temp_kelvin": 4000,
+      "hs_color": [
+       26.812,
+       34.87
+      ],
+      "rgb_color": [
+       255,
+       206,
+       166
+      ],
+      "xy_color": [
+       0.42,
+       0.365
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 100,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 100,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,c333",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": null,
+      "color_temp_kelvin": 2500,
+      "hs_color": [
+       28.874,
+       72.522
+      ],
+      "rgb_color": [
+       255,
+       159,
+       70
+      ],
+      "xy_color": [
+       0.546,
+       0.389
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp"
+      ],
+      "color_mode": "color_temp",
+      "brightness": null,
+      "color_temp_kelvin": 2500,
+      "hs_color": [
+       28.874,
+       72.522
+      ],
+      "rgb_color": [
+       255,
+       159,
+       70
+      ],
+      "xy_color": [
+       0.546,
+       0.389
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,c3000",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": 100,
+      "hs_color": [
+       30.118,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       128,
+       0
+      ],
+      "xy_color": [
+       0.611,
+       0.375
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": 100,
+      "hs_color": [
+       30.118,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       128,
+       0
+      ],
+      "xy_color": [
+       0.611,
+       0.375
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": 100,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": 100,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,b128,255/191/128/30.0/50.0",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": null,
+      "hs_color": [
+       30.118,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       128,
+       0
+      ],
+      "xy_color": [
+       0.611,
+       0.375
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": null,
+      "hs_color": [
+       30.118,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       128,
+       0
+      ],
+      "xy_color": [
+       0.611,
+       0.375
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,b128,128/96/64/30.0/50.0",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": null,
+      "hs_color": [
+       30.118,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       128,
+       0
+      ],
+      "xy_color": [
+       0.611,
+       0.375
+      ],
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,42/0/255/250.0/100.0",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": null,
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": "a",
+      "color_mode": "color_temp",
+      "brightness": 100,
+      "color_temp_kelvin": 4000,
+      "hs_color": [
+       26.812,
+       34.87
+      ],
+      "rgb_color": [
+       255,
+       206,
+       166
+      ],
+      "xy_color": [
+       0.42,
+       0.365
+      ],
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": "b",
+      "color_mode": "hs",
+      "brightness": 100,
+      "color_temp_kelvin": null,
+      "hs_color": [
+       0.0,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       0,
+       0
+      ],
+      "xy_color": [
+       0.701,
+       0.299
+      ],
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": "b",
+      "color_mode": "hs",
+      "brightness": 100,
+      "color_temp_kelvin": null,
+      "hs_color": [
+       0.0,
+       100.0
+      ],
+      "rgb_color": [
+       255,
+       0,
+       0
+      ],
+      "xy_color": [
+       0.701,
+       0.299
+      ],
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": "b",
+      "color_mode": "color_temp",
+      "brightness": 50,
+      "color_temp_kelvin": 3333,
+      "hs_color": [
+       27.355,
+       48.529
+      ],
+      "rgb_color": [
+       255,
+       188,
+       131
+      ],
+      "xy_color": [
+       0.466,
+       0.378
+      ],
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": "b",
+      "color_mode": "color_temp",
+      "brightness": 50,
+      "color_temp_kelvin": 3333,
+      "hs_color": [
+       27.355,
+       48.529
+      ],
+      "rgb_color": [
+       255,
+       188,
+       131
+      ],
+      "xy_color": [
+       0.466,
+       0.378
+      ],
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on,b",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "effect_list": [
+       "a",
+       "b"
+      ],
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "effect": null,
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "supported_features": 44
+     }
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "color_mode": "unknown",
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on9",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "color_mode": "hs",
+      "brightness": 9,
+      "color_temp_kelvin": null,
+      "hs_color": [
+       10.0,
+       20.0
+      ],
+      "rgb_color": [
+       255,
+       212,
+       204
+      ],
+      "xy_color": [
+       0.382,
+       0.333
+      ],
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "color_mode": "color_temp",
+      "brightness": 9,
+      "color_temp_kelvin": 4000,
+      "hs_color": [
+       26.812,
+       34.87
+      ],
+      "rgb_color": [
+       255,
+       206,
+       166
+      ],
+      "xy_color": [
+       0.42,
+       0.365
+      ],
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on",
+     0,
+     false
+    ]
+   ]
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "off",
+     "attributes": {
+      "min_color_temp_kelvin": 2000,
+      "max_color_temp_kelvin": 6535,
+      "supported_color_modes": [
+       "color_temp",
+       "hs"
+      ],
+      "color_mode": null,
+      "brightness": null,
+      "color_temp_kelvin": null,
+      "hs_color": null,
+      "rgb_color": null,
+      "xy_color": null,
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "off",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": "onoff",
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": "onoff",
+      "assumed_state": true,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": [
+    [
+     "set",
+     "on",
+     0,
+     false
+    ]
+   ]
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "unknown",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": null,
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  },
+  {
+   "entities": [
+    {
+     "id": "light.lamp",
+     "name": "Lamp",
+     "state": "on",
+     "attributes": {
+      "supported_color_modes": [
+       "onoff"
+      ],
+      "color_mode": "onoff",
+      "supported_features": 40
+     }
+    }
+   ],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [],
+   "told": []
+  }
+ ],
+ [
+  {
+   "entities": [
+    {
      "id": "binary_sensor.door",
      "name": "Door",
      "state": "unknown",
