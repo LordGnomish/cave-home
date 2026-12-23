@@ -35,11 +35,12 @@
 //!   fields, headers, and the style sheet, colours, script and icon.
 //!
 //! # What is deferred (see `parity.manifest.toml` `[[unmapped]]`)
-//! The server that sends the pages and the events, the check of a sign-in, the
-//! drag-and-drop editor with its persistence, and the subscription to the
-//! states of the home core are network- or storage-bound and land in Phase 1b.
-//! The pages of the Developer view, the voice assistant, energy and the camera
-//! have a model here and no HTML yet.
+//! The drag-and-drop editor with its persistence is storage-bound and lands in
+//! Phase 1b. The pages of the Developer view, the voice assistant, energy and
+//! the camera have a model here and no HTML yet.
+//!
+//! cave-home-portal-server sends the pages and the events, checks who signs in
+//! and follows the states of the home core.
 //!
 //! # Example: a zero-config dashboard, gated for a resident
 //!

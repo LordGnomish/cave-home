@@ -6,8 +6,8 @@
 //! does then comes to the page as every other change does.
 //!
 //! What a form asks for is only done if the tile of the device has the button
-//! at this moment. So a page that is a day old cannot unlock a door that was
-//! locked since.
+//! at this moment. So a button on an old page does nothing when the device is
+//! as wanted already.
 
 use crate::limits::TIME_FOR_A_DEVICE;
 use crate::view;
@@ -32,6 +32,9 @@ pub async fn carry_out(home: &Home, id: &str, word: &str) -> Result<(), Problem>
     }
     let tile = viewmodel::tile(&device, &reported, Lang::En);
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
+    if is_under_way(wanted, &state.state) {
+        return Ok(());
+    }
     let has = |kind| tile.actions.iter().any(|action| action.kind == kind);
     if !has(wanted) {
         // With the button for the opposite the device is as wanted already:
@@ -93,6 +96,20 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Unlock => Some(ActionKind::Lock),
         ActionKind::Run => None,
     }
+}
+
+/// Whether a device in `state` is doing what `kind` asks for. The words are
+/// those of Home Assistant for a lock and a cover.
+fn is_under_way(kind: ActionKind, state: &str) -> bool {
+    let states: &[&str] = match kind {
+        ActionKind::Open => &["opening"],
+        ActionKind::Close => &["closing"],
+        ActionKind::Lock => &["locking"],
+        // A lock that opens the door as well is unlocked by that.
+        ActionKind::Unlock => &["unlocking", "opening"],
+        ActionKind::TurnOn | ActionKind::TurnOff | ActionKind::Run => &[],
+    };
+    states.contains(&state)
 }
 
 /// Whether `error` says that there is no way to the device `id`. A service of

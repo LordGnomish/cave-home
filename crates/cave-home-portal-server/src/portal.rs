@@ -6,11 +6,13 @@ use crate::connection;
 use crate::error::PortalError;
 use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
-use crate::limits::TIME_TO_FINISH;
+use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
+use crate::origin::Origins;
 use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
+use crate::socket;
 use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::words;
@@ -24,7 +26,7 @@ use std::time::{Duration, SystemTime};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, interval_at, timeout};
 
 /// How often the Portal looks whether a session has come to its end, and
 /// whether its file is still near what is true.
@@ -115,8 +117,9 @@ impl PreparedPortal {
         Show {
             _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
             site: Arc::new(Site {
-                sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
+                sessions: Sessions::new(sign_in.password(), &kept),
                 tries: Tries::new(log.clone()),
+                origins: Origins::new(log.clone()),
                 sign_in,
                 device_sign_in,
                 home,
@@ -124,6 +127,7 @@ impl PreparedPortal {
             }),
             file,
             log,
+            today: Box::new(SystemTime::now),
         }
     }
 }
@@ -203,7 +207,11 @@ pub struct Show {
     _listening: ListenerHandle,
     file: KeptFile,
     log: Log,
+    today: Calendar,
 }
+
+/// What date it is. The tests have one of their own.
+type Calendar = Box<dyn Fn() -> SystemTime + Send + Sync>;
 
 impl Show {
     /// Take what arrives at `listener` until the Portal is `stopping` or the
@@ -213,6 +221,8 @@ impl Show {
         let keeper = Keeper {
             site: self.site.clone(),
             file: Arc::new(Mutex::new(self.file)),
+            log: self.log.clone(),
+            today: self.today,
         };
         let keeper = tokio::spawn(keeper.keep(finishing));
         let (close, closing) = Ending::new();
@@ -240,8 +250,7 @@ impl Show {
             let Some(guest) = guests.welcome(address) else {
                 continue;
             };
-            // An event is small, and nothing is to wait for a second one.
-            let _ = stream.set_nodelay(true);
+            socket::set_up(&stream);
             let (site, closing) = (self.site.clone(), closing.clone());
             let room = room.clone();
             connections.spawn(async move {
@@ -269,28 +278,42 @@ impl Show {
 struct Keeper {
     site: Arc<Site>,
     file: Arc<Mutex<KeptFile>>,
+    log: Log,
+    today: Calendar,
 }
 
 impl Keeper {
     /// Keep the file up to date until the Portal is `finishing`, and see to it
     /// once more then.
     async fn keep(self, mut finishing: Ending) {
+        let first = Instant::now() + EVERY_NOW_AND_THEN;
+        let mut now_and_then = interval_at(first, EVERY_NOW_AND_THEN);
         loop {
             self.save().await;
             tokio::select! {
                 biased;
                 () = finishing.begins() => break,
                 () = self.site.sessions.changed() => {}
-                () = sleep(EVERY_NOW_AND_THEN) => {}
+                _ = now_and_then.tick() => self.end_unused(),
             }
         }
         self.save().await;
     }
 
+    /// End the sessions that nobody has used for long. When that is everybody,
+    /// it may be the date that is wrong, and somebody has to know.
+    fn end_unused(&self) {
+        let in_use = self.site.streams.sessions();
+        if self.site.sessions.end_unused(&in_use, (self.today)()) {
+            let days = LONGEST_ABSENCE.as_secs() / (24 * 60 * 60);
+            self.log.line(&words::nobody_came_for(days));
+        }
+    }
+
     /// A session with an open page is used all the time.
     async fn save(&self) {
         let in_use = self.site.streams.sessions();
-        let kept = self.site.sessions.to_keep(&in_use, SystemTime::now());
+        let kept = self.site.sessions.to_keep(&in_use, (self.today)());
         let file = self.file.clone();
         // It waits for the disk.
         let _ = spawn_blocking(move || file.lock().save(kept)).await;
@@ -299,8 +322,94 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
-    use super::Ending;
-    use crate::testing::TestResult;
+    use super::{EVERY_NOW_AND_THEN, Ending, LONGEST_ABSENCE};
+    use crate::kept::FILE_NAME;
+    use crate::sessions::Id;
+    use crate::streams::Stream;
+    use crate::testing::{Hub, TestError, TestResult};
+    use serde_json::Value;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use tokio::net::TcpListener;
+    use tokio::time::{Instant, sleep};
+
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// The session of a browser that has a page open and asks for nothing.
+    fn open_page(hub: &Hub) -> Result<(Id, Stream), TestError> {
+        let site = &hub.show.site;
+        let signed_in = site
+            .sessions
+            .find(vec![hub.signed_in()?], SystemTime::now());
+        let id = signed_in.ok_or("nobody is signed in")?.id;
+        Ok((id, site.streams.open(id)))
+    }
+
+    /// A tablet on the wall, for example.
+    #[tokio::test(start_paused = true)]
+    async fn whoever_has_a_page_open_stays_signed_in() -> TestResult {
+        let hub = Hub::new()?;
+        let (id, _page) = open_page(&hub)?;
+        let site = hub.show.site.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        sleep(2 * LONGEST_ABSENCE).await;
+        assert!(site.sessions.touch(id, SystemTime::now()));
+        assert_eq!(hub.lines.take(), [""; 0]);
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
+
+    /// So the date in the file is not much older than the last use, also when
+    /// the power fails.
+    #[tokio::test(start_paused = true)]
+    async fn the_file_follows_an_open_page_once_a_day() -> TestResult {
+        let mut hub = Hub::new()?;
+        let _page = open_page(&hub)?;
+        let path = hub.folder.path().join(FILE_NAME);
+        let begun = Instant::now();
+        let first = UNIX_EPOCH + 20_000 * DAY;
+        hub.show.today = Box::new(move || first + begun.elapsed());
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        for (waits, days) in [(23 * HOUR, 20_000), (2 * HOUR, 20_001), (DAY, 20_002)] {
+            sleep(waits).await;
+            let list: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+            let sessions = list["sessions"].as_object().ok_or("no list")?;
+            let dates: Vec<_> = sessions.values().filter_map(Value::as_u64).collect();
+            assert_eq!(dates.len(), 1, "{list}");
+            assert_eq!(dates[0] / DAY.as_secs(), days);
+        }
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
+
+    /// Everybody finds the page for signing in then, also when it is the date
+    /// of the hub that is wrong.
+    #[tokio::test(start_paused = true)]
+    async fn the_log_says_why_everybody_has_to_sign_in_once_more() -> TestResult {
+        let hub = Hub::new()?;
+        hub.signed_in()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(hub.show.serve(listener, stopping));
+        sleep(LONGEST_ABSENCE).await;
+        assert_eq!(hub.lines.take(), [""; 0]);
+        sleep(2 * EVERY_NOW_AND_THEN).await;
+        let lines = hub.lines.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("90 days"), "{lines:?}");
+        // Nobody is left to whom it could happen again.
+        sleep(2 * EVERY_NOW_AND_THEN).await;
+        assert_eq!(hub.lines.take(), [""; 0]);
+        stop.send(true)?;
+        serving.await??;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn it_begins_to_end_when_somebody_says_so_or_nobody_can_any_more() -> TestResult {

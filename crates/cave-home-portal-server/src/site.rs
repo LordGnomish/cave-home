@@ -8,12 +8,12 @@ use crate::answer::{self, Answer};
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
-use crate::origin;
+use crate::origin::Origins;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, People, SignIn};
 use crate::streams::Streams;
-use crate::tries::Tries;
+use crate::tries::{Tried, Tries};
 use crate::view::View;
 use crate::wish;
 use cave_home_hub::Home;
@@ -29,6 +29,7 @@ use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 /// The page for signing in with the name that everybody has.
 const FIRST: Entry<'_> = Entry::First {
@@ -43,6 +44,7 @@ pub struct Site {
     pub sessions: Sessions,
     pub streams: Arc<Streams>,
     pub tries: Tries,
+    pub origins: Origins,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -66,7 +68,7 @@ impl Site {
             // hyper leaves out the body of an answer to `HEAD`.
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
-                serving::SIGN_IN => reader.entrance(StatusCode::OK, FIRST),
+                serving::SIGN_IN => self.entrance(&reader),
                 serving::EVENTS => match Address::of_events(request.uri().query()) {
                     Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                     None => reader.problem(Problem::NoPage),
@@ -91,9 +93,24 @@ impl Site {
         }
     }
 
+    /// The page for signing in. Whoever is in already is led home: this address
+    /// is what somebody keeps, or sends to the others.
+    fn entrance(&self, reader: &Reader) -> Answer {
+        if self.find(reader.cookies.clone()).is_some() {
+            return answer::see_other(serving::HOME);
+        }
+        reader.entrance(StatusCode::OK, FIRST)
+    }
+
+    /// Who comes with these cookies, `None` if nobody is signed in with one of
+    /// them.
+    fn find(&self, cookies: Vec<Cookie>) -> Option<SignedIn> {
+        self.sessions.find(cookies, SystemTime::now())
+    }
+
     /// The page of the home.
     fn home(&self, reader: Reader) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+        let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
         let view = View::of(&self.home);
@@ -129,7 +146,7 @@ impl Site {
 
     /// The stream of the open page `page`, or only its headers.
     fn events(&self, reader: Reader, page: Address, is_for_the_head: bool) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+        let Some(signed_in) = self.find(reader.cookies) else {
             return answer::see_other(serving::SIGN_IN);
         };
         if is_for_the_head {
@@ -138,7 +155,7 @@ impl Site {
         // From here on the page hears of everything, and only then it gets the
         // headers.
         let stream = self.streams.open(signed_in.id);
-        if !self.sessions.touch(signed_in.id) {
+        if !self.sessions.touch(signed_in.id, SystemTime::now()) {
             // The session has ended just now, and with it the streams it had
             // until then.
             return answer::see_other(serving::SIGN_IN);
@@ -157,10 +174,10 @@ impl Site {
         request: Request<Incoming>,
         page: Address,
     ) -> Answer {
-        let Some(signed_in) = self.sessions.find(reader.cookies.clone()) else {
+        let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        if !origin::is_home(request.headers(), host) {
+        if !self.origins.is_home(request.headers(), host) {
             return reader.problem(Problem::OldPage);
         }
         let Some(form) = form(request, &[signed_in.cookie]).await else {
@@ -187,7 +204,7 @@ impl Site {
         host: &str,
         request: Request<Incoming>,
     ) -> Answer {
-        if !origin::is_home(request.headers(), host) {
+        if !self.origins.is_home(request.headers(), host) {
             // The browser has not sent the cookie along, because the form comes
             // from another page. The answer must not bring a new one: it would
             // take the place of that one, and its reader would be signed out.
@@ -195,7 +212,7 @@ impl Site {
         }
         let Some(form) = form(request, &reader.cookies).await else {
             // Whoever is in already has only opened an old page.
-            return if self.sessions.find(reader.cookies.clone()).is_some() {
+            return if self.find(reader.cookies.clone()).is_some() {
                 answer::see_other(serving::HOME)
             } else {
                 reader.entrance(StatusCode::FORBIDDEN, FIRST)
@@ -203,14 +220,19 @@ impl Site {
         };
         let name = form.field(field::NAME).unwrap_or_default();
         let password = form.field(field::PASSWORD).unwrap_or_default();
-        let is_right = || sign_in::is_right(&self.sign_in, name, password);
-        if !self.tries.look_at(address, is_right).await {
-            return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name });
+        let is_right = || sign_in::is_right(&self.sign_in, password);
+        match self.tries.look_at(address, is_right).await {
+            Tried::Right => {}
+            Tried::Wrong => return reader.entrance(StatusCode::FORBIDDEN, Entry::Wrong { name }),
+            Tried::NotNow => {
+                let later = Entry::Later { name };
+                return answer::not_now(reader.entrance(StatusCode::TOO_MANY_REQUESTS, later));
+            }
         }
         let Ok(cookie) = Cookie::new() else {
             return reader.problem(Problem::Hub);
         };
-        if let Some(before) = self.sessions.find(reader.cookies) {
+        if let Some(before) = self.find(reader.cookies) {
             self.sessions.end(before.id);
             self.streams.end_of(before.id);
         }

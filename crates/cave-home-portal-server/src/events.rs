@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What an open page is sent (`cave_home_portal::live`).
 //!
-//! hyper asks for the next event when the browser has taken enough of those
-//! before. The tile is made only then, so it is never older than that.
+//! hyper asks for the next event when there is room for it on the way to the
+//! browser, which is not much (`crate::socket`). The tile is made only then, so
+//! what a page hears is never older than those few that are on their way.
 
 use crate::device::news;
 use crate::streams::{Next, Stream};
@@ -129,13 +130,13 @@ mod tests {
     use cave_home_portal::live::{HOME_CHANGED, LONGEST_SILENCE, STILL_THERE};
     use std::future::poll_fn;
     use std::io;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
     use tokio::time::{Instant, advance};
 
     fn new_events(hub: &Hub) -> io::Result<Events> {
         let cookie = hub.signed_in()?;
         let site = &hub.show.site;
-        let signed_in = site.sessions.find(vec![cookie]);
+        let signed_in = site.sessions.find(vec![cookie], SystemTime::now());
         let id = signed_in.ok_or_else(|| io::Error::other("nobody is signed in"))?;
         let stream = site.streams.open(id.id);
         let (home, token) = (hub.home.clone(), id.cookie.form_token());
