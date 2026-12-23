@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The services of the home that write to phones, and the answers.
+
+use crate::others::log;
+use crate::support::{HOUSEHOLD, Hub, TestError, TestResult, refused, send, texts, wide, within};
+use cave_home_automation::rules;
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, HassError,
+    NewEntity,
+};
+use cave_home_notify::Limits;
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+const PRESSED: &str = "mobile_app_notification_action";
+
+impl Hub {
+    async fn call(&self, service: &str, data: Value) -> Result<(), HassError> {
+        let call = self
+            .home
+            .services()
+            .call("notify", service, Some(data), None, false);
+        call.await.map(|_| ())
+    }
+
+    /// What is said about a call that is none.
+    async fn wrong(&self, service: &str, data: Value) -> String {
+        let answer = self.call(service, data).await;
+        answer
+            .err()
+            .map_or_else(String::new, |error| error.to_string())
+    }
+
+    /// Everything on the topic of `name`.
+    async fn all(&self, name: &str) -> Result<Vec<Value>, TestError> {
+        self.poll(name, &format!("/{name}/json?poll=1")).await
+    }
+
+    /// Press the button `button`, as the app does.
+    async fn press(&self, button: &Value) -> Result<reqwest::Response, TestError> {
+        assert_eq!(button["action"], "http");
+        let method: Method = button["method"].as_str().unwrap_or("POST").parse()?;
+        let url = button["url"].as_str().ok_or("no address")?;
+        let body = button["body"].as_str().unwrap_or_default().to_owned();
+        send(self.http.request(method, url).body(body)).await
+    }
+
+    /// What the home hears from now on when a button is pressed.
+    fn answers(&self) -> (cave_home_hub::ListenerHandle, UnboundedReceiver<Value>) {
+        let (sender, heard) = unbounded_channel();
+        let listener = move |event: &Event| {
+            let _ = sender.send(event.data.clone());
+        };
+        (
+            self.home
+                .bus()
+                .async_listen_dyn(PRESSED, Arc::new(listener)),
+            heard,
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_person_gets_a_message() -> TestResult {
+    let hub = Hub::new().await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    let data = json!({
+        "title": "Laundry",
+        "message": "The washing machine is done",
+        "data": { "priority": "high", "tags": ["tshirt"], "url": "https://example.org" },
+    });
+    hub.call("anna", data).await?;
+    let message = phone.message().await?;
+    assert_eq!(message["title"], "Laundry");
+    assert_eq!(message["message"], "The washing machine is done");
+    assert_eq!(message["priority"], 4);
+    assert_eq!(message["tags"], json!(["tshirt"]));
+    assert_eq!(message["click"], "https://example.org");
+    assert!(hub.all("ben").await?.is_empty());
+    // A number is a text as well.
+    hub.call("anna", json!({ "message": 21.5, "title": "" }))
+        .await?;
+    let message = phone.message().await?;
+    assert_eq!(message["message"], "21.5");
+    assert!(message["title"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_family_gets_a_message() -> TestResult {
+    let hub = Hub::new().await?;
+    hub.call("family", json!({ "message": "one" })).await?;
+    hub.call("notify", json!({ "message": "two" })).await?;
+    hub.call("family", json!({ "message": "three", "target": "ben" }))
+        .await?;
+    hub.call(
+        "family",
+        json!({ "message": "four", "target": ["ben", "anna"] }),
+    )
+    .await?;
+    assert_eq!(texts(&hub.all("anna").await?), ["one", "two", "four"]);
+    assert_eq!(
+        texts(&hub.all("ben").await?),
+        ["one", "two", "three", "four"]
+    );
+    let wrong = hub
+        .wrong("family", json!({ "message": "a", "target": "eve" }))
+        .await;
+    assert!(wrong.contains("`eve`"), "{wrong}");
+    // A program has no phone.
+    assert!(!hub.home.services().has_service("notify", "gate"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_entity_gets_a_message() -> TestResult {
+    let hub = Hub::new().await?;
+    let states = hub.home.states();
+    assert!(states.is_state("notify.anna", "unknown"));
+    let before = OffsetDateTime::now_utc();
+    let data = json!({ "entity_id": ["notify.anna"], "message": "a", "title": "b" });
+    hub.call("send_message", data).await?;
+    assert_eq!(hub.all("anna").await?[0]["title"], "b");
+    let state = states.get("notify.anna").ok_or("no state")?;
+    let sent = OffsetDateTime::parse(&state.state, &Rfc3339)?;
+    assert!(
+        sent >= before - time::Duration::seconds(1),
+        "{}",
+        state.state
+    );
+    assert!(states.is_state("notify.ben", "unknown"));
+
+    let data = json!({ "entity_id": "notify.ben, notify.eve", "message": "c" });
+    hub.call("send_message", data).await?;
+    assert_eq!(texts(&hub.all("ben").await?), ["c"]);
+    for entity in ["all", "notify.family"] {
+        hub.call(
+            "send_message",
+            json!({ "entity_id": entity, "message": "d" }),
+        )
+        .await?;
+    }
+    assert_eq!(texts(&hub.all("ben").await?), ["c", "d", "d"]);
+    assert_eq!(texts(&hub.all("anna").await?), ["a", "d", "d"]);
+    hub.call(
+        "send_message",
+        json!({ "entity_id": "none", "message": "e" }),
+    )
+    .await?;
+    assert_eq!(hub.all("ben").await?.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_no_call_is_said() -> TestResult {
+    let hub = Hub::new().await?;
+    for (service, data, expected) in [
+        ("anna", json!({}), "needs a `message`"),
+        ("anna", json!({ "message": ["a"] }), "text for `message`"),
+        (
+            "anna",
+            json!({ "message": "a", "titel": "b" }),
+            "does not take `titel`",
+        ),
+        (
+            "anna",
+            json!({ "message": "a", "data": "b" }),
+            "names with values for `data`",
+        ),
+        ("anna", json!("a"), "takes names with values"),
+        (
+            "send_message",
+            json!({ "message": "a" }),
+            "needs an `entity_id`",
+        ),
+        (
+            "send_message",
+            json!({ "message": "a", "entity_id": "notify.anna", "data": {} }),
+            "does not take `data`",
+        ),
+    ] {
+        let wrong = hub.wrong(service, data.clone()).await;
+        assert!(wrong.contains(expected), "{data}: {wrong}");
+    }
+    assert!(hub.all("anna").await?.is_empty());
+    Ok(())
+}
+
+/// A phone cannot show everything that Home Assistant has a word for. What it
+/// can show it gets all the same: the cellar is wet.
+#[tokio::test]
+async fn a_message_goes_out_without_what_a_phone_cannot_show() -> TestResult {
+    let hub = Hub::new().await?;
+    let odd = json!({
+        "ttl": 0, "priority": "hgih", "color": "#ff0000", "tags": 5, "url": "/lovelace/0",
+        "actions": [
+            { "action": "A", "title": "a" }, { "title": "without a name" }, { "action": "REPLY",
+              "title": "b" }, { "action": "C", "title": "c" }, { "action": "D", "title": "d" },
+        ],
+    });
+    hub.call("anna", json!({ "message": "wet", "data": odd }))
+        .await?;
+    let message = &hub.all("anna").await?[0];
+    assert_eq!(message["message"], "wet");
+    assert!(message["priority"].is_null());
+    assert!(message["click"].is_null());
+    let labels: Vec<_> = message["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|button| button["label"].clone())
+        .collect();
+    assert_eq!(labels, ["a", "b", "c"]);
+    // As long as a phone can show.
+    let long = json!({ "message": "ü".repeat(3000), "title": "ü".repeat(600) });
+    hub.call("anna", long).await?;
+    let message = &hub.all("anna").await?[1];
+    let text = message["message"].as_str().unwrap_or_default();
+    assert!(text.len() <= 4096 && text.ends_with('…'), "{}", text.len());
+    assert!(
+        message["title"]
+            .as_str()
+            .is_some_and(|title| title.len() <= 1024)
+    );
+    Ok(())
+}
+
+/// A rule that runs every minute does not fill the log.
+#[tokio::test]
+async fn what_is_left_out_is_said_once() -> TestResult {
+    log();
+    let hub = Hub::new().await?;
+    for _ in 0..3 {
+        let data = json!({ "message": "a", "data": { "led_pattern": "x" } });
+        hub.call("anna", data).await?;
+    }
+    let lines = log().about("`led_pattern`");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("`anna`"), "{lines:?}");
+    Ok(())
+}
+
+/// A person is shown with their name, whatever the service is called.
+#[tokio::test]
+async fn an_entity_has_the_name_of_its_person() -> TestResult {
+    let settings = "people:\n  - name: Anna\n  - name: Zoë Çelik\n    id: zoe\n";
+    let hub = Hub::with(settings, wide()).await?;
+    let hub = Hub::start(hub.stop().await?, settings, wide()).await?;
+    for (id, name) in [("notify.zoe", "Zoë Çelik"), ("notify.anna", "Anna")] {
+        let state = hub.home.states().get(id).ok_or("no entity")?;
+        assert_eq!(state.name(), name);
+    }
+    hub.call("zoe", json!({ "message": "a" })).await?;
+    let data = json!({ "entity_id": "notify.zoe", "message": "b" });
+    hub.call("send_message", data).await?;
+    assert_eq!(texts(&hub.all("zoe").await?), ["a", "b"]);
+    Ok(())
+}
+
+/// The words for how urgent it is, those of both phones and those of ntfy.
+#[tokio::test]
+async fn every_word_for_a_priority() -> TestResult {
+    let hub = Hub::new().await?;
+    for (data, level) in [
+        (json!({ "priority": 5 }), json!(5)),
+        (json!({ "priority": "urgent" }), json!(5)),
+        (json!({ "priority": "high", "ttl": 0 }), json!(4)),
+        (json!({ "priority": "normal" }), json!(3)),
+        (json!({ "importance": "low" }), json!(2)),
+        (
+            json!({ "push": { "interruption-level": "critical" } }),
+            json!(5),
+        ),
+        (
+            json!({ "push": { "interruption-level": "time-sensitive" } }),
+            json!(4),
+        ),
+        (
+            json!({ "push": { "interruption-level": "passive" } }),
+            json!(2),
+        ),
+        (Value::Null, Value::Null),
+    ] {
+        hub.call("anna", json!({ "message": "a", "data": data }))
+            .await?;
+        let last = hub.poll("anna", "/anna/json?poll=1&since=latest").await?;
+        assert_eq!(last[0]["priority"], level, "{data}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_with_a_tag_takes_the_place_of_the_last_one() -> TestResult {
+    let hub = Hub::new().await?;
+    let mut names = Vec::new();
+    for tag in ["laundry", "laundry", "the laundry"] {
+        hub.call("anna", json!({ "message": "a", "data": { "tag": tag } }))
+            .await?;
+    }
+    for message in hub.all("anna").await? {
+        names.push(
+            message["sequence_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    assert_eq!(names[..2], ["laundry", "laundry"]);
+    // A tag that cannot stand in an address has a name that can.
+    assert_eq!(names[2].len(), 32);
+    let clear = |tag| json!({ "message": "clear_notification", "data": { "tag": tag } });
+    hub.call("anna", clear("the laundry")).await?;
+    let last = &hub.poll("anna", "/anna/json?poll=1&since=latest").await?[0];
+    assert_eq!(last["event"], "message_clear");
+    assert_eq!(last["sequence_id"], names[2]);
+    Ok(())
+}
+
+fn question() -> Value {
+    json!({
+        "message": "Somebody is at the gate",
+        "data": {
+            "tag": "gate",
+            "action_data": { "gate": 1 },
+            "actions": [
+                { "action": "OPEN", "title": "Open" },
+                { "action": "URI", "title": "Look", "uri": "https://example.org/camera" },
+            ],
+        },
+    })
+}
+
+#[tokio::test]
+async fn a_button_that_is_pressed_is_an_event() -> TestResult {
+    let hub = Hub::new().await?;
+    let (_listening, mut heard) = hub.answers();
+    hub.call("family", question()).await?;
+    let mut pressed = Vec::new();
+    for name in ["anna", "ben"] {
+        let message = hub.all(name).await?.remove(0);
+        let buttons = &message["actions"];
+        assert_eq!(buttons[0]["label"], "Open");
+        // The message goes when the hub has heard it.
+        assert_eq!(buttons[0]["clear"], true);
+        assert_eq!(buttons[1]["action"], "view");
+        assert_eq!(buttons[1]["url"], "https://example.org/camera");
+        assert_eq!(hub.press(&buttons[0]).await?.status(), 200);
+        pressed.push(within(heard.recv()).await?.ok_or("nothing")?);
+    }
+    let expected = |person| json!({ "action": "OPEN", "tag": "gate", "action_data": { "gate": 1 }, "person": person });
+    assert_eq!(pressed, [expected("anna"), expected("ben")]);
+    Ok(())
+}
+
+/// The secret of a button stands for the sign-in, so nothing else does.
+#[tokio::test]
+async fn only_who_has_the_message_can_answer() -> TestResult {
+    let hub = Hub::new().await?;
+    let (_listening, mut heard) = hub.answers();
+    hub.call("anna", question()).await?;
+    for body in ["", "OPEN", "anna"] {
+        let request = hub.post("ben", "/v1/answer")?.body(body);
+        assert_eq!(refused(request).await?, (404, 40401), "{body}");
+    }
+    assert!(heard.try_recv().is_err());
+    // Guessing has a pace, the same as with passwords.
+    let limits = Limits {
+        wrong_sign_ins: 2,
+        ..wide()
+    };
+    let hub = Hub::with(HOUSEHOLD, limits).await?;
+    for expected in [(404, 40401), (404, 40401), (429, 42909)] {
+        let request = hub.http.post(hub.url("/v1/answer")).body("a guess");
+        assert_eq!(refused(request).await?, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_button_works_after_a_restart() -> TestResult {
+    let hub = Hub::new().await?;
+    hub.call("anna", question()).await?;
+    let button = hub.all("anna").await?.remove(0)["actions"][0].take();
+    let hub = Hub::start(hub.stop().await?, HOUSEHOLD, wide()).await?;
+    let (_listening, mut heard) = hub.answers();
+    // The hub of a test has another address each time.
+    let body = button["body"].as_str().unwrap_or_default().to_owned();
+    let answer = send(hub.http.post(hub.url("/v1/answer")).body(body)).await?;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(
+        within(heard.recv()).await?.ok_or("nothing")?["action"],
+        "OPEN"
+    );
+    // When the home has stopped nobody hears it, and the phone is told.
+    let Hub {
+        home,
+        http,
+        notifications,
+        scratch,
+        address,
+    } = hub;
+    home.stop().await?;
+    let body = button["body"].as_str().unwrap_or_default().to_owned();
+    let answer = send(http.post(format!("http://{address}/v1/answer")).body(body)).await?;
+    assert_eq!(answer.status(), 503);
+    within(notifications.stop()).await?;
+    drop(scratch);
+    Ok(())
+}
+
+/// Tells what a lamp is asked for.
+struct Lamp(UnboundedSender<Command>);
+
+impl Control for Lamp {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        let _ = self.0.send(command);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn entity(domain: &str, name: &str) -> NewEntity {
+    NewEntity {
+        platform: "test".to_owned(),
+        unique_id: name.to_owned(),
+        domain: domain.to_owned(),
+        name: name.to_owned(),
+        device: None,
+    }
+}
+
+/// As a family writes it down: somebody rings, the phones ask, and with the
+/// right answer the light goes on.
+#[tokio::test]
+async fn a_rule_asks_and_waits_for_the_answer() -> TestResult {
+    const RULES: &str = r#"
+- id: gate
+  alias: "Somebody is at the gate"
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.bell
+      to: "on"
+  actions:
+    - action: notify.family
+      data:
+        title: "Gate"
+        message: "Somebody rang. Light?"
+        data:
+          priority: high
+          tag: gate
+          actions:
+            - action: LIGHT_ON
+              title: "Yes"
+            - action: LIGHT_OFF
+              title: "No"
+    - wait_for_trigger:
+        - trigger: event
+          event_type: mobile_app_notification_action
+          event_data:
+            action: LIGHT_ON
+    - action: light.turn_on
+      target:
+        entity_id: light.path
+"#;
+    let hub = Hub::new().await?;
+    let bell = hub.home.add_entity(entity("binary_sensor", "Bell"), None)?;
+    let (sender, mut asked) = unbounded_channel();
+    hub.home
+        .add_entity(entity("light", "Path"), Some(Arc::new(Lamp(sender))))?;
+    let file = rules::from_text(RULES).map_err(|problems| format!("{problems:?}"))?;
+    assert!(file.notes.is_empty(), "{:?}", file.notes);
+    for rule in file.rules {
+        hub.home.automations().add(rule.config)?;
+    }
+    let mut phone = hub.stream("ben", "/ben/json").await?;
+    hub.home.report(&bell, "off", Attributes::new())?;
+    hub.home.report(&bell, "on", Attributes::new())?;
+    let message = phone.message().await?;
+    assert_eq!(message["title"], "Gate");
+    assert_eq!(message["priority"], 4);
+    let buttons = message["actions"].clone();
+    assert_eq!(buttons[0]["label"], "Yes");
+    // A person is slower than the rule, which waits by now. The engine listens
+    // to every event for it.
+    let waits = || {
+        let listeners = hub.home.bus().async_listeners();
+        listeners
+            .iter()
+            .any(|(event, count)| event == "*" && *count > 0)
+    };
+    within(async {
+        while !waits() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    // No is no answer that this rule waits for.
+    assert_eq!(hub.press(&buttons[1]).await?.status(), 200);
+    assert!(waits());
+    assert!(asked.try_recv().is_err());
+    assert_eq!(hub.press(&buttons[0]).await?.status(), 200);
+    let expected = Command::ON;
+    assert_eq!(within(asked.recv()).await?, Some(expected));
+    Ok(())
+}
+
+/// Somebody who does not want to hear the same twice says so in the file.
+#[tokio::test]
+async fn the_same_again_is_left_out_if_somebody_wants_that() -> TestResult {
+    let hub = Hub::with(&format!("no_repeats_within: 1h\n{HOUSEHOLD}"), wide()).await?;
+    for message in ["a", "a", "b", "a"] {
+        hub.call("family", json!({ "message": message })).await?;
+    }
+    hub.call("anna", json!({ "message": "a", "title": "t" }))
+        .await?;
+    assert_eq!(texts(&hub.all("anna").await?), ["a", "b", "a"]);
+    assert_eq!(texts(&hub.all("ben").await?), ["a", "b"]);
+    let hub = Hub::new().await?;
+    for _ in 0..2 {
+        hub.call("anna", json!({ "message": "a" })).await?;
+    }
+    assert_eq!(hub.all("anna").await?.len(), 2);
+    Ok(())
+}
+
+/// A rule that has gone wild does not fill a phone.
+#[tokio::test]
+async fn the_home_has_a_pace_for_each_person() -> TestResult {
+    let hub = Hub::new().await?;
+    let mut sent = 0;
+    let error = loop {
+        match hub.call("anna", json!({ "message": "a" })).await {
+            Ok(()) => sent += 1,
+            Err(error) => break error,
+        }
+        assert!(sent <= 100);
+    };
+    assert_eq!(sent, 60);
+    assert!(error.to_string().contains("too many messages"), "{error}");
+    hub.call("ben", json!({ "message": "b" })).await?;
+    // One of the two is reached, and that is said of the other.
+    assert!(hub.call("family", json!({ "message": "c" })).await.is_err());
+    assert_eq!(texts(&hub.all("ben").await?), ["b", "c"]);
+    Ok(())
+}
+
+/// A program that ends without a stop leaves nobody waiting.
+#[tokio::test]
+async fn messages_that_are_dropped_end() -> TestResult {
+    let hub = Hub::new().await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    let Hub {
+        home,
+        notifications,
+        http,
+        address,
+        scratch,
+    } = hub;
+    drop(notifications);
+    while phone.line().await?.is_some() {}
+    within(async {
+        while http
+            .get(format!("http://{address}/v1/health"))
+            .send()
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let data = Some(json!({ "message": "a" }));
+    let call = home.services().call("notify", "anna", data, None, false);
+    assert!(call.await.is_err());
+    drop(scratch);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_services_end_with_the_messages() -> TestResult {
+    let hub = Hub::new().await?;
+    let Hub {
+        home,
+        notifications,
+        scratch,
+        ..
+    } = hub;
+    for service in ["anna", "ben", "family", "notify", "send_message"] {
+        assert!(home.services().has_service("notify", service), "{service}");
+    }
+    within(notifications.stop()).await?;
+    assert!(!home.services().services().contains_key("notify"));
+    assert!(home.states().is_state("notify.anna", "unavailable"));
+    // Nobody but a phone presses a button, but everybody can say so.
+    let (origin, context) = (EventOrigin::Local, Context::new());
+    home.bus()
+        .fire(Event::new(PRESSED.to_owned(), Value::Null, origin, context));
+    home.stop().await?;
+    drop(scratch);
+    Ok(())
+}

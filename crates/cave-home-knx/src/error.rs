@@ -24,6 +24,9 @@ pub enum KnxError {
     /// A group telegram could not be parsed (too short, bad framing, or an
     /// application-service code this Phase-1 codec does not model).
     Telegram(String),
+
+    /// A frame of a KNX interface could not be read or made.
+    Frame(String),
 }
 
 impl fmt::Display for KnxError {
@@ -32,6 +35,7 @@ impl fmt::Display for KnxError {
             Self::AddressParse(m) => write!(f, "could not parse address: {m}"),
             Self::Conversion(m) => write!(f, "value conversion failed: {m}"),
             Self::Telegram(m) => write!(f, "could not parse telegram: {m}"),
+            Self::Frame(m) => write!(f, "could not use the frame: {m}"),
         }
     }
 }

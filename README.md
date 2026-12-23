@@ -42,14 +42,15 @@ Start with:
 
 You need a computer with Linux that stays on, a phone, and a lamp, a plug or
 a switch with [Tasmota](https://tasmota.github.io/docs/), all in the network
-of your home. There is no release yet, so you build the program once, on that
-computer.
+of your home. As soon as there is a release, it is one file and one command:
+[`docs/install.md`](docs/install.md) shows them, for somebody who has never
+used Linux. Until then you build the program once, on that computer.
 
 **1. Build it.** On Debian, Ubuntu or Raspberry Pi OS (the second and the
 third line are for a computer without Rust):
 
 ```sh
-sudo apt install build-essential curl git
+sudo apt install build-essential curl git python3
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 . "$HOME/.cargo/env"
 git clone https://github.com/LordGnomish/cave-home.git
@@ -57,12 +58,11 @@ cd cave-home
 cargo build --release --bin cave-home
 ```
 
-**2. Start it**, now and whenever the computer starts:
+**2. Install it.** This makes the package of cave-home and installs it. Your
+home starts, now and whenever the computer starts:
 
 ```sh
-sudo install -m 755 target/release/cave-home /usr/local/bin/
-sudo install -m 644 packaging/systemd/cave-home.service /etc/systemd/system/
-sudo systemctl enable --now cave-home
+sudo apt install "./$(packaging/build.sh --program target/release/cave-home)"
 ```
 
 **3. Open its page.** The first line of these two shows where it is,

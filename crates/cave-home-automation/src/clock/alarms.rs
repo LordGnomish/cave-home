@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Alarms: something happens whenever a clock shows certain times.
+//! Alarms: something happens whenever a clock shows certain times, or when the
+//! sun rises or sets.
 //!
 //! All alarms of a clock share one timer, a task that sleeps until the first
 //! of them is due.
@@ -37,7 +38,7 @@ use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 
 use super::hands::Reading;
-use super::times::Times;
+use super::moments::Moments;
 use super::{Clock, Face};
 use crate::error::{HassError, HassResult};
 
@@ -72,7 +73,7 @@ struct Set {
 }
 
 struct Entry {
-    times: Times,
+    moments: Moments,
     due: Option<OffsetDateTime>,
     /// When it has rung last, by the clock.
     rang: Option<OffsetDateTime>,
@@ -105,17 +106,17 @@ impl Drop for Alarm {
 }
 
 impl Clock {
-    /// Calls `ring` in every second in which this clock shows one of `times`,
-    /// this second included.
+    /// Calls `ring` in every second in which one of `moments` is due, this
+    /// second included.
     ///
     /// # Errors
     /// There is no Tokio runtime here for the timer.
     pub(crate) fn alarm(
         &self,
-        times: Times,
+        moments: impl Into<Moments>,
         ring: impl Fn() + Send + Sync + 'static,
     ) -> HassResult<Alarm> {
-        let alarms = &self.0.alarms;
+        let (moments, alarms) = (moments.into(), &self.0.alarms);
         let runtime = Handle::try_current().map_err(|_| {
             HassError::msg("a rule by the clock can only be made in a Tokio runtime")
         })?;
@@ -126,8 +127,8 @@ impl Clock {
         let number = set.next;
         set.next += 1;
         let entry = Entry {
-            times,
-            due: times.next(now.shown, &alarms.shared.face.zone),
+            moments,
+            due: moments.next(now.shown, &alarms.shared.face),
             rang: None,
             ring: Arc::new(ring),
         };
@@ -158,6 +159,17 @@ impl Alarms {
             }),
             timer: Mutex::default(),
         }
+    }
+
+    /// The clock stands somewhere else, where the sun rises at another time.
+    pub fn has_moved(&self) {
+        let now = self.shared.face.hands.read();
+        for alarm in self.shared.set.lock().alarms.values_mut() {
+            if matches!(alarm.moments, Moments::BySun(_)) {
+                alarm.due = alarm.next(now.shown, &self.shared.face);
+            }
+        }
+        self.shared.changed.notify_one();
     }
 }
 
@@ -217,7 +229,7 @@ impl Set {
                 continue;
             };
             let since = since.max(now.shown - patience);
-            alarm.due = alarm.times.next(since, &face.zone);
+            alarm.due = alarm.moments.next(since, face);
             if let Some(since) = alarm.due.filter(|due| *due <= now.shown) {
                 alarm.rang = Some(now.shown);
                 alarm.due = alarm.next(now.shown, face);
@@ -234,7 +246,7 @@ impl Entry {
     /// does not ring again, nor in one before that.
     fn next(&self, moment: OffsetDateTime, face: &Face) -> Option<OffsetDateTime> {
         let rung = self.rang.map(|rang| rang + SECOND);
-        self.times
-            .next(rung.map_or(moment, |rung| rung.max(moment)), &face.zone)
+        self.moments
+            .next(rung.map_or(moment, |rung| rung.max(moment)), face)
     }
 }
