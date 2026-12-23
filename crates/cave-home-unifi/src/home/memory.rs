@@ -122,6 +122,13 @@ impl Memory {
         self.kept.lock().wireless.insert(address.to_string())
     }
 
+    /// Forget all but `followed`: the home follows nobody else any more.
+    pub fn keep_wireless(&self, followed: &BTreeSet<MacAddress>) {
+        let followed: BTreeSet<String> = followed.iter().map(ToString::to_string).collect();
+        let mut kept = self.kept.lock();
+        kept.wireless.retain(|address| followed.contains(address));
+    }
+
     pub fn before_privacy(&self, camera: &str) -> Option<Before> {
         self.kept.lock().before_privacy.get(camera).cloned()
     }

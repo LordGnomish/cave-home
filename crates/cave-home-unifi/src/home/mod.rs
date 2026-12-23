@@ -48,6 +48,7 @@
 //! Nobody, until the settings name a phone ([`NetworkSettings::follow`]). To be
 //! on the Wi-Fi is not to agree to that. Of every other device the home keeps
 //! nothing: it is not in its states, nor in [`FILE_NAME`], nor in the log.
+//! Whoever is taken out of the settings is gone with the next start.
 //!
 //! # When the console is away
 //!
@@ -365,6 +366,12 @@ impl Unifi {
             }
             None => None,
         };
+
+        // The console may be away. Whoever does not stand in the settings any more
+        // is gone all the same.
+        if network::remove_others(home, &memory, config.network.as_ref()).is_ok() {
+            station.gate.keep();
+        }
 
         let network = config.network.map(|settings| {
             let look = Arc::new(Notify::new());

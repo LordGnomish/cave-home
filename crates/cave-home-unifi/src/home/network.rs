@@ -25,7 +25,7 @@ use cave_home_hub::{
 };
 use cave_home_unifi_network::{Presence, Stay};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
@@ -58,6 +58,54 @@ const AT_HOME: [&str; 12] = [
 const ALWAYS: [&str; 3] = ["mac", "name", "oui"];
 
 type Fields = Map<String, Value>;
+
+/// What the home knows a phone by, and the switch for a device.
+fn tracker_id(site: &str, address: MacAddress) -> String {
+    format!("{site}-{address}")
+}
+
+fn block_id(address: MacAddress) -> String {
+    format!("{BLOCK}{address}")
+}
+
+const BLOCK: &str = "block-";
+
+/// Take out of the home and out of `memory` whom the settings do not name any
+/// more: nothing would be left of them but a name. `settings` is `None` if the
+/// home is to know nothing of the network.
+///
+/// # Errors
+/// [`Refused::Stopped`]
+pub fn remove_others(
+    home: &Home,
+    memory: &Memory,
+    settings: Option<&NetworkSettings>,
+) -> std::result::Result<(), Refused> {
+    let mut named = BTreeSet::new();
+    let mut followed = BTreeSet::new();
+    if let Some(settings) = settings {
+        for Device { address, .. } in &settings.follow {
+            named.insert((TRACKER, tracker_id(&settings.site, *address)));
+            followed.insert(*address);
+        }
+        let pausable = settings.pausable.iter();
+        named.extend(pausable.map(|device| (SWITCH, block_id(device.address))));
+    }
+    memory.keep_wireless(&followed);
+    for own in home.own_entities(PLATFORM) {
+        let domain = match own.domain() {
+            TRACKER => TRACKER,
+            SWITCH if own.unique_id().starts_with(BLOCK) => SWITCH,
+            _ => continue,
+        };
+        if !named.contains(&(domain, own.unique_id().to_owned())) {
+            if let Err(Refused::Stopped) = own.remove() {
+                return Err(Refused::Stopped);
+            }
+        }
+    }
+    Ok(())
+}
 
 /// The way to Network.
 pub struct NetworkWire {
@@ -227,7 +275,7 @@ impl NetworkSide {
             ..DeviceInfo::default()
         });
         if let Some(name) = &client.pausable {
-            let unique_id = format!("block-{address}");
+            let unique_id = block_id(address);
             let thing = Thing {
                 domain: SWITCH,
                 unique_id: unique_id.clone(),
@@ -242,7 +290,7 @@ impl NetworkSide {
             self.shown.report(SWITCH, &unique_id, state, more)?;
         }
         if let Some(name) = &client.followed {
-            let unique_id = format!("{}-{address}", self.wire.site);
+            let unique_id = tracker_id(&self.wire.site, address);
             let thing = Thing {
                 domain: TRACKER,
                 unique_id: unique_id.clone(),
