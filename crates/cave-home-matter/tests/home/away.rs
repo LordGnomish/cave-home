@@ -102,6 +102,33 @@ async fn a_lamp_that_is_away_when_the_hub_starts_comes_later() -> TestResult {
     Ok(())
 }
 
+/// It would take a minute and more to find out that nobody is at the old
+/// address any more, and there is no need to.
+#[tokio::test]
+async fn a_lamp_at_another_address_is_followed_at_once() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?.patient()).await?;
+    house.is(LAMP, "off").await?;
+    let lamp = Device::start(lamp.stop().await?, &house.network).await?;
+    until(|| lamp.is_watched()).await?;
+    lamp.set(at(1, 6, 0), Value::Bool(true)).await;
+    house.is(LAMP, "on").await
+}
+
+/// The lamp says that it is there and does not answer. The hub does not wait
+/// for it when it has to stop.
+#[tokio::test]
+async fn a_silent_lamp_does_not_keep_the_hub_from_stopping() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?.patient()).await?;
+    let all = house.network.changes().borrow().clone();
+    let (key, mut lamp_there) = all.into_iter().next().ok_or("nobody is there")?;
+    lamp.stop().await?;
+    lamp_there.text.insert("T".to_owned(), "0".to_owned());
+    house.network.announce(key.0, lamp_there);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(Duration::from_secs(10), house.stop()).await??;
+    Ok(())
+}
+
 /// Nobody announces the lamp any more, but it is where it was.
 #[tokio::test]
 async fn the_last_address_is_enough() -> TestResult {

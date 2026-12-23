@@ -62,6 +62,8 @@ pub struct Memory {
     events: Vec<Value>,
     /// How many seconds it is silent at most.
     latest: u16,
+    /// How long whoever talks to it has to wait before he says it again.
+    pause_ms: u32,
 }
 
 struct State {
@@ -128,6 +130,7 @@ impl Memory {
             next_event: 1,
             events: Vec::new(),
             latest: 60,
+            pause_ms: 100,
         })
     }
 
@@ -179,6 +182,15 @@ impl Memory {
     /// wait for a minute to notice that it does not.
     pub fn talkative(self) -> Self {
         Self { latest: 1, ..self }
+    }
+
+    /// The same, and whoever gets no answer has to wait for long before he
+    /// tries again.
+    pub fn patient(self) -> Self {
+        Self {
+            pause_ms: 5000,
+            ..self
+        }
     }
 
     pub fn product(&self) -> &Product {
@@ -362,6 +374,18 @@ impl Shared {
         Ok(format!("{:016X}", self.link.address()?.port()))
     }
 
+    fn announce_member(&self, member: &Membership) -> Result<(), MatterError> {
+        let home = u64::from_be_bytes(member.home_name()?);
+        let pause = self.state.lock().memory.pause_ms.to_string();
+        let device = Announcement {
+            instance: format!("{home:016X}-{:016X}", member.node()),
+            addresses: vec![self.link.address()?],
+            text: BTreeMap::from([("SII".into(), pause.clone()), ("SAI".into(), pause)]),
+        };
+        self.network.announce(Kind::Member, device);
+        Ok(())
+    }
+
     fn announce(&self) -> Result<(), MatterError> {
         let addresses = vec![self.link.address()?];
         let (member, waiting) = {
@@ -370,15 +394,7 @@ impl Shared {
             (state.memory.member.clone(), state.is_waiting.then(product))
         };
         if let Some(member) = member {
-            let home = u64::from_be_bytes(member.home_name()?);
-            self.network.announce(
-                Kind::Member,
-                Announcement {
-                    instance: format!("{home:016X}-{:016X}", member.node()),
-                    addresses: addresses.clone(),
-                    text: BTreeMap::from([("SII".into(), "100".into())]),
-                },
-            );
+            self.announce_member(&member)?;
         }
         if let Some(product) = waiting {
             let text = BTreeMap::from([
@@ -817,17 +833,8 @@ impl Shared {
                 let middle = bytes(1).map(<[u8]>::to_vec);
                 let epoch = bytes(2).ok_or("no key")?.try_into()?;
                 let member = Membership::new(&root, certificate, middle, key, &epoch)?;
-                let home = u64::from_be_bytes(member.home_name()?);
-                let instance = format!("{home:016X}-{:016X}", member.node());
+                self.announce_member(&member)?;
                 self.state.lock().new_member = Some(member);
-                self.network.announce(
-                    Kind::Member,
-                    Announcement {
-                        instance,
-                        addresses: vec![self.link.address()?],
-                        text: BTreeMap::new(),
-                    },
-                );
                 (8, named([(0, Value::from(0_u8)), (1, Value::from(1_u8))]))
             }
             (0x3E, 9) => (8, named([(0, Value::from(0_u8))])),
