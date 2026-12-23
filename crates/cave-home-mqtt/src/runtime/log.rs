@@ -76,6 +76,19 @@ pub(super) fn found(file: &str, found: &Found) {
             "the end of what was saved is damaged, most likely because the power failed: \
              what your devices have said in the last minutes before that may be missing"
         ),
+        Found::Damaged {
+            kept_as: Some(kept_as),
+        } => tracing::warn!(
+            file,
+            kept_as,
+            "a part of what was saved is damaged: what your devices have said after that is \
+             missing until they say it again, and the old file has been kept"
+        ),
+        Found::Damaged { kept_as: None } => tracing::warn!(
+            file,
+            "a part of what was saved is damaged: what your devices have said after that is \
+             missing until they say it again"
+        ),
         Found::Unreadable {
             error,
             kept_as: Some(kept_as),

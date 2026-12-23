@@ -145,11 +145,11 @@ fn a_thermometer_needs_three_bytes_for_a_change() {
 #[test]
 fn averages_come_back() {
     let mut dice = Dice::new(4);
-    for width in [300_000, 3_600_000] {
-        let mut start = dice.below(1 << 20) * width;
+    for (step, width) in [(300_000, 300_000), (900_000, 3_600_000)] {
+        let mut start = dice.below(1 << 20) * step;
         let mut windows = Vec::new();
         for _ in 0..500 {
-            start += width
+            start += step
                 * (1 + if dice.once_in(9) {
                     dice.below(5_000)
                 } else {
@@ -171,11 +171,14 @@ fn averages_come_back() {
                 growth,
             });
         }
-        let block = encode_windows(&windows, width);
+        let block = encode_windows(&windows, step, width);
         assert_eq!(
-            decode_windows(&block, windows.len(), width),
+            decode_windows(&block, windows.len(), step, width),
             Some(windows.clone())
         );
-        assert_eq!(decode_windows(&block[..9], windows.len(), width), None);
+        assert_eq!(
+            decode_windows(&block[..9], windows.len(), step, width),
+            None
+        );
     }
 }

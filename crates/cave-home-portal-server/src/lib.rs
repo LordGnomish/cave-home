@@ -48,7 +48,9 @@
 //! later. After a try that did not succeed the browser is on the page for
 //! signing in again, which says why, once. Nothing that somebody has typed is
 //! on it. Only a browser that has not sent back the cookie of its page is told
-//! at once: it may keep none, and could not be told on the next page.
+//! at once: it may keep none, and could not be told on the next page. It is the
+//! same with every other form that leads to nothing, unless the script of a page
+//! has sent it: that stays where it is, and shows what the answer says.
 //!
 //! A browser that has signed in has a cookie with 256 random bits. It stays
 //! signed in, over every restart, until nobody has used it for 90 days: the
@@ -99,8 +101,10 @@
 mod accept;
 mod action;
 mod answer;
+mod asked;
 mod connection;
 mod cookies;
+mod device;
 mod door;
 mod entrance;
 mod error;
@@ -114,6 +118,7 @@ mod kept;
 mod language;
 mod limits;
 mod message;
+mod names;
 mod origin;
 mod patience;
 mod portal;
@@ -125,8 +130,10 @@ mod socket;
 mod streams;
 #[cfg(test)]
 mod testing;
+mod together;
 mod tries;
 mod view;
+mod wish;
 mod words;
 
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};

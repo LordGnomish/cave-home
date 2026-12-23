@@ -453,3 +453,40 @@ async fn an_answer_in_another_protocol_is_none() -> TestResult {
     assert!(asked.await?.is_err());
     Ok(())
 }
+
+/// The device has much to do. What it could not take in it does not confirm, so
+/// that it comes again.
+#[tokio::test]
+async fn a_call_there_is_no_room_for_comes_again() -> TestResult {
+    let (hub, _reports) = Link::open(LOCAL.parse()?).await?;
+    let (device, _calls) = Link::open(LOCAL.parse()?).await?;
+    let (one, other) = (hub.reserve()?, device.reserve()?);
+    let (one_id, other_id) = (one.id(), other.id());
+    let new = |peer_session, own_node, peer_node, is_initiator, address| NewSession {
+        keys: keys(),
+        is_initiator,
+        peer_session,
+        own_node,
+        peer_node,
+        address,
+        timing: quick(),
+    };
+    let (room, mut called) = mpsc::channel(1);
+    let hub_side = one.begin(new(other_id, 1, 2, true, device.address()?));
+    let _device_side = other.begin_with(new(one_id, 2, 1, false, hub.address()?), room);
+    let mut sent = tokio::task::JoinSet::new();
+    for name in [b"one", b"two"] {
+        let exchange = hub_side.exchange()?;
+        sent.spawn(async move { exchange.send(PROTOCOL, 1, name.to_vec()).await });
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let mut heard = Vec::new();
+    for _ in 0..2 {
+        let mut call = timeout(SOON, called.recv()).await?.ok_or("no call")?;
+        heard.push(call.receive(SOON).await?.body);
+    }
+    heard.sort_unstable();
+    assert_eq!(heard, [b"one", b"two"]);
+    assert!(sent.join_all().await.iter().all(Result::is_ok));
+    Ok(())
+}

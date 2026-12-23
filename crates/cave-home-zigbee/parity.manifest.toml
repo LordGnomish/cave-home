@@ -167,7 +167,7 @@ note = "the first model of this crate. `Coordinator::initialise` says Ready with
 [[unmapped]]
 area     = "Anything at all with a real stick and real devices"
 priority = "phase-1b"
-note     = "No stick was there. First: the version handshake, forming, joining and install codes on a Sonoff ZBDongle-E (protocols 8, 13 and 14) and an SMLIGHT SLZB over TCP."
+note     = "No stick was there. First: the version handshake, forming, joining and install codes on a Sonoff ZBDongle-E (protocols 8, 13 and 14) and an SMLIGHT SLZB over TCP. If no device gets in without a code, look first at the key it joins with: the hub sets the well-known one as the link key of the network, and the component Network Creator Security of Silicon Labs also adds it as a transient key when it opens the network."
 
 [[unmapped]]
 area     = "Starting it in `cave-home run`"

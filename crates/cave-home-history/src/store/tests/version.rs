@@ -4,7 +4,8 @@
 //! The files in `tests/store-version-1` were written by the program that
 //! brought version 1, the first there is, and are never written again: each
 //! later version has to read them. They are the folder of a home in which
-//! [`days`] happened.
+//! [`days`] happened. Those in `tests/store-version-2` are of the same days,
+//! by the program that brought version 2.
 
 use super::disk::TestDisk;
 use super::model::{Model, START, compare, happenings, open};
@@ -19,43 +20,80 @@ fn days() -> Vec<Change> {
 }
 
 macro_rules! file {
-    ($name:literal) => {
+    ($version:literal, $name:literal) => {
         (
             $name,
-            include_bytes!(concat!("../../../tests/store-version-1/", $name)),
+            include_bytes!(concat!(
+                "../../../tests/store-version-",
+                $version,
+                "/",
+                $name
+            )),
         )
     };
 }
 
+type File = (&'static str, &'static [u8]);
+
 /// The files, by their names.
-const FILES: [(&str, &[u8]); 17] = [
-    file!("detail-20450-1-0000000058"),
-    file!("detail-20451-1-0000000063"),
-    file!("detail-20452-1-0000000069"),
-    file!("detail-20453-1-0000000068"),
-    file!("fiveminutes-20440-8-0000000072"),
-    file!("fiveminutes-20448-1-0000000048"),
-    file!("fiveminutes-20449-1-0000000054"),
-    file!("fiveminutes-20450-1-0000000059"),
-    file!("fiveminutes-20451-1-0000000064"),
-    file!("fiveminutes-20452-1-0000000070"),
-    file!("hours-20416-32-0000000073"),
-    file!("hours-20448-1-0000000049"),
-    file!("hours-20449-1-0000000055"),
-    file!("hours-20450-1-0000000060"),
-    file!("hours-20451-1-0000000065"),
-    file!("hours-20452-1-0000000071"),
-    file!("log-0000000066"),
+const FILES_1: [File; 17] = [
+    file!("1", "detail-20450-1-0000000058"),
+    file!("1", "detail-20451-1-0000000063"),
+    file!("1", "detail-20452-1-0000000069"),
+    file!("1", "detail-20453-1-0000000068"),
+    file!("1", "fiveminutes-20440-8-0000000072"),
+    file!("1", "fiveminutes-20448-1-0000000048"),
+    file!("1", "fiveminutes-20449-1-0000000054"),
+    file!("1", "fiveminutes-20450-1-0000000059"),
+    file!("1", "fiveminutes-20451-1-0000000064"),
+    file!("1", "fiveminutes-20452-1-0000000070"),
+    file!("1", "hours-20416-32-0000000073"),
+    file!("1", "hours-20448-1-0000000049"),
+    file!("1", "hours-20449-1-0000000055"),
+    file!("1", "hours-20450-1-0000000060"),
+    file!("1", "hours-20451-1-0000000065"),
+    file!("1", "hours-20452-1-0000000071"),
+    file!("1", "log-0000000066"),
+];
+
+const FILES_2: [File; 17] = [
+    file!("2", "detail-20450-1-0000000058"),
+    file!("2", "detail-20451-1-0000000063"),
+    file!("2", "detail-20452-1-0000000069"),
+    file!("2", "detail-20453-1-0000000068"),
+    file!("2", "fiveminutes-20440-8-0000000072"),
+    file!("2", "fiveminutes-20448-1-0000000048"),
+    file!("2", "fiveminutes-20449-1-0000000054"),
+    file!("2", "fiveminutes-20450-1-0000000059"),
+    file!("2", "fiveminutes-20451-1-0000000064"),
+    file!("2", "fiveminutes-20452-1-0000000070"),
+    file!("2", "hours-20416-32-0000000073"),
+    file!("2", "hours-20448-1-0000000049"),
+    file!("2", "hours-20449-1-0000000055"),
+    file!("2", "hours-20450-1-0000000060"),
+    file!("2", "hours-20451-1-0000000065"),
+    file!("2", "hours-20452-1-0000000071"),
+    file!("2", "log-0000000066"),
 ];
 
 #[test]
 fn the_files_of_version_1_can_be_read() -> TestResult {
+    can_be_read(&FILES_1, 1)
+}
+
+#[test]
+fn the_files_of_version_2_can_be_read() -> TestResult {
+    can_be_read(&FILES_2, 2)
+}
+
+fn can_be_read(files: &[File], version: u8) -> TestResult {
     let disk = TestDisk::default();
-    for (name, content) in FILES {
+    for (name, content) in files {
+        assert_eq!(content[4], version, "{name}");
         disk.put(name, content);
     }
     let kinds = ["log-", "detail-", "fiveminutes-", "hours-"];
-    let is_there = |kind: &&str| FILES.iter().any(|(name, _)| name.starts_with(*kind));
+    let is_there = |kind: &&str| files.iter().any(|(name, _)| name.starts_with(*kind));
     assert!(kinds.iter().all(is_there));
     let mut model = Model::default();
     for change in days() {

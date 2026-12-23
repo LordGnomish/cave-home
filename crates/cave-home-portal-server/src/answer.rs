@@ -107,11 +107,14 @@ pub fn nothing(status: StatusCode) -> Answer {
     with(status, &[], nothing_in_it())
 }
 
-/// Send the browser to the page at `address`.
-pub fn see_other(address: &'static str) -> Answer {
+/// Send the browser to the page at `address`, one of
+/// [`serving`](cave_home_portal::serving). All of them are fit for a header.
+pub fn see_other(address: &str) -> Answer {
     let mut answer = nothing(StatusCode::SEE_OTHER);
     let headers = answer.headers_mut();
-    headers.insert(LOCATION, HeaderValue::from_static(address));
+    let address = HeaderValue::from_str(address);
+    let home = HeaderValue::from_static(serving::HOME);
+    headers.insert(LOCATION, address.unwrap_or(home));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     answer
 }
@@ -136,5 +139,6 @@ pub fn with_cookie(mut answer: Answer, cookie: &str) -> Answer {
 /// with that. One that brings a password behind the other would have a place
 /// among those who wait for as long as they last.
 pub fn sign_in_once_more(message: Message) -> Answer {
-    last(with_cookie(see_other(serving::SIGN_IN), &message.cookie()))
+    let cookie = message.cookie(serving::SIGN_IN);
+    last(with_cookie(see_other(serving::SIGN_IN), &cookie))
 }

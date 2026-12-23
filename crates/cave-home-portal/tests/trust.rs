@@ -38,6 +38,7 @@ fn the_page_has_the_file_its_name_and_the_steps_for_every_system() {
             theme: &theme,
             lang,
             form_token: "",
+            refused: None,
         };
         let page = pages.trust(VIEW);
         assert!(page.contains("href=\"/certificate/cave-home.crt\""));

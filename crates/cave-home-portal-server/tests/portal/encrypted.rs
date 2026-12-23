@@ -194,6 +194,32 @@ async fn a_family_signs_in_and_hears_what_happens_over_https() -> TestResult {
     house.hub.stop().await
 }
 
+/// The button takes the cookie away under the name that it has there.
+#[tokio::test]
+async fn somebody_signs_out_over_https() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let cookie = house.sign_in().await?;
+    let page = house.head("GET /sign-out") + &format!("Cookie: {cookie}\r\n\r\n");
+    let page = house.ask(&page).await?;
+    let origin = format!("https://{}", house.hub.address);
+    let form = house.form(&page, &origin, &cookie)?;
+    let form = form.replacen("POST /sign-in", "POST /sign-out", 1);
+    let length = |form: &str| form.split("\r\n\r\n").nth(1).map_or(0, str::len);
+    let before = format!("Content-Length: {}", length(&form));
+    let form = form + "&action=here";
+    let form = form.replace(&before, &format!("Content-Length: {}", length(&form)));
+    let answer = house.ask(&form).await?;
+    assert_eq!(
+        cookies_in(&answer),
+        ["__Host-cave-home-session="],
+        "{answer}"
+    );
+    let home = house.head("GET /") + &format!("Cookie: {cookie}\r\n\r\n");
+    let home = house.ask(&home).await?;
+    assert!(home.contains("location: /sign-in"), "{home}");
+    house.hub.stop().await
+}
+
 /// What has been sent over a plain connection could have been read by anybody.
 #[tokio::test]
 async fn a_cookie_of_the_plain_page_opens_nothing_over_https() -> TestResult {

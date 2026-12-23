@@ -18,9 +18,10 @@
 //!
 //! # The end of a session
 //!
-//! A session ends when it has not been used for [`LONGEST_ABSENCE`], when there
-//! are [`SESSIONS`] others that were used more recently, and when its browser
-//! signs in again. A page that is open uses it all the time.
+//! A session ends when somebody signs out, when it has not been used for
+//! [`LONGEST_ABSENCE`], when there are [`SESSIONS`] others that were used more
+//! recently, and when its browser signs in again. A page that is open uses it
+//! all the time.
 //!
 //! While the hub runs it measures that with a clock that only goes forward.
 //! For a session that was not used since the start it needs the calendar, and
@@ -85,6 +86,12 @@ impl Cookie {
     pub fn for_somebody_signed_in(&self) -> String {
         let seconds = LONGEST_COOKIE.as_secs();
         format!("{}; Max-Age={seconds}", self.for_a_visitor())
+    }
+
+    /// The header `Set-Cookie` for somebody who has signed out: the browser
+    /// drops the cookie.
+    pub fn for_nobody() -> String {
+        format!("{NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
     }
 
     /// What the forms on the pages for this browser send back. It is a hash of
@@ -245,6 +252,12 @@ impl Sessions {
     /// End the session `id`.
     pub fn end(&self, id: Id) {
         self.open.lock().remove(&id);
+        self.changed.notify_one();
+    }
+
+    /// End every session.
+    pub fn end_all(&self) {
+        self.open.lock().clear();
         self.changed.notify_one();
     }
 

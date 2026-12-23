@@ -64,7 +64,7 @@ pub enum StoreError {
 }
 
 /// The home itself: whoever has this can make members.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Authority {
     key: KeyPair,
     root: Certificate,
@@ -73,6 +73,13 @@ pub struct Authority {
     hub: u64,
     /// The key all members are given.
     epoch: Key,
+}
+
+/// It does not show its keys.
+impl fmt::Debug for Authority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Authority").finish_non_exhaustive()
+    }
 }
 
 /// A number for a member that nobody else has: of so many that no two are the
@@ -274,6 +281,7 @@ pub struct Store {
     folder: PathBuf,
     authority: Authority,
     devices: Vec<Known>,
+    is_new: bool,
 }
 
 impl Store {
@@ -290,11 +298,13 @@ impl Store {
         };
         let damaged = || StoreError::Damaged { path: path.clone() };
         match fs::metadata(&path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
+            // A link that leads nowhere is there: its disk may be missing.
+            Err(error) if error.kind() == ErrorKind::NotFound && !path.is_symlink() => {
                 let store = Self {
                     folder: folder.to_owned(),
                     authority: Authority::generate().map_err(StoreError::NoKey)?,
                     devices: Vec::new(),
+                    is_new: true,
                 };
                 store.save()?;
                 return Ok(store);
@@ -325,7 +335,14 @@ impl Store {
             folder: folder.to_owned(),
             authority,
             devices,
+            is_new: false,
         })
+    }
+
+    /// Whether the home was made just now, and its key with it.
+    #[must_use]
+    pub const fn is_new(&self) -> bool {
+        self.is_new
     }
 
     #[must_use]

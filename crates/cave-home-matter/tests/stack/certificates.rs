@@ -69,7 +69,7 @@ fn a_chain_says_who_the_device_is() -> TestResult {
         Some(&published("ICA02")?),
         &published("Root02")?,
     )?;
-    assert!(!tagged.tags.is_empty());
+    assert_ne!(tagged.tags, Vec::<u32>::new());
     Ok(())
 }
 

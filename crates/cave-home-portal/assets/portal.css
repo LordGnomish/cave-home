@@ -94,6 +94,15 @@ h3 {
   line-height: 1.25;
 }
 
+/* The name of a room leads to its page. The room for a finger is not seen. */
+h2 a {
+  display: inline-block;
+  margin: -0.625rem 0;
+  padding: 0.625rem 0;
+  color: inherit;
+  text-decoration: none;
+}
+
 svg {
   flex: none;
   width: 1.5rem;
@@ -144,10 +153,16 @@ nav a {
   text-decoration: none;
 }
 
+nav svg {
+  margin-right: 0.5rem;
+  color: var(--quiet);
+}
+
 /* ---- buttons ---- */
 
 button,
-.main {
+.main,
+summary {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -175,17 +190,151 @@ button,
   color: var(--on-accent);
 }
 
+/* It opens what is below it, and its arrow says so. Older browsers have no
+   flexible box for it, but they know the middle of a line. */
+summary {
+  list-style: none;
+  text-align: center;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after {
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  margin-left: 0.625em;
+  border: solid var(--edge);
+  border-width: 0 0.125em 0.125em 0;
+  transform: translateY(-0.125em) rotate(45deg);
+  content: "";
+}
+
+[open] > summary::after {
+  transform: translateY(0.125em) rotate(225deg);
+}
+
 /* On its way to the device. */
+[aria-busy="true"] summary,
 [aria-busy="true"] button {
   opacity: 0.6;
+}
+
+/* It would do nothing at the moment. */
+button:disabled,
+button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
 }
 
 @media (hover: hover) {
   button:hover,
   .main:hover,
+  summary:hover,
   nav a:hover {
     border-color: var(--ink);
   }
+
+  .tile a:hover,
+  h2 a:hover {
+    text-decoration: underline;
+  }
+}
+
+/* ---- everything of one kind at once ---- */
+
+/* Below each other on a phone: their words need the width. */
+.together {
+  display: grid;
+  align-items: start;
+  gap: 0.625rem;
+  max-width: 40rem;
+  margin-top: 0.875rem;
+}
+
+.together form {
+  display: grid;
+}
+
+.together svg {
+  margin-right: 0.5rem;
+  color: var(--quiet);
+}
+
+.question {
+  display: grid;
+  gap: 0.625rem;
+  margin-top: 0.625rem;
+  padding: 0.875rem 1rem;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.question bdi {
+  font-weight: 600;
+}
+
+/* What is in a room: the heading of it is for a screen reader. */
+.unseen + ul,
+.nothing {
+  margin-top: 0.875rem;
+}
+
+.nothing {
+  color: var(--quiet);
+}
+
+/* ---- names and rooms ---- */
+
+.names {
+  max-width: 26rem;
+  margin-top: 1.5rem;
+}
+
+.names form {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.625rem;
+  padding: 0.875rem 1rem;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.names label {
+  margin-top: 0.5rem;
+  font-weight: 600;
+}
+
+.names button {
+  margin-top: 1rem;
+}
+
+/* A box to tick, and next to it what it is for. A finger can use either. */
+.along {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.along input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.along label {
+  margin: 0;
+  padding: 0.75rem;
+  font-weight: 400;
 }
 
 /* ---- tiles ---- */
@@ -202,6 +351,7 @@ ul {
 /* The button moves under the name when the two do not fit side by side, and
    it does so before a word of the name has to be broken. */
 .tile {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-content: center;
@@ -221,6 +371,49 @@ ul {
   flex: 1 0 auto;
   min-width: 5.5rem;
   max-width: 100%;
+}
+
+/* All of the tile but its button leads to the page of the device. A small
+   arrow behind the name says so. */
+.tile a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tile a::before {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 1.25rem;
+  content: "";
+}
+
+.tile a::after,
+h2 a::after {
+  display: inline-block;
+  width: 0.4375em;
+  height: 0.4375em;
+  margin-left: 0.4375em;
+  border: solid var(--edge);
+  border-width: 0.125em 0.125em 0 0;
+  transform: rotate(45deg) translate(-0.125em, 0.0625em);
+  content: "";
+}
+
+.tile button {
+  z-index: 1;
+}
+
+.tile a:focus-visible {
+  outline-color: transparent;
+}
+
+.tile a:focus-visible::before {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
 }
 
 /* The second one of a lock that is jammed is no larger than the first. */
@@ -346,6 +539,237 @@ ul {
   max-width: calc(100% - 2rem);
 }
 
+/* ---- the page of a device ---- */
+
+/* The device itself, and a card for each thing that can be set: next to each
+   other as soon as each of them has the room it has on a phone. */
+.panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 0.625rem;
+  margin-top: 0.875rem;
+}
+
+.panel .tile {
+  grid-column: 1 / -1;
+  align-content: center;
+  height: auto;
+  padding: 1rem;
+  padding: min(1rem, 5vw);
+}
+
+.panel .tile form {
+  flex-basis: 100%;
+}
+
+.panel h1 {
+  padding: 0;
+  font-size: 1.5rem;
+}
+
+.facts {
+  color: var(--ink);
+}
+
+/* The colour a light has. The line around it is for a white on a white. */
+.spot {
+  width: 1.375rem;
+  height: 1.375rem;
+  margin-right: 0.5rem;
+  color: var(--edge);
+  vertical-align: middle;
+}
+
+/* Nothing goes over the edge of a card. Safari counts all of the name a list
+   shows, and a long one would make the page wider than the phone. */
+.control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem;
+  padding: min(0.875rem, 4vw) min(1rem, 5vw);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.label {
+  grid-column: 1;
+  font-weight: 600;
+}
+
+/* A number that changes does not push what is next to it. */
+.level {
+  min-height: 1.4em;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider,
+.ends,
+.moves,
+.colours,
+.other,
+.control select,
+.control .set {
+  grid-column: 1 / -1;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem;
+  gap: min(0.75rem, 3vw);
+}
+
+.step button {
+  width: 3rem;
+  padding: 0;
+}
+
+.slide {
+  display: grid;
+  gap: 0.625rem;
+}
+
+/* The page scrolls when a finger goes up or down on it, and the slider moves
+   when it goes to the side. */
+input[type="range"] {
+  width: 100%;
+  height: 3rem;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--well);
+}
+
+input[type="range"]::-moz-range-track {
+  box-sizing: border-box;
+  height: 1rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--well);
+}
+
+input.white::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--warm), var(--white), var(--cold));
+}
+
+input.white::-moz-range-track {
+  background: linear-gradient(to right, var(--warm), var(--white), var(--cold));
+}
+
+/* It is wider than the track is high, and reaches a pixel beyond its edge. */
+input[type="range"]::-webkit-slider-thumb {
+  width: 2rem;
+  height: 2rem;
+  margin-top: calc(-0.5rem - 1px);
+  border: 0.25rem solid var(--ink);
+  border-radius: 50%;
+  background: var(--tile);
+  -webkit-appearance: none;
+}
+
+/* Nobody knows where it is: a light that shows a colour has no white. */
+input[data-unknown]::-webkit-slider-thumb {
+  opacity: 0.35;
+}
+
+input[data-unknown]::-moz-range-thumb {
+  opacity: 0.35;
+}
+
+input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 2rem;
+  height: 2rem;
+  border: 0.25rem solid var(--ink);
+  border-radius: 50%;
+  background: var(--tile);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -0.375rem;
+  color: var(--quiet);
+  font-size: 0.9375rem;
+}
+
+/* Side by side, as wide as each other. */
+.moves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+  gap: 0.625rem;
+  flex: 1 0 100%;
+}
+
+.panel .moves form {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+}
+
+.colours {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr));
+  gap: 0.625rem;
+}
+
+.colours button {
+  justify-content: flex-start;
+  height: 100%;
+}
+
+.other {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+select,
+input[type="color"] {
+  width: 100%;
+  height: 3rem;
+  padding: 0.25rem 0.875rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.875rem;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Three dots where a name is too long. */
+select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+input[type="color"] {
+  padding: 0.25rem;
+}
+
+/* With the script a slider sends by itself, and nobody has to press this. */
+[data-script="runs"] .set {
+  display: none;
+}
+
 /* ---- a home without a device ---- */
 
 .start {
@@ -425,7 +849,8 @@ dd bdi {
   font-weight: 600;
 }
 
-.card input {
+.card input,
+.names [type="text"] {
   width: 100%;
   min-height: 3rem;
   padding: 0.375rem 0.875rem;
@@ -439,6 +864,17 @@ dd bdi {
 
 .card .main {
   margin-top: 1.5rem;
+}
+
+.second {
+  margin-top: 0.75rem;
+}
+
+.back {
+  display: inline-block;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0;
+  color: inherit;
 }
 
 .next {
@@ -464,6 +900,13 @@ dd bdi {
 
 [data-connection="open"] .still {
   display: none;
+}
+
+footer a {
+  display: inline-block;
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 0;
+  color: var(--quiet);
 }
 
 .notice {
@@ -510,11 +953,35 @@ html:has(.notice:not(:empty)) {
   .start dd {
     margin-bottom: 0.375rem;
   }
+
+  .control {
+    column-gap: 0.25rem;
+  }
+
+  .together svg {
+    display: none;
+  }
+
+  /* A slider has the whole width, and its two buttons are below it. */
+  .slider {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .slide {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+
+  .moves,
+  .colours,
+  .other {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* ---- wider pages ---- */
 
-@media (min-width: 600px) {
+@media (min-width: 37.5em) {
   body {
     --columns: 2;
   }
@@ -540,6 +1007,10 @@ html:has(.notice:not(:empty)) {
     grid-column: 1 / -1;
   }
 
+  .together {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .room:not(:has(li:nth-child(2))) {
     --columns: 1;
     grid-column: auto;
@@ -548,7 +1019,7 @@ html:has(.notice:not(:empty)) {
 
 /* Four tiles side by side have no room for a button next to the name. They all
    have it at the bottom then, whatever the neighbour in the row needs. */
-@media (min-width: 1024px) {
+@media (min-width: 64em) {
   body {
     --columns: 4;
   }
@@ -631,16 +1102,21 @@ html:has(.notice:not(:empty)) {
 @media (prefers-reduced-motion: no-preference) {
   button,
   .main,
+  summary,
   nav a {
     transition:
       border-color 0.15s,
       opacity 0.2s 0.15s;
   }
 
-  /* The script hides this text as soon as it hears the home. Until then
-     nobody should see it flash. */
+  /* The script hides these: the text as soon as it hears the home, and the
+     button as soon as it runs. Until then nobody should see them flash. */
   .still {
     animation: appear 0s 3s backwards;
+  }
+
+  .set {
+    animation: appear 0s 1s backwards;
   }
 
   @keyframes appear {

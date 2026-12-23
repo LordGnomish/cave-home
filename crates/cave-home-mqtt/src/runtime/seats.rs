@@ -7,7 +7,11 @@
 //! still served up to its CONNECT, for two reasons: its client is told why it is
 //! turned away, and a device whose connection was lost without the server having
 //! noticed takes the place of that one. Only so many are served like that at a
-//! time ([`SPARE`]); the next ones are closed at once.
+//! time ([`SPARE`]); the next ones are closed at once. A device that has taken
+//! its place back is not one of these any more, so that a whole home can come
+//! back. The connection it had before is closed, which takes a while when nobody
+//! reads from it, so there are never more than twice as many as the limit, and
+//! those that are heard out.
 
 use super::Hub;
 use super::log;
@@ -31,8 +35,10 @@ const NAMED: usize = 256;
 struct Taken {
     all: usize,
     from: HashMap<IpAddr, usize>,
-    /// How many of them are above a limit.
-    surplus: usize,
+    /// The numbers of those that are above a limit.
+    surplus: HashSet<u64>,
+    /// The number of the next one.
+    next: u64,
     /// It has been said that there are too many, and there have been more than
     /// half as many ever since.
     is_full: bool,
@@ -51,14 +57,36 @@ pub(super) struct Seat {
     hub: Arc<Hub>,
     address: IpAddr,
     limits: ConnectionLimits,
+    number: u64,
+    /// Set for one that is above a limit.
+    pub surplus: Option<Surplus>,
+}
+
+/// One that is above a limit.
+#[derive(Clone, Copy)]
+pub(super) struct Surplus {
+    number: u64,
     /// Why its client is to be turned away, unless it takes the place of
     /// another connection.
-    pub surplus: Option<ReasonCode>,
+    pub reason: ReasonCode,
+}
+
+impl Surplus {
+    /// The same connection, whose client is told `reason`.
+    pub(super) const fn for_reason(self, reason: ReasonCode) -> Self {
+        Self { reason, ..self }
+    }
 }
 
 impl Seats {
     fn taken(&self) -> MutexGuard<'_, Taken> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The connection `surplus` has taken the place of another one, and is not
+    /// above a limit any more once that one has been closed.
+    pub(super) fn has_its_place(&self, surplus: Surplus) {
+        self.taken().surplus.remove(&surplus.number);
     }
 }
 
@@ -84,27 +112,38 @@ impl Hub {
         let from_there = taken.from.get(&address).copied().unwrap_or_default();
         // Waiting is of use where all of them are too many: the next one that
         // leaves makes room (5.0 §3.2.2.2).
-        let surplus = if taken.all >= limits.max_connections.max(1) {
+        let (altogether, per_address) =
+            (limits.max_connections.max(1), limits.max_per_address.max(1));
+        let reason = if taken.all >= altogether {
             Some(ReasonCode::ServerBusy)
-        } else if from_there >= limits.max_per_address.max(1) {
+        } else if from_there >= per_address {
             Some(ReasonCode::QuotaExceeded)
         } else {
             None
         };
-        let is_news = match surplus {
+        let is_news = match reason {
             Some(ReasonCode::ServerBusy) => !std::mem::replace(&mut taken.is_full, true),
             Some(_) => taken.full.insert(address),
             None => false,
         };
-        let has_place = surplus.is_none() || taken.surplus < SPARE;
+        // The connections that others have taken the place of are among them.
+        let most = |limit: usize| limit.saturating_mul(2).saturating_add(SPARE);
+        let has_place = reason.is_none()
+            || taken.surplus.len() < SPARE
+                && taken.all < most(altogether)
+                && from_there < most(per_address);
+        let number = taken.next;
         if has_place {
+            taken.next += 1;
             taken.all += 1;
             *taken.from.entry(address).or_default() += 1;
-            taken.surplus += usize::from(surplus.is_some());
+            if reason.is_some() {
+                taken.surplus.insert(number);
+            }
         }
         drop(taken);
         if is_news {
-            match surplus {
+            match reason {
                 Some(ReasonCode::ServerBusy) => log::too_many_connections(limits.max_connections),
                 _ => log::too_many_from(address, limits.max_per_address),
             }
@@ -113,7 +152,8 @@ impl Hub {
             hub: self.clone(),
             address,
             limits,
-            surplus,
+            number,
+            surplus: reason.map(|reason| Surplus { number, reason }),
         })
     }
 }
@@ -122,7 +162,7 @@ impl Drop for Seat {
     fn drop(&mut self) {
         let mut taken = self.hub.seats.taken();
         taken.all -= 1;
-        taken.surplus -= usize::from(self.surplus.is_some());
+        taken.surplus.remove(&self.number);
         let left = taken.from.get(&self.address).map_or(0, |from| from - 1);
         if left == 0 {
             taken.from.remove(&self.address);

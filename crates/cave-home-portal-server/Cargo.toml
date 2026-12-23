@@ -49,6 +49,8 @@ tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time
 cave-home-automation = { path = "../cave-home-automation" }
 # Certificates for the time of a test.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Moments for the tests, written as people write them.
+time = { version = "0.3", features = ["macros"] }
 # `io-std` is for the example.
 tokio = { version = "1", features = ["rt-multi-thread", "io-std", "test-util"] }
 

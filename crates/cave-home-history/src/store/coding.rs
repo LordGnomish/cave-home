@@ -252,13 +252,14 @@ pub fn decode_states(block: &[u8], count: usize, dictionary: &[Arc<str>]) -> Opt
     (0..count).map(|_| state()).collect()
 }
 
-/// `windows` of `width` milliseconds, in the order of their times.
-pub fn encode_windows(windows: &[Window], width: i64) -> Vec<u8> {
+/// `windows` of `width` milliseconds, in the order of their times. Each begins
+/// at a multiple of `step`.
+pub fn encode_windows(windows: &[Window], step: i64, width: i64) -> Vec<u8> {
     let mut bits = BitWriter::default();
     let (mut places, mut changes) = (Steps::default(), Steps::default());
     let mut columns: [Numbers; 4] = Default::default();
     for window in windows {
-        places.push(&mut bits, window.start.div_euclid(width));
+        places.push(&mut bits, window.start.div_euclid(step));
         let is_full = window.covered == width;
         bits.push(u64::from(is_full), 1);
         if !is_full {
@@ -277,12 +278,12 @@ pub fn encode_windows(windows: &[Window], width: i64) -> Vec<u8> {
 const COVERED: u8 = 22;
 
 /// The `count` windows in `block`.
-pub fn decode_windows(block: &[u8], count: usize, width: i64) -> Option<Vec<Window>> {
+pub fn decode_windows(block: &[u8], count: usize, step: i64, width: i64) -> Option<Vec<Window>> {
     let mut bits = BitReader::new(block);
     let (mut places, mut changes) = (Steps::default(), Steps::default());
     let mut columns: [Numbers; 4] = Default::default();
     let mut window = || {
-        let start = places.take(&mut bits)?.checked_mul(width)?;
+        let start = places.take(&mut bits)?.checked_mul(step)?;
         let covered = if bits.flag()? {
             width
         } else {

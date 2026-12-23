@@ -317,6 +317,7 @@ impl Door {
             theme: &self.site.theme(lang),
             lang,
             form_token: "",
+            refused: None,
         })
     }
 }
