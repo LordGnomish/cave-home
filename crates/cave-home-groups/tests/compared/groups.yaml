@@ -1,0 +1,334 @@
+- name: lamps and plugs in the old form
+  config: |
+    group:
+      downstairs:
+        name: Downstairs
+        icon: mdi:home-floor-0
+        entities: [light.hall, switch.pump]
+      all_of_them:
+        entities: light.hall, switch.pump
+        all: true
+      nobody:
+      only_a_list: [light.hall]
+  members:
+    light.hall: {state: "off"}
+    switch.pump: {state: "off"}
+  steps:
+    - {state: light.hall, is: "on"}
+    - {state: switch.pump, is: "on"}
+    - {state: light.hall, is: unavailable}
+    - {state: switch.pump, is: unknown}
+    - {state: light.hall, is: "on", attributes: {assumed_state: true}}
+    - {state: light.hall, is: "on"}
+    - {gone: light.hall}
+    - {gone: switch.pump}
+- name: words of their own in the old form
+  config: |
+    group:
+      family: {entities: [person.ada, device_tracker.phone]}
+      doors: {entities: [lock.front, lock.back]}
+      blinds: {entities: [cover.a, cover.b]}
+      both: {entities: [lock.front, cover.a]}
+      heating: {entities: [climate.a, vacuum.b]}
+      measured: {entities: [sensor.a]}
+      music: {entities: [media_player.a]}
+  members:
+    person.ada: {state: not_home}
+    device_tracker.phone: {state: not_home}
+    lock.front: {state: locked}
+    lock.back: {state: locked}
+    cover.a: {state: closed}
+    cover.b: {state: closed}
+    climate.a: {state: "off"}
+    vacuum.b: {state: docked}
+    sensor.a: {state: "3"}
+    media_player.a: {state: standby}
+  steps:
+    - {state: person.ada, is: home}
+    - {state: person.ada, is: School}
+    - {state: lock.front, is: unlocked}
+    - {state: lock.front, is: jammed}
+    - {state: cover.a, is: open}
+    - {state: cover.a, is: opening}
+    - {state: climate.a, is: heat}
+    - {state: climate.a, is: dry}
+    - {state: vacuum.b, is: returning}
+    - {state: sensor.a, is: "on"}
+    - {state: media_player.a, is: idle}
+- name: a group in a group
+  config: |
+    group:
+      inner: {entities: [device_tracker.a]}
+      outer: {entities: [group.inner]}
+      mixed: {entities: [group.inner, light.a]}
+      every: {entities: [group.inner, light.a], all: yes}
+  members:
+    device_tracker.a: {state: not_home}
+    light.a: {state: "off"}
+  steps:
+    - {state: device_tracker.a, is: home}
+    - {state: light.a, is: "on"}
+    - {state: device_tracker.a, is: not_home}
+- name: lamps
+  config: |
+    light:
+      - platform: group
+        name: Living Room
+        unique_id: abc
+        entities: [light.a, light.b, light.c]
+      - platform: group
+        name: Every
+        all: true
+        entities: [light.a, light.b, light.c]
+  members:
+    light.a: {state: "off", attributes: {supported_color_modes: [brightness], supported_features: 32}}
+    light.b: {state: "off", attributes: {supported_color_modes: [color_temp, hs], supported_features: 4, min_color_temp_kelvin: 2200, max_color_temp_kelvin: 6000, effect_list: [Fire, None, Aurora]}}
+    light.c: {state: unavailable, attributes: {supported_color_modes: [onoff], supported_features: 128}}
+  steps:
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [color_temp, hs], supported_features: 4, min_color_temp_kelvin: 2200, max_color_temp_kelvin: 6000, brightness: 201, color_mode: color_temp, color_temp_kelvin: 3000, hs_color: [27.8, 56.9], rgb_color: [255, 177, 110], xy_color: [0.496, 0.383], effect_list: [Fire, None, Aurora], effect: Fire}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [brightness], supported_features: 32, brightness: 100, color_mode: brightness}}
+    - {state: light.c, is: "on", attributes: {supported_color_modes: [onoff], color_mode: onoff}}
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [color_temp, hs], min_color_temp_kelvin: 2200, max_color_temp_kelvin: 6000, brightness: 50, color_mode: hs, hs_color: [350.0, 80.0], rgb_color: [255, 51, 85], xy_color: [0.64, 0.3]}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [hs], brightness: 20, color_mode: hs, hs_color: [20.0, 40.0], assumed_state: true}}
+    - {state: light.a, is: unknown}
+    - {state: light.b, is: unavailable}
+    - {state: light.c, is: unavailable}
+    - {state: light.a, is: unavailable}
+    - {gone: light.a}
+- name: colours of lamps
+  config: |
+    light: {platform: group, name: L, entities: [light.a, light.b]}
+  members:
+    light.a: {state: "on", attributes: {supported_color_modes: [rgb], brightness: 10, color_mode: rgb, rgb_color: [255, 0, 0]}}
+    light.b: {state: "on", attributes: {supported_color_modes: [rgb], brightness: 11, color_mode: rgb, rgb_color: [0, 0, 255]}}
+  steps:
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [rgbw], color_mode: rgbw, rgbw_color: [1, 2, 3, 200]}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [rgbw], color_mode: rgbw, brightness: 3, rgbw_color: [100, 20, 30, 40]}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [rgbww], color_mode: rgbww, brightness: 3, rgbww_color: [100, 20, 30, 40, 50]}}
+    - {state: light.b, is: "off", attributes: {supported_color_modes: [rgbww]}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [xy], color_mode: xy, brightness: 3, xy_color: [0.3, 0.4]}}
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [xy], color_mode: xy, brightness: 3, xy_color: [0.5, 0.3]}}
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [xy, white], color_mode: white, brightness: 90}}
+    - {state: light.a, is: "off", attributes: {supported_color_modes: [xy]}}
+    - {state: light.b, is: "on", attributes: {supported_color_modes: [color_temp], color_mode: color_temp, color_temp_kelvin: 2700, brightness: 90}}
+- name: plugs
+  config: |
+    switch:
+      - {platform: group, name: Any, entities: [switch.a, switch.b]}
+      - {platform: group, entities: "switch.a, switch.b", all: true}
+  members:
+    switch.a: {state: "off"}
+  steps:
+    - {state: switch.b, is: "on"}
+    - {state: switch.a, is: "on", attributes: {assumed_state: true}}
+    - {state: switch.a, is: unknown}
+    - {state: switch.b, is: unavailable}
+    - {state: switch.a, is: unavailable}
+    - {state: switch.a, is: "off"}
+- name: things that are on or off
+  config: |
+    binary_sensor:
+      - {platform: group, name: Windows, device_class: window, entities: [binary_sensor.a, binary_sensor.b]}
+      - {platform: group, all: true, entities: [binary_sensor.a, binary_sensor.b]}
+  members:
+    binary_sensor.a: {state: "off"}
+    binary_sensor.b: {state: "off"}
+  steps:
+    - {state: binary_sensor.a, is: "on"}
+    - {state: binary_sensor.b, is: "on"}
+    - {state: binary_sensor.b, is: unavailable}
+    - {state: binary_sensor.a, is: unknown}
+    - {state: binary_sensor.a, is: unavailable}
+- name: blinds
+  config: |
+    cover: {platform: group, name: Blinds, entities: [cover.a, cover.b, cover.c]}
+  members:
+    cover.a: {state: closed, attributes: {supported_features: 15, current_position: 0}}
+    cover.b: {state: closed, attributes: {supported_features: 15, current_position: 0}}
+    cover.c: {state: closed, attributes: {supported_features: 3}}
+  steps:
+    - {state: cover.a, is: opening, attributes: {supported_features: 15, current_position: 25}}
+    - {state: cover.a, is: open, attributes: {supported_features: 255, current_position: 75, current_tilt_position: 30}}
+    - {state: cover.b, is: closing, attributes: {supported_features: 255, current_position: 26, current_tilt_position: 61, assumed_state: true}}
+    - {state: cover.b, is: unknown, attributes: {supported_features: 15}}
+    - {state: cover.a, is: unavailable, attributes: {supported_features: 15}}
+    - {state: cover.c, is: unavailable}
+    - {state: cover.b, is: unavailable}
+- name: valves
+  config: |
+    valve: {platform: group, name: Garden, entities: [valve.a, valve.b]}
+  members:
+    valve.a: {state: closed, attributes: {supported_features: 3}}
+    valve.b: {state: closed, attributes: {supported_features: 3}}
+  steps:
+    - {state: valve.a, is: open, attributes: {supported_features: 11}}
+    - {state: valve.a, is: closing, attributes: {supported_features: 11}}
+    - {state: valve.b, is: open, attributes: {supported_features: 15, current_position: 40}}
+    - {state: valve.a, is: closed, attributes: {supported_features: 15, current_position: 0}}
+    - {state: valve.b, is: closed, attributes: {supported_features: 15, current_position: 0}}
+    - {state: valve.b, is: unknown}
+    - {state: valve.a, is: unknown}
+    - {state: valve.a, is: unavailable}
+- name: fans
+  config: |
+    fan: {platform: group, name: Fans, entities: [fan.a, fan.b, fan.c]}
+  members:
+    fan.a: {state: "off", attributes: {supported_features: 49, percentage: 0, percentage_step: 25.0}}
+    fan.b: {state: "off", attributes: {supported_features: 48}}
+  steps:
+    - {state: fan.a, is: "on", attributes: {supported_features: 55, percentage: 50, percentage_step: 25.0, direction: forward, oscillating: true}}
+    - {state: fan.b, is: "on", attributes: {supported_features: 55, percentage: 25, percentage_step: 25.0, direction: forward, oscillating: true}}
+    - {state: fan.c, is: "on", attributes: {supported_features: 55, percentage: 34, percentage_step: 33.3, direction: reverse, oscillating: false}}
+    - {state: fan.a, is: "on", attributes: {supported_features: 6, direction: reverse, oscillating: false}}
+    - {state: fan.b, is: unknown}
+    - {state: fan.a, is: unavailable}
+    - {state: fan.c, is: unavailable}
+- name: locks
+  config: |
+    lock: {platform: group, name: Doors, entities: [lock.a, lock.b]}
+  members:
+    lock.a: {state: locked}
+    lock.b: {state: locked}
+  steps:
+    - {state: lock.a, is: unlocking}
+    - {state: lock.b, is: unlocked}
+    - {state: lock.a, is: open}
+    - {state: lock.a, is: locking}
+    - {state: lock.b, is: opening}
+    - {state: lock.b, is: jammed}
+    - {state: lock.b, is: unavailable}
+    - {state: lock.a, is: unknown}
+    - {state: lock.a, is: unavailable}
+- name: players
+  config: |
+    media_player: {platform: group, name: Music, entities: [media_player.a, media_player.b]}
+  members:
+    media_player.a: {state: "off", attributes: {supported_features: 384}}
+    media_player.b: {state: "off", attributes: {supported_features: 1}}
+  steps:
+    - {state: media_player.a, is: playing, attributes: {supported_features: 54335}}
+    - {state: media_player.b, is: playing, attributes: {supported_features: 1}}
+    - {state: media_player.b, is: paused, attributes: {supported_features: 1024}}
+    - {state: media_player.a, is: "off", attributes: {supported_features: 32}}
+    - {state: media_player.b, is: unknown, attributes: {supported_features: 8192}}
+    - {state: media_player.a, is: unknown}
+    - {state: media_player.a, is: unavailable}
+    - {state: media_player.b, is: unavailable}
+- name: buttons
+  config: |
+    button: {platform: group, name: Bells, entities: [button.a, button.b]}
+  members:
+    button.a: {state: unknown}
+  steps:
+    - {state: button.a, is: unavailable}
+- name: events
+  config: |
+    event: {platform: group, name: Remote, entities: [event.a, event.b]}
+  members:
+    event.a: {state: "2026-03-02T10:00:00.000+00:00", attributes: {event_types: [short], event_type: short}}
+    event.b: {state: unknown, attributes: {event_types: [long]}}
+  steps:
+    - {state: event.a, is: "2026-03-02T10:00:01.000+00:00", attributes: {event_types: [short], event_type: short, device_class: button, friendly_name: A, times: 2}}
+    - {state: event.b, is: "2026-03-02T10:00:02.000+00:00", attributes: {event_types: [long], event_type: long}}
+    - {state: event.b, is: "2026-03-02T10:00:03.000+00:00", attributes: {event_types: [long], event_type: long}}
+    - {state: event.b, is: unavailable, attributes: {event_types: [long]}}
+    - {state: event.a, is: unavailable, attributes: {event_types: [short]}}
+    - {state: event.a, is: "2026-03-02T10:00:09.000+00:00", attributes: {event_types: [short], event_type: short}}
+- name: what is calculated
+  config: |
+    sensor:
+      - {platform: group, type: min, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: max, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: mean, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: median, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: last, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: first_available, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: range, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: stdev, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: sum, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: product, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: median, name: Most, ignore_non_numeric: true, entities: [sensor.a, sensor.b, number.c]}
+      - {platform: group, type: first_available, name: First, ignore_non_numeric: true, entities: [sensor.a, sensor.b, number.c]}
+  members:
+    number.c: {state: "20.4"}
+    sensor.a: {state: "20.1"}
+    sensor.b: {state: "20.2"}
+  steps:
+    - {state: sensor.b, is: "0.7"}
+    - {state: number.c, is: "1e3"}
+    - {state: sensor.a, is: "-3"}
+    - {state: sensor.a, is: unknown}
+    - {state: sensor.b, is: unavailable}
+    - {state: number.c, is: warm}
+    - {state: number.c, is: unavailable}
+    - {state: sensor.a, is: unavailable}
+    - {state: sensor.a, is: "5"}
+- name: units that belong together
+  config: |
+    sensor:
+      - {platform: group, type: sum, name: Power, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: max, name: Any, ignore_non_numeric: true, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: sum, name: Given, unit_of_measurement: kW, device_class: power, state_class: measurement, entities: [sensor.a, sensor.b]}
+  members:
+    sensor.a: {state: "1500", attributes: {unit_of_measurement: W, device_class: power, state_class: measurement}}
+    sensor.b: {state: "2.5", attributes: {unit_of_measurement: kW, device_class: power, state_class: measurement}}
+  steps:
+    - {state: sensor.a, is: unavailable, attributes: {unit_of_measurement: W, device_class: power}}
+    - {state: sensor.a, is: "7", attributes: {unit_of_measurement: MW, device_class: power, state_class: total}}
+    - {state: sensor.a, is: "7", attributes: {unit_of_measurement: h, device_class: power}}
+    - {state: sensor.a, is: "7", attributes: {}}
+    - {state: sensor.a, is: "1500", attributes: {unit_of_measurement: W, device_class: power, state_class: measurement}}
+- name: temperatures
+  config: |
+    sensor:
+      - {platform: group, type: mean, name: Warm, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: max, name: Fahrenheit, unit_of_measurement: "°F", device_class: temperature, entities: [sensor.a, sensor.b]}
+  members:
+    sensor.a: {state: "20", attributes: {unit_of_measurement: "°C", device_class: temperature}}
+    sensor.b: {state: "77", attributes: {unit_of_measurement: "°F", device_class: temperature}}
+  steps:
+    - {state: sensor.a, is: "300", attributes: {unit_of_measurement: K, device_class: temperature}}
+- name: units without a kind
+  config: |
+    sensor:
+      - {platform: group, type: sum, name: Same, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: sum, name: Damp, device_class: humidity, entities: [sensor.a, sensor.b]}
+  members:
+    sensor.a: {state: "1", attributes: {unit_of_measurement: apples}}
+    sensor.b: {state: "2", attributes: {unit_of_measurement: apples}}
+  steps:
+    - {state: sensor.b, is: "2", attributes: {unit_of_measurement: pears}}
+    - {state: sensor.b, is: "2", attributes: {unit_of_measurement: "%"}}
+    - {state: sensor.a, is: "2", attributes: {unit_of_measurement: "%"}}
+- name: a lamp among the plugs
+  config: |
+    switch: {platform: group, entities: [light.a]}
+  members: {}
+- name: nothing to calculate
+  config: |
+    sensor: {platform: group, entities: [sensor.a]}
+  members: {}
+- name: a lamp among the sensors
+  config: |
+    sensor: {platform: group, type: sum, entities: [light.a]}
+  members: {}
+- name: no members
+  config: |
+    light: {platform: group, name: x}
+  members: {}
+- name: groups of the services
+  config: |
+    group:
+      a: {entities: [light.a]}
+  members:
+    light.a: {state: "on"}
+    light.b: {state: "off"}
+  steps:
+    - {call: group.set, data: {object_id: b, entities: [light.b], all: true}}
+    - {call: group.set, data: {object_id: b, add_entities: [light.a], name: The B}}
+    - {call: group.set, data: {object_id: b, remove_entities: light.b, icon: "mdi:lamp"}}
+    - {call: group.set, data: {object_id: a, entities: [light.b]}}
+    - {call: group.set, data: {object_id: c, add_entities: [], entities: []}}
+    - {call: group.set, data: {object_id: Bad Name}}
+    - {call: group.remove, data: {object_id: b}}
+    - {call: group.remove, data: {object_id: zzz}}

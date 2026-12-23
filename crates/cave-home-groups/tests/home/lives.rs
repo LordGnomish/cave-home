@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Groups over time: what rules hear, what stays after a restart, and messages.
+
+use crate::support::{Lived, TestResult, read};
+use cave_home_automation::service::service_handler;
+use cave_home_groups::Config;
+use cave_home_hub::{HassError, SupportsResponse};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, PoisonError};
+
+const LAMPS: &str =
+    "light: {platform: group, name: Lamps, entities: [light.a, light.b, light.c]}\n";
+
+fn lamps(state: &str) -> Value {
+    let lamp = json!({"state": state, "attributes": {"supported_color_modes": ["onoff"]}});
+    json!({"light.a": lamp, "light.b": lamp, "light.c": lamp})
+}
+
+/// Ten lamps go on one after the other, and the group goes on once.
+#[tokio::test]
+async fn a_rule_sees_one_change_and_not_one_for_each_member() -> TestResult {
+    let lived = Lived::new(LAMPS, &lamps("off"))?;
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let diary = heard.clone();
+    let _listener = lived.home.bus().async_listen_dyn(
+        "state_changed",
+        Arc::new(move |event| {
+            if event.data["entity_id"] == "light.lamps" {
+                let state = event.data["new_state"]["state"].to_string();
+                diary
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(state);
+            }
+        }),
+    );
+    let modes = json!({"supported_color_modes": ["onoff"], "color_mode": "onoff"});
+    for state in ["on", "off"] {
+        for id in ["light.a", "light.b", "light.c"] {
+            lived.becomes(id, state, &modes)?;
+        }
+    }
+    let heard = heard.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert_eq!(heard, ["\"on\"", "\"off\""]);
+    lived.stop().await
+}
+
+/// It keeps its id, its name and its room; one that is not in the file any more
+/// goes, unless nobody could read that.
+#[tokio::test]
+async fn a_group_stays_as_long_as_it_is_in_the_file() -> TestResult {
+    let lived = Lived::new(LAMPS, &lamps("on"))?;
+    let hall = lived.home.areas().create("Hall")?;
+    lived
+        .home
+        .entities()
+        .rename("light.lamps", Some("Our lamps"))?;
+    lived
+        .home
+        .entities()
+        .set_area("light.lamps", Some(&hall.id))?;
+    lived
+        .call(
+            "group.set",
+            json!({"object_id": "x", "entities": "light.a"}),
+        )
+        .await?;
+    assert_eq!(lived.state("group.x").as_deref(), Some("on"));
+
+    let lived = lived.restart(LAMPS, &lamps("on")).await?;
+    assert_eq!(lived.state("light.lamps").as_deref(), Some("on"));
+    assert_eq!(
+        lived.attribute("light.lamps", "friendly_name"),
+        json!("Our lamps")
+    );
+    // What a service has made ends with the home.
+    assert_eq!(lived.state("group.x"), None);
+    lived.groups.stop();
+    let state = lived
+        .home
+        .states()
+        .get("light.lamps")
+        .map(|state| state.state);
+    assert_eq!(state.as_deref(), Some("unavailable"));
+    assert!(!lived.home.services().has_service("group", "set"));
+
+    let mut unread = Config::default();
+    unread.is_not_read("light");
+    let groups = cave_home_groups::Groups::start(unread, &lived.home)?;
+    assert!(lived.home.entities().get("light.lamps").is_some());
+    groups.stop();
+    let groups = cave_home_groups::Groups::start(Config::default(), &lived.home)?;
+    assert!(lived.home.entities().get("light.lamps").is_none());
+    groups.stop();
+    Ok(lived.home.stop().await?)
+}
+
+/// The members come later than the group: a bridge takes its time.
+#[tokio::test]
+async fn a_group_waits_for_its_members() -> TestResult {
+    let lived = Lived::new(LAMPS, &json!({}))?;
+    assert_eq!(lived.state("light.lamps").as_deref(), Some("unavailable"));
+    lived.becomes(
+        "light.b",
+        "on",
+        &json!({"supported_color_modes": ["onoff"]}),
+    )?;
+    assert_eq!(lived.state("light.lamps").as_deref(), Some("on"));
+    lived.stop().await
+}
+
+#[tokio::test]
+async fn a_group_cannot_be_set_into_itself() -> TestResult {
+    let text = "group: {a: {entities: [group.b]}, b: {entities: [light.a]}}\n";
+    let lived = Lived::new(text, &lamps("on"))?;
+    let set = json!({"object_id": "b", "add_entities": ["group.a"]});
+    let told = lived.call("group.set", set).await.err().unwrap_or_default();
+    assert!(told.contains("`group.b` cannot be in itself"), "{told}");
+    assert_eq!(lived.attribute("group.b", "entity_id"), json!(["light.a"]));
+    lived.stop().await
+}
+
+/// Two lamps in the kitchen, and one of them is called like the group.
+#[tokio::test]
+async fn a_group_can_have_the_name_of_a_member() -> TestResult {
+    let text = "switch: {platform: group, name: Kitchen, entities: [switch.kitchen, switch.b]}\n";
+    let lived = Lived::new(text, &json!({}))?;
+    lived.becomes("switch.kitchen", "on", &json!({}))?;
+    assert_eq!(lived.state("switch.kitchen_2").as_deref(), Some("on"));
+    assert_eq!(
+        lived.attribute("switch.kitchen_2", "friendly_name"),
+        json!("Kitchen")
+    );
+    lived.stop().await
+}
+
+/// Two sums that are made of one another would grow for ever.
+#[tokio::test]
+async fn groups_that_are_in_one_another_are_left_out() -> TestResult {
+    let text = "\
+sensor:
+  - {platform: group, type: sum, name: One, entities: [sensor.other, sensor.x], ignore_non_numeric: true}
+  - {platform: group, type: sum, name: Other, entities: [sensor.one, sensor.x], ignore_non_numeric: true}
+  - {platform: group, type: sum, name: Third, entities: [sensor.x]}
+";
+    let lived = Lived::new(text, &json!({"sensor.x": {"state": "1"}}))?;
+    lived.becomes("sensor.x", "2", &json!({}))?;
+    let states = ["sensor.one", "sensor.other", "sensor.third"].map(|id| lived.state(id));
+    let states = states.map(Option::unwrap_or_default);
+    assert_eq!(states, ["unavailable", "unavailable", "2.0"]);
+    lived.stop().await
+}
+
+/// A message for several people has what is written for each of them, and one who
+/// is not there keeps nobody else from it.
+#[tokio::test]
+async fn a_message_goes_to_everybody() -> TestResult {
+    let text = "\
+notify:
+  platform: group
+  name: Everybody
+  services:
+    - {action: ada, data: {data: {priority: 5, tag: x}}}
+    - {action: nobody}
+    - {service: notify.ben}
+";
+    let config = read(text).map_err(|told| told.join("\n"))?;
+    let lived = Lived::new("", &json!({}))?;
+    let said: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    for name in ["ada", "ben"] {
+        let said = said.clone();
+        let handler = service_handler(move |call| {
+            let told = (call.service.clone(), call.data);
+            said.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(told);
+            std::future::ready(Ok::<_, HassError>(None))
+        });
+        let services = lived.home.services();
+        services.register("notify", name, handler, None, SupportsResponse::None);
+    }
+    let groups = cave_home_groups::Groups::start(config, &lived.home)?;
+    let message = json!({"message": "Tea", "title": "", "data": {"tag": "y"}});
+    lived.call("notify.everybody", message).await?;
+    let mut all = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    all.sort_by(|one, other| one.0.cmp(&other.0));
+    let to_ada = json!({"message": "Tea", "data": {"tag": "y", "priority": 5}});
+    let to_ben = json!({"message": "Tea", "data": {"tag": "y"}});
+    assert_eq!(
+        all,
+        [("ada".to_owned(), to_ada), ("ben".to_owned(), to_ben)]
+    );
+    assert!(
+        lived
+            .call("notify.everybody", json!({"title": "x"}))
+            .await
+            .is_err()
+    );
+    groups.stop();
+    assert!(!lived.home.services().has_service("notify", "everybody"));
+    lived.stop().await
+}
