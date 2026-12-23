@@ -402,3 +402,23 @@ async fn a_line_that_breaks_once_is_mended_at_once() -> TestResult {
     hub.until_it_is("switch.boiler", "on").await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn an_answer_to_something_else_is_none() -> TestResult {
+    let boiler = Modern::plug_in(boiler()).await?;
+    let hub = impatient_hub(vec![boiler.told()?])?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    boiler.with(|model| model.answers.insert("Switch.Set".to_owned(), Fault::Never));
+    let (why, asked) = tokio::join!(
+        hub.refused("switch.turn_on", "switch.boiler", json!({})),
+        async {
+            boiler.is_asked("Switch.Set", 1).await?;
+            boiler.tells(json!({"id": 9999, "result": {"was_on": false}}));
+            TestResult::Ok(())
+        },
+    );
+    asked?;
+    let why = why?;
+    assert!(why.contains("it does not answer"), "{why}");
+    hub.stop().await
+}

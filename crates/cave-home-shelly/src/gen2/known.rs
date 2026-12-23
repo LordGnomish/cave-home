@@ -112,8 +112,9 @@ impl Known {
     }
 
     /// Lay `news` over the status. What has more parts than any device has is
-    /// not taken.
-    pub fn is_now(&mut self, news: Fields) {
+    /// not taken, and neither is a part that says nothing.
+    pub fn is_now(&mut self, mut news: Fields) {
+        news.retain(|_, part| part.is_object());
         if let Value::Object(status) = &mut self.status {
             let is_new = |name: &&String| !status.contains_key(*name);
             if status.len() + news.keys().filter(is_new).count() <= PARTS {
