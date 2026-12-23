@@ -303,6 +303,29 @@ mod tests {
     }
 
     #[test]
+    fn a_section_whose_name_has_a_slip_leaves_nobody_to_unlock() -> TestResult {
+        for name in ["Nuki", "nukki"] {
+            let home = Starts::new("name")?;
+            let slip = WITH_A_CODE.replace("nuki", name);
+            assert_eq!(home.with(&slip, SECRETS)?, Unlocking::Never, "{name}");
+            assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+            assert_eq!(home.with(&slip, SECRETS)?, Unlocking::Never, "{name}");
+            // The code stands in the one that nobody reads.
+            let both = format!("nuki: {{listen_port: 8124}}\n{slip}");
+            assert_eq!(home.with(&both, SECRETS)?, Unlocking::Never, "{name}");
+        }
+        // These are no slips.
+        for other in ["hue", "knx"] {
+            let home = Starts::new("name")?;
+            let text = format!("{other}: {{}}\n");
+            assert_eq!(home.with(&text, SECRETS)?, Unlocking::Free, "{other}");
+            let text = format!("{text}{WITH_A_CODE}");
+            assert_eq!(home.with(&text, SECRETS)?, the_code()?, "{other}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_code_that_is_new_next_to_a_mistake_counts_as_one() -> TestResult {
         let home = Starts::new("new")?;
         let bridge = "nuki:\n  bridges: [{host: 192.0.2.30, token: a1b2c3}]\n";
