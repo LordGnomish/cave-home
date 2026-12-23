@@ -475,6 +475,7 @@ impl Inner {
                 let now = self.value(name, 289).parse().unwrap_or(0.0);
                 vec![(288, if part < now { "2" } else { "3" }.to_owned())]
             }
+            22 => vec![(280, value.clone())],
             36 => vec![(290, value.clone())],
             320 => vec![(51, value.clone())],
             66 => vec![(56, value.clone())],

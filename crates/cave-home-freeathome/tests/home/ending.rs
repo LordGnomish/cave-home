@@ -13,7 +13,7 @@ use std::time::Duration;
 #[tokio::test]
 async fn after_a_stop_nothing_happens_any_more() -> TestResult {
     let house = House::start().await?;
-    assert!(house.home.services().has_service("cover", "open_cover"));
+    assert!(house.home.services().has_service("lock", "unlock"));
     let shared = &house.home;
     let changes = Changes::of(shared, "light.kitchen_ceiling");
     within(house.free_at_home.stop()).await?;
@@ -22,8 +22,8 @@ async fn after_a_stop_nothing_happens_any_more() -> TestResult {
             .states()
             .is_state("light.kitchen_ceiling", "unavailable")
     );
-    assert!(!shared.services().has_service("cover", "open_cover"));
-    assert!(shared.services().has_service("light", "turn_on"));
+    assert!(!shared.services().has_service("lock", "unlock"));
+    assert!(shared.services().has_service("cover", "open_cover"));
     let requests = house.point.signed().len();
     house.point.says("Kitchen ceiling", 256, "0")?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -64,8 +64,8 @@ async fn services_of_others_are_left_alone() -> TestResult {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = calls.clone();
     house.home.services().register(
-        "cover",
-        "open_cover",
+        "lock",
+        "unlock",
         service_handler(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
             async { Ok(None) }
@@ -77,13 +77,13 @@ async fn services_of_others_are_left_alone() -> TestResult {
     house.free_at_home = FreeAtHome::start(&config, &house.home)?;
     house.until_state("cover.kitchen_blind", "open").await?;
     house
-        .call("cover.open_cover", "cover.kitchen_blind", Value::Null)
+        .call("lock.unlock", "lock.front_door", Value::Null)
         .await?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(house.point.written(), []);
     house.free_at_home.stop().await;
-    assert!(house.home.services().has_service("cover", "open_cover"));
-    assert!(!house.home.services().has_service("cover", "close_cover"));
+    assert!(house.home.services().has_service("lock", "unlock"));
+    assert!(!house.home.services().has_service("lock", "lock"));
     within(house.home.stop()).await??;
     Ok(())
 }

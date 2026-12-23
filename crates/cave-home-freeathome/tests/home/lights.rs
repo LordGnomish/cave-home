@@ -113,3 +113,59 @@ async fn a_lamp_that_cannot_be_dimmed_switches_on() -> TestResult {
     assert_eq!(written, [(1, "1".to_owned())]);
     house.stop().await
 }
+
+/// Kelvin in the home are a part of what the lamp can do in free@home.
+#[tokio::test]
+async fn a_white_can_be_warm_and_cold() -> TestResult {
+    let house = House::start().await?;
+    let id = "light.reading_lamp";
+    for (data, kelvin, written) in [
+        (json!({ "color_temp_kelvin": 5000 }), 5000, vec![(22, "75")]),
+        (json!({ "color_temp_kelvin": 1000 }), 2000, vec![(22, "0")]),
+        (
+            json!({ "color_temp_kelvin": 9000 }),
+            6000,
+            vec![(22, "100")],
+        ),
+        // The brightness first: it switches the lamp on.
+        (
+            json!({ "color_temp_kelvin": 4000, "brightness_pct": 60 }),
+            4000,
+            vec![(17, "60"), (22, "50")],
+        ),
+    ] {
+        let before = house.point.commands("Reading lamp").len();
+        house.call("light.turn_on", id, data).await?;
+        let new = house.point.commands("Reading lamp").split_off(before);
+        let written = written
+            .into_iter()
+            .map(|(at, value)| (at, value.to_owned()));
+        assert_eq!(new, written.collect::<Vec<_>>());
+        house
+            .until_has(id, "color_temp_kelvin", &json!(kelvin))
+            .await?;
+    }
+    // One that is off goes on for it.
+    house.call("light.turn_off", id, Value::Null).await?;
+    house.until_state(id, "off").await?;
+    let before = house.point.commands("Reading lamp").len();
+    let data = json!({ "color_temp_kelvin": 3000 });
+    house.call("light.turn_on", id, data).await?;
+    let new = house.point.commands("Reading lamp").split_off(before);
+    assert_eq!(new, [(1, "1".to_owned()), (22, "25".to_owned())]);
+    house.until_state(id, "on").await?;
+    house.stop().await
+}
+
+/// A lamp that does not say how warm and how cold it can be is a dimmer.
+#[tokio::test]
+async fn a_white_without_limits_is_only_dimmed() -> TestResult {
+    let mut known = crate::house::house();
+    let lamp = &mut known[crate::house::UUID]["devices"][crate::house::serial(3)];
+    lamp["channels"]["ch0000"]["parameters"] = json!({ "par00f5": "2000", "par00f6": "2000" });
+    let point = crate::point::AccessPoint::with(known).await?;
+    let house = House::with(point, crate::support::quick()).await?;
+    let modes = house.attribute("light.reading_lamp", "supported_color_modes");
+    assert_eq!(modes, json!(["brightness"]));
+    house.stop().await
+}

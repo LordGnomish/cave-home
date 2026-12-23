@@ -16,7 +16,7 @@ async fn a_cover_looks_as_in_home_assistant() -> TestResult {
         "supported_features",
     ];
     for (id, class, position, tilt, is_closed, features) in [
-        ("cover.kitchen_blind", "blind", 70, json!(0), false, 143),
+        ("cover.kitchen_blind", "blind", 70, json!(0), false, 191),
         ("cover.bedroom_shutter", "shutter", 0, Value::Null, true, 15),
         ("cover.terrace_awning", "awning", 0, Value::Null, true, 15),
         ("cover.roof_window", "window", 100, Value::Null, false, 15),
@@ -171,5 +171,25 @@ async fn a_toggle_goes_the_other_way() -> TestResult {
     house.point.says("Living room shutter", 288, "1")?;
     house.until_state(id, "closed").await?;
     assert_eq!(toggle().await?, does(32, "0"));
+    house.stop().await
+}
+
+/// The slats have services of their own to open and to close.
+#[tokio::test]
+async fn slats_open_and_close() -> TestResult {
+    let house = House::start().await?;
+    let id = "cover.kitchen_blind";
+    for (service, value, tilt) in [
+        ("cover.open_cover_tilt", "0", 100),
+        ("cover.close_cover_tilt", "100", 0),
+        ("cover.toggle_cover_tilt", "0", 100),
+    ] {
+        house.call(service, id, Value::Null).await?;
+        let last = house.point.commands("Kitchen blind").pop();
+        assert_eq!(last, Some((36, value.to_owned())));
+        house
+            .until_has(id, "current_tilt_position", &json!(tilt))
+            .await?;
+    }
     house.stop().await
 }

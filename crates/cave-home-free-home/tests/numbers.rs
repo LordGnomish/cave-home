@@ -80,6 +80,7 @@ fn datapoints_have_the_documented_numbers() {
         (Pairing::TimedStartStop, 2, ValueShape::Bool, true),
         (Pairing::TimedMovement, 6, ValueShape::Bool, false),
         (Pairing::RelativeDimming, 16, ValueShape::Number, false),
+        (Pairing::SetColorTemperature, 22, ValueShape::Percent, true),
         (Pairing::StopStep, 33, ValueShape::Bool, true),
         (Pairing::SetSlatPosition, 36, ValueShape::Percent, true),
         (Pairing::WindAlarm, 37, ValueShape::Bool, false),
