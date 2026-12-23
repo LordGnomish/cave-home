@@ -5,10 +5,15 @@
 mod answers;
 mod any_text;
 mod changes;
+mod clock;
 mod forms;
+mod hours;
+mod lasting;
 mod limits;
+mod moments;
 mod once;
 mod problems;
 mod runs;
 mod support;
+mod texts;
 mod waits;

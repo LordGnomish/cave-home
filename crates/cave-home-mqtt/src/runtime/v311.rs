@@ -56,7 +56,7 @@ where
         Opening::Other => return false,
     }
     tx.speaks_v311();
-    let Some(admitted) = admit(hub, first, tx, limits).await else {
+    let Some(admitted) = admit(hub, first, tx, limits) else {
         return true;
     };
     let registration = registration.insert(admitted);
@@ -65,7 +65,7 @@ where
     loop {
         let read = before(due, read_frame_within(rd, limits.packet_size())).await;
         let Some(read) = read else {
-            hub.keep_alive_timeout(registration).await;
+            hub.keep_alive_timeout(registration);
             break;
         };
         // [MQTT-4.8.0-1]: a packet above the maximum packet size is not
@@ -146,7 +146,7 @@ where
             let frame = &rest[..length];
             served += length;
             match registration {
-                None => match admit(hub, frame, tx, limits).await {
+                None => match admit(hub, frame, tx, limits) {
                     Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
@@ -163,7 +163,7 @@ where
         buf.drain(..served);
         let Some(message) = before(due, stream.next()).await else {
             if let Some(registration) = registration.as_ref() {
-                hub.keep_alive_timeout(registration).await;
+                hub.keep_alive_timeout(registration);
             }
             break;
         };
@@ -234,9 +234,9 @@ fn refuse(tx: &Outbox, reason_code: ReasonCode) {
 /// Returns the registration of the accepted connection, `None` when the
 /// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
 /// (`[MQTT-3.1.4-1]`), or it has been refused with one.
-async fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
+fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
     match connect_packet(frame).ok()?.into_v5() {
-        Ok(connect) => hub.connect(connect, tx, limits).await,
+        Ok(connect) => hub.connect(connect, tx, limits),
         Err(reason_code) => {
             refuse(tx, reason_code);
             None

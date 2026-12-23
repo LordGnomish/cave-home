@@ -246,7 +246,12 @@ impl Builder<'_, '_> {
             }
             Event::UnresolvedAlias { name, .. } => {
                 self.begin(at);
-                let why = Unreadable::UnknownBlock(cut(&name));
+                let why = if name.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    Unreadable::UnknownBlock(cut(&name))
+                } else {
+                    // `*/5`, which is no name but a text of its own.
+                    Unreadable::Character('*')
+                };
                 self.found.tell(at, ProblemKind::Unreadable(why));
                 return self.place(Node::new(at, Value::Unusable));
             }
@@ -490,6 +495,11 @@ impl Builder<'_, '_> {
             | ErrorKind::InvalidQuotedScalarIndent
             | ErrorKind::InvalidFlowScalarIndent => Unreadable::Indentation,
             ErrorKind::UnexpectedCharacter { character } => Unreadable::Character(*character),
+            // `*` or `&` alone.
+            ErrorKind::MissingAnchorOrAliasName => {
+                let character = line.chars().nth(at.column);
+                character.map_or(Unreadable::Other, Unreadable::Character)
+            }
             _ => Unreadable::Other,
         };
         self.found.tell(at, ProblemKind::Unreadable(why));

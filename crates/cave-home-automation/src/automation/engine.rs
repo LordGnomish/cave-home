@@ -3,7 +3,8 @@
 //! `homeassistant/components/automation/__init__.py`.
 //!
 //! Wiring (one per automation):
-//! - one trigger event-bus subscription per trigger,
+//! - each trigger listens to the event bus, or waits for the clock of the home
+//!   ([`StateMachine::clock`]), for which all rules share one timer,
 //! - condition list evaluated in declaration order,
 //! - action sequence executed via [`crate::script::Script`].
 //!
@@ -13,16 +14,19 @@
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
 
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::conditions::{Condition, all_met};
-use crate::automation::triggers::{Trigger, Watch};
+use crate::automation::triggers::Trigger;
+use crate::automation::watch::{Attached, Follower};
+use crate::context::Context;
 use crate::error::HassResult;
-use crate::event_bus::{Event, EventBus, ListenerFn, MATCH_ALL};
+use crate::event_bus::EventBus;
 use crate::scene::SceneRegistry;
 use crate::script::{Action, Script, ScriptContext};
 use crate::service::ServiceRegistry;
@@ -86,17 +90,88 @@ impl Drop for Run {
     }
 }
 
-/// Handle returned from [`AutomationEngine::register`]. Dropping it
-/// unsubscribes the automation's triggers.
+/// The automations by id.
+type Automations = Arc<RwLock<HashMap<String, Known>>>;
+
+/// What the engine knows of an automation.
+struct Known {
+    /// As those who ask for it see it.
+    automation: Automation,
+    /// Its triggers, for as long as somebody holds its handle.
+    triggers: Weak<Vec<Attached>>,
+}
+
+/// A rule at work: what its triggers start.
+struct Rule {
+    id: String,
+    conditions: Vec<Condition>,
+    script: Arc<Script>,
+    home: ScriptContext,
+    running: Arc<AtomicBool>,
+    automations: Automations,
+}
+
+impl Follower for Rule {
+    /// A rule that is turned off watches as well: what changes in the
+    /// meantime is no news when it is turned on again.
+    fn is_on(&self) -> bool {
+        let automations = self.automations.read();
+        let rule = automations.get(&self.id);
+        let is_on = rule.is_some_and(|rule| rule.automation.enabled);
+        drop(automations);
+        is_on
+    }
+
+    fn start(&self, context: Context) {
+        if !self.is_on() || !all_met(&self.conditions, &self.home.sm) {
+            return;
+        }
+        let Some(run) = Run::start(&self.running) else {
+            tracing::warn!(
+                target: "cave_home_automation::engine",
+                automation = %self.id,
+                "the automation is still running and is not started again"
+            );
+            return;
+        };
+        let (id, automations) = (self.id.clone(), self.automations.clone());
+        let (script, home) = (self.script.clone(), self.home.clone());
+        tokio::spawn(async move {
+            let _run = run;
+            match script.run(&home, Some(context)).await {
+                Ok(()) => {
+                    if let Some(rule) = automations.write().get_mut(&id) {
+                        rule.automation.run_count += 1;
+                        rule.automation.last_triggered = Some(home.sm.clock().utc_now());
+                    }
+                }
+                Err(err) => {
+                    tracing::error!(
+                        target: "cave_home_automation::engine",
+                        automation = %id,
+                        error = %err,
+                        "automation actions failed"
+                    );
+                    if let Some(rule) = automations.write().get_mut(&id) {
+                        rule.automation.error_count += 1;
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Handle returned from [`AutomationEngine::register`]. Once it is dropped the
+/// automation's triggers do not start it any more.
 pub struct AutomationHandle {
-    _listeners: Vec<crate::event_bus::ListenerHandle>,
+    _triggers: Arc<Vec<Attached>>,
 }
 
 /// The automation runtime.
 ///
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::AutomationManager`
 pub struct AutomationEngine {
-    automations: Arc<RwLock<std::collections::HashMap<String, Automation>>>,
+    automations: Automations,
     sm: Arc<StateMachine>,
     services: Arc<ServiceRegistry>,
     bus: Arc<dyn EventBus>,
@@ -125,7 +200,7 @@ impl AutomationEngine {
         scenes: Arc<SceneRegistry>,
     ) -> Self {
         Self {
-            automations: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            automations: Arc::default(),
             sm,
             services,
             bus,
@@ -136,96 +211,94 @@ impl AutomationEngine {
     /// Register an automation; returns an [`AutomationHandle`] whose
     /// `Drop` unsubscribes the triggers.
     ///
+    /// # Errors
+    /// One of the triggers can never fire as it stands there, or there is no
+    /// Tokio runtime for one that goes by the clock. The automation that had
+    /// this id stays the one it was then.
+    ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
+        let id = config.id.clone();
+        let name = config.alias.clone().unwrap_or_else(|| id.clone());
+        let rule: Arc<dyn Follower> = Arc::new(Rule {
+            id: id.clone(),
+            conditions: config.conditions.clone(),
+            script: Arc::new(Script::new(name, config.actions.clone())),
+            home: self.home(),
+            running: Arc::default(),
+            automations: self.automations.clone(),
+        });
+        let triggers = config.triggers.clone();
         let automation = Automation {
             enabled: config.enabled,
-            config: config.clone(),
+            config,
             last_triggered: None,
             run_count: 0,
             error_count: 0,
         };
-        self.automations
-            .write()
-            .insert(config.id.clone(), automation);
-
-        let running = Arc::new(AtomicBool::new(false));
-        let mut handles = Vec::new();
-        for trigger in config.triggers {
-            let event_type = trigger
-                .subscribed_event_type()
-                .unwrap_or(MATCH_ALL)
-                .to_owned();
-            let watch = Watch::new(trigger, &self.sm);
-            let running = running.clone();
-            let id = config.id.clone();
-            let automations = self.automations.clone();
-            let sm = self.sm.clone();
-            let services = self.services.clone();
-            let bus = self.bus.clone();
-            let scenes = self.scenes.clone();
-            let conditions = config.conditions.clone();
-            let actions = config.actions.clone();
-            let alias = config.alias.clone().unwrap_or_else(|| id.clone());
-            let cb: ListenerFn = Arc::new(move |event: &Event| {
-                // A rule that is turned off watches as well: what changes in
-                // the meantime is no news when it is turned on again.
-                let reacts = watch.reacts(event, &sm).unwrap_or(false);
-                let enabled = || automations.read().get(&id).is_some_and(|a| a.enabled);
-                if !reacts || !enabled() {
-                    return;
+        let known = Known {
+            automation,
+            triggers: Weak::new(),
+        };
+        // Before its triggers, because the first of them may start it.
+        let before = self.automations.write().insert(id.clone(), known);
+        let attached: HassResult<Vec<Attached>> = triggers
+            .iter()
+            .map(|trigger| Attached::new(trigger, &self.sm, &self.bus, rule.clone()))
+            .collect();
+        match attached {
+            Ok(triggers) => {
+                let triggers = Arc::new(triggers);
+                if let Some(rule) = self.automations.write().get_mut(&id) {
+                    rule.triggers = Arc::downgrade(&triggers);
                 }
-                if !all_met(&conditions, &sm) {
-                    return;
-                }
-                let Some(run) = Run::start(&running) else {
-                    tracing::warn!(
-                        target: "cave_home_automation::engine",
-                        automation = %id,
-                        "the automation is still running and is not started again"
-                    );
-                    return;
-                };
-                let rctx =
-                    ScriptContext::new(sm.clone(), services.clone(), bus.clone(), scenes.clone());
-                let script = Script::new(alias.clone(), actions.clone());
-                let context = event.context.clone();
-                let automations_for_count = automations.clone();
-                let id_for_count = id.clone();
-                tokio::spawn(async move {
-                    let _run = run;
-                    match script.run(&rctx, Some(context)).await {
-                        Ok(()) => {
-                            if let Some(a) = automations_for_count.write().get_mut(&id_for_count) {
-                                a.run_count += 1;
-                                a.last_triggered = Some(time::OffsetDateTime::now_utc());
-                            }
-                        }
-                        Err(err) => {
-                            tracing::error!(
-                                target: "cave_home_automation::engine",
-                                automation = %id_for_count,
-                                error = %err,
-                                "automation actions failed"
-                            );
-                            if let Some(a) = automations_for_count.write().get_mut(&id_for_count) {
-                                a.error_count += 1;
-                            }
-                        }
-                    }
-                });
-            });
-            handles.push(self.bus.async_listen_dyn(&event_type, cb));
+                Ok(AutomationHandle {
+                    _triggers: triggers,
+                })
+            }
+            Err(error) => {
+                self.put_back(id, before);
+                Err(error)
+            }
         }
-        Ok(AutomationHandle {
-            _listeners: handles,
-        })
+    }
+
+    /// Have `before` under `id` again, or nothing if there was nothing.
+    fn put_back(&self, id: String, before: Option<Known>) {
+        let mut automations = self.automations.write();
+        match before {
+            Some(before) => automations.insert(id, before),
+            None => automations.remove(&id),
+        };
+    }
+
+    /// What the actions of an automation need.
+    fn home(&self) -> ScriptContext {
+        ScriptContext::new(
+            self.sm.clone(),
+            self.services.clone(),
+            self.bus.clone(),
+            self.scenes.clone(),
+        )
     }
 
     /// Disable an automation by id. Returns true if found.
+    ///
+    /// A trigger that waits for what has to last does not wait any longer.
     #[must_use]
     pub fn disable(&self, id: &str) -> bool {
-        self.set_enabled(id, false)
+        let found = self.set_enabled(id, false);
+        // Behind the flag: a wait that begins until then ends here, and
+        // afterwards none begins.
+        let automations = self.automations.read();
+        let triggers = automations.get(id).and_then(|rule| rule.triggers.upgrade());
+        // Not needed any more, and a trigger that starts its rule at the moment
+        // asks for it while it holds what `stop_waiting` needs.
+        drop(automations);
+        for trigger in triggers.iter().flat_map(|triggers| triggers.iter()) {
+            trigger.stop_waiting();
+        }
+        found
     }
 
     /// Enable an automation by id. Returns true if found.
@@ -237,8 +310,8 @@ impl AutomationEngine {
     /// Set the `enabled` flag of automation `id`; `false` when no
     /// automation has that id.
     fn set_enabled(&self, id: &str, enabled: bool) -> bool {
-        self.automations.write().get_mut(id).is_some_and(|a| {
-            a.enabled = enabled;
+        self.automations.write().get_mut(id).is_some_and(|rule| {
+            rule.automation.enabled = enabled;
             true
         })
     }
@@ -246,41 +319,34 @@ impl AutomationEngine {
     /// Snapshot of registered automations.
     #[must_use]
     pub fn list(&self) -> Vec<Automation> {
-        self.automations.read().values().cloned().collect()
+        let automations = self.automations.read();
+        automations.values().map(|a| a.automation.clone()).collect()
     }
 
     /// Lookup a single automation.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<Automation> {
-        self.automations.read().get(id).cloned()
+        let automations = self.automations.read();
+        automations.get(id).map(|a| a.automation.clone())
     }
 
     /// Manually fire an automation (bypassing triggers, but conditions
     /// still apply). Useful for the cavectl `automate run <id>`
     /// command.
-    pub async fn run_manual(
-        &self,
-        id: &str,
-        context: Option<crate::context::Context>,
-    ) -> HassResult<()> {
+    pub async fn run_manual(&self, id: &str, context: Option<Context>) -> HassResult<()> {
         let (actions, alias) = self
             .automations
             .read()
             .get(id)
-            .map(|a| {
+            .map(|rule| {
+                let config = &rule.automation.config;
                 (
-                    a.config.actions.clone(),
-                    a.config.alias.clone().unwrap_or_else(|| id.to_owned()),
+                    config.actions.clone(),
+                    config.alias.clone().unwrap_or_else(|| id.to_owned()),
                 )
             })
             .ok_or_else(|| crate::error::HassError::Other(format!("unknown automation: {id}")))?;
-        let rctx = ScriptContext::new(
-            self.sm.clone(),
-            self.services.clone(),
-            self.bus.clone(),
-            self.scenes.clone(),
-        );
-        Script::new(alias, actions).run(&rctx, context).await
+        Script::new(alias, actions).run(&self.home(), context).await
     }
 }
 
