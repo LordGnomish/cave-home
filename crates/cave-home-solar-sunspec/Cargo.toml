@@ -6,17 +6,50 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-solar-sunspec — vendor-agnostic SunSpec Modbus register decoder for solar inverter monitoring (SMA / Fronius / SolarEdge / Huawei / Goodwe / Kostal); spec: SunSpec Alliance public, port method: spec-based"
+description = "cave-home-solar-sunspec — inverters, meters and batteries that speak SunSpec over Modbus TCP, in the home; from the public model definitions of the SunSpec Alliance and the Modbus specifications"
 
 [package.metadata.cave-home]
 upstream    = "SunSpec Alliance public model spec"
 port-method = "spec-based"
-spec-source = "SunSpec Alliance — public model definitions (1, 101-103, 111-113)"
-spec-url    = "https://sunspec.org/sunspec-information-model-specifications/"
+spec-source = "SunSpec Alliance — public model definitions (1, 101-103, 111-113, 124, 160, 201-204, 211-214, 701, 713, 802); Modbus application protocol 1.1b3"
+spec-url    = "https://github.com/sunspec/models"
 
-# Phase-1 MVP is pure decode logic — std-only, no external crates, no network
-# or hardware. The live Modbus-TCP/RTU transport and device polling are
-# Phase-1b (see parity.manifest.toml [[unmapped]]).
+[features]
+# The connection to a device and the adapter that puts it into the running
+# home. Without it the crate is what the registers mean, and has no network.
+default = ["home"]
+home = [
+    "dep:cave-home-energy",
+    "dep:cave-home-hub",
+    "dep:cave-home-solar-forecast",
+    "dep:parking_lot",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+]
+
+[dependencies]
+# Sensors as Home Assistant has them, addresses and pauses.
+cave-home-energy = { path = "../cave-home-energy", optional = true }
+cave-home-hub    = { path = "../cave-home-hub", optional = true }
+# Where the sun is: at night an inverter sleeps.
+cave-home-solar-forecast = { path = "../cave-home-solar-forecast", default-features = false, optional = true }
+parking_lot = { version = "0.12", optional = true }
+serde_json  = { version = "1", optional = true }
+thiserror   = { version = "2", optional = true }
+tokio       = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
+tracing     = { version = "0.1", optional = true }
+
+[dev-dependencies]
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+serde_json = "1"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[[test]]
+name              = "home"
+required-features = ["home"]
 
 [lints]
 workspace = true
