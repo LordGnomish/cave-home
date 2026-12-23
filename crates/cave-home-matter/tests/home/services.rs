@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What rules and the Portal can call, as long as the services of the home
-//! know only a brightness.
+//! What rules and the Portal can call: the services of the home, and those the
+//! adapter has for what the home does not know yet.
 
 use crate::TestResult;
 use crate::device::{Memory, at};
@@ -13,16 +13,22 @@ async fn a_colour_can_be_called_for() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let id = "light.example_lamp";
     let data = json!({"entity_id": id, "hs_color": [180, 100], "brightness": 255});
-    house.call("matter.turn_on", data).await?;
+    house.call("light.turn_on", data).await?;
     house
         .until(|house| house.attribute(id, "color_mode") == json!("hs"))
         .await?;
     house.is(id, "on").await?;
     assert_eq!(lamp.get(at(1, 0x300, 0)), Some(Value::from(127_u8)));
     let data = json!({"entity_id": [id], "color_temp_kelvin": 2700});
-    house.call("matter.turn_on", data).await?;
+    house.call("light.turn_on", data).await?;
     house
         .until(|house| house.attribute(id, "color_temp_kelvin") == json!(2702))
+        .await?;
+    // The home knows how to say this one to the lamp.
+    let data = json!({"entity_id": id, "color_name": "blue"});
+    house.call("light.turn_on", data).await?;
+    house
+        .until(|_| lamp.get(at(1, 0x300, 0)) == Some(Value::from(169_u8)))
         .await?;
     Ok(())
 }
@@ -32,30 +38,18 @@ async fn a_call_that_makes_no_sense_reaches_nobody() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let id = "light.example_lamp";
     for (service, data) in [
-        ("matter.turn_on", json!({"hs_color": [1, 2]})),
-        ("matter.turn_on", json!({"entity_id": id, "colour": "red"})),
+        ("matter.lock", json!({})),
+        ("matter.lock", json!({"entity_id": id, "colour": "red"})),
         (
-            "matter.turn_on",
-            json!({"entity_id": id, "hs_color": [400, 2]}),
+            "matter.set_temperature",
+            json!({"entity_id": id, "temperature": 101}),
         ),
-        ("matter.turn_on", json!({"entity_id": id, "hs_color": [1]})),
+        ("matter.set_temperature", json!({"entity_id": id})),
+        ("matter.set_hvac_mode", json!({"entity_id": id})),
         (
-            "matter.turn_on",
-            json!({"entity_id": id, "brightness": 256}),
+            "matter.set_hvac_mode",
+            json!({"entity_id": id, "hvac_mode": 1}),
         ),
-        (
-            "matter.turn_on",
-            json!({"entity_id": id, "color_temp_kelvin": 0}),
-        ),
-        (
-            "matter.turn_on",
-            json!({"entity_id": id, "hs_color": [1, 2], "color_temp_kelvin": 2700}),
-        ),
-        (
-            "matter.set_cover_position",
-            json!({"entity_id": id, "position": 101}),
-        ),
-        ("matter.set_cover_position", json!({"entity_id": id})),
         (
             "matter.set_temperature",
             json!({"entity_id": id, "temperature": "warm"}),
@@ -117,13 +111,13 @@ async fn blinds_locks_and_thermostats_have_services() -> TestResult {
     );
     house
         .call(
-            "matter.set_cover_position",
+            "cover.set_cover_position",
             json!({"entity_id": cover, "position": 0}),
         )
         .await?;
     house.is(cover, "closed").await?;
     house
-        .call("matter.open_cover", json!({"entity_id": cover}))
+        .call("cover.open_cover", json!({"entity_id": cover}))
         .await?;
     house.is(cover, "open").await?;
     house
@@ -144,10 +138,10 @@ async fn blinds_locks_and_thermostats_have_services() -> TestResult {
 #[tokio::test]
 async fn the_services_go_with_the_adapter() -> TestResult {
     let house = House::new().await?;
-    assert!(house.home.services().has_service("matter", "turn_on"));
+    assert!(house.home.services().has_service("matter", "lock"));
     let home = house.home.clone();
     house.matter.stop().await;
-    assert!(!home.services().has_service("matter", "turn_on"));
+    assert!(!home.services().has_service("matter", "lock"));
     home.stop().await?;
     Ok(())
 }
@@ -159,6 +153,6 @@ async fn on_without_any_light_is_off() -> TestResult {
     lamp.set(at(1, 6, 0), Value::Bool(true)).await;
     house.is(id, "on").await?;
     let data = json!({"entity_id": id, "brightness": 0});
-    house.call("matter.turn_on", data).await?;
+    house.call("light.turn_on", data).await?;
     house.is(id, "off").await
 }

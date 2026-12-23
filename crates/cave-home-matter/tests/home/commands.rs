@@ -4,7 +4,9 @@
 use crate::TestResult;
 use crate::device::{Device, Memory, at};
 use crate::support::{House, until};
-use cave_home_matter::home::{Color, Wish};
+use cave_home_hub::Command as Asked;
+use cave_home_hub::command::{Color, Cover, Percent, TurnOn};
+use cave_home_matter::home::Wish;
 use cave_home_matter::im::Command;
 use cave_home_matter::tlv::Value;
 use std::num::NonZeroU8;
@@ -26,9 +28,11 @@ fn last(device: &Device) -> Option<(u32, u32, Vec<i64>)> {
 async fn a_lamp_takes_a_colour() -> TestResult {
     let (house, lamp) = House::with(Memory::lamp()?).await?;
     let id = "light.example_lamp";
-    let with = |color| Wish::On {
-        brightness: None,
-        color: Some(color),
+    let with = |color| {
+        Asked::TurnOn(TurnOn {
+            color: Some(color),
+            ..TurnOn::default()
+        })
     };
     // First the colour, also of a lamp that is off, then on.
     house.matter.ask(id, with(Color::Hs(180.0, 50.0))).await?;
@@ -60,10 +64,11 @@ async fn a_lamp_takes_a_colour() -> TestResult {
         .ok_or("no colour")?;
     assert_eq!(point.1.get(0).and_then(Value::number), Some(32_768_u16));
 
-    let both = Wish::On {
+    let both = Asked::TurnOn(TurnOn {
         brightness: NonZeroU8::new(128),
         color: Some(Color::Kelvin(4000)),
-    };
+        ..TurnOn::default()
+    });
     house.matter.ask(id, both).await?;
     assert_eq!(
         last(&lamp).map(|(cluster, command, _)| (cluster, command)),
@@ -91,16 +96,19 @@ async fn blinds_go_where_they_are_sent() -> TestResult {
     );
     let (house, device) = House::with(blind).await?;
     let id = "cover.example_lamp";
+    let part = |part| Percent::new(part).ok_or("more than all of it");
     for (wish, expected) in [
-        (Wish::Close, (0x102, 1, vec![])),
-        (Wish::Stop, (0x102, 2, vec![])),
-        (Wish::Open, (0x102, 0, vec![])),
-        (Wish::Position(30), (0x102, 5, vec![7000])),
-        (Wish::Tilt(100), (0x102, 8, vec![0])),
+        (Cover::Close, (0x102, 1, vec![])),
+        (Cover::Stop, (0x102, 2, vec![])),
+        (Cover::Open, (0x102, 0, vec![])),
+        (Cover::Position(part(30)?), (0x102, 5, vec![7000])),
+        (Cover::TiltPosition(part(100)?), (0x102, 8, vec![0])),
     ] {
-        house.matter.ask(id, wish.clone()).await?;
+        house.matter.ask(id, Asked::Cover(wish)).await?;
         assert_eq!(last(&device), Some(expected), "{wish:?}");
     }
+    let tilted = house.matter.ask(id, Asked::Cover(Cover::OpenTilt)).await;
+    assert_eq!(tilted, Err(cave_home_hub::ControlError::NotSupported));
     house.is(id, "open").await?;
     assert_eq!(
         house.attribute(id, "current_position"),
@@ -188,7 +196,7 @@ async fn whoever_wants_what_a_device_cannot_do_is_told() -> TestResult {
     let id = "light.example_lamp";
     let error = house.matter.ask(id, Wish::Lock).await;
     assert_eq!(error, Err(cave_home_hub::ControlError::NotSupported));
-    assert!(house.matter.ask("light.nobody", Wish::Off).await.is_err());
+    assert!(house.matter.ask("light.nobody", Asked::OFF).await.is_err());
     assert_eq!(lamp.heard().len(), 0);
     lamp.refuse(6, 1, 0x9C);
     let on = serde_json::json!({"entity_id": id});
@@ -208,7 +216,7 @@ async fn a_command_for_a_lamp_without_power_ends() -> TestResult {
     let id = "light.example_lamp";
     house.is(id, "unavailable").await?;
     let begin = std::time::Instant::now();
-    let error = house.matter.ask(id, Wish::Off).await;
+    let error = house.matter.ask(id, Asked::OFF).await;
     let is_away = matches!(error, Err(cave_home_hub::ControlError::Unreachable(_)));
     assert!(is_away, "{error:?}");
     assert!(begin.elapsed().as_secs() < 15);
@@ -223,11 +231,15 @@ async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
         .attributes
         .insert(at(1, 0x300, 0x400A), Value::from(0x10_u16));
     let (house, lamp) = House::with(white).await?;
-    for color in [Color::Hs(1.0, 2.0), Color::Xy(0.1, 0.2)] {
-        let wish = Wish::On {
-            brightness: None,
+    for color in [
+        Color::Hs(1.0, 2.0),
+        Color::Xy(0.1, 0.2),
+        Color::Rgb(1, 2, 3),
+    ] {
+        let wish = Asked::TurnOn(TurnOn {
             color: Some(color),
-        };
+            ..TurnOn::default()
+        });
         let asked = house.matter.ask("light.example_lamp", wish).await;
         assert_eq!(asked, Err(cave_home_hub::ControlError::NotSupported));
     }
@@ -256,5 +268,60 @@ async fn nothing_is_sent_that_a_device_does_not_have() -> TestResult {
     let hot = Wish::Temperature(101.0);
     assert!(house.matter.ask("climate.example_lamp", hot).await.is_err());
     assert_eq!(device.written().len(), 0);
+    Ok(())
+}
+
+/// 0.1 s is the smallest step there is.
+#[tokio::test]
+async fn a_lamp_takes_its_time() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let id = "light.example_lamp";
+    let data = serde_json::json!({
+        "entity_id": id, "brightness": 128, "hs_color": [120, 100], "transition": 2.55
+    });
+    house.call("light.turn_on", data).await?;
+    let times: Vec<_> = lamp
+        .heard()
+        .iter()
+        .map(|(one, fields)| {
+            let place = if one.cluster == 8 { 1 } else { 2 };
+            fields.get(place).and_then(Value::number::<u16>)
+        })
+        .collect();
+    assert_eq!(times, [Some(25), Some(25)]);
+    // Off is off, as in Home Assistant.
+    let data = serde_json::json!({"entity_id": id, "transition": 5});
+    house.call("light.turn_off", data).await?;
+    assert_eq!(last(&lamp), Some((6, 0, vec![])));
+    Ok(())
+}
+
+/// Some lamps do not get to the end when they are given time (`light.py`,
+/// `TRANSITION_BLOCKLIST`). They get none, and say that they need none.
+#[tokio::test]
+async fn a_lamp_with_a_known_mistake_changes_at_once() -> TestResult {
+    let mut memory = Memory::new(4488, 514)?;
+    memory.attributes.extend(Memory::lamp()?.attributes);
+    for (name, value) in [
+        (2, Value::from(4488_u16)),
+        (4, Value::from(514_u16)),
+        (8, Value::from("1.0")),
+        (10, Value::from("1.0.0")),
+    ] {
+        memory.attributes.insert(at(0, 0x28, name), value);
+    }
+    let (house, lamp) = House::with(memory).await?;
+    let id = "light.example_lamp";
+    let features = |house: &House| house.attribute(id, "supported_features");
+    assert_eq!(features(&house), serde_json::json!(0));
+    let slowly = Asked::TurnOn(TurnOn {
+        brightness: NonZeroU8::new(255),
+        transition: Some(std::time::Duration::from_secs(3)),
+        ..TurnOn::default()
+    });
+    house.matter.ask(id, slowly).await?;
+    assert_eq!(last(&lamp), Some((8, 4, vec![254, 0, 0, 0])));
+    let (house, _lamp) = House::with(Memory::lamp()?).await?;
+    assert_eq!(features(&house), serde_json::json!(32));
     Ok(())
 }
