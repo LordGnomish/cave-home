@@ -38,6 +38,9 @@ use serde_json::Value as Json;
 use std::time::Instant;
 use time::OffsetDateTime;
 
+/// The most bytes of a word that a device says of itself. No state is longer.
+pub const LONGEST: usize = 255;
+
 /// The word a device says for a state it does not know.
 pub const NOTHING: &str = "None";
 

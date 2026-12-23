@@ -2,7 +2,7 @@
 //! A vacuum cleaner (`components/mqtt/vacuum.py`,
 //! `components/vacuum/__init__.py`).
 
-use super::{Around, Kind, Look, Told};
+use super::{Around, Kind, LONGEST, Look, Told};
 use crate::fields::{Fields, Problem};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
@@ -112,7 +112,13 @@ impl Kind for Vacuum {
             }
             _ => {}
         }
-        if let Some(speed) = object.get("fan_speed") {
+        // A word or a number, and not a longer word than any other.
+        let is_short = |speed: &&Json| match speed {
+            Json::String(word) => word.len() <= LONGEST,
+            Json::Array(_) | Json::Object(_) => false,
+            _ => true,
+        };
+        if let Some(speed) = object.get("fan_speed").filter(is_short) {
             self.speed = speed.clone();
         } else if self.speed.is_null() {
             self.speed = json!(0);

@@ -2,7 +2,7 @@
 //! The program of a device, and whether there is a newer one
 //! (`components/mqtt/update.py`, `components/update/__init__.py`).
 
-use super::{Around, Kind, Look, Told, heard, heard_if_there};
+use super::{Around, Kind, LONGEST, Look, Told, heard, heard_if_there};
 use crate::entity::page;
 use crate::fields::{Fields, Problem};
 use crate::template::{Said, Template};
@@ -20,6 +20,9 @@ const LATEST: u8 = 1;
 
 /// The most characters of what is new that are shown.
 const LONGEST_SUMMARY: usize = 255;
+
+/// The most bytes of an address.
+const LONGEST_PAGE: usize = 2048;
 
 /// What a device can say about its program in one message.
 const KNOWN: [&str; 8] = [
@@ -87,7 +90,8 @@ impl Kind for Update {
     fn hear(&mut self, part: u8, said: &Said<'_>, around: &Around<'_>) -> Option<()> {
         if part == LATEST {
             let text = heard(self.latest_template.as_ref(), said, around);
-            self.latest = Some(text.filter(|text| !text.is_empty())?);
+            let is_word = |text: &String| (1..=LONGEST).contains(&text.len());
+            self.latest = Some(text.filter(is_word)?);
             return Some(());
         }
         let text = heard_if_there(self.template.as_ref(), said, around)?;
@@ -97,7 +101,9 @@ impl Kind for Update {
         if let Ok(object) = serde_json::from_str::<Map<String, Json>>(&text) {
             return self.hear_all(&object).ok();
         }
-        self.installed = Some(text);
+        self.installed = Some(text)
+            .filter(|text| text.len() <= LONGEST)
+            .or_else(|| self.installed.take());
         Some(())
     }
 
@@ -165,7 +171,12 @@ impl Update {
             ("title", &mut new.title),
             ("release_summary", &mut new.summary),
         ] {
-            if let Some(text) = said.text(name)? {
+            if let Some(mut text) = said.text(name)? {
+                if name == "release_summary" {
+                    text = text.chars().take(LONGEST_SUMMARY).collect();
+                } else if text.len() > LONGEST {
+                    return Err(Problem::Value(name));
+                }
                 *value = Some(text);
             }
         }
@@ -174,6 +185,9 @@ impl Update {
             ("entity_picture", &mut new.picture),
         ] {
             if let Some(address) = page(said, name)? {
+                if address.len() > LONGEST_PAGE {
+                    return Err(Problem::Value(name));
+                }
                 *value = Some(address);
             }
         }

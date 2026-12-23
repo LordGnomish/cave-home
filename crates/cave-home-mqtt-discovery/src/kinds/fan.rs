@@ -6,7 +6,7 @@
 //! the home counts them in percent.
 
 use super::part::{self, OnOff, Part, Scale};
-use super::{Around, Kind, Look, Told, named_with};
+use super::{Around, Kind, LONGEST, Look, Told, named_with};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::Said;
 use crate::text;
@@ -145,6 +145,7 @@ impl Kind for Fan {
                 self.swing.hear(&text, &mut is_swinging)?;
                 self.is_swinging = Some(is_swinging?);
             }
+            _ if text.len() > LONGEST => return None,
             _ => self.direction = Some(text),
         }
         Some(())

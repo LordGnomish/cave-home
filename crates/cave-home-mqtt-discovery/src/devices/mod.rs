@@ -47,13 +47,12 @@ const EACH: Duration = Duration::from_millis(200);
 /// How long after a change in the home it is looked at whose devices they are.
 const SOON: Duration = Duration::from_millis(500);
 
-/// The device families that the hub speaks to itself, and that can introduce
-/// themselves here as well.
-const NATIVE: [&str; 4] = ["esphome", "opendtu", "tasmota", "valetudo"];
-
-/// Those of them that are known by a name or a serial number, and not by a
-/// hardware address.
+/// The device families that know their devices by a name or a serial number, and
+/// not by a hardware address.
 const KNOWN_BY_NAME: [&str; 2] = ["opendtu", "valetudo"];
+
+/// What says only that somebody has seen a device, and not how it is.
+const SEEN: &str = "device_tracker";
 
 /// The devices that the hub speaks to itself, by what they can be known by here.
 #[derive(Default, PartialEq, Eq)]
@@ -282,15 +281,23 @@ impl Devices {
         }
     }
 
+    /// The thing `number` is not announced at `topic` any more.
+    fn leave_place(&mut self, topic: &str, number: Number) {
+        if let Some(numbers) = self.by_source.get_mut(topic) {
+            numbers.remove(&number);
+            if numbers.is_empty() {
+                self.by_source.remove(topic);
+            }
+        }
+    }
+
     /// The hub has failed at what the thing `number` said. It is not available
     /// until it is announced again, and the others go on.
     fn set_aside(&mut self, number: Number) -> Result<(), Refused> {
         if let Some(held) = self.held.get(&number) {
             let source = held.source.clone();
             self.notes.say(&source, &Problem::Failed);
-            if let Some(numbers) = self.by_source.get_mut(&source) {
-                numbers.remove(&number);
-            }
+            self.leave_place(&source, number);
         }
         self.release(number)
     }
@@ -359,9 +366,7 @@ impl Devices {
         {
             return Ok(Err(Problem::OtherPlace));
         }
-        if let Some(numbers) = self.by_source.get_mut(topic) {
-            numbers.remove(&number);
-        }
+        self.leave_place(topic, number);
         self.remove(number)?;
         Ok(Ok(()))
     }
@@ -878,17 +883,24 @@ impl Devices {
     /// The devices that the hub speaks to itself now.
     fn native_devices(&self) -> Native {
         let mut native = Native::default();
-        for device in self.home.devices().list() {
-            let is_of = |families: &[&str]| {
-                let mut of_the_device = device.config_entries.iter();
-                of_the_device.any(|family| families.contains(&&**family))
-            };
-            if is_of(&NATIVE) {
-                let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
-                let addresses = macs.map(|(_, address)| digits(address));
-                native.addresses.extend(addresses);
+        // By the device: whether its family has names for it.
+        let mut own: HashMap<String, bool> = HashMap::new();
+        for entity in self.home.entities().list() {
+            if entity.platform == PLATFORM || entity.domain == SEEN {
+                continue;
             }
-            if is_of(&KNOWN_BY_NAME) {
+            if let Some(device) = entity.device_id {
+                *own.entry(device).or_default() |= KNOWN_BY_NAME.contains(&&*entity.platform);
+            }
+        }
+        for (id, has_name) in own {
+            let Some(device) = self.home.devices().get(&id) else {
+                continue;
+            };
+            let macs = device.connections.iter().filter(|(kind, _)| kind == "mac");
+            let addresses = macs.map(|(_, address)| digits(address));
+            native.addresses.extend(addresses);
+            if has_name {
                 let names = device.identifiers.into_iter().map(|(_, name)| name);
                 native.names.extend(names);
             }
