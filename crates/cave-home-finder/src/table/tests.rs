@@ -208,6 +208,7 @@ fn tasmota_and_free_at_home_and_no_other_page_in_the_network() {
             "tasmota-aa0007-0007"
         ))
     );
+    assert!(has(tasmota.as_ref(), "tasmota:aa0007"));
     let sysap = by_service(&announced(
         "_http._tcp",
         "free@home SysAP",

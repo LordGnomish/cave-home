@@ -8,13 +8,16 @@ use crate::found::{Change, Found, Known, Place, Standing};
 use crate::kind::Kind;
 use crate::sighting::Sighting;
 use crate::store::{Kept, KeptDevice, KeptIgnored};
+use crate::text::word;
 use group::groups;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 /// How long a device from before the restart has to show itself.
 const PATIENCE: Duration = Duration::from_secs(600);
+/// The most ids of devices that were news once. The oldest ones go first.
+const MOST_TOLD: usize = 10_000;
 /// The most ids of one device. More than a dozen has none.
 const MOST_IDS: usize = 64;
 
@@ -36,6 +39,9 @@ pub struct Book {
     entries: Vec<Entry>,
     known: Vec<Known>,
     ignored: Vec<KeptIgnored>,
+    /// The ids of the devices that were news, the oldest ones first.
+    told: VecDeque<String>,
+    news: Vec<Found>,
     settle: Duration,
 }
 
@@ -57,7 +63,7 @@ impl Book {
                     place: kept.place,
                     details: kept.details,
                     also: kept.also,
-                    standing: Standing::New,
+                    standing: kept.standing,
                     is_here: false,
                 },
                 told_at: None,
@@ -69,6 +75,8 @@ impl Book {
             entries,
             known: Vec::new(),
             ignored: kept.ignored,
+            told: kept.told.into(),
+            news: Vec::new(),
             settle,
         };
         book.judge();
@@ -88,6 +96,21 @@ impl Book {
     /// changes.
     pub fn set_known(&mut self, known: Vec<Known>) {
         self.known = known;
+    }
+
+    /// The devices that are of no interest.
+    pub fn ignored(&self) -> &[KeptIgnored] {
+        &self.ignored
+    }
+
+    /// Somebody else has changed which ones these are.
+    pub fn set_ignored(&mut self, ignored: Vec<KeptIgnored>) {
+        self.ignored = ignored;
+    }
+
+    /// The devices of which nobody has heard before, since the last time.
+    pub fn take_news(&mut self) -> Vec<Found> {
+        std::mem::take(&mut self.news)
     }
 
     /// Whether there is such a device; it is of no interest from now on.
@@ -166,7 +189,15 @@ impl Book {
                 self.entries.push(entry);
             }
         }
-        self.entries.extend(new);
+        for mut entry in new {
+            let is_taken = |id: &str| self.entries.iter().any(|one| one.found.id == id);
+            if is_taken(&entry.found.id) {
+                let numbered = (2..).map(|number| format!("{}-{number}", entry.found.id));
+                let free = numbered.into_iter().find(|id| !is_taken(id));
+                entry.found.id = free.unwrap_or_default();
+            }
+            self.entries.push(entry);
+        }
         self.judge();
         self.changes(&before, now)
     }
@@ -212,7 +243,7 @@ impl Book {
             || {
                 let kind = serde_json::to_value(kind).ok();
                 let kind = kind.as_ref().and_then(|kind| kind.as_str());
-                format!("{}:{unique_id}", kind.unwrap_or_default())
+                word(&format!("{}:{unique_id}", kind.unwrap_or_default()))
             },
             |entry| entry.found.id.clone(),
         );
@@ -288,7 +319,29 @@ impl Book {
                 entry.moved_to = None;
             }
         }
+        self.look_for_news();
         changes
+    }
+
+    fn look_for_news(&mut self) {
+        let mut told: HashSet<String> = self.told.iter().cloned().collect();
+        for entry in &self.entries {
+            if entry.told_at.is_some() || !entry.found.is_new() {
+                continue;
+            }
+            if entry.ids.iter().all(|id| !told.contains(id)) {
+                self.news.push(entry.found.clone());
+            }
+            // What it is known by grows, and may be all that is left one day.
+            for id in &entry.ids {
+                if told.insert(id.clone()) {
+                    self.told.push_back(id.clone());
+                }
+            }
+        }
+        while self.told.len() > MOST_TOLD {
+            self.told.pop_front();
+        }
     }
 
     /// What has to be there after a restart.
@@ -306,12 +359,14 @@ impl Book {
                 place: entry.found.place.clone(),
                 details: entry.found.details.clone(),
                 also: entry.found.also.clone(),
+                standing: entry.found.standing,
                 ids: entry.ids.clone(),
             })
             .collect();
         Kept {
             found,
             ignored: self.ignored.clone(),
+            told: self.told.iter().cloned().collect(),
         }
     }
 }
@@ -365,6 +420,12 @@ fn ips(place: &Place) -> BTreeSet<IpAddr> {
 /// Whether `known` is this device. The address only counts when there is no
 /// id: tomorrow it can be that of another device.
 fn is_it(known: &Known, entry: &Entry) -> bool {
+    let is_only_a_kind = known.id.is_none() && known.addresses.is_empty() && known.path.is_none();
+    match known.kind {
+        Some(kind) if kind != entry.found.kind => return false,
+        Some(_) if is_only_a_kind => return true,
+        _ => {}
+    }
     if let Some(is_it) = has_id(known, entry) {
         return is_it;
     }
