@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The other ways out of the home, and the word that wakes an iPhone.
+
+use crate::others::{Mail, Web, log};
+use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, within};
+use cave_home_notify::{Limits, SECRETS_FILE};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+
+/// Limits with which the next attempt comes soon.
+fn soon() -> Limits {
+    Limits {
+        first_pause: Duration::from_millis(50),
+        ..wide()
+    }
+}
+
+/// Anna and Ben, and the way `name` for Ben with `fields`.
+fn with_way(name: &str, fields: &str) -> String {
+    format!(
+        "people:\n  - name: Anna\n  - name: Ben\n    also: {name}\nother_ways:\n  - name: \
+         {name}\n{fields}"
+    )
+}
+
+async fn hub(scratch: Scratch, name: &str, fields: &str) -> Result<Hub, TestError> {
+    log();
+    Hub::start(scratch, &with_way(name, fields), soon()).await
+}
+
+async fn tell(hub: &Hub, service: &str, data: Value) -> TestResult {
+    let services = hub.home.services();
+    services
+        .call("notify", service, Some(data), None, false)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_web_address_hears_of_a_message() -> TestResult {
+    let mut web = Web::new(&[]).await?;
+    let scratch = Scratch::new()?;
+    scratch.write(SECRETS_FILE, "board: \"a secret\"\n")?;
+    let fields = format!(
+        "    type: webhook\n    address: http://{}/hook?a=1\n",
+        web.address
+    );
+    let hub = hub(scratch, "board", &fields).await?;
+    tell(&hub, "anna", json!({ "message": "not for Ben" })).await?;
+    let data = json!({
+        "title": "Cellar", "message": "It is wet",
+        "data": { "priority": 5, "actions": [
+            { "action": "OK", "title": "I go" },
+            { "action": "URI", "title": "Look", "uri": "https://example.org" },
+        ] },
+    });
+    tell(&hub, "ben", data).await?;
+    let request = web.next().await?;
+    assert!(request.head.starts_with("POST /hook?a=1 HTTP/1.1\r\n"));
+    assert_eq!(request.header("Content-Type"), Some("application/json"));
+    assert_eq!(request.header("Authorization"), Some("Bearer a secret"));
+    let said: Value = serde_json::from_str(&request.body)?;
+    assert_eq!(said["topic"], "ben");
+    assert_eq!(said["title"], "Cellar");
+    assert_eq!(said["message"], "It is wet");
+    assert_eq!(said["priority"], 5);
+    // What answers for Ben stays at home.
+    let buttons = said["actions"].as_array().ok_or("no buttons")?;
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0]["label"], "Look");
+    Ok(())
+}
+
+/// Two homes: what one says, the other one shows.
+#[tokio::test]
+async fn another_server_for_the_app() -> TestResult {
+    let cabin = Hub::new().await?;
+    let mut phone = cabin.stream("anna", "/doorbell/json").await?;
+    let scratch = Scratch::new()?;
+    scratch.write(SECRETS_FILE, &format!("cabin: {}\n", cabin.token("gate")?))?;
+    let fields = format!("    type: ntfy\n    address: {}\n", cabin.url("/doorbell"));
+    let hub = hub(scratch, "cabin", &fields).await?;
+    let data = json!({
+        "title": "Kapı", "message": "Somebody rang",
+        "data": { "tag": "bell", "priority": "high", "url": "https://example.org" },
+    });
+    tell(&hub, "family", data).await?;
+    let message = phone.message().await?;
+    assert_eq!(message["topic"], "doorbell");
+    assert_eq!(message["title"], "Kapı");
+    assert_eq!(message["message"], "Somebody rang");
+    assert_eq!(message["priority"], 4);
+    assert_eq!(message["sequence_id"], "bell");
+    assert_eq!(message["click"], "https://example.org");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_email_over_tls() -> TestResult {
+    for (name, starttls) in [("letters", false), ("letters_later", true)] {
+        let scratch = Scratch::new()?;
+        let mut mail = Mail::new(&scratch, starttls, &[]).await?;
+        scratch.write(SECRETS_FILE, &format!("{name}: pass word\n"))?;
+        let fields = format!(
+            "    type: email\n    server: 127.0.0.1\n    port: {}\n    encryption: {}\n    user: \
+             hub\n    from: Our home <hub@example.org>\n    to: ben@example.net\n    certificate: \
+             {}\n",
+            mail.address.port(),
+            if starttls { "starttls" } else { "tls" },
+            scratch.path().join("certificate.pem").display(),
+        );
+        let hub = hub(scratch, name, &fields).await?;
+        let data = json!({
+            "title": "Bodrum\r\nBcc: eve@example.net", "message": "Çok ıslak",
+            "data": { "url": "https://example.org/cellar" },
+        });
+        tell(&hub, "ben", data).await?;
+        let letter = mail.next().await?;
+        let sign_in = Some(("hub".to_owned(), "pass word".to_owned()));
+        assert_eq!(letter.sign_in, sign_in);
+        assert!(letter.from.starts_with("<hub@example.org>"));
+        assert!(letter.to.starts_with("<ben@example.net>"));
+        // A title is a title, whatever is in it.
+        assert!(!letter.text.contains("\nBcc:"), "{}", letter.text);
+        assert!(letter.text.contains("\nSubject: "), "{}", letter.text);
+        assert!(letter.text.contains("charset=utf-8"), "{}", letter.text);
+        // As mail writes letters that others may not know (RFC 2045), in lines
+        // of 76.
+        let text = letter.text.replace("=\r\n", "");
+        assert!(text.contains("\r\n=C3=87ok =C4=B1slak\r\n"), "{text}");
+        assert!(text.contains("\r\nhttps://example.org/cellar"), "{text}");
+        assert!(letter.text.contains("Message-ID: <"), "{}", letter.text);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// Nothing is said to a mail server that could be somebody else.
+#[tokio::test]
+async fn an_email_needs_a_certificate_that_is_known() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &[]).await?;
+    let fields = format!(
+        "    type: email\n    server: 127.0.0.1\n    port: {}\n    from: a@example.org\n    to: \
+         b@example.org\n",
+        mail.address.port()
+    );
+    let hub = hub(scratch, "stranger", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`stranger`", "tried again").await?;
+    assert!(mail.letters.try_recv().is_err());
+    Ok(())
+}
+
+/// Without encryption nothing is said either, also if the server offers none.
+#[tokio::test]
+async fn an_email_needs_encryption() -> TestResult {
+    let mut mail = Mail::without_tls().await?;
+    let fields = format!(
+        "    type: email\n    server: 127.0.0.1\n    port: {}\n    encryption: starttls\n    \
+         from: a@example.org\n    to: b@example.org\n",
+        mail.address.port()
+    );
+    let hub = hub(Scratch::new()?, "open", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`open`", "").await?;
+    assert!(mail.letters.try_recv().is_err());
+    Ok(())
+}
+
+/// A message goes to the address in the file and to no other.
+#[tokio::test]
+async fn a_message_follows_nobody_elsewhere() -> TestResult {
+    let mut other = Web::new(&[]).await?;
+    let elsewhere = format!("307 Elsewhere\r\nLocation: http://{}/", other.address);
+    let mut web = Web::new(&[elsewhere.as_str()]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "moved", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    web.next().await?;
+    log().line("`moved`", "check the address").await?;
+    assert!(other.requests.try_recv().is_err());
+    Ok(())
+}
+
+/// A server that is down is asked less and less often.
+#[tokio::test]
+async fn the_pauses_grow() -> TestResult {
+    log();
+    let mut web = Web::new(&["503 Down"; 4]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let limits = Limits {
+        first_pause: Duration::from_millis(100),
+        ..wide()
+    };
+    let hub = Hub::with(&with_way("down", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    web.next().await?;
+    let began = Instant::now();
+    for _ in 0..4 {
+        web.next().await?;
+    }
+    // 100, 200, 400 and 800 milliseconds, all but the time the first answer
+    // took.
+    assert!(began.elapsed() > Duration::from_millis(1400));
+    Ok(())
+}
+
+/// While the internet is away for long, the newest messages are kept.
+#[tokio::test]
+async fn so_many_messages_wait() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut lines = String::new();
+    for number in 0..200 {
+        let message = json!({
+            "id": format!("{number:012}"), "time": 1, "event": "message", "topic": "ben",
+            "message": number.to_string(),
+        });
+        let line = json!({ "added": { "until": u32::MAX, "message": message } });
+        lines += &line.to_string();
+        lines.push('\n');
+    }
+    scratch.write("notifications-outbox-full.jsonl", &lines)?;
+    // Somebody else's way, from before.
+    scratch.write("notifications-outbox-gone.jsonl", &lines)?;
+    let mut web = Web::new(&["500 Down"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    log();
+    let limits = Limits {
+        first_pause: Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::start(scratch, &with_way("full", &fields), limits).await?;
+    assert!(
+        !hub.scratch
+            .path()
+            .join("notifications-outbox-gone.jsonl")
+            .exists()
+    );
+    assert!(web.next().await?.body.contains("\"0\""));
+    tell(&hub, "ben", json!({ "message": "new" })).await?;
+    log().line("`full`", "more than 200").await?;
+    for number in 1..200 {
+        let body: Value = serde_json::from_str(&web.next().await?.body)?;
+        assert_eq!(body["message"], number.to_string());
+    }
+    assert!(web.next().await?.body.contains("new"));
+    Ok(())
+}
+
+/// What does not work now is tried again, and said once.
+#[tokio::test]
+async fn a_message_is_tried_again() -> TestResult {
+    let statuses = ["503 Busy", "429 Slowly", "500 Broken", "200 OK"];
+    let mut web = Web::new(&statuses).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "busy", &fields).await?;
+    for text in ["one", "two"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+    }
+    let mut said = Vec::new();
+    for _ in 0..5 {
+        said.push(serde_json::from_str(&web.next().await?.body)?);
+    }
+    // One after the other: the second one waits for the first.
+    assert_eq!(texts(&said), ["one", "one", "one", "one", "two"]);
+    log().line("`busy`", "go out again").await?;
+    assert_eq!(
+        log().about("`busy`").len(),
+        2,
+        "{:?}",
+        log().about("`busy`")
+    );
+    Ok(())
+}
+
+/// The mail server says "later" (451), and takes it the second time.
+#[tokio::test]
+async fn an_email_is_tried_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut mail = Mail::new(&scratch, false, &["451 later"]).await?;
+    let fields = format!(
+        "    type: email\n    server: 127.0.0.1\n    port: {}\n    from: a@example.org\n    to: \
+         b@example.org\n    certificate: {}\n",
+        mail.address.port(),
+        scratch.path().join("certificate.pem").display(),
+    );
+    let hub = hub(scratch, "greylist", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "patience" })).await?;
+    assert!(mail.next().await?.text.contains("patience"));
+    Ok(())
+}
+
+/// A server that wants nothing of it will not want it later either.
+#[tokio::test]
+async fn a_message_that_is_refused_is_given_up_and_said() -> TestResult {
+    let mut web = Web::new(&["403 No", "302 Elsewhere"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "closed", &fields).await?;
+    for text in ["one", "two", "three"] {
+        tell(&hub, "ben", json!({ "message": text })).await?;
+        assert!(web.next().await?.body.contains(text));
+    }
+    let line = log().line("`closed`", "sign-in").await?;
+    assert!(line.contains("`ben`"), "{line}");
+    // What is in a message is not for the log.
+    assert!(!line.contains("one"), "{line}");
+    log().line("`closed`", "address").await?;
+    Ok(())
+}
+
+/// A server that says nothing is not waited for.
+#[tokio::test]
+async fn a_way_has_a_time_limit() -> TestResult {
+    log();
+    let mut web = Web::new(&["silence"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let limits = Limits {
+        delivery_patience: Duration::from_millis(300),
+        ..soon()
+    };
+    let hub = Hub::with(&with_way("silent", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    for _ in 0..2 {
+        assert!(web.next().await?.body.contains("\"a\""));
+    }
+    Ok(())
+}
+
+/// The internet is away, the hub is started again, and then it is back.
+#[tokio::test]
+async fn a_message_waits_on_the_disk() -> TestResult {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = listener.local_addr()?;
+    drop(listener);
+    let fields = format!("    type: webhook\n    address: http://{address}/\n");
+    let first = hub(Scratch::new()?, "away", &fields).await?;
+    for text in ["one", "two"] {
+        tell(&first, "ben", json!({ "message": text })).await?;
+    }
+    log().line("`away`", "tried again").await?;
+    let scratch = first.stop().await?;
+    let mut web = Web::at(TcpListener::bind(address).await?, &[])?;
+    let second = hub(scratch, "away", &fields).await?;
+    for text in ["one", "two"] {
+        assert!(web.next().await?.body.contains(text));
+    }
+    // And only once.
+    let scratch = second.stop().await?;
+    let third = hub(scratch, "away", &fields).await?;
+    tell(&third, "ben", json!({ "message": "three" })).await?;
+    assert!(web.next().await?.body.contains("three"));
+    Ok(())
+}
+
+/// Nobody wants to hear tomorrow that somebody rang today.
+#[tokio::test]
+async fn a_message_is_given_up_in_the_end() -> TestResult {
+    let scratch = Scratch::new()?;
+    let message = json!({
+        "id": "AAAAAAAAAAAA", "time": 1, "event": "message", "topic": "ben", "message": "old",
+    });
+    let line = json!({ "added": { "until": 2, "message": message } });
+    scratch.write("notifications-outbox-late.jsonl", &format!("{line}\n"))?;
+    let mut web = Web::new(&[]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(scratch, "late", &fields).await?;
+    let line = log().line("`late`", "given up").await?;
+    assert!(line.contains("`ben`"), "{line}");
+    tell(&hub, "ben", json!({ "message": "new" })).await?;
+    assert!(web.next().await?.body.contains("new"));
+    Ok(())
+}
+
+/// Only what is urgent goes to the cabin.
+#[tokio::test]
+async fn a_way_from_a_priority_on() -> TestResult {
+    let mut web = Web::new(&[]).await?;
+    let settings = format!(
+        "people:\n  - name: Ben\n    also:\n      - way: urgent\n        from_priority: \
+         high\nother_ways:\n  - name: urgent\n    type: webhook\n    address: http://{}/\n",
+        web.address
+    );
+    let hub = Hub::with(&settings, soon()).await?;
+    for (text, priority) in [("quiet", 3), ("loud", 4)] {
+        let data = json!({ "message": text, "data": { "priority": priority } });
+        tell(&hub, "ben", data).await?;
+    }
+    assert!(web.next().await?.body.contains("loud"));
+    // What a program writes for Ben takes the same way.
+    json(
+        hub.post("ben", "/ben")?
+            .header("p", "5")
+            .body("from outside"),
+    )
+    .await?;
+    assert!(web.next().await?.body.contains("from outside"));
+    Ok(())
+}
+
+/// What the server for iPhones learns is the hash of the address of the topic
+/// and the id of a message, and nothing else.
+#[tokio::test]
+async fn an_iphone_is_woken() -> TestResult {
+    let mut upstream = Web::new(&["500 Broken"]).await?;
+    let settings = format!(
+        "people:\n  - name: Anna\nupstream-base-url: http://{}\n",
+        upstream.address
+    );
+    let hub = Hub::with(&settings, soon()).await?;
+    let mut phone = hub.stream("anna", "/anna/json").await?;
+    let data = json!({ "title": "Cellar", "message": "It is wet", "data": { "tag": "cellar" } });
+    tell(&hub, "anna", data).await?;
+    let id = phone.message().await?["id"]
+        .as_str()
+        .ok_or("no id")?
+        .to_owned();
+    let topic = format!("{:x}", Sha256::digest(hub.url("/anna")));
+    for _ in 0..2 {
+        let request = upstream.next().await?;
+        let line = request.head.lines().next();
+        assert_eq!(line, Some(format!("POST /{topic} HTTP/1.1").as_str()));
+        assert_eq!(request.header("X-Poll-ID"), Some(id.as_str()));
+        assert_eq!(request.body, "");
+        let all = request.head.to_lowercase();
+        for word in ["anna", "cellar", "wet", "authorization"] {
+            assert!(!all.contains(word), "{all}");
+        }
+    }
+    // The phone then asks for that one.
+    let found = hub
+        .poll("anna", &format!("/anna/json?poll=1&id={id}"))
+        .await?;
+    assert_eq!(texts(&found), ["It is wet"]);
+    // That a message is to go wakes nobody.
+    let clear = json!({ "message": "clear_notification", "data": { "tag": "cellar" } });
+    tell(&hub, "anna", clear).await?;
+    tell(&hub, "anna", json!({ "message": "next" })).await?;
+    let id = phone.message().await?["id"].take();
+    let next = phone.message().await?["id"].take();
+    let request = upstream.next().await?;
+    assert_ne!(request.header("X-Poll-ID"), id.as_str());
+    assert_eq!(request.header("X-Poll-ID"), next.as_str());
+    Ok(())
+}
+
+/// Nobody outside hears of anything unless the file says so.
+#[tokio::test]
+async fn iphones_are_not_woken_by_default() -> TestResult {
+    let hub = Hub::new().await?;
+    tell(&hub, "anna", json!({ "message": "a" })).await?;
+    let scratch = within(hub.stop()).await??;
+    for file in std::fs::read_dir(scratch.path())? {
+        let name = file?.file_name().to_string_lossy().into_owned();
+        assert!(!name.contains("outbox"), "{name}");
+    }
+    Ok(())
+}

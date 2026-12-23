@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The recorder in a running home, on a real disk.
+#![cfg(feature = "recorder")]
+
+use cave_home_history::recorder::{LeaveOut, Recorder, RecorderSettings};
+use cave_home_history::store::{FOLDER_NAME, History, HistoryError};
+use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
+use serde_json::Value;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime};
+
+type TestError = Box<dyn std::error::Error + Send + Sync>;
+type TestResult = Result<(), TestError>;
+
+/// Upper bound for any single step. No test expects one to be quick.
+const WAIT: Duration = Duration::from_secs(60);
+
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+
+/// A folder that is removed when the test is over.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> std::io::Result<Self> {
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("cave-home-history-test-{}-{number}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    fn home(&self) -> Result<Home, TestError> {
+        let data_dir = self.0.clone();
+        Ok(Home::start(HomeConfig { data_dir })?)
+    }
+
+    fn record(&self, home: &Home) -> Result<Recorder, TestError> {
+        Ok(Recorder::start(home, &self.0, settings())?)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn settings() -> RecorderSettings {
+    let mut settings = RecorderSettings {
+        save_every: Duration::from_millis(20),
+        ..RecorderSettings::default()
+    };
+    // The disk of the computer that runs the tests may be nearly full.
+    settings.history.keep_free = 0;
+    settings
+}
+
+fn add(home: &Home, domain: &str, name: &str) -> Result<String, TestError> {
+    let entity = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: name.to_owned(),
+        domain: domain.to_owned(),
+        name: name.to_owned(),
+        device: None,
+    };
+    Ok(home.add_entity(entity, None)?)
+}
+
+fn unit(unit: &str) -> Attributes {
+    Attributes::from([("unit_of_measurement".to_owned(), Value::from(unit))])
+}
+
+fn now() -> Result<i64, TestError> {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+    Ok(i64::try_from(since.as_millis())?)
+}
+
+/// The states that `history` has of `id`, `-` for a time nothing is known of.
+fn told(history: &History, id: &str) -> Vec<String> {
+    let states = history.states(&[id], 0, i64::MAX).remove(0).changes;
+    let text = |value: String| {
+        if value.is_empty() {
+            "-".to_owned()
+        } else {
+            value
+        }
+    };
+    states.iter().map(|s| text(s.value.to_string())).collect()
+}
+
+/// Wait until `history` has `count` states of `id`.
+async fn has(history: &Arc<History>, id: &str, count: usize) -> TestResult {
+    let start = Instant::now();
+    while told(history, id).len() < count {
+        if start.elapsed() > WAIT {
+            return Err(format!("only {:?}", told(history, id)).into());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_writes_down_what_happens_and_keeps_it_through_a_restart() -> TestResult {
+    let scratch = Scratch::new()?;
+    let before = now()?;
+    let home = scratch.home()?;
+    // One is there before the recorder starts.
+    let bath = add(&home, "sensor", "Bath")?;
+    home.report(&bath, "21.50", unit("°C"))?;
+    let recorder = scratch.record(&home)?;
+    let hall = add(&home, "light", "Hall")?;
+    home.report(&hall, "on", Attributes::new())?;
+    // The same again, and something no graph needs.
+    home.report(&hall, "on", Attributes::new())?;
+    let bright = Attributes::from([("brightness".to_owned(), Value::from(7))]);
+    home.report(&hall, "on", bright)?;
+    home.report(&bath, "22", unit("°C"))?;
+    home.set_available(&bath, false)?;
+    let history = recorder.history();
+    has(&history, &bath, 3).await?;
+    has(&history, &hall, 2).await?;
+    recorder.stop().await?;
+    home.stop().await?;
+    assert_eq!(told(&history, &bath), ["21.50", "22", "unavailable", "-"]);
+    assert_eq!(told(&history, &hall), ["unknown", "on", "-"]);
+    drop(history);
+
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    // That the home knows the entities from before says nothing about them.
+    let known = add(&home, "sensor", "Bath")?;
+    assert_eq!(known, bath);
+    home.report(&bath, "20", unit("°C"))?;
+    has(&history, &bath, 6).await?;
+    let expected = ["21.50", "22", "unavailable", "-", "unknown", "20"];
+    assert_eq!(told(&history, &bath), expected);
+    assert_eq!(told(&history, &hall).last().map(String::as_str), Some("-"));
+    let after = now()?;
+    let states = history.states(&[&bath], 0, i64::MAX).remove(0).changes;
+    // Two clocks that count milliseconds, and never two states in one.
+    let (before, after) = (before - 10, after + 10);
+    assert!(states.iter().all(|s| (before..=after).contains(&s.at)));
+    let known = history.described(&bath, after).ok_or("no description")?;
+    assert_eq!(known.name.as_deref(), Some("Bath"));
+    // Also after a state that had no unit.
+    assert_eq!(known.unit.as_deref(), Some("°C"));
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_power_cut_nobody_knows_what_was_until_the_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let hall = add(&home, "light", "Hall")?;
+    home.report(&hall, "on", Attributes::new())?;
+    has(&recorder.history(), &hall, 2).await?;
+    // Until it is on the disk, and not only in memory.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // What the disk has at this moment.
+    let copy = Scratch::new()?;
+    std::fs::create_dir(copy.0.join(FOLDER_NAME))?;
+    for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
+        let file = file?;
+        std::fs::copy(file.path(), copy.0.join(FOLDER_NAME).join(file.file_name()))?;
+    }
+    recorder.stop().await?;
+    home.stop().await?;
+
+    let home = copy.home()?;
+    let recorder = copy.record(&home)?;
+    let history = recorder.history();
+    assert_eq!(told(&history, &hall), ["unknown", "on", "-"]);
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn entities_can_be_left_out() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let leave_out = LeaveOut {
+        entity_ids: ["light.secret".to_owned()].into(),
+        kinds: ["sensor".to_owned()].into(),
+    };
+    let settings = RecorderSettings {
+        leave_out,
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    for (domain, name) in [("light", "Secret"), ("sensor", "Bath"), ("light", "Hall")] {
+        let id = add(&home, domain, name)?;
+        home.report(&id, "on", Attributes::new())?;
+    }
+    has(&recorder.history(), "light.hall", 2).await?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, ["light.hall"]);
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_name_and_a_removal_are_written_down() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let hall = add(&home, "light", "Hall")?;
+    home.report(&hall, "on", Attributes::new())?;
+    has(&history, &hall, 2).await?;
+    let between = now()?;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    home.entities().rename(&hall, Some("Corridor"))?;
+    home.remove_entity(&hall)?;
+    has(&history, &hall, 3).await?;
+    // A name is no change of the state.
+    assert_eq!(told(&history, &hall), ["unknown", "on", "-"]);
+    let name = |at| history.described(&hall, at).and_then(|d| d.name.clone());
+    assert_eq!(name(between).as_deref(), Some("Hall"));
+    assert_eq!(name(now()?).as_deref(), Some("Corridor"));
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn more_than_the_queue_holds_is_counted_and_holds_nobody_up() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let settings = RecorderSettings {
+        queue: 100,
+        save_every: Duration::from_secs(3_600),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    let bath = add(&home, "sensor", "Bath")?;
+    for n in 0..1_000 {
+        home.report(&bath, &n.to_string(), Attributes::new())?;
+    }
+    // Two of 1001 are the one that was unknown and the last one.
+    assert_eq!(recorder.counts().lost, 1_001 - 101);
+    let history = recorder.history();
+    recorder.stop().await?;
+    let told = told(&history, &bath);
+    assert_eq!((told.len(), told[100].as_str()), (102, "999"));
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorder_that_is_dropped_writes_what_it_has() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let settings = RecorderSettings {
+        save_every: Duration::from_secs(3_600),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    let hall = add(&home, "light", "Hall")?;
+    let history = recorder.history();
+    drop(recorder);
+    has(&history, &hall, 2).await?;
+    assert_eq!(told(&history, &hall), ["unknown", "-"]);
+    // Nothing is listened to any more.
+    home.report(&hall, "on", Attributes::new())?;
+    assert!(
+        home.bus()
+            .async_listeners()
+            .iter()
+            .all(|(kind, _)| kind != "state_changed")
+    );
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_are_for_their_owner_only() -> TestResult {
+    let scratch = Scratch::new()?;
+    let folder = scratch.0.join(FOLDER_NAME);
+    std::fs::create_dir(&folder)?;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    add(&home, "light", "Hall")?;
+    has(&recorder.history(), "light.hall", 1).await?;
+    recorder.stop().await?;
+    home.stop().await?;
+    let mode = |path: &Path| Ok::<_, TestError>(path.metadata()?.permissions().mode() & 0o777);
+    assert_eq!(mode(&folder)?, 0o700);
+    let mut files = 0;
+    for file in std::fs::read_dir(&folder)? {
+        assert_eq!(mode(&file?.path())?, 0o600);
+        files += 1;
+    }
+    assert!(files > 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_cannot_be_used_is_said_in_a_sentence() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    std::fs::write(scratch.0.join(FOLDER_NAME), "a file")?;
+    let refused = scratch.record(&home).err().ok_or("it has started")?;
+    let refused = refused.downcast::<HistoryError>()?;
+    assert!(matches!(*refused, HistoryError::Folder { .. }));
+    let sentence = refused.to_string();
+    assert!(
+        sentence.starts_with("the history of your home in `"),
+        "{sentence}"
+    );
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_program_writes_to_a_history() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let refused = scratch.record(&home).err().ok_or("it has started")?;
+    let refused = refused.downcast::<HistoryError>()?;
+    assert!(matches!(*refused, HistoryError::InUse { .. }), "{refused}");
+    recorder.stop().await?;
+    let recorder = scratch.record(&home)?;
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}

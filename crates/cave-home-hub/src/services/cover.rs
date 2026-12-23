@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `cover.open_cover`, `close_cover`, `stop_cover`, `set_cover_position` with a
+//! `position` from 0 (closed) to 100, `toggle`, and the same for the slats
+//! (`components/cover/__init__.py`).
+
+use super::{Choose, Kind, Service, plain};
+use crate::Command;
+use crate::command::Cover;
+use crate::feature::cover::{
+    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
+};
+use crate::service::Entity;
+
+pub const COVER: Kind = Kind {
+    domain: "cover",
+    features,
+    services: &[
+        plain("open_cover", &[OPEN], |_| Ok(always(Cover::Open))),
+        plain("close_cover", &[CLOSE], |_| Ok(always(Cover::Close))),
+        plain("stop_cover", &[STOP], |_| Ok(always(Cover::Stop))),
+        plain("toggle", &[OPEN | CLOSE], |_| {
+            Ok(Box::new(|cover| Ok(Command::Cover(toggled(cover)))))
+        }),
+        Service {
+            name: "set_cover_position",
+            takes: &[&["position"]],
+            needs: &[SET_POSITION],
+            read: |fields| Ok(always(Cover::Position(fields.need("position")?.percent()?))),
+        },
+        plain("open_cover_tilt", &[OPEN_TILT], |_| {
+            Ok(always(Cover::OpenTilt))
+        }),
+        plain("close_cover_tilt", &[CLOSE_TILT], |_| {
+            Ok(always(Cover::CloseTilt))
+        }),
+        plain("stop_cover_tilt", &[STOP_TILT], |_| {
+            Ok(always(Cover::StopTilt))
+        }),
+        plain("toggle_cover_tilt", &[OPEN_TILT | CLOSE_TILT], |_| {
+            Ok(Box::new(|cover| {
+                let is_closed = cover.number("current_tilt_position") == Some(0.0);
+                Ok(Command::Cover(if is_closed {
+                    Cover::OpenTilt
+                } else {
+                    Cover::CloseTilt
+                }))
+            }))
+        }),
+        Service {
+            name: "set_cover_tilt_position",
+            takes: &[&["tilt_position"]],
+            needs: &[SET_TILT_POSITION],
+            read: |fields| {
+                let tilt = fields.need("tilt_position")?.percent()?;
+                Ok(always(Cover::TiltPosition(tilt)))
+            },
+        },
+    ],
+};
+
+/// Whatever the cover does at the moment.
+fn always(command: Cover) -> Choose {
+    Box::new(move |_| Ok(Command::Cover(command)))
+}
+
+/// `CoverEntity.supported_features` of a cover that does not say.
+fn features(cover: &Entity) -> u32 {
+    let mut features = OPEN | CLOSE | STOP;
+    if cover.number("current_position").is_some() {
+        features |= SET_POSITION;
+    }
+    if cover.number("current_tilt_position").is_some() {
+        features |= OPEN_TILT | CLOSE_TILT | STOP_TILT | SET_TILT_POSITION;
+    }
+    features
+}
+
+/// `CoverEntity._get_toggle_function`: one that moves stops if it can, and the
+/// next time it moves the other way.
+fn toggled(cover: &Entity) -> Cover {
+    let (opens, closes) = (cover.is("opening"), cover.is("closing"));
+    let can = cover.features().unwrap_or_else(|| features(cover));
+    if can & STOP != 0 && (opens || closes) {
+        Cover::Stop
+    } else if cover.is("closed") || closes {
+        Cover::Open
+    } else if opens || cover.number("current_position") == Some(100.0) {
+        Cover::Close
+    } else if cover.was_closing {
+        Cover::Open
+    } else {
+        Cover::Close
+    }
+}

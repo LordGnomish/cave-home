@@ -10,9 +10,13 @@
 //! [`StateMachine`](crate::state::StateMachine): when a state has changed,
 //! what time it is for a condition, and how long something has to wait.
 //! A test gives it one that it can turn ([`TestClock`]).
+//!
+//! A clock can also know where it stands ([`Clock::set_place`]): then it knows
+//! when the sun rises and sets there.
 
 mod alarms;
 mod hands;
+mod moments;
 mod times;
 mod zone;
 
@@ -20,6 +24,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use parking_lot::RwLock;
 use time::OffsetDateTime;
 
 pub use hands::TestClock;
@@ -30,7 +35,10 @@ use alarms::Alarms;
 use hands::Hands;
 use zone::Zone;
 
+use crate::place::Place;
+
 pub(crate) use alarms::Alarm;
+pub(crate) use moments::{Horizon, Moments, SunTime};
 pub(crate) use times::{LAST_HOUR, LAST_MINUTE, Numbers, Times, time_of_day};
 
 /// A clock, and the time zone whose time it shows. A clone is the same clock.
@@ -47,6 +55,9 @@ struct Inner {
 struct Face {
     hands: Hands,
     zone: Zone,
+    /// Where the clock stands, if somebody has said it. All copies of a face
+    /// have the same.
+    place: Arc<RwLock<Option<Place>>>,
 }
 
 impl Clock {
@@ -63,11 +74,17 @@ impl Clock {
     /// # Errors
     /// There is no such name.
     pub fn in_zone(self, name: &str) -> Result<Self, UnknownZone> {
-        Ok(Self::new(self.0.face.hands.clone(), Zone::named(name)?))
+        let clock = Self::new(self.0.face.hands.clone(), Zone::named(name)?);
+        *clock.0.face.place.write() = self.place();
+        Ok(clock)
     }
 
     fn new(hands: Hands, zone: Zone) -> Self {
-        let face = Face { hands, zone };
+        let face = Face {
+            hands,
+            zone,
+            place: Arc::default(),
+        };
         Self(Arc::new(Inner {
             alarms: Alarms::new(face.clone()),
             face,
@@ -87,21 +104,43 @@ impl Clock {
         self.0.face.zone.name()
     }
 
+    /// Where the clock stands, if it knows that.
+    #[must_use]
+    pub fn place(&self) -> Option<Place> {
+        *self.0.face.place.read()
+    }
+
+    /// Say where the clock stands, or with `None` that nobody knows. From now
+    /// on everything that goes by the sun goes by the sun there.
+    ///
+    /// The clock keeps this for as long as it is there, and tells nobody.
+    pub fn set_place(&self, place: Option<Place>) {
+        *self.0.face.place.write() = place;
+        self.0.alarms.has_moved();
+    }
+
+    /// `moment` as people in the time zone of this clock write it.
+    #[must_use]
+    pub fn show(&self, moment: OffsetDateTime) -> OffsetDateTime {
+        self.0.face.zone.show(moment)
+    }
+
     /// Waits for `time` from now on. It is no matter for this whether somebody
     /// sets the clock.
-    pub(crate) fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + 'static {
+    pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + use<> {
         // From now on, not from the moment somebody begins to wait.
         self.sleep_until(self.running() + time)
     }
 
     /// Waits until the clock has been [running](Self::running) for `end`.
-    pub(crate) fn sleep_until(&self, end: Duration) -> impl Future<Output = ()> + Send + 'static {
+    pub(crate) fn sleep_until(&self, end: Duration) -> impl Future<Output = ()> + Send + use<> {
         let hands = self.0.face.hands.clone();
         async move { hands.sleep_until(end).await }
     }
 
     /// How long this clock has been running, which nobody can set.
-    pub(crate) fn running(&self) -> Duration {
+    #[must_use]
+    pub fn running(&self) -> Duration {
         self.0.face.hands.read().running
     }
 

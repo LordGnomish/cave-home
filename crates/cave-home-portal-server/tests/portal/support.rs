@@ -30,6 +30,14 @@ pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
         .map_err(|_| format!("not within {} seconds", WAIT.as_secs()).into())
 }
 
+/// What `message` says besides `path`, in small letters. Whoever runs the tests
+/// can have any words in the name of the folder for temporary files.
+pub fn besides(path: &Path, message: &str) -> String {
+    let path = path.display().to_string();
+    assert!(message.contains(&path), "{message}");
+    message.replace(&path, "").to_lowercase()
+}
+
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
@@ -119,13 +127,14 @@ struct Device {
 impl Control for Device {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
+            let state = match command {
+                Command::TurnOn(_) => "on",
+                Command::TurnOff(_) => "off",
+                _ => return Err(ControlError::NotSupported),
+            };
             let _ = self.asked.send(command);
             match self.does {
                 Does::AsAsked => {
-                    let state = match command {
-                        Command::TurnOn { .. } => "on",
-                        Command::TurnOff => "off",
-                    };
                     if let Some(id) = self.id.get() {
                         let _ = self.home.report(id, state, Attributes::new());
                     }

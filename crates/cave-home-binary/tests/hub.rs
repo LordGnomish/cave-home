@@ -534,8 +534,8 @@ impl LampAndButton {
     /// Press the button three times: each time the automation `id` has to
     /// toggle the lamp.
     async fn expect_toggled(&mut self, core: &cave_home_hub::Home, id: &str) -> TestResult {
-        let on = Command::TurnOn { brightness: None };
-        let asked_for = [(on, "on"), (Command::TurnOff, "off"), (on, "on")];
+        let (on, off) = (Command::ON, Command::OFF);
+        let asked_for = [(on.clone(), "on"), (off, "off"), (on, "on")];
         for (times, (expected, state)) in (1..).zip(asked_for) {
             core.report(&self.button, "on", Attributes::new())?;
             let command = within("the automation", self.asked.recv()).await?;

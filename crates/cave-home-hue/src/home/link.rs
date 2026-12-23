@@ -6,7 +6,7 @@
 //! advises ten commands a second for lamps and one for groups
 //! (<https://developers.meethue.com/develop/application-design-guidance/hue-system-performance/>).
 
-use super::light::{Abilities, LightChange};
+use super::light::Abilities;
 use crate::errors::HueError;
 use crate::v2::controllers::base::V2Request;
 use crate::v2::transport::{ANSWER_LIMIT, ReqwestTransport};
@@ -160,32 +160,20 @@ pub struct Target {
 }
 
 /// The way from the home to a [`Target`].
-#[derive(Clone)]
 pub struct Way {
     pub link: Arc<Link>,
     pub target: Target,
 }
 
-impl Way {
-    pub async fn turn_on(&self, change: LightChange) -> Result<(), ControlError> {
-        let body = self.target.can.turn_on(change)?;
-        self.link.send(&self.target, body).await
-    }
-}
-
 impl Control for Way {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            match command {
-                Command::TurnOn { brightness, .. } => {
-                    let color = None;
-                    self.turn_on(LightChange { brightness, color }).await
-                }
-                Command::TurnOff => {
-                    let body = json!({"on": {"on": false}});
-                    self.link.send(&self.target, body).await
-                }
-            }
+            let body = match command {
+                Command::TurnOn(wanted) => self.target.can.turn_on(&wanted)?,
+                Command::TurnOff(_) => json!({"on": {"on": false}}),
+                _ => return Err(ControlError::NotSupported),
+            };
+            self.link.send(&self.target, body).await
         })
     }
 }
