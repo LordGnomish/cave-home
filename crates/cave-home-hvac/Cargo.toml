@@ -13,5 +13,61 @@ upstream    = "home-assistant/core (climate-domain integrations) + Open3EClient 
 port-method = "line-by-line (vendor adapters) + spec-based (climate engine)"
 adr         = "ADR-012"
 
+# The releases whose sources (Apache-2.0) the behaviour was read from.
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{vicare,climate,water_heater,sensor}"
+
+[package.metadata.upstream.pyvicare]
+repo    = "openviess/PyViCare"
+release = "2.70.0"
+
+[features]
+default = ["home"]
+# `home` brings a heat pump into the running home, over the home's own broker or
+# over the API of its maker. Without it (`--no-default-features`) the crate is
+# the climate engine alone, with no network and no dependencies.
+home = [
+    "dep:base64",
+    "dep:cave-home-hub",
+    "dep:cave-home-mqtt",
+    "dep:reqwest",
+    "dep:ring",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+]
+
+[dependencies]
+# The running home, and the broker for the client inside its process.
+cave-home-hub  = { path = "../cave-home-hub", optional = true }
+cave-home-mqtt = { path = "../cave-home-mqtt", features = ["runtime"], optional = true }
+serde      = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+thiserror  = { version = "2", optional = true }
+tokio      = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }
+tracing    = { version = "0.1", optional = true }
+# HTTPS to the maker, in pure Rust, as cave-home-hue has it.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+# The random numbers and the SHA-256 of a sign-in (RFC 7636), which reqwest
+# brings along already, and the letters they are written in.
+ring   = { version = "0.17", optional = true }
+base64 = { version = "0.22", optional = true }
+
+[dev-dependencies]
+# Rules from the text of a file.
+cave-home-automation = { path = "../cave-home-automation" }
+# Moments for the clock of a home, in the types that clock has.
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+tracing = "0.1"
+
+[[test]]
+name              = "home"
+required-features = ["home"]
+
 [lints]
 workspace = true
