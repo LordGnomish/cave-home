@@ -301,6 +301,14 @@ pub enum HistoryError {
         folder.display()
     )]
     NotSaved { folder: PathBuf, reason: io::Error },
+    /// Not all files have the new id of an entity, or some have one yet that
+    /// was taken out.
+    #[error(
+        "the history of your home in `{}` could not be changed completely ({reason}) — it goes \
+         on by itself as soon as that is possible",
+        folder.display()
+    )]
+    NotMoved { folder: PathBuf, reason: io::Error },
     /// The operating system gave the history no thread to run on.
     #[error("this computer could not start the history of your home ({0})")]
     NoThread(io::Error),
