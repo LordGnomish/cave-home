@@ -81,6 +81,10 @@
 //! heat pump is `unavailable`, and somebody signs in again; the adapter need not
 //! be started again for that.
 //!
+//! Who does not agree any more signs out with [`sign_out`], and switches
+//! `data_goes_to_the_maker` off. From then on nothing is asked. The client on the
+//! maker's page is removed there.
+//!
 //! # What the home gets
 //!
 //! As in Home Assistant, release 2026.5.2 (`components/vicare`), with names in
@@ -97,12 +101,17 @@
 //! A thing that the device does not have is not in the home. One that it says
 //! nothing about any more is `unavailable` until it does. Without a thermometer
 //! in the rooms a circuit shows the temperature of its water, as Home Assistant
-//! does.
+//! does. A circuit that the heat pump could have and the house does not is not in
+//! the home.
+//!
+//! A circuit that is switched on again goes on as it was before, with cooling or
+//! without. If the hub has not seen it on since its start, it heats. It cools
+//! only if somebody says so.
 //!
 //! # Extra heat
 //!
 //! `switch.<name>_extra_heat` raises the hot water, and the rooms if the
-//! settings say so ([`ExtraHeat`]), for two hours, and then goes back to what
+//! settings say so ([`ExtraHeat`]), for two hours, a day at most, and then goes back to what
 //! was set before. The service says how much and how long:
 //!
 //! ```yaml
@@ -117,7 +126,9 @@
 //!
 //! - What was set before is in a file before anything is raised. After a restart
 //!   or a power cut it goes on, or goes back at once if the time is over.
-//! - What somebody has changed meanwhile stays as they have set it.
+//! - What somebody has changed meanwhile stays as they have set it, also while
+//!   the hub was off: nothing is set back before the heat pump has said how it is
+//!   set, or has said nothing about it for five minutes.
 //! - The way back is tried until the heat pump has taken it.
 //! - A device that takes the wish of the electricity supply (`smart_grid` in a
 //!   table: SG Ready) gets that instead, unless a call names degrees. The heat
@@ -132,7 +143,10 @@
 //! is an error with a sentence that says why. A number is sent when it has
 //! rested for two seconds, and nothing that is so already is sent at all. There
 //! are five seconds from one command to the next, because the heat pump keeps
-//! what it is told in a memory that wears out.
+//! what it is told in a memory that wears out. For the same reason people and
+//! rules together set it 30 times in an hour at most, and 100 times in a day
+//! ([`MostWrites`]); after that a call is an error that says until when. The way
+//! back from extra heat is always written.
 //!
 //! # The calls of the API
 //!
@@ -140,8 +154,16 @@
 //! The home asks every 90 seconds, or less often with several heat pumps, and
 //! never with the last tenth of the calls: they are for what people want. When
 //! the maker says that there were too many, it is not asked again before the time
-//! it names; when it does not answer, the pauses grow from half a minute to half
-//! an hour. What was said last counts for a quarter of an hour.
+//! it names. When the home has used its share, what was said last goes on
+//! counting, so that people can still set something. When it does not answer, the pauses grow from half a minute to half
+//! an hour. What was said last counts for a quarter of an hour, or for three
+//! looks if those are further apart.
+//!
+//! # When it ends
+//!
+//! When the broker or the home stops, or something goes wrong in the adapter, its
+//! heat pumps are `unavailable`. The program hears of it with
+//! [`HeatPumps::ended`] and can start it again.
 //!
 //! # What is not here
 //!
@@ -162,7 +184,7 @@ mod services;
 mod table;
 
 pub use extra::ExtraHeat;
-pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError};
+pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, sign_out};
 pub use open3e::Open3e;
 pub use point::What;
 pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};

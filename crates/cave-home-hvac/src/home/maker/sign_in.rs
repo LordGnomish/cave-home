@@ -5,6 +5,7 @@
 //! The home never sees the password. The browser comes back with a code that is
 //! worth nothing without what only this sign-in knows.
 
+use super::super::files;
 use super::api::{Trouble, client, grant};
 use super::tokens::{self, Secret, Tokens};
 use super::{MakerSettings, NoMaker};
@@ -55,7 +56,7 @@ pub enum SignInError {
 #[derive(Debug)]
 pub struct SignIn {
     http: Client,
-    address: String,
+    address: Secret,
     client_id: String,
     redirect: String,
     token: String,
@@ -92,7 +93,7 @@ impl SignIn {
         let address = address.map_err(|_| NoMaker::Address(settings.servers.authorize.clone()))?;
         Ok(Self {
             http: client().map_err(|_| NoMaker::NoWay)?,
-            address: address.into(),
+            address: Secret::new(address.into()),
             client_id: settings.client_id.clone(),
             redirect: settings.redirect.clone(),
             token: settings.servers.token.clone(),
@@ -105,7 +106,7 @@ impl SignIn {
     /// The page of the maker that somebody has to open in a browser.
     #[must_use]
     pub fn address(&self) -> &str {
-        &self.address
+        self.address.show()
     }
 
     /// Take the address that the browser has come to after that. It may show no
@@ -201,6 +202,17 @@ impl SignIn {
             }
         }
     }
+}
+
+/// Forget the sign-in in `data_dir`, the data folder of the home: somebody does
+/// not agree any more that data goes to the maker. An adapter that runs asks
+/// nothing from then on. The client on the maker's page for developers stays,
+/// until somebody removes it there.
+///
+/// # Errors
+/// The file cannot be removed.
+pub fn sign_out(data_dir: &Path) -> io::Result<()> {
+    files::remove(&data_dir.join(tokens::FILE_NAME))
 }
 
 /// 32 bytes that nobody can guess, in letters that an address can have.

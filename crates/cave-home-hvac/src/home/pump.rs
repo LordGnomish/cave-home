@@ -13,7 +13,7 @@ use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
 use super::point::{Point, Readings, Value, complete, value};
 use super::{LOG, MostWrites, Pace};
 use crate::Lang;
-use cave_home_hub::{Command, Home, Refused};
+use cave_home_hub::{Command, Home, OwnEntity, Refused};
 use serde_json::json;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -66,7 +66,7 @@ struct Job {
 
 /// An entity as the home has it.
 struct Entry {
-    id: String,
+    own: OwnEntity,
     shown: Shown,
     /// Whether that has been reported since it is available.
     is_told: bool,
@@ -190,11 +190,10 @@ impl Pump {
             self.end(job, &Err(why.clone()));
         }
         self.is_back(&Err(why.clone()));
-        let home = &self.place.home;
         let entries = self.entries.values_mut();
         for entry in entries.filter(|entry| entry.is_told) {
             entry.is_told = false;
-            unless_stopped(home.set_available(&entry.id, false))?;
+            unless_stopped(entry.own.set_available(false))?;
         }
         Ok(())
     }
@@ -724,7 +723,7 @@ impl Pump {
         for thing in gone {
             if let Some(entry) = self.entries.get_mut(&thing).filter(|entry| entry.is_told) {
                 entry.is_told = false;
-                unless_stopped(self.place.home.set_available(&entry.id, false))?;
+                unless_stopped(entry.own.set_available(false))?;
             }
         }
         Ok(())
@@ -750,15 +749,14 @@ impl Pump {
     }
 
     fn show_one(&mut self, thing: Thing, shown: Shown) -> Result<(), Refused> {
-        let home = &self.place.home;
         let known = self.entries.get(&thing);
         let is_new = known.is_none_or(|known| known.shown.entity != shown.entity);
         let is_same = known.is_some_and(|known| known.is_told && known.shown == shown);
         if is_same {
             return Ok(());
         }
-        let id = if let (Some(known), false) = (known, is_new) {
-            known.id.clone()
+        let own = if let (Some(known), false) = (known, is_new) {
+            known.own.clone()
         } else {
             let to_look_at = ["sensor", "binary_sensor"];
             let control = (!to_look_at.contains(&shown.entity.domain.as_str())).then(|| {
@@ -769,8 +767,8 @@ impl Pump {
                 });
                 way
             });
-            match home.add_entity(shown.entity.clone(), control) {
-                Ok(id) => id,
+            match self.place.home.add(shown.entity.clone(), control) {
+                Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     tracing::error!(target: LOG, "{error}");
@@ -779,13 +777,13 @@ impl Pump {
             }
         };
         // It takes no commands any more, or some now: it is of another kind.
-        if let Some(before) = known.filter(|known| known.id != id) {
-            unless_stopped(home.set_available(&before.id, false))?;
+        if let Some(before) = known.filter(|known| known.own.domain() != own.domain()) {
+            unless_stopped(before.own.set_available(false))?;
         }
-        match home.report(&id, &shown.state, shown.attributes.clone()) {
+        match own.report(&shown.state, shown.attributes.clone()) {
             Ok(()) => {
                 let entry = Entry {
-                    id,
+                    own,
                     shown,
                     is_told: true,
                 };

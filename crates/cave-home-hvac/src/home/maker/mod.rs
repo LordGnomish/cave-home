@@ -10,7 +10,7 @@ mod features;
 mod sign_in;
 mod tokens;
 
-pub use sign_in::{SignIn, SignInError};
+pub use sign_in::{SignIn, SignInError, sign_out};
 
 use super::entities::{About, one_line};
 use super::orders::{NotDone, Order};
@@ -225,6 +225,9 @@ pub struct Account {
     next: Instant,
     /// Nothing is asked before this, after something has failed.
     from: Option<Instant>,
+    /// Whether the home has no questions left and people have: what was said
+    /// last counts then, or nobody could use those.
+    is_saving: bool,
     pause: Duration,
     /// What the log says already.
     said: Option<Trouble>,
@@ -243,6 +246,7 @@ impl Account {
             devices: Vec::new(),
             next: Instant::now(),
             from: None,
+            is_saving: false,
             said: None,
         })
     }
@@ -309,7 +313,8 @@ impl Account {
         let looks = looks.map(|device| device.next).chain([self.next]);
         let looks = looks.map(|look| self.from.map_or(look, |from| look.max(from)));
         let stale = self.devices.iter().filter(|device| device.pump.is_there());
-        let stale = stale.filter_map(|device| Some(device.read? + self.pace.stale));
+        let stale = stale.filter(|_| !self.is_saving);
+        let stale = stale.filter_map(|device| Some(device.read? + self.stale()));
         let writes = self
             .devices
             .iter()
@@ -344,9 +349,10 @@ impl Account {
                 }
             }
         }
-        let now = Instant::now();
+        let (now, stale) = (Instant::now(), self.stale());
         for device in &mut self.devices {
-            let is_stale = device.read.is_none_or(|read| now >= read + self.pace.stale);
+            let is_old = device.read.is_none_or(|read| now >= read + stale);
+            let is_stale = is_old && !self.is_saving;
             if device.pump.is_there() && is_stale {
                 device.pump.is_away(&NotDone::MakerAway)?;
             }
@@ -394,6 +400,11 @@ impl Account {
             let _ = device.pump.is_away(&NotDone::Away);
         }
         Ok(())
+    }
+
+    /// How long an answer counts: longer than until the next looks in any case.
+    fn stale(&self) -> Duration {
+        self.pace.stale.max(self.between_looks() * 3)
     }
 
     fn between_looks(&self) -> Duration {
@@ -497,6 +508,7 @@ impl Account {
 
     /// Say in the log what is wrong, once, and wait before the next question.
     fn note(&mut self, asked: Result<(), Trouble>) -> Result<(), Refused> {
+        self.is_saving = matches!(asked, Err(Trouble::Saving(_)));
         let Err(trouble) = asked else {
             self.said = None;
             self.from = None;
@@ -512,7 +524,7 @@ impl Account {
                 self.next = Instant::now();
                 self.pace.signed_in_yet
             }
-            Trouble::NoMoreUntil(until) => {
+            Trouble::NoMoreUntil(until) | Trouble::Saving(until) => {
                 let left = until.saturating_sub(self.time()).max(1);
                 Duration::from_secs(left.unsigned_abs())
             }
@@ -528,7 +540,8 @@ impl Account {
         }
         let is_said = match (self.said, trouble) {
             // The time in it is another one each time.
-            (Some(Trouble::NoMoreUntil(_)), Trouble::NoMoreUntil(_)) => true,
+            (Some(Trouble::NoMoreUntil(_)), Trouble::NoMoreUntil(_))
+            | (Some(Trouble::Saving(_)), Trouble::Saving(_)) => true,
             (said, trouble) => said == Some(trouble),
         };
         if !is_said {
@@ -539,6 +552,11 @@ impl Account {
                      settings of the heat pump"
                         .to_owned()
                 }
+                Trouble::Saving(until) => format!(
+                    "your home does not look how the heat pump is until {}, and keeps the last \
+                     questions to its maker for what you want; what you see is from before",
+                    self.place.hour(until)
+                ),
                 Trouble::NoMoreUntil(until) => format!(
                     "your home has no questions left for the maker of the heat pump until {}; what \
                      you see is from before",
@@ -581,7 +599,9 @@ impl Place {
     fn not_done(&self, trouble: Trouble) -> NotDone {
         match trouble {
             Trouble::NotSignedIn => NotDone::NotSignedIn,
-            Trouble::NoMoreUntil(until) => NotDone::NoMoreUntil(self.hour(until)),
+            Trouble::NoMoreUntil(until) | Trouble::Saving(until) => {
+                NotDone::NoMoreUntil(self.hour(until))
+            }
             Trouble::Away => NotDone::MakerAway,
             Trouble::DeviceAway => NotDone::Away,
             Trouble::Refused => NotDone::NotTaken,
