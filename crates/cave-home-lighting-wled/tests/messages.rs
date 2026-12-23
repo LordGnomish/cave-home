@@ -191,7 +191,9 @@ fn the_state_and_the_device_can_come_alone() -> TestResult {
 fn an_answer_can_be_no_state() {
     let read = |text: &str| Message::read(text.as_bytes());
     assert_eq!(read(r#"{"success":true}"#), Message::Done);
-    assert_eq!(read(r#"{"error":3}"#), Message::Refused);
+    assert_eq!(read(r#"{"error":9}"#), Message::Refused);
+    // It has no memory for an answer at the moment.
+    assert_eq!(read(r#"{"error":3}"#), Message::Busy);
     // A state may carry the last error next to it and is a state all the same.
     let state = r#"{"on":true,"bri":1,"seg":[],"error":4}"#;
     assert!(matches!(read(state), Message::Report(_)));

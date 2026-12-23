@@ -94,7 +94,7 @@ impl Known<'_> {
 
     fn things(&self) -> Vec<Thing> {
         let mut things: Vec<Thing> = self.strip.parts.keys().copied().map(Thing::Part).collect();
-        if !self.is_one() {
+        if self.strip.parts.len() > 1 {
             things.push(Thing::Strip);
         }
         if !self.presets.presets.is_empty() {

@@ -7,12 +7,12 @@
 
 use super::entities::{Known, Thing};
 use super::orders::{Answer, NotDone, Order, Way, Wish};
-use super::way::{Line, NoAnswer, Question, REPORT, ask};
+use super::way::{Again, Line, NoAnswer, Question, REPORT, ask};
 use super::{Address, LOG, Pace, Places};
 use crate::Lang;
 use crate::change::{Change, Target, preset};
 use crate::message::{Info, Message, Names, Presets, Report, Strip};
-use cave_home_hub::{Attributes, Home, NewEntity, Refused};
+use cave_home_hub::{Attributes, Home, NewEntity, OwnEntity, Refused};
 use futures::future::BoxFuture;
 use hyper::body::Bytes;
 use std::collections::{BTreeMap, VecDeque};
@@ -31,6 +31,10 @@ const PRESETS: usize = 1024 * 1024;
 
 /// A connection that lasted this long was a good one.
 const GOOD: Duration = Duration::from_secs(60);
+
+/// After so many messages on the line, one behind the other, it is the turn of
+/// whatever else there is to do. A strip says something about once a second.
+const IN_A_ROW: usize = 8;
 
 /// The strip at one address.
 pub struct Device {
@@ -54,7 +58,7 @@ struct Work {
     entities: BTreeMap<Thing, Entity>,
     waiting: VecDeque<Waiting>,
     /// The question the strip is thinking about.
-    asked: Option<BoxFuture<'static, (Errand, Result<Bytes, NoAnswer>)>>,
+    asked: Option<Asked>,
     line: LineTo,
     line_pause: Duration,
     /// Whether the strip has answered the last time.
@@ -82,7 +86,7 @@ struct Lesson<T> {
 
 /// An entity of the strip in the home.
 struct Entity {
-    id: String,
+    own: OwnEntity,
     added: NewEntity,
     /// What the home shows of it, `None` while it is not available.
     shown: Option<(String, Attributes)>,
@@ -100,6 +104,12 @@ struct Waiting {
 enum Task {
     Change(Change),
     Preset(u8),
+}
+
+/// A question that is on its way.
+struct Asked {
+    errand: Errand,
+    answer: BoxFuture<'static, Result<Bytes, NoAnswer>>,
 }
 
 /// What a question is about.
@@ -129,6 +139,7 @@ enum LineTo {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trouble {
     Silent,
+    Busy,
     Strange,
     /// It is in the home by another address.
     Twice,
@@ -137,7 +148,7 @@ enum Trouble {
 enum Event {
     Opened(Option<Box<Line>>),
     Said(Option<Bytes>),
-    Answered(Errand, Result<Bytes, NoAnswer>),
+    Answered(Result<Bytes, NoAnswer>),
     Wanted(Order),
     Time,
 }
@@ -159,6 +170,13 @@ impl<T: Default> Lesson<T> {
             self.version = Some(version);
             self.at = Some(now);
         }
+    }
+
+    /// Since when it is to be asked for, if it is. What was never asked for comes
+    /// before what may hang once more.
+    fn is_due(&self, now: Instant) -> Option<(bool, Instant)> {
+        let since = self.at.filter(|at| *at <= now)?;
+        Some((self.is_tried, since))
     }
 
     /// The answer is there. Without one of use it is asked again, later each
@@ -220,19 +238,30 @@ impl Work {
     /// Everything the strip and the home want of each other. It ends when the
     /// home has stopped.
     async fn go_on(&mut self, wishes: &mut mpsc::Receiver<Order>) -> Refused {
+        let mut in_a_row = 0;
         loop {
             self.look_after_line(Instant::now()).await;
             self.ask_next(Instant::now());
             let wake = self.next_moment();
-            // In this order: what the strip has said before it answered is
-            // older than the answer.
-            let event = tokio::select! {
-                biased;
-                event = heard(&mut self.line) => event,
-                event = answered(&mut self.asked) => event,
-                Some(order) = wishes.recv() => Event::Wanted(order),
-                () = until(wake) => Event::Time,
+            let mut is_their_turn = false;
+            let said = heard(&mut self.line);
+            let others = async {
+                is_their_turn = true;
+                tokio::select! {
+                    biased;
+                    event = answered(&mut self.asked) => event,
+                    Some(order) = wishes.recv() => Event::Wanted(order),
+                    () = until(wake) => Event::Time,
+                }
             };
+            let event = if in_a_row < IN_A_ROW {
+                // What the strip has said before it answered is older than the
+                // answer.
+                tokio::select! { biased; event = said => event, event = others => event }
+            } else {
+                tokio::select! { biased; event = others => event, event = said => event }
+            };
+            in_a_row = if is_their_turn { 0 } else { in_a_row + 1 };
             let now = Instant::now();
             let done = match event {
                 Event::Opened(line) => {
@@ -240,12 +269,13 @@ impl Work {
                     Ok(())
                 }
                 Event::Said(said) => self.said(said, now),
-                Event::Answered(errand, answer) => {
-                    self.asked = None;
-                    self.answered(errand, answer, now)
-                }
+                Event::Answered(answer) => match self.asked.take() {
+                    Some(asked) => self.answered(asked.errand, answer, now),
+                    None => Ok(()),
+                },
                 Event::Wanted(order) => {
                     self.take(order);
+                    self.make_way(now);
                     Ok(())
                 }
                 Event::Time => Ok(()),
@@ -261,36 +291,78 @@ impl Work {
         if self.asked.is_some() {
             return;
         }
-        let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
-        let (errand, path, body, limit) = if let Some((answers, body)) = self.next_order() {
-            let errand = Errand::Order(answers);
-            (errand, "/json/state", Some(body), REPORT)
-        } else if is_due(self.look_at) {
-            self.look_at = None;
-            (Errand::Look, "/json/si", None, REPORT)
-        } else if self.in_doubt {
-            return;
-        } else if is_due(self.effects.at) {
-            (Errand::Effects, "/json/eff", None, NAMES)
-        } else if is_due(self.palettes.at) {
-            (Errand::Palettes, "/json/pal", None, NAMES)
-        } else if is_due(self.presets.at) {
-            (Errand::Presets, "/presets.json", None, PRESETS)
-        } else {
-            return;
-        };
         let answer = self.device.pace.answer;
-        let question = Question {
-            path,
-            body,
-            limit,
-            // The file with the presets is large for a small computer.
-            within: if limit == PRESETS { answer * 3 } else { answer },
+        let next = if let Some((answers, body, again)) = self.next_order() {
+            let question = Question {
+                path: "/json/state",
+                body: Some(body.into()),
+                limit: REPORT,
+                within: answer,
+                again,
+            };
+            Some((Errand::Order(answers), question))
+        } else if self.look_at.is_some_and(|at| at <= now) {
+            self.look_at = None;
+            let question = Question {
+                path: "/json/si",
+                body: None,
+                limit: REPORT,
+                within: answer,
+                again: Again::Lost,
+            };
+            Some((Errand::Look, question))
+        } else {
+            self.next_list(now)
         };
         let address = self.device.address.clone();
-        self.asked = Some(Box::pin(
-            async move { (errand, ask(address, question).await) },
-        ));
+        self.asked = next.map(|(errand, question)| Asked {
+            errand,
+            answer: Box::pin(ask(address, question)),
+        });
+    }
+
+    /// The list the strip is to be asked for, unless there is a doubt that it is
+    /// there.
+    fn next_list(&self, now: Instant) -> Option<(Errand, Question)> {
+        let answer = self.device.pace.answer;
+        let effects = ("/json/eff", NAMES, answer);
+        let palettes = ("/json/pal", NAMES, answer);
+        // It is large for a small computer.
+        let presets = ("/presets.json", PRESETS, answer * 3);
+        let lists = [
+            (self.effects.is_due(now), Errand::Effects, effects),
+            (self.palettes.is_due(now), Errand::Palettes, palettes),
+            (self.presets.is_due(now), Errand::Presets, presets),
+        ];
+        let due = lists.into_iter().filter(|(since, ..)| since.is_some());
+        let first = due.min_by_key(|(since, ..)| *since);
+        let (_, errand, (path, limit, within)) = first.filter(|_| !self.in_doubt)?;
+        let question = Question {
+            path,
+            body: None,
+            limit,
+            within,
+            // It is asked for later, and nobody waits for it.
+            again: Again::Never,
+        };
+        Some((errand, question))
+    }
+
+    /// Somebody wants something: a question of the home is given up for that, and
+    /// comes again behind it. The answer to a command says how the strip is, too.
+    fn make_way(&mut self, now: Instant) {
+        if self.waiting.is_empty() || self.in_doubt {
+            return;
+        }
+        let at = match self.asked.as_ref().map(|asked| &asked.errand) {
+            None | Some(Errand::Order(_)) => return,
+            Some(Errand::Look) => &mut self.look_at,
+            Some(Errand::Effects) => &mut self.effects.at,
+            Some(Errand::Palettes) => &mut self.palettes.at,
+            Some(Errand::Presets) => &mut self.presets.at,
+        };
+        *at = Some(now);
+        self.asked = None;
     }
 
     /// When there is something to do without anybody saying anything.
@@ -421,7 +493,10 @@ impl Work {
                 *report
             }
             Ok(_) | Err(NoAnswer::Strange) => return self.is_away(Trouble::Strange, now),
-            Err(NoAnswer::Silence) => return self.is_away(Trouble::Silent, now),
+            Err(NoAnswer::Busy) => return self.is_away(Trouble::Busy, now),
+            Err(NoAnswer::Nobody | NoAnswer::Silence) => {
+                return self.is_away(Trouble::Silent, now);
+            }
         };
         self.in_doubt = false;
         self.is_here = true;
@@ -449,6 +524,7 @@ impl Work {
             {
                 // Another strip has this address now.
                 self.leave()?;
+                self.entities.clear();
             }
             if !self.device.places.take(&info.mac, self.device.place) {
                 return self.goes(Trouble::Twice, now);
@@ -458,7 +534,14 @@ impl Work {
             let presets = format!("{:?}", info.presets_changed);
             self.presets.is_now(presets, now);
         }
-        self.seen = report.info.or(known_info).zip(report.strip.or(known_strip));
+        let strip = match (report.strip, known_strip) {
+            (Some(strip), Some(known)) if !strip.names_parts => Some(Strip {
+                parts: known.parts,
+                ..strip
+            }),
+            (strip, known) => strip.or(known),
+        };
+        self.seen = report.info.or(known_info).zip(strip);
         self.show()
     }
 
@@ -489,18 +572,19 @@ impl Work {
             };
             let before = self.entities.remove(&thing);
             let mut entity = match before {
-                Some(before) if before.added == entity => before,
+                Some(before) if before.added == entity || before.is_removed() => before,
                 before => Entity {
-                    id: device.add(&entity, &way)?,
+                    own: device.add(&entity, &way)?,
                     added: entity,
                     shown: before.and_then(|before| before.shown),
                 },
             };
             let state = known.state(thing);
             if let Some((state, attributes)) = state.as_ref().filter(|_| entity.shown != state) {
-                let attributes = attributes.clone();
-                device.home.report(&entity.id, state, attributes)?;
-                device.places.add(&entity.id, way);
+                unless_stopped(entity.own.report(state, attributes.clone()))?;
+                if let Some(id) = entity.own.id() {
+                    device.places.add(&id, way);
+                }
             }
             entity.shown = state;
             self.entities.insert(thing, entity);
@@ -528,6 +612,11 @@ impl Work {
                     target: LOG,
                     "the light strip at {address} does not answer — check that it has power, and \
                      that this is still its address"
+                ),
+                Trouble::Busy => tracing::warn!(
+                    target: LOG,
+                    "the light strip at {address} is too busy to answer — if that does not end by \
+                     itself, take its power for a moment"
                 ),
                 Trouble::Strange => tracing::warn!(
                     target: LOG,
@@ -558,10 +647,11 @@ impl Work {
         self.effects.start_over();
         self.palettes.start_over();
         self.presets.start_over();
+        let mut entities = self.entities.values_mut();
+        let hidden = entities.try_for_each(|entity| entity.hide(&self.device));
         // They are added again when it is back: it can be in the home by
         // another address in the meantime.
-        let mut entities = std::mem::take(&mut self.entities).into_values();
-        let hidden = entities.try_for_each(|mut entity| entity.hide(&self.device));
+        self.entities.retain(|_, entity| entity.is_removed());
         // Only now the other address may have it.
         self.device.places.give_up(self.device.place);
         hidden
@@ -603,7 +693,9 @@ impl Work {
                 (Task::Change(later), Task::Change(change)) => {
                     earlier.thing == thing && later.covers(change)
                 }
-                (Task::Preset(_), Task::Preset(_)) => true,
+                // What is saved can be a part of a look, or a command that does
+                // something else the second time
+                // (<https://kno.wled.ge/features/presets/#how-to-use>).
                 _ => false,
             };
             if is_covered {
@@ -620,8 +712,9 @@ impl Work {
         });
     }
 
-    /// The next thing the strip is to do, for those who wait for it.
-    fn next_order(&mut self) -> Option<(Vec<oneshot::Sender<Answer>>, String)> {
+    /// The next thing the strip is to do, for those who wait for it, and when it
+    /// may be told once more.
+    fn next_order(&mut self) -> Option<(Vec<oneshot::Sender<Answer>>, String, Again)> {
         if self.in_doubt {
             return None;
         }
@@ -633,6 +726,10 @@ impl Work {
                 continue;
             }
             let is_one = strip.parts.len() == 1;
+            let again = match waiting.task {
+                Task::Preset(_) => Again::Unheard,
+                Task::Change(_) => Again::Lost,
+            };
             let body = match (waiting.task, waiting.thing) {
                 (Task::Preset(id), _) => preset(id),
                 (Task::Change(_), Thing::Part(id)) if !strip.parts.contains_key(&id) => {
@@ -642,7 +739,7 @@ impl Work {
                 (Task::Change(change), Thing::Part(id)) => change.body(Target::Part(id), is_one),
                 (Task::Change(change), _) => change.body(Target::Strip, is_one),
             };
-            return Some((waiting.answers, body.to_string()));
+            return Some((waiting.answers, body.to_string(), again));
         }
         None
     }
@@ -663,7 +760,8 @@ impl Work {
                 let said = match other {
                     Ok(Message::Done) => Ok(()),
                     Ok(_) | Err(NoAnswer::Strange) => Err(NotDone::NotTaken),
-                    Err(NoAnswer::Silence) => {
+                    Err(NoAnswer::Busy) => Err(NotDone::Busy),
+                    Err(NoAnswer::Nobody | NoAnswer::Silence) => {
                         self.in_doubt = true;
                         Err(NotDone::NoAnswer)
                     }
@@ -677,12 +775,12 @@ impl Work {
 }
 
 impl Device {
-    fn add(&self, entity: &NewEntity, way: &Way) -> Result<String, Refused> {
+    fn add(&self, entity: &NewEntity, way: &Way) -> Result<OwnEntity, Refused> {
         // The home has no service for a choice; that of the adapter goes
         // there by itself.
         let is_light = matches!(way.thing, Thing::Strip | Thing::Part(_));
         let control = is_light.then(|| Arc::new(way.clone()) as _);
-        self.home.add_entity(entity.clone(), control)
+        self.home.add(entity.clone(), control)
     }
 }
 
@@ -690,10 +788,27 @@ impl Entity {
     /// Have it in the home as something that is not there.
     fn hide(&mut self, device: &Device) -> Result<(), Refused> {
         if self.shown.take().is_some() {
-            device.places.remove(&self.id);
-            device.home.set_available(&self.id, false)?;
+            if let Some(id) = self.own.id() {
+                device.places.remove(&id);
+            }
+            unless_stopped(self.own.set_available(false))?;
         }
         Ok(())
+    }
+
+    /// Whether somebody has removed it from the home. It stays away then until
+    /// the home starts again.
+    fn is_removed(&self) -> bool {
+        self.own.id().is_none()
+    }
+}
+
+/// An error only if the home has stopped. Anything else is about one entity that
+/// somebody has removed, and the others stay as they are.
+fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
+    match told {
+        Err(Refused::Stopped) => Err(Refused::Stopped),
+        _ => Ok(()),
     }
 }
 
@@ -730,14 +845,9 @@ async fn heard(line: &mut LineTo) -> Event {
 }
 
 /// The answer to the question that is on its way, if there is one.
-async fn answered(
-    asked: &mut Option<BoxFuture<'static, (Errand, Result<Bytes, NoAnswer>)>>,
-) -> Event {
+async fn answered(asked: &mut Option<Asked>) -> Event {
     match asked {
-        Some(asked) => {
-            let (errand, answer) = asked.await;
-            Event::Answered(errand, answer)
-        }
+        Some(asked) => Event::Answered((&mut asked.answer).await),
         None => pending().await,
     }
 }

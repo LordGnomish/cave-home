@@ -18,6 +18,8 @@ pub enum NotDone {
     NoAnswer,
     #[error("it did not take the command — try it again")]
     NotTaken,
+    #[error("it has no time at the moment — try it again")]
+    Busy,
     #[error("it cannot do that")]
     CannotDoThat,
     #[error("this part of the light strip is not there any more")]

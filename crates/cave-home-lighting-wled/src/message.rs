@@ -27,6 +27,10 @@ const LONGEST: usize = 64;
 /// The names a device has for effects it does not have.
 const NOT_THERE: [&str; 2] = ["RSVD", "-"];
 
+/// The error of a device that has no memory left for an answer at the moment
+/// (<https://kno.wled.ge/interfaces/websocket/#sending-commands>).
+const NO_TIME: u64 = 3;
+
 /// An answer of a device, or something it says by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -36,6 +40,8 @@ pub enum Message {
     Done,
     /// It has not.
     Refused,
+    /// It has not, and will a moment later.
+    Busy,
     /// Nothing that means anything here.
     Unknown,
 }
@@ -59,6 +65,9 @@ pub struct Strip {
     pub playlist: Option<u8>,
     /// Its parts, which WLED calls segments, by their numbers.
     pub parts: BTreeMap<u8, Part>,
+    /// Whether it has said which parts it has. If it has not, `parts` is empty
+    /// and says nothing.
+    pub names_parts: bool,
 }
 
 /// How a part of a strip is.
@@ -140,8 +149,12 @@ impl Message {
             Self::Report(Box::new(Report { strip, info }))
         } else if fields.get("success") == Some(&Value::Bool(true)) {
             Self::Done
-        } else if fields.contains_key("error") {
-            Self::Refused
+        } else if let Some(error) = fields.get("error") {
+            if error.as_u64() == Some(NO_TIME) {
+                Self::Busy
+            } else {
+                Self::Refused
+            }
         } else {
             Self::Unknown
         }
@@ -173,6 +186,7 @@ impl Strip {
             preset: id("ps"),
             playlist: id("pl"),
             parts: read,
+            names_parts: fields.contains_key("seg"),
         })
     }
 }
@@ -388,11 +402,22 @@ impl Presets {
 /// `value` as one short line, without characters that are no text. `None` if
 /// nothing is left.
 fn line(value: &Value) -> Option<String> {
-    let text = value.as_str()?.replace(char::is_control, " ");
+    let text = value.as_str()?.replace(turns_text, "");
+    let text = text.replace(char::is_control, " ");
     let words: Vec<&str> = text.split_whitespace().collect();
     let line: String = words.join(" ").chars().take(LONGEST).collect();
     let line = line.trim_end();
     (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// Whether `mark` cannot be seen and says in which direction the text behind it
+/// runs, also behind the end of a name
+/// (<https://www.unicode.org/reports/tr9/#Directional_Formatting_Characters>).
+fn turns_text(mark: char) -> bool {
+    matches!(
+        mark,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// `number` without what is behind the point, and with the limits of an `u16`.

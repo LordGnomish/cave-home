@@ -111,17 +111,25 @@ async fn a_strip_that_does_not_take_a_command_says_so_to_the_caller() -> TestRes
     let strip = Strip::plug_in(television()).await?;
     let hub = Hub::with(&[&strip])?;
     hub.until_it_is(LIGHT, "on").await?;
-    for says in [
-        Says::Text(200, r#"{"error":3}"#.to_owned()),
-        Says::Text(503, r#"{"error":3}"#.to_owned()),
-        Says::Text(200, "<html>".to_owned()),
-        Says::Text(200, "x".repeat(300_000)),
-        Says::Raw(b"nonsense\r\n\r\n".to_vec()),
-        Says::Raw(b"HTTP/1.1 200 X\r\nContent-Length: 900\r\n\r\n{".to_vec()),
+    let (busy, not_taken) = (
+        "it has no time at the moment",
+        "it did not take the command",
+    );
+    for (says, expected) in [
+        (Says::Text(200, r#"{"error":3}"#.to_owned()), busy),
+        (Says::Text(503, r#"{"error":3}"#.to_owned()), busy),
+        (Says::Text(200, r#"{"error":9}"#.to_owned()), not_taken),
+        (Says::Text(200, "<html>".to_owned()), not_taken),
+        (Says::Text(200, "x".repeat(300_000)), not_taken),
+        (Says::Raw(b"nonsense\r\n\r\n".to_vec()), not_taken),
+        (
+            Says::Raw(b"HTTP/1.1 200 X\r\nContent-Length: 900\r\n\r\n{".to_vec()),
+            not_taken,
+        ),
     ] {
         strip.says("/json/state", says);
         let why = hub.refused("light.turn_off", LIGHT, json!({})).await?;
-        assert!(why.contains("it did not take the command"), "{why}");
+        assert!(why.contains(expected), "{why}");
         assert_eq!(hub.state(LIGHT).as_deref(), Some("on"));
     }
     strip.is_well();
