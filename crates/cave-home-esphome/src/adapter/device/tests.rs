@@ -782,22 +782,18 @@ async fn what_changes_all_the_time_is_shown_once_a_second() -> TestResult {
 async fn the_last_word_before_a_sleep_counts() -> TestResult {
     let mut bench = Bench::new("last-word", None)?;
     let mut plug = bench.plug(true).await?;
-    for number in 0..25 {
-        let is = SwitchStateResponse {
-            key: 1,
-            state: number % 2 == 1 || number > 20,
-            device_id: 0,
-        };
-        say(&mut plug, &is).await?;
-    }
-    let off = SwitchStateResponse {
+    let is = |state| SwitchStateResponse {
         key: 1,
-        ..SwitchStateResponse::default()
+        state,
+        device_id: 0,
     };
-    say(&mut plug, &off).await?;
+    for _ in 0..25 {
+        say(&mut plug, &is(false)).await?;
+    }
+    say(&mut plug, &is(true)).await?;
     say(&mut plug, &DisconnectRequest {}).await?;
     while next(&mut plug).await.is_ok() {}
     drop(bench.attempt().await?);
-    assert_eq!(bench.state().as_deref(), Some("off"));
+    assert_eq!(bench.state().as_deref(), Some("on"));
     bench.end().await
 }
