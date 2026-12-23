@@ -273,7 +273,7 @@ impl Watch {
         if self.follower.is_on() && !std::mem::replace(&mut memory.is_told, true) {
             tracing::warn!(
                 target: "cave_home_automation::triggers",
-                automation = self.follower.name(),
+                automation = %self.follower.name(),
                 %error,
                 "a trigger has no answer and starts nothing until it has one"
             );

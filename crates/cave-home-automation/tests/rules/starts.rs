@@ -160,8 +160,8 @@ async fn rules_that_follow_each_other_come_to_an_end() -> TestResult {
 }
 
 /// A thousand rules in a row, each of which follows the one before, are more
-/// than anybody has. None is lost, and the thread of whoever has pressed the
-/// button does not run out of memory.
+/// than anybody has. None is lost, and they do not use up the stack of the
+/// thread on which somebody has pressed the button.
 #[tokio::test]
 async fn a_long_row_of_rules() -> TestResult {
     let mut home = Home::with(&["chime.ring", "log.line"])?;

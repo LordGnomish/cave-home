@@ -100,7 +100,7 @@ fn assert_one(lines: &[String], reason: &str) {
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line = &lines[0];
     assert!(line.starts_with("WARN a trigger has no answer"), "{line}");
-    assert!(line.contains("automation=\"awning\""), "{line}");
+    assert!(line.contains("automation=awning "), "{line}");
     assert!(line.contains(reason), "{line}");
 }
 
