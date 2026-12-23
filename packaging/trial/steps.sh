@@ -97,6 +97,8 @@ phone() {
 # Where the log says that the page is.
 page() { log | sed -n 's/.*the page of your home is at \(http:[^ ]*\).*/\1/p' | tail -n 1; }
 
+the_page_has_an_address() { [[ $(page) =~ ^http://[0-9.]+:8123$ ]]; }
+
 # What stands in a hidden field of a form: from the page in the standard input.
 token() { grep -o 'name="token" value="[^"]*"' | head -n 1 | cut -d '"' -f 4; }
 
@@ -186,7 +188,7 @@ before_the_restart() {
     said "$family"
     the_network
     where=$(page)
-    [[ $where =~ ^http://[0-9.]+:8123$ ]] || fail "the page is at '$where'"
+    the_page_has_an_address || fail "the page is at '$where'"
     said "$where"
     # Only the page of the home says where its news come from.
     sign_in "$where" wrong-password > /tmp/page
@@ -298,10 +300,13 @@ RULE
     same "$(page)" "http://$(hostname):8123" "the page of a computer without an address"
     [ "$(ip netns exec home curl --silent --output /dev/null --write-out '%{http_code}' http://198.51.100.1:8123/sign-in)" = 200 ] \
         || fail "the page does not open"
+    # The router comes later, and nobody starts the home again.
+    local before
+    before=$(main_process)
     # shellcheck disable=SC2086  # these are several words
     ip route add $way
-    systemctl restart cave-home
-    soon answers
+    soon the_page_has_an_address
+    same "$(main_process)" "$before" "the program"
     the_family_is_at_home
 
     step "Installed twice in a row"

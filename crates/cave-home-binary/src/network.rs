@@ -198,6 +198,37 @@ mod tests {
         Ok(())
     }
 
+    /// A power cut: the computer is there before the router, which then gives
+    /// it an address, and another one a week later.
+    #[test]
+    fn a_home_says_where_it_is_when_that_has_changed() -> TestResult {
+        let place = |own: &[&str]| -> Result<Place, Box<dyn std::error::Error>> {
+            let host = host("0.0.0.0", own)?;
+            Ok(Place { host, port: 8123 })
+        };
+        let (nowhere, first, second) =
+            (place(&[])?, place(&["192.0.2.7"])?, place(&["192.0.2.20"])?);
+        let mut known = Known::new(nowhere.clone());
+        for (now, is_news) in [
+            (&nowhere, false),
+            (&first, true),
+            (&first, false),
+            // The cable is out. Where it was is where it will be again.
+            (&nowhere, false),
+            (&first, false),
+            (&nowhere, false),
+            (&second, true),
+            (&first, true),
+        ] {
+            assert_eq!(known.is_now(now.clone()), is_news, "{now}");
+            if is_news {
+                assert_eq!(known.place(), now);
+            }
+        }
+        assert_eq!(known.place(), &first);
+        Ok(())
+    }
+
     /// On this computer, where no way leads out.
     #[test]
     fn the_system_says_which_address_it_uses() -> TestResult {
