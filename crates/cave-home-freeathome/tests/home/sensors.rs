@@ -92,6 +92,17 @@ async fn sensors_say_what_they_notice() -> TestResult {
             "sensor.bath_window_window_position",
             "unknown",
         ),
+    ] {
+        house.point.says(name, pairing, value)?;
+        house.until_state(id, state).await?;
+    }
+    house.stop().await
+}
+
+#[tokio::test]
+async fn the_weather_and_the_detectors_say_what_they_notice() -> TestResult {
+    let house = House::start().await?;
+    for (name, pairing, value, id, state) in [
         ("Rain", 39, "1", "binary_sensor.rain", "on"),
         (
             "Outside",

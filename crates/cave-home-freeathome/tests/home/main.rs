@@ -6,6 +6,7 @@
 
 mod away;
 mod changes;
+mod client;
 mod commands;
 mod covers;
 mod ending;

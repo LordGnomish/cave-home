@@ -193,181 +193,192 @@ fn look(state: Option<String>, attributes: Value) -> Look {
 /// The things that `channel` of `device` is.
 pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> {
     let name = name(device, channel);
-    let device_spot = spot_of(device);
-    let id = format!("{}_{}", device.serial, channel.id());
-    let info = DeviceInfo {
-        identifiers: vec![(PLATFORM.to_owned(), device.serial.to_string())],
-        manufacturer: Some(MANUFACTURER.to_owned()),
-        name: device.display_name.clone().or_else(|| Some(name.clone())),
-        serial_number: Some(device.serial.to_string()),
-        hw_version: device.model.clone(),
-        ..DeviceInfo::default()
-    };
-    let thing = |domain, unique_id: String, name: String, (state, shown): Look| Thing {
-        domain,
-        unique_id,
+    let maker = Maker {
+        device,
+        channel,
+        language,
+        id: format!("{}_{}", device.serial, channel.id()),
         name,
-        device: info.clone(),
-        device_spot: device_spot.clone(),
-        spot: spot(channel.floor(), channel.room()),
-        target: None,
-        is_available: !device.is_unresponsive,
-        state,
-        attributes: attributes(&shown),
     };
-    let target = Target::new(&device.serial, channel);
-    let main = |domain, look: Look| {
-        vec![Thing {
-            target: Some(target.clone()),
-            ..thing(domain, id.clone(), name.clone(), look)
-        }]
-    };
-    // One of several things a sensor says, if it can say it.
-    let part = |domain, pairing: Pairing, part: Part, look: &dyn Fn(Pairing) -> Look| {
-        channel.output(pairing)?;
-        let unique_id = format!("{id}_{:04x}", pairing.id());
-        let name = part.name(&name, language);
-        Some(thing(domain, unique_id, name, look(pairing)))
-    };
-    let alarm = |pairing, what, class: &str| {
-        part("binary_sensor", pairing, what, &|pairing| {
-            let state = flag(channel, pairing).map(on_off);
-            look(state, json!({ "device_class": class }))
-        })
-    };
-    let measured = |pairing, what, class: &str, unit: &str| {
-        part("sensor", pairing, what, &|pairing| {
-            let state = number(channel, pairing).map(|number| number.to_string());
-            let shown = json!({
-                "device_class": class, "unit_of_measurement": unit, "state_class": "measurement",
-            });
-            look(state, shown)
-        })
-    };
-    let pressed = |name: String, class: &str, types: &[&str]| {
-        let look = (None, json!({ "device_class": class, "event_types": types }));
-        vec![thing("event", id.clone(), name, look)]
-    };
-    let wall_switch =
-        |types: &[&str]| pressed(Part::WallSwitch.name(&name, language), "button", types);
-    match channel.function() {
+    let sensors = match channel.function() {
         Function::SwitchActuator => {
             let state = flag(channel, Pairing::InfoOnOff).map(on_off);
-            main("switch", look(state, json!({ "device_class": "switch" })))
+            let shown = json!({ "device_class": "switch" });
+            return maker.main("switch", look(state, shown));
         }
-        Function::DimmingActuator => main("light", light(channel, false)),
-        Function::ColorTemperatureActuator => main("light", light(channel, true)),
+        Function::DimmingActuator => return maker.main("light", light(channel, false)),
+        Function::ColorTemperatureActuator => return maker.main("light", light(channel, true)),
         Function::ShutterActuator
         | Function::BlindActuator
         | Function::AtticBlindActuator
-        | Function::AwningActuator => main("cover", cover(channel)),
+        | Function::AwningActuator => return maker.main("cover", cover(channel)),
         Function::RoomTemperatureController | Function::RadiatorThermostat => {
-            main("climate", thermostat(channel))
+            return maker.main("climate", thermostat(channel));
         }
         Function::DoorOpener => {
             let state = flag(channel, Pairing::InfoOnOff);
             let state = state.map(|is_open| if is_open { "unlocked" } else { "locked" });
-            main("lock", look(state.map(str::to_owned), json!({})))
+            return maker.main("lock", look(state.map(str::to_owned), json!({})));
         }
-        Function::Trigger => main("button", (None, json!({}))),
-        Function::MovementDetector => [
-            alarm(Pairing::TimedMovement, Part::Motion, "motion"),
-            measured(
-                Pairing::BrightnessLevel,
-                Part::Illuminance,
-                "illuminance",
-                "lx",
-            ),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        Function::WindowDoorSensor => [
-            alarm(Pairing::WindowDoor, Part::Window, "window"),
-            part(
-                "sensor",
-                Pairing::WindowDoorPosition,
-                Part::WindowPosition,
-                &|pairing| {
-                    let state = match said(channel, pairing) {
-                        Some("0") => Some("closed"),
-                        Some("33") => Some("tilted"),
-                        Some("100") => Some("open"),
-                        _ => None,
-                    };
-                    let options = json!({
-                        "device_class": "enum", "options": ["closed", "tilted", "open"],
-                    });
-                    look(state.map(str::to_owned), options)
-                },
-            ),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        Function::BrightnessSensor => [
-            measured(
-                Pairing::BrightnessLevel,
-                Part::Illuminance,
-                "illuminance",
-                "lx",
-            ),
-            alarm(Pairing::BrightnessAlarm, Part::BrightLight, "light"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        Function::RainSensor => alarm(Pairing::RainAlarm, Part::Rain, "moisture")
-            .into_iter()
-            .collect(),
-        Function::TemperatureSensor => [
-            measured(
-                Pairing::OutdoorTemperature,
-                Part::Temperature,
-                "temperature",
-                "°C",
-            ),
-            alarm(Pairing::FrostAlarm, Part::Frost, "cold"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        Function::WindSensor => [
-            measured(Pairing::WindSpeed, Part::WindSpeed, "wind_speed", "m/s"),
-            measured(
-                Pairing::WindForce,
-                Part::WindForce,
-                "wind_speed",
-                "Beaufort",
-            ),
-            alarm(Pairing::WindAlarm, Part::StrongWind, "moving"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        Function::SmokeDetector => alarm(Pairing::FireAlarm, Part::Smoke, "smoke")
-            .into_iter()
-            .collect(),
-        Function::CarbonMonoxideSensor => alarm(
+        Function::Trigger => return maker.main("button", (None, json!({}))),
+        Function::SwitchSensor | Function::StaircaseLightSensor => {
+            return maker.wall_switch(&["on", "off"]);
+        }
+        Function::DimmingSensor => {
+            return maker.wall_switch(&[
+                "on",
+                "off",
+                "longpress_up",
+                "longpress_up_release",
+                "longpress_down",
+                "longpress_down_release",
+            ]);
+        }
+        Function::BlindSensor => {
+            return maker.wall_switch(&["move_up", "move_down", "step_up", "step_down"]);
+        }
+        Function::DoorRinging => return maker.pressed(maker.name.clone(), "doorbell", &["ring"]),
+        // A scene cannot be started from here, and says nothing.
+        Function::Scene => return Vec::new(),
+        Function::MovementDetector => vec![
+            maker.alarm(Pairing::TimedMovement, Part::Motion, "motion"),
+            maker.measured(Pairing::BrightnessLevel, Part::Illuminance, ILLUMINANCE),
+        ],
+        Function::WindowDoorSensor => vec![
+            maker.alarm(Pairing::WindowDoor, Part::Window, "window"),
+            maker.window_position(),
+        ],
+        Function::BrightnessSensor => vec![
+            maker.measured(Pairing::BrightnessLevel, Part::Illuminance, ILLUMINANCE),
+            maker.alarm(Pairing::BrightnessAlarm, Part::BrightLight, "light"),
+        ],
+        Function::RainSensor => vec![maker.alarm(Pairing::RainAlarm, Part::Rain, "moisture")],
+        Function::TemperatureSensor => vec![
+            maker.measured(Pairing::OutdoorTemperature, Part::Temperature, TEMPERATURE),
+            maker.alarm(Pairing::FrostAlarm, Part::Frost, "cold"),
+        ],
+        Function::WindSensor => vec![
+            maker.measured(Pairing::WindSpeed, Part::WindSpeed, WIND_SPEED),
+            maker.measured(Pairing::WindForce, Part::WindForce, WIND_FORCE),
+            maker.alarm(Pairing::WindAlarm, Part::StrongWind, "moving"),
+        ],
+        Function::SmokeDetector => vec![maker.alarm(Pairing::FireAlarm, Part::Smoke, "smoke")],
+        Function::CarbonMonoxideSensor => vec![maker.alarm(
             Pairing::CarbonMonoxideAlarm,
             Part::CarbonMonoxide,
             "carbon_monoxide",
-        )
-        .into_iter()
-        .collect(),
-        Function::SwitchSensor | Function::StaircaseLightSensor => wall_switch(&["on", "off"]),
-        Function::DimmingSensor => wall_switch(&[
-            "on",
-            "off",
-            "longpress_up",
-            "longpress_up_release",
-            "longpress_down",
-            "longpress_down_release",
-        ]),
-        Function::BlindSensor => wall_switch(&["move_up", "move_down", "step_up", "step_down"]),
-        Function::DoorRinging => pressed(name.clone(), "doorbell", &["ring"]),
-        // A scene cannot be started from here, and says nothing.
-        Function::Scene => Vec::new(),
+        )],
+    };
+    sensors.into_iter().flatten().collect()
+}
+
+/// The class and the unit of what a sensor measures.
+type Measure = (&'static str, &'static str);
+
+const ILLUMINANCE: Measure = ("illuminance", "lx");
+const TEMPERATURE: Measure = ("temperature", "°C");
+const WIND_SPEED: Measure = ("wind_speed", "m/s");
+const WIND_FORCE: Measure = ("wind_speed", "Beaufort");
+
+/// Makes the things of one channel.
+struct Maker<'a> {
+    device: &'a Device,
+    channel: &'a Channel,
+    language: Lang,
+    id: String,
+    name: String,
+}
+
+impl Maker<'_> {
+    fn thing(
+        &self,
+        domain: &'static str,
+        unique_id: String,
+        name: String,
+        (state, shown): Look,
+    ) -> Thing {
+        let device = self.device;
+        let called = device.display_name.as_ref().unwrap_or(&self.name);
+        Thing {
+            domain,
+            unique_id,
+            name,
+            device: DeviceInfo {
+                identifiers: vec![(PLATFORM.to_owned(), device.serial.to_string())],
+                manufacturer: Some(MANUFACTURER.to_owned()),
+                name: Some(called.clone()),
+                serial_number: Some(device.serial.to_string()),
+                hw_version: device.model.clone(),
+                ..DeviceInfo::default()
+            },
+            device_spot: spot_of(device),
+            spot: spot(self.channel.floor(), self.channel.room()),
+            target: None,
+            is_available: !device.is_unresponsive,
+            state,
+            attributes: attributes(&shown),
+        }
+    }
+
+    /// The one thing a channel is that takes commands.
+    fn main(&self, domain: &'static str, look: Look) -> Vec<Thing> {
+        let target = Target::new(&self.device.serial, self.channel);
+        vec![Thing {
+            target: Some(target),
+            ..self.thing(domain, self.id.clone(), self.name.clone(), look)
+        }]
+    }
+
+    /// One of several things a sensor says, if it can say it.
+    fn part(
+        &self,
+        domain: &'static str,
+        pairing: Pairing,
+        part: Part,
+        look: Look,
+    ) -> Option<Thing> {
+        self.channel.output(pairing)?;
+        let unique_id = format!("{}_{:04x}", self.id, pairing.id());
+        let name = part.name(&self.name, self.language);
+        Some(self.thing(domain, unique_id, name, look))
+    }
+
+    fn alarm(&self, pairing: Pairing, part: Part, class: &str) -> Option<Thing> {
+        let state = flag(self.channel, pairing).map(on_off);
+        let look = look(state, json!({ "device_class": class }));
+        self.part("binary_sensor", pairing, part, look)
+    }
+
+    fn measured(&self, pairing: Pairing, part: Part, (class, unit): Measure) -> Option<Thing> {
+        let state = number(self.channel, pairing).map(|number| number.to_string());
+        let shown = json!({
+            "device_class": class, "unit_of_measurement": unit, "state_class": "measurement",
+        });
+        self.part("sensor", pairing, part, look(state, shown))
+    }
+
+    fn window_position(&self) -> Option<Thing> {
+        let pairing = Pairing::WindowDoorPosition;
+        let state = match said(self.channel, pairing) {
+            Some("0") => Some("closed"),
+            Some("33") => Some("tilted"),
+            Some("100") => Some("open"),
+            _ => None,
+        };
+        let options = ["closed", "tilted", "open"];
+        let shown = json!({ "device_class": "enum", "options": options });
+        let look = look(state.map(str::to_owned), shown);
+        self.part("sensor", pairing, Part::WindowPosition, look)
+    }
+
+    fn pressed(&self, name: String, class: &str, types: &[&str]) -> Vec<Thing> {
+        let look = (None, json!({ "device_class": class, "event_types": types }));
+        vec![self.thing("event", self.id.clone(), name, look)]
+    }
+
+    fn wall_switch(&self, types: &[&str]) -> Vec<Thing> {
+        let name = Part::WallSwitch.name(&self.name, self.language);
+        self.pressed(name, "button", types)
     }
 }
 

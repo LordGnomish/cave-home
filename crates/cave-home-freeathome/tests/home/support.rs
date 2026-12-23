@@ -107,12 +107,6 @@ impl House {
             folder,
         };
         house.until_it_is(FreeAtHomeStatus::Connected).await?;
-        house
-            .until("the things are there", || {
-                house.free_at_home.status() != FreeAtHomeStatus::Connected
-                    || !house.home.entities().list().is_empty()
-            })
-            .await?;
         Ok(house)
     }
 
@@ -123,7 +117,7 @@ impl House {
     }
 
     /// Wait until `is_so`.
-    pub async fn until(&self, what: &str, is_so: impl Fn() -> bool) -> TestResult {
+    pub async fn until(&self, what: &str, is_so: impl Fn() -> bool + Sync) -> TestResult {
         let waiting = async {
             while !is_so() {
                 tokio::time::sleep(Duration::from_millis(2)).await;
@@ -185,8 +179,8 @@ impl House {
 
     /// The attributes of `id` called `names`.
     pub fn attributes(&self, id: &str, names: &[&str]) -> Value {
-        let named = names.iter();
-        named
+        names
+            .iter()
             .map(|name| ((*name).to_owned(), self.attribute(id, name)))
             .collect::<serde_json::Map<_, _>>()
             .into()

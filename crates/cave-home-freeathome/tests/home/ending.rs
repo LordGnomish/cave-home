@@ -2,8 +2,12 @@
 //! The end, in every order.
 
 use crate::support::{Changes, House, TestResult, quick, within};
+use cave_home_automation::SupportsResponse;
+use cave_home_automation::service::service_handler;
 use cave_home_freeathome::{FreeAtHome, FreeAtHomeStatus};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
@@ -49,6 +53,38 @@ async fn it_ends_when_the_home_stops_first() -> TestResult {
     house.point.says("Kitchen ceiling", 256, "0")?;
     house.until_it_is(FreeAtHomeStatus::Stopped).await?;
     within(house.free_at_home.stop()).await?;
+    Ok(())
+}
+
+/// A service of somebody else stays as it is, during and after.
+#[tokio::test]
+async fn services_of_others_are_left_alone() -> TestResult {
+    let mut house = House::start().await?;
+    house.free_at_home.stop().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    house.home.services().register(
+        "cover",
+        "open_cover",
+        service_handler(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            async { Ok(None) }
+        }),
+        None,
+        SupportsResponse::None,
+    );
+    let config = crate::support::config(&house.point, house.folder.path(), quick());
+    house.free_at_home = FreeAtHome::start(&config, &house.home)?;
+    house.until_state("cover.kitchen_blind", "open").await?;
+    house
+        .call("cover.open_cover", "cover.kitchen_blind", Value::Null)
+        .await?;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(house.point.written(), []);
+    house.free_at_home.stop().await;
+    assert!(house.home.services().has_service("cover", "open_cover"));
+    assert!(!house.home.services().has_service("cover", "close_cover"));
+    within(house.home.stop()).await??;
     Ok(())
 }
 

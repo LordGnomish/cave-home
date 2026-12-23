@@ -87,9 +87,8 @@ fn thermostat(function: &str, name: &str, place: (&str, &str), says: Points<'_>)
     channel(function, name, place, HEAT, says)
 }
 
-/// Everything the access point knows.
-pub fn house() -> Value {
-    let devices = [
+fn lamps_and_blinds() -> Vec<Value> {
+    vec![
         one(dimmer("0012", "Kitchen ceiling", KITCHEN, "1", "80")),
         device(
             "Unit in the cellar",
@@ -120,6 +119,11 @@ pub fn house() -> Value {
         one(blind("0061", "Bedroom shutter", BEDROOM, "100")),
         one(blind("0063", "Terrace awning", GARDEN, "0")),
         one(blind("0062", "Roof window", LANDING, "0")),
+    ]
+}
+
+fn heating_and_sensors() -> Vec<Value> {
+    vec![
         one(thermostat(
             "0023",
             "Living room heating",
@@ -196,6 +200,11 @@ pub fn house() -> Value {
                 ),
             ],
         ),
+    ]
+}
+
+fn doors_and_walls() -> Vec<Value> {
+    vec![
         one(channel(
             "001a",
             "Front door",
@@ -241,7 +250,12 @@ pub fn house() -> Value {
         one(channel("1000", "Landing switch", LANDING, &[], &[(1, "1")])),
         one(dimmer("0012", "Çalışma lambası 💡", LANDING, "0", "0")),
         one(channel("7777", "Something new", HALL, &[], &[(9999, "1")])),
-    ];
+    ]
+}
+
+/// Everything the access point knows.
+pub fn house() -> Value {
+    let devices = [lamps_and_blinds(), heating_and_sensors(), doors_and_walls()].concat();
     let devices: Map<_, _> = (1..).map(serial).zip(devices).collect();
     json!({
         UUID: {

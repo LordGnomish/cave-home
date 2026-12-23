@@ -359,7 +359,10 @@ impl Events {
                 Ok(Some(frame)) => {
                     self.heard_at = Instant::now();
                     match frame.map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))? {
-                        Message::Text(text) => return parse_ws_frame(&text).map(Some),
+                        Message::Text(text) => {
+                            let unreadable = |_| vec![FreeAtHomeEvent::Unreadable];
+                            return Ok(Some(parse_ws_frame(&text).unwrap_or_else(unreadable)));
+                        }
                         Message::Close(_) => return Ok(None),
                         _ => {}
                     }

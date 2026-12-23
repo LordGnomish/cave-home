@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Wall switches and the door bell: events, each of them once.
 
-use crate::point::AccessPoint;
+use crate::point::{AccessPoint, Line};
 use crate::support::{Changes, House, TestResult, quick};
 use cave_home_freeathome::FreeAtHomeStatus;
 use serde_json::{Value, json};
@@ -92,7 +92,7 @@ async fn the_end_of_the_ringing_is_no_ringing() -> TestResult {
 #[tokio::test]
 async fn what_is_only_repeated_is_no_press() -> TestResult {
     let point = AccessPoint::start().await?;
-    point.behave(|manners| manners.repeats = true);
+    point.behave(|manners| manners.line = Line::Repeats);
     let mut house = House::with(point, quick()).await?;
     house.until_heard().await?;
     let id = "event.landing_switch_wall_switch";

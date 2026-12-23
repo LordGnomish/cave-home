@@ -78,6 +78,9 @@ pub enum FreeAtHomeEvent {
     /// Something about a device is new besides its values: its name, its room,
     /// whether it answers.
     DeviceChanged(DeviceSerial),
+    /// It has said something that nobody understands. Whoever wants to be sure
+    /// asks for the configuration.
+    Unreadable,
 }
 
 impl FreeAtHomeEvent {

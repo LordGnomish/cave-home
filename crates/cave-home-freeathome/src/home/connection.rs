@@ -22,10 +22,11 @@ use crate::tls::{AccessPointCertificate, Fingerprint};
 use cave_home_free_home::{ChannelId, DatapointId, DeviceSerial, SysAp};
 use cave_home_hub::{Home, Refused};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
@@ -197,7 +198,7 @@ fn address(update: &DatapointUpdate) -> Address {
 /// What has been said while an answer is on its way.
 #[derive(Default)]
 struct Since {
-    values: Vec<DatapointUpdate>,
+    values: HashMap<Address, DatapointUpdate>,
     removed: HashSet<String>,
 }
 
@@ -206,10 +207,7 @@ impl Since {
         for event in events {
             match event {
                 FreeAtHomeEvent::DatapointUpdate(update) => {
-                    let address = address(update);
-                    self.values
-                        .retain(|before| self::address(before) != address);
-                    self.values.push(update.clone());
+                    self.values.insert(address(update), update.clone());
                 }
                 FreeAtHomeEvent::DeviceRemoved(serial) => {
                     self.removed.insert(serial.to_string());
@@ -217,6 +215,7 @@ impl Since {
                 FreeAtHomeEvent::DeviceAdded(serial) | FreeAtHomeEvent::DeviceChanged(serial) => {
                     self.removed.remove(serial.as_str());
                 }
+                FreeAtHomeEvent::Unreadable => {}
             }
         }
     }
@@ -226,7 +225,7 @@ impl Since {
         house
             .devices
             .retain(|device| !self.removed.contains(device.serial.as_str()));
-        for update in self.values {
+        for update in self.values.into_values() {
             let (channel, point) = (update.channel(), update.datapoint());
             house.set_value(update.serial(), channel, point, update.value());
         }
@@ -296,11 +295,10 @@ impl Connection {
             heard: HashSet::new(),
         };
         let house = Self::first_look(&client, &mut events, &mut repeats).await?;
-        self.take(house).await?;
+        let mut looked_at = Instant::now();
+        let mut look_at = looked_at + self.take(house).await?;
         self.has_looked = true;
 
-        let mut looked_at = Instant::now();
-        let mut look_at = self.next_look(looked_at)?;
         let mut look: Option<(Look, Since)> = None;
         loop {
             tokio::select! {
@@ -326,8 +324,8 @@ impl Connection {
                     let since = look.take().map(|(_, since)| since).unwrap_or_default();
                     let mut house = house?;
                     since.onto(&mut house);
-                    self.take(house).await?;
-                    look_at = look_at.min(self.next_look(looked_at)?);
+                    let after = self.take(house).await?;
+                    look_at = look_at.min(looked_at + after);
                 }
                 () = link.troubled.notified() => {
                     look_at = look_at.min(soon(looked_at, &pace));
@@ -364,29 +362,11 @@ impl Connection {
         }
     }
 
-    /// When somebody has to look again, `looked_at` having been the last time.
-    fn next_look(&mut self, looked_at: Instant) -> Result<Instant, Refused> {
-        let pace = self.config.pace;
-        let is_missing = self.show()?;
-        let after = if is_missing {
-            pace.patience
-        } else {
-            pace.look_again
-        };
-        Ok(looked_at + after)
-    }
-
     /// This is what the access point knows. It has taken the name and the
-    /// password, so it is the one of this home.
-    async fn take(&mut self, house: SysAp) -> Result<(), End> {
-        self.house = Some(house);
+    /// password, so it is the one of this home. Returns after how long
+    /// somebody has to look again.
+    async fn take(&mut self, house: SysAp) -> Result<Duration, End> {
         self.shared.link.is_up(true);
-        self.shared.client.metrics().set_connected(true);
-        let before =
-            std::mem::replace(&mut *self.shared.status.lock(), FreeAtHomeStatus::Connected);
-        if before != FreeAtHomeStatus::Connected {
-            tracing::info!(target: LOG, "connected to free@home");
-        }
         if let Some(first) = self.shared.client.certificate().settle() {
             self.to_remember = Some(first);
         }
@@ -403,7 +383,20 @@ impl Connection {
                 ),
             }
         }
-        Ok(())
+        self.house = Some(house);
+        let is_missing = self.show()?;
+        self.shared.client.metrics().set_connected(true);
+        let before =
+            std::mem::replace(&mut *self.shared.status.lock(), FreeAtHomeStatus::Connected);
+        if before != FreeAtHomeStatus::Connected {
+            tracing::info!(target: LOG, "connected to free@home");
+        }
+        let pace = self.config.pace;
+        Ok(if is_missing {
+            pace.patience
+        } else {
+            pace.look_again
+        })
     }
 
     /// Have the home show everything. Returns whether something is missing.
@@ -451,7 +444,9 @@ impl Connection {
                     }
                     changed.insert((serial.to_string(), channel), serial.clone());
                 }
-                FreeAtHomeEvent::DeviceAdded(_) | FreeAtHomeEvent::DeviceChanged(_) => look = true,
+                FreeAtHomeEvent::DeviceAdded(_)
+                | FreeAtHomeEvent::DeviceChanged(_)
+                | FreeAtHomeEvent::Unreadable => look = true,
                 FreeAtHomeEvent::DeviceRemoved(serial) => {
                     house.devices.retain(|device| device.serial != *serial);
                     self.shown.remove(serial)?;
@@ -507,7 +502,7 @@ impl Connection {
         self.shown.nothing_is_known()
     }
 
-    fn end(&mut self) {
+    fn end(&self) {
         self.shared.link.is_up(false);
         self.shared.client.metrics().set_connected(false);
         // A home that has stopped says so, and shows nothing any more.

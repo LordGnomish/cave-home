@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the services of the home ask, and what becomes of it.
 
-use crate::point::Obeys;
+use crate::point::{Line, Obeys};
 use crate::support::{Changes, House, TestResult, within};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -239,7 +239,7 @@ async fn a_command_without_an_answer_ends() -> TestResult {
 #[tokio::test]
 async fn a_connection_that_was_closed_is_made_again() -> TestResult {
     let house = House::start().await?;
-    house.point.behave(|manners| manners.hangs_up = true);
+    house.point.behave(|manners| manners.line = Line::HangsUp);
     for _ in 0..10 {
         house
             .call("switch.toggle", "switch.bath_fan", Value::Null)

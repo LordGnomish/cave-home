@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A connection that is lost, and an access point that starts again.
 
-use crate::point::AccessPoint;
+use crate::point::{AccessPoint, Line};
 use crate::support::{Changes, House, TestResult, quick, within};
 use cave_home_freeathome::{FreeAtHomeStatus, Pace};
 use serde_json::{Value, json};
@@ -113,7 +113,7 @@ async fn silence_is_noticed() -> TestResult {
     // Quiet is not dead: it answers when it is asked.
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(house.point.looks(), 1);
-    house.point.behave(|manners| manners.deaf = true);
+    house.point.behave(|manners| manners.line = Line::Deaf);
     house.point.says("Bath fan", 256, "1")?;
     house
         .until("the connection is made again", || house.point.looks() >= 2)

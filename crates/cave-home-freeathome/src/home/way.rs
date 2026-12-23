@@ -228,7 +228,7 @@ impl Way {
         if let Some(answer) = wire.1.as_ref().filter(|_| wire.0 >= number) {
             return answer.clone();
         }
-        let (newest, wanted) = lane.newest.lock().clone();
+        let (newest, wanted) = *lane.newest.lock();
         let (pairing, value) = wanted.ok_or(ControlError::NotSupported)?;
         let answer = self.write(pairing, &value, true).await;
         *wire = (newest, Some(answer.clone()));

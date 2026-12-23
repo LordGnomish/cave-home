@@ -41,12 +41,20 @@ pub struct Manners {
     pub slow_command: Duration,
     /// What it does with commands.
     pub obeys: Obeys,
+    /// What it does with connections.
+    pub line: Line,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Line {
+    #[default]
+    Usual,
     /// It says everything it knows when somebody opens the WebSocket.
-    pub repeats: bool,
+    Repeats,
     /// It ends each connection after one answer without saying so.
-    pub hangs_up: bool,
+    HangsUp,
     /// It reads nothing on the WebSocket any more, and says nothing.
-    pub deaf: bool,
+    Deaf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -294,7 +302,7 @@ impl Inner {
             socket.write_all(head.as_bytes()).await.ok()?;
             socket.write_all(body.as_bytes()).await.ok()?;
             socket.flush().await.ok()?;
-            if self.manners.lock().hangs_up {
+            if self.line() == Line::HangsUp {
                 return None;
             }
         }
@@ -310,13 +318,13 @@ impl Inner {
         );
         socket.write_all(head.as_bytes()).await.ok()?;
         let mut socket = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
-        if self.manners.lock().repeats {
+        if self.line() == Line::Repeats {
             for message in self.everything() {
                 socket.send(Message::Text(message)).await.ok()?;
             }
         }
         loop {
-            if self.manners.lock().deaf {
+            if self.line() == Line::Deaf {
                 std::future::pending::<()>().await;
             }
             tokio::select! {
@@ -325,16 +333,20 @@ impl Inner {
                     // Whoever listens may only listen, and ping.
                     match frame?.ok()? {
                         Message::Ping(_) | Message::Close(_) => {}
-                        other => panic!("{other:?}"),
+                        _ => return None,
                     }
                 }
             }
         }
     }
 
+    fn line(&self) -> Line {
+        self.manners.lock().line
+    }
+
     /// One message for each output there is, with the value it has.
     fn everything(&self) -> Vec<String> {
-        let house = self.house.lock();
+        let house = self.house.lock().clone();
         let mut messages = Vec::new();
         for (serial, device) in house[UUID]["devices"].as_object().into_iter().flatten() {
             for (id, channel) in device["channels"].as_object().into_iter().flatten() {
@@ -358,6 +370,24 @@ impl Inner {
                 tokio::time::sleep(manners.slow).await;
                 manners.configuration.unwrap_or((200, known))
             }
+            ("GET", "devicelist") => {
+                let house = self.house.lock().clone();
+                let devices = house[UUID]["devices"].as_object().into_iter().flatten();
+                let serials: Vec<_> = devices.map(|(serial, _)| serial).collect();
+                (200, json!({ UUID: serials }).to_string())
+            }
+            ("GET", path) if path.starts_with("datapoint/") => {
+                let address = path.rsplit('/').next().unwrap_or_default();
+                let house = self.house.lock().clone();
+                let mut parts = address.split('.');
+                let mut part = || parts.next().unwrap_or_default().to_owned();
+                let channel = &house[UUID]["devices"][part()]["channels"][part()];
+                let point = part();
+                let value = channel["outputs"].get(&point);
+                let value = value.or_else(|| channel["inputs"].get(&point));
+                let values = [value.map(|point| &point["value"])];
+                (200, json!({ UUID: { "values": values } }).to_string())
+            }
             ("PUT", path) => {
                 let address = path.strip_prefix(&format!("datapoint/{UUID}/"));
                 let Some(address) = address.filter(|address| !address.contains('/')) else {
@@ -371,7 +401,7 @@ impl Inner {
 
     async fn command(&self, address: &str, value: &str, manners: &Manners) -> (u16, String) {
         let found = {
-            let house = self.house.lock();
+            let house = self.house.lock().clone();
             let mut parts = address.split('.');
             let mut part = || parts.next().unwrap_or_default().to_owned();
             let channel = &house[UUID]["devices"][part()]["channels"][part()];

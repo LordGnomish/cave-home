@@ -52,10 +52,12 @@ async fn an_answer_that_is_none_changes_nothing() -> TestResult {
     house.stop().await
 }
 
-/// A message that nobody understands ends the connection, which is made again.
+/// Somebody looks at everything when a message is not understood, and the
+/// connection stays.
 #[tokio::test]
 async fn a_message_that_is_none_does_no_harm() -> TestResult {
     let house = House::start().await?;
+    let listening = house.point.signed().len();
     for text in [
         "nonsense".to_owned(),
         "[]".to_owned(),
@@ -63,24 +65,28 @@ async fn a_message_that_is_none_does_no_harm() -> TestResult {
         json!({ UUID: { "datapoints": ["?"], "devicesAdded": 1, "devices": [] } }).to_string(),
         json!({ UUID: { "datapoints": { "ABB7F5000001/ch0000/odp0000/x": "0" } } }).to_string(),
         json!({ UUID: { "datapoints": { "ABB7F5000001/ch0000/odp00ff": "0" } } }).to_string(),
-        "x".repeat(3 << 20),
     ] {
         house.point.send(&text);
     }
     house
-        .until("somebody listens", || house.point.listeners() == 1)
+        .until("somebody looks", || house.point.looks() == 2)
         .await?;
-    house.until_state("light.kitchen_ceiling", "on").await?;
+    house.until_heard().await?;
+    assert_eq!(house.state("light.kitchen_ceiling"), "on");
+    assert_eq!(house.point.signed().len(), listening + 1);
+    house.stop().await
+}
+
+/// A message without an end is not read to its end.
+#[tokio::test]
+async fn a_message_that_is_too_long_ends_the_connection() -> TestResult {
+    let house = House::start().await?;
+    house.point.send(&"x".repeat(3 << 20));
     house
-        .point
-        .changes(|house| json!({ "devices": house["devices"] }));
-    house.point.is_silently("Kitchen ceiling", 256, "0")?;
-    house
-        .until("the home follows", || {
-            let _ = house.point.says("Kitchen ceiling", 256, "0");
-            house.state("light.kitchen_ceiling") == "off"
-        })
+        .until("the connection is made again", || house.point.looks() == 2)
         .await?;
+    house.until_heard().await?;
+    assert_eq!(house.state("light.kitchen_ceiling"), "on");
     house.stop().await
 }
 
