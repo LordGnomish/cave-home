@@ -137,8 +137,10 @@ pub const DEFAULT_MAX_STORED_SESSIONS: usize = 1000;
 /// 1500 messages.
 pub const DEFAULT_MAX_STORED_BYTES: usize = 256 * 1024 * 1024;
 
-/// What the broker keeps in its sessions at most
-/// ([`Broker::set_session_limits`](crate::broker::Broker::set_session_limits)).
+/// What the broker keeps in its sessions at most.
+///
+/// It is told with
+/// [`Broker::set_session_limits`](crate::broker::Broker::set_session_limits).
 /// The first four limits are for each client, and the last two for all clients
 /// together that are away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,8 +205,10 @@ pub const DEFAULT_MAX_RETAINED_MESSAGES: usize = DEFAULT_MAX_WAITING_MESSAGES;
 /// room for the last picture of a camera.
 pub const DEFAULT_MAX_RETAINED_BYTES: usize = DEFAULT_MAX_WAITING_BYTES;
 
-/// How many retained messages the broker keeps at most
-/// ([`Broker::set_retained_limits`](crate::broker::Broker::set_retained_limits)).
+/// How many retained messages the broker keeps at most.
+///
+/// It is told with
+/// [`Broker::set_retained_limits`](crate::broker::Broker::set_retained_limits).
 /// What happens at the limit is in [`broker::retain`](crate::broker::retain).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetainedLimits {
