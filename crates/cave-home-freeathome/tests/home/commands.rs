@@ -74,6 +74,14 @@ async fn a_command_that_fails_says_so_to_whoever_called() -> TestResult {
     for (obeys, reason) in [
         (Obeys::Not, "free@home has refused the command"),
         (Obeys::Error, "free@home could not carry out the command"),
+        (
+            Obeys::Unreadably,
+            "free@home could not carry out the command",
+        ),
+        (
+            Obeys::WithoutResult,
+            "free@home could not carry out the command",
+        ),
     ] {
         house.point.behave(|manners| manners.obeys = obeys);
         for (service, id) in [

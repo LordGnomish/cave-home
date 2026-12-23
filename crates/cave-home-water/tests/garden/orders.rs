@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the home asks of a garden.
+
+use crate::controller::{Controller, Mood};
+use crate::support::{Hub, TestResult, impatient, told, until_asked};
+use serde_json::json;
+use std::sync::atomic::Ordering;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_valve_opens_for_its_time_and_closes() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.call(
+        "number.set_value",
+        "number.lawn_duration",
+        json!({ "value": 4 }),
+    )
+    .await?;
+    assert_eq!(hub.state("number.lawn_duration").as_deref(), Some("4"));
+    hub.call("valve.open_valve", "valve.lawn", json!({}))
+        .await?;
+    // The controller itself ends it: the time goes with the command.
+    assert_eq!(garden.asked("/cm"), ["/cm?sid=0&en=1&t=240"]);
+    hub.until_it_is("valve.lawn", "open").await?;
+    assert_eq!(hub.attribute("valve.lawn", "minutes_left"), 4);
+    assert_eq!(
+        hub.state("sensor.garden_running_program").as_deref(),
+        Some("manual")
+    );
+
+    // Whoever opens what is open has what they want, and it is not longer.
+    hub.call("valve.open_valve", "valve.lawn", json!({}))
+        .await?;
+    hub.call("valve.close_valve", "valve.lawn", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/cm?sid=0&en=0"), ["/cm?sid=0&en=0"]);
+    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.stop().await
+}
+
+/// The state is what the controller says and not what it was told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_state_changes_when_the_controller_says_so() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.call("valve.open_valve", "valve.lawn", json!({}))
+        .await?;
+    // Another one has closed it before the home looked.
+    garden.change(|garden| garden.rests(0));
+    garden.change(|garden| garden.queued(0, 99, 600, 1_797_000_300));
+    hub.until_it_has("valve.lawn", "waiting", json!(true))
+        .await?;
+    assert_eq!(hub.state("valve.lawn").as_deref(), Some("closed"));
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_runs_for_some_minutes_from_now_on() -> TestResult {
+    let garden = Controller::with(|garden| garden.runs(1, 1, 3000)).await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    let run = "opensprinkler.run_station";
+    hub.call(run, "valve.lawn", json!({ "minutes": 3 })).await?;
+    // One that runs already runs for this time now, and not for the old one.
+    hub.call(run, "valve.beds", json!({ "minutes": 2.5 }))
+        .await?;
+    assert_eq!(
+        garden.asked("/cm"),
+        [
+            "/cm?sid=0&en=1&t=180",
+            "/cm?sid=1&en=0",
+            "/cm?sid=1&en=1&t=150"
+        ]
+    );
+    hub.until_it_has("valve.beds", "minutes_left", json!(3))
+        .await?;
+
+    for (minutes, id) in [(json!(0), "valve.lawn"), (json!(1081), "valve.lawn")] {
+        let why = hub.refused(run, id, json!({ "minutes": minutes })).await?;
+        assert!(why.contains("1 to 1080"), "{why}");
+    }
+    let why = hub
+        .refused(run, "valve.pump", json!({ "minutes": 1 }))
+        .await?;
+    assert!(why.contains("valve.pump"), "{why}");
+    assert_eq!(garden.asked("/cm").len(), 3);
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everything_stops() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.runs(0, 1, 600);
+        garden.queued(1, 1, 300, 1_797_000_600);
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "open").await?;
+    hub.call(
+        "opensprinkler.stop_all",
+        "switch.garden_watering",
+        json!({}),
+    )
+    .await?;
+    hub.until_it_is("sensor.garden_running_program", "idle")
+        .await?;
+    assert_eq!(garden.asked("/cv"), ["/cv?rsn=1"]);
+    hub.call("button.press", "button.garden_stop_everything", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/cv?rsn=1").len(), 2);
+    // A programme is no garden.
+    let why = hub
+        .refused(
+            "opensprinkler.stop_all",
+            "switch.program_morning",
+            json!({}),
+        )
+        .await?;
+    assert!(why.contains("cannot do that"), "{why}");
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rain_delay_is_set_and_ended() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("number.garden_rain_delay", "0").await?;
+    let delay = "opensprinkler.set_rain_delay";
+    hub.call(delay, "switch.garden_watering", json!({ "hours": 24 }))
+        .await?;
+    hub.until_it_is("number.garden_rain_delay", "24").await?;
+    let until = hub.attribute("number.garden_rain_delay", "until");
+    assert!(until.is_string(), "{until}");
+    // An hour that has begun counts.
+    garden.change(|garden| garden.later(5400));
+    hub.until_it_is("number.garden_rain_delay", "23").await?;
+    hub.call(
+        "number.set_value",
+        "number.garden_rain_delay",
+        json!({ "value": 0 }),
+    )
+    .await?;
+    hub.until_it_is("number.garden_rain_delay", "0").await?;
+    assert_eq!(garden.asked("/cv"), ["/cv?rd=24", "/cv?rd=0"]);
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_garden_pauses_and_goes_on() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("binary_sensor.garden_paused", "off")
+        .await?;
+    let whole = "switch.garden_watering";
+    hub.call("opensprinkler.pause", whole, json!({ "minutes": 5 }))
+        .await?;
+    hub.until_it_is("binary_sensor.garden_paused", "on").await?;
+    hub.call("opensprinkler.pause", whole, json!({ "minutes": 0 }))
+        .await?;
+    hub.until_it_is("binary_sensor.garden_paused", "off")
+        .await?;
+    assert_eq!(garden.asked("/pq"), ["/pq?repl=300", "/pq?repl=0"]);
+
+    hub.call("switch.turn_off", whole, json!({})).await?;
+    hub.until_it_is(whole, "off").await?;
+    hub.call("switch.turn_on", whole, json!({})).await?;
+    hub.until_it_is(whole, "on").await?;
+    assert_eq!(garden.asked("/cv"), ["/cv?en=0", "/cv?en=1"]);
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_starts_as_it_is_set_up() -> TestResult {
+    let garden = Controller::new().await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("switch.program_morning", "on").await?;
+    // The first one goes by the weather and the second one does not.
+    for program in ["morning", "hedge_only"] {
+        let button = format!("button.start_program_{program}");
+        hub.call("button.press", &button, json!({})).await?;
+    }
+    assert_eq!(garden.asked("/mp"), ["/mp?pid=0&uwt=1", "/mp?pid=1&uwt=0"]);
+    hub.call("switch.turn_off", "switch.program_morning", json!({}))
+        .await?;
+    hub.until_it_is("switch.program_morning", "off").await?;
+    hub.stop().await
+}
+
+/// Somebody has moved the programmes in the app a moment ago.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_is_looked_up_before_it_starts() -> TestResult {
+    let garden = Controller::new().await?;
+    let mut pace = crate::support::quick();
+    pace.settings = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("switch.program_morning", "on").await?;
+    garden.change(|garden| garden.programs.swap(0, 1));
+    hub.call("button.press", "button.start_program_morning", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/mp"), ["/mp?pid=1&uwt=1"]);
+    garden.change(|garden| {
+        garden.programs.pop();
+    });
+    let why = hub
+        .refused("button.press", "button.start_program_morning", json!({}))
+        .await?;
+    assert!(why.contains("does not have this program any more"), "{why}");
+    assert_eq!(garden.asked("/mp").len(), 1);
+    hub.stop().await
+}
+
+/// The answer to a command gets lost. Closing is said once more; opening is not,
+/// because the water may be running already, and then it would run twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_is_said_again_and_opening_is_not() -> TestResult {
+    let garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    garden.change(|garden| garden.mood = Mood::Forgetful);
+    let why = hub
+        .refused("valve.open_valve", "valve.lawn", json!({}))
+        .await?;
+    assert!(why.contains("does not answer"), "{why}");
+    let _ = hub
+        .refused("valve.close_valve", "valve.beds", json!({}))
+        .await?;
+    assert_eq!(
+        garden.asked("/cm"),
+        ["/cm?sid=0&en=1&t=600", "/cm?sid=1&en=0", "/cm?sid=1&en=0"]
+    );
+    // What has become of it is seen.
+    hub.until_it_is("valve.lawn", "open").await?;
+    hub.until_it_is("valve.beds", "closed").await?;
+    hub.stop().await
+}
+
+/// Many people press many buttons. The controller hears one after the other, and
+/// what waited to open does not open after somebody has stopped everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_comes_before_what_waits_to_open() -> TestResult {
+    let garden = Controller::new().await?;
+    let mut pace = impatient();
+    pace.answer = std::time::Duration::from_secs(2);
+    pace.look = std::time::Duration::from_secs(600);
+    pace.settings = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("valve.lawn", "closed").await?;
+    // The first command keeps it busy.
+    garden.change(|garden| garden.mood = Mood::Mute);
+    let first = hub.call("valve.close_valve", "valve.hedge", json!({}));
+    let others = async {
+        until_asked(&garden, "/cm?sid=2").await?;
+        garden.change(|garden| garden.mood = Mood::Good);
+        let open = async {
+            hub.refused("valve.open_valve", "valve.lawn", json!({}))
+                .await
+        };
+        let stop = async {
+            // It comes after the other one.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            hub.call(
+                "opensprinkler.stop_all",
+                "switch.garden_watering",
+                json!({}),
+            )
+            .await
+        };
+        let (open, stop) = tokio::join!(open, stop);
+        stop?;
+        open
+    };
+    let (_, why) = tokio::join!(first, others);
+    let why = why?;
+    assert!(why.contains("everything was stopped"), "{why}");
+    assert_eq!(garden.asked("/cm?sid=0"), [""; 0]);
+    assert_eq!(garden.asked("/cv?rsn"), ["/cv?rsn=1"]);
+    assert_eq!(garden.at_once.load(Ordering::SeqCst), 1);
+    hub.stop().await
+}

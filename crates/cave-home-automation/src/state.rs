@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::calendar::Calendars;
 use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
@@ -337,6 +338,7 @@ pub struct StateMachine {
     clock: Clock,
     templates: Templates,
     places: OnceLock<Box<dyn Places>>,
+    calendars: RwLock<Option<Arc<dyn Calendars>>>,
 }
 
 impl fmt::Debug for StateMachine {
@@ -391,6 +393,7 @@ impl StateMachine {
             clock,
             templates: Templates::new(),
             places: OnceLock::new(),
+            calendars: RwLock::default(),
         }
     }
 
@@ -398,6 +401,17 @@ impl StateMachine {
     /// says so counts.
     pub fn set_places(&self, places: impl Places + 'static) {
         let _ = self.places.set(Box::new(places));
+    }
+
+    /// Have rules go by the `calendars` of the home from now on, or by none.
+    pub fn set_calendars(&self, calendars: Option<Arc<dyn Calendars>>) {
+        let before = std::mem::replace(&mut *self.calendars.write(), calendars);
+        // Not under the lock: it is code of somebody else.
+        drop(before);
+    }
+
+    pub(crate) fn calendars(&self) -> Option<Arc<dyn Calendars>> {
+        self.calendars.read().clone()
     }
 
     pub(crate) fn places(&self) -> Option<&dyn Places> {
