@@ -470,6 +470,31 @@ async fn the_file_of_an_earlier_start_is_read_and_left_as_it_is() -> TestResult 
     Ok(())
 }
 
+/// A person may have looked after the file: the lists are in another order,
+/// everything is in one line, and there is a blank around a name.
+#[tokio::test]
+async fn a_file_that_says_the_same_in_another_way_is_left_as_it_is() -> TestResult {
+    let mut content: Value = serde_json::from_str(EVERYTHING)?;
+    for list in ["rooms", "devices"] {
+        if let Some(list) = content[list].as_array_mut() {
+            list.reverse();
+        }
+    }
+    content["rooms"][0]["name"] = json!(" Büro ");
+    let content = content.to_string();
+    let scratch = Scratch::new()?;
+    write(scratch.path(), &content)?;
+    let home = scratch.home()?;
+    assert_eq!(
+        home.areas().get("living_room_2").ok_or("no room")?.name,
+        "Büro"
+    );
+    assert_eq!(home.entities().list().len(), 3);
+    home.stop().await?;
+    assert_eq!(fs::read_to_string(scratch.path().join(FILE_NAME))?, content);
+    Ok(())
+}
+
 /// The file is what the documentation of the crate says it is, and what the
 /// program writes it can read.
 #[tokio::test]
@@ -551,7 +576,7 @@ async fn nothing_is_written_when_nothing_has_changed() -> TestResult {
     let mut lamp = entity("light", "1", "Lamp");
     lamp.device = Some(device("lamp"));
     home.add_entity(lamp.clone(), None)?;
-    home.areas().create("Kitchen")?;
+    let kitchen = home.areas().create("Kitchen")?;
     home.stop().await?;
     let path = scratch.path().join(FILE_NAME);
     let before = (fs::metadata(&path)?.ino(), fs::read(&path)?);
@@ -560,10 +585,9 @@ async fn nothing_is_written_when_nothing_has_changed() -> TestResult {
     let id = home.add_entity(lamp, None)?;
     home.report(&id, "on", attributes([("brightness", json!(3))]))?;
     home.set_available(&id, false)?;
-    home.entities().rename(&id, Some("Other"))?;
     home.entities().rename(&id, None)?;
-    let hall = home.areas().create("Hall")?;
-    home.areas().remove(&hall.id)?;
+    home.entities().set_area(&id, None)?;
+    home.areas().rename(&kitchen.id, "Kitchen")?;
     home.stop().await?;
     assert_eq!((fs::metadata(&path)?.ino(), fs::read(&path)?), before);
     Ok(())
