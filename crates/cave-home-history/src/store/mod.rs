@@ -108,6 +108,13 @@ pub enum HistoryError {
         folder.display()
     )]
     Newer { folder: PathBuf },
+    /// The recorder has stopped, and what happened last is not on the disk.
+    #[error(
+        "the history of your home in `{}` could not be saved ({reason}) — what happened last is \
+         not in it",
+        folder.display()
+    )]
+    NotSaved { folder: PathBuf, reason: io::Error },
     /// The operating system gave the history no thread to run on.
     #[error("this computer could not start the history of your home ({0})")]
     NoThread(io::Error),

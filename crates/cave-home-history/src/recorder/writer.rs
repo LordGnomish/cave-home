@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The thread that writes, and the one that keeps order.
+
+use super::dating::Dating;
+use super::inbox::{Inbox, Report};
+use super::{Numbers, Stop, steady, wall};
+use crate::store::{Change, Description, History, Number, Value};
+use std::collections::HashMap;
+use std::io::{self, ErrorKind};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// How often the files are put in order, in milliseconds.
+const TIDY_EVERY: i64 = 60_000;
+
+/// What is known about an entity already.
+#[derive(Debug)]
+struct Known {
+    /// `None` until something was written since the start.
+    value: Option<Value>,
+    description: Arc<Description>,
+    /// The time of the last state.
+    at: i64,
+}
+
+#[derive(Debug)]
+pub struct Writer {
+    history: Arc<History>,
+    inbox: Arc<Inbox>,
+    numbers: Arc<Numbers>,
+    dating: Dating,
+    known: HashMap<Arc<str>, Known>,
+    /// Nothing since the start is earlier.
+    first: i64,
+    trouble: Trouble,
+}
+
+impl Writer {
+    pub fn new(history: Arc<History>, inbox: Arc<Inbox>, numbers: Arc<Numbers>) -> Self {
+        let newest = history.known_until();
+        Self {
+            history,
+            inbox,
+            numbers,
+            dating: Dating::new(newest, wall(), steady()),
+            known: HashMap::new(),
+            first: newest + 1,
+            trouble: Trouble::default(),
+        }
+    }
+
+    /// Write until somebody says stop, or nobody can say it any more.
+    pub fn run(mut self, orders: &Receiver<Stop>, every: Duration) {
+        let (tidying, tidier) = start_tidier(&self.history);
+        let mut tidied = steady() - TIDY_EVERY;
+        let mut said = 0;
+        let stop = loop {
+            let order = orders.recv_timeout(every);
+            let saved = self.write();
+            self.trouble.hear(&saved);
+            match order {
+                Ok(stop) => break Some(stop),
+                Err(RecvTimeoutError::Disconnected) => break None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let now = steady();
+            if now - tidied >= TIDY_EVERY {
+                tidied = now;
+                // If it is still at it, it will be told the next time.
+                let _ = tidying.try_send((self.dating.date(now), self.dating.may_forget(now)));
+                said = self.say_lost(said);
+            }
+        };
+        self.history
+            .break_off(self.dating.date(steady()).max(self.last() + 1));
+        let saved = self.history.save();
+        self.say_lost(said);
+        drop(tidying);
+        if let Some(tidier) = tidier {
+            let _ = tidier.join();
+        }
+        match (stop, saved) {
+            // Nobody waits for it any more if that fails.
+            (Some(stop), saved) => drop(stop.send(saved)),
+            (None, Err(error)) => tracing::error!(
+                target: "cave_home_history",
+                "what happened last in your home is not in its history ({error})"
+            ),
+            (None, Ok(())) => {}
+        }
+    }
+
+    /// The states of before the start were the states up to the last thing
+    /// that happened then.
+    pub fn begin(&mut self) {
+        for entity in self.history.entities() {
+            let known = Known {
+                value: None,
+                description: entity.description,
+                at: self.first,
+            };
+            self.known.insert(entity.entity_id, known);
+        }
+        self.history.break_off(self.first);
+        self.trouble.hear(&self.history.begin());
+    }
+
+    /// The time of the last state.
+    fn last(&self) -> i64 {
+        let times = self.known.values().map(|known| known.at);
+        times.max().unwrap_or(0)
+    }
+
+    /// Write down what has come since the last time.
+    fn write(&mut self) -> io::Result<()> {
+        if let Some(by) = self.dating.look(wall(), steady()) {
+            self.history.shift(by);
+            for known in self
+                .known
+                .values_mut()
+                .filter(|known| known.value.is_some())
+            {
+                known.at += by;
+            }
+            tracing::info!(
+                target: "cave_home_history",
+                "the clock of this computer was set: the history of your home since the start \
+                 goes by it now"
+            );
+        }
+        let reports = self.inbox.take();
+        let changes: Vec<Change> = reports.into_iter().filter_map(|r| self.change(r)).collect();
+        let lost = self.history.record(&changes);
+        let recorded = changes.len() - lost;
+        self.numbers
+            .recorded
+            .fetch_add(recorded as u64, Ordering::Relaxed);
+        self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
+        self.history.know_until(self.dating.date(steady()));
+        self.history.save()
+    }
+
+    /// What `report` changes, `None` if the state is the same.
+    fn change(&mut self, report: Report) -> Option<Change> {
+        let at = self.dating.date(report.steady);
+        let Report {
+            entity_id,
+            state,
+            mut description,
+            ..
+        } = report;
+        let is_new = !self.known.contains_key(&entity_id);
+        let known = self
+            .known
+            .entry(entity_id.clone())
+            .or_insert_with(|| Known {
+                value: None,
+                description: description.clone(),
+                at: self.first,
+            });
+        let says_nothing = matches!(state.as_deref(), None | Some("unavailable" | "unknown"));
+        if says_nothing && !is_new {
+            // It has no unit then, and will have the same one again.
+            let mut same = (*known.description).clone();
+            if description.name.is_some() {
+                same.name.clone_from(&description.name);
+            }
+            description = Arc::new(same);
+        }
+        let is_described = !is_new && known.description == description;
+        known.description = description.clone();
+        let value = state.map_or(Value::Nothing, |state| {
+            value(&entity_id, state, &description)
+        });
+        // In the order in which it happened, whatever the clock does.
+        let at = at.max(known.at + 1);
+        if known.value.as_ref() == Some(&value) {
+            if !is_described {
+                self.history.describe(&entity_id, at, &description);
+            }
+            return None;
+        }
+        (known.value, known.at) = (Some(value.clone()), at);
+        Some(Change {
+            entity_id,
+            at,
+            value,
+            description: (!is_described).then_some(description),
+        })
+    }
+
+    /// Say how many changes were lost, if there are more than `said`.
+    fn say_lost(&self, said: u64) -> u64 {
+        let lost = self.numbers.lost.load(Ordering::Relaxed) + self.inbox.lost();
+        if lost > said {
+            tracing::warn!(
+                target: "cave_home_history",
+                "{} changes in your home are missing in its history: too much happened at once, \
+                 or there was no room for it",
+                lost - said
+            );
+        }
+        lost
+    }
+}
+
+/// What the entity said: a number where a number is meant. The choice `1` of
+/// a list is none.
+fn value(entity_id: &str, state: Arc<str>, description: &Description) -> Value {
+    let kind = entity_id.split('.').next().unwrap_or(entity_id);
+    let measures = matches!(kind, "sensor" | "number" | "input_number" | "counter");
+    if measures || description.unit.is_some() {
+        if let Some(number) = Number::parse(&state) {
+            return Value::Number(number);
+        }
+    }
+    Value::Word(state)
+}
+
+/// The time of the home, and whether something may go because of its age.
+type Order = (i64, bool);
+
+/// The thread that keeps the files in order, so that the writing does not
+/// wait for that. Without it nothing is lost, but the files get many.
+fn start_tidier(history: &Arc<History>) -> (SyncSender<Order>, Option<JoinHandle<()>>) {
+    let (sender, orders) = sync_channel::<Order>(1);
+    let history = history.clone();
+    let tidy = move || {
+        let mut trouble = Trouble::default();
+        while let Ok((now, may_forget)) = orders.recv() {
+            trouble.hear(&history.tidy(now, may_forget));
+        }
+    };
+    let thread = thread::Builder::new().name("history-files".to_owned());
+    let tidier = thread.spawn(tidy);
+    if let Err(error) = &tidier {
+        tracing::warn!(
+            target: "cave_home_history",
+            "the history of your home cannot be put in order until the next start ({error})"
+        );
+    }
+    (sender, tidier.ok())
+}
+
+fn is_full(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+    )
+}
+
+/// Says once that the disk does not take something, and once that it does
+/// again.
+#[derive(Debug, Default)]
+struct Trouble(bool);
+
+impl Trouble {
+    fn hear(&mut self, result: &io::Result<()>) {
+        match result {
+            Ok(()) if self.0 => tracing::info!(
+                target: "cave_home_history",
+                "the history of your home goes on"
+            ),
+            Err(error) if !self.0 && is_full(error) => tracing::warn!(
+                target: "cave_home_history",
+                "there is no room left for the history of your home: it goes on as soon as there \
+                 is, and the rest of your home does not need it"
+            ),
+            Err(error) if !self.0 => tracing::warn!(
+                target: "cave_home_history",
+                "the history of your home cannot be written at the moment ({error}): it is tried \
+                 again"
+            ),
+            _ => {}
+        }
+        self.0 = result.is_err();
+    }
+}

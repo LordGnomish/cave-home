@@ -164,10 +164,6 @@ impl Listed {
     pub fn span(&self) -> Option<(i64, i64)> {
         Some((self.states.first()?.first, self.states.last()?.last))
     }
-
-    pub fn state_count(&self) -> usize {
-        self.states.iter().map(|block| block.count).sum()
-    }
 }
 
 /// Why a file cannot be used.
@@ -459,13 +455,6 @@ impl Segment {
         }
         states.retain(|state| (from..to).contains(&state.at));
         states
-    }
-
-    /// The last state of `entity` at the time `at` or before.
-    pub fn last_state(&self, entity: &Listed, at: i64) -> Option<Entry> {
-        let before = entity.states.iter().rev().filter(|block| block.first <= at);
-        let mut states = before.filter_map(|block| self.block_of_states(block));
-        states.find_map(|states| states.into_iter().rev().find(|state| state.at <= at))
     }
 
     /// The averages of `entity` that begin at `from` or later and before `to`.

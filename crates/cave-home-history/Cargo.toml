@@ -19,7 +19,7 @@ default  = ["recorder"]
 store    = ["dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:thiserror", "dep:tracing"]
 # The task that writes down what happens in the running home. Without it, and
 # without `store`, the crate is calculation only and depends on nothing.
-recorder = ["store", "dep:cave-home-hub", "dep:serde", "dep:serde_json", "dep:time", "dep:tokio"]
+recorder = ["store", "dep:cave-home-hub", "dep:serde_json", "dep:tokio"]
 
 [dependencies]
 cave-home-hub = { path = "../cave-home-hub", optional = true }
@@ -33,11 +33,8 @@ parking_lot = { version = "0.12", optional = true }
 # How much room the disk has, and a clock that nobody sets: the standard
 # library has neither, and this has them without `unsafe` here.
 rustix      = { version = "1", features = ["fs", "time"], optional = true }
-serde       = { version = "1", optional = true }
 serde_json  = { version = "1", optional = true }
 thiserror   = { version = "2", optional = true }
-# The time in a state of the home.
-time        = { version = "0.3", features = ["serde"], optional = true }
 tokio       = { version = "1", features = ["sync"], optional = true }
 tracing     = { version = "0.1", optional = true }
 

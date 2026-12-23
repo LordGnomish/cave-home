@@ -135,6 +135,7 @@ impl Log {
         self.waiting.push_back(op);
     }
 
+    #[cfg(test)]
     pub fn waiting(&self) -> usize {
         self.waiting.len()
     }

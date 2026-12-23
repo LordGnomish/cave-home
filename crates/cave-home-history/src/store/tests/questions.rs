@@ -173,7 +173,7 @@ fn a_line_has_no_more_points_than_it_may() -> TestResult {
     changes.push(change(id, START + 11 * DAY, "99.5"));
     changes.push(change(id, START + 11 * DAY + 1, "20.5"));
     let history = home(&changes, now)?;
-    for tidied in [false, true] {
+    for _ in 0..2 {
         for span in [HOUR, DAY / 3, 2 * DAY, 12 * DAY] {
             for most in [1, 2, 3, 50, 333] {
                 let line = history.line(id, now - span, now, most);

@@ -60,6 +60,8 @@ pub mod aggregate;
 pub mod decimate;
 pub mod label;
 mod num;
+#[cfg(feature = "recorder")]
+pub mod recorder;
 pub mod retention;
 pub mod sample;
 pub mod state_history;

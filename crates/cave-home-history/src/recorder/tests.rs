@@ -88,7 +88,14 @@ fn report(id: &str, state: &str) -> Report {
 #[test]
 fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
     let inbox = Inbox::new(3);
-    let states = [("a", "1"), ("b", "1"), ("a", "2"), ("a", "3"), ("b", "2"), ("a", "4")];
+    let states = [
+        ("a", "1"),
+        ("b", "1"),
+        ("a", "2"),
+        ("a", "3"),
+        ("b", "2"),
+        ("a", "4"),
+    ];
     for (id, state) in states {
         inbox.put(report(id, state));
     }
@@ -97,7 +104,10 @@ fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
         .iter()
         .map(|r| (&*r.entity_id, r.state.as_deref().unwrap_or("")))
         .collect();
-    assert_eq!(taken, [("a", "1"), ("b", "1"), ("a", "2"), ("b", "2"), ("a", "4")]);
+    assert_eq!(
+        taken,
+        [("a", "1"), ("b", "1"), ("a", "2"), ("b", "2"), ("a", "4")]
+    );
     assert_eq!(inbox.lost(), 1);
     assert!(inbox.take().is_empty());
     inbox.put(report("a", "5"));

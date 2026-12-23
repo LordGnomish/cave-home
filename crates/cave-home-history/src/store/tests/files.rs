@@ -210,11 +210,6 @@ fn a_segment_has_what_was_put_in() -> TestResult {
             segment.states(listed, from, to),
             entity.states[1_500..1_600]
         );
-        assert_eq!(
-            segment.last_state(listed, to - 1),
-            entity.states.get(1_599).cloned()
-        );
-        assert_eq!(segment.last_state(listed, 0), None);
     }
     assert!(segment.entity("sensor.other").is_none());
     assert!(!segment.is_damaged());

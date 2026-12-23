@@ -6,7 +6,7 @@ use super::disk::{Disk, Folder};
 use super::hot::Hot;
 use super::log::{LOG, Log, Op, Reading, UNFINISHED, log_name, read_log};
 use super::segment::{DAY, Segment, Unreadable, read_name};
-use super::value::{Change, Description};
+use super::value::{Change, Description, Value};
 use super::{HistoryError, Settings};
 use parking_lot::{Mutex, RwLock};
 use std::collections::BTreeMap;
@@ -103,8 +103,8 @@ pub struct History {
     pub(super) view: RwLock<View>,
     /// Held by whoever writes, puts together and removes segments.
     pub(super) unfinished: Mutex<Unfinished>,
-    /// The first log since the store was opened.
-    first_log: u64,
+    /// The first log since the home was started.
+    first_log: AtomicU64,
     /// Up to when a state that has not changed is known to be the state.
     known_until: AtomicI64,
 }
@@ -187,7 +187,7 @@ impl History {
             settings: settings.clone(),
             sizes,
             numbers,
-            first_log: log.number(),
+            first_log: AtomicU64::new(log.number()),
             log: Mutex::new(log),
             view: RwLock::new(view),
             unfinished: Mutex::new(Unfinished {
@@ -252,13 +252,58 @@ impl History {
         self.log.lock().write_out(self.settings.keep_free)
     }
 
-    /// The clock was wrong since the history was opened, and is right now:
+    /// Say that `description` is known about an entity from the time `at` on,
+    /// when its state has not changed.
+    pub fn describe(&self, entity: &Arc<str>, at: i64, description: &Arc<Description>) {
+        let mut log = self.log.lock();
+        let mut view = self.view.write();
+        let at = at.clamp(0, LATEST);
+        view.describe(entity, at, description);
+        let number = log.number();
+        view.hot.describe(entity, at, description.clone(), number);
+        log.tell(Op::Describe {
+            entity: entity.clone(),
+            at,
+            description: description.clone(),
+        });
+    }
+
+    /// Say that nobody knows from the time `at` on what the states are,
+    /// because the home was off, or will be. They stay unknown until something
+    /// is [recorded](Self::record) again.
+    pub fn break_off(&self, at: i64) {
+        let entities = self.entities().into_iter();
+        let is_known = |entity: &super::Entity| self.state_at(&entity.entity_id, at).is_some();
+        let changes = entities.filter(is_known).map(|entity| Change {
+            entity_id: entity.entity_id,
+            at,
+            value: Value::Nothing,
+            description: None,
+        });
+        self.record(&changes.collect::<Vec<_>>());
+    }
+
+    /// Say that the home has started: what is recorded from now on is what
+    /// [`shift`](Self::shift) moves.
+    ///
+    /// # Errors
+    /// The disk did not take what was recorded before.
+    pub fn begin(&self) -> io::Result<()> {
+        let mut log = self.log.lock();
+        log.write_out(self.settings.keep_free)?;
+        log.next_file();
+        self.first_log.store(log.number(), Ordering::Relaxed);
+        drop(log);
+        Ok(())
+    }
+
+    /// The clock was wrong since the [beginning](Self::begin), and is right now:
     /// what was recorded in between happened `by` milliseconds later than it
     /// says. What is in a segment already keeps its time.
     pub fn shift(&self, by: i64) {
         let mut log = self.log.lock();
         let mut view = self.view.write();
-        let first = self.first_log.max(view.hot_log);
+        let first = self.first_log.load(Ordering::Relaxed).max(view.hot_log);
         view.hot.shift(first, by);
         log.tell(Op::Shift { first, by });
     }
