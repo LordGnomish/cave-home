@@ -105,9 +105,13 @@ impl Lived {
     }
 
     pub fn with(text: &str, hands: TestClock, scratch: Scratch) -> Result<Self, TestError> {
+        Self::of(config(text)?, hands, scratch)
+    }
+
+    fn of(config: Config, hands: TestClock, scratch: Scratch) -> Result<Self, TestError> {
         let home = scratch.home(hands.clock())?;
         let heard = Heard::of(&home);
-        let helpers = Helpers::start(config(text)?, &home)?;
+        let helpers = Helpers::start(config, &home)?;
         Ok(Self {
             home,
             helpers,
@@ -123,6 +127,13 @@ impl Lived {
         self.home.stop().await?;
         self.hands.pass(time);
         Self::with(text, self.hands, self.scratch)
+    }
+
+    /// The same with a configuration that is there already, and at once.
+    pub async fn restart_with(self, config: Config) -> Result<Self, TestError> {
+        self.helpers.stop().await?;
+        self.home.stop().await?;
+        Self::of(config, self.hands, self.scratch)
     }
 
     pub async fn stop(self) -> TestResult {

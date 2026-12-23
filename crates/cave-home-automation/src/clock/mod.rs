@@ -154,6 +154,13 @@ impl Clock {
         self.0.face.zone.offset_at(wall)
     }
 
+    /// The time in UTC and how long the clock has been running, both of one
+    /// look: whoever compares the two sees whether somebody has set it.
+    pub(crate) fn look(&self) -> (OffsetDateTime, Duration) {
+        let reading = self.0.face.hands.read();
+        (reading.shown, reading.running)
+    }
+
     pub(crate) fn utc_now(&self) -> OffsetDateTime {
         self.0.face.hands.read().shown
     }

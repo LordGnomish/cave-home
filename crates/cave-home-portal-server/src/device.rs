@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page of one device, and what it is told while it is open.
 
+use crate::changes::Changes;
 use crate::view;
-use cave_home_hub::{Clock, Home, State};
+use cave_home_hub::{Clock, Home};
 use cave_home_portal::area::{Area, Entity};
 use cave_home_portal::live::{device_changed, panel_changed};
 use cave_home_portal::moment::Moment;
 use cave_home_portal::page::{DeviceView, Pages};
 use cave_home_portal::viewmodel::EntityState;
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// A device at one moment, with everything its page shows.
 pub struct Device {
     shown: Entity,
-    changed: Moment,
+    /// `None` if it has not changed since the home was started.
+    changed: Option<Moment>,
     /// What belongs to the same device, in the order of the ids.
     others: Vec<Entity>,
     states: HashMap<String, EntityState>,
@@ -23,7 +26,7 @@ pub struct Device {
 impl Device {
     /// The device `id` as it is now, `None` if the home has none that a page
     /// can show.
-    pub fn of(home: &Home, id: &str) -> Option<Self> {
+    pub fn of(home: &Home, changes: &Changes, id: &str) -> Option<Self> {
         let state = home.states().get(id)?;
         let (mut shown, reported) = view::tile(&state)?;
         shown.area = home.entities().area_of(id).map(|room| room.id);
@@ -41,7 +44,7 @@ impl Device {
         }
         Some(Self {
             shown,
-            changed: changed(home.clock(), &state),
+            changed: moment(home.clock(), changes.since(id)),
             others,
             states,
             rooms: view::rooms(home),
@@ -52,7 +55,7 @@ impl Device {
     pub fn page(&self, pages: &Pages<'_>) -> String {
         pages.device(&DeviceView {
             device: &self.shown,
-            changed: Some(self.changed),
+            changed: self.changed,
             others: &self.others,
             states: &self.states,
             rooms: &self.rooms,
@@ -62,17 +65,18 @@ impl Device {
 
 /// The event about `id` for somebody who has the page of the device `shown`
 /// open, `None` if `id` is not on it.
-pub fn news(home: &Home, pages: &Pages<'_>, shown: &str, id: &str) -> Option<String> {
+pub fn news(
+    home: &Home,
+    changes: &Changes,
+    pages: &Pages<'_>,
+    shown: &str,
+    id: &str,
+) -> Option<String> {
     let state = home.states().get(id)?;
     let (device, reported) = view::tile(&state)?;
     if id == shown {
-        let changed = changed(home.clock(), &state);
-        return Some(panel_changed(
-            pages,
-            &device,
-            Some(&reported),
-            Some(changed),
-        ));
+        let when = moment(home.clock(), changes.since(id));
+        return Some(panel_changed(pages, &device, Some(&reported), when));
     }
     is_one_device(home, shown, id).then(|| device_changed(pages, &device, Some(&reported)))
 }
@@ -83,26 +87,26 @@ fn is_one_device(home: &Home, one: &str, other: &str) -> bool {
     device(one).is_some_and(|one| device(other) == Some(one))
 }
 
-/// When `state` has become what it is, by `clock`.
-fn changed(clock: &Clock, state: &State) -> Moment {
-    let (now, then) = (clock.now(), clock.show(state.last_changed));
+/// The moment `then` by `clock`, if there was one.
+fn moment(clock: &Clock, then: Option<OffsetDateTime>) -> Option<Moment> {
+    let (now, then) = (clock.now(), clock.show(then?));
     // Not below zero: somebody may have set the clock back.
     let days_ago = (now.date() - then.date()).whole_days().try_into();
-    Moment {
+    Some(Moment {
         days_ago: days_ago.unwrap_or(0),
         year: then.year(),
         month: then.month().into(),
         day: then.day(),
         hour: then.hour(),
         minute: then.minute(),
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::changed;
+    use super::moment;
     use crate::testing::TestResult;
-    use cave_home_hub::{Attributes, State, TestClock};
+    use cave_home_hub::TestClock;
     use time::macros::datetime;
 
     #[test]
@@ -110,7 +114,6 @@ mod tests {
         // It is ten past one at night in Berlin, and still yesterday in UTC.
         let hands = TestClock::at(datetime!(2026-10-26 0:10 UTC));
         let clock = hands.clock().in_zone("Europe/Berlin")?;
-        let mut state = State::new("light.a", "on", Attributes::new(), None)?;
         for (then, days_ago, day, time) in [
             (datetime!(2026-10-26 0:09 UTC), 0, 26, (1, 9)),
             (datetime!(2026-10-25 23:00 UTC), 0, 26, (0, 0)),
@@ -123,12 +126,12 @@ mod tests {
             // Somebody has set the clock back since.
             (datetime!(2026-10-27 12:00 UTC), 0, 27, (13, 0)),
         ] {
-            state.last_changed = then;
-            let moment = changed(&clock, &state);
+            let moment = moment(&clock, Some(then)).ok_or("no moment")?;
             assert_eq!((moment.days_ago, moment.day), (days_ago, day), "{then}");
             assert_eq!((moment.hour, moment.minute), time, "{then}");
             assert_eq!((moment.year, moment.month), (2026, 10));
         }
+        assert_eq!(moment(&clock, None), None);
         Ok(())
     }
 }

@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: Apache-2.0
+//! From the lines of a calendar to its events (RFC 5545, section 3.6; RFC
+//! 7986 for the name of a calendar and how often to read it).
+//!
+//! What cannot be used is told with its line, and the rest is taken: one event
+//! that somebody has written wrongly does not take the others out of the home.
+
+use super::lines::{self, Line};
+use super::problem::{Problem, What, cut};
+use super::repeat::{Effort, Repeat};
+use super::series::{Change, Lasts, Series, Texts, Then};
+use super::when::{self, When, Whose};
+use super::zone::{self, Part, Zone};
+use super::{Calendar, MAX_BYTES};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How much of what is wrong is told.
+const MOST_PROBLEMS: usize = 100;
+
+/// A calendar, and what in it cannot be used.
+#[derive(Debug, Clone)]
+pub struct Read {
+    pub calendar: Calendar,
+    /// In the order of the lines.
+    pub problems: Vec<Problem>,
+}
+
+/// Something between a `BEGIN` and its `END`.
+#[derive(Default)]
+struct Block {
+    at: usize,
+    name: String,
+    lines: Vec<Line>,
+}
+
+/// The events and zones of a calendar, before anybody has looked into them.
+#[derive(Default)]
+struct Blocks {
+    /// The lines of the calendar itself.
+    own: Vec<Line>,
+    events: Vec<Block>,
+    zones: Vec<(Block, Vec<Part>)>,
+}
+
+/// See [`Calendar::read`].
+pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
+    if bytes.len() > MAX_BYTES {
+        return Err(Problem::new(1, What::TooLong));
+    }
+    let mut problems = Vec::new();
+    let lines = lines::lines(bytes, &mut problems);
+    let blocks = blocks(lines, &mut problems)?;
+    let mut zones = HashMap::new();
+    for (block, parts) in &blocks.zones {
+        let Some(name) = value(&block.lines, "TZID") else {
+            continue;
+        };
+        // A description of a zone that the world knows is not looked at.
+        if zone::named(name).is_none() {
+            match zone::described(block.at, parts) {
+                Ok(zone) => drop(zones.insert(name.to_owned(), Some(Arc::new(zone)))),
+                Err(problem) => problems.push(problem),
+            }
+        }
+    }
+    let effort = Effort::new();
+    let mut reader = Reader {
+        zones,
+        problems,
+        effort,
+    };
+    let events = blocks.events.iter();
+    let events = events.filter_map(|block| reader.event(block)).collect();
+    let mut problems = reader.problems;
+    problems.sort_by_key(|problem| problem.line);
+    problems.truncate(MOST_PROBLEMS);
+    let own = |name| value(&blocks.own, name);
+    let name = own("NAME").or_else(|| own("X-WR-CALNAME"));
+    let name = name.map(|name| lines::text(name).trim().to_owned());
+    let refresh = own("REFRESH-INTERVAL").or_else(|| own("X-PUBLISHED-TTL"));
+    let refresh = refresh.and_then(when::length).and_then(|length| {
+        let seconds = u64::try_from(length.days * 86_400 + length.seconds).ok()?;
+        Some(Duration::from_secs(seconds)).filter(|refresh| !refresh.is_zero())
+    });
+    Ok(Read {
+        calendar: Calendar {
+            name: name.filter(|name| !name.is_empty()),
+            refresh,
+            series: put_together(events),
+        },
+        problems,
+    })
+}
+
+fn value<'l>(lines: &'l [Line], name: &str) -> Option<&'l str> {
+    let found = lines.iter().find(|line| line.name == name);
+    found.map(|line| line.value.as_str())
+}
+
+/// Sorts `lines` by the blocks they are in.
+fn blocks(lines: Vec<Line>, problems: &mut Vec<Problem>) -> Result<Blocks, Problem> {
+    let mut found = Blocks::default();
+    let mut open: Vec<Block> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
+    let mut is_calendar = false;
+    let mut last = 1;
+    for line in lines {
+        last = line.at;
+        let name = line.value.trim().to_ascii_uppercase();
+        match line.name.as_str() {
+            "BEGIN" => {
+                if open.is_empty() && name != "VCALENDAR" {
+                    break;
+                }
+                is_calendar = true;
+                open.push(Block {
+                    at: line.at,
+                    name,
+                    lines: Vec::new(),
+                });
+            }
+            "END" => {
+                let Some(place) = open.iter().rposition(|block| block.name == name) else {
+                    problems.push(Problem::new(line.at, What::WrongEnd));
+                    continue;
+                };
+                // What is inside of it and has no end of its own ends as well.
+                for block in open.drain(place..).rev() {
+                    match block.name.as_str() {
+                        "VCALENDAR" => found.own.extend(block.lines),
+                        "VEVENT" => found.events.push(block),
+                        "STANDARD" | "DAYLIGHT" => parts.push(Part { lines: block.lines }),
+                        "VTIMEZONE" => found.zones.push((block, std::mem::take(&mut parts))),
+                        _ => {}
+                    }
+                }
+            }
+            _ => match open.last_mut() {
+                Some(block) => block.lines.push(line),
+                None => break,
+            },
+        }
+    }
+    if !is_calendar {
+        return Err(Problem::new(1, What::NoCalendar));
+    }
+    if open.is_empty() {
+        Ok(found)
+    } else {
+        Err(Problem::new(last, What::Stops))
+    }
+}
+
+/// An event as it is written: one, a whole series, or the change of one in a
+/// series.
+struct Draft {
+    uid: String,
+    /// For the later of two that change the same one.
+    sequence: i64,
+    /// Which one of the series it changes, and whether all behind it too.
+    changes: Option<(When, bool)>,
+    is_cancelled: bool,
+    series: Series,
+}
+
+struct Reader {
+    /// `None` for one that nobody knows, which was told.
+    zones: HashMap<String, Option<Arc<Zone>>>,
+    problems: Vec<Problem>,
+    effort: Effort,
+}
+
+/// The event is left out, and why was told.
+struct LeftOut;
+
+impl Reader {
+    fn tell(&mut self, line: &Line, what: What) -> LeftOut {
+        self.problems.push(Problem::new(line.at, what));
+        LeftOut
+    }
+
+    /// Whose clock shows the times in `line`.
+    fn whose(&mut self, line: &Line) -> Whose {
+        let Some(name) = line.parameter("TZID").filter(|name| !name.is_empty()) else {
+            return Whose::Home;
+        };
+        if matches!(name.to_ascii_uppercase().as_str(), "UTC" | "GMT" | "Z") {
+            return Whose::Greenwich;
+        }
+        if !self.zones.contains_key(name) {
+            let zone = zone::named(name).map(Arc::new);
+            if zone.is_none() {
+                self.tell(line, What::NoZone(cut(name)));
+            }
+            self.zones.insert(name.to_owned(), zone);
+        }
+        let zone = self.zones.get(name).cloned().flatten();
+        zone.map_or(Whose::Home, Whose::Zone)
+    }
+
+    fn event(&mut self, block: &Block) -> Option<Draft> {
+        self.draft(block).ok()
+    }
+
+    fn when(&mut self, line: &Line) -> Result<When, LeftOut> {
+        let whose = self.whose(line);
+        when::when(&line.value, &whose)
+            .ok_or_else(|| self.tell(line, What::NoTime(cut(&line.value))))
+    }
+
+    /// Everything in the lines `name`. What is no day and no time is told, and
+    /// the others count.
+    fn every<T>(
+        &mut self,
+        block: &Block,
+        name: &str,
+        read: impl Fn(&str, &Whose) -> Option<T>,
+    ) -> Vec<T> {
+        let mut every = Vec::new();
+        for line in block.lines.iter().filter(|line| line.name == name) {
+            let whose = self.whose(line);
+            for text in line.value.split(',').filter(|text| !text.trim().is_empty()) {
+                match read(text, &whose) {
+                    Some(one) => every.push(one),
+                    None => drop(self.tell(line, What::NoDate(cut(text)))),
+                }
+            }
+        }
+        every
+    }
+
+    fn draft(&mut self, block: &Block) -> Result<Draft, LeftOut> {
+        let line = |name: &str| block.lines.iter().find(|line| line.name == name);
+        let text = |name: &str| line(name).map(|line| lines::text(&line.value));
+        let some_text = |name| text(name).filter(|text| !text.is_empty());
+        let Some(start) = line("DTSTART") else {
+            self.problems.push(Problem::new(block.at, What::NoStart));
+            return Err(LeftOut);
+        };
+        let first = self.when(start)?;
+        let lasts = self.lasts(&first, line("DTEND"), line("DURATION"))?;
+        let rule = line("RRULE").map(|line| {
+            let read = Repeat::read(&line.value, zone::until);
+            let read = read.map_err(|part| self.tell(line, What::NoRule(cut(&part))))?;
+            Ok((read, line.value.trim().to_owned()))
+        });
+        let (repeat, rule) = rule.transpose()?.unzip();
+        let ends = repeat
+            .as_ref()
+            .and_then(|repeat| repeat.last(first.wall(), &self.effort));
+        let more = self.every(block, "RDATE", |text, whose| {
+            // A time, or one with its end or its length behind it.
+            let (start, end) = text
+                .split_once('/')
+                .map_or((text, None), |(start, end)| (start, Some(end)));
+            let start = when::when(start, whose)?;
+            let Some(end) = end else {
+                return Some((start, None));
+            };
+            let lasts = when::length(end).map(Lasts::Length);
+            let lasts = lasts.or_else(|| when::when(end, whose).map(Lasts::Until))?;
+            Some((start, Some(lasts)))
+        });
+        let except = self.every(block, "EXDATE", when::when);
+        let changes = line("RECURRENCE-ID").map(|line| {
+            let range = line.parameter("RANGE").unwrap_or_default();
+            let is_for_all_behind = range.eq_ignore_ascii_case("THISANDFUTURE");
+            Ok((self.when(line)?, is_for_all_behind))
+        });
+        let changes = changes.transpose()?;
+        let recurrence_id = line("RECURRENCE-ID").map(|line| line.value.trim().to_owned());
+        let status = line("STATUS").map(|line| line.value.trim().to_ascii_uppercase());
+        let sequence = line("SEQUENCE").and_then(|line| line.value.trim().parse().ok());
+        let uid = text("UID").unwrap_or_default();
+        Ok(Draft {
+            sequence: sequence.unwrap_or(0),
+            changes,
+            is_cancelled: status.as_deref() == Some("CANCELLED"),
+            series: Series {
+                texts: Arc::new(Texts {
+                    summary: text("SUMMARY").unwrap_or_default(),
+                    description: some_text("DESCRIPTION"),
+                    location: some_text("LOCATION"),
+                    uid: Some(uid.clone()).filter(|uid| !uid.is_empty()),
+                    recurrence_id,
+                    rrule: rule,
+                }),
+                first,
+                lasts,
+                repeat,
+                ends,
+                more,
+                except,
+                changed: Vec::new(),
+            },
+            uid,
+        })
+    }
+
+    fn lasts(
+        &mut self,
+        start: &When,
+        end: Option<&Line>,
+        length: Option<&Line>,
+    ) -> Result<Lasts, LeftOut> {
+        if let Some(line) = end {
+            let end = self.when(line)?;
+            if end.is_day() != start.is_day() {
+                return Err(self.tell(line, What::DayAndTime));
+            }
+            return Ok(Lasts::Until(end));
+        }
+        let Some(line) = length else {
+            return Ok(Lasts::Unsaid);
+        };
+        let length = when::length(&line.value);
+        let length = length.ok_or_else(|| self.tell(line, What::NoLength(cut(&line.value))))?;
+        Ok(Lasts::Length(length))
+    }
+}
+
+/// Puts the changes of single events into their series.
+fn put_together(drafts: Vec<Draft>) -> Vec<Series> {
+    let mut series: Vec<Series> = Vec::new();
+    let mut of: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut other: Vec<Draft> = Vec::new();
+    for draft in drafts {
+        if draft.changes.is_some() {
+            other.push(draft);
+        } else if !draft.is_cancelled {
+            if !draft.uid.is_empty() && draft.series.repeats() {
+                of.entry(draft.uid).or_default().push(series.len());
+            }
+            series.push(draft.series);
+        }
+    }
+    // The last one that says something about an event is right.
+    other.sort_by_key(|draft| draft.sequence);
+    let mut seen = HashSet::new();
+    for draft in other.into_iter().rev() {
+        let Some((which, is_for_all_behind)) = draft.changes else {
+            continue;
+        };
+        if !draft.uid.is_empty() && !seen.insert((draft.uid.clone(), which.wall())) {
+            continue;
+        }
+        let theirs = of.get(&draft.uid).map(Vec::as_slice).unwrap_or_default();
+        let instead = (!draft.is_cancelled).then_some(draft.series);
+        for place in theirs {
+            let then = match &instead {
+                _ if !is_for_all_behind => Then::GoOn,
+                Some(instead) => Then::Move(Box::new(instead.clone())),
+                None => Then::End,
+            };
+            if let Some(series) = series.get_mut(*place) {
+                let which = which.clone();
+                series.changed.push(Change { which, then });
+            }
+        }
+        // It stands for itself, also without its series.
+        let is_alone = theirs.is_empty() || !is_for_all_behind;
+        series.extend(instead.filter(|_| is_alone));
+    }
+    series
+}

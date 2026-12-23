@@ -245,6 +245,56 @@ async fn a_home_is_what_its_files_say() -> TestResult {
     Ok(())
 }
 
+/// A calendar in the folder, and one on a server that does not answer, whose
+/// address nobody says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_with_calendars() -> TestResult {
+    // Nobody listens there any more.
+    let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
+    let secret = format!("bins: \"http://127.0.0.1:{port}/private-12345.ics\"\n");
+    let folder = home_with(&[
+        (
+            FILE,
+            "\
+calendar:
+  - name: Family
+    file: family.ics
+  - name: Bins
+    url: !secret bins
+automation:
+  - alias: Bins
+    triggers:
+      - trigger: calendar
+        entity_id: calendar.bins
+        offset: \"-05:00:00\"
+    actions:
+      - event: evening
+",
+        ),
+        ("secrets.yaml", &secret),
+        (
+            "family.ics",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Birthday\nDTSTART:20270105\n\
+             RRULE:FREQ=YEARLY\nEND:VEVENT\nEND:VCALENDAR\n",
+        ),
+    ])?;
+    let folder = folder.path();
+    let (told, code) = check(folder)?;
+    assert_eq!(code, 0, "{told:?}");
+    let said = said(folder).await?.join("\n");
+    let expected = "the calendar `Bins` cannot be read at the moment: it cannot be reached";
+    assert!(said.contains(expected), "{said}");
+    let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
+    for id in ["calendar.family", "calendar.bins"] {
+        assert!(known.contains(id), "{id}: {known}");
+    }
+    let copy = fs::read_to_string(folder.join(COPY))?;
+    for text in [said, known, copy, told.concat()] {
+        assert!(!text.contains("private-12345"), "{text}");
+    }
+    Ok(())
+}
+
 /// Nothing is there that was not there before this file existed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_home_without_the_file_is_as_it_was() -> TestResult {

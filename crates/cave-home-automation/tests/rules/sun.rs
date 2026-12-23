@@ -171,6 +171,16 @@ async fn a_home_that_moves() -> TestResult {
     Ok(())
 }
 
+/// A clock keeps its place when it goes by another time zone.
+#[tokio::test(start_paused = true)]
+async fn another_time_zone_is_the_same_place() -> TestResult {
+    let (_, clock) = in_istanbul(datetime!(2021-06-01 12:00 +3))?;
+    let clock = clock.in_zone("UTC")?;
+    let mut home = home_by(clock, &rule_with("{ trigger: sun, event: sunset }"))?;
+    assert_eq!(home.moments(DAY).await, ["2021-06-01 17:31:15 +00:00"]);
+    Ok(())
+}
+
 /// In June the sun does not set in Tromsø. The rule waits for July.
 #[tokio::test(start_paused = true)]
 async fn a_summer_without_a_sunset() -> TestResult {
@@ -196,6 +206,62 @@ async fn a_home_that_does_not_know_where_it_is() -> TestResult {
         rule_with("{ trigger: zone, zone: zone.home, entity_id: person.a }"),
         rule_with("{ trigger: event, event_type: bell }")
             + "  conditions: { condition: zone, zone: zone.home, entity_id: person.a }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - { wait_for_trigger: { trigger: sun, event: sunset } }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - { if: { condition: sun, after: sunset }, then: { action: test.go } }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - if: { condition: state, entity_id: a.b, state: c }\n"
+            + "      then: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - if: { condition: state, entity_id: a.b, state: c }\n"
+            + "      then: { action: test.go }\n"
+            + "      else: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - choose:\n"
+            + "        - conditions: { condition: sun, after: sunset }\n"
+            + "          sequence: { action: test.go }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - choose:\n"
+            + "        - conditions: { condition: state, entity_id: a.b, state: c }\n"
+            + "          sequence: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - choose:\n"
+            + "        - conditions: { condition: state, entity_id: a.b, state: c }\n"
+            + "          sequence: { action: test.go }\n"
+            + "      default: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat: { count: 2, sequence: { condition: sun, after: sunset } }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - parallel:\n"
+            + "        - { action: test.go }\n"
+            + "        - sequence: [{ condition: sun, after: sunset }, { action: test.go }]\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - sequence: [{ delay: 1 }, { condition: sun, before: sunrise }]\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        while: { condition: sun, after: sunset }\n"
+            + "        sequence: { action: test.go }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        until: [{ or: [{ condition: zone, zone: zone.home, entity_id: person.a }] }]\n"
+            + "        sequence: { action: test.go }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - repeat:\n"
+            + "        for_each: [1, 2]\n"
+            + "        sequence: { condition: sun, after: sunset }\n",
+        rule_with("{ trigger: event, event_type: bell }")
+            + "    - wait_for_trigger:\n"
+            + "        - { trigger: event, event_type: bell }\n"
+            + "        - { trigger: zone, zone: zone.home, entity_id: person.a }\n",
+        // Something else in the rule that only a plan has a word for.
+        rule_with("{ trigger: sun, event: sunset, variables: { a: 1 } }"),
+        rule_with("{ trigger: zone, zone: zone.home, entity_id: person.a, id: a }"),
+        rule_with("{ trigger: event, event_type: bell }")
+            + "  conditions:\n"
+            + "    - { condition: sun, after: sunset, enabled: \"{{ 1 == 1 }}\" }\n",
     ];
     for text in texts {
         let clock = TestClock::at(datetime!(2021-06-01 12:00 +3)).clock();
@@ -329,6 +395,9 @@ fn days_without_a_sunrise() -> TestResult {
     for (moment, is_night) in [
         (datetime!(2021-12-24 12:00 +1), true),
         (datetime!(2021-12-24 1:00 +1), true),
+        // The air lifts the sun a little, but not above the horizon.
+        (datetime!(2021-01-14 11:52 +1), true),
+        (datetime!(2021-01-14 1:00 +1), true),
         (datetime!(2021-06-21 1:00 +2), false),
         (datetime!(2021-06-21 12:00 +2), false),
         // The last sunset was at 0:12. The sun rises at 1:05 and stays.
