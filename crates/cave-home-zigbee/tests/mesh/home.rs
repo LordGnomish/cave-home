@@ -4,12 +4,14 @@
 
 use crate::devices::Device;
 use crate::stick::Stick;
-use crate::support::{Scratch, TestError, TestResult, add, is_so, start, until, waiting};
+use crate::support::{
+    Scratch, TestError, TestResult, add, config, is_so, running, start, until, waiting,
+};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, NewEntity, State, color};
 use cave_home_zigbee::home::Zigbee;
-use cave_home_zigbee::mesh::{Eui64, Mesh, MeshEvent};
+use cave_home_zigbee::mesh::{DEVICES_FILE, Eui64, Mesh, MeshEvent, NETWORK_FILE};
 use serde_json::{Value, json};
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -496,7 +498,7 @@ async fn a_lamp_runs_through_its_colours() -> TestResult {
         .call("light", "turn_on", with("effect", json!("party")))
         .await;
     assert!(refused.is_err());
-    assert!(told(&house).is_empty());
+    assert_eq!(told(&house).len(), 0);
     house.stop().await?;
     Ok(())
 }
@@ -649,6 +651,74 @@ async fn a_plug_that_does_not_report_is_asked() -> TestResult {
         .call("switch", "turn_on", json!({ "entity_id": "switch.plug" }))
         .await?;
     house.until_it_is("switch.plug", "on").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// What the home knows from before belongs to a device, or it goes. If only the
+/// list of devices is lost, they come back when they speak, with their names.
+#[tokio::test]
+async fn things_without_a_device_go() -> TestResult {
+    let scratch = Scratch::new()?;
+    let file = |name: &str| scratch.path().join(name);
+    let house = House::new(&scratch, vec![Device::plug(PLUG)]).await?;
+    house.until_it_is("switch.plug", "off").await?;
+    house
+        .home
+        .entities()
+        .rename("switch.plug", Some("Kettle"))?;
+    let mut stick = house.stop().await?;
+
+    std::fs::remove_file(file(DEVICES_FILE))?;
+    // Also when it is started twice before the plug says something.
+    for _ in 0..2 {
+        let house = House::with(stick, &scratch, Vec::new()).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let plug = house.state("switch.plug").ok_or("it is gone")?;
+        assert_eq!((&*plug.state, &*plug.name()), ("unavailable", "Kettle"));
+        stick = house.stop().await?;
+    }
+    let house = House::with(stick, &scratch, Vec::new()).await?;
+    house.act(PLUG, |device| device.set(1, 6, 0, &[1]));
+    let plug = house.until_it_is("switch.plug", "on").await?;
+    assert_eq!(plug.name(), "Kettle");
+    let stick = house.stop().await?;
+
+    // Both files are lost. That a new network begins is only known when the
+    // stick is there.
+    std::fs::remove_file(file(DEVICES_FILE))?;
+    std::fs::remove_file(file(NETWORK_FILE))?;
+    stick.with(|world| {
+        world.network = None;
+        world.plugged = false;
+    });
+    let mesh = Mesh::start(config(&stick, &scratch))?;
+    waiting(&mesh).await?;
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.path().to_owned(),
+    })?;
+    let zigbee = Zigbee::start(home.clone(), mesh.clone());
+    let house = House {
+        stick,
+        mesh,
+        home,
+        zigbee,
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(house.state("switch.plug").is_some());
+    house.stick.with(|world| world.plugged = true);
+    is_so("it is gone", || house.state("switch.plug").is_none()).await?;
+    running(&house.mesh).await?;
+    add(&house.stick, &house.mesh, vec![Device::lamp(LAMP)]).await?;
+    house.until_it_is("light.colour_lamp", "off").await?;
+    let stick = house.stop().await?;
+
+    // Removed while the home was not there.
+    let mesh = start(&stick, &scratch).await?;
+    mesh.remove(Eui64(LAMP)).await?;
+    mesh.stop().await?;
+    let house = House::with(stick, &scratch, Vec::new()).await?;
+    is_so("it is gone", || house.state("light.colour_lamp").is_none()).await?;
     house.stop().await?;
     Ok(())
 }

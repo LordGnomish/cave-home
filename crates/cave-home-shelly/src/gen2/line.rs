@@ -45,6 +45,16 @@ pub struct Failure {
     pub message: String,
 }
 
+impl Failure {
+    /// Whether the device has no such method. The documentation has no number
+    /// for that. Most devices say 404, and a display on the wall says it with
+    /// -114, which is otherwise a service that is not there at the moment.
+    pub fn is_unknown_method(&self) -> bool {
+        let says = |words| self.message.contains(words);
+        self.code == 404 || says("No handler") || says("Method not found")
+    }
+}
+
 /// A line to a device.
 pub struct Line {
     stream: WebSocketStream<TcpStream>,

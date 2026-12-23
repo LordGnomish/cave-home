@@ -238,7 +238,9 @@ fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registr
     let limits = Limits {
         // Too many altogether, or from this address: there is one return code
         // for both, 0x03, Server unavailable (§3.2.2.3).
-        surplus: limits.surplus.map(|_| ReasonCode::ServerBusy),
+        surplus: limits
+            .surplus
+            .map(|surplus| surplus.for_reason(ReasonCode::ServerBusy)),
         ..limits
     };
     match connect_packet(frame).ok()?.into_v5() {
