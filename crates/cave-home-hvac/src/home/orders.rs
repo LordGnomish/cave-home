@@ -20,6 +20,11 @@ pub enum NotDone {
     NotTaken,
     #[error("the maker of the heat pump takes nothing more from your home until {0}")]
     NoMoreUntil(String),
+    #[error(
+        "the heat pump was set very often lately, and your home spares its memory until {0} — \
+         look for a rule that switches it back and forth"
+    )]
+    Enough(String),
     #[error("the maker of the heat pump cannot be reached — try it again in a few minutes")]
     MakerAway,
     #[error("your home is not signed in with the maker of the heat pump — sign in again")]

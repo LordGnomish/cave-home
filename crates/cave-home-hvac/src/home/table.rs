@@ -105,7 +105,9 @@ pub struct Entry {
     #[serde(default)]
     pub field: Option<String>,
     /// What the bridge says, and what that is here: `De-icing` is
-    /// `defrosting`. What is not in there is unknown, if there is anything.
+    /// `defrosting`. What is not in there is unknown, if there is anything. A
+    /// `program` that is `none` belongs to a circuit that the house does not
+    /// have.
     #[serde(default)]
     pub words: BTreeMap<String, String>,
     /// A number is multiplied by this.
@@ -165,6 +167,10 @@ pub struct CommandTo {
     #[serde(default = "one")]
     pub step: f64,
 }
+
+/// The word for the programme of a circuit that the device could have and the
+/// house does not. Nothing of such a circuit is shown.
+pub const UNUSED: &str = "none";
 
 /// Where the value goes in a message.
 pub const VALUE: &str = "{value}";
@@ -306,12 +312,7 @@ impl Entry {
                 other => Some(other),
             };
         }
-        // 2 and 2.0 are the same number.
-        let number = |text: &str| text.parse::<f64>().ok().map(plain);
-        let known = self.words.iter().find(|(word, _)| {
-            word.eq_ignore_ascii_case(said)
-                || number(word).is_some_and(|word| Some(word) == number(said))
-        });
+        let known = self.words.iter().find(|(word, _)| is_same(word, said));
         in_form(form, known?.1)
     }
 
@@ -350,6 +351,13 @@ impl Entry {
             command.payload.replace(VALUE, theirs),
         ))
     }
+}
+
+/// Whether two words of a bridge are the same: 2 and 2.0 are the same number.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let number = |text: &str| text.trim().parse::<f64>().ok().map(plain);
+    one.trim().eq_ignore_ascii_case(other.trim())
+        || number(one).is_some_and(|one| Some(one) == number(other))
 }
 
 /// What is at `path` in `json`, as text: `Mode.Text`, or `List.*.Name` for all

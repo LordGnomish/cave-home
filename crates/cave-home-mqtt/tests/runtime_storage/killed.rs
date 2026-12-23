@@ -6,7 +6,8 @@
 
 use super::device::{Device, QOS_1, Version};
 use super::{Home, QUICK, Scratch, TestError, TestResult, within};
-use cave_home_mqtt::storage::{Folder, StorageError};
+use cave_home_mqtt::storage::{Folder, Storage, StorageError};
+use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};
@@ -133,8 +134,18 @@ async fn a_program_that_is_killed_has_what_it_saved() -> TestResult {
             return Err("two programs have one folder".into());
         };
         assert_eq!(by, Some(program.0.id()));
-        // Ten times as long as anything is collected.
-        tokio::time::sleep(QUICK.later * 10 + Duration::from_millis(7 * round)).await;
+        // It is on disk before long, and nobody has told it to stop.
+        while on_disk(&scratch)?
+            .iter()
+            .zip(&long_ago)
+            .any(|(on_disk, long_ago)| on_disk < long_ago)
+        {
+            if start.elapsed() > super::WAIT {
+                return Err("it is not saved".into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(7 * round)).await;
         drop(program);
         while let Some(device) = within("the end of a device", devices.join_next()).await? {
             device??;
@@ -149,6 +160,20 @@ async fn a_program_that_is_killed_has_what_it_saved() -> TestResult {
         }
     }
     Ok(())
+}
+
+/// What the file has of each device while the server writes to it.
+fn on_disk(scratch: &Scratch) -> TestResult<Vec<u32>> {
+    let copy = Scratch::new();
+    fs::create_dir_all(&copy.0)?;
+    fs::copy(scratch.0.join("messages"), copy.0.join("messages"))?;
+    let (_, kept, _) = Storage::open(Folder::at(&copy.0))?;
+    let mut values = vec![0; DEVICES];
+    for (topic, message) in kept.retained {
+        let number: usize = topic.trim_start_matches("state/").parse()?;
+        values[number] = std::str::from_utf8(&message.message.payload)?.parse()?;
+    }
+    Ok(values)
 }
 
 /// What the devices have said last, as a server says that is started on the same

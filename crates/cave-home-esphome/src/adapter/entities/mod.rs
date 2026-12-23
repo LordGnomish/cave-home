@@ -9,6 +9,7 @@
 
 mod classes;
 mod climate;
+mod commands;
 mod cover;
 mod fan;
 mod light;
@@ -191,17 +192,9 @@ impl Thing {
 
     /// Whether the home can ask it for something.
     pub const fn can_be_asked(&self) -> bool {
-        matches!(
+        !matches!(
             self.listed,
-            Listed::Button(_)
-                | Listed::Climate(_)
-                | Listed::Cover(_)
-                | Listed::Fan(_)
-                | Listed::Light(_)
-                | Listed::Lock(_)
-                | Listed::Number(_)
-                | Listed::Select(_)
-                | Listed::Switch(_)
+            Listed::BinarySensor(_) | Listed::Event(_) | Listed::Sensor(_) | Listed::TextSensor(_)
         )
     }
 
@@ -394,6 +387,25 @@ impl Thing {
             }
             (Listed::Select(listed), Command::Select(option)) => {
                 Ok(settings::choose(listed, option))
+            }
+            (Listed::Valve(listed), Command::Valve(command)) => {
+                Ok(commands::valve(listed, *command))
+            }
+            (Listed::Text(listed), Command::Text(text)) => Ok(commands::text(listed, text)),
+            (Listed::Date(listed), Command::Date(date)) => commands::date(listed, *date),
+            (Listed::Time(listed), Command::Time(time)) => Ok(commands::time(listed, *time)),
+            (Listed::DateTime(listed), Command::DateTime(moment)) => {
+                commands::date_time(listed, *moment)
+            }
+            (Listed::Update(listed), Command::Install(_)) => Ok(commands::install(listed)),
+            (Listed::WaterHeater(listed), Command::WaterHeater(command)) => {
+                commands::water_heater(listed, command)
+            }
+            (Listed::AlarmControlPanel(listed), Command::Alarm(command, code)) => {
+                Ok(commands::alarm(listed, *command, code.as_ref()))
+            }
+            (Listed::MediaPlayer(listed), Command::MediaPlayer(command)) => {
+                commands::media_player(listed, command)
             }
             _ => Err(ControlError::NotSupported),
         }

@@ -7,14 +7,14 @@
 
 use super::entities::{About, one_line};
 use super::orders::{NotDone, Order};
-use super::point::{Reading, Readings, Value};
+use super::point::{Reading, Readings, Value, What};
 use super::pump::{Place, Pump, Write};
-use super::table::{Ask, Table, at};
+use super::table::{Ask, Table, UNUSED, at, is_same};
 use super::{LOG, Pace, until};
 use cave_home_hub::Refused;
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Message, Publisher};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -46,13 +46,38 @@ struct Heard {
     is_there: bool,
     value: Option<Value>,
     is_broken: bool,
+    /// A value of a sensor that says on another topic whether it is all right.
+    /// It counts when it has said that, or at this moment.
+    pending: Option<(Option<Value>, Instant)>,
 }
+
+impl Heard {
+    /// Have what is pending count.
+    fn settle(&mut self) {
+        if let Some((value, _)) = self.pending.take() {
+            self.value = value;
+            self.is_there = true;
+        }
+    }
+}
+
+/// How long a value waits for the word that the sensor is all right.
+const A_MOMENT: Duration = Duration::from_secs(2);
 
 struct Question {
     ask: Ask,
     next: Instant,
     /// How often it was asked without an answer.
     tries: u8,
+    /// Whether the heat pump does not seem to have it.
+    is_given_up: bool,
+}
+
+impl Question {
+    /// Whether `ask` is the same question.
+    fn is_for(&self, ask: &Ask) -> bool {
+        (&self.ask.topic, &self.ask.payload) == (&ask.topic, &ask.payload)
+    }
 }
 
 /// A command that has gone out and is not known to be done.
@@ -74,6 +99,8 @@ struct Device {
     last: Option<Instant>,
     questions: Vec<Question>,
     out: Option<Out>,
+    /// The circuits that the house has: they were in use once.
+    used: BTreeSet<u8>,
     /// Whether the log says that it is away.
     is_said_away: bool,
     since: Instant,
@@ -214,9 +241,7 @@ impl Device {
         let now = Instant::now();
         let mut questions: Vec<Question> = Vec::new();
         for ask in table.values.iter().filter_map(|entry| entry.ask.as_ref()) {
-            let known = questions
-                .iter_mut()
-                .find(|known| (&known.ask.topic, &known.ask.payload) == (&ask.topic, &ask.payload));
+            let known = questions.iter_mut().find(|known| known.is_for(ask));
             if let Some(known) = known {
                 known.ask.every = known.ask.every.min(ask.every);
             } else {
@@ -224,6 +249,7 @@ impl Device {
                     ask: ask.clone(),
                     next: now,
                     tries: 0,
+                    is_given_up: false,
                 });
             }
         }
@@ -236,6 +262,7 @@ impl Device {
             last: None,
             questions,
             out: None,
+            used: BTreeSet::new(),
             is_said_away: false,
             since: now,
         }
@@ -249,6 +276,7 @@ impl Device {
         for question in &mut self.questions {
             question.next = Instant::now();
             question.tries = 0;
+            question.is_given_up = false;
         }
     }
 
@@ -275,13 +303,18 @@ impl Device {
         };
         match says {
             Says::Health(_) => {
-                heard.is_broken = known
-                    .healthy
-                    .as_ref()
-                    .is_some_and(|healthy| !said.trim().eq_ignore_ascii_case(&healthy.says));
+                let healthy = known.healthy.as_ref();
+                heard.is_broken = healthy.is_some_and(|healthy| !is_same(said, &healthy.says));
+                heard.settle();
                 return heard.is_there;
             }
-            Says::Field(_) => heard.value = known.read(said),
+            Says::Field(_) if known.healthy.is_some() => {
+                heard.pending = Some((known.read(said), Instant::now() + A_MOMENT));
+            }
+            Says::Field(_) => {
+                heard.value = known.read(said);
+                heard.is_there = true;
+            }
             _ => {
                 let json: Option<serde_json::Value> = serde_json::from_str(said).ok();
                 if let Some(field) = &known.field {
@@ -292,22 +325,20 @@ impl Device {
                     heard.value = known.read(&found);
                     if let Some(healthy) = &known.healthy {
                         let says = json.as_ref().and_then(|json| at(json, &healthy.field));
-                        heard.is_broken = says.is_some_and(|says| says != healthy.says);
+                        heard.is_broken = says.is_some_and(|says| !is_same(&says, &healthy.says));
                     }
                 } else {
                     let word = json.as_ref().and_then(serde_json::Value::as_str);
                     heard.value = known.read(word.unwrap_or(said));
                 }
+                heard.is_there = true;
             }
         }
-        heard.is_there = true;
         let now = Instant::now();
         self.last = Some(now);
         let ask = known.ask.as_ref();
         for question in &mut self.questions {
-            if ask.is_some_and(|ask| {
-                (&ask.topic, &ask.payload) == (&question.ask.topic, &question.ask.payload)
-            }) {
+            if ask.is_some_and(|ask| question.is_for(ask)) {
                 question.tries = 0;
                 question.next = now + Duration::from_secs(u64::from(question.ask.every.max(1)));
             }
@@ -351,11 +382,14 @@ impl Device {
             return Ok(());
         }
         self.is_said_away = false;
+        let hidden = self.circuits_to_hide();
         let mut readings = Readings::new();
         for (entry, heard) in self.table.values.iter().zip(&self.heard) {
-            if heard.is_there {
+            let is_hidden = entry.value.is_of_a_circuit() && hidden.contains(&entry.part);
+            if heard.is_there && !is_hidden {
+                let is_a_value = |value: &Value| !heard.is_broken && value.text() != Some(UNUSED);
                 let reading = Reading {
-                    value: heard.value.clone().filter(|_| !heard.is_broken),
+                    value: heard.value.clone().filter(is_a_value),
                     takes: entry.takes(),
                 };
                 readings.insert(entry.point(), reading);
@@ -364,10 +398,47 @@ impl Device {
         self.pump.learn(readings)
     }
 
+    /// The circuits that the house does not have, and those of which that is not
+    /// known yet: an entity that was in the home for a moment is in its list for
+    /// ever. One that was in use once is not hidden any more.
+    fn circuits_to_hide(&mut self) -> BTreeSet<u8> {
+        let mut hidden = BTreeSet::new();
+        for (entry, heard) in self.table.values.iter().zip(&self.heard) {
+            let says_so = entry.words.values().any(|word| word == UNUSED);
+            if entry.value != What::Program || !says_so {
+                continue;
+            }
+            let is_unused = heard.value.as_ref().and_then(Value::text) == Some(UNUSED);
+            if heard.is_there && !is_unused {
+                self.used.insert(entry.part);
+            }
+            let ask = entry.ask.as_ref();
+            let may_answer = ask.is_some_and(|ask| {
+                let mut questions = self.questions.iter();
+                questions.any(|one| one.is_for(ask) && !one.is_given_up)
+            });
+            let is_open = !heard.is_there && may_answer;
+            if (is_unused || is_open) && !self.used.contains(&entry.part) {
+                hidden.insert(entry.part);
+            }
+        }
+        hidden
+    }
+
     /// Do what is due.
     async fn go_on(&mut self, publisher: &Publisher) -> Result<(), Refused> {
         let now = Instant::now();
         self.see_whether_it_is_away(now)?;
+        let mut has_settled = false;
+        for heard in &mut self.heard {
+            if heard.pending.as_ref().is_some_and(|(_, at)| *at <= now) {
+                heard.settle();
+                has_settled = true;
+            }
+        }
+        if has_settled {
+            self.tell()?;
+        }
         self.pump.mind_the_way_back();
         if let Some(write) = self.pump.next_write(now) {
             self.send(publisher, write, now).await;
@@ -383,7 +454,7 @@ impl Device {
             }
         }
         if self.is_online != Some(false) {
-            self.ask(publisher, now).await;
+            self.ask(publisher, now).await?;
         }
         // The time of the extra heat may be over.
         self.pump.show()
@@ -443,18 +514,34 @@ impl Device {
         }
     }
 
-    async fn ask(&mut self, publisher: &Publisher, now: Instant) {
-        let is_there = self.pump.is_there();
+    async fn ask(&mut self, publisher: &Publisher, now: Instant) -> Result<(), Refused> {
+        let (is_there, last) = (self.pump.is_there(), self.last);
+        let mut is_news = false;
         for question in self.questions.iter_mut().filter(|one| one.next <= now) {
-            if question.tries >= TRIES && is_there {
+            let every = Duration::from_secs(u64::from(question.ask.every.max(1)));
+            // With nothing else heard either, it is not the value that is missing.
+            let others_answer = last.is_some_and(|last| now < last + every * TRIES.into());
+            if question.tries >= TRIES && is_there && others_answer {
                 question.tries = 0;
                 question.next = now + LEFT_ALONE;
+                question.is_given_up = true;
+                is_news = true;
+                // What it said long ago is not how it is.
+                for (entry, heard) in self.table.values.iter().zip(&mut self.heard) {
+                    if entry.ask.as_ref().is_some_and(|ask| question.is_for(ask)) {
+                        *heard = Heard::default();
+                    }
+                }
                 continue;
             }
             question.tries = question.tries.saturating_add(1);
-            question.next = now + Duration::from_secs(u64::from(question.ask.every.max(1)));
+            question.next = now + every;
             say(publisher, &question.ask).await;
         }
+        if is_news {
+            self.tell()?;
+        }
+        Ok(())
     }
 
     fn next_moment(&self) -> Option<Instant> {
@@ -463,7 +550,9 @@ impl Device {
         let next = questions.min().filter(|_| self.is_online != Some(false));
         let silent = self.last.unwrap_or(self.since) + self.silence();
         let silent = (!self.is_said_away).then_some(silent);
-        let all = [out, next, silent, self.pump.next_moment()];
+        let pending = self.heard.iter().filter_map(|heard| heard.pending.as_ref());
+        let pending = pending.map(|(_, at)| *at).min();
+        let all = [out, next, silent, pending, self.pump.next_moment()];
         all.into_iter().flatten().min()
     }
 }

@@ -2,7 +2,7 @@
 //! The recorder in a running home, on a real disk.
 #![cfg(feature = "recorder")]
 
-use cave_home_history::recorder::{LeaveOut, Recorder, RecorderSettings};
+use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
 use cave_home_history::store::{FOLDER_NAME, History, HistoryError};
 use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
 use serde_json::Value;
@@ -188,12 +188,13 @@ async fn after_a_power_cut_nobody_knows_what_was_until_the_start() -> TestResult
 async fn entities_can_be_left_out() -> TestResult {
     let scratch = Scratch::new()?;
     let home = scratch.home()?;
-    let leave_out = LeaveOut {
+    let exclude = Choice {
         entity_ids: ["light.secret".to_owned()].into(),
         kinds: ["sensor".to_owned()].into(),
+        ..Choice::default()
     };
     let settings = RecorderSettings {
-        leave_out,
+        exclude,
         ..settings()
     };
     let recorder = Recorder::start(&home, &scratch.0, settings)?;
@@ -334,6 +335,125 @@ async fn only_one_program_writes_to_a_history() -> TestResult {
     assert!(matches!(*refused, HistoryError::InUse { .. }), "{refused}");
     recorder.stop().await?;
     let recorder = scratch.record(&home)?;
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+fn attributes<const N: usize>(pairs: [(&str, Value); N]) -> Attributes {
+    let pair = |(name, value): (&str, Value)| (name.to_owned(), value);
+    pairs.into_iter().map(pair).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attributes_people_look_at_have_a_history() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let lamp = add(&home, "light", "Lamp")?;
+    let looks = |level: u8, kelvin: u32| {
+        attributes([
+            ("brightness", level.into()),
+            ("color_temp_kelvin", kelvin.into()),
+            ("effect", "rainbow".into()),
+        ])
+    };
+    home.report(&lamp, "on", looks(100, 2700))?;
+    // The state is the same, and so is the colour.
+    home.report(&lamp, "on", looks(200, 2700))?;
+    let off = attributes([("brightness", Value::Null)]);
+    home.report(&lamp, "off", off)?;
+    let bath = add(&home, "climate", "Bath")?;
+    let warmth = attributes([
+        ("current_temperature", 19.5.into()),
+        ("temperature", 21.into()),
+        ("current_humidity", 60.into()),
+        ("hvac_action", "heating".into()),
+        ("hvac_modes", Value::from(vec!["heat", "off"])),
+    ]);
+    home.report(&bath, "heat", warmth)?;
+    home.set_available(&bath, false)?;
+    let blind = add(&home, "cover", "Blind")?;
+    let position = attributes([
+        ("current_position", 40.into()),
+        ("current_tilt_position", 10.into()),
+    ]);
+    home.report(&blind, "open", position)?;
+    let fan = add(&home, "fan", "Fan")?;
+    home.report(&fan, "on", attributes([("percentage", 33.into())]))?;
+    let button = add(&home, "event", "Button")?;
+    home.report(
+        &button,
+        "pressed",
+        attributes([("battery_level", 80.into())]),
+    )?;
+    let meter = add(&home, "sensor", "Meter")?;
+    let since = attributes([("last_reset", "2027-01-01T00:00:00+00:00".into())]);
+    home.report(&meter, "5", since)?;
+    has(&history, &meter, 2).await?;
+
+    let told = |id: &str, name: &str| told(&history, &format!("{id}#{name}"));
+    assert_eq!(told(&lamp, "brightness"), ["100", "200", "-"]);
+    assert_eq!(told(&lamp, "color_temp_kelvin"), ["2700", "-"]);
+    assert_eq!(told(&bath, "current_temperature"), ["19.5", "-"]);
+    assert_eq!(told(&bath, "hvac_action"), ["heating", "-"]);
+    assert_eq!(told(&blind, "current_tilt_position"), ["10"]);
+    assert_eq!(told(&fan, "percentage"), ["33"]);
+    assert_eq!(told(&button, "battery_level"), ["80"]);
+    let all = |id: &str| -> Vec<String> {
+        let names = history.attributes(id).into_iter();
+        names.map(|name| name.to_string()).collect()
+    };
+    assert_eq!(all(&lamp), ["brightness", "color_temp_kelvin"]);
+    assert_eq!(all(&meter), ["last_reset"]);
+    let warm = [
+        "current_humidity",
+        "current_temperature",
+        "hvac_action",
+        "temperature",
+    ];
+    assert_eq!(all(&bath), warm);
+    let known = history.described(&format!("{bath}#temperature"), now()?);
+    let known = known.ok_or("no description")?;
+    assert_eq!(
+        (known.name.as_deref(), known.unit.as_deref()),
+        (Some("Bath"), Some("°C"))
+    );
+    recorder.stop().await?;
+    assert_eq!(told(&fan, "percentage"), ["33", "-"]);
+    // When a meter began again stays true.
+    assert_eq!(told(&meter, "last_reset").len(), 1);
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_goes_with_its_entity_or_away() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let hall = add(&home, "light", "Hall")?;
+    home.report(&hall, "on", attributes([("brightness", 7.into())]))?;
+    // Not waited for: it is written before the history moves.
+    recorder.rename(&hall, "light.corridor").await?;
+    assert_eq!(told(&history, "light.corridor"), ["unknown", "on"]);
+    assert_eq!(told(&history, "light.corridor#brightness"), ["7"]);
+    assert!(told(&history, &hall).is_empty());
+    let corridor = add(&home, "light", "Corridor")?;
+    assert_eq!(corridor, "light.corridor");
+    home.report(&corridor, "off", Attributes::new())?;
+    has(&history, &corridor, 4).await?;
+    let expected = ["unknown", "on", "unknown", "off"];
+    assert_eq!(told(&history, &corridor), expected);
+    recorder.remove(&corridor).await?;
+    assert!(told(&history, &corridor).is_empty());
+    assert!(history.entities().is_empty());
+    // It begins anew, with what it is known to be now.
+    home.report(&corridor, "on", Attributes::new())?;
+    has(&history, &corridor, 1).await?;
+    assert_eq!(told(&history, &corridor), ["on"]);
     recorder.stop().await?;
     home.stop().await?;
     Ok(())

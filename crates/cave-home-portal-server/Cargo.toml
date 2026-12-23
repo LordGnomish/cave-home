@@ -43,6 +43,8 @@ tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time
 [dev-dependencies]
 # The tests register services that no part of the home has yet.
 cave-home-automation = { path = "../cave-home-automation" }
+# Moments for the tests, written as people write them.
+time = { version = "0.3", features = ["macros"] }
 # `io-std` is for the example.
 tokio = { version = "1", features = ["rt-multi-thread", "io-std", "test-util"] }
 

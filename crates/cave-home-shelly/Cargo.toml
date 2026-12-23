@@ -29,6 +29,8 @@ subpath = "aioshelly"
 [dependencies]
 # The running home, and its way of making ids from names.
 cave-home-hub = { path = "../cave-home-hub" }
+# The file with the last words is for its owner only.
+cave-home-files = { path = "../cave-home-files" }
 futures     = "0.3"
 parking_lot = "0.12"
 serde       = { version = "1", features = ["derive"] }
