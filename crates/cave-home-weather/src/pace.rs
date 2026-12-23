@@ -95,6 +95,7 @@ pub fn at_the_start() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -150,12 +151,21 @@ mod tests {
         }
     }
 
-    /// Not everybody at the same time.
+    /// Not everybody at the same time, whatever they wait for.
     #[test]
-    fn homes_are_spread() {
-        let pauses: std::collections::BTreeSet<Duration> = (0..200).map(|_| some(SPREAD)).collect();
-        assert!(pauses.len() > 50, "{}", pauses.len());
-        assert!(pauses.iter().all(|pause| *pause < SPREAD));
+    fn homes_are_spread() -> TestResult {
+        let oslo = Place::new(59.91, 10.75, 0.0)?;
+        let pauses: [&dyn Fn() -> Duration; 4] = [
+            &|| after_an_answer(&Named::default(), &oslo),
+            &|| after_silence(1),
+            &|| after_a_no(false, None),
+            &at_the_start,
+        ];
+        for (place, pause) in pauses.into_iter().enumerate() {
+            let all: BTreeSet<Duration> = (0..200).map(|_| pause()).collect();
+            assert!(all.len() > 50, "{place}: {}", all.len());
+        }
         assert!(at_the_start() < 2 * MINUTE);
+        Ok(())
     }
 }
