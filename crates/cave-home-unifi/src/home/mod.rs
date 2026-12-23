@@ -465,24 +465,26 @@ impl Unifi {
     }
 }
 
-/// The error of a command, in the words of the home.
+/// The error of a command, in the words of the home. A console that has said
+/// no can be reached.
 fn refusal(error: &UnifiError) -> ControlError {
-    let why = match error {
-        UnifiError::InvalidArgument(why) => why.clone(),
+    let unsuitable = |why: &str| ControlError::Unsuitable(why.to_owned());
+    let unreachable = |why: &str| ControlError::Unreachable(why.to_owned());
+    match error {
+        UnifiError::InvalidArgument(why) => unsuitable(why),
         UnifiError::Login(_) | UnifiError::Unauthorized(_) | UnifiError::Forbidden(_) => {
-            "your UniFi console does not allow that with the account or the key it was given"
-                .to_owned()
+            unsuitable(
+                "your UniFi console does not allow that with the account or the key it was given",
+            )
         }
-        // It has answered.
         UnifiError::Http { status, .. } if *status < 500 => {
-            "your UniFi console has refused".to_owned()
+            unsuitable("your UniFi console has refused")
         }
         UnifiError::RateLimited { .. } => {
-            "your UniFi console has too much to do, try it again in a moment".to_owned()
+            unreachable("your UniFi console has too much to do, try it again in a moment")
         }
-        _ => "your UniFi console does not answer".to_owned(),
-    };
-    ControlError::Unreachable(why)
+        _ => unreachable("your UniFi console does not answer"),
+    }
 }
 
 #[cfg(test)]
