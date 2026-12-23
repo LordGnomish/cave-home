@@ -49,8 +49,8 @@ mod v311;
 mod ws;
 
 use crate::broker::{Action, Broker};
-use crate::limits::DecodeLimits;
-pub use crate::limits::{DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+pub use crate::limits::{DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_TOPIC_FILTERS};
+use crate::limits::{DecodeLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
@@ -262,8 +262,10 @@ impl State {
     /// the session continues and is itself subscribed to it. The end of the
     /// old connection publishes nothing more ([`Self::disconnect`]).
     ///
-    /// With the CONNACK the connection is sent what a resumed session had
-    /// waiting. If that does not fit into its queue, the connection is
+    /// With the CONNACK the connection is sent what a session that continues
+    /// has not had acknowledged, whatever the size of that
+    /// ([`Outbox::send_again`]), and as much of what has waited in it as may be
+    /// under way. If something does not fit into its queue, the connection is
     /// closed like any other for which a packet does not fit
     /// ([`Self::lost`]), and `None` is returned.
     fn connect(
@@ -273,6 +275,7 @@ impl State {
         limits: Limits,
     ) -> Option<Registration> {
         let keep_alive = KeepAlive::of(connect.keep_alive_secs);
+        self.broker.set_session_limits(limits.of_sessions());
         let actions = self.broker.connect(connect);
 
         // The CONNACK tells whether the broker accepted the CONNECT, and
@@ -323,7 +326,12 @@ impl State {
                         ack.properties
                             .push(Property::MaximumPacketSize(limits.max_packet_size));
                     }
-                    fits &= outbox.send(packet).is_ok();
+                    let queued = if comes_again(&packet) {
+                        outbox.send_again(packet)
+                    } else {
+                        outbox.send(packet)
+                    };
+                    fits &= queued.is_ok();
                 }
                 // The Will of a connection that was taken over, for the
                 // other clients subscribed to it.
@@ -475,6 +483,16 @@ impl State {
                 }
             }
         }
+    }
+}
+
+/// Whether `packet`, behind a CONNACK, is one the client was sent on an earlier
+/// connection of its session (5.0 §4.4 `[MQTT-4.4.0-1]`).
+const fn comes_again(packet: &PacketV5) -> bool {
+    match packet {
+        PacketV5::Publish(message) => message.dup,
+        PacketV5::PubRel(_) => true,
+        _ => false,
     }
 }
 
@@ -914,6 +932,8 @@ struct Limits {
     max_queued_bytes: usize,
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
+    /// [`Server::with_max_in_flight`].
+    sessions: SessionLimits,
 }
 
 impl Limits {
@@ -924,7 +944,19 @@ impl Limits {
         connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
+        sessions: SessionLimits::DEFAULT,
     };
+
+    /// What the broker is to keep for a client. What is under way to it may
+    /// take half of the queue of its connection: it comes again all at once on
+    /// the next one, and there has to be room for something next to it.
+    fn of_sessions(self) -> SessionLimits {
+        let half = self.max_queued_bytes / 2;
+        SessionLimits {
+            max_in_flight_bytes: self.sessions.max_in_flight_bytes.min(half),
+            ..self.sessions
+        }
+    }
 
     /// The deadline for the CONNECT of a network connection that has just
     /// been accepted.
@@ -1008,13 +1040,19 @@ pub struct Server {
 impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
     /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
-    /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`] and the
-    /// [`DEFAULT_CLOSE_TIMEOUT`].
+    /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
+    /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions of `broker`
+    /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`]
+    /// unless it has been given others.
     #[must_use]
     pub fn new(broker: Broker) -> Self {
+        let limits = Limits {
+            sessions: broker.session_limits(),
+            ..Limits::DEFAULT
+        };
         Self {
             hub: Hub::new(broker),
-            limits: Limits::DEFAULT,
+            limits,
         }
     }
 
@@ -1179,9 +1217,15 @@ impl Server {
     ///
     /// A packet for which nothing has to wait is taken whatever its size,
     /// so a packet of the maximum packet size is delivered under any
-    /// limit. What is sent to a client at once has to fit as a whole: the
-    /// retained messages a subscription matches, or what a session has
-    /// kept for a client that comes back.
+    /// limit. What is sent to a client at once has to fit as a whole, such as
+    /// the retained messages at `QoS` 0 that a subscription matches.
+    ///
+    /// Messages at `QoS` 1 and 2 come as the client acknowledges them
+    /// ([`Self::with_max_in_flight`]), and those that are under way take no
+    /// more than half of this memory. So a session can have kept more for its
+    /// client than fits here. What it sends again when the client comes back is
+    /// queued in any case: a device whose connection is closed for it could not
+    /// connect any more.
     ///
     /// As much may wait for a [`LocalClient`]. It is not closed when that is
     /// not enough: messages are dropped, and it is told how many.
@@ -1233,6 +1277,37 @@ impl Server {
     #[must_use]
     pub const fn close_timeout(&self) -> Duration {
         self.limits.close_timeout
+    }
+
+    /// Set how many messages at `QoS` 1 and 2 are under way to a client at a
+    /// time; the default is [`DEFAULT_MAX_IN_FLIGHT`], which gives the reason
+    /// for the number. Call it before the listeners are started; it applies to
+    /// the connections accepted afterwards.
+    ///
+    /// A message is under way from its PUBLISH until the client has
+    /// acknowledged it completely: PUBACK at `QoS` 1, PUBCOMP at `QoS` 2, or a
+    /// PUBREC that refuses it (5.0 §4.9). The next ones wait in the session of
+    /// the client, in order, and each acknowledgement lets one of them go.
+    /// Messages at `QoS` 0 and all other packets are not held back.
+    ///
+    /// A 5.0 client can ask for fewer in its CONNECT (Receive Maximum,
+    /// §3.1.2.11.3), and the smaller number counts. 3.1.1 has no such
+    /// property. When a client comes back to its session, what was under way is
+    /// sent again (5.0 §4.4 `[MQTT-4.4.0-1]`, 3.1.1 §4.4), so this is also how
+    /// many messages come twice after a connection was lost.
+    ///
+    /// `count` is taken as 1 when it is 0: one message follows the other.
+    #[must_use]
+    pub const fn with_max_in_flight(mut self, count: u16) -> Self {
+        self.limits.sessions.max_in_flight = if count == 0 { 1 } else { count };
+        self
+    }
+
+    /// How many messages are under way to a client at a time
+    /// ([`Self::with_max_in_flight`]).
+    #[must_use]
+    pub const fn max_in_flight(&self) -> u16 {
+        self.limits.sessions.max_in_flight
     }
 
     /// Make a client of the broker inside this process, under the name

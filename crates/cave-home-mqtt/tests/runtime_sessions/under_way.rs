@@ -10,8 +10,9 @@ use super::{
     DUP, Device, Home, PUBACK, PUBCOMP, PUBREC, PUBREL, QOS_1, QOS_2, TestResult, VERSIONS,
     Version, ack, connect_v5, open_broker,
 };
+use cave_home_mqtt::limits::SessionLimits;
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::{DEFAULT_MAX_IN_FLIGHT, Server};
 use std::collections::BTreeSet;
 
 /// The limit of the broker's own.
@@ -40,6 +41,41 @@ async fn a_device_that_acknowledges_nothing_is_sent_100_messages() -> TestResult
         lamp.send(&ack(PUBACK, 50)).await?;
         lamp.expect(&message(OWN_LIMIT + 1)).await?;
         lamp.expect_nothing().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_number_of_messages_under_way_can_be_set() -> TestResult {
+    let server = Server::new(open_broker());
+    assert_eq!(server.max_in_flight(), OWN_LIMIT);
+    assert_eq!(DEFAULT_MAX_IN_FLIGHT, OWN_LIMIT);
+    // The broker may have been given a number of its own.
+    let mut broker = open_broker();
+    broker.set_session_limits(SessionLimits {
+        max_in_flight: 7,
+        ..SessionLimits::DEFAULT
+    });
+    assert_eq!(Server::new(broker).max_in_flight(), 7);
+
+    for (set, sent) in [(3, 3), (0, 1)] {
+        let server = Server::new(open_broker()).with_max_in_flight(set);
+        assert_eq!(server.max_in_flight(), sent);
+        let home = Home::of(server).await?;
+        for version in VERSIONS {
+            let mut lamp = home
+                .device(version, &format!("{version:?}"), "t", 1)
+                .await?;
+            for number in 1..=sent + 1 {
+                home.say("t", number.to_string(), QoS::AtLeastOnce).await?;
+            }
+            for number in 1..=sent {
+                let payload = number.to_string();
+                lamp.expect(&version.publish(QOS_1, "t", Some(number), payload.as_bytes()))
+                    .await?;
+            }
+            lamp.expect_nothing().await?;
+        }
     }
     Ok(())
 }

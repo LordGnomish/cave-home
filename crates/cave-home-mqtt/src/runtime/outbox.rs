@@ -123,13 +123,28 @@ impl Outbox {
     /// [`Full`] when the packet does not fit. The queue has been closed as
     /// by [`Self::close`].
     pub(super) fn send(&self, packet: PacketV5) -> Result<(), Full> {
+        self.queue_within(self.shared.limit, packet)
+    }
+
+    /// Queue `packet` for the connection's writer whatever the limit: it is
+    /// what a client that has come back to its session is sent again (5.0
+    /// §4.4). How much that is the session limits already
+    /// ([`SessionLimits`](crate::limits::SessionLimits)), and a device that
+    /// could not be sent it could not connect any more.
+    pub(super) fn send_again(&self, packet: PacketV5) -> Result<(), Full> {
+        self.queue_within(usize::MAX, packet)
+    }
+
+    /// Queue `packet` if it fits into a queue of `limit` bytes next to what
+    /// waits.
+    fn queue_within(&self, limit: usize, packet: PacketV5) -> Result<(), Full> {
         let bytes = memory_of(&packet);
         let message = ConnMsg::Packet(Box::new(packet));
         let mut account = self.shared.account();
         if account.closed {
             return Ok(());
         }
-        if account.bytes > 0 && bytes > self.shared.limit.saturating_sub(account.bytes) {
+        if account.bytes > 0 && bytes > limit.saturating_sub(account.bytes) {
             self.close_account(&mut account);
             return Err(Full);
         }
