@@ -305,8 +305,8 @@ impl Program {
             .arg("run")
             .arg("--data-dir")
             .arg(folder);
-        let parts = ["", "device-", "portal-"];
-        for (part, port) in parts.into_iter().zip(&ports) {
+        let options = ["", "device-", "portal-"];
+        for (part, port) in options.into_iter().zip(&ports) {
             command
                 .arg(format!("--{part}bind"))
                 .arg(address.to_string());
