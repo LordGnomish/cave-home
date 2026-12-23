@@ -2,7 +2,7 @@
 //! Device messaging: the broker of `cave-home-mqtt`, inside this process.
 //!
 //! The household's devices connect to it over plain TCP, on the address of
-//! `--bind` and the port of `--device-port`, and sign in with the one
+//! `--device-bind` and the port of `--device-port`, and sign in with the one
 //! [`SignIn`] of the home. Nobody connects without it, and whoever has it
 //! may send and receive everything: there are no rights for single devices
 //! yet.
@@ -27,9 +27,11 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-/// What device messaging needs to know. Its address is that of the node.
+/// What device messaging needs to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessagingConfig {
+    /// The address the devices connect to.
+    pub bind_addr: String,
     /// The port the devices connect to.
     pub bind_port: u16,
     /// The data folder, where the sign-in is.

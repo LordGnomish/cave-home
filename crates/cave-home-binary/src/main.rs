@@ -3,9 +3,11 @@
 //!
 //! Every cave-home stack on a node compiles into this one binary. This entry
 //! point is intentionally thin: it parses the command line and dispatches into
-//! the tested pure-logic library ([`cave_home_binary`]). `serve <role>` boots
-//! the real in-process runtime (tokio + apiserver + reconcile loop) via
-//! [`server::run`]; `run` prints the bring-up plan the boot executes.
+//! the tested pure-logic library ([`cave_home_binary`]). `run` boots the real
+//! in-process runtime (tokio + apiserver + reconcile loop, and on a hub device
+//! messaging) via [`server::run`]; `server` is the same start, `agent` and
+//! `etcd` are the other K3s-style roles. `run --plan` prints the bring-up plan
+//! and boots nothing.
 
 use std::process::ExitCode;
 
@@ -13,7 +15,6 @@ use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::server::{self, RuntimeConfig};
-use cave_home_binary::shutdown::ShutdownPlan;
 use cave_home_binary::version::BuildInfo;
 
 fn main() -> ExitCode {
@@ -53,7 +54,11 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::Run { flags } => match resolve(Some(flags)) {
-            Ok(cfg) => report_plan(&cfg),
+            Ok(cfg) => boot(ServeRole::Server, &cfg),
+            Err(code) => code,
+        },
+        Command::Plan { flags } => match resolve(Some(flags)) {
+            Ok(cfg) => show_plan(&cfg),
             Err(code) => code,
         },
         Command::Serve { role, flags } => match resolve(Some(flags)) {
@@ -63,18 +68,32 @@ fn dispatch(command: &Command) -> ExitCode {
         // The following surfaces are modelled in the pure-logic core but not
         // yet wired to a *running* home (they need a client to the live
         // apiserver rather than an in-process call).
-        Command::Status => {
-            println!("Status reporting needs a running home; start it with `cave-home run`.");
-            ExitCode::SUCCESS
-        }
-        Command::NodeList
-        | Command::NodeJoin { .. }
-        | Command::Backup { .. }
-        | Command::Restore { .. } => {
-            println!("This needs a running home; start it with `cave-home run`.");
-            ExitCode::SUCCESS
-        }
+        Command::Status => not_ready(
+            "`status` is not ready yet: it cannot say how your home is doing, and nothing was \
+             changed",
+        ),
+        Command::NodeList => not_ready(
+            "`node list` is not ready yet: it cannot show the parts of your home, and nothing was \
+             changed",
+        ),
+        Command::NodeJoin { .. } => not_ready(
+            "`node join` is not ready yet: this part was not added to another home, and nothing \
+             was changed",
+        ),
+        Command::Backup { .. } => not_ready(
+            "`backup` is not ready yet: no copy was made of your home's settings and history",
+        ),
+        Command::Restore { .. } => not_ready(
+            "`restore` is not ready yet: nothing was put back, and your home is as it was",
+        ),
     }
+}
+
+/// End a command that cannot do its work yet with `sentence`, which says so.
+/// That is a failure: what the command is for has not happened.
+fn not_ready(sentence: &str) -> ExitCode {
+    eprintln!("cave-home: {sentence}");
+    ExitCode::FAILURE
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the
@@ -103,10 +122,14 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!(
-        "Starting your home as a {} node (Ctrl-C to stop)…",
-        role.as_str()
-    );
+    match role {
+        // Also what `run` prints: nothing about roles for the household.
+        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
+        ServeRole::Agent | ServeRole::Etcd => println!(
+            "Starting your home as an {} node (Ctrl-C to stop)…",
+            role.as_str()
+        ),
+    }
     match runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -116,22 +139,25 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
     }
 }
 
-fn report_plan(cfg: &Config) -> ExitCode {
+/// Print which parts belong to the home, in the order they start, and which
+/// of them a home does not start yet. This starts nothing.
+fn show_plan(cfg: &Config) -> ExitCode {
     match Plan::compute(cfg) {
         Ok(plan) => {
             println!(
-                "Your home `{}` would start these parts, in order:",
+                "The parts of your home `{}`, in the order they start:",
                 cfg.node_name
             );
-            for (i, c) in plan.steps().iter().enumerate() {
-                println!("  {}. {}", i + 1, c.friendly_name());
+            for (i, part) in plan.steps().iter().enumerate() {
+                let mark = if server::starts(*part) {
+                    ""
+                } else {
+                    " (not ready yet)"
+                };
+                println!("  {}. {}{mark}", i + 1, part.friendly_name());
             }
-            let down = ShutdownPlan::from_bootstrap(&plan);
-            println!(
-                "(On stop it winds down in the reverse order: {} parts.)",
-                down.len()
-            );
-            println!("Start it for real with `cave-home serve server`.");
+            println!("They stop in the reverse order. Parts that are not ready yet are left out.");
+            println!("Nothing has been started: leave out `--plan` to start your home.");
             ExitCode::SUCCESS
         }
         Err(e) => {

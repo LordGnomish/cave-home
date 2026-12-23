@@ -21,9 +21,12 @@ devices — and wants them on a sovereign, OSS, cloud-free box.
 
 ## Status
 
-**Pre-alpha — scaffolding only.** Charter is draft, ADR-001 is draft,
-ADR-002 (Apache-2.0) is accepted. There is no shipping code yet; the
-workspace holds placeholder crates only.
+**Pre-alpha.** Charter is draft, ADR-001 is draft, ADR-002 (Apache-2.0)
+is accepted. There is a first program, `cave-home`: one process with an
+MQTT broker for the devices of a household and a small K3s-class control
+plane, which runs its workloads in a simulated container runtime. Most of
+the other crates in this workspace are libraries with tests of their own
+that the program does not use yet.
 
 Start with:
 
@@ -31,6 +34,32 @@ Start with:
 - [`docs/adr/ADR-001-cave-home-scope.md`](docs/adr/ADR-001-cave-home-scope.md) — why, and what we considered.
 - [`docs/adr/ADR-002-license-decision.md`](docs/adr/ADR-002-license-decision.md) — Apache-2.0 + clean-room mandate for GPL upstreams.
 - [`docs/upstream/REFERENCES.md`](docs/upstream/REFERENCES.md) — the upstream stack and per-upstream port method.
+
+### Try it from a checkout
+
+On Linux, with the stable Rust toolchain:
+
+```sh
+cargo run --bin cave-home -- run --data-dir "$HOME/cave-home-data"
+```
+
+This starts the home and keeps it running until you press Ctrl-C. It
+opens two ports:
+
+- **127.0.0.1:6443**, the home's own port, for programs on this computer
+  such as `cargo run --bin cavehomectl -- get nodes`. It does not ask for
+  a sign-in yet: whoever reaches it can change the home. Think of that
+  before you open it to other computers with `--bind`.
+- **0.0.0.0:1883**, the port for the devices, on every address of this
+  computer: MQTT 3.1.1 and 5.0, not encrypted. Devices sign in with the
+  name and the password in the file `device-sign-in.txt`, which the first
+  start creates in the data folder. `--device-bind 127.0.0.1` keeps this
+  port to this computer as well.
+
+What it cannot do yet: there is no dashboard, devices are not paired (they
+only reach one another through the home), and no automations run in it.
+Some commands are not ready either, `status` and `backup` among them:
+`cargo run --bin cave-home -- help` marks them.
 
 ---
 

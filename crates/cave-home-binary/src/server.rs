@@ -10,8 +10,10 @@
 //!    [`tokio::sync::Mutex`];
 //! 2. computes the dependency-ordered bring-up plan with the real
 //!    [`orchestration`](cave_home_orchestration) planner;
-//! 3. binds a real TCP listener (`:6443`) and serves the apiserver read path
-//!    ([`crate::apirest`]) over [`crate::http`];
+//! 3. binds a real TCP listener, the home's own port (127.0.0.1:6443 unless the
+//!    settings say otherwise), and serves the apiserver read path
+//!    ([`crate::apirest`]) over [`crate::http`]; the log says so when other
+//!    computers can reach that port, because it asks nobody for a sign-in;
 //! 4. spawns one concurrent supervised task per control-plane component, each
 //!    driving its real decision core on an interval, restarting it on failure
 //!    (with backoff + a crash-loop budget) via [`crate::supervisor`];
@@ -65,14 +67,15 @@ pub struct RuntimeConfig {
     pub intent: NodeIntent,
     /// This host's identity + address.
     pub node: LocalNode,
-    /// Listen address for the apiserver (e.g. `0.0.0.0`).
+    /// Listen address for the apiserver, the home's own port. On anything but
+    /// a loopback address other computers reach it.
     pub bind_addr: String,
     /// Listen port (K3s apiserver default `6443`).
     pub bind_port: u16,
     /// How often each supervised component reconciles.
     pub reconcile_interval: Duration,
-    /// Device messaging on this node, on the address of `bind_addr`; `None`
-    /// for a node the household's devices do not connect to.
+    /// Device messaging on this node, on an address and a port of its own;
+    /// `None` for a node the household's devices do not connect to.
     pub device_messaging: Option<MessagingConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
@@ -82,13 +85,14 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
-    /// A server-role config bound on all interfaces at `:6443`.
+    /// A server-role config for the home's own port at 127.0.0.1:6443, where
+    /// the default settings have it too, and without device messaging.
     #[must_use]
     pub fn server(node: LocalNode) -> Self {
         Self {
             intent: NodeIntent::PrimaryHub,
             node,
-            bind_addr: "0.0.0.0".to_string(),
+            bind_addr: "127.0.0.1".to_string(),
             bind_port: 6443,
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
@@ -128,6 +132,7 @@ impl RuntimeConfig {
             // and run within a second or two rather than up to a tick later.
             reconcile_interval: Duration::from_secs(1),
             device_messaging: takes_devices.then(|| MessagingConfig {
+                bind_addr: cfg.device_addr.clone(),
                 bind_port: cfg.device_port,
                 data_dir: PathBuf::from(&cfg.data_dir),
             }),
@@ -199,6 +204,19 @@ pub fn planned_order(
     let external = intent.external_prerequisites();
     let plan = BringUpPlan::compute_with_external(&components, &external)?;
     Ok(plan.order().to_vec())
+}
+
+/// Whether a home starts `part` yet.
+///
+/// The home foundation is the control plane ([`planned_order`]), and device
+/// messaging is [`crate::messaging`]. Nothing of the other parts of a
+/// [`crate::bootstrap::Plan`] runs so far.
+#[must_use]
+pub const fn starts(part: crate::Component) -> bool {
+    matches!(
+        part,
+        crate::Component::Orchestration | crate::Component::Broker
+    )
 }
 
 /// Run the full node until `shutdown` resolves, then wind down in reverse order.
@@ -301,15 +319,12 @@ where
     // boot failure, not a per-connection surprise. With TLS the listener serves
     // HTTPS (and mTLS when a client CA is set); without it, plain HTTP as before.
     let tls_listener = build_tls_listener(&cfg)?;
-    log_line(&format!(
-        "apiserver listening on {} ({})",
-        listener.local_addr()?,
-        if tls_listener.is_some() {
-            "https"
-        } else {
-            "http"
-        }
-    ));
+    let scheme = if tls_listener.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    announce(&listener, scheme, asks_for_certificates(&cfg), log_line)?;
 
     // The top-level shutdown flag the caller's future drives: it stops the accept
     // loop (drains the listener) first. Each component additionally gets its own
@@ -372,6 +387,57 @@ where
     Ok(())
 }
 
+/// Say in the log where the home's own port is, and what that means when other
+/// computers can reach it. When whoever connects has to show a certificate,
+/// there is nothing to say about others.
+///
+/// The address is the one the socket has. The one in the settings may be a
+/// name, and a caller may bring a listener that has nothing to do with it.
+fn announce<L: FnMut(&str)>(
+    listener: &TcpListener,
+    scheme: &str,
+    asks_for_certificates: bool,
+    mut log: L,
+) -> std::io::Result<()> {
+    let address = listener.local_addr()?;
+    log(&format!("apiserver listening on {address} ({scheme})"));
+    if !asks_for_certificates {
+        if let Some(line) = open_to_others(address) {
+            log(&line);
+        }
+    }
+    Ok(())
+}
+
+/// What a person has to know about a home whose own port is at `address`:
+/// nothing when only programs on this computer get there.
+fn open_to_others(address: std::net::SocketAddr) -> Option<String> {
+    let (ip, port) = (address.ip(), address.port());
+    // An IPv6 socket shows 127.0.0.1 as ::ffff:127.0.0.1.
+    (!ip.to_canonical().is_loopback()).then(|| {
+        format!(
+            "network port {port} on {ip} is open to other computers: whoever reaches it can \
+             change your home, because it does not ask for a sign-in yet — leave out `--bind` \
+             to keep it to this computer"
+        )
+    })
+}
+
+/// Whether the home's own port is only for those who show a certificate:
+/// the TLS material names a client CA.
+#[cfg(feature = "tls")]
+fn asks_for_certificates(cfg: &RuntimeConfig) -> bool {
+    cfg.tls
+        .as_ref()
+        .is_some_and(crate::tls::TlsConfig::is_mutual)
+}
+
+/// Without the `tls` feature nobody is asked for a certificate.
+#[cfg(not(feature = "tls"))]
+const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
+    false
+}
+
 /// What device messaging starts with, once everything that can go wrong
 /// before the start has not.
 struct Devices {
@@ -391,7 +457,7 @@ async fn prepare_messaging(
     };
     let listener = match listener {
         Some(listener) => listener,
-        None => bind(&cfg.bind_addr, messaging.bind_port, "--device-port").await?,
+        None => bind(&messaging.bind_addr, messaging.bind_port, "--device-port").await?,
     };
     let address = listener.local_addr()?;
     let sign_in = SignIn::load_or_create(&messaging.data_dir).map_err(std::io::Error::other)?;
@@ -1013,12 +1079,177 @@ fn log_line(msg: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ConfigLayer, Layer};
     use cave_home_apiserver_rs::registry::ListOptions;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     fn node() -> LocalNode {
         LocalNode::new("hub-01", "10.0.0.5")
+    }
+
+    #[test]
+    fn a_server_without_settings_listens_where_one_with_the_defaults_does() -> TestResult {
+        let server = RuntimeConfig::server(node());
+        assert_eq!(server.bind_addr, "127.0.0.1");
+        assert_eq!(server.bind_port, 6443);
+        let defaults = Config::from_layers(&[ConfigLayer::defaults()])?;
+        let started = RuntimeConfig::for_role(ServeRole::Server, &defaults);
+        assert_eq!(server.bind_addr, started.bind_addr);
+        assert_eq!(server.bind_port, started.bind_port);
+        Ok(())
+    }
+
+    #[test]
+    fn a_server_opens_each_of_its_ports_on_the_address_that_belongs_to_it() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        flags.bind_addr = Some("127.0.0.2".to_string());
+        flags.bind_port = Some(4001);
+        flags.device_addr = Some("127.0.0.3".to_string());
+        flags.device_port = Some(4002);
+        flags.data_dir = Some("/data".to_string());
+        let cfg = Config::from_layers(&[ConfigLayer::defaults(), flags])?;
+        let runtime = RuntimeConfig::for_role(ServeRole::Server, &cfg);
+        assert_eq!(runtime.bind_addr, "127.0.0.2");
+        assert_eq!(runtime.bind_port, 4001);
+        assert_eq!(
+            runtime.device_messaging,
+            Some(MessagingConfig {
+                bind_addr: "127.0.0.3".to_string(),
+                bind_port: 4002,
+                data_dir: PathBuf::from("/data"),
+            })
+        );
+        Ok(())
+    }
+
+    /// Addresses only programs on this computer reach: 127.0.0.0/8 and `::1`,
+    /// the former also when a socket shows it as an IPv6 address.
+    const HERE: [&str; 6] = [
+        "127.0.0.1:6443",
+        "127.0.0.2:6443",
+        "127.255.255.254:1",
+        "[::1]:6443",
+        "[::ffff:127.0.0.1]:6443",
+        "[::ffff:127.9.9.9]:6443",
+    ];
+
+    /// Addresses other computers may reach, among them every address there is.
+    const ELSEWHERE: [&str; 6] = [
+        "0.0.0.0:6443",
+        "[::]:6443",
+        "192.0.2.7:6443",
+        "203.0.113.7:6443",
+        "[2001:db8::7]:6443",
+        "[::ffff:192.0.2.7]:6443",
+    ];
+
+    #[test]
+    fn a_home_that_other_computers_can_reach_says_what_that_means() -> TestResult {
+        for address in ELSEWHERE {
+            let address: std::net::SocketAddr = address.parse()?;
+            let line = open_to_others(address).ok_or("nothing is said")?;
+            // Where it is, what whoever gets there can do, and why.
+            assert!(line.contains(&address.ip().to_string()), "{line}");
+            assert!(line.contains(&address.port().to_string()), "{line}");
+            assert!(line.contains("other computers"), "{line}");
+            assert!(line.contains("can change your home"), "{line}");
+            assert!(line.contains("does not ask for a sign-in yet"), "{line}");
+            // And what a person can do about it.
+            assert!(line.contains("`--bind`"), "{line}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_that_only_this_computer_can_reach_says_nothing_about_others() -> TestResult {
+        for address in HERE {
+            assert_eq!(open_to_others(address.parse()?), None, "{address}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_home_says_about_other_computers_is_free_of_technical_words() -> TestResult {
+        let line = open_to_others("0.0.0.0:6443".parse()?).ok_or("nothing is said")?;
+        let lower = line.to_ascii_lowercase();
+        for word in [
+            "server",
+            "node",
+            "interface",
+            "loopback",
+            "certificate",
+            "client",
+            "credential",
+            "token",
+            "http",
+            "tls",
+        ] {
+            assert!(!lower.contains(word), "`{word}` in: {line}");
+        }
+        Ok(())
+    }
+
+    /// The lines of the log that say where the home's own port is.
+    fn announced(listener: &TcpListener, asks: bool) -> std::io::Result<Vec<String>> {
+        let mut lines = Vec::new();
+        announce(listener, "http", asks, |line| lines.push(line.to_string()))?;
+        Ok(lines)
+    }
+
+    /// A socket without an address in the place of a listener: it says that
+    /// it is at 0.0.0.0, and no port is open.
+    fn at_every_address() -> std::io::Result<TcpListener> {
+        use std::os::fd::AsFd;
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        let socket = socket.as_fd().try_clone_to_owned()?;
+        TcpListener::from_std(std::net::TcpListener::from(socket))
+    }
+
+    #[tokio::test]
+    async fn the_log_says_once_that_other_computers_can_reach_the_home() -> TestResult {
+        let listener = at_every_address()?;
+        let address = listener.local_addr()?;
+        assert!(address.ip().is_unspecified(), "{address}");
+        let expected = [
+            format!("apiserver listening on {address} (http)"),
+            open_to_others(address).ok_or("nothing is said")?,
+        ];
+        assert_eq!(announced(&listener, false)?, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_log_says_only_where_the_home_is_when_no_stranger_can_change_it() -> TestResult {
+        // Nobody else gets there.
+        let here = TcpListener::bind("127.0.0.1:0").await?;
+        let expected = format!("apiserver listening on {} (http)", here.local_addr()?);
+        assert_eq!(announced(&here, false)?, [expected]);
+        // Whoever gets there has to show a certificate.
+        let open = at_every_address()?;
+        let expected = format!("apiserver listening on {} (http)", open.local_addr()?);
+        assert_eq!(announced(&open, true)?, [expected]);
+        Ok(())
+    }
+
+    #[cfg(feature = "tls")]
+    #[test]
+    fn a_home_asks_for_certificates_when_it_knows_whose_to_accept() {
+        use crate::tls::TlsConfig;
+        let mut cfg = RuntimeConfig::server(node());
+        assert!(!asks_for_certificates(&cfg));
+        // Encrypted, and still for whoever connects.
+        let tls = TlsConfig::new("/x/home.crt", "/x/home.key");
+        cfg.tls = Some(tls.clone());
+        assert!(!asks_for_certificates(&cfg));
+        cfg.tls = Some(tls.with_client_ca("/x/household.crt"));
+        assert!(asks_for_certificates(&cfg));
+    }
+
+    #[cfg(not(feature = "tls"))]
+    #[test]
+    fn a_home_without_encryption_asks_for_no_certificates() {
+        assert!(!asks_for_certificates(&RuntimeConfig::server(node())));
     }
 
     #[test]

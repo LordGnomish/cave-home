@@ -4,7 +4,9 @@
 //! Given a validated [`Config`](crate::Config), compute the ordered list of
 //! [`Component`]s to bring up, respecting their dependencies. This is **pure
 //! planning** — nothing is launched, no async runtime is touched, no I/O
-//! happens. The plan is what [`server::run`](crate::server) executes.
+//! happens. `cave-home run --plan` prints it, and
+//! [`server::run`](crate::server::run) starts the parts there are so far
+//! ([`server::starts`](crate::server::starts)) in this order.
 //!
 //! Ordering rules (Charter §5):
 //! - The orchestration layer hosts everything, so it starts first.
@@ -246,6 +248,7 @@ mod tests {
             data_dir: "/x".to_string(),
             bind_addr: "0.0.0.0".to_string(),
             bind_port: 1,
+            device_addr: "0.0.0.0".to_string(),
             device_port: 2,
             log_level: crate::config::LogLevel::Info,
         };
@@ -261,6 +264,7 @@ mod tests {
             data_dir: "/x".to_string(),
             bind_addr: "0.0.0.0".to_string(),
             bind_port: 1,
+            device_addr: "0.0.0.0".to_string(),
             device_port: 2,
             log_level: crate::config::LogLevel::Info,
         };

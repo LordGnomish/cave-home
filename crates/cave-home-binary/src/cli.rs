@@ -4,7 +4,9 @@
 //! No `clap` (std-only). `argv` (the program name already stripped) is parsed
 //! into one of the supported subcommands plus its options. Help text is written
 //! in plain, grandma-friendly language (Charter §6.3): it talks about *your
-//! home*, not about pods, brokers, or manifests.
+//! home*, not about pods, brokers, or manifests. Only the pages of `server`,
+//! `agent` and `etcd` name the parts under the hood; the overview does not
+//! list these commands.
 
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
 use std::fmt;
@@ -12,28 +14,36 @@ use std::fmt;
 /// A fully-parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Start the home (the long-running process). Carries the CLI-flag config
-    /// layer so [`crate::config`] can merge it on top of file + env.
+    /// Start the home and keep it running: the start of [`Serve`](Self::Serve)
+    /// in the role [`ServeRole::Server`], under the name the household knows.
+    /// Carries the CLI-flag config layer so [`crate::config`] can merge it on
+    /// top of file + env.
     Run { flags: Box<ConfigLayer> },
+    /// Show which parts [`Run`](Self::Run) would start, in which order, and
+    /// start nothing (`run --plan`).
+    Plan { flags: Box<ConfigLayer> },
     /// Boot the cluster runtime in a K3s-style role (`cmd/k3s server|agent|etcd`).
     /// Carries the same CLI-flag config layer as [`Run`](Self::Run).
     Serve {
         role: ServeRole,
         flags: Box<ConfigLayer>,
     },
-    /// Show a short summary of how the home is doing.
+    /// Show a short summary of how the home is doing. Not ready yet, like the
+    /// other commands that say so here: the program ends with a sentence that
+    /// says it and a failing exit code.
     Status,
     /// Check that the configuration is valid without starting anything.
     ConfigCheck,
     /// Print the resolved configuration.
     ConfigShow,
-    /// Join this node to an existing home (carries the invite the wizard gives).
+    /// Join this node to an existing home (carries the invite the wizard
+    /// gives). Not ready yet.
     NodeJoin { invite: String },
-    /// List the nodes that make up this home.
+    /// List the nodes that make up this home. Not ready yet.
     NodeList,
-    /// Make a backup of the home's settings and history.
+    /// Make a backup of the home's settings and history. Not ready yet.
     Backup { dest: Option<String> },
-    /// Restore the home from a backup.
+    /// Restore the home from a backup. Not ready yet.
     Restore { src: String },
     /// Print version and build information.
     Version,
@@ -149,9 +159,9 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
 fn no_args(rest: &[String], cmd: Command) -> Result<Command, ParseError> {
     if let Some(extra) = rest.first() {
         // A trailing help flag is still help-friendly.
-        if extra == "-h" || extra == "--help" {
+        if is_help_flag(extra) {
             return Ok(Command::Help {
-                topic: command_topic(&cmd),
+                topic: command_topic(&cmd).map(str::to_string),
             });
         }
         return Err(ParseError::UnexpectedArgument(extra.clone()));
@@ -159,52 +169,65 @@ fn no_args(rest: &[String], cmd: Command) -> Result<Command, ParseError> {
     Ok(cmd)
 }
 
-fn command_topic(cmd: &Command) -> Option<String> {
-    let t = match cmd {
-        Command::Status => "status",
-        Command::Version => "version",
-        Command::Run { .. } => "run",
-        _ => return None,
-    };
-    Some(t.to_string())
+fn is_help_flag(arg: &str) -> bool {
+    arg == "-h" || arg == "--help"
+}
+
+/// The page of the help that explains `cmd`, for the commands without
+/// arguments of their own.
+const fn command_topic(cmd: &Command) -> Option<&'static str> {
+    match cmd {
+        Command::Status => Some("status"),
+        Command::Version => Some("version"),
+        Command::ConfigCheck | Command::ConfigShow => Some("config"),
+        Command::NodeList => Some("node"),
+        _ => None,
+    }
 }
 
 fn parse_run(rest: &[String]) -> Result<Command, ParseError> {
     match parse_flags(rest, "run")? {
         FlagParse::Help(topic) => Ok(Command::Help { topic: Some(topic) }),
-        FlagParse::Flags(flags) => Ok(Command::Run {
-            flags: Box::new(flags),
-        }),
+        FlagParse::Flags { flags, plan } => {
+            let flags = Box::new(flags);
+            Ok(if plan {
+                Command::Plan { flags }
+            } else {
+                Command::Run { flags }
+            })
+        }
     }
 }
 
 fn parse_serve(role: ServeRole, rest: &[String]) -> Result<Command, ParseError> {
     match parse_flags(rest, role.as_str())? {
         FlagParse::Help(topic) => Ok(Command::Help { topic: Some(topic) }),
-        FlagParse::Flags(flags) => Ok(Command::Serve {
+        FlagParse::Flags { flags, .. } => Ok(Command::Serve {
             role,
             flags: Box::new(flags),
         }),
     }
 }
 
-/// The outcome of parsing a flag list: either a help request or the merged
-/// config layer.
+/// The outcome of parsing a flag list: either a help request, or the merged
+/// config layer and whether `--plan` was there.
 enum FlagParse {
     Help(String),
-    Flags(ConfigLayer),
+    Flags { flags: ConfigLayer, plan: bool },
 }
 
-/// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-port/
-/// --log-level` flags used by both `run` and the K3s-style
-/// `server/agent/etcd` commands.
-fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseError> {
+/// Parse the shared `--name/--role/--data-dir/--bind/--port/--device-bind/
+/// --device-port/--log-level` flags used by both `run` and the K3s-style
+/// `server/agent/etcd` commands, and `--plan`, which only `run` has.
+/// `command` is also the topic of its help page.
+fn parse_flags(rest: &[String], command: &str) -> Result<FlagParse, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut plan = false;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "-h" | "--help" => {
-                return Ok(FlagParse::Help(help_topic.to_string()));
+                return Ok(FlagParse::Help(command.to_string()));
             }
             "--name" => flags.node_name = Some(take(&mut it, arg)?),
             "--role" => {
@@ -218,6 +241,7 @@ fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseErro
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
             "--bind" => flags.bind_addr = Some(take(&mut it, arg)?),
             "--port" => flags.bind_port = Some(take_port(&mut it, arg)?),
+            "--device-bind" => flags.device_addr = Some(take(&mut it, arg)?),
             "--device-port" => flags.device_port = Some(take_port(&mut it, arg)?),
             "--log-level" => {
                 let v = take(&mut it, arg)?;
@@ -227,13 +251,14 @@ fn parse_flags(rest: &[String], help_topic: &str) -> Result<FlagParse, ParseErro
                 })?;
                 flags.log_level = Some(lvl);
             }
+            "--plan" if command == "run" => plan = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
     }
-    Ok(FlagParse::Flags(flags))
+    Ok(FlagParse::Flags { flags, plan })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -256,6 +281,9 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
     };
     match sub.as_str() {
         "list" => no_args(tail, Command::NodeList),
+        "join" if tail.first().is_some_and(|arg| is_help_flag(arg)) => Ok(Command::Help {
+            topic: Some("node".to_string()),
+        }),
         "join" => {
             let invite = tail
                 .first()
@@ -274,7 +302,7 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|a| a == "-h" || a == "--help") {
+    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
         return Ok(Command::Help {
             topic: Some("backup".to_string()),
         });
@@ -287,7 +315,7 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|a| a == "-h" || a == "--help") {
+    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
         return Ok(Command::Help {
             topic: Some("restore".to_string()),
         });
@@ -318,45 +346,132 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
     })
 }
 
+// What the pages of the commands that start something say about their options.
+// The text begins right after the quote, or the first line loses its indent.
+
+const NAME: &str =
+    "    --name <name>        a friendly name for this home (letters, numbers, dashes)
+";
+const KIND_AND_DATA: &str =
+    "    --role <role>        hub, secondary, or ml (the kind of node this is)
+    --data-dir <path>    where to keep your home's data (/var/lib/cave-home
+                         unless you say otherwise)
+";
+const OWN_PORT: &str = "    --bind <address>     the network address of your home itself (127.0.0.1
+                         unless you say otherwise: only programs on this
+                         computer reach it)
+    --port <number>      the network port of your home itself (6443 unless you
+                         say otherwise)
+";
+const DEVICES_AND_DETAIL: &str = "    --device-bind <address>
+                         the network address your devices connect to (0.0.0.0
+                         unless you say otherwise: every address of this
+                         computer)
+    --device-port <number>
+                         the network port your devices connect to (1883 unless
+                         you say otherwise)
+    --log-level <level>  how much detail to record (error, warn, info, debug,
+                         trace); it makes no difference yet
+";
+
+/// The end of the pages of `agent` and `etcd`, which open no port for the
+/// devices and write nothing.
+const NO_DIFFERENCE: &str =
+    "  The other options of `cave-home server` are accepted and make no difference
+  here: `--role`, `--data-dir`, `--device-bind`, `--device-port` and
+  `--log-level`.
+";
+
+/// The page of a command that starts something in a K3s-style role. Who looks
+/// for one of them knows what these words mean; the page of `run` is the one
+/// for the household.
+fn role_page(role: ServeRole) -> String {
+    match role {
+        ServeRole::Server => format!(
+            "\
+cave-home server — start your home as a server node
+
+  This is `cave-home run` under the name for people who know clusters;
+  `cave-home serve` is one more name for it. It starts the apiserver, on the
+  port of your home itself, the control plane, the parts of a worker node
+  and, unless the role is ml, the port for your devices. What the apiserver
+  holds is not written to disk yet: it is gone when the program ends.
+
+  Options:
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}"
+        ),
+        ServeRole::Agent => format!(
+            "\
+cave-home agent — start the parts of a worker node
+
+  It does not join another home yet. It starts the parts of a worker node
+  and an apiserver of its own, which no other node knows.
+
+  Options:
+{NAME}{OWN_PORT}
+{NO_DIFFERENCE}"
+        ),
+        ServeRole::Etcd => format!(
+            "\
+cave-home etcd — start a server node without the port for your devices
+
+  It is not a datastore of its own yet: it starts what `cave-home server`
+  starts, without the port for your devices.
+
+  Options:
+{NAME}{OWN_PORT}
+{NO_DIFFERENCE}"
+        ),
+    }
+}
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
 pub fn help_text(topic: Option<&str>) -> String {
     match topic {
-        Some("run") => "\
+        Some("run") => format!(
+            "\
 cave-home run — start your home
 
-  This keeps your home running: lights, automations, cameras, and the
-  dashboard. Leave it running.
+  This keeps your home running until you press Ctrl-C: leave it running.
+
+  Your devices can connect to your home and reach one another through it.
+  They need the name and the password in the file device-sign-in.txt: the
+  first start puts it in the data folder. Automations, cameras, voice
+  control and the dashboard are not ready yet.
 
   Options:
-    --name <name>        a friendly name for this home (letters, numbers, dashes)
-    --role <role>        hub, secondary, or ml (the kind of node this is)
-    --data-dir <path>    where to keep your home's data
-    --bind <address>     the network address to listen on
-    --port <number>      the network port to listen on
-    --device-port <number>
-                         the network port your devices connect to (1883 unless
-                         you say otherwise)
-    --log-level <level>  how much detail to record (error, warn, info, debug, trace)
+{NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_AND_DETAIL}    --plan               show which parts would start, in which order, and
+                         start nothing
 "
-        .to_string(),
+        ),
+        Some("server" | "serve") => role_page(ServeRole::Server),
+        Some("agent") => role_page(ServeRole::Agent),
+        Some("etcd") => role_page(ServeRole::Etcd),
         Some("status") => "\
 cave-home status — see how your home is doing
 
-  Shows a short, plain summary: everything fine, something needs a look,
-  or a part is down.
+  Not ready yet: for now this command only says so, and changes nothing.
+
+  It will show a short, plain summary: everything fine, something needs a
+  look, or a part is down.
 "
         .to_string(),
         Some("config") => "\
 cave-home config — work with your home's settings
 
   config check   make sure the settings are valid (changes nothing)
-  config show    print the settings the way your home actually sees them
+  config show    print the settings
+
+  Both are about the settings your home has when you start it without
+  options: there is no file for settings yet.
 "
         .to_string(),
         Some("node") => "\
 cave-home node — work with the parts of your home
+
+  Not ready yet: for now these commands only say so, and change nothing.
 
   node list           show the parts that make up your home
   node join <invite>  add this part to an existing home using an invite
@@ -365,11 +480,15 @@ cave-home node — work with the parts of your home
         Some("backup") => "\
 cave-home backup [folder] — save a copy of your home's settings and history
 
-  If you do not say where, cave-home picks a sensible place for you.
+  Not ready yet: for now this command only says so, and makes no copy.
+  Until then you can copy the data folder of your home yourself: the
+  sign-in for your devices is in it.
 "
         .to_string(),
         Some("restore") => "\
 cave-home restore <file> — put your home back from a saved copy
+
+  Not ready yet: for now this command only says so, and puts nothing back.
 "
         .to_string(),
         Some("version") => "\
@@ -383,15 +502,17 @@ cave-home — your home, in one place
 
   What you can do:
     run             start your home and keep it running
-    status          see how your home is doing
     config check    make sure your settings are valid
     config show     print your settings
+    version         show which build you are running
+    help <topic>    explain one of these commands
+
+  Not ready yet (each of these only says so, and changes nothing):
+    status          see how your home is doing
     node list       show the parts that make up your home
     node join       add this part to an existing home
     backup          save a copy of your settings and history
     restore         put your home back from a saved copy
-    version         show which build you are running
-    help <topic>    explain one of the commands above
 
   Everything runs as one program on this node — one thing to install,
   one thing to update.
@@ -421,6 +542,65 @@ mod tests {
         match cmd {
             Command::Run { flags } => assert_eq!(*flags, ConfigLayer::empty(Layer::Flags)),
             other => return Err(format!("expected Run, got {other:?}").into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_plan_of_run_is_a_command_of_its_own_with_the_options_of_run() -> TestResult {
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        assert_eq!(
+            parse(&argv(&["run", "--plan"]))?,
+            Command::Plan {
+                flags: Box::new(flags.clone())
+            }
+        );
+        flags.bind_port = Some(4001);
+        flags.role = Some(NodeRole::Ml);
+        // Wherever it stands.
+        for line in [
+            ["run", "--plan", "--port", "4001", "--role", "ml"],
+            ["run", "--port", "4001", "--plan", "--role", "ml"],
+            ["run", "--port", "4001", "--role", "ml", "--plan"],
+        ] {
+            assert_eq!(
+                parse(&argv(&line))?,
+                Command::Plan {
+                    flags: Box::new(flags.clone())
+                },
+                "{line:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_plan_belongs_to_run_only() {
+        for command in ["server", "serve", "agent", "etcd"] {
+            assert_eq!(
+                parse(&argv(&[command, "--plan"])).err(),
+                Some(ParseError::UnknownFlag("--plan".to_string())),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_takes_every_option_of_server() -> TestResult {
+        let options = [
+            ["--name", "home1"],
+            ["--role", "secondary"],
+            ["--data-dir", "/srv/ch"],
+            ["--bind", "127.0.0.2"],
+            ["--port", "4001"],
+            ["--device-bind", "127.0.0.3"],
+            ["--device-port", "4002"],
+            ["--log-level", "debug"],
+        ];
+        for [option, value] in options {
+            let flags = flags_of(&["run", option, value])?;
+            assert_ne!(flags, ConfigLayer::empty(Layer::Flags), "{option}");
+            assert_eq!(flags, flags_of(&["server", option, value])?, "{option}");
         }
         Ok(())
     }
@@ -725,6 +905,52 @@ mod tests {
         }
     }
 
+    /// What the overview calls each command that cannot do its work yet, and
+    /// the page that explains it.
+    const NOT_READY: [(&str, &str); 5] = [
+        ("status", "status"),
+        ("node list", "node"),
+        ("node join", "node"),
+        ("backup", "backup"),
+        ("restore", "restore"),
+    ];
+
+    #[test]
+    fn the_overview_marks_the_commands_that_are_not_ready_yet() -> TestResult {
+        let overview = help_text(None);
+        let (ready, not_ready) = overview
+            .split_once("Not ready yet")
+            .ok_or("nothing is marked")?;
+        let lists = |part: &str, command: &str| {
+            part.lines().any(|line| {
+                line.trim_start()
+                    .strip_prefix(command)
+                    .is_some_and(|rest| rest.starts_with("  "))
+            })
+        };
+        for (command, _) in NOT_READY {
+            assert!(!lists(ready, command), "{command}: {overview}");
+            assert!(lists(not_ready, command), "{command}: {overview}");
+        }
+        for command in ["run", "config check", "config show", "version"] {
+            assert!(lists(ready, command), "{command}: {overview}");
+            assert!(!lists(not_ready, command), "{command}: {overview}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_of_a_command_that_is_not_ready_yet_says_so() {
+        for (_, topic) in NOT_READY {
+            let page = help_text(Some(topic));
+            assert!(page.contains("Not ready yet"), "{page}");
+        }
+        for topic in ["run", "config", "version"] {
+            let page = help_text(Some(topic));
+            assert!(!page.contains("Not ready yet"), "{page}");
+        }
+    }
+
     #[test]
     fn unknown_help_topic_falls_back_to_overview() {
         let overview = help_text(None);
@@ -759,6 +985,240 @@ mod tests {
             parse(&argv(&["server", "--device-port"])).err(),
             Some(ParseError::MissingValue("--device-port".to_string()))
         );
+    }
+
+    /// The settings on the command line of a command that starts something.
+    fn flags_of(parts: &[&str]) -> Result<ConfigLayer, Box<dyn std::error::Error>> {
+        match parse(&argv(parts))? {
+            Command::Run { flags } | Command::Serve { flags, .. } => Ok(*flags),
+            other => Err(format!("{parts:?}: got {other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn the_address_for_the_devices_is_an_option_of_every_start() -> TestResult {
+        for command in ["run", "server", "serve", "agent", "etcd"] {
+            let flags = flags_of(&[command, "--device-bind", "127.0.0.3"])?;
+            assert_eq!(flags.device_addr.as_deref(), Some("127.0.0.3"), "{command}");
+            assert_eq!(flags.bind_addr, None, "{command}");
+            // The address of the home itself is another option.
+            let flags = flags_of(&[command, "--bind", "127.0.0.2"])?;
+            assert_eq!(flags.device_addr, None, "{command}");
+            assert_eq!(flags.bind_addr.as_deref(), Some("127.0.0.2"), "{command}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_address_for_the_devices_that_is_missing_errors() {
+        assert_eq!(
+            parse(&argv(&["server", "--device-bind"])).err(),
+            Some(ParseError::MissingValue("--device-bind".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_help_explains_the_address_for_the_devices() {
+        let help = help_text(Some("run"));
+        assert!(help.contains("--device-bind <address>"), "{help}");
+    }
+
+    /// What `help` says about `option`: its line and those that go on with it.
+    fn about(help: &str, option: &str) -> Option<String> {
+        let mut lines = help.lines().skip_while(|line| {
+            line.trim_start()
+                .strip_prefix(option)
+                .is_none_or(|rest| !rest.starts_with(' '))
+        });
+        let mut text = lines.next()?.to_string();
+        for line in lines.take_while(|line| !line.trim_start().starts_with("--")) {
+            text.push_str(line);
+        }
+        Some(text)
+    }
+
+    #[test]
+    fn the_help_names_what_applies_when_an_option_is_left_out() -> TestResult {
+        let defaults = ConfigLayer::defaults();
+        let options = [
+            ("--data-dir", defaults.data_dir),
+            ("--bind", defaults.bind_addr),
+            ("--port", defaults.bind_port.map(|port| port.to_string())),
+            ("--device-bind", defaults.device_addr),
+            (
+                "--device-port",
+                defaults.device_port.map(|port| port.to_string()),
+            ),
+        ];
+        for (option, default) in options {
+            let default = default.ok_or_else(|| format!("no default for `{option}`"))?;
+            for page in ["run", "server", "serve"] {
+                let text = about(&help_text(Some(page)), option)
+                    .ok_or_else(|| format!("{page}: nothing on `{option}`"))?;
+                assert!(text.contains(&default), "{default} is not in: {text}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The options that `page` explains, one after the other.
+    fn options_on(page: &str) -> Vec<&str> {
+        page.lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|word| word.starts_with("--"))
+            .collect()
+    }
+
+    #[test]
+    fn the_pages_of_run_and_server_explain_every_option() {
+        let options = [
+            "--name",
+            "--role",
+            "--data-dir",
+            "--bind",
+            "--port",
+            "--device-bind",
+            "--device-port",
+            "--log-level",
+        ];
+        for topic in ["server", "serve"] {
+            assert_eq!(options_on(&help_text(Some(topic))), options, "{topic}");
+        }
+        let run = help_text(Some("run"));
+        assert_eq!(options_on(&run), [&options[..], &["--plan"]].concat());
+    }
+
+    /// An option four columns from the left, what it is about in the 26th.
+    #[test]
+    fn the_options_stand_in_columns() -> TestResult {
+        for topic in ["run", "server", "agent", "etcd"] {
+            let page = help_text(Some(topic));
+            let (_, options) = page.split_once("Options:\n").ok_or("no options")?;
+            for line in options.lines().take_while(|line| !line.is_empty()) {
+                let text = line.trim_start();
+                let column = if text.starts_with("--") { 4 } else { 25 };
+                assert_eq!(line.len() - text.len(), column, "{topic}: {line}");
+            }
+        }
+        Ok(())
+    }
+
+    /// `agent` and `etcd` take every option of `server`, but only these three
+    /// make a difference to them.
+    #[test]
+    fn the_pages_of_agent_and_etcd_say_what_they_do_not_do() {
+        for (topic, not_done) in [
+            ("agent", "does not join another home yet"),
+            ("etcd", "without the port for your devices"),
+        ] {
+            let page = help_text(Some(topic));
+            assert!(page.contains(not_done), "{page}");
+            assert_eq!(options_on(&page), ["--name", "--bind", "--port"], "{page}");
+            for option in ["--role", "--data-dir", "--device-bind", "--device-port"] {
+                assert!(page.contains(&format!("`{option}`")), "{option}: {page}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
+        let commands: [(&[&str], &str); 15] = [
+            (&["run"], "run"),
+            (&["server"], "server"),
+            (&["serve"], "server"),
+            (&["agent"], "agent"),
+            (&["etcd"], "etcd"),
+            (&["status"], "status"),
+            (&["config"], "config"),
+            (&["config", "check"], "config"),
+            (&["config", "show"], "config"),
+            (&["node"], "node"),
+            (&["node", "list"], "node"),
+            (&["node", "join"], "node"),
+            (&["backup"], "backup"),
+            (&["restore"], "restore"),
+            (&["version"], "version"),
+        ];
+        let overview = help_text(None);
+        for (command, topic) in commands {
+            for flag in ["-h", "--help"] {
+                let line = [command, &[flag]].concat();
+                let help = Command::Help {
+                    topic: Some(topic.to_string()),
+                };
+                assert_eq!(parse(&argv(&line))?, help, "{line:?}");
+            }
+            assert_ne!(help_text(Some(topic)), overview, "{topic}");
+            // `help` with the command as it is typed.
+            assert_eq!(help_text(Some(command[0])), help_text(Some(topic)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_help_only_names_commands_that_there_are() -> TestResult {
+        let mut named = 0;
+        for topic in [
+            None,
+            Some("run"),
+            Some("server"),
+            Some("agent"),
+            Some("etcd"),
+            Some("status"),
+            Some("config"),
+            Some("node"),
+            Some("backup"),
+            Some("restore"),
+            Some("version"),
+        ] {
+            let page = help_text(topic);
+            // What stands between two backquotes, on one line or on two.
+            for quoted in page.split('`').skip(1).step_by(2) {
+                let mut words = quoted.split_whitespace();
+                if words.next() == Some("cave-home") {
+                    let line: Vec<String> = words.map(str::to_string).collect();
+                    parse(&line).map_err(|error| format!("`{quoted}`: {error}"))?;
+                    named += 1;
+                }
+            }
+        }
+        assert!(named > 0, "the help names no command");
+        Ok(())
+    }
+
+    /// The program has no automations, no cameras, no voice control and no
+    /// dashboard yet (`crate::server::starts`).
+    #[test]
+    fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {
+        let page = help_text(Some("run"));
+        let (intro, _) = page.split_once("Options:").ok_or("no options")?;
+        let intro = intro.split_whitespace().collect::<Vec<_>>().join(" ");
+        for sentence in intro.split(". ") {
+            let missing = ["automation", "camera", "voice", "dashboard", "light"]
+                .iter()
+                .any(|part| sentence.to_ascii_lowercase().contains(part));
+            assert!(!missing || sentence.contains("not ready yet"), "{sentence}");
+        }
+        // What there is: devices reach one another with the sign-in.
+        assert!(intro.contains(crate::sign_in::FILE_NAME), "{intro}");
+        Ok(())
+    }
+
+    /// Nothing reads the level so far.
+    #[test]
+    fn the_help_says_that_the_level_of_detail_makes_no_difference_yet() -> TestResult {
+        for topic in ["run", "server"] {
+            let text = about(&help_text(Some(topic)), "--log-level").ok_or("not explained")?;
+            assert!(text.contains("no difference yet"), "{text}");
+        }
+        Ok(())
+    }
+
+    /// `config` knows the settings a home has without options, and no others.
+    #[test]
+    fn the_page_of_config_says_that_there_is_no_file_for_settings_yet() {
+        let page = help_text(Some("config"));
+        assert!(page.contains("no file for settings yet"), "{page}");
     }
 
     #[test]
