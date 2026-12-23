@@ -16,9 +16,11 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Expected, Field, Node, Value};
 use cave_home_esphome::adapter::{DeviceConfig, Key, MacAddress, Password};
+use cave_home_finder::{Kind, Known};
 use std::collections::BTreeSet;
 use std::future::{Future, ready};
 use std::net::Ipv6Addr;
+use std::path::Path;
 
 pub struct Esphome;
 
@@ -58,6 +60,20 @@ impl Adapter for Esphome {
         });
         let started = Self::Running::start(settings.clone(), with.home.clone());
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    /// The ones in the settings, also while one of them is away or has another
+    /// key.
+    fn known(settings: &Vec<DeviceConfig>, _: &Path) -> Vec<Known> {
+        let known = settings.iter().map(|device| Known {
+            kind: Some(Kind::EspHome),
+            id: device.mac.map(|mac| mac.to_string()),
+            addresses: device.host.parse().into_iter().collect(),
+            path: None,
+        });
+        // One behind a name is known as soon as it has answered.
+        let says_who = |known: &Known| known.id.is_some() || !known.addresses.is_empty();
+        known.filter(says_who).collect()
     }
 
     async fn stop(running: Self::Running) {
@@ -176,6 +192,28 @@ mod tests {
         let mut reading = home_with(&format!("esphome:{section}\n"))?;
         let settings = Esphome::read(&mut reading, &HomeSettings::default());
         Ok((settings, told(reading)))
+    }
+
+    #[test]
+    fn the_devices_in_the_settings_are_nothing_new() -> TestResult {
+        let section = " [{host: 192.0.2.30}, {host: a.example.net, mac: 00005e005321}, {host: b}]";
+        let settings = read(section)?.0.ok_or("no device")?;
+        let known = Esphome::known(&settings, Path::new("/"));
+        let kind = Some(Kind::EspHome);
+        let expected = [
+            Known {
+                kind,
+                addresses: vec!["192.0.2.30".parse()?],
+                ..Known::default()
+            },
+            Known {
+                kind,
+                id: Some("00:00:5E:00:53:21".to_owned()),
+                ..Known::default()
+            },
+        ];
+        assert_eq!(known, expected);
+        Ok(())
     }
 
     #[test]

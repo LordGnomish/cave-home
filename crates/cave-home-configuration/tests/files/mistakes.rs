@@ -87,6 +87,51 @@ fn a_file_that_is_no_yaml_says_what_to_look_for() -> TestResult {
             "`---` starts a second text; everything in this file belongs into one",
         ),
     ];
+    expect(&cases)
+}
+
+/// The line with the slip is told, and not the one that YAML cannot go on with.
+#[test]
+fn a_missing_space_is_told_where_it_is_missing() -> TestResult {
+    let place = "this line starts at another place than the lines it belongs to; check the spaces \
+                 at its beginning";
+    let no_colon =
+        "the name of a field needs a colon and a space behind it, as in `host: 192.0.2.1`";
+    let other = "this line cannot be read; look for a bracket, a quotation mark or a colon that \
+                 does not belong here";
+    expect(&[
+        // The line after it is right.
+        ("one:\n  host:192.0.2.1\n  port: 1\n", 2, no_colon),
+        ("one:\n  - host:192.0.2.1\n    port: 1\n", 2, no_colon),
+        ("one:\n  host:a\n  name:b\n  port: 1\n", 2, no_colon),
+        // With an empty line or a comment in between, or behind it.
+        ("one:\n  host:192.0.2.1\n\n  port: 1\n", 2, no_colon),
+        (
+            "one:\n  host:192.0.2.1\n  # the roof\n  port: 1\n",
+            2,
+            no_colon,
+        ),
+        (
+            "one:\n  - host:a\n    # the roof\n    port: 1\n",
+            2,
+            no_colon,
+        ),
+        ("one:\n  - host:a\n  # the roof\n    port: 1\n", 2, no_colon),
+        (
+            "one:\n  host:192.0.2.1 # the roof\n  port: 1\n",
+            2,
+            no_colon,
+        ),
+        ("one:\n  host: a\n\n    name: b\n", 4, place),
+        ("one:\n  host: a\n    name: b\n", 3, place),
+        ("one:\n  http://192.0.2.1\n  port: 1\n", 3, place),
+        ("one:\n  12:30\n  port: 1\n", 3, place),
+        ("one:\n  the roof # south\n  port: 1\n", 2, other),
+    ])
+}
+
+/// Each text is told with this line and this sentence.
+fn expect(cases: &[(&str, usize, &str)]) -> TestResult {
     let folder = Folder::with(&[("configuration.yaml", "x: !include x.yaml\n")])?;
     for (text, line, expected) in cases {
         folder.write("x.yaml", text)?;

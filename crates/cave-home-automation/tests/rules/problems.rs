@@ -300,6 +300,34 @@ fn a_text_that_is_no_yaml() {
     );
 }
 
+/// The line with the slip is told, and not the one that YAML cannot go on with.
+#[test]
+fn a_missing_space_is_told_where_it_is_missing() {
+    let space = "line 3, rule \"A\": the name of a field needs a colon and a space behind it, as in \
+                 `to: \"on\"`";
+    let other = "line 3, rule \"A\": this line cannot be read; look for a bracket, a quotation \
+                 mark or a colon that does not belong here";
+    let place = "line 4, rule \"A\": this line starts at another place than the lines it belongs \
+                 to; check the spaces at its beginning";
+    for (lines, expected) in [
+        ("- trigger:state\n      entity_id: light.a", space),
+        (
+            "- trigger:state\n\n      # the hall\n      entity_id: light.a",
+            space,
+        ),
+        (
+            "- trigger:state # the hall\n      entity_id: light.a",
+            space,
+        ),
+        ("- the hall # below\n      entity_id: light.a", other),
+        ("- http://192.0.2.1\n      entity_id: light.a", place),
+        ("- 12:30\n      entity_id: light.a", place),
+    ] {
+        let text = format!("- alias: A\n  triggers:\n    {lines}\n");
+        assert_eq!(told(&text), expected, "{lines}");
+    }
+}
+
 /// The most common slip with templates: YAML takes `{{` for its own brackets.
 #[test]
 fn a_template_without_quotes() {

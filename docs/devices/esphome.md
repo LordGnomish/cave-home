@@ -10,10 +10,17 @@ The lines in the grey boxes that begin with `sudo` go into the program called
 Terminal on the computer that your home runs on. Copy one of them into it and
 press Enter. It may ask for your password, which you do not see while you type.
 
-**1. Find the address of the device.** Open the page of your router in a browser
-and look at the list of the devices in your network. The address is four numbers
-with points between them, such as `192.0.2.30`. The router can also always give
-the device the same address: switch that on.
+**1. Find the address of the device.** This shows the devices that are not in your
+home yet, each with its address and the line to write:
+
+```sh
+sudo cave-home found
+```
+
+If yours is not there, open the page of your router in a browser and look at the
+list of the devices in your network. The address is four numbers with points
+between them, such as `192.0.2.30`. The router can also always give the device the
+same address: switch that on.
 
 **2. Write the key down.** If the device has a key, it goes into a file of its own:
 
@@ -128,7 +135,6 @@ start, and those of the old one stay without a device.
 
 ## What is not possible yet
 
-- Your home does not find these devices by itself.
 - Cameras, the microphone and the loudspeaker for talking to your home, and
   passing on Bluetooth.
 - Actions that a device wants your home to take, and states of your home that a

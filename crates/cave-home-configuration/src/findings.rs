@@ -63,6 +63,11 @@ impl Findings {
                 let what = format!("there is nothing behind `{name}`; it needs {expected}");
                 self.problem(place, what);
             }
+            // It is more than an address, and nobody but its owner needs to see it.
+            (Value::Text { text, .. }, None, _) if text.contains('@') => {
+                let what = format!("`{name}` needs {expected}, not a text");
+                self.problem(&node.place, what);
+            }
             (Value::Text { text, .. }, None, Expected::Word(words)) => {
                 let near = nearest(text.trim(), words.iter().copied());
                 let instead = near.map_or_else(

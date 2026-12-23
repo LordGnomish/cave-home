@@ -645,14 +645,31 @@ impl Builder<'_, '_> {
         self.begin_a_section();
     }
 
-    /// The first of the lines directly above `line` that all have a name and a
-    /// colon without a space behind it.
+    /// The first of the lines above `line` that all have a name and a colon
+    /// without a space behind it. Empty lines and comments can stand in between.
     fn without_space_above(&self, line: usize) -> Option<usize> {
-        let above = self.text.lines().take(line.saturating_sub(1));
-        let above: Vec<&str> = above.collect();
-        let count = above.iter().rev().take_while(|line| lacks_space(line));
-        let count = count.count();
-        (count > 0).then(|| above.len() - count + 1)
+        let mut first = None;
+        let above = self.text.lines().enumerate().take(line.saturating_sub(1));
+        for (index, line) in above.collect::<Vec<_>>().into_iter().rev() {
+            let line = line.trim_start();
+            if lacks_space(line) {
+                first = Some(index + 1);
+            } else if !line.is_empty() && !line.starts_with('#') {
+                break;
+            }
+        }
+        first
+    }
+
+    /// Why the line at `place` does not belong to those above it. If a space is
+    /// missing there, they are one text, which nothing can go on with, and that is
+    /// the place.
+    fn indentation(&self, place: &mut Place) -> Wrong {
+        let Some(first) = self.without_space_above(place.line) else {
+            return Wrong::Indentation;
+        };
+        place.line = first;
+        Wrong::NoColon
     }
 
     /// The text cannot be read from here on: why, for a person.
@@ -702,12 +719,8 @@ impl Builder<'_, '_> {
                 let before = before.map_or(line, |(end, _)| &line[..end]);
                 if before.contains(": ") {
                     Wrong::Colon
-                } else if let Some(first) = self.without_space_above(place.line) {
-                    // They are one text, which this line cannot go on with.
-                    place.line = first;
-                    Wrong::NoColon
                 } else {
-                    Wrong::Indentation
+                    self.indentation(&mut place)
                 }
             }
             ErrorKind::SimpleKeyExpected | ErrorKind::InvalidSimpleKey => Wrong::NoColon,
@@ -717,7 +730,8 @@ impl Builder<'_, '_> {
             | ErrorKind::BlockSequenceEntryNotAllowed
             | ErrorKind::InvalidBlockScalarIndent
             | ErrorKind::InvalidQuotedScalarIndent
-            | ErrorKind::InvalidFlowScalarIndent => Wrong::Indentation,
+            | ErrorKind::InvalidFlowScalarIndent => self.indentation(&mut place),
+            ErrorKind::CommentInterceptedScalar if lacks_space(line) => Wrong::NoColon,
             ErrorKind::UnexpectedCharacter { character } => Wrong::Character(*character),
             // `*` or `&` alone.
             ErrorKind::MissingAnchorOrAliasName => {
