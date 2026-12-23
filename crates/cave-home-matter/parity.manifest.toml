@@ -587,11 +587,6 @@ schemas  = [
     "MatterWaterHeater",
 ]
 
-[[unmapped]]
-area     = "home-assistant/core/homeassistant/components/matter/light.py: transitions, RGB"
-priority = "later"
-note     = "A colour is given as hue and saturation, as x and y, or as a temperature. A lamp changes at once."
-
 # ---- published vectors of connectedhomeip ------------------------------------
 
 [[upstream_vectors]]

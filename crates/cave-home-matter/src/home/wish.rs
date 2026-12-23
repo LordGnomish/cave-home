@@ -3,29 +3,19 @@
 //! Assistant does it (`components/matter/{light,switch,cover,lock,climate}.py`,
 //! release 2026.5.2).
 
-use super::picture::{COMMANDS, FEATURES, Picture};
+use super::picture::{BASIC, COMMANDS, FEATURES, Picture};
 use crate::im::{Attribute, Command, nothing};
 use crate::tlv::Value;
+use cave_home_hub::command::{Color, Cover, TurnOn};
 use cave_home_hub::{Command as Asked, ControlError};
-use std::num::NonZeroU8;
+use std::time::Duration;
 
-/// What a device can be asked for. The services of the home know on, off and a
-/// brightness; the rest is here until they know it as well.
+/// What a device can be asked for: what the home knows to ask, and the rest of
+/// it until the home knows that as well.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wish {
-    On {
-        /// How bright, from 1 to 255, or as the device likes.
-        brightness: Option<NonZeroU8>,
-        color: Option<Color>,
-    },
-    Off,
-    /// A blind, a curtain or a shutter.
-    Open,
-    Close,
-    Stop,
-    /// How far it is open, from 0 to 100.
-    Position(u8),
-    Tilt(u8),
+    /// Of a lamp, a plug or a blind.
+    Home(Asked),
     Lock,
     Unlock,
     /// Unlock a door and pull its latch.
@@ -36,26 +26,9 @@ pub enum Wish {
     Mode(String),
 }
 
-/// A colour, in one of the three ways a lamp can understand it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Color {
-    /// The hue from 0 to 360, and the saturation from 0 to 100.
-    Hs(f64, f64),
-    /// A place in the CIE 1931 diagram, each number from 0 to 1.
-    Xy(f64, f64),
-    /// White, in Kelvin.
-    Kelvin(u32),
-}
-
 impl From<Asked> for Wish {
     fn from(asked: Asked) -> Self {
-        match asked {
-            Asked::TurnOn { brightness } => Self::On {
-                brightness,
-                color: None,
-            },
-            Asked::TurnOff => Self::Off,
-        }
+        Self::Home(asked)
     }
 }
 
@@ -91,6 +64,50 @@ const CAN_UNBOLT: u32 = 0x1000;
 /// The highest number for a white there is (3.2.7.8 of the application
 /// clusters).
 const MOST_MIREDS: u32 = 65_279;
+
+/// Lamps that do not get to the end when they are given time: the numbers of
+/// the maker and the product, and the versions of the hardware and the
+/// software (`TRANSITION_BLOCKLIST` in `light.py`).
+const HAVE_NO_TIME: [(u16, u16, &str, &str); 18] = [
+    (4107, 8475, "v1.0", "v1.0"),
+    (4107, 8550, "v1.0", "v1.0"),
+    (4107, 8551, "v1.0", "v1.0"),
+    (4107, 8571, "v1.0", "v1.0"),
+    (4107, 8656, "v1.0", "v1.0"),
+    (4448, 36866, "V1", "V1.0.0.5"),
+    (4456, 1011, "1.0.0", "2.00.00"),
+    (4488, 260, "1.0", "1.0.0"),
+    (4488, 514, "1.0", "1.0.0"),
+    (4921, 42, "1.0", "1.01.060"),
+    (4921, 43, "1.0", "1.01.060"),
+    (4999, 24875, "1.0", "27.0"),
+    (4999, 25057, "1.0", "27.0"),
+    (5009, 514, "1.0", "1.0.0"),
+    (5010, 769, "3.0", "1.0.0"),
+    (5130, 544, "v0.4", "6.7.196e9d4e08-14"),
+    (5127, 4232, "ver_0.1", "v1.00.51"),
+    (5245, 1412, "1.0", "1.0.21"),
+];
+
+/// Whether a lamp can be given time to change.
+pub fn has_time(picture: &Picture, endpoint: u16) -> bool {
+    if picture.is_bridged(picture.whole(endpoint)) {
+        return true;
+    }
+    let number = |attribute| picture.number::<u16>(0, BASIC, attribute);
+    let line = |attribute| picture.line(0, BASIC, attribute);
+    let (maker, product, hardware, software) = (number(2), number(4), line(8), line(10));
+    !HAVE_NO_TIME.iter().any(|known| {
+        (maker, product) == (Some(known.0), Some(known.1))
+            && hardware.as_deref() == Some(known.2)
+            && software.as_deref() == Some(known.3)
+    })
+}
+
+/// In tenths of a second, as a lamp counts.
+fn tenths(time: Duration) -> Value {
+    Value::from(u16::try_from(time.as_millis() / 100).unwrap_or(u16::MAX))
+}
 
 /// `value`, which is between two whole numbers of the type `N`, rounded as
 /// Python does it: from the middle to the even neighbour.
@@ -133,41 +150,26 @@ pub fn tell(
     let switch = |is_on: bool| Tell::Do(command(ON_OFF, u32::from(is_on)), nothing());
     let cannot = || ControlError::NotSupported;
     Ok(match (way, wish) {
-        (Way::Switch, Wish::On { color: None, .. }) => vec![switch(true)],
-        (Way::Switch | Way::Light, Wish::Off) => vec![switch(false)],
-        (Way::Light, Wish::On { brightness, color }) => {
-            // First what it looks like, so that it does not go on as it was.
-            let mut all = Vec::new();
-            if let Some(color) = color {
-                all.push(paint(picture, endpoint, *color)?);
-            }
-            let can_dim = picture.get(endpoint, LEVEL, 0).is_some()
-                && picture.kinds(endpoint) != [super::kinds::ON_OFF_LIGHT];
-            match brightness {
-                Some(brightness) if can_dim => {
-                    let (least, most) = levels(picture, endpoint);
-                    let part = f64::from(brightness.get()) / 255.0;
-                    let level: u8 = rounded(part.mul_add(most - least, least));
-                    let fields = [Value::from(level), 0_u16.into(), 0_u8.into(), 0_u8.into()];
-                    all.push(Tell::Do(command(LEVEL, 4), numbers(fields)));
-                }
-                _ => all.push(switch(true)),
-            }
-            all
-        }
-        (Way::Cover, wish) => {
+        (Way::Switch, Wish::Home(Asked::TurnOn(_))) => vec![switch(true)],
+        (Way::Switch | Way::Light, Wish::Home(Asked::TurnOff(_))) => vec![switch(false)],
+        (Way::Light, Wish::Home(Asked::TurnOn(on))) => light(picture, endpoint, on)?,
+        (Way::Cover, Wish::Home(Asked::Cover(cover))) => {
             let accepted = picture.get(endpoint, COVERING, COMMANDS);
             let accepted = accepted.and_then(Value::items).unwrap_or_default();
             let can = |number: u32| accepted.contains(&Value::from(number));
             // The home says how far it is open, the device how far it is closed.
-            let closed = |open: u8| numbers([Value::from(u16::from(100 - open.min(100)) * 100)]);
-            let (number, fields) = match wish {
-                Wish::Open => (0, nothing()),
-                Wish::Close => (1, nothing()),
-                Wish::Stop => (2, nothing()),
-                Wish::Position(open) if can(5) => (5, closed(*open)),
-                Wish::Tilt(open) if can(8) => (8, closed(*open)),
-                _ => return Err(cannot()),
+            let closed = |open: u8| numbers([Value::from(u16::from(100 - open) * 100)]);
+            let (number, fields) = match cover {
+                Cover::Open => (0, nothing()),
+                Cover::Close => (1, nothing()),
+                Cover::Stop => (2, nothing()),
+                Cover::Position(open) if can(5) => (5, closed(open.get())),
+                Cover::TiltPosition(open) if can(8) => (8, closed(open.get())),
+                Cover::Position(_)
+                | Cover::TiltPosition(_)
+                | Cover::OpenTilt
+                | Cover::CloseTilt
+                | Cover::StopTilt => return Err(cannot()),
             };
             vec![Tell::Do(command(COVERING, number), fields)]
         }
@@ -188,11 +190,43 @@ pub fn tell(
     })
 }
 
+fn light(picture: &Picture, endpoint: u16, on: &TurnOn) -> Result<Vec<Tell>, ControlError> {
+    let time = on.transition.filter(|_| has_time(picture, endpoint));
+    let time = tenths(time.unwrap_or_default());
+    let command = |cluster, command| Command {
+        endpoint,
+        cluster,
+        command,
+    };
+    let mut all = Vec::new();
+    // First what it looks like, so that it does not go on as it was.
+    if let Some(color) = on.color {
+        all.push(paint(picture, endpoint, color, time.clone())?);
+    }
+    let can_dim = picture.get(endpoint, LEVEL, 0).is_some()
+        && picture.kinds(endpoint) != [super::kinds::ON_OFF_LIGHT];
+    if let Some(brightness) = on.brightness.filter(|_| can_dim) {
+        let (least, most) = levels(picture, endpoint);
+        let part = f64::from(brightness.get()) / 255.0;
+        let level: u8 = rounded(part.mul_add(most - least, least));
+        let fields = [Value::from(level), time, 0_u8.into(), 0_u8.into()];
+        all.push(Tell::Do(command(LEVEL, 4), numbers(fields)));
+    } else {
+        all.push(Tell::Do(command(ON_OFF, 1), nothing()));
+    }
+    Ok(all)
+}
+
 /// Give a lamp a colour, if it can have it in this way.
-fn paint(picture: &Picture, endpoint: u16, color: Color) -> Result<Tell, ControlError> {
+fn paint(
+    picture: &Picture,
+    endpoint: u16,
+    color: Color,
+    time: Value,
+) -> Result<Tell, ControlError> {
     let can: u16 = picture.number(endpoint, COLOR, 0x400A).unwrap_or(0);
-    // At once, and also while the lamp is off.
-    let rest = [Value::from(0_u16), 1_u8.into(), 1_u8.into()];
+    // Also while the lamp is off.
+    let rest = [time, 1_u8.into(), 1_u8.into()];
     let point = |part: f64| {
         Value::from(rounded::<u16>(
             (part * 65_536.0).trunc().clamp(0.0, 65_279.0),
@@ -209,6 +243,10 @@ fn paint(picture: &Picture, endpoint: u16, color: Color) -> Result<Tell, Control
         Color::Kelvin(kelvin) => {
             let mireds = (1_000_000 / kelvin.max(1)).min(MOST_MIREDS);
             (0x10, 10, vec![Value::from(mireds)])
+        }
+        // The home asks only for what the lamp has said it can.
+        Color::Rgb(..) | Color::Rgbw(..) | Color::Rgbww(..) | Color::White => {
+            return Err(ControlError::NotSupported);
         }
     };
     if can & bit == 0 {

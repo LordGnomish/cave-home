@@ -45,15 +45,14 @@
 //!
 //! The rest of what there is in Matter is in `parity.manifest.toml`.
 //!
-//! # Colours, blinds, locks and thermostats
+//! # Locks and thermostats
 //!
-//! The services of the home know on, off and a brightness. For the rest there
-//! is [`Matter::ask`], and for rules the services `matter.turn_on` (with
-//! `hs_color`, `xy_color` or `color_temp_kelvin`), `matter.open_cover`,
-//! `matter.close_cover`, `matter.stop_cover`, `matter.set_cover_position`,
-//! `matter.set_cover_tilt_position`, `matter.lock`, `matter.unlock`,
-//! `matter.open`, `matter.set_temperature` and `matter.set_hvac_mode`, with the
-//! data that Home Assistant gives to the services of the same names.
+//! Lamps, plugs and blinds go by the services of the home, `light.turn_on` and
+//! `cover.set_cover_position` say. It has none for locks and thermostats yet.
+//! For them there is [`Matter::ask`], and for rules the services `matter.lock`,
+//! `matter.unlock`, `matter.open`, `matter.set_temperature` and
+//! `matter.set_hvac_mode`, with the data that Home Assistant gives to the
+//! services of the same names.
 //!
 //! # The key of the home
 //!
@@ -81,7 +80,7 @@ mod things;
 mod wish;
 mod words;
 
-pub use wish::{Color, Wish};
+pub use wish::Wish;
 pub use words::Language;
 
 use crate::attestation::{Findings, Maker, Trusted};
@@ -402,8 +401,12 @@ impl Matter {
     ///
     /// # Errors
     /// There is no such entity, it cannot do that, or it does not answer.
-    pub async fn ask(&self, entity_id: &str, wish: Wish) -> Result<(), ControlError> {
-        self.inner.ask(entity_id, wish).await
+    pub async fn ask(
+        &self,
+        entity_id: &str,
+        wish: impl Into<Wish> + Send,
+    ) -> Result<(), ControlError> {
+        self.inner.ask(entity_id, wish.into()).await
     }
 
     /// Stop listening, and wait until nothing of it runs any more. The devices

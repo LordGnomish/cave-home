@@ -5,9 +5,11 @@
 
 use super::kinds::{Kind, Measure, ON_OFF_LIGHT, Shows, When};
 use super::picture::{COMMANDS, FEATURES, Picture};
-use super::wish::{MODES, levels, rounded};
+use super::wish::{MODES, has_time, levels, rounded};
 use crate::tlv::Value as Said;
 use cave_home_hub::Attributes;
+use cave_home_hub::feature::cover::{CLOSE, OPEN, SET_POSITION, SET_TILT_POSITION, STOP};
+use cave_home_hub::feature::light::TRANSITION;
 use serde_json::{Value, json};
 
 const LEVEL: u32 = 0x08;
@@ -168,9 +170,12 @@ fn light(picture: &Picture, endpoint: u16, is_on: bool) -> Attributes {
         modes.first().copied()
     };
     let mode = mode.filter(|_| is_on);
+    let can_wait = modes != ["onoff"] && has_time(picture, endpoint);
+    let features = if can_wait { TRANSITION } else { 0 };
     let mut attributes = named([
         ("supported_color_modes", json!(modes)),
         ("color_mode", json!(mode)),
+        ("supported_features", json!(features)),
     ]);
     if can_dim {
         let level = picture.number::<u8>(endpoint, LEVEL, 0).filter(|_| is_on);
@@ -238,8 +243,12 @@ fn cover(picture: &Picture, endpoint: u16) -> Shown {
     let accepted = picture.get(endpoint, COVERING, COMMANDS);
     let accepted = accepted.and_then(Said::items).unwrap_or_default();
     let can = |number: u32| accepted.contains(&Said::from(number));
-    // Open, close and stop, then to a position, and with tilted slats.
-    let features = 11 + u8::from(can(5)) * 4 + u8::from(can(8)) * 128;
+    let mut features = OPEN | CLOSE | STOP;
+    for (number, feature) in [(5, SET_POSITION), (8, SET_TILT_POSITION)] {
+        if can(number) {
+            features |= feature;
+        }
+    }
     let mut attributes = named([
         ("device_class", json!(class)),
         ("supported_features", json!(features)),

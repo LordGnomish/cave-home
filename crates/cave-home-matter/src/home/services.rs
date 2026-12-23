@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services for what the services of the home do not take yet: colours,
-//! blinds, locks and thermostats.
+//! The services for what the home does not know yet: locks and thermostats.
 //!
 //! They take what the services of the same names of Home Assistant take
-//! (`components/{light,cover,lock,climate}/__init__.py`, release 2026.5.2), as
+//! (`components/{lock,climate}/__init__.py`, release 2026.5.2), as
 //! far as a Matter device understands it. Something a service does not take is
 //! an error, and nobody has been asked then.
 
 use super::things::PLATFORM;
-use super::wish::{Color, Wish};
+use super::wish::Wish;
 use super::{Inner, LOG};
 use cave_home_automation::SupportsResponse;
 use cave_home_automation::service::service_handler;
@@ -18,25 +17,11 @@ use futures::future::join_all;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fmt;
-use std::num::NonZeroU8;
 use std::sync::{Arc, Weak};
 
 const ENTITY_ID: &str = "entity_id";
 
-const ALL: [&str; 12] = [
-    "turn_on",
-    "turn_off",
-    "open_cover",
-    "close_cover",
-    "stop_cover",
-    "set_cover_position",
-    "set_cover_tilt_position",
-    "lock",
-    "unlock",
-    "open",
-    "set_temperature",
-    "set_hvac_mode",
-];
+const ALL: [&str; 5] = ["lock", "unlock", "open", "set_temperature", "set_hvac_mode"];
 
 /// The services, for as long as this lives.
 pub struct Services(Arc<ServiceRegistry>);
@@ -126,52 +111,8 @@ impl Data<'_> {
             .ok_or_else(|| self.invalid(&format!("takes {least} to {most} for `{name}`")))
     }
 
-    /// Two numbers called `name`, each from 0 to its limit.
-    fn pair(&mut self, name: &str, most: [f64; 2]) -> Result<Option<(f64, f64)>, HassError> {
-        let Some(value) = self.rest.remove(name) else {
-            return Ok(None);
-        };
-        let numbers = value.as_array().map(Vec::as_slice);
-        let pair = match numbers {
-            Some([first, second]) => first.as_f64().zip(second.as_f64()),
-            _ => None,
-        };
-        let is_good = |(first, second): &(f64, f64)| {
-            (0.0..=most[0]).contains(first) && (0.0..=most[1]).contains(second)
-        };
-        pair.filter(is_good)
-            .map(Some)
-            .ok_or_else(|| self.invalid(&format!("takes two numbers for `{name}`")))
-    }
-
     fn needed<T>(&self, name: &str, value: Option<T>) -> Result<T, HassError> {
         value.ok_or_else(|| self.invalid(&format!("needs a `{name}`")))
-    }
-
-    fn color(&mut self) -> Result<Option<Color>, HassError> {
-        let hs = self.pair("hs_color", [360.0, 100.0])?;
-        let xy = self.pair("xy_color", [1.0, 1.0])?;
-        let white = self.number("color_temp_kelvin", 1.0, 1_000_000.0)?;
-        let colors = [
-            hs.map(|(hue, saturation)| Color::Hs(hue, saturation)),
-            xy.map(|(x, y)| Color::Xy(x, y)),
-            white.map(|kelvin| Color::Kelvin(super::wish::rounded(kelvin))),
-        ];
-        let mut colors = colors.into_iter().flatten();
-        let color = colors.next();
-        if colors.next().is_some() {
-            return Err(self.invalid("takes one colour"));
-        }
-        Ok(color)
-    }
-
-    fn brightness(&mut self) -> Result<Option<f64>, HassError> {
-        let of_255 = self.number("brightness", 0.0, 255.0)?;
-        let percent = self.number("brightness_pct", 0.0, 100.0)?;
-        match (of_255, percent) {
-            (Some(_), Some(_)) => Err(self.invalid("takes one brightness")),
-            (of_255, percent) => Ok(of_255.or_else(|| percent.map(|part| part * 2.55))),
-        }
     }
 }
 
@@ -194,29 +135,7 @@ fn read(service: &str, data: &Value) -> Result<(BTreeSet<String>, Wish), HassErr
     };
     let ids = ids.filter(|ids| !ids.is_empty() && ids.iter().all(|id| valid_entity_id(id)));
     let ids = data.needed(ENTITY_ID, ids)?;
-    let position = |data: &mut Data<'_>, name| {
-        let position = data.number(name, 0.0, 100.0)?;
-        data.needed(name, position).map(super::wish::rounded)
-    };
     let wish = match service {
-        "turn_on" => {
-            let color = data.color()?;
-            match data.brightness()? {
-                // On with no light at all is off.
-                Some(brightness) if brightness < 0.5 => Wish::Off,
-                brightness => Wish::On {
-                    brightness: brightness
-                        .and_then(|brightness| NonZeroU8::new(super::wish::rounded(brightness))),
-                    color,
-                },
-            }
-        }
-        "turn_off" => Wish::Off,
-        "open_cover" => Wish::Open,
-        "close_cover" => Wish::Close,
-        "stop_cover" => Wish::Stop,
-        "set_cover_position" => Wish::Position(position(&mut data, "position")?),
-        "set_cover_tilt_position" => Wish::Tilt(position(&mut data, "tilt_position")?),
         "lock" => Wish::Lock,
         "unlock" => Wish::Unlock,
         "open" => Wish::OpenDoor,
