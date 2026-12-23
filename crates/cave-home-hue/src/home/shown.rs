@@ -315,7 +315,7 @@ impl Shown {
             let is_deleted =
                 deleted.contains(&key.1) || owner.is_some_and(|owner| deleted.contains(owner));
             if is_deleted || since.elapsed() >= self.patience {
-                self.home.remove_entity(&entry.entity_id)?;
+                unless_stopped(self.home.remove_entity(&entry.entity_id))?;
                 self.ways.lock().remove(&entry.entity_id);
                 self.entities.remove(&key);
                 self.missing.remove(&key);
@@ -359,7 +359,7 @@ impl Entity {
             return Ok(false);
         }
         if let Some((state, attributes)) = &new {
-            home.report(&self.id, state, attributes.clone())?;
+            unless_stopped(home.report(&self.id, state, attributes.clone()))?;
         }
         self.reported = new;
         Ok(true)
@@ -367,8 +367,21 @@ impl Entity {
 
     /// Returns whether that is something new.
     fn unavailable(&mut self, home: &Home) -> Result<bool, Refused> {
-        home.set_available(&self.id, false)?;
+        unless_stopped(home.set_available(&self.id, false))?;
         Ok(self.reported.take().is_some())
+    }
+}
+
+/// An error only if the home has stopped. Anything else is about one entity,
+/// which somebody has removed: it stays away, and the others stay as they are.
+fn unless_stopped<T>(told: Result<T, Refused>) -> Result<(), Refused> {
+    match told {
+        Err(Refused::Stopped) => Err(Refused::Stopped),
+        Err(refused) => {
+            tracing::debug!(target: "cave_home_hue", "{refused}");
+            Ok(())
+        }
+        Ok(_) => Ok(()),
     }
 }
 
