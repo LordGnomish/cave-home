@@ -49,10 +49,11 @@ const SOON: Duration = Duration::from_millis(500);
 
 /// The device families that the hub speaks to itself, and that can introduce
 /// themselves here as well.
-const NATIVE: [&str; 2] = ["tasmota", "valetudo"];
+const NATIVE: [&str; 4] = ["esphome", "opendtu", "tasmota", "valetudo"];
 
-/// Those of them that are known by their names, and not by a hardware address.
-const KNOWN_BY_NAME: [&str; 1] = ["valetudo"];
+/// Those of them that are known by a name or a serial number, and not by a
+/// hardware address.
+const KNOWN_BY_NAME: [&str; 2] = ["opendtu", "valetudo"];
 
 /// The devices that the hub speaks to itself, by what they can be known by here.
 #[derive(Default, PartialEq, Eq)]

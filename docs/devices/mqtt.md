@@ -27,7 +27,8 @@ your home.
 - **[OpenMQTTGateway](https://docs.openmqttgateway.com/integrate/home_assistant.html)**
   does it unless somebody has switched it off.
 - **[ESPHome](https://esphome.io/components/mqtt.html)** does it in a device that
-  has `mqtt:` in its settings.
+  has `mqtt:` in its settings. One that your home speaks to [by
+  itself](esphome.md) is there once.
 - **[Zigbee2MQTT](https://www.zigbee2mqtt.io/guide/usage/integrations/home_assistant.html)**
   does it when `enabled: true` stands below `homeassistant:` in its
   `configuration.yaml`.

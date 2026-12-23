@@ -277,7 +277,7 @@ designed_for = "Ten thousand announcements of one device; a home that is full; h
 ours         = "tests/discovery/limits.rs, tests/discovery/log.rs"
 
 [[spec_test]]
-designed_for = "A Tasmota device or a robot vacuum that two adapters know"
+designed_for = "A device that two adapters know: with Tasmota, Valetudo, ESPHome or OpenDTU"
 ours         = "tests/discovery/native.rs"
 
 [[spec_test]]

@@ -96,7 +96,7 @@ async fn a_robot_the_hub_speaks_to_itself_is_not_added_again() -> TestResult {
     hub.stop().await
 }
 
-/// The adapters for ESPHome and for `OpenDTU` start with the home, too.
+/// The adapters for `ESPHome` and for `OpenDTU` start with the home, too.
 #[tokio::test]
 async fn a_device_with_esphome_and_an_inverter_are_there_once() -> TestResult {
     let scratch = Scratch::new()?;
@@ -122,7 +122,9 @@ async fn a_device_with_esphome_and_an_inverter_are_there_once() -> TestResult {
     for id in ["00005e005301", "114100000001"] {
         let topic = format!("homeassistant/switch/{id}/config");
         let about = json!({ "name": id, "identifiers": id });
-        device.say(&topic, announced(&about)).await?;
+        let mut says = announced(&about);
+        says["unique_id"] = json!(id);
+        device.say(&topic, says).await?;
     }
     plug_in(&hub, "reading").await?;
     let once = ["light.reading", "sensor.esphome", "sensor.opendtu"];
