@@ -329,6 +329,125 @@ fn what_a_template_makes_on_its_way_has_a_size() {
     assert_eq!(read("{{ value | trim(value) }}", "abc"), "");
 }
 
+/// `{{ value`, `more` so many `times`, and `end` behind it.
+fn chain(more: &str, times: usize, end: &str) -> String {
+    format!("{{{{ value{}{end} }}}}", more.repeat(times))
+}
+
+#[test]
+fn what_is_put_in_the_place_of_many_items_has_a_size() {
+    let put = "|map('iif','abcdefghijklmnop')|join";
+    assert_eq!(read(&chain(put, 1, "|length"), "ab"), "32");
+    assert_eq!(read(&chain(put, 2, "|length"), "a"), "256");
+    for more in [
+        put,
+        "|map('float','abcdefghijklmnop')|join",
+        "|map('round',0,'x','abcdefghijklmnop')|join",
+        "|map(attribute='x',default='abcdefghijklmnop')|join",
+        "|map('list')|map('map','iif','abcdefghijklmnop')|map('join')|join",
+    ] {
+        assert_eq!(read(&chain(more, 5, "|length"), "a"), "Failed", "{more}");
+    }
+    // What goes to every item is short, wherever it comes from.
+    let long = "x".repeat(300);
+    for (given, is_short) in [
+        ("value", false),
+        ("value ~ ''", false),
+        ("[value]", false),
+        ("value[:255]", true),
+        ("[value[:9], 1, true, none]", true),
+        ("value|list", false),
+        ("(value|list)[:32]", true),
+        ("(value|list)[:33]", false),
+        ("{'a': 1}", false),
+        ("7", true),
+    ] {
+        let template = format!("{{{{ [1]|map('int', {given})|list|length }}}}");
+        let expected = if is_short { "1" } else { "Failed" };
+        assert_eq!(read(&template, &long), expected, "{given}");
+    }
+    for template in [
+        "{{ value|map('trim', value)|list|length }}",
+        "{{ value|select('eq', value)|list|length }}",
+        "{{ value|reject('eq', value)|list|length }}",
+    ] {
+        assert_eq!(read(template, &long), "Failed", "{template}");
+        assert_ne!(read(template, "abc"), "Failed", "{template}");
+    }
+    // Numbers are short, and not when they are written one behind the other.
+    let digits = "{{ value|map('int')|join|length }}";
+    assert_eq!(read(digits, "123"), "3");
+    let numbers = format!("[{}1e300]", "1e300,".repeat(2000));
+    assert_eq!(
+        read("{{ value_json|map('float')|list|length }}", &numbers),
+        "2001"
+    );
+    let written = "{{ value|map('float', 1e300)|join|length }}";
+    assert_eq!(read(written, "xx"), "12");
+    assert_eq!(read(written, &"x".repeat(3000)), "Failed");
+}
+
+/// However a template is made, it looks at so many items and no more.
+#[test]
+fn all_that_a_template_looks_at_has_an_end() {
+    let list =
+        |item: &str, count: usize| format!("[{}{item}]", format!("{item},").repeat(count - 1));
+    let text = "ab ".repeat(1000);
+    for (more, times) in [
+        ("|map('upper')", 8),
+        ("|map('max')", 8),
+        ("|select('string')", 8),
+        ("|reject('number')", 8),
+        ("|sort", 8),
+        ("|list", 120),
+        ("|list|reverse", 60),
+        ("|upper", 500),
+        ("|title", 500),
+        ("|trim", 500),
+        (".lower()", 200),
+        (".split('x')[0]", 100),
+        ("|list|join", 8),
+    ] {
+        let once = read(&chain(more, 1, "|length"), &text);
+        let expected = if more == "|trim" { "2999" } else { "3000" };
+        assert_eq!(once, expected, "{more}");
+        let often = read(&chain(more, times, "|length"), &text);
+        assert!(["Failed", "Large"].contains(&&*often), "{more}: {often}");
+    }
+    let numbers = list("1.5", 3000);
+    for one in ["sum", "average", "max", "min"] {
+        let once = format!("{{{{ value_json|{one} }}}}");
+        assert!(read(&once, &numbers).parse::<f64>().is_ok(), "{one}");
+        let often = format!(
+            "{{{{ [{}]|length }}}}",
+            format!("value_json|{one},").repeat(120)
+        );
+        assert_eq!(read(&often, &numbers), "Failed", "{one}");
+    }
+    // Sorted by four names, and not by more.
+    let things = list(r#"{"a":1,"b":2}"#, 3);
+    let by = |names: &str| {
+        read(
+            &format!("{{{{ value_json|sort(attribute='{names}')|length }}}}"),
+            &things,
+        )
+    };
+    assert_eq!(by("a,b,a,b"), "3");
+    assert_eq!(by("a,b,a,b,a"), "Failed");
+    let path = |count: usize| {
+        format!(
+            "{{{{ value_json|sum(attribute='{}a') }}}}",
+            " ".repeat(count)
+        )
+    };
+    assert_eq!(read(&path(255), &things), "Failed");
+    // Each part of a list is one more of it.
+    let parts = |times: usize| format!("{{{{ value_json{}|length }}}}", "[0:]".repeat(times));
+    assert_eq!(read(&parts(3), &list("1", 3000)), "3000");
+    assert_eq!(read(&parts(120), &list("1", 30_000)), "Failed");
+    assert_eq!(read("{{ {'a': value[0:2]}['a'] }}", "abc"), "ab");
+}
+
 /// The more there is to look at in one step, the fewer steps there are.
 #[test]
 fn a_template_with_more_to_do_has_fewer_steps() -> TestResult {
