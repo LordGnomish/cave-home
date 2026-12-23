@@ -11,12 +11,14 @@ use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Node};
+use cave_home_finder::{Kind, Known};
 use cave_home_knx::IndividualAddress;
 use cave_home_knx::home::KnxConfig;
 use cave_home_knx::installation;
 use cave_home_knx::knxip::KNXIP_PORT;
 use cave_home_knx::line::Way;
 use std::future::{Future, ready};
+use std::path::Path;
 
 pub struct Knx;
 
@@ -44,6 +46,14 @@ impl Adapter for Knx {
         log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings.clone(), &with.home);
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    /// A home has one way to the bus, so every interface is known.
+    fn known(_: &KnxConfig, _: &Path) -> Vec<Known> {
+        vec![Known {
+            kind: Some(Kind::KnxGateway),
+            ..Known::default()
+        }]
     }
 
     async fn stop(running: Self::Running) {
@@ -265,6 +275,25 @@ mod tests {
                 "line 1: `fan` is not possible yet; nothing of it is in the home",
             ]
         );
+        Ok(())
+    }
+
+    /// There is one way to the bus, so nobody has to add another interface.
+    #[test]
+    fn the_interface_in_the_settings_is_nothing_new() -> TestResult {
+        for fields in [
+            "tunneling: {host: 192.0.2.30}",
+            "tunneling_tcp: {host: interface.example.org}",
+            "routing: {}",
+        ] {
+            let settings = read(fields)?.0.ok_or("no way")?;
+            let known = Knx::known(&settings, Path::new("/"));
+            let expected = Known {
+                kind: Some(Kind::KnxGateway),
+                ..Known::default()
+            };
+            assert_eq!(known, [expected], "{fields}");
+        }
         Ok(())
     }
 }
