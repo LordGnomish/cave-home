@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The acceptance test of milestone M1 (ROADMAP.md): "a fresh box boots, a
+//! Tasmota lamp pairs over MQTT, the Portal shows it, and an automation can
+//! toggle it from a state-change event".
+//!
+//! `cave-home run` runs here as a process, as a person starts it, and everybody
+//! talks to it over real sockets on 127.0.0.1. Simulated are the devices, a
+//! lamp and a switch at the wall ([`tasmota`]), and the browser on somebody's
+//! phone ([`browser`]). They get to know what a person gets to know, and from
+//! the same places: the lines the program prints and the files it names.
+//!
+//! No real device has been connected yet.
+
+mod browser;
+mod criterion;
+mod program;
+#[path = "../scratch/mod.rs"]
+mod scratch;
+mod support;
+mod tasmota;
+mod wire;
