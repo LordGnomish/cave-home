@@ -78,3 +78,59 @@ pub async fn tell(publisher: &Publisher, messages: Vec<Outgoing>) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasmota::devices::Devices;
+    use crate::tasmota::{WAITING_ORDERS, run};
+    use cave_home_hub::{Home, HomeConfig};
+    use cave_home_mqtt::broker::auth::Authenticator;
+    use cave_home_mqtt::broker::{Broker, BrokerConfig};
+    use cave_home_mqtt::runtime::Server;
+    use cave_home_tasmota::FullTopic;
+    use std::time::Duration;
+    use tokio::task::yield_now;
+    use tokio::time::timeout;
+
+    /// Somebody has a place in the queue when the adapter is stopped, and puts
+    /// an order there a moment later. The clock of this test goes on by itself
+    /// when nobody does anything any more.
+    #[tokio::test(start_paused = true)]
+    async fn an_order_that_comes_while_the_adapter_ends_is_answered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("cave-home-devices-last-order-{}", std::process::id());
+        let data_dir = std::env::temp_dir().join(name);
+        let home = Home::start(HomeConfig {
+            data_dir: data_dir.clone(),
+        })?;
+        let broker = Broker::new(BrokerConfig::default(), Authenticator::default());
+        let server = Server::new(broker);
+        let client = server.local_client("tasmota").await?;
+        let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
+        let (stop, stopped) = oneshot::channel();
+        let devices = Devices::new(FullTopic::default(), home.clone(), orders.clone());
+        let running = tokio::spawn(run(client, devices, waiting, stopped));
+
+        let place = orders.reserve().await?;
+        let _ = stop.send(());
+        while !orders.is_closed() {
+            yield_now().await;
+        }
+        let (answer, answered) = oneshot::channel();
+        place.send(Order {
+            address: "00:00:5E:00:53:01".parse()?,
+            output: Output::new(1).ok_or("no output")?,
+            command: Command::TurnOff,
+            answer,
+        });
+        // Nobody has taken the order, so its sender is told that it is gone.
+        let answer = timeout(Duration::from_secs(60), answered).await?;
+        assert!(answer.is_err());
+        running.await?;
+        home.stop().await?;
+        server.stop().await;
+        std::fs::remove_dir_all(data_dir)?;
+        Ok(())
+    }
+}
