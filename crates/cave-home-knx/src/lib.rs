@@ -1,43 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-//! `cave-home-knx` — a KNX datapoint codec and group-telegram engine (ADR-011).
+//! `cave-home-knx` — a KNX installation in the home (ADR-011).
 //!
-//! KNX is the dominant European building-automation bus. This crate is the
-//! **pure-logic core** of cave-home's KNX support: it turns raw bus bytes into
-//! semantic values and back, models the group telegrams that carry them, and
-//! describes the result to a household in plain language.
+//! KNX is the dominant European building-automation bus: a cable in the walls,
+//! and an interface to the network in the cabinet. The hub is told the address of
+//! the interface, a file in the way of Home Assistant's `knx:` says which group
+//! address is what, and lights, blinds, thermostats, sensors and scenes are in the
+//! home.
 //!
-//! Everything here is **std-only and dependency-free** — no external crates, no
-//! network, no hardware. It is built from the *public* KNX standard (the
-//! datapoint-type tables and the application-layer framing rules). xknx (MIT) is
-//! a useful public-behavior reference; the code is first-party. The GPL-3.0
-//! KNXd gateway was **not** read — its clean-room equivalent is deferred (see
-//! below).
+//! - [`home`] — the adapter: [`Knx::start`](home::Knx::start) with a
+//!   [`Home`](cave_home_hub::Home). Start here.
+//! - [`installation`] — `knx.yaml`: what is in the house, or what a person has to
+//!   change in the file, by line.
+//! - [`line`] — the connection: tunnels over UDP and TCP, routing, and the search
+//!   for interfaces.
 //!
-//! # Scope (Phase-1 MVP)
+//! These three are behind the feature `runtime`, which is on by default. Without it
+//! the crate is the codec alone and needs nothing but the standard library:
 //!
-//! Implemented, real and tested here:
 //! - [`address`] — [`GroupAddress`] (3-level / 2-level / free) and
-//!   [`IndividualAddress`], with parse ⇄ raw ⇄ string round-trips and range
-//!   validation.
-//! - [`dpt`] — the datapoint-type codec: booleans (1.x / 2.x), 4-bit dimming
-//!   (3.x), 1-byte scaling / angle / signed (5.x / 6.x), 16- and 32-bit
-//!   integers (7.x / 8.x / 12.x / 13.x), the KNX 2-byte float (9.x), IEEE
-//!   floats (14.x) and strings (16.x).
-//! - [`apci`] / [`telegram`] — the group services (read / write / response) and
-//!   the [`GroupTelegram`] APDU codec, including the ≤6-bit small-payload
-//!   optimization.
-//! - [`label`] — grandma-friendly EN / DE / TR descriptions of an action.
+//!   [`IndividualAddress`].
+//! - [`dpt`] — the datapoint types: how a value is written in bytes.
+//! - [`value`] — what a sensor can measure: the datapoint types by name and number,
+//!   with units and classes.
+//! - [`apci`] / [`telegram`] — reading, answering and writing the value of a group.
+//! - [`cemi`] — how an interface wraps a telegram.
+//! - [`knxip`] — the frames of KNXnet/IP.
+//! - [`label`] — plain EN / DE / TR descriptions of an action.
 //!
-//! # Deferred to Phase-1b (network / hardware bound)
+//! # Where it comes from
 //!
-//! The KNXnet/IP tunneling + routing transport (the UDP wire protocol), the
-//! USB / TPUART serial transport, the clean-room KNXd-equivalent gateway daemon,
-//! ETS project import, and cave-home-core integration are all enumerated in
-//! `parity.manifest.toml` `[[unmapped]]` with an ADR-011 disposition. They wrap
-//! this engine; they add no datapoint logic.
+//! The public KNX specification, xknx (MIT) and the integration `knx` of Home
+//! Assistant (Apache-2.0); `parity.manifest.toml` lists the files. The source of
+//! KNXd (GPL-3.0) was not opened (ADR-002).
 //!
-//! # Example
+//! # What is not here
+//!
+//! KNX IP Secure and KNX Data Secure: whoever wants a key is told apart and named
+//! in the log. Colors and white of lights, fans, weather stations and values the
+//! hub tells the bus by itself. Access to the bus over USB or a serial line, and a
+//! server for other KNX programs. The rest is in `parity.manifest.toml`.
+//!
+//! # Example of the codec
 //!
 //! ```
 //! use cave_home_knx::{

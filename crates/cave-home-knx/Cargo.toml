@@ -6,15 +6,28 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-knx — KNX datapoint-type (DPT) codec + group-telegram model: pure-logic, std-only engine built from the public KNX standard (xknx MIT public behavior referenced; KNXd strong-copyleft source NOT read — clean-room recusal for the deferred gateway)"
+description = "cave-home-knx — a KNX installation in the home: tunnels to a KNX interface over UDP and TCP, routing, the datapoint types, a knx.yaml in the way of Home Assistant, and the lights, blinds, thermostats, sensors and scenes in it (ADR-011, ADR-035)"
 
 [package.metadata.cave-home]
-upstream    = "Public KNX standard (DPT tables, cEMI/APCI framing); XKNX/xknx (MIT) public behavior referenced; KNXd (strong copyleft, NOT read — clean-room recusal)"
-port-method = "spec-based (public KNX DPT/APCI tables) + xknx-MIT public-behavior reference"
-adr         = "ADR-011"
+upstream    = "home-assistant/core, XKNX/xknx and the public KNX specification"
+# How a thing on the bus looks in the home, the file and the rules of the
+# connection, written anew: nothing is transcribed line by line.
+port-method = "behavioural-reimplementation"
+adr         = "ADR-011, ADR-035"
 
+# The releases whose source the behaviour was read from.
+[package.metadata.upstream.home-assistant]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/{knx,cover,climate,scene,light}"
+
+[package.metadata.upstream.xknx]
+repo    = "XKNX/xknx"
+release = "3.15.0"
+
+# A server for other KNX programs, which nobody has begun.
 [package.metadata.clean-room]
-component         = "gateway (knxd-equivalent, deferred to Phase 1b)"
+component         = "gateway (knxd-equivalent)"
 reason            = "KNXd is strong copyleft — license-incompatible with cave-home Apache-2.0"
 spec-source       = "KNX Association public service-code table + KNX/IP framing"
 prohibited-source = ["KNXd (selfbus/knxd)", "Wireshark KNX dissector"]
