@@ -127,6 +127,17 @@ fn a_lamp_of_dimmers_is_on_if_one_of_them_is() -> TestResult {
     Ok(())
 }
 
+/// The switch for all of them has the last word.
+#[test]
+fn a_switch_for_all_dimmers() -> TestResult {
+    let mut bench = Bench::new(&format!("address: 1/0/9, state_address: 1/1/9, {DIMMERS}"))?;
+    bench.tells("1/0/1", &[9])?;
+    assert_eq!(bench.state().as_deref(), Some("on"));
+    bench.turns("1/1/9", false)?;
+    assert_eq!(bench.state().as_deref(), Some("off"));
+    Ok(())
+}
+
 /// Each with a switch of its own; that of green tells how it is.
 #[test]
 fn dimmers_with_switches() -> TestResult {
@@ -260,6 +271,14 @@ fn a_color_and_a_brightness() -> TestResult {
     // A color that is black is no lamp that is off.
     bench.tells("1/0/3", &[0, 0, 0])?;
     assert_eq!(bench.state().as_deref(), Some("on"));
+
+    // One that is dark goes on in white.
+    let mut bench = Bench::new("address: 1/0/1, color_address: 1/0/3")?;
+    bench.tells("1/0/3", &[0, 0, 0])?;
+    bench.turns("1/0/1", true)?;
+    assert_eq!(bench.shows("rgb_color"), json!([0, 0, 0]));
+    let white = sent(&[("1/0/3", &[7, 7, 7])]);
+    assert_eq!(bench.goes_on(None, Some(7)), Ok(white));
 
     let mut bench = Bench::new(&format!("{both}, xyy_address: 1/0/3"))?;
     let xy = Some(Color::Xy(0.5, 0.4));
