@@ -14,7 +14,7 @@ use super::entities::{
     LIGHT, PLATFORM, attributes, belongs_to, entities, mireds, on_the_wheel, one_line, percent,
 };
 use cave_home_hub::command::{Color, TurnOn};
-use cave_home_hub::{Attributes, Command, ControlError, Home, NewEntity, Refused};
+use cave_home_hub::{Attributes, Command, ControlError, Home, NewEntity, OwnEntity, Refused};
 use cave_home_tasmota::{
     Change, Command as Tell, Device, DeviceTopic, FullTopic, Incoming, LightKind, MacAddress,
     Outgoing, Output,
@@ -53,7 +53,7 @@ pub struct Place {
 
 /// An entity as the home has it.
 struct Shown {
-    id: String,
+    own: OwnEntity,
     entity: NewEntity,
     /// What was reported last, since it has been available.
     state: Option<State>,
@@ -101,19 +101,18 @@ impl Place {
     /// The device has gone, as `message` says.
     pub fn leaves(
         &mut self,
-        home: &Home,
         full_topic: &FullTopic,
         message: &Incoming<'_>,
     ) -> Result<(), Refused> {
         self.start_anew(full_topic);
         self.device.receive(message);
-        self.hide(home)
+        self.hide()
     }
 
     /// The device with this address is here now. If there was another one, the
     /// home cannot reach it any more.
-    pub fn is_taken_by(&mut self, address: MacAddress, home: &Home) -> Result<(), Refused> {
-        let hidden = self.hide(home);
+    pub fn is_taken_by(&mut self, address: MacAddress) -> Result<(), Refused> {
+        let hidden = self.hide();
         self.shown.clear();
         self.before = None;
         self.address = Some(address);
@@ -187,19 +186,19 @@ impl Place {
             return Ok(());
         };
         if changes.contains(&Change::Address) {
-            self.each_shown(|_, shown| home.set_available(&shown.id, true))?;
+            self.each_shown(|_, shown| shown.own.set_available(true))?;
         }
         if self.device.is_ready() {
             self.introduce(home, orders, address, changes.contains(&Change::Ready))?;
         }
-        self.report(home)
+        self.report()
     }
 
     /// Nobody can reach the device: the home shows it without a state.
-    pub fn hide(&mut self, home: &Home) -> Result<(), Refused> {
+    pub fn hide(&mut self) -> Result<(), Refused> {
         self.each_shown(|_, shown| {
             shown.state = None;
-            home.set_available(&shown.id, false)
+            shown.own.set_available(false)
         })
     }
 
@@ -235,18 +234,19 @@ impl Place {
                 output,
                 orders: orders.clone(),
             };
-            let id = match home.add_entity(entity.clone(), Some(Arc::new(outlet))) {
-                Ok(id) => id,
+            let own = match home.add(entity.clone(), Some(Arc::new(outlet))) {
+                Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     tracing::error!(target: "cave_home_devices", "{error}");
                     continue;
                 }
             };
-            unless_stopped(home.set_available(&id, true))?;
-            let before = self.shown.remove(&output).filter(|shown| shown.id == id);
+            unless_stopped(own.set_available(true))?;
+            let before = self.shown.remove(&output);
+            let before = before.filter(|shown| shown.own.id() == own.id());
             let state = before.and_then(|shown| shown.state);
-            self.shown.insert(output, Shown { id, entity, state });
+            self.shown.insert(output, Shown { own, entity, state });
         }
         if has_others {
             self.remove_others(home, address)?;
@@ -257,18 +257,18 @@ impl Place {
     /// Remove what the home knows of the device and the device has not got any
     /// more, also if that is from before the last start of the hub.
     fn remove_others(&self, home: &Home, address: MacAddress) -> Result<(), Refused> {
-        for known in home.entities().list() {
-            let is_its_own = known.platform == PLATFORM && belongs_to(&known.unique_id, address);
-            let is_shown = |id: &str| self.shown.values().any(|shown| shown.id == id);
-            if is_its_own && !is_shown(&known.entity_id) {
-                unless_stopped(home.remove_entity(&known.entity_id))?;
+        for known in home.own_entities(PLATFORM) {
+            let mut shown = self.shown.values();
+            let is_shown = shown.any(|shown| shown.own.id() == known.id());
+            if belongs_to(known.unique_id(), address) && !is_shown {
+                unless_stopped(known.remove())?;
             }
         }
         Ok(())
     }
 
     /// Report the state of every output that is another one than before.
-    fn report(&mut self, home: &Home) -> Result<(), Refused> {
+    fn report(&mut self) -> Result<(), Refused> {
         let states: BTreeMap<Output, State> = self
             .device
             .outputs()
@@ -277,7 +277,7 @@ impl Place {
         self.each_shown(|output, shown| match states.get(output) {
             Some(state) if shown.state.as_ref() != Some(state) => {
                 shown.state = Some(state.clone());
-                home.report(&shown.id, state.0, state.1.clone())
+                shown.own.report(state.0, state.1.clone())
             }
             _ => Ok(()),
         })
