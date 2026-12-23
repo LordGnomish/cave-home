@@ -8,7 +8,9 @@ mod journal;
 mod message;
 mod post;
 mod secrets;
+mod settings;
 mod times;
+mod yaml;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
