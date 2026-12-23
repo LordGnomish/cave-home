@@ -242,6 +242,8 @@ person:
         assert_eq!(
             told,
             [
+                "line 2: there are no `device_trackers` that say where Ada is, so your home never \
+                 knows that nobody is there",
                 "line 3: there is somebody with the name `ada` above already",
                 "line 4: `name` needs a name with a letter or a digit in it, not `!`",
                 "line 4: `device_trackers` needs names such as `device_tracker.phone`, not \

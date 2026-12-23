@@ -215,6 +215,51 @@ async fn a_house_is_empty_when_everybody_is_known_to_be_away() -> TestResult {
     rig.stop().await
 }
 
+/// Everybody is away, and the router cannot be reached now and then. The number
+/// is `unknown` in between, and a rule by the number starts each time it is 0
+/// again. One that says from what to what starts once.
+#[tokio::test]
+async fn a_router_that_comes_and_goes() -> TestResult {
+    let rules = r#"
+- id: each_time
+  triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: once
+  triggers: { trigger: state, entity_id: zone.home, from: "1", to: "0" }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+"#;
+    let mut config = at_the_square()?;
+    config.people[1].devices = vec!["device_tracker.tablet".to_owned()];
+    let mut rig = Rig::new(ISTANBUL, config, rules)?;
+    let tablet = NewEntity {
+        platform: "unifi".to_owned(),
+        unique_id: "tablet".to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: "Tablet".to_owned(),
+        device: None,
+    };
+    let tablet = rig.home.add_entity(tablet, None)?;
+    let router = Attributes::from([("source_type".to_owned(), "router".into())]);
+    rig.presence.report(PHONE, TOWER)?;
+    rig.home.report(&tablet, "home", router.clone())?;
+    assert_eq!(rig.state("zone.home"), "1");
+    rig.home.report(&tablet, "not_home", router.clone())?;
+    has_run(&rig.home, "each_time", 1).await?;
+    has_run(&rig.home, "once", 1).await?;
+    for again in 1..=3 {
+        rig.home.set_available(&tablet, false)?;
+        assert_eq!(rig.state("zone.home"), "unknown");
+        rig.home.report(&tablet, "not_home", router.clone())?;
+        assert_eq!(rig.state("zone.home"), "0");
+        has_run(&rig.home, "each_time", 1 + again).await?;
+        has_run(&rig.home, "once", 1).await?;
+    }
+    for _ in 0..5 {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
+    rig.stop().await
+}
+
 /// Who is not followed is never known, and the others can still have left. The
 /// zone says that there is somebody else.
 #[tokio::test]
