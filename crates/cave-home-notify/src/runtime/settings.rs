@@ -1026,6 +1026,7 @@ no_repeats_within: 1m
             ("webhook", "abc:1", nothing),
             ("webhook", "/a/b", nothing),
             ("webhook", "a:b/c@example.com/d", nothing),
+            ("webhook", "ftp://a:abc@example.com/d", nothing),
         ];
         for (kind, address, expected) in ways {
             let file = format!(
