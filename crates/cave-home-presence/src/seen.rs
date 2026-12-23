@@ -69,6 +69,9 @@ struct Network {
     /// Since when it has not been seen, by how long the clock has been
     /// running: that somebody sets the clock sends nobody away.
     since: Duration,
+    /// When it counts as gone, if nobody sees it until then. Settings that change
+    /// later bring nobody back.
+    gone: Duration,
 }
 
 /// What the reports come to at a moment.
@@ -106,15 +109,18 @@ impl Sightings {
                     was_there: true,
                     came: came.map_or(now, |network| network.came),
                     since: now,
+                    gone: now.saturating_add(self.consider_home),
                 });
             }
             // The time runs since it was seen last. For one that was never
             // seen it begins with the first word about it.
             Seen::OffNetwork => {
+                let gone = now.saturating_add(self.consider_home);
                 self.network.get_or_insert(Network {
                     was_there: false,
                     came: now,
                     since: now,
+                    gone,
                 });
             }
             Seen::At {
@@ -133,13 +139,8 @@ impl Sightings {
 
     /// How long it is until the phone counts as gone, if nobody sees it.
     pub fn left(&self, now: Duration) -> Option<Duration> {
-        let left = self.gone(self.network.as_ref()?).checked_sub(now);
+        let left = self.network.as_ref()?.gone.checked_sub(now);
         left.filter(|left| !left.is_zero())
-    }
-
-    /// When something that is not seen any more counts as gone.
-    const fn gone(&self, network: &Network) -> Duration {
-        network.since.saturating_add(self.consider_home)
     }
 
     fn is_in_the_network(&self, now: Duration) -> bool {
@@ -147,9 +148,14 @@ impl Sightings {
         was_there && self.left(now).is_some()
     }
 
-    /// Have it sleep for this long from now on, and since it was seen last.
-    pub const fn may_sleep_for(&mut self, consider_home: Duration) {
+    /// Have it sleep for this long since it was seen last. If it counts as gone
+    /// `now`, that is for the next time it is seen.
+    pub fn may_sleep_for(&mut self, consider_home: Duration, now: Duration) {
         self.consider_home = consider_home;
+        let is_gone = self.left(now).is_none();
+        if let Some(network) = self.network.as_mut().filter(|_| !is_gone) {
+            network.gone = network.since.saturating_add(consider_home);
+        }
     }
 
     pub fn at(&self, now: Duration) -> Now {
@@ -160,9 +166,7 @@ impl Sightings {
             // It may be older than what others have said since. Its time is that
             // of the report, not that of the moment in which it counts again.
             (_, Some(position)) => Now::At(position),
-            (Some(network), None) if self.left(now).is_none() => {
-                Now::Gone(heard(self.gone(network)))
-            }
+            (Some(network), None) if self.left(now).is_none() => Now::Gone(heard(network.gone)),
             _ => Now::Unknown,
         }
     }

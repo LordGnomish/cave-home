@@ -16,7 +16,9 @@ use crate::{DEFAULT_CONSIDER_HOME, PresenceError};
 use cave_home_automation::automation::places::{EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT};
 use cave_home_automation::event_bus::EVENT_STATE_CHANGED;
 use cave_home_automation::place::{Circle, Place};
-use cave_home_hub::{Attributes, Event, EventOrigin, Home, ListenerHandle, NewEntity, State};
+use cave_home_hub::{
+    Attributes, Event, EventOrigin, Home, ListenerHandle, NewEntity, Refused, State,
+};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -139,9 +141,16 @@ impl Presence {
 
     /// Go by the settings in `config` from now on, while the home runs.
     ///
-    /// Whoever is at home stays at home: nobody comes or leaves for the rules
-    /// because of this, unless their person, their zone or their device is not
-    /// there any more. Whether somebody is followed is what `config` says,
+    /// Whoever is at home because their phone is in the network stays at home:
+    /// nobody comes or leaves for the rules because of this, unless their person
+    /// or their device is not there any more. Whoever is somewhere by a position is
+    /// looked for on the new map: if the home or a zone has moved, or has another
+    /// size, their state can be another one, and so can the number in `zone.home`,
+    /// and the rules by these hear of it. `trigger: zone` does not. Whoever counts
+    /// as gone stays gone until they are seen, also if their phone may sleep for
+    /// longer from now on.
+    ///
+    /// Whether somebody is followed is what `config` says,
     /// whatever [`follow`](Self::follow) has said before, and who is not
     /// followed in it is forgotten.
     ///
@@ -349,7 +358,7 @@ impl Inner {
                 Some((id, sun))
             }
             (None, Some((id, _))) => {
-                home.set_available(&id, false)?;
+                self.hide(&id)?;
                 None
             }
             (None, None) => None,
@@ -361,6 +370,8 @@ impl Inner {
             people.push((entity_id, person));
         }
 
+        let running = home.clock().running();
+        let mut renamed = BTreeSet::new();
         let mut known = self.known.lock();
         known.sun = sun;
         let shown: HashMap<&String, &View> = known
@@ -382,7 +393,10 @@ impl Inner {
                 || KnownPhone::new(&phone),
                 |index| before.swap_remove(index),
             );
-            one.sightings.may_sleep_for(phone.consider_home);
+            one.sightings.may_sleep_for(phone.consider_home, running);
+            if one.phone.name != phone.name {
+                renamed.insert(phone.id.clone());
+            }
             one.phone = phone;
             one
         });
@@ -409,6 +423,7 @@ impl Inner {
         known.people = people.collect();
         drop(known);
         self.follow_phones()?;
+        self.rename_phones(&renamed)?;
         self.known.lock().know_devices(&self.home);
         self.show_all();
         Ok(())
@@ -432,7 +447,7 @@ impl Inner {
         let is_device = known.is_device(entity_id);
         if is_device {
             let state = self.home.states().get(entity_id);
-            known.hear(state, heard(self.home.clock().running()));
+            known.hear(entity_id, state, heard(self.home.clock().running()));
         }
         let (zones, is_changing) = (known.zones.clone(), known.is_changing);
         drop(known);
@@ -507,7 +522,7 @@ impl Inner {
         }
         drop(known);
         for id in gone {
-            self.home.set_available(&id, false)?;
+            self.hide(&id)?;
         }
         for (index, phone) in added {
             let platform = (PLATFORM, DEVICE_TRACKER);
@@ -516,6 +531,30 @@ impl Inner {
             self.known.lock().phones[index].entity_id = Some(id);
         }
         Ok(())
+    }
+
+    /// Tell the home the names of the phones `ids`, those of them that it has.
+    fn rename_phones(&self, ids: &BTreeSet<String>) -> Result<(), PresenceError> {
+        let known = self.known.lock();
+        let phones = known.phones.iter();
+        let phones = phones.filter(|one| one.is_followed && ids.contains(&one.phone.id));
+        let phones: Vec<Phone> = phones.map(|one| one.phone.clone()).collect();
+        drop(known);
+        for phone in phones {
+            let platform = (PLATFORM, DEVICE_TRACKER);
+            add(&self.home, platform, &phone.id, &phone.name)?;
+        }
+        Ok(())
+    }
+
+    /// Have the home show nothing of `entity_id` any more. Somebody may have taken
+    /// it out of the home, and then there is nothing to hide, and no reason to
+    /// leave the others.
+    fn hide(&self, entity_id: &str) -> Result<(), PresenceError> {
+        match self.home.set_available(entity_id, false) {
+            Err(Refused::Stopped) => Err(PresenceError::Stopped),
+            _ => Ok(()),
+        }
     }
 
     /// Show what has changed about the phones, the people and the zones.
@@ -651,26 +690,30 @@ impl Known {
             let Some(state) = home.states().get(device) else {
                 continue;
             };
-            let heard = running - (now - state.last_updated);
+            // Not later than now, also if somebody has set the clock back since.
+            let heard = (running - (now - state.last_updated)).min(running);
             if let Some(said) = said(state) {
                 self.news.insert(device.clone(), News { said, heard });
             }
         }
     }
 
-    /// A device has this state `now`.
+    /// The device `id` has this state `now`, or none if it was taken out of the
+    /// home: then what it has said is forgotten.
     ///
     /// It is only news if it is something else than it has said last. An adapter
     /// that asks its device every minute gets the same answer until there is
     /// some, and so does one that has not reached it for a while. In Home
     /// Assistant every report of a position counts, and the device that is asked
     /// most often has the last word about where somebody is.
-    fn hear(&mut self, state: Option<State>, now: Heard) {
-        let Some(state) = state else { return };
-        let id = state.entity_id.clone();
+    fn hear(&mut self, id: &str, state: Option<State>, now: Heard) {
+        let Some(state) = state else {
+            self.news.remove(id);
+            return;
+        };
         let Some(said) = said(state) else { return };
-        if self.news.get(&id).is_none_or(|news| news.said != said) {
-            self.news.insert(id, News { said, heard: now });
+        if self.news.get(id).is_none_or(|news| news.said != said) {
+            self.news.insert(id.to_owned(), News { said, heard: now });
         }
     }
 
