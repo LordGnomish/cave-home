@@ -70,7 +70,7 @@ impl Writer {
             if now - last_order >= TIDY_EVERY {
                 last_order = now;
                 // If it is still at it, it will be told the next time.
-                let _ = to_tidier.try_send((self.dating.date(now), self.dating.may_forget(now)));
+                let _ = to_tidier.try_send((self.dating.date(now), self.dating.may_expire(now)));
                 said = self.say_lost(said);
             }
         };
@@ -230,8 +230,8 @@ fn start_tidier(history: &Arc<History>) -> (SyncSender<Order>, Option<JoinHandle
     let history = history.clone();
     let tidy = move || {
         let mut trouble = Trouble::default();
-        while let Ok((now, may_forget)) = orders.recv() {
-            trouble.hear(&history.tidy(now, may_forget));
+        while let Ok((now, may_expire)) = orders.recv() {
+            trouble.hear(&history.tidy(now, may_expire));
         }
     };
     let thread = thread::Builder::new().name("history-files".to_owned());

@@ -23,7 +23,7 @@ fn a_clock_that_is_right_is_believed() {
     // It is corrected a little now and then.
     assert_eq!(dating.look(NOW + 100_500, 105_000), None);
     assert_eq!(dating.date(105_000), NOW + 100_500);
-    assert!(dating.may_forget(105_000));
+    assert!(dating.may_expire(105_000));
 }
 
 #[test]
@@ -33,14 +33,14 @@ fn a_clock_that_starts_in_1970_goes_on_from_the_last_thing_that_happened() {
     assert!(first > NOW && first <= NOW + 2 * SECOND);
     assert_eq!(dating.look(50 * SECOND, 50 * SECOND), None);
     assert_eq!(dating.date(50 * SECOND), first + 30 * SECOND);
-    assert!(!dating.may_forget(50 * SECOND));
+    assert!(!dating.may_expire(50 * SECOND));
     // The internet is there, and the hub was off for two hours.
     let right = NOW + 2 * HOUR;
     let by = dating.look(right, 60 * SECOND);
     assert_eq!(by, Some(right - (first + 40 * SECOND)));
     assert_eq!(dating.date(61 * SECOND), right + SECOND);
     assert_eq!(dating.look(right + SECOND, 61 * SECOND), None);
-    assert!(dating.may_forget(61 * SECOND));
+    assert!(dating.may_expire(61 * SECOND));
 }
 
 #[test]
@@ -70,13 +70,13 @@ fn a_clock_that_was_ahead_moves_back() {
     let mut dating = Dating::new(NOW, NOW + 300 * DAY, 0);
     assert_eq!(dating.date(0), NOW + 300 * DAY);
     // Nothing goes as long as it may be wrong.
-    assert!(!dating.may_forget(HOUR));
-    assert!(dating.may_forget(25 * HOUR));
+    assert!(!dating.may_expire(HOUR));
+    assert!(dating.may_expire(25 * HOUR));
     assert_eq!(dating.look(NOW + HOUR, HOUR), Some(-300 * DAY));
-    assert!(dating.may_forget(HOUR));
+    assert!(dating.may_expire(HOUR));
     // For one that is years ahead a day is not enough.
     let dating = Dating::new(NOW, NOW + 3_000 * DAY, 0);
-    assert!(!dating.may_forget(30 * DAY));
+    assert!(!dating.may_expire(30 * DAY));
 }
 
 #[test]

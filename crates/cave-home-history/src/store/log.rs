@@ -163,8 +163,8 @@ impl Log {
         self.files.iter().map(|(number, _)| *number).collect()
     }
 
-    /// Forget the logs `gone`.
-    pub fn forget(&mut self, gone: &[u64]) {
+    /// Know no more of the logs `gone`.
+    pub fn leave_out(&mut self, gone: &[u64]) {
         self.files.retain(|(number, _)| !gone.contains(number));
     }
 

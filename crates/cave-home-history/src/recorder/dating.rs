@@ -90,7 +90,7 @@ impl Dating {
     }
 
     /// Whether the time is sure enough to remove what is old.
-    pub const fn may_forget(&self, steady: i64) -> bool {
+    pub const fn may_expire(&self, steady: i64) -> bool {
         let is_sure = self.ahead <= AHEAD || steady - self.start >= DAY;
         !self.is_estimate && is_sure && self.ahead <= FAR_AHEAD
     }

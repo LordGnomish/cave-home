@@ -45,13 +45,13 @@ impl History {
     /// few minutes. Most of the time there is nothing to do. It takes a few
     /// seconds once a day, during which the history can be read and written.
     ///
-    /// Without `may_forget` nothing goes because of its age, for a home that
+    /// Without `may_expire` nothing goes because of its age, for a home that
     /// is not sure what time it is.
     ///
     /// # Errors
     /// The disk did not take something. Everything is still there, and the
     /// next call tries again.
-    pub fn tidy(&self, now: i64, may_forget: bool) -> Result<()> {
+    pub fn tidy(&self, now: i64, may_expire: bool) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
         let steps = [
             self.remove_left(&mut unfinished),
@@ -60,7 +60,7 @@ impl History {
             self.put_together(&mut unfinished),
             self.close_days(&mut unfinished, now),
             self.group(&mut unfinished, now),
-            if may_forget { self.forget(now) } else { Ok(()) },
+            if may_expire { self.expire(now) } else { Ok(()) },
             self.keep_limit(),
         ];
         drop(unfinished);
@@ -162,7 +162,7 @@ impl History {
         view.frozen = None;
         drop(view);
         let logs = std::mem::take(&mut unfinished.logs);
-        self.log.lock().forget(&logs);
+        self.log.lock().leave_out(&logs);
         let logs = logs.into_iter().map(|number| {
             let is_damaged = unfinished.damaged_logs.contains(&number);
             (number, log_name(number), is_damaged)
@@ -510,7 +510,7 @@ impl History {
     // ---- what goes --------------------------------------------------------
 
     /// Remove what is older than the settings say.
-    fn forget(&self, now: i64) -> Result<()> {
+    fn expire(&self, now: i64) -> Result<()> {
         let policy = self.settings.keep.policy();
         let segments = self.view.read().segments.clone();
         let is_old = |segment: &&Arc<Segment>| {
