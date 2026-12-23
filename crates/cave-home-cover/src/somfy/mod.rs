@@ -84,6 +84,11 @@ pub struct Pace {
     /// long as the one before, up to the longest.
     pub first_pause: Duration,
     pub longest_pause: Duration,
+    /// The pause after the box has not taken a token that it took before, and for
+    /// how long it is tried like that: a box that has just started can refuse a
+    /// good one for a while.
+    pub refused_soon: Duration,
+    pub refused_patience: Duration,
     /// The pause after the box has not taken the token. It does not become
     /// right by trying it often, and a box that has seen a wrong one too often
     /// listens to nobody for a while.
@@ -114,6 +119,8 @@ impl Default for Pace {
             ask_soon: Duration::from_secs(1),
             first_pause: Duration::from_secs(1),
             longest_pause: Duration::from_secs(60),
+            refused_soon: Duration::from_secs(30),
+            refused_patience: Duration::from_secs(10 * 60),
             refused_pause: Duration::from_secs(5 * 60),
             first_word: Duration::from_secs(3),
             busy_pause: Duration::from_millis(500),
@@ -136,6 +143,8 @@ pub enum SomfyStatus {
     Away,
     /// What is at its address does not speak as such a box does.
     NoBox,
+    /// It does not take the token at the moment, and has taken it before.
+    NotYet,
     /// It does not take the token.
     NotSignedIn,
     /// What is at its address has another certificate: another box, or the same
@@ -158,6 +167,10 @@ impl SomfyStatus {
             ),
             Self::NoBox => Some(
                 "what is at the address of your Somfy box is something else — check the address",
+            ),
+            Self::NotYet => Some(
+                "your Somfy box does not take the token at the moment — it can need a few minutes \
+                 after a start, and your home tries it again",
             ),
             Self::NotSignedIn => Some(
                 "your Somfy box does not take the token — make a new one in the TaHoma app, on \

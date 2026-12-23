@@ -96,6 +96,7 @@ async fn saved_positions_have_a_button_each() -> TestResult {
     blind["attributes"] = json!([{ "name": "core:SupportedAliases", "type": 10, "value": [
         { "id": "1", "type": "favorite1", "features": ["openClosePosition"] },
         { "id": "6", "type": "favorite1", "features": ["tiltPosition", "openClosePosition"] },
+        { "id": "9", "type": "favorite1", "features": ["openClosePosition"] },
         { "id": "55299", "type": "ventilation", "features": ["openClosePosition"] },
         { "id": "7", "type": "party", "features": [] },
         { "type": "nothing" },

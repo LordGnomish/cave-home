@@ -12,8 +12,8 @@ use std::time::Duration;
 
 const ID: &str = "cover.garage_door";
 const PROBLEM: &str = "binary_sensor.garage_door_problem";
-const CLOSE: &str = "/cc?dkey=example%26key&close=1";
-const OPEN: &str = "/cc?dkey=example%26key&open=1";
+const CLOSE: &str = "POST /cc dkey=example%26key&close=1";
+const OPEN: &str = "POST /cc dkey=example%26key&open=1";
 
 struct House {
     device: OpenGarage,
@@ -172,6 +172,21 @@ async fn the_door_opens_and_closes() -> TestResult {
     house.until_state(ID, "closed").await?;
     assert_eq!(house.device.orders(), [OPEN, CLOSE]);
     assert_eq!(state(&house.home, PROBLEM), "off");
+    house.stop().await
+}
+
+/// Older software knows only one way to be asked.
+#[tokio::test]
+async fn an_older_device_is_asked_as_it_knows() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("fwv", 126);
+    house.wants("cover.open_cover").await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.forgets("fwv");
+    house.wants("cover.close_cover").await?;
+    let expected = |word: &str| format!("GET /cc?dkey=example%26key&{word}=1");
+    assert_eq!(house.device.orders(), [expected("open"), expected("close")]);
     house.stop().await
 }
 

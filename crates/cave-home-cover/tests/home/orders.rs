@@ -2,7 +2,7 @@
 //! What somebody wants of a motor behind the box, and what comes of it.
 
 use crate::devices::{AWNING, awning, garage_door, shutter};
-use crate::support::{House, TestError, TestResult, quick, within};
+use crate::support::{House, TestError, TestResult, call, quick, within};
 use crate::tahoma::Obeys;
 use cave_home_cover::somfy::Pace;
 use serde_json::{Value, json};
@@ -400,6 +400,31 @@ async fn slats_that_wait_do_not_turn_after_a_stop() -> TestResult {
     stopped?;
     turned?;
     assert_eq!(house.tahoma.commands(), ["close", "stop"]);
+    house.stop().await
+}
+
+/// Whoever wanted something else of the slats before does not wait for the blind.
+#[tokio::test]
+async fn slats_that_somebody_wants_otherwise_wait_no_longer() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&[])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let turn = |percent: u8| {
+        let (home, to) = (house.home.clone(), json!({ "tilt_position": percent }));
+        let service = "cover.set_cover_tilt_position";
+        tokio::spawn(async move { call(&home, service, id, to).await })
+    };
+    let first = turn(70);
+    house.until_heard().await?;
+    let second = turn(20);
+    within(first).await???;
+    // The blind has not arrived yet.
+    assert_eq!(house.tahoma.commands(), ["close"]);
+    house.tahoma.arrives();
+    within(second).await???;
+    let turned = house.tahoma.orders().pop().map(|one| one.2);
+    assert_eq!(turned, Some(json!([80])));
     house.stop().await
 }
 

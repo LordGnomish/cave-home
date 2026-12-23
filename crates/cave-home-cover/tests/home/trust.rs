@@ -30,6 +30,60 @@ async fn a_token_that_is_no_longer_good_is_said() -> TestResult {
     house.stop().await
 }
 
+/// A box that has just started can refuse a good token for a while. It is tried
+/// again soon, and nobody is told to make a new one.
+#[tokio::test]
+async fn a_token_that_was_good_is_tried_again_soon() -> TestResult {
+    let mut house = House::set_up(vec![awning()], |config| {
+        config.pace.refused_patience = Duration::from_secs(3600);
+        config.pace.refused_pause = Duration::from_secs(3600);
+    })
+    .await?;
+    house.tahoma.behave(|manners| manners.forgets_token = true);
+    house.until_it_is(SomfyStatus::NotYet).await?;
+    house.until_state(ID, "unavailable").await?;
+    let before = house.tahoma.signed();
+    house
+        .until("it was tried again", || house.tahoma.signed() > before + 2)
+        .await?;
+    assert_eq!(house.somfy.status(), SomfyStatus::NotYet);
+    let said = SomfyStatus::NotYet.message().unwrap_or_default();
+    assert!(said.contains("tries it again"), "{said}");
+    house.tahoma.behave(|manners| manners.forgets_token = false);
+    house.until_state(ID, "open").await?;
+    // The home has started anew as well.
+    house.tahoma.behave(|manners| manners.forgets_token = true);
+    house.somfy.stop().await;
+    let mut settings = config(&house.tahoma, &house.folder, quick())?;
+    settings.pace.refused_patience = Duration::from_secs(3600);
+    settings.pace.refused_pause = Duration::from_secs(3600);
+    house.somfy = Somfy::start(&settings, &house.home)?;
+    house.until_it_is(SomfyStatus::NotYet).await?;
+    house.tahoma.behave(|manners| manners.forgets_token = false);
+    house.until_state(ID, "open").await?;
+    house.stop().await
+}
+
+/// One that this box has never taken is wrong, and somebody is told at once.
+#[tokio::test]
+async fn a_token_that_was_never_good_is_wrong() -> TestResult {
+    let tahoma = Tahoma::start(vec![awning()]).await?;
+    tahoma.behave(|manners| manners.forgets_token = true);
+    let folder = Scratch::new()?;
+    let home = home_in(&folder)?;
+    let mut settings = config(&tahoma, &folder, quick())?;
+    settings.pace.refused_patience = Duration::from_secs(3600);
+    let somfy = Somfy::start(&settings, &home)?;
+    let house = House {
+        tahoma,
+        home,
+        somfy,
+        folder,
+    };
+    house.until_it_is(SomfyStatus::NotSignedIn).await?;
+    house.stop().await
+}
+
 /// The certificate of the first connection is remembered, and whoever comes
 /// with another one does not learn the token.
 #[tokio::test]
