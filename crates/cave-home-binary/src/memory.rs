@@ -116,7 +116,7 @@ pub fn remove(folder: &Path, id: &str) -> Result<String, String> {
     let history = open(folder, id)?;
     history
         .remove(id)
-        .map_err(|reason| not_all(folder, reason))?;
+        .map_err(|reason| not_all(folder, &history, reason))?;
     Ok(format!(
         "Your home does not remember anything about `{id}` any more. If the device is still \
          there, it begins anew with the next start: leave it out in `configuration.yaml` if you \
@@ -144,7 +144,7 @@ pub fn rename(folder: &Path, from: &str, to: &str) -> Result<String, String> {
     }
     let history = open(folder, from)?;
     let moved = history.rename(from, to);
-    moved.map_err(|reason| not_all(folder, reason))?;
+    moved.map_err(|reason| not_all(folder, &history, reason))?;
     Ok(format!(
         "What your home remembers about `{from}` belongs to `{to}` now."
     ))
@@ -200,9 +200,18 @@ fn for_its_user(folder: &Path) -> String {
     )
 }
 
-fn not_all(folder: &Path, reason: std::io::Error) -> String {
+/// What to say when not all of it could be done. It goes on with the next start
+/// if the order at least is on the disk.
+fn not_all(folder: &Path, history: &History, reason: std::io::Error) -> String {
     let folder = folder.join(FOLDER_NAME);
-    HistoryError::NotMoved { folder, reason }.to_string()
+    match history.save() {
+        Ok(()) => HistoryError::NotMoved { folder, reason }.to_string(),
+        Err(reason) => format!(
+            "nothing was changed: the history of your home in `{}` cannot be written ({reason}) — \
+             make some room on the disk, and give the command again",
+            folder.display()
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -349,7 +358,16 @@ mod tests {
     fn whoever_has_no_room_hears_whether_it_goes_on() -> TestResult {
         for (is_told, expected) in [(false, "nothing was changed"), (true, "goes on by itself")] {
             let place = Place::new()?;
-            drop(place.history()?);
+            let history = place.history()?;
+            // Something that stays, and has to be written anew.
+            history.record(&[Change {
+                entity_id: "light.stairs".into(),
+                at: NOW,
+                value: Value::Word("on".into()),
+                description: None,
+            }]);
+            history.save()?;
+            drop(history);
             let blocked = block(&place, is_told)?;
             let said = remove(&place.0, "light.hall");
             assert!(

@@ -477,7 +477,34 @@ impl One {
             }
             // There is one, further back.
             standing.number?;
-            before = standing.since;
+            let day = day_of(standing.since) * DAY;
+            if !self.has_details(day, standing.since + 1) {
+                return None;
+            }
+            let earlier = self.states(day, standing.since);
+            let last = earlier.iter().rfind(|state| state.value.number().is_some());
+            if let Some(last) = last {
+                return Some(last.at);
+            }
+            before = day;
+        }
+    }
+
+    /// The last state before `before` that says something about the thing
+    /// itself, if there is one.
+    fn last_told(&self, mut before: i64) -> Option<Value> {
+        loop {
+            let (standing, _) = self.standing(before.saturating_sub(1))?;
+            if tells(&standing.value) {
+                return Some(standing.value);
+            }
+            // A whole day at once: it may have been away very often.
+            let day = day_of(standing.since) * DAY;
+            let earlier = self.states(day, standing.since);
+            if let Some(last) = earlier.into_iter().rfind(|state| tells(&state.value)) {
+                return Some(last.value);
+            }
+            before = day;
         }
     }
 
@@ -567,15 +594,7 @@ impl One {
     /// The changes to another state from `from` on and before `to`, where
     /// what says nothing about the thing itself does not count.
     fn happenings(&self, from: i64, to: i64) -> Vec<Entry> {
-        let mut last = None;
-        let mut before = from;
-        while last.is_none() {
-            let Some((standing, _)) = self.standing(before.saturating_sub(1)) else {
-                break;
-            };
-            before = standing.since;
-            last = Some(standing.value).filter(tells);
-        }
+        let mut last = self.last_told(from);
         let mut changes = Vec::new();
         for state in self.states(from, to) {
             if tells(&state.value) && last.as_ref() != Some(&state.value) {
