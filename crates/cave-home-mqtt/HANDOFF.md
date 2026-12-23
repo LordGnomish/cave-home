@@ -27,13 +27,13 @@ Mosquitto's EPL test suite).
 | 3.1.1 codec | `codec.rs`, `packet.rs` | all 14 control packets (pre-existing base) |
 | 3.1.1 server side | `v311/inbound.rs`, `v311/outbound.rs` | whole CONNECT (§3.1), the checks a server owes a client's packets, mapping to and from the broker's 5.0 packets — see **MQTT 3.1.1 clients** |
 | 5.0 properties | `v5/property.rs` | §2.2.2 — 27 identifiers, dup detection, each property only in the packets Table 2-4 lists it for |
-| limits | `limits.rs` | properties in one block, topic filters in one packet — see **Network connections**; what a session keeps and how many are stored — see **Sessions** |
+| limits | `limits.rs` | properties in one block, topic filters in one packet — see **Network connections**; what a session keeps and how many are stored — see **Sessions**; how many retained messages are kept — see **Retained messages** |
 | 5.0 reason codes | `v5/reason.rs` | §2.4 full table + error classification |
 | 5.0 wire types | `v5/wire.rs` | §1.5 cursor primitives |
 | 5.0 packets | `v5/packet.rs`, `v5/codec.rs` | all 15 incl. AUTH; sub options; compact acks |
 | topic matching | `broker/topic.rs` | §4.7 +/#, §4.7.2 $-shield, §4.8.2 shared subs |
-| retained | `broker/retain.rs` | §3.3.1.3 store + zero-length clear, Message Expiry Interval |
-| auth/ACL | `broker/auth.rs` | §3.1.3.5/6 creds + ordered topic ACL |
+| retained | `broker/retain.rs` | §3.3.1.3 store + zero-length clear, Message Expiry Interval, a limit — see **Retained messages** |
+| auth/ACL | `broker/auth.rs` | §3.1.3.5/6 creds + ordered topic ACL — see **Topic rules** |
 | sessions | `broker/session.rs`, `broker/outgoing.rs`, `broker/away.rs`, `backlog.rs` | §4.1/§4.3 QoS state, flow control, what waits and for how long — see **Sessions** |
 | router | `broker/mod.rs` | full QoS 0/1/2 both ways, LWT, takeover, No Local |
 | hooks | `broker/hooks.rs` | automation seam: observe + veto publish |
@@ -51,9 +51,9 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **442** unit/integration tests pass, 94
-  of them on sessions (`tests/sessions/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+293** runtime
+- ✅ `cargo test -p cave-home-mqtt` — **470** unit/integration tests pass, 108
+  of them on sessions, Wills and topic rules (`tests/sessions/`).
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+307** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -70,9 +70,10 @@ and everything that takes time unit-testable without sockets.
   registry; 11 what a listener does after an error of `accept`; 46 the
   client inside the process: 29 next to devices of both versions over TCP,
   13 its mailbox, 3 the lock of the registry and the length of a packet, 1
-  the memory it holds; 33 the sessions: 26 over TCP for devices of both
-  versions, 3 the timer, 1 a line of the log, 3 the memory that is kept for
-  devices that acknowledge nothing). 735 total; the tests of the wait for
+  the memory it holds; 40 the sessions and the retained messages: 32 over TCP
+  for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
+  of what is kept; 7 a call that is begun and left, a hook that panics, and turns
+  for everybody). 777 total; the tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of Keep Alive about 9, those of the client inside the process about 3,
   those of the sessions about 6, those of the stop about 1. CI's workspace
@@ -179,10 +180,10 @@ other protocol version.
 0x87, 0x8A, 0x8C → 0x05; any other Reason Code → closed without a
 CONNACK `[MQTT-3.2.2-6]`. 0x01, and 0x02 for a zero-length client
 identifier with Clean Session 0 (`[MQTT-3.1.3-8]`), are decided before the
-broker is asked. The broker itself answers 0x00, 0x86, or 0x85 for an
+broker is asked. The broker itself answers 0x00, 0x86, 0x85 for an
 identifier that belongs to the clients inside the process
-(`[MQTT-3.1.3-9]`), so 0x03 and 0x05 exist in the table but cannot be
-observed today.
+(`[MQTT-3.1.3-9]`), or 0x87 for a Will where the client may not publish, so
+0x03 exists in the table but cannot be observed today.
 
 **SUBACK return codes** (§3.9.3): 0x00, 0x01, 0x02 as granted; every
 other Reason Code (not authorized, …) → 0x80.
@@ -248,9 +249,9 @@ at once. What was decided:
   second; one that is wrongly taken to be the end costs the listener.
 - *What is not known to belong to one connection is waited out,* so that an
   error that stays does not keep the listener busy.
-- *Nobody is told that a listener waits.* The log of the server has one kind
-  of line, about something else (see **Sessions**). The hub program has a
-  line in its log for its own port only.
+- *Nobody is told that a listener waits.* The log of the server has two kinds
+  of lines, about something else (see **Sessions** and **Retained messages**).
+  The hub program has a line in its log for its own port only.
 
 The pins are the tests in `runtime/accept.rs`, and
 `crates/cave-home-binary/tests/program.rs` with the hub program as a process.
@@ -262,9 +263,34 @@ connection it comes from. A packet from a connection that is not the
 registered one any more does not reach the broker; the end of such a
 connection has no consequences.
 
+**The lock is not awaited** (`Hub::enter`). What is done with the broker is
+done at once, and nothing is awaited under the lock, so everybody has it for a
+moment only. A lock that is awaited belongs to whoever has waited for it
+longest, also when that is a call nobody polls any more. A program may well
+begin a `publish` next to `next` in a `select!` and turn to something else; it
+would hold up every device until it comes back to it. So a call either has been
+carried out or has not touched the lock.
+
+- *Turns.* A connection with a great many packets and a program that publishes in
+  a loop first give the other tasks their turn (`consume_budget`), the writers of
+  the connections above all.
+- *`Server::stop` has stopped the server when it is polled for the first time.*
+  What it waits for afterwards is the end of the tasks. A stop whose future is
+  dropped has closed everything all the same.
+- *A hook runs under this lock* (`BrokerHook`). It must not call the broker, the
+  server or a client inside the process: the call would wait for the hook, and
+  the hook for the call. It leaves word in a channel, and whoever reads that
+  publishes. If a hook panics, what it was asked about is not done, and the
+  broker goes on.
+
+The pins are `tests/runtime_turns.rs` and the tests in `runtime/local.rs`.
+
 **A refused CONNECT** is answered (CONNACK) and closed on the connection
 it arrived on (5.0 `[MQTT-3.2.2-7]`, 3.1.1 `[MQTT-3.2.2-5]`). A connected
-client with the same client identifier is not touched.
+client with the same client identifier is not touched. What a CONNECT can be
+refused for is looked at in this order: the sign-in, a client identifier that
+belongs to the clients inside the process, a Receive Maximum or Maximum Packet
+Size of 0, the Will (see **Sessions**).
 
 **Session takeover** (an accepted CONNECT for a connected client
 identifier): the existing connection leaves the registry at once and is
@@ -496,8 +522,8 @@ acknowledges them, and those under way take no more than half of the queue
 (see **Sessions**). What a session sends again when its client comes back is
 queued whatever its size (`Outbox::send_again`): the session limits how much
 it is, and a device whose connection is closed for it could not connect any
-more. 5000 retained messages of 1 KiB count as about 6.6 MiB; a deployment
-with larger retained sets raises the limit. `tests/runtime_backlog.rs` pins
+more. The retained messages fit together, as many as are kept by default (see
+**Retained messages**). `tests/runtime_backlog.rs` pins
 both sides: 64 MiB of messages close a subscriber that does not read on
 every listener for both versions, and 14 MiB wait until it reads them.
 
@@ -693,6 +719,14 @@ connection each. When they take too much memory together, the one that takes the
 most: that is a client that is subscribed to everything and stays away, and
 not the lamp for which three messages wait.
 
+**A Will is checked when it is given to the broker,** with the CONNECT: when it
+is published nobody is there who could be told. A Will Topic that is no Topic
+Name (5.0 §4.7.1 `[MQTT-4.7.0-1]`, §4.7.3), which no client could be sent, is
+refused with CONNACK 0x90, and one where the client may not publish with 0x87,
+the Reason Codes a PUBLISH is answered with. For a 3.1.1 client the second one
+is 0x05; the first one breaks 3.1.1 §3.1.3.2, and the connection is closed
+without a CONNACK. The hook is not asked about a Will.
+
 **The Will of a client that is gone** (5.0 §3.1.2.5, §3.1.3.2.2). With a Will
 Delay Interval it is held back as long as the session is stored, until the
 interval has passed or the session ends. A client that is back before was never
@@ -716,6 +750,89 @@ ends with them. In the core nothing expires before it has been told the time.
 Not done: nothing is stored on disk, so all sessions end with the server. A
 QoS 0 message is not kept for a client that is away, which the standards leave
 open (§4.1).
+
+## Retained messages
+
+The retained message of a topic is the last one that was published on it with
+RETAIN 1 (5.0 and 3.1.1 §3.3.1.3). It belongs to no session. It is there for
+whoever subscribes later, also when its publisher is gone for good, and goes
+when an empty one is published on its topic or its Message Expiry Interval has
+passed. How many topics there are is up to everybody who publishes, so there is
+a limit (`broker/retain.rs`; pinned by the tests there, by `tests/retained.rs`,
+and over TCP by `tests/runtime_sessions/retained.rs`).
+
+| limit | default | set with |
+|---|---|---|
+| messages, and so topics that have one | 10 000 | `Server::with_max_retained_messages` |
+| their memory, all of them together | 16 MiB | `Server::with_max_retained_bytes` |
+
+The defaults are what waits for one client (see **Sessions**) and what the
+queue of one connection takes. So whoever subscribes to `#` is sent all of it, at
+every QoS, and a connection is not closed because too much is retained. Whoever
+raises them raises those, too. `RetainedLimits` has both for the core
+(`Broker::set_retained_limits`).
+
+| at the limit | |
+|---|---|
+| a message on a topic that has none | goes to the subscribers, and is not kept |
+| a message on a topic that has one | takes its place |
+| one that is so much longer that it does not fit | goes to the subscribers; the topic has none any more, as the last one is not the last word any more |
+| an empty message | removes one, and there is room for another topic |
+
+What was decided:
+
+- *The topics that are there stay.* A receiver that reports every sensor it
+  hears, those of passing cars among them, thinks up new topics without end. The
+  others keep their last word next to it.
+- *A sixteenth of the memory is not for new topics.* A thermometer that says 9.9
+  and then 10.0 would lose its place otherwise as soon as somebody else waits
+  for every free byte.
+- *The publisher is not told.* 0x97 (Quota exceeded) would be the Reason Code,
+  and it is a refusal: the message has reached its subscribers. Who sent it is
+  answered with 0x00 or 0x10 as always.
+- *Somebody is told.* `mqtt_retained_dropped_total` counts every message that is
+  not kept, and the log has one line for the first one, and for the next first
+  one after half of the room has been free. It names the client, as above, and no
+  topic:
+
+```text
+WARN too many retained messages are kept: there was no room for one of this client, and there is none for new topics until others are removed client=radio
+```
+
+A message counts as it does while it waits for a client: 552 bytes, its topic
+twice, its payload and its properties. In the store it takes a little less.
+`tests/runtime_memory_retained.rs` measures it: of 64 pictures of 1 MiB 14 are
+kept, and the process grows by 14 MiB.
+
+Not done: the retained messages are not stored on disk either, and are gone after
+a restart until the devices publish them again.
+
+## Topic rules
+
+`Authenticator::{allow,deny,allow_any}` say who may publish where and who may
+hear what. The first rule that fits decides, and the default when none does.
+
+A rule about subscribing is about the messages, not about how a client asks for
+them. It is looked at twice: for a SUBSCRIBE with the filter in the place of a
+topic, and for every message with its own topic, whether it is published now,
+retained or a Will (`Broker::may`).
+
+| the rules for `guest` | a SUBSCRIBE | what it brings |
+|---|---|---|
+| all allowed but `home/safe/#` | `home/safe/code` | refused, 0x87 |
+| | `home/#` | everything but what is below `home/safe` |
+| nothing allowed but `home/+` | `home/#` | `home/door`, and not `home/door/battery` |
+
+Who may not hear a message does not count among those it is for. If there is
+nobody else, its publisher is told so (0x10, No matching subscribers).
+
+The rules are asked with the user name of the connection that is there now. A
+session that is continued under another one keeps its subscriptions, and what has
+waited in it or was under way is sent only as far as that user may hear it (5.0
+§5.4.2). The rules are not for the clients inside the process.
+
+The pins are the tests in `broker/auth.rs`, `tests/topic_tables.rs` and
+`tests/sessions/topic_rules.rs`.
 
 ## Clients inside the process
 
@@ -744,8 +861,8 @@ are not asked (`Broker::may`), and messages to it get no packet identifier
 automation hook sees it, and its veto holds; it counts in the metrics. In
 the registry it stands where a connection would (`Destination`): a mailbox
 in the place of a writer. A request of it is dealt with under the lock of the
-registry in the call that makes it. There is no task, and what is waited
-for is that lock alone.
+registry in the call that makes it. There is no task, and nothing is waited for
+but a turn (see **Network connections**).
 
 What the standards say of a client holds for it: retained messages with
 each subscription, also a repeated one (5.0 `[MQTT-3.8.4-4]`, 3.1.1
@@ -778,8 +895,8 @@ What was decided where they leave room:
   When none of these is left, the oldest goes. It is the rule for what waits
   in a session, and the same code (`backlog.rs`). `Message::missed` says how
   many are missing in front of a message, so nothing is dropped in silence.
-  Who follows states catches up by subscribing again, with narrower filters
-  if the retained messages do not fit together.
+  Who follows states catches up by subscribing again: the retained messages fit
+  into an empty mailbox, as many as are kept by default.
 - *A message counts as its place, 384 bytes on a 64-bit target, its topic
   twice, and its payload,* each buffer with what the allocator adds
   (`mailbox::memory_of`). That is more than it takes: 200 000 messages of a
