@@ -2,7 +2,7 @@
 //! A device of the second generation or later, for the tests: `/shelly` over
 //! HTTP, and JSON-RPC over a WebSocket at `/rpc`.
 
-use crate::support::{TestError, TestResult, within};
+use crate::support::{TestError, TestResult, own_address, within};
 use cave_home_shelly::{Password, ShellyDevice};
 use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex;
@@ -136,7 +136,7 @@ pub struct Modern {
 impl Modern {
     /// Give `model` some power.
     pub async fn plug_in(model: Model) -> Result<Self, TestError> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let listener = TcpListener::bind(own_address()).await?;
         let address = listener.local_addr()?;
         let inner = Arc::new(Inner {
             model: Mutex::new(model),

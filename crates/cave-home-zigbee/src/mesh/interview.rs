@@ -163,6 +163,21 @@ impl Inner {
         });
     }
 
+    /// Ask one that has not told what it is whether it is there. When it answers
+    /// it is heard, and then the rest follows.
+    pub async fn knock(&self, address: Eui64) {
+        let question = zdo::cluster::NODE_DESC;
+        let _ = self
+            .ask_zdo(
+                address,
+                question,
+                Urgency::Look,
+                &zdo::about,
+                zdo::node_kind,
+            )
+            .await;
+    }
+
     async fn introduce(self: &Arc<Self>, address: Eui64) -> Result<(), MeshError> {
         let known = || {
             self.with_known(address, |known| (known.device.clone(), known.joins))
@@ -211,7 +226,13 @@ impl Inner {
         let address = device.address;
         let question = zdo::cluster::NODE_DESC;
         device.kind = self
-            .ask_zdo(address, question, &zdo::about, zdo::node_kind)
+            .ask_zdo(
+                address,
+                question,
+                Urgency::Question,
+                &zdo::about,
+                zdo::node_kind,
+            )
             .await?;
         // From now on it is waited for, if it sleeps.
         self.with_known(address, |known| known.device.kind = device.kind);
@@ -219,6 +240,7 @@ impl Inner {
             .ask_zdo(
                 address,
                 zdo::cluster::ACTIVE_EP,
+                Urgency::Question,
                 &zdo::about,
                 zdo::endpoints,
             )
@@ -228,7 +250,13 @@ impl Inner {
             let question = |sequence, short| zdo::simple_desc(sequence, short, id);
             let cluster = zdo::cluster::SIMPLE_DESC;
             match self
-                .ask_zdo(address, cluster, &question, zdo::endpoint)
+                .ask_zdo(
+                    address,
+                    cluster,
+                    Urgency::Question,
+                    &question,
+                    zdo::endpoint,
+                )
                 .await
             {
                 Ok(endpoint) => device.endpoints.push(endpoint),
@@ -314,7 +342,13 @@ impl Inner {
             |sequence, _: u16| zdo::bind(sequence, address, endpoint, cluster, hub, HUB_ENDPOINT);
         let answer = |answer: &[u8]| zdo::is_success(answer).then_some(());
         let bound = self
-            .ask_zdo(address, zdo::cluster::BIND, &question, answer)
+            .ask_zdo(
+                address,
+                zdo::cluster::BIND,
+                Urgency::Question,
+                &question,
+                answer,
+            )
             .await;
         answered(bound).map(|_| ())
     }
@@ -539,7 +573,7 @@ fn readable(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Looks, Mesh, MeshConfig, Port};
+    use super::super::{Known, Looks, Mesh, MeshConfig, Port};
     use super::*;
     use tokio::time::Instant;
 
@@ -588,6 +622,37 @@ mod tests {
         assert!(mesh.inner.at(address, 1));
         mesh.inner.tell_values(address, 1, LEVEL, &values);
         assert!(events.try_recv().is_ok());
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    /// It has joined, and has not said what it is for a day.
+    #[tokio::test]
+    async fn one_that_never_says_what_it_is_is_forgotten() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = std::env::temp_dir().join(format!("cave-home-mute-{}", std::process::id()));
+        let mesh = mesh(&folder)?;
+        let since = |hours: u64| Instant::now().checked_sub(Duration::from_secs(hours * 3600));
+        for (address, hours, stage) in [
+            (1, 23, Stage::New),
+            (2, 25, Stage::New),
+            (3, 25, Stage::Described),
+        ] {
+            let mut device = Device::new(Eui64(address), 0x1000);
+            device.stage = stage;
+            let mut known = Known::new(device);
+            known.since = since(hours).ok_or("the clock begins too late")?;
+            mesh.inner
+                .with(|state| state.devices.insert(Eui64(address), known));
+        }
+        let left = mesh.inner.with(|state| {
+            state.forget_silent(Instant::now());
+            let mut left: Vec<_> = state.devices.keys().map(|address| address.0).collect();
+            left.sort_unstable();
+            left
+        });
+        assert_eq!(left, [1, 3]);
         mesh.stop().await?;
         std::fs::remove_dir_all(&folder)?;
         Ok(())

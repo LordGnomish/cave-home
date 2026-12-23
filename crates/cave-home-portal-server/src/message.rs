@@ -69,6 +69,8 @@ impl Message {
                 Problem::NoDevice => "no-device",
                 Problem::SilentDevice => "silent-device",
                 Problem::NotAll => "not-all",
+                Problem::NotPossible => "not-possible",
+                Problem::WrongCode => "wrong-code",
                 Problem::NoRoom => "no-room",
                 Problem::RoomExists => "room-exists",
                 Problem::RoomWithoutName => "room-without-name",
@@ -147,6 +149,11 @@ mod tests {
         assert_eq!(Message::of(&HeaderMap::new(), SIGN_IN), None);
         let values: BTreeSet<&str> = Message::all().map(Message::value).collect();
         assert_eq!(values.len(), Message::all().count(), "{values:?}");
+        // The page for signing in has words for its own and for no other.
+        for message in Message::all() {
+            let is_for_another_page = matches!(message, Message::Refused(_));
+            assert_eq!(message.entry().is_none(), is_for_another_page);
+        }
         Ok(())
     }
 

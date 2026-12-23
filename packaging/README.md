@@ -35,17 +35,21 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
   soon as both sides have changed the file.
 - **The start waits for the network,** because the log says which address the
   computer has. Without a network the home starts a little later.
-- **The limits** in the unit are proved one by one in `trial/limits.sh`. A part
-  of the home that needs more than the network, a Zigbee stick for example,
-  has to open the unit for it (`PrivateDevices=`, `DeviceAllow=`).
+- **The limits** in the unit are proved one by one in `trial/limits.sh`. Of
+  the devices of the computer the home can open those that Zigbee sticks show
+  up as (`DeviceAllow=`, `SupplementaryGroups=`) and no other. A part that needs
+  another one has to open the unit for it.
 
 Every change on main is built and tried as well. Its version has the time and the
 commit in it, `0.0.0+20261223133634.a8adfbd`, so `apt install` takes it as an
 update; `trial/versions.sh` proves the order.
 
-A release: set the version in the workspace `Cargo.toml`, then push the tag
-`v<version>`. The workflow `release.yml` builds and tries both packages and
-puts them on a draft release. With the file `SHA256SUMS` beside a package,
+A release: set the version in the workspace `Cargo.toml`, and push the tag
+`v<version>` at once onto the commit that does it. A package of main with that
+number, `0.2.0+20270101000000.abcdef0`, is higher than the release `0.2.0`: who
+has it gets the next release as an update, and not this one. The workflow
+`release.yml` builds and tries both packages and puts them on a draft release.
+With the file `SHA256SUMS` beside a package,
 `sha256sum --check --ignore-missing SHA256SUMS` compares it, and
 `gh attestation verify <package> --repo LordGnomish/cave-home` says where it
 was built.

@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 242   # 106 unit + 134 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 266   # 109 unit + 155 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -107,7 +107,7 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for nine problems. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for eleven problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
@@ -115,11 +115,11 @@ spec = "The way back from a form that a browser has sent by itself: the page it 
 ours = "src/page.rs::Pages::refused + src/page/{names,sign_out}.rs"
 
 [[mapped]]
-spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. Every part is a form and works without a script; a form can ask for exactly what the page offers"
-ours = "src/page/device.rs::DeviceView + src/control.rs::{Control,Wish} + src/moment.rs::Moment"
+spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. Every part is a form and works without a script; a form can ask for exactly what the page offers"
+ours = "src/page/{device,warmth}.rs + src/control.rs::{Control,Wish} + src/warmth.rs::{Warmth,Dial} + src/moment.rs::Moment"
 
 [[mapped]]
-spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that has not said that it covers a window (the device classes awning, damper, door, garage, gate, window, or none at all), the button asks first and names it, also when it has not said how it is"
+spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that has not said that it covers a window (the device classes awning, damper, door, garage, gate, window, or none at all), the button asks first and names it, also when it has not said how it is, and the answer says what was named. A room with nothing in it is at the end of the home and can be removed"
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
@@ -157,7 +157,7 @@ note     = "ADR-019: battery_charging, connectivity, plug, power, running and up
 [[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the temperature of a thermostat, the code of a lock and the volume of a speaker, and no line of the last day."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the volume of a speaker, the speed of a fan, and the humidity and the swing of an air conditioner, and no line of the last day."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

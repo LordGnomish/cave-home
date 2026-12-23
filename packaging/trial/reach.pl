@@ -51,6 +51,12 @@ sub written {
     return 1;
 }
 
+# Whether the device $_[0] is open to it. That one is not there is no matter.
+sub may_open {
+    open my $device, '+<', $_[0] and return 1;
+    return !$!{EPERM} && !$!{EACCES} && !$!{ENOENT};
+}
+
 my %reached = (
     'be-root'           => sub { $> == 0 },
     'hold-capabilities' => sub { status('CapBnd') !~ /^0+$/ },
@@ -64,7 +70,7 @@ my %reached = (
     'write-outside-its-folder' => sub { written('/srv/open/probe') },
     'read-home-folders'        => sub { opendir my $home, '/home/anna' },
     'see-files-in-tmp'         => sub { -e '/tmp/of-somebody-else' },
-    'open-devices'             => sub { open my $device, '<', '/dev/trial' },
+    'open-devices'             => sub { may_open('/dev/trial') },
     # A user who sees every other one has a line that covers all numbers.
     'see-other-users'          => sub { content('/proc/self/uid_map') =~ /\b4294967295$/ },
     'share-memory-with-others' => sub { readlink('/proc/self/ns/ipc') eq content('/trial/ipc') },
@@ -75,7 +81,7 @@ my %reached = (
     'read-kernel-modules'      => sub { -e '/usr/lib/modules/trial' },
     # AF_PACKET: what goes over the cable. The kernel refuses that to every
     # normal user, but with another error than the line does.
-    'ask-for-the-cable' => sub { !socket(my $socket, 17, SOCK_RAW, 0) && !$!{EAFNOSUPPORT} },
+    'ask-for-the-cable' => sub { socket(my $socket, 17, SOCK_RAW, 0) || !$!{EAFNOSUPPORT} },
     'make-namespaces'            => sub { syscall($call{unshare}, 0x10000000) == 0 },
     # SCHED_FIFO with priority 1
     'take-the-processor' => sub { my $how = pack 'i', 1; syscall($call{scheduler}, 0, 1, $how) == 0 },
@@ -103,6 +109,10 @@ socket(my $inet6, PF_INET6, SOCK_DGRAM, 0) or $!{EAFNOSUPPORT} && !-e '/proc/net
 socket(my $netlink, 16, SOCK_RAW, 0) or die "a socket for the list of networks: $!";
 # Names such as lamp.local are asked of another program on this computer.
 socket(my $unix, PF_UNIX, SOCK_STREAM, 0) or die "a socket on this computer: $!";
+# Zigbee sticks.
+for my $stick ('/dev/ttyUSB9', '/dev/ttyACM9') {
+    may_open($stick) or die "$stick: $!";
+}
 
 $| = 1;
 for my $name (sort keys %reached) {

@@ -3,7 +3,7 @@
 //! out from the time they take.
 
 use crate::hub::{Changes, Hub};
-use crate::interface::Interface;
+use crate::interface::{HUB, Interface};
 use crate::support::{TestError, TestResult};
 use cave_home_knx::Payload;
 use cave_home_knx::knxip::{Status, Transport};
@@ -326,5 +326,251 @@ async fn slats_that_cannot_be_stopped() -> TestResult {
     let hub = Hub::start(&interface, text).await?;
     let features = hub.attributes("cover.slats")["supported_features"].clone();
     assert_eq!(features, 1 | 2 | 4 | 128);
+    hub.stop().await
+}
+
+const SECOND: &str = "  travelling_time_down: 1.0\n  travelling_time_up: 1.0\n";
+
+/// A shutter that is closed, and takes a second from one end to the other.
+async fn closed(more: &str) -> Result<(Interface, Hub), TestError> {
+    let (interface, hub) = shutter(&format!("{SECOND}{more}")).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    Ok((interface, hub))
+}
+
+/// Two people, or a finger on a slider: the last place counts.
+#[tokio::test]
+async fn many_positions_at_once() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let to = |position: u8| {
+        let data = json!({ "position": position });
+        hub.call("cover.set_cover_position", "cover.shutter", data)
+    };
+    let (first, second, third) = tokio::join!(to(30), to(40), to(50));
+    first.and(second).and(third)?;
+    // However many commands to go up there are, there is a stop behind them.
+    while interface.command().await? != ("3/1/1".to_owned(), UP) {}
+    hub.until_it_is("cover.shutter", "open").await?;
+    let position = hub.attributes("cover.shutter")["current_position"].as_u64();
+    assert!(
+        position.is_some_and(|at| (45..=60).contains(&at)),
+        "{position:?}"
+    );
+    hub.stop().await
+}
+
+/// It is asked to stop where it is at the moment.
+#[tokio::test]
+async fn a_stop_that_gets_lost_is_said_again() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/1/1".to_owned(), 2);
+    });
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// With a group for the position it is asked where it is when it should be there:
+/// something may be in its way.
+#[tokio::test]
+async fn a_blind_that_does_not_move() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    interface.knows("3/2/1", byte(0))?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, move_short_address: 3/1/1, \
+                position_state_address: 3/2/1, travelling_time_down: 0.1}";
+    let hub = Hub::start(&interface, text).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    interface.questions();
+    let mut changes = Changes::of(&hub.home, "cover.shutter");
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
+        .await?;
+    interface.question("3/2/1").await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    let changes = changes.so_far();
+    assert_eq!(
+        changes.last().map(String::as_str),
+        Some("open"),
+        "{changes:?}"
+    );
+    hub.stop().await
+}
+
+/// A command that did not come through is not waited for.
+#[tokio::test]
+async fn a_command_that_gets_lost() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/0/1".to_owned(), 1);
+    });
+    let half = json!({ "position": 50 });
+    hub.refusal("cover.set_cover_position", "cover.shutter", half.clone())
+        .await?;
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// Whoever wanted it to move has gone before that was said.
+#[tokio::test]
+async fn a_command_that_nobody_waits_for() -> TestResult {
+    let more = "light: {name: Lamp, address: 1/0/1}\n";
+    let (interface, hub) = closed(more).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let half = json!({ "position": 50 });
+    let position = hub.call("cover.set_cover_position", "cover.shutter", half.clone());
+    let impatient = tokio::time::timeout(Duration::from_millis(50), position);
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
+    let (lamp, impatient) = tokio::join!(lamp, impatient);
+    lamp?;
+    assert!(impatient.is_err());
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "1/0/1", DOWN).await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// The interface says so late that a command was on the bus. The call has failed,
+/// and the blind moves, so it is stopped where somebody wanted it.
+#[tokio::test]
+async fn a_command_that_comes_through_late() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(3200));
+    let half = json!({ "position": 50 });
+    hub.refusal("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    command(&interface, "3/0/1", UP).await?;
+    hub.until_it_is("cover.shutter", "opening").await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// A place somebody wanted it at before is nothing to a command for all blinds.
+#[tokio::test]
+async fn all_blinds_close_after_one_was_half_open() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover:\n  - {name: Shutter, move_long_address: [3/0/1, 3/0/0], move_short_address: \
+                3/1/1, travelling_time_down: 0.2, travelling_time_up: 0.2}\n  - {name: All, \
+                move_long_address: 3/0/0}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    hub.call("cover.close_cover", "cover.all", json!({}))
+        .await?;
+    command(&interface, "3/0/0", DOWN).await?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    assert_eq!(hub.attributes("cover.shutter")["current_position"], 0);
+    // The next thing the hub says is no stop.
+    hub.call("cover.open_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.stop().await
+}
+
+/// A finger on a slider, while something else is on its way to the bus.
+#[tokio::test]
+async fn the_last_of_many_places_counts() -> TestResult {
+    let (interface, hub) = closed("light: {name: Lamp, address: 1/0/1}\n").await?;
+    let to = |position: u8| {
+        let data = json!({ "position": position });
+        hub.call("cover.set_cover_position", "cover.shutter", data)
+    };
+    to(40).await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    let at = hub.attributes("cover.shutter")["current_position"].as_u64();
+    let at = u8::try_from(at.ok_or("no position")?)?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
+    let all = tokio::join!(lamp, to(60), to(70), to(99), to(at));
+    all.0.and(all.1).and(all.2).and(all.3).and(all.4)?;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let position = hub.attributes("cover.shutter")["current_position"].as_u64();
+    assert!(position.is_some_and(|at| at < 60), "{position:?}");
+    hub.stop().await
+}
+
+/// The hub is about to stop one blind when all are closed. What stops the one way
+/// would stop the other as well.
+#[tokio::test]
+async fn no_stop_behind_a_command_for_all_blinds() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover:\n  - {name: Shutter, move_long_address: [3/0/1, 3/0/0], move_short_address: \
+                3/1/1, travelling_time_down: 1, travelling_time_up: 1}\n  - {name: All, \
+                move_long_address: 3/0/0}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", DOWN)?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(400));
+    hub.call("cover.close_cover", "cover.all", json!({}))
+        .await?;
+    command(&interface, "3/0/0", DOWN).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    hub.until_it_is("cover.shutter", "closed").await?;
+    hub.call("cover.open_cover", "cover.shutter", json!({}))
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    hub.stop().await
+}
+
+/// Another program on the bus has the address of the hub, as every hub with
+/// routing has the same one. What it says is nothing the hub has wanted.
+#[tokio::test]
+async fn somebody_with_the_same_address() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    interface.says_as(HUB, "3/0/1", UP)?;
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    hub.stop().await
+}
+
+/// Nobody is there to stop it later.
+#[tokio::test]
+async fn the_hub_stops_a_blind_before_it_ends() -> TestResult {
+    let (interface, mut hub) = closed("light: {name: Lamp, address: 1/0/1}\n").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(100));
+    let half = json!({ "position": 50 });
+    let knx = hub.knx.take().ok_or("no adapter")?;
+    let call = hub.call("cover.set_cover_position", "cover.shutter", half);
+    // This one waits, and is nothing that has to be said at the end.
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
+    let end = async {
+        // The command to go up is on its way.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        knx.stop().await;
+    };
+    let (_, _, ()) = tokio::join!(call, lamp, end);
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    interface.is_free().await?;
+    assert_eq!(interface.mistakes(), [""; 0]);
     hub.stop().await
 }
