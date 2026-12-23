@@ -4,7 +4,7 @@
 
 use crate::classic::{Classic, Fault};
 use crate::modern::{Model, Modern};
-use crate::support::{Hub, TestResult, impatient, settings};
+use crate::support::{Hub, TestResult, impatient, settings, within};
 use cave_home_shelly::{Pace, ShellyConfig};
 use futures::SinkExt;
 use serde_json::json;
@@ -82,10 +82,29 @@ async fn a_sensor_that_does_not_come_any_more_is_gone_after_its_time() -> TestRe
     let mut model = bath();
     model.status["sys"]["wakeup_period"] = json!(1);
     let bath = Modern::plug_in(model).await?;
-    let hub = Hub::with(Vec::new())?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    hub.look_after(ShellyConfig {
+        memory: Some(memory.clone()),
+        ..settings(Vec::new())?
+    })?;
     let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
     let started = std::time::Instant::now();
     bath.wakes_up(hub.visitors()?, is_there).await?;
+    // The file is written while everything runs: there may be no other time.
+    let is_in_file = |is_so: bool| {
+        let memory = &memory;
+        within("the file", async move {
+            loop {
+                let text = std::fs::read_to_string(memory).unwrap_or_default();
+                if !text.is_empty() && text.contains("humidity:0") == is_so {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    is_in_file(true).await?;
     hub.until_it_is("sensor.bath_humidity", "unavailable")
         .await?;
     // Not before twice its period and a bit.
@@ -94,6 +113,7 @@ async fn a_sensor_that_does_not_come_any_more_is_gone_after_its_time() -> TestRe
         "{:?}",
         started.elapsed()
     );
+    is_in_file(false).await?;
     let is_back = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
     bath.wakes_up(hub.visitors()?, is_back).await?;
     hub.stop().await

@@ -175,3 +175,34 @@ async fn a_door_that_is_taken_is_named_and_the_rest_works() -> TestResult {
     hub.until_it_is("switch.boiler", "off").await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn only_a_file_that_is_damaged_is_named() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let config = || -> Result<ShellyConfig, TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            ..settings(Vec::new())?
+        })
+    };
+    // The first start of all.
+    hub.look_after(config()?)?;
+    hub.stop_adapter().await?;
+    hub.look_after(config()?)?;
+    hub.stop_adapter().await?;
+    assert_eq!(*log.lines.lock(), Vec::<String>::new());
+    for text in ["{", r#"{"version": 99, "devices": {}}"#] {
+        let before = log.lines.lock().len();
+        std::fs::write(&memory, text)?;
+        hub.look_after(config()?)?;
+        let line = log.line(before + 1).await?;
+        assert!(
+            line.starts_with("the last words of your battery sensors in"),
+            "{line}"
+        );
+        hub.stop_adapter().await?;
+    }
+    hub.stop().await
+}
