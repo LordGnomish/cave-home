@@ -149,7 +149,7 @@ pub enum Wish {
     Press,
 }
 
-/// The commands of a thing that take the place of each other.
+/// The commands for a thing that take the place of each other.
 #[derive(Default)]
 struct Lane {
     /// The newest wish and its number.
@@ -163,8 +163,10 @@ struct Lane {
 pub struct Way {
     link: Arc<Link>,
     pub target: Target,
+    /// On, off and how bright; or up, down, stop and how far.
     main: Lane,
-    slats: Lane,
+    /// The slats of a blind, or the temperature of a thermostat.
+    fine: Lane,
     eco: Lane,
     /// When somebody wanted a blind to move last.
     moved_at: Mutex<Option<Instant>>,
@@ -178,7 +180,7 @@ impl Way {
             link,
             target,
             main: Lane::default(),
-            slats: Lane::default(),
+            fine: Lane::default(),
             eco: Lane::default(),
             moved_at: Mutex::default(),
             was_closing: AtomicBool::new(false),
@@ -206,7 +208,7 @@ impl Way {
         match wish {
             // Every press counts.
             Wish::Press => self.write(pairing, &value, false).await,
-            Wish::Slats(_) => self.in_turn(&self.slats, pairing, value).await,
+            Wish::Slats(_) | Wish::Temperature(_) => self.in_turn(&self.fine, pairing, value).await,
             Wish::Eco(_) => self.in_turn(&self.eco, pairing, value).await,
             _ => self.in_turn(&self.main, pairing, value).await,
         }
