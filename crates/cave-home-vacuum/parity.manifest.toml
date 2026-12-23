@@ -9,9 +9,6 @@
 # is in a home in that of Home Assistant, release 2026.5.2; both are Apache-2.0.
 # Nothing is transcribed line by line. The robots in the tests are our own, and
 # no real robot was at hand.
-#
-# ADR-017 and docs/upstream/REFERENCES.md call Valetudo MIT. Its LICENSE is
-# Apache-2.0.
 
 [crate]
 name             = "cave-home-vacuum"

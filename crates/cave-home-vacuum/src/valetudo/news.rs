@@ -66,7 +66,9 @@ impl Way {
                     )
                 })?;
                 let topic = format!("{topic}/{below}");
-                match publisher.publish(&topic, payload, QoS::AtLeastOnce).await {
+                // An order is for now. Valetudo stays signed in while it is away,
+                // and at any other `QoS` the broker would keep it until then.
+                match publisher.publish(&topic, payload, QoS::AtMostOnce).await {
                     Ok(Accepted::ForSubscribers) => Ok(()),
                     Ok(Accepted::NoSubscribers) => Err(away()),
                     Err(error) => Err(ControlError::Unreachable(error.to_string())),
