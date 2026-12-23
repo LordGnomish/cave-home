@@ -39,6 +39,7 @@ mod action;
 mod answer;
 mod connection;
 mod error;
+mod events;
 mod form;
 mod guests;
 mod hex;
@@ -52,6 +53,9 @@ mod sessions;
 mod settings;
 mod sign_in;
 mod site;
+mod streams;
+#[cfg(test)]
+mod testing;
 mod tries;
 mod view;
 

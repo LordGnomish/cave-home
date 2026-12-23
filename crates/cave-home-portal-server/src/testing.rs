@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the unit tests share: a folder, the lines of a log, and a home with
+//! its pages and without a port. The tests of a whole Portal are in tests/.
+
+use crate::connection;
+use crate::portal::{Ending, PreparedPortal, Show};
+use crate::sessions::Cookie;
+use crate::settings::{DeviceAccess, Log, PortalConfig};
+use cave_home_hub::{
+    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+};
+use parking_lot::Mutex;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use tokio::io::{DuplexStream, duplex};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+pub type TestError = Box<dyn std::error::Error + Send + Sync>;
+pub type TestResult = Result<(), TestError>;
+
+/// Tells the folders of one test process apart.
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+
+/// A folder of its own for a test, removed when it is over.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new() -> std::io::Result<Self> {
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("cave-home-portal-unit-{}-{number}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The lines for the log.
+#[derive(Clone, Default)]
+pub struct Lines(Arc<Mutex<Vec<String>>>);
+
+impl Lines {
+    pub fn log(&self) -> Log {
+        let lines = self.0.clone();
+        Log::new(move |line| lines.lock().push(line.to_owned()))
+    }
+
+    /// Those since this was asked last.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock())
+    }
+}
+
+/// A device that has no answer.
+struct Silent;
+
+impl Control for Silent {
+    fn command(&self, _command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// A home with its pages.
+pub struct Hub {
+    pub home: Home,
+    pub show: Show,
+    _folder: Folder,
+}
+
+/// A connection to a [`Hub`] that is only in memory.
+pub struct Connection {
+    /// The end of the browser.
+    pub browser: DuplexStream,
+    /// The hub talks to the browser until this is done.
+    pub serving: JoinHandle<()>,
+    /// The Portal stops when this says so.
+    pub close: watch::Sender<bool>,
+}
+
+impl Hub {
+    pub fn new() -> Result<Self, TestError> {
+        let folder = Folder::new()?;
+        let prepared = PreparedPortal::prepare(PortalConfig {
+            data_dir: folder.path().to_owned(),
+            device_sign_in: DeviceAccess {
+                address: "192.0.2.7".to_owned(),
+                name: "lamps".to_owned(),
+                password_file: "lamp-password.txt".to_owned(),
+            },
+            log: Lines::default().log(),
+        })?;
+        let home = Home::start(HomeConfig {
+            data_dir: folder.path().to_owned(),
+        })?;
+        Ok(Self {
+            show: prepared.show(home.clone()),
+            home,
+            _folder: folder,
+        })
+    }
+
+    /// The cookie of a browser that is signed in.
+    pub fn signed_in(&self) -> std::io::Result<Cookie> {
+        let cookie = Cookie::new()?;
+        self.show.site.sessions.begin(&cookie, &[]);
+        Ok(cookie)
+    }
+
+    /// Add a lamp that is off and never does what it is asked for. Returns its
+    /// id.
+    pub fn add_lamp(&self, name: &str) -> Result<String, TestError> {
+        let lamp = NewEntity {
+            platform: "test".to_owned(),
+            unique_id: name.to_owned(),
+            domain: "light".to_owned(),
+            name: name.to_owned(),
+            device: None,
+        };
+        let id = self.home.add_entity(lamp, Some(Arc::new(Silent)))?;
+        self.home.report(&id, "off", Attributes::new())?;
+        Ok(id)
+    }
+
+    /// Connect a browser. While it does not read, `room` bytes fit into the
+    /// connection.
+    pub fn connect(&self, room: usize) -> Connection {
+        let (browser, stream) = duplex(room);
+        let (close, closing) = Ending::new();
+        let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let site = self.show.site.clone();
+        Connection {
+            browser,
+            serving: tokio::spawn(connection::serve(stream, address, site, closing)),
+            close,
+        }
+    }
+}

@@ -195,45 +195,13 @@ mod tests {
     use super::{DAY, FILE_NAME, Kept, KeptFile};
     use crate::limits::SESSIONS;
     use crate::sessions::Id;
-    use crate::settings::Log;
-    use parking_lot::Mutex;
+    use crate::testing::{Folder, Lines, TestError, TestResult};
     use std::fs;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::{Path, PathBuf};
-    use std::sync::Arc;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// A folder of its own for a test, removed when it is over.
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> std::io::Result<Self> {
-            let name = format!("cave-home-portal-kept-{}-{name}", std::process::id());
-            let path = std::env::temp_dir().join(name);
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path)?;
-            Ok(Self(path))
-        }
-
-        fn file(&self) -> PathBuf {
-            self.0.join(FILE_NAME)
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    type Lines = Arc<Mutex<Vec<String>>>;
-
-    fn open(folder: &Path) -> Result<(KeptFile, Kept, Lines), Box<dyn std::error::Error>> {
+    fn open(folder: &Folder) -> Result<(KeptFile, Kept, Lines), TestError> {
         let said = Lines::default();
-        let lines = said.clone();
-        let log = Log::new(move |line| lines.lock().push(line.to_owned()));
-        let (file, kept) = KeptFile::open(folder.to_owned(), log)?;
+        let (file, kept) = KeptFile::open(folder.path().to_owned(), said.log())?;
         Ok((file, kept, said))
     }
 
@@ -244,27 +212,33 @@ mod tests {
 
     #[test]
     fn what_is_saved_is_there_after_the_next_start() -> TestResult {
-        let folder = Folder::new("saved")?;
-        let (mut file, kept, _) = open(&folder.0)?;
+        let folder = Folder::new()?;
+        let (mut file, kept, _) = open(&folder)?;
         assert_eq!(kept, Kept::new());
-        assert!(!folder.file().exists(), "there is nothing to save");
+        assert!(
+            !folder.path().join(FILE_NAME).exists(),
+            "there is nothing to save"
+        );
         file.save(sessions(SESSIONS, 1_766_476_800));
-        let mode = fs::metadata(folder.file())?.permissions().mode() & 0o7777;
+        let mode = fs::metadata(folder.path().join(FILE_NAME))?
+            .permissions()
+            .mode()
+            & 0o7777;
         assert_eq!(mode, 0o600);
-        let (_, kept, said) = open(&folder.0)?;
+        let (_, kept, said) = open(&folder)?;
         assert_eq!(kept, sessions(SESSIONS, 1_766_476_800));
-        assert_eq!(*said.lock(), [""; 0]);
+        assert_eq!(said.take(), [""; 0]);
         // Nothing else is left in the folder.
-        assert_eq!(fs::read_dir(&folder.0)?.count(), 1);
+        assert_eq!(fs::read_dir(folder.path())?.count(), 1);
         Ok(())
     }
 
     /// Every write is a new file, so its number says whether there was one.
     #[test]
     fn a_session_that_is_only_used_is_written_once_a_day() -> TestResult {
-        let folder = Folder::new("daily")?;
-        let (mut file, ..) = open(&folder.0)?;
-        let number = || fs::metadata(folder.file()).map(|file| file.ino());
+        let folder = Folder::new()?;
+        let (mut file, ..) = open(&folder)?;
+        let number = || fs::metadata(folder.path().join(FILE_NAME)).map(|file| file.ino());
         file.save(sessions(2, 1000));
         let first = number()?;
         file.save(sessions(2, 1000 + DAY - 1));
@@ -274,41 +248,41 @@ mod tests {
         assert_ne!(second, first);
         // Whoever comes or goes is written at once.
         file.save(sessions(1, 1000 + DAY));
-        assert_eq!(open(&folder.0)?.1.len(), 1);
+        assert_eq!(open(&folder)?.1.len(), 1);
         file.save(sessions(3, 1000 + DAY));
-        assert_eq!(open(&folder.0)?.1.len(), 3);
+        assert_eq!(open(&folder)?.1.len(), 3);
         Ok(())
     }
 
     #[test]
     fn a_file_with_more_sessions_than_there_can_be_is_none_of_ours() -> TestResult {
-        let folder = Folder::new("many")?;
-        let (mut file, ..) = open(&folder.0)?;
+        let folder = Folder::new()?;
+        let (mut file, ..) = open(&folder)?;
         file.save(sessions(SESSIONS + 1, 1000));
-        let (_, kept, said) = open(&folder.0)?;
+        let (_, kept, said) = open(&folder)?;
         assert_eq!(kept, Kept::new());
-        assert_eq!(said.lock().len(), 1);
+        assert_eq!(said.take().len(), 1);
         Ok(())
     }
 
     #[test]
     fn a_file_that_cannot_be_written_is_said_once() -> TestResult {
-        let folder = Folder::new("unwritable")?;
+        let folder = Folder::new()?;
         // A folder stands where the file would be.
-        fs::create_dir(folder.file())?;
-        let (mut file, kept, said) = open(&folder.0)?;
+        fs::create_dir(folder.path().join(FILE_NAME))?;
+        let (mut file, kept, said) = open(&folder)?;
         assert_eq!(kept, Kept::new());
-        assert_eq!(std::mem::take(&mut *said.lock()).len(), 1);
+        assert_eq!(said.take().len(), 1);
         file.save(sessions(1, 1000));
         file.save(sessions(2, 1000));
-        let lines = std::mem::take(&mut *said.lock());
+        let lines = said.take();
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains(FILE_NAME), "{lines:?}");
         assert!(lines[0].contains("cannot be saved"), "{lines:?}");
         // It goes on as soon as it can.
-        fs::remove_dir(folder.file())?;
+        fs::remove_dir(folder.path().join(FILE_NAME))?;
         file.save(sessions(2, 1000));
-        assert_eq!(open(&folder.0)?.1.len(), 2);
+        assert_eq!(open(&folder)?.1.len(), 2);
         Ok(())
     }
 }

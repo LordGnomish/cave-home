@@ -43,6 +43,30 @@ impl View {
     }
 }
 
+/// Which rooms there are, and where every device is.
+#[derive(PartialEq, Eq)]
+pub struct Places {
+    /// The id and the name of each room.
+    rooms: Vec<(String, String)>,
+    /// The id of each device, and that of its room.
+    devices: Vec<(String, Option<String>)>,
+}
+
+/// The rooms of `home` as they are now.
+pub fn places(home: &Home) -> Places {
+    let rooms = home.areas().list().into_iter();
+    let devices = home.entities().list().into_iter();
+    Places {
+        rooms: rooms.map(|room| (room.id, room.name)).collect(),
+        devices: devices
+            .map(|device| {
+                let room = home.entities().area_of(&device.entity_id);
+                (device.entity_id, room.map(|room| room.id))
+            })
+            .collect(),
+    }
+}
+
 /// The device behind `state` and what it has reported, `None` if there is no
 /// tile for its kind. The room is not in it.
 pub fn tile(state: &State) -> Option<(Entity, EntityState)> {

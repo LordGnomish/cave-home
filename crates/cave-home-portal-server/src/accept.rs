@@ -132,15 +132,11 @@ mod tests {
     //! then moves to the end of the next wait.
 
     use super::{Arrivals, NO_ROOM, Next, QUIET, after};
-    use crate::settings::Log;
-    use parking_lot::Mutex;
+    use crate::testing::{Lines, TestResult};
     use std::collections::VecDeque;
     use std::io;
-    use std::sync::Arc;
     use std::time::Duration;
     use tokio::time::{Instant, advance};
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// EMFILE: there is no file descriptor at the moment.
     const NO_DESCRIPTOR: i32 = 24;
@@ -179,11 +175,9 @@ mod tests {
         Ok(begun.elapsed())
     }
 
-    fn listening() -> (Arrivals, Arc<Mutex<Vec<String>>>) {
-        let said = Arc::new(Mutex::new(Vec::new()));
-        let lines = said.clone();
-        let log = Log::new(move |line| lines.lock().push(line.to_owned()));
-        (Arrivals::new(log), said)
+    fn listening() -> (Arrivals, Lines) {
+        let said = Lines::default();
+        (Arrivals::new(said.log()), said)
     }
 
     #[tokio::test(start_paused = true)]
@@ -203,14 +197,14 @@ mod tests {
     async fn the_log_is_told_of_a_shortage_once() -> TestResult {
         let (mut arrivals, said) = listening();
         after_errors(&mut arrivals, &[CONNECTION_ABORTED]).await?;
-        assert_eq!(*said.lock(), [""; 0]);
+        assert_eq!(said.take(), [""; 0]);
         after_errors(&mut arrivals, &[NO_DESCRIPTOR; 100]).await?;
         advance(QUIET / 2).await;
         after_errors(&mut arrivals, &[NO_DESCRIPTOR]).await?;
-        assert_eq!(*said.lock(), [NO_ROOM]);
+        assert_eq!(said.take(), [NO_ROOM]);
         advance(QUIET).await;
         after_errors(&mut arrivals, &[NO_DESCRIPTOR]).await?;
-        assert_eq!(*said.lock(), [NO_ROOM, NO_ROOM]);
+        assert_eq!(said.take(), [NO_ROOM]);
         Ok(())
     }
 

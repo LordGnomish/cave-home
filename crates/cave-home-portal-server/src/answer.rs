@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the Portal answers with.
 
+use crate::events::Events;
 use cave_home_portal::page::Problem;
-use cave_home_portal::serving::{File, Header, PAGE_HEADERS};
+use cave_home_portal::serving::{EVENT_HEADERS, File, Header, PAGE_HEADERS};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use hyper::header::{CACHE_CONTROL, HeaderValue, LOCATION, SET_COOKIE};
 use hyper::{Response, StatusCode};
 use std::convert::Infallible;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 
 /// The answer to a request.
 pub type Answer = Response<Content>;
 
 /// The body of an answer.
-pub struct Content(Bytes);
+pub enum Content {
+    /// All of it is there.
+    Whole(Bytes),
+    /// It goes on for as long as the page is open.
+    Events(Box<Events>),
+}
 
 impl Body for Content {
     type Data = Bytes;
@@ -22,24 +28,32 @@ impl Body for Content {
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
+        context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        let whole = std::mem::take(&mut self.0);
-        Poll::Ready((!whole.is_empty()).then(|| Ok(Frame::data(whole))))
+        let next = match &mut *self {
+            Self::Whole(bytes) => Some(std::mem::take(bytes)).filter(|all| !all.is_empty()),
+            Self::Events(events) => ready!(events.poll_next(context)).map(Bytes::from),
+        };
+        Poll::Ready(next.map(|bytes| Ok(Frame::data(bytes))))
     }
 
     fn is_end_stream(&self) -> bool {
-        self.0.is_empty()
+        matches!(self, Self::Whole(content) if content.is_empty())
     }
 
     fn size_hint(&self) -> SizeHint {
-        SizeHint::with_exact(self.0.len().try_into().unwrap_or(u64::MAX))
+        match self {
+            Self::Whole(content) => {
+                SizeHint::with_exact(content.len().try_into().unwrap_or(u64::MAX))
+            }
+            Self::Events(_) => SizeHint::default(),
+        }
     }
 }
 
 /// An answer with these headers.
-fn with(status: StatusCode, headers: &[Header], content: impl Into<Bytes>) -> Answer {
-    let mut answer = Response::new(Content(content.into()));
+fn with(status: StatusCode, headers: &[Header], content: Content) -> Answer {
+    let mut answer = Response::new(content);
     *answer.status_mut() = status;
     for (name, value) in headers {
         answer
@@ -51,7 +65,7 @@ fn with(status: StatusCode, headers: &[Header], content: impl Into<Bytes>) -> An
 
 /// A page.
 pub fn page(status: StatusCode, html: String) -> Answer {
-    with(status, PAGE_HEADERS, html)
+    with(status, PAGE_HEADERS, Content::Whole(html.into()))
 }
 
 /// The page about a problem, with the status it is sent with.
@@ -63,12 +77,23 @@ pub fn problem(problem: Problem, html: String) -> Answer {
 /// A file of the pages.
 pub fn file(file: File) -> Answer {
     let headers = file.headers();
-    with(StatusCode::OK, &headers, file.body.into_owned())
+    let content = Content::Whole(file.body.into_owned().into());
+    with(StatusCode::OK, &headers, content)
+}
+
+/// The stream of an open page, `None` for its headers alone.
+pub fn events(events: Option<Events>) -> Answer {
+    let content = events.map_or_else(nothing_in_it, |events| Content::Events(Box::new(events)));
+    with(StatusCode::OK, EVENT_HEADERS, content)
+}
+
+const fn nothing_in_it() -> Content {
+    Content::Whole(Bytes::new())
 }
 
 /// Nothing but a status, for what is no request of a browser.
 pub fn nothing(status: StatusCode) -> Answer {
-    with(status, &[], Bytes::new())
+    with(status, &[], nothing_in_it())
 }
 
 /// Send the browser to the page at `address`.

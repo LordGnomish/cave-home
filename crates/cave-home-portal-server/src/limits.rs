@@ -42,8 +42,8 @@ pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 /// How long an answer, or an event, may take to leave the hub. Then the
 /// connection is closed.
 ///
-/// The page of a home with 200 devices is about 150 KB. At 5 KB a second,
-/// which is a phone at the edge of its network, it is there in time.
+/// The page of a home with 200 devices has 195 KB. At 7 KB a second, which is a
+/// phone at the edge of its network, it is there in time.
 pub const TIME_FOR_AN_ANSWER: Duration = Duration::from_secs(30);
 
 /// How long the hub waits for a browser that is still sending when the hub has
@@ -54,9 +54,9 @@ pub const TIME_TO_HEAR: Duration = Duration::from_secs(2);
 /// as long as device messaging waits for a device that does not read.
 pub const TIME_TO_FINISH: Duration = Duration::from_secs(5);
 
-/// The bytes of a form. The largest one of the pages is a button with the
-/// longest id a device can have, about 400; the rest is for whatever a person
-/// pastes into the field for the name.
+/// The bytes of a form. That of a button has 350 with the longest id a device
+/// can have; the rest is for whatever a person pastes into the field for the
+/// name.
 pub const LARGEST_FORM: usize = 4 * 1024;
 
 /// How long a form may take after its head. It is in the same packet, or in
@@ -69,6 +69,28 @@ pub const TIME_FOR_A_FORM: Duration = Duration::from_secs(10);
 /// The script of the page waits ten seconds for an answer
 /// (cave-home-portal, `assets/portal.js`), and has to hear this one.
 pub const TIME_FOR_A_DEVICE: Duration = Duration::from_secs(8);
+
+/// Open pages of one session at once, each with its stream. One more takes the
+/// place of the one that was opened first.
+///
+/// A browser opens six connections to one address and no more, and every open
+/// page keeps one of them. With five there is always one left for a button.
+pub const STREAMS_OF_A_SESSION: usize = 5;
+
+/// Open pages of all together. One more takes the place of the one that was
+/// opened first.
+///
+/// It is less than the connections of one address, so that the page can still
+/// be loaded when everybody comes through the same proxy.
+pub const STREAMS: usize = 48;
+
+/// The devices that wait to be told to one page. With one more the page is
+/// told to load itself again.
+///
+/// The events for so many devices have 28 KB, as much as the page of a home with
+/// 26 devices. A page with more of them waiting does not keep up, and loading
+/// it once brings everything. Few scenes have as many lamps.
+pub const WAITING_DEVICES: usize = 32;
 
 /// Browsers that are signed in at once. One more ends the session that was
 /// used least recently. That is room for a family of eight, each with eight

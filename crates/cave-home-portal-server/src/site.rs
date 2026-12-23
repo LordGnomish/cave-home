@@ -3,12 +3,14 @@
 
 use crate::action;
 use crate::answer::{self, Answer};
+use crate::events::Events;
 use crate::form::Form;
 use crate::language;
 use crate::origin;
 use crate::sessions::{Cookie, Sessions};
 use crate::settings::DeviceAccess;
 use crate::sign_in::{self, SignIn};
+use crate::streams::Streams;
 use crate::tries::Tries;
 use crate::view::View;
 use cave_home_hub::Home;
@@ -22,6 +24,7 @@ use hyper::body::Incoming;
 use hyper::header::HOST;
 use hyper::{Method, Request, StatusCode};
 use std::net::IpAddr;
+use std::sync::Arc;
 
 /// The pages of one home.
 pub struct Site {
@@ -29,6 +32,7 @@ pub struct Site {
     pub device_sign_in: DeviceAccess,
     pub home: Home,
     pub sessions: Sessions,
+    pub streams: Arc<Streams>,
     pub tries: Tries,
 }
 
@@ -54,7 +58,7 @@ impl Site {
             Method::GET | Method::HEAD => match path {
                 serving::HOME => self.home(reader),
                 serving::SIGN_IN => reader.entrance(StatusCode::OK, Entry::First),
-                serving::EVENTS => answer::see_other(serving::SIGN_IN),
+                serving::EVENTS => self.events(reader, request.method() == Method::HEAD),
                 path => serving::file(path)
                     .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
             },
@@ -96,6 +100,27 @@ impl Site {
             return answer::with_cookie(answer, &cookie);
         }
         answer
+    }
+
+    /// The stream of an open page, or only its headers.
+    fn events(&self, reader: Reader, is_for_the_head: bool) -> Answer {
+        let Some(signed_in) = self.sessions.find(reader.cookies) else {
+            return answer::see_other(serving::SIGN_IN);
+        };
+        if is_for_the_head {
+            return answer::events(None);
+        }
+        // From here on the page hears of everything, and only then it gets the
+        // headers.
+        let stream = self.streams.open(signed_in.id);
+        if !self.sessions.is_used(signed_in.id) {
+            // The session has ended just now, and with it the streams it had
+            // until then.
+            return answer::see_other(serving::SIGN_IN);
+        }
+        let token = signed_in.cookie.form_token();
+        let events = Events::new(stream, self.home.clone(), reader.lang, token);
+        answer::events(Some(events))
     }
 
     /// Somebody has pressed the button of a device.
@@ -141,8 +166,11 @@ impl Site {
         };
         if let Some(before) = self.sessions.find(reader.cookies) {
             self.sessions.end(before.id);
+            self.streams.end_of(before.id);
         }
-        self.sessions.begin(&cookie, &[]);
+        for ended in self.sessions.begin(&cookie, &self.streams.sessions()) {
+            self.streams.end_of(ended);
+        }
         answer::with_cookie(
             answer::see_other(serving::HOME),
             &cookie.for_somebody_signed_in(),

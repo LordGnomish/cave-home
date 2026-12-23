@@ -297,13 +297,12 @@ mod tests {
 
     use super::{Cookie, Id, RENEWAL, Sessions};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
+    use crate::testing::TestResult;
     use hyper::HeaderMap;
     use hyper::header::{COOKIE, HeaderValue};
     use std::collections::BTreeMap;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::time::advance;
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     const PASSWORD: &str = "acde-fhjk-mnpr";
     const SECOND: Duration = Duration::from_secs(1);

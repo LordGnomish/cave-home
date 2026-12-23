@@ -143,12 +143,11 @@ mod tests {
 
     use super::Patient;
     use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
+    use crate::testing::TestResult;
     use std::io::ErrorKind;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
     use tokio::time::{Instant, sleep, sleep_until};
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// What fits into the connection while nobody reads.
     const ROOM: usize = 100;

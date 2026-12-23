@@ -64,7 +64,7 @@ async fn a_change_comes_to_every_open_page_in_its_own_words() -> TestResult {
     for (stream, says, token) in &mut pages {
         let (id, tile) = next_change(stream).await?;
         assert_eq!(id, lamp);
-        assert!(tile.contains(&*says), "{tile}");
+        assert!(tile.contains(*says), "{tile}");
         assert!(tile.contains(&format!("value=\"{token}\"")), "{tile}");
         assert!(tile.contains("Lamp &quot;1&quot; &lt;b&gt;"), "{tile}");
     }

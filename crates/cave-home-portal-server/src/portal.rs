@@ -11,8 +11,9 @@ use crate::sessions::Sessions;
 use crate::settings::{DeviceAccess, Log, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
+use crate::streams::Streams;
 use crate::tries::Tries;
-use cave_home_hub::Home;
+use cave_home_hub::{Event, Home, ListenerHandle};
 use parking_lot::Mutex;
 use std::fmt;
 use std::future::{Future, ready};
@@ -27,6 +28,9 @@ use tokio::time::{sleep, timeout};
 /// How often the Portal looks whether a session has come to its end, and
 /// whether its file is still near what is true.
 const EVERY_NOW_AND_THEN: Duration = Duration::from_secs(60 * 60);
+
+/// What the home calls the event that a state is another one.
+const STATE_CHANGED: &str = "state_changed";
 
 /// A Portal that can start: its files are there, and nothing of it runs yet.
 #[derive(Debug)]
@@ -90,6 +94,13 @@ impl PreparedPortal {
     /// Outside a runtime of tokio.
     #[must_use = "a Portal that nobody holds ends"]
     pub fn start(self, listener: TcpListener, home: Home) -> Portal {
+        let (stop, stopping) = Ending::new();
+        let serving = tokio::spawn(self.show(home).serve(listener, stopping));
+        Portal { stop, serving }
+    }
+
+    /// [`start`](Self::start) without the socket.
+    pub(crate) fn show(self, home: Home) -> Show {
         let Self {
             sign_in,
             device_sign_in,
@@ -97,17 +108,21 @@ impl PreparedPortal {
             file,
             kept,
         } = self;
-        let site = Arc::new(Site {
-            sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
-            tries: Tries::new(log.clone()),
-            sign_in,
-            device_sign_in,
-            home,
-        });
-        let (stop, stopping) = Ending::new();
-        Portal {
-            stop,
-            serving: tokio::spawn(serve(listener, site, file, log, stopping)),
+        let streams = Arc::new(Streams::default());
+        let told = streams.clone();
+        let hear = Arc::new(move |event: &Event| told.hear(event));
+        Show {
+            _listening: home.bus().async_listen_dyn(STATE_CHANGED, hear),
+            site: Arc::new(Site {
+                sessions: Sessions::new(sign_in.password(), &kept, SystemTime::now()),
+                tries: Tries::new(log.clone()),
+                sign_in,
+                device_sign_in,
+                home,
+                streams,
+            }),
+            file,
+            log,
         }
     }
 }
@@ -181,78 +196,100 @@ impl Ending {
     }
 }
 
-/// Take what arrives at `listener` until the Portal is `stopping` or the socket
-/// cannot be used, and then end everything that has come from it.
-async fn serve(
-    listener: TcpListener,
-    site: Arc<Site>,
+/// Everything of a running Portal but its port.
+pub struct Show {
+    pub site: Arc<Site>,
+    /// Tells the open pages what happens in the home, until this is dropped.
+    _listening: ListenerHandle,
     file: KeptFile,
     log: Log,
-    mut stopping: Ending,
-) -> io::Result<()> {
-    let (close, closing) = Ending::new();
-    let (finish, finishing) = Ending::new();
-    let keeper = tokio::spawn(keep(site.clone(), file, finishing));
-    let room = Arc::new(Semaphore::new(CONNECTIONS));
-    let guests = Guests::default();
-    let mut arrivals = Arrivals::new(log);
-    let mut connections = JoinSet::new();
-    let ended = loop {
-        while connections.try_join_next().is_some() {}
-        // Whoever comes while there is no room waits at the system, in the
-        // queue of the listening socket.
-        let arrival = async {
-            let place = room.clone().acquire_owned().await;
-            let (stream, address) = arrivals.next(|| listener.accept()).await?;
-            Ok((stream, address.ip(), place))
-        };
-        let (stream, address, place) = tokio::select! {
-            biased;
-            () = stopping.begins() => break Ok(()),
-            arrival = arrival => match arrival {
-                Ok(arrival) => arrival,
-                Err(error) => break Err(error),
-            },
-        };
-        let Some(guest) = guests.welcome(address) else {
-            continue;
-        };
-        // An event is small, and nothing is to wait for a second one.
-        let _ = stream.set_nodelay(true);
-        let (site, closing) = (site.clone(), closing.clone());
-        connections.spawn(async move {
-            connection::serve(stream, address, site, closing).await;
-            drop((guest, place));
-        });
-    };
-    drop(listener);
-    let _ = close.send(true);
-    let finished = async { while connections.join_next().await.is_some() {} };
-    if timeout(TIME_TO_FINISH, finished).await.is_err() {
-        connections.shutdown().await;
-    }
-    // Now nobody signs in any more.
-    let _ = finish.send(true);
-    let _ = keeper.await;
-    ended
 }
 
-/// Keep `file` up to date with who is signed in until the Portal is
-/// `finishing`, and see to it once more then.
-async fn keep(site: Arc<Site>, file: KeptFile, mut finishing: Ending) {
-    let file = Arc::new(Mutex::new(file));
-    loop {
-        let kept = site.sessions.to_keep(&[], SystemTime::now());
-        let file = file.clone();
+impl Show {
+    /// Take what arrives at `listener` until the Portal is `stopping` or the
+    /// socket cannot be used, and then end everything that has come from it.
+    async fn serve(self, listener: TcpListener, mut stopping: Ending) -> io::Result<()> {
+        let (finish, finishing) = Ending::new();
+        let keeper = Keeper {
+            site: self.site.clone(),
+            file: Arc::new(Mutex::new(self.file)),
+        };
+        let keeper = tokio::spawn(keeper.keep(finishing));
+        let (close, closing) = Ending::new();
+        let room = Arc::new(Semaphore::new(CONNECTIONS));
+        let guests = Guests::default();
+        let mut arrivals = Arrivals::new(self.log);
+        let mut connections = JoinSet::new();
+        let ended = loop {
+            while connections.try_join_next().is_some() {}
+            // Whoever comes while there is no room waits at the system, in the
+            // queue of the listening socket.
+            let arrival = async {
+                let place = room.clone().acquire_owned().await;
+                let (stream, address) = arrivals.next(|| listener.accept()).await?;
+                Ok((stream, address.ip(), place))
+            };
+            let (stream, address, place) = tokio::select! {
+                biased;
+                () = stopping.begins() => break Ok(()),
+                arrival = arrival => match arrival {
+                    Ok(arrival) => arrival,
+                    Err(error) => break Err(error),
+                },
+            };
+            let Some(guest) = guests.welcome(address) else {
+                continue;
+            };
+            // An event is small, and nothing is to wait for a second one.
+            let _ = stream.set_nodelay(true);
+            let (site, closing) = (self.site.clone(), closing.clone());
+            connections.spawn(async move {
+                connection::serve(stream, address, site, closing).await;
+                drop((guest, place));
+            });
+        };
+        drop(listener);
+        let _ = close.send(true);
+        self.site.streams.end();
+        let finished = async { while connections.join_next().await.is_some() {} };
+        if timeout(TIME_TO_FINISH, finished).await.is_err() {
+            connections.shutdown().await;
+        }
+        // Now nobody signs in any more.
+        let _ = finish.send(true);
+        let _ = keeper.await;
+        ended
+    }
+}
+
+/// Keeps the file with who is signed in.
+struct Keeper {
+    site: Arc<Site>,
+    file: Arc<Mutex<KeptFile>>,
+}
+
+impl Keeper {
+    /// Keep the file up to date until the Portal is `finishing`, and see to it
+    /// once more then.
+    async fn keep(self, mut finishing: Ending) {
+        loop {
+            self.save().await;
+            tokio::select! {
+                biased;
+                () = finishing.begins() => break,
+                () = self.site.sessions.changed() => {}
+                () = sleep(EVERY_NOW_AND_THEN) => {}
+            }
+        }
+        self.save().await;
+    }
+
+    /// A session with an open page is used all the time.
+    async fn save(&self) {
+        let in_use = self.site.streams.sessions();
+        let kept = self.site.sessions.to_keep(&in_use, SystemTime::now());
+        let file = self.file.clone();
         // It waits for the disk.
         let _ = spawn_blocking(move || file.lock().save(kept)).await;
-        tokio::select! {
-            biased;
-            () = finishing.begins() => break,
-            () = site.sessions.changed() => {}
-            () = sleep(EVERY_NOW_AND_THEN) => {}
-        }
     }
-    let kept = site.sessions.to_keep(&[], SystemTime::now());
-    let _ = spawn_blocking(move || file.lock().save(kept)).await;
 }

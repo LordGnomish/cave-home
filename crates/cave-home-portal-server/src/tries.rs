@@ -177,6 +177,7 @@ mod tests {
     use super::{BETWEEN_LINES, BETWEEN_LINES_ABOUT_ONE, Tries};
     use crate::limits::{REMEMBERED_ADDRESSES, WRONG_TRIES_COUNT_FOR};
     use crate::settings::Log;
+    use crate::testing::{Lines, TestResult};
     use parking_lot::Mutex;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
@@ -184,8 +185,6 @@ mod tests {
     use std::time::Duration;
     use tokio::task::JoinSet;
     use tokio::time::{Instant, advance, timeout};
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     const fn computer(number: u16) -> IpAddr {
         let [high, low] = number.to_be_bytes();
@@ -361,12 +360,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_log_has_a_line_now_and_then() -> TestResult {
-        let said = Arc::new(Mutex::new(Vec::new()));
-        let lines = said.clone();
-        let tries = Tries::new(Log::new(move |line| lines.lock().push(line.to_owned())));
+        let said = Lines::default();
+        let tries = Tries::new(said.log());
         let wrong = async |number: u16| {
             tries.look_at(computer(number), || false).await;
-            std::mem::take(&mut *said.lock())
+            said.take()
         };
         let line = wrong(7).await.pop().ok_or("nothing was said")?;
         assert_eq!(

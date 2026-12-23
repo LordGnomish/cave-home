@@ -66,9 +66,8 @@ const fn counted_as(address: IpAddr) -> IpAddr {
 mod tests {
     use super::Guests;
     use crate::limits::CONNECTIONS_OF_ONE_ADDRESS;
+    use crate::testing::TestResult;
     use std::net::IpAddr;
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     /// As many as there can be from `address`.
     fn all_of(guests: &Guests, address: &str) -> Result<Vec<super::Guest>, String> {
