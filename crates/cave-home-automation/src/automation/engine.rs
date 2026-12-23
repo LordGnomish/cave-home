@@ -174,7 +174,7 @@ impl AutomationEngine {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
-        places::can_be_followed(&config.triggers, &config.conditions, &self.sm)?;
+        places::can_be_followed(&config, &self.sm)?;
         let id = config.id.clone();
         let triggers = config.triggers.clone();
         let introduction = self.introduction(&config);

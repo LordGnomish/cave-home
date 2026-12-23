@@ -16,13 +16,15 @@
 //! [`ConditionStateValue::Inside`].
 
 use serde_json::Value;
-use time::{Duration, OffsetDateTime};
+use time::{Date, Duration, OffsetDateTime};
 
+use crate::automation::AutomationConfig;
 use crate::automation::conditions::{Condition, ConditionStateValue};
 use crate::automation::triggers::Trigger;
 use crate::clock::{Clock, Horizon, Moments, SunTime};
 use crate::error::{HassError, HassResult};
-use crate::place::Circle;
+use crate::place::{Circle, Place};
+use crate::script::Action;
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
 use crate::sun::{self, SunEvent};
 
@@ -57,28 +59,33 @@ impl Trigger {
     }
 }
 
-/// Whether the home of `sm` knows what a rule with `triggers` and `conditions`
-/// has to know about places.
+/// Whether the home of `sm` knows what `rule` has to know about places,
+/// wherever in the rule that is.
 ///
 /// # Errors
 /// It does not know where it is.
-pub(super) fn can_be_followed(
-    triggers: &[Trigger],
-    conditions: &[Condition],
-    sm: &StateMachine,
-) -> HassResult<()> {
-    for trigger in triggers {
-        match trigger {
-            Trigger::Time { at } => needs_the_sun(Some(at), sm)?,
-            Trigger::Event {
-                event_type,
-                event_data: Some(data),
-            } if [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type.as_str()) => {
-                needs_the_zone(data.get("zone").and_then(Value::as_str), sm)?;
-            }
-            _ => {}
-        }
+pub(super) fn can_be_followed(rule: &AutomationConfig, sm: &StateMachine) -> HassResult<()> {
+    for trigger in &rule.triggers {
+        can_fire(trigger, sm)?;
     }
+    can_be_answered(&rule.conditions, sm)?;
+    can_be_done(&rule.actions, sm)
+}
+
+fn can_fire(trigger: &Trigger, sm: &StateMachine) -> HassResult<()> {
+    match trigger {
+        Trigger::Time { at } => needs_the_sun(Some(at), sm),
+        Trigger::Event {
+            event_type,
+            event_data: Some(data),
+        } if [EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT].contains(&event_type.as_str()) => {
+            needs_the_zone(data.get("zone").and_then(Value::as_str), sm)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn can_be_answered(conditions: &[Condition], sm: &StateMachine) -> HassResult<()> {
     for condition in conditions {
         match condition {
             Condition::Time { after, before } => {
@@ -95,8 +102,35 @@ pub(super) fn can_be_followed(
             }
             Condition::And { conditions }
             | Condition::Or { conditions }
-            | Condition::Not { conditions } => can_be_followed(&[], conditions, sm)?,
+            | Condition::Not { conditions } => can_be_answered(conditions, sm)?,
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn can_be_done(steps: &[Action], sm: &StateMachine) -> HassResult<()> {
+    for step in steps {
+        match step {
+            Action::WaitForTrigger { trigger, .. } => can_fire(trigger, sm)?,
+            Action::Repeat { sequence, .. } => can_be_done(sequence, sm)?,
+            Action::Choose { choose, default } => {
+                for option in choose {
+                    can_be_answered(&option.conditions, sm)?;
+                    can_be_done(&option.sequence, sm)?;
+                }
+                can_be_done(default, sm)?;
+            }
+            Action::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                can_be_answered(std::slice::from_ref(condition), sm)?;
+                can_be_done(then, sm)?;
+                can_be_done(otherwise, sm)?;
+            }
+            Action::Service { .. } | Action::Scene { .. } | Action::Delay { .. } => {}
         }
     }
     Ok(())
@@ -141,7 +175,7 @@ fn needs_the_zone(zone: Option<&str>, sm: &StateMachine) -> HassResult<()> {
 /// In the far north and south there are days on which the sun does not rise or
 /// not set. A bound that is not there today is not met, neither by `after` nor
 /// by `before`. The night, `after: sunset` with `before: sunrise`, is then what
-/// is left of it: all day if the sun stays below the horizon. Home Assistant,
+/// is left of it: all day if the sun is below the horizon at noon as well. Home Assistant,
 /// release 2026.5.2, means to say no on such a day
 /// (`components/sun/condition.py`), and ends in an error.
 ///
@@ -170,8 +204,8 @@ pub(super) fn is_met_by_the_sun(
     let ahead = clocks - place.longitude() / 15.0;
     let is_a_day_ahead = ahead > 12.0;
     let today = now.date();
+    let day = today - Duration::days(is_a_day_ahead.into());
     let on = |event: SunEvent| {
-        let day = today - Duration::days(is_a_day_ahead.into());
         let found = sun::on(event, day, &place)?;
         // In the far west of a time zone that is the one of yesterday.
         if clock.show(found).date() < today {
@@ -184,7 +218,7 @@ pub(super) fn is_met_by_the_sun(
     if let (Some(dusk), Some(dawn)) = (after_sun, before_sun) {
         if (dusk.horizon, dawn.horizon) == (Horizon::Sunset, Horizon::Sunrise) {
             return Ok(Some(match (moment(dusk), moment(dawn)) {
-                (None, None) => sun::position(now, &place).elevation < sun::HORIZON,
+                (None, None) => !is_day(day, &place),
                 (dusk, dawn) => {
                     dawn.is_some_and(|dawn| now < dawn) || dusk.is_some_and(|dusk| now > dusk)
                 }
@@ -194,6 +228,13 @@ pub(super) fn is_met_by_the_sun(
     let is_after = after_sun.is_none_or(|time| moment(time).is_some_and(|found| now >= found));
     let is_before = before_sun.is_none_or(|time| moment(time).is_some_and(|found| now <= found));
     Ok(Some(is_after && is_before))
+}
+
+/// Whether the sun is up at noon of `day`: on a day without a sunrise and a
+/// sunset it is up all day then, and otherwise not at all.
+fn is_day(day: Date, place: &Place) -> bool {
+    let noon = sun::on(SunEvent::Noon, day, place);
+    noon.is_some_and(|noon| sun::position(noon, place).elevation > 0.0)
 }
 
 /// The circle of a zone, if `state` is one that knows where it is.
