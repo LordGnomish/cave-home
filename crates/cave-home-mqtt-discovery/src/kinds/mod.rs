@@ -22,6 +22,7 @@ pub mod sensor;
 pub mod siren;
 pub mod switch;
 pub mod text;
+pub mod trigger;
 pub mod update;
 pub mod vacuum;
 pub mod valve;
@@ -253,6 +254,7 @@ pub enum Thing {
     Number(number::Number),
     Select(select::Select),
     Event(event::Event),
+    Trigger(trigger::Trigger),
     Fan(Box<fan::Fan>),
     Valve(valve::Valve),
     Siren(Box<siren::Siren>),
@@ -279,6 +281,7 @@ macro_rules! each {
             Self::Number($kind) => $what,
             Self::Select($kind) => $what,
             Self::Event($kind) => $what,
+            Self::Trigger($kind) => $what,
             Self::Fan($kind) => $what,
             Self::Valve($kind) => $what,
             Self::Siren($kind) => $what,
@@ -306,6 +309,7 @@ impl Thing {
             "number" => Self::Number(Kind::read(fields)?),
             "select" => Self::Select(Kind::read(fields)?),
             "event" => Self::Event(Kind::read(fields)?),
+            "device_automation" => Self::Trigger(Kind::read(fields)?),
             "fan" => Self::Fan(Box::new(Kind::read(fields)?)),
             "valve" => Self::Valve(Kind::read(fields)?),
             "siren" => Self::Siren(Box::new(Kind::read(fields)?)),
@@ -356,6 +360,7 @@ impl Thing {
             Self::Number(_) => number::Number::OWN_ATTRIBUTES,
             Self::Select(_) => select::Select::OWN_ATTRIBUTES,
             Self::Event(_) => event::Event::OWN_ATTRIBUTES,
+            Self::Trigger(_) => trigger::Trigger::OWN_ATTRIBUTES,
             Self::Fan(_) => fan::Fan::OWN_ATTRIBUTES,
             Self::Valve(_) => valve::Valve::OWN_ATTRIBUTES,
             Self::Siren(_) => siren::Siren::OWN_ATTRIBUTES,
@@ -408,6 +413,7 @@ impl Thing {
             (Self::Number(now), Self::Number(before)) => now.take_over(before),
             (Self::Select(now), Self::Select(before)) => now.take_over(before),
             (Self::Event(now), Self::Event(before)) => now.take_over(before),
+            (Self::Trigger(now), Self::Trigger(before)) => now.take_over(before),
             (Self::Fan(now), Self::Fan(before)) => now.take_over(before),
             (Self::Valve(now), Self::Valve(before)) => now.take_over(before),
             (Self::Siren(now), Self::Siren(before)) => now.take_over(before),

@@ -5,6 +5,7 @@
 
 use crate::classes;
 use crate::fields::{Fields, Problem, needed};
+use crate::kinds::trigger;
 use crate::kinds::{Around, Look, Thing, Told};
 use crate::template::{Said, Template};
 use crate::text;
@@ -144,12 +145,12 @@ pub struct Description {
 }
 
 impl Entity {
-    /// Read the announcement `fields` of a thing in `domain`.
+    /// Read the announcement `fields` of a thing of the kind `component`.
     ///
     /// # Errors
     /// It cannot be shown as it is announced.
-    pub fn read(domain: &str, fields: Fields<'_>) -> Result<Self, Problem> {
-        let thing = Thing::read(domain, fields)?;
+    pub fn read(component: &str, fields: Fields<'_>) -> Result<Self, Problem> {
+        let thing = Thing::read(component, fields)?;
         let device = fields.fields("device")?.map(device).transpose()?;
         if let Some(origin) = fields.fields("origin")? {
             check_origin(origin)?;
@@ -163,7 +164,19 @@ impl Entity {
         if icon.as_ref().is_some_and(|icon| !icon.contains(':')) {
             return Err(Problem::Value("icon"));
         }
-        let own_name = own_name(domain, fields)?;
+        let is_trigger = component == "device_automation";
+        let (own_name, unique_id) = if is_trigger {
+            let (name, id) = trigger::names(fields)?;
+            // Other devices have the same ones.
+            let whose = device.as_ref().and_then(device_key).unwrap_or_default();
+            let id = format!("{id} of {whose}");
+            if id.len() > 2 * LONGEST_ID {
+                return Err(Problem::Value("type"));
+            }
+            (Some(name), Some(id))
+        } else {
+            (own_name(component, fields)?, unique_id(fields)?)
+        };
         let device_name = device.as_ref().and_then(|device| device.name.clone());
         let name = match (device_name, own_name.clone()) {
             (Some(device), Some(own)) => format!("{device} {own}"),
@@ -176,8 +189,8 @@ impl Entity {
             thing,
             own_name: own_name.unwrap_or_default(),
             description: Description {
-                domain: domain.to_owned(),
-                unique_id: unique_id(fields)?,
+                domain: if is_trigger { "event" } else { component }.to_owned(),
+                unique_id,
                 name: one_line(&name, 2 * LONGEST_NAME),
                 object_id: object_id
                     .and_then(|id| Some(id.split_once('.')?.1.to_owned()))
@@ -394,6 +407,12 @@ impl Entity {
             self.attributes.clone_from(&before.attributes);
         }
     }
+}
+
+/// What a device is known by: its first identifier, or its first connection.
+pub fn device_key(device: &DeviceInfo) -> Option<String> {
+    let mut names = device.identifiers.iter().chain(&device.connections);
+    names.next().map(|(kind, name)| format!("{kind} {name}"))
 }
 
 fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {

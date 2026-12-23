@@ -3,7 +3,7 @@
 
 use crate::announcement::{self, Announcement, Id, Part, Place, Says};
 use crate::control::{Asked, Order, Outlet};
-use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View};
+use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View, device_key};
 use crate::fields::{Fields, Problem};
 use crate::kinds::Thing;
 use crate::notes::Notes;
@@ -77,6 +77,13 @@ struct Held {
     waiting: Option<Box<(Entity, u64)>>,
     /// When it is looked at again.
     due: Option<Instant>,
+}
+
+impl Held {
+    /// The kind of entity it is in the home.
+    fn domain(&self) -> String {
+        self.entity.description.domain.clone()
+    }
 }
 
 /// A device and its things.
@@ -386,7 +393,7 @@ impl Devices {
             held.device.as_ref(),
             held.entity.description.device.as_ref(),
         );
-        let unique = (held.id.0.to_owned(), held.unique_id.clone());
+        let unique = (held.domain(), held.unique_id.clone());
         self.by_unique_id.insert(unique, number);
         self.by_id.insert(held.id.clone(), number);
         self.by_source
@@ -412,7 +419,7 @@ impl Devices {
             .unique_id
             .clone()
             .unwrap_or_else(|| format!("announced at {}", id.1));
-        let unique = (id.0.to_owned(), unique_id);
+        let unique = (description.domain.clone(), unique_id);
         if self.by_unique_id.contains_key(&unique) {
             return Err(Problem::SameId);
         }
@@ -717,7 +724,7 @@ impl Devices {
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(());
         };
-        let unique = (held.id.0.to_owned(), held.unique_id.clone());
+        let unique = (held.domain(), held.unique_id.clone());
         let is_known = self.remembered.remove(&unique);
         let own = match held.shown.take() {
             Some(shown) => {
@@ -752,7 +759,7 @@ impl Devices {
             if let Some(shown) = held.shown.take() {
                 let topics = held.entity.topics();
                 self.routes.listen(number, &[], &topics);
-                let unique = (held.id.0.to_owned(), held.unique_id.clone());
+                let unique = (held.domain(), held.unique_id.clone());
                 self.remembered.insert(unique);
                 unless_stopped(shown.own.set_available(false))?;
             }
@@ -769,8 +776,7 @@ impl Devices {
             self.due.remove(&(due, number));
         }
         self.uncount(held.device.as_ref());
-        self.by_unique_id
-            .remove(&(held.id.0.to_owned(), held.unique_id));
+        self.by_unique_id.remove(&(held.domain(), held.unique_id));
         self.by_id.remove(&held.id);
     }
 
@@ -975,12 +981,6 @@ fn named(topic: &str, name: &str) -> String {
     } else {
         topic.to_owned()
     }
-}
-
-/// What tells one device from another when its things are counted.
-fn device_key(device: &DeviceInfo) -> Option<String> {
-    let mut names = device.identifiers.iter().chain(&device.connections);
-    names.next().map(|(kind, name)| format!("{kind} {name}"))
 }
 
 /// `address` without what stands between its digits.
