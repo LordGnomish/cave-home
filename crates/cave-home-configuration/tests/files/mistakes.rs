@@ -46,6 +46,25 @@ fn a_file_that_is_no_yaml_says_what_to_look_for() -> TestResult {
         ("one:\n  host:192.0.2.1\n  port: 1\n", 2, no_colon),
         ("one:\n  - host:192.0.2.1\n    port: 1\n", 2, no_colon),
         ("one:\n  host:a\n  name:b\n  port: 1\n", 2, no_colon),
+        // With an empty line or a comment in between, or behind it.
+        ("one:\n  host:192.0.2.1\n\n  port: 1\n", 2, no_colon),
+        (
+            "one:\n  host:192.0.2.1\n  # the roof\n  port: 1\n",
+            2,
+            no_colon,
+        ),
+        (
+            "one:\n  - host:a\n    # the roof\n    port: 1\n",
+            2,
+            no_colon,
+        ),
+        ("one:\n  - host:a\n  # the roof\n    port: 1\n", 2, no_colon),
+        (
+            "one:\n  host:192.0.2.1 # the roof\n  port: 1\n",
+            2,
+            no_colon,
+        ),
+        ("one:\n  host: a\n\n    name: b\n", 4, place),
         ("one:\n  host: a\n    name: b\n", 3, place),
         ("one:\n  http://192.0.2.1\n  port: 1\n", 3, place),
         ("one:\n  12:30\n  port: 1\n", 3, place),

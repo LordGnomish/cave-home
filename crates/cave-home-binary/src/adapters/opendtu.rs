@@ -142,7 +142,8 @@ mod tests {
     fn a_section_that_says_nothing_misses_the_address() -> TestResult {
         let (settings, told) = read("")?;
         assert!(settings.is_none());
-        let expected = "line 1: `host` is missing: the address of the device";
+        let expected = "line 1: `host` is missing: the address of the device; if there is none \
+                        any more, take `opendtu:` out";
         assert_eq!(told, [expected]);
         assert_eq!(read("[]")?.1, [""; 0]);
         Ok(())

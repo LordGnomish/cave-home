@@ -233,6 +233,18 @@ fn a_text_that_is_no_yaml() {
                 "line 2, rule \"A\": the name of a field needs a colon and a space behind it, as \
                  in `to: \"on\"`",
             ),
+            // The line after it is right.
+            (
+                "- alias: A\n  triggers:\n    - trigger:state\n      entity_id: light.a\n",
+                "line 3, rule \"A\": the name of a field needs a colon and a space behind it, as \
+                 in `to: \"on\"`",
+            ),
+            (
+                "- alias: A\n  triggers:\n    - trigger:state\n\n      # the hall\n      \
+                 entity_id: light.a\n",
+                "line 3, rule \"A\": the name of a field needs a colon and a space behind it, as \
+                 in `to: \"on\"`",
+            ),
             (
                 "- alias: A\n  id: \"a\n  mode: \"single\"\n",
                 "line 3, rule \"A\": something stands behind a text in quotes; a quotation mark \

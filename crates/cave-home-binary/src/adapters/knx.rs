@@ -210,6 +210,27 @@ mod tests {
         Ok(())
     }
 
+    /// What stands there is not repeated: people copy addresses from a browser.
+    #[test]
+    fn the_address_of_the_interface_is_an_address() -> TestResult {
+        let alone = "line 1: `host` is the address alone, such as `192.0.2.10`, without a name \
+                     and a password";
+        let none = "line 1: `host` needs the address of a device in your home, such as \
+                    `192.0.2.10`";
+        for (host, expected) in [
+            ("http://me@192.0.2.20/", alone),
+            ("192.0.2.20/page", none),
+            ("", none),
+        ] {
+            for way in ["tunneling", "tunneling_tcp"] {
+                let (settings, told) = read(&format!("{way}: {{host: \"{host}\"}}"))?;
+                assert!(settings.is_none(), "{way} {host}");
+                assert_eq!(told, [expected], "{way} {host}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn what_is_in_the_house_is_for_the_other_reader() -> TestResult {
         let (settings, told) = read(

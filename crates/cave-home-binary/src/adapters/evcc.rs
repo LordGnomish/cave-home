@@ -81,7 +81,15 @@ mod tests {
     #[test]
     fn there_is_one_evcc_with_an_address() -> TestResult {
         for (section, expected) in [
-            ("", "line 1: `host` is missing: the address of the device"),
+            (
+                "",
+                "line 1: `host` is missing: the address of the device; if there is none any more, \
+                 take `evcc:` out",
+            ),
+            (
+                "{port: 80}",
+                "line 1: `host` is missing: the address of the device",
+            ),
             (
                 "{host: 192.0.2.10, prot: 80}",
                 "line 1: `prot` is not a field of evcc; did you mean `port`?",
