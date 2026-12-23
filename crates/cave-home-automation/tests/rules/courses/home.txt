@@ -1,0 +1,1045 @@
+
+=== light in the hall with movement at night
+zone Europe/Berlin
+start 2026-01-14T17:30:00+01:00
+state binary_sensor.hall_motion off
+state light.hall off
+state sensor.hall_lux 5
+actions light.turn_on light.turn_off
+--- rules
+- alias: Hall light
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.hall_motion
+      to: "on"
+  conditions:
+    - condition: numeric_state
+      entity_id: sensor.hall_lux
+      below: 20
+  actions:
+    - variables:
+        is_late: "{{ now().hour >= 22 or now().hour < 6 }}"
+    - action: light.turn_on
+      target: { entity_id: light.hall }
+      data:
+        brightness_pct: "{{ 10 if is_late else 80 }}"
+        transition: "{{ 2 if is_late else 0.5 }}"
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: binary_sensor.hall_motion
+          to: "off"
+          for: { minutes: 2 }
+    - action: light.turn_off
+      target: { entity_id: light.hall }
+--- course
++10 set binary_sensor.hall_motion on
++30 set binary_sensor.hall_motion off
++60 set binary_sensor.hall_motion on
++5 set binary_sensor.hall_motion off
++18000 set binary_sensor.hall_motion on
++20 set binary_sensor.hall_motion off
++200 set sensor.hall_lux 60
++1 set binary_sensor.hall_motion on
++200
+
+=== heating waits for the window
+state binary_sensor.window off
+state climate.living heat {"temperature": 21.5, "current_temperature": 20}
+actions climate.set_temperature climate.turn_off climate.turn_on notify.phone
+--- rules
+- alias: Window opens
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.window
+      to: "on"
+      for: "00:00:30"
+  actions:
+    - variables:
+        before: "{{ state_attr('climate.living', 'temperature') }}"
+    - action: climate.turn_off
+      target: { entity_id: climate.living }
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: binary_sensor.window
+          to: "off"
+      timeout: { minutes: 15 }
+    - if: "{{ wait.trigger is none }}"
+      then:
+        - action: notify.phone
+          data:
+            message: "The window has been open for {{ relative_time(states.binary_sensor.window.last_changed) }}, {{ wait.remaining }} left."
+        - wait_template: "{{ is_state('binary_sensor.window', 'off') }}"
+    - action: climate.turn_on
+      target: { entity_id: climate.living }
+    - action: climate.set_temperature
+      target: { entity_id: climate.living }
+      data: { temperature: "{{ before }}" }
+--- course
++5 set binary_sensor.window on
++20 set binary_sensor.window off
++5 set binary_sensor.window on
++300 set binary_sensor.window off
++60 set binary_sensor.window on
++1500 set binary_sensor.window off
++5
+
+=== the washing machine is ready
+state sensor.washer_power 0
+state input_boolean.washer off
+actions input_boolean.turn_on input_boolean.turn_off notify.family tts.speak
+--- rules
+- alias: Washer runs
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.washer_power
+      above: 10
+      for: { seconds: 30 }
+  actions:
+    - action: input_boolean.turn_on
+      target: { entity_id: input_boolean.washer }
+- alias: Washer is ready
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.washer_power
+      below: 3
+      for: { minutes: 3 }
+  conditions:
+    - condition: state
+      entity_id: input_boolean.washer
+      state: "on"
+  actions:
+    - action: input_boolean.turn_off
+      target: { entity_id: input_boolean.washer }
+    - parallel:
+        - action: notify.family
+          data:
+            title: Laundry
+            message: "Ready since {{ (now() - timedelta(minutes=3)).strftime('%H:%M') }}. It used {{ trigger.from_state.state | float(0) }} W at last."
+        - sequence:
+            - delay: 2
+            - action: tts.speak
+              data: { message: The laundry is ready. }
+--- course
++10 set sensor.washer_power 5
++10 set sensor.washer_power 1800
++40 set input_boolean.washer on
++600 set sensor.washer_power 2
++60 set sensor.washer_power 300
++60 set sensor.washer_power 1.5
++200 set input_boolean.washer off
++300 set sensor.washer_power 0
+
+=== blinds by the sun and the wind
+state sun.sun above_horizon {"elevation": 20, "azimuth": 120}
+state sensor.wind 10 {"unit_of_measurement": "km/h"}
+state sensor.outside 27
+actions cover.set_cover_position cover.open_cover
+--- rules
+- alias: Shade
+  triggers:
+    - trigger: numeric_state
+      entity_id: sun.sun
+      attribute: azimuth
+      above: 140
+      below: 230
+      id: comes
+    - trigger: numeric_state
+      entity_id: sun.sun
+      attribute: azimuth
+      above: 230
+      id: leaves
+    - trigger: numeric_state
+      entity_id: sensor.wind
+      above: 45
+      id: storm
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: [storm, leaves]
+          sequence:
+            - action: cover.open_cover
+              target: { entity_id: [cover.south, cover.south_small] }
+        - conditions:
+            - condition: trigger
+              id: comes
+            - condition: numeric_state
+              entity_id: sensor.outside
+              above: 24
+            - condition: numeric_state
+              entity_id: sensor.wind
+              below: 45
+          sequence:
+            - repeat:
+                for_each:
+                  - { cover: cover.south, position: 30 }
+                  - { cover: cover.south_small, position: 45 }
+                sequence:
+                  - action: cover.set_cover_position
+                    target: { entity_id: "{{ repeat.item.cover }}" }
+                    data: { position: "{{ repeat.item.position }}" }
+--- course
++60 set sun.sun above_horizon {"elevation": 30, "azimuth": 141}
++60 set sensor.wind 50 {"unit_of_measurement": "km/h"}
++60 set sun.sun above_horizon {"elevation": 31, "azimuth": 150}
++60 set sensor.wind 20 {"unit_of_measurement": "km/h"}
++60 set sun.sun above_horizon {"elevation": 20, "azimuth": 231}
+
+=== an alarm that counts down
+state alarm_control_panel.home armed_away
+state binary_sensor.front_door off {"device_class": "door"}
+state binary_sensor.terrace off {"device_class": "door"}
+actions siren.turn_on siren.turn_off notify.everybody media_player.play_media
+--- rules
+- alias: Somebody comes in
+  mode: single
+  max_exceeded: silent
+  triggers:
+    - trigger: state
+      entity_id: [binary_sensor.front_door, binary_sensor.terrace]
+      from: "off"
+      to: "on"
+  conditions:
+    - condition: state
+      entity_id: alarm_control_panel.home
+      state: [armed_away, armed_night]
+  actions:
+    - repeat:
+        for_each: [3, 2, 1]
+        sequence:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: alarm_control_panel.home
+                state: disarmed
+          - action: media_player.play_media
+            data: { text: "{{ repeat.item }} {{ 'last' if repeat.last else '' }}" }
+          - delay: { seconds: 5 }
+    - if:
+        - condition: state
+          entity_id: alarm_control_panel.home
+          state: disarmed
+      then:
+        - stop: Somebody has turned it off.
+    - action: siren.turn_on
+      target: { entity_id: siren.hall }
+    - action: notify.everybody
+      data:
+        message: >-
+          {{ trigger.to_state.name }} was opened at
+          {{ as_local(trigger.to_state.last_changed).strftime('%H:%M:%S') }}.
+    - delay: { seconds: 30 }
+    - action: siren.turn_off
+      target: { entity_id: siren.hall }
+--- course
++10 set binary_sensor.front_door on {"device_class": "door", "friendly_name": "Front door"}
++2 set binary_sensor.terrace on {"device_class": "door"}
++60 set binary_sensor.front_door off {"device_class": "door"}
++1 set binary_sensor.front_door on {"device_class": "door"}
++7 set alarm_control_panel.home disarmed
++20 set binary_sensor.front_door off {"device_class": "door"}
++1 set binary_sensor.front_door on {"device_class": "door"}
+
+=== somebody is at home and nobody is
+state person.ayla home
+state person.jon home
+state group.family home {"entity_id": ["person.ayla", "person.jon"]}
+state light.a on
+state light.b on
+actions light.turn_off climate.set_preset_mode notify.jon
+--- rules
+- alias: Everybody leaves
+  triggers:
+    - trigger: template
+      value_template: "{{ states.person | selectattr('state', 'eq', 'home') | list | count == 0 }}"
+      for: { seconds: 60 }
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: "{{ states.light | selectattr('state', 'eq', 'on') | map(attribute='entity_id') | sort | list }}"
+    - action: climate.set_preset_mode
+      data: { entity_id: all, preset_mode: away }
+- alias: Somebody arrives
+  triggers:
+    - trigger: state
+      entity_id: [person.ayla, person.jon]
+      to: home
+  conditions: "{{ trigger.from_state.state != 'home' }}"
+  actions:
+    - action: notify.jon
+      data:
+        message: "{{ expand('group.family') | selectattr('state', 'eq', 'home') | map(attribute='object_id') | sort | join(' and ') }} at home"
+--- course
++10 set person.ayla not_home
++10 set person.jon work
++30 set person.jon home
++10 set person.jon not_home
++100 set person.ayla home
++10 set light.a off
++1
+
+=== a message in the morning
+zone Europe/Berlin
+start 2026-01-16T06:00:00+01:00
+state sensor.outside -3.46 {"unit_of_measurement": "°C", "friendly_name": "Outside"}
+state calendar.waste on {"message": "Paper"}
+state light.desk on {"friendly_name": "Desk"}
+state light.attic on {"friendly_name": "Attic"}
+actions notify.phone
+answer weather.get_forecasts {"weather.home": {"forecast": [{"condition": "snowy", "temperature": -1, "templow": -8.5}, {"condition": "sunny", "temperature": 3, "templow": -4}]}}
+--- rules
+- alias: Morning
+  triggers:
+    - trigger: time
+      at: "06:30:00"
+      weekday: [mon, tue, wed, thu, fri]
+  actions:
+    - action: weather.get_forecasts
+      target: { entity_id: weather.home }
+      data: { type: daily }
+      response_variable: forecasts
+    - variables:
+        today: "{{ forecasts['weather.home'].forecast[0] }}"
+    - action: notify.phone
+      data:
+        title: "{{ now().strftime('%A %d.%m.') }}"
+        message: |-
+          {% if today.templow < 0 %}Ice on the windows: {{ today.templow }} at night.{% endif %}
+          Outside {{ states('sensor.outside') | float | round(1) }} degrees, {{ today.condition | title }}.
+          {%- set lights = states.light | selectattr('state', 'eq', 'on') | map(attribute='name') | list %}
+          {% if lights %}Still on: {{ lights | sort | join(', ') }}.{% endif %}
+          {%- if is_state('calendar.waste', 'on') %}
+          Put out: {{ state_attr('calendar.waste', 'message') | lower }}{% endif %}
+        data: { tag: morning, actions: [{ action: "OFF", title: Lights off }] }
+--- course
++2000
++345600
+
+=== a button with three meanings
+state light.living off {"supported_color_modes": ["brightness"]}
+actions light.toggle light.turn_on scene.turn_on light.turn_off
+--- rules
+- alias: Button
+  mode: queued
+  max: 3
+  triggers:
+    - trigger: event
+      event_type: button_pressed
+      event_data: { device: sofa }
+  actions:
+    - choose:
+        - conditions: "{{ trigger.event.data.kind == 'single' }}"
+          sequence:
+            - action: light.toggle
+              target: { entity_id: light.living }
+        - conditions: "{{ trigger.event.data.kind == 'double' }}"
+          sequence:
+            - scene: scene.film
+        - conditions: "{{ trigger.event.data.kind == 'long' }}"
+          sequence:
+            - repeat:
+                while:
+                  - condition: template
+                    value_template: "{{ repeat.index <= 4 }}"
+                sequence:
+                  - action: light.turn_on
+                    target: { entity_id: light.living }
+                    data: { brightness_step_pct: "{{ 10 * repeat.index }}" }
+                  - delay: { milliseconds: 500 }
+      default:
+        - action: light.turn_off
+          data: { entity_id: all }
+--- course
++1 event button_pressed {"device": "sofa", "kind": "single"}
++1 event button_pressed {"device": "bed", "kind": "single"}
++1 event button_pressed {"device": "sofa", "kind": "long"}
++0.2 event button_pressed {"device": "sofa", "kind": "double"}
++0.2 event button_pressed {"device": "sofa", "kind": "single"}
++0.2 event button_pressed {"device": "sofa", "kind": "single"}
++5 event button_pressed {"device": "sofa", "kind": "five"}
+
+=== batteries that are nearly empty
+zone Europe/Berlin
+start 2026-01-14T18:55:00+01:00
+state sensor.door_battery 12 {"device_class": "battery", "friendly_name": "Door"}
+state sensor.window_battery 80 {"device_class": "battery", "friendly_name": "Window"}
+state sensor.remote_battery unavailable {"device_class": "battery", "friendly_name": "Remote"}
+state sensor.mat_battery 7 {"device_class": "battery", "friendly_name": "Mat"}
+state sensor.power 3 {"device_class": "power"}
+actions persistent_notification.create persistent_notification.dismiss
+--- rules
+- alias: Batteries
+  triggers:
+    - trigger: time
+      at: "19:00"
+  variables:
+    empty: >-
+      {{ states.sensor | selectattr('attributes.device_class', 'defined')
+         | selectattr('attributes.device_class', 'eq', 'battery')
+         | rejectattr('state', 'in', ['unavailable', 'unknown'])
+         | selectattr('state', 'is_number') | list | map(attribute='entity_id') | list }}
+    low: "{{ empty | select('in', empty) | map('states') | map('int', 0) | select('lt', 20) | list | count }}"
+  actions:
+    - if: "{{ low > 0 }}"
+      then:
+        - action: persistent_notification.create
+          data:
+            notification_id: batteries
+            title: "{{ low }} batteries"
+            message: >
+              {% for id in empty if states(id) | int < 20 %}{{ state_attr(id, 'friendly_name') }} ({{ states(id) }} %){{ ', ' if not loop.last }}{% endfor %}
+      else:
+        - action: persistent_notification.dismiss
+          data: { notification_id: batteries }
+--- course
++600
++0 set sensor.door_battery 100 {"device_class": "battery", "friendly_name": "Door"}
++0 set sensor.mat_battery 100 {"device_class": "battery", "friendly_name": "Mat"}
++86400
+
+=== water on the floor
+state binary_sensor.cellar_water off {"device_class": "moisture"}
+state valve.main open {"is_closed": false}
+actions valve.close_valve notify.everybody light.turn_on light.turn_off
+answer notify.old_phone "error"
+--- rules
+- alias: Water
+  triggers:
+    - trigger: moisture.detected
+      target: { entity_id: binary_sensor.cellar_water }
+  actions:
+    - action: notify.old_phone
+      continue_on_error: true
+      data: { message: Water }
+    - action: valve.close_valve
+      target: { entity_id: valve.main }
+    - repeat:
+        sequence:
+          - action: light.turn_on
+            target: { entity_id: light.cellar }
+            data: { flash: short }
+          - delay: 1
+          - action: light.turn_off
+            target: { entity_id: light.cellar }
+          - delay: "00:00:01"
+        until:
+          - condition: or
+            conditions:
+              - condition: state
+                entity_id: binary_sensor.cellar_water
+                state: "off"
+              - "{{ repeat.index == 5 }}"
+    - action: notify.everybody
+      data: { message: "{{ 'dry' if is_state('binary_sensor.cellar_water', 'off') else 'wet' }}" }
+--- course
++10 set binary_sensor.cellar_water on {"device_class": "moisture"}
++5 set binary_sensor.cellar_water off {"device_class": "moisture"}
++20 set binary_sensor.cellar_water on {"device_class": "moisture"}
++30
+
+=== the fan in the bath by the humidity
+state sensor.bath_humidity 52
+state sensor.flat_humidity 50
+state fan.bath off
+actions fan.turn_on fan.turn_off
+--- rules
+- alias: Bath fan
+  mode: single
+  triggers:
+    - trigger: template
+      value_template: "{{ states('sensor.bath_humidity') | float(0) - states('sensor.flat_humidity') | float(0) > 15 }}"
+  actions:
+    - action: fan.turn_on
+      target: { entity_id: fan.bath }
+      data: { percentage: "{{ [100, (states('sensor.bath_humidity') | float - 50) * 3] | min | round(0) | int }}" }
+    - wait_template: "{{ states('sensor.bath_humidity') | float(0) - states('sensor.flat_humidity') | float(0) < 5 }}"
+      timeout: "01:00:00"
+    - action: fan.turn_off
+      target: { entity_id: fan.bath }
+      data: { done: "{{ wait.completed }}" }
+--- course
++10 set sensor.bath_humidity 60
++10 set sensor.bath_humidity 71.5
++10 set sensor.bath_humidity 90
++600 set sensor.bath_humidity 54
++10 set sensor.bath_humidity 95
++4000 set sensor.bath_humidity 50
+
+=== the fridge stands open
+state binary_sensor.fridge off
+actions notify.kitchen
+--- rules
+- alias: Fridge
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.fridge
+      to: ["on", "off"]
+  actions:
+    - condition: state
+      entity_id: binary_sensor.fridge
+      state: "on"
+    - repeat:
+        while:
+          - condition: state
+            entity_id: binary_sensor.fridge
+            state: "on"
+          - condition: template
+            value_template: "{{ repeat.index <= 3 }}"
+        sequence:
+          - delay: { minutes: "{{ repeat.index }}" }
+          - action: notify.kitchen
+            data:
+              message: "Open for {{ (as_timestamp(now()) - as_timestamp(states.binary_sensor.fridge.last_changed)) | int // 60 }} minutes"
+              priority: "{{ ['low', 'normal', 'high'][repeat.index - 1] }}"
+--- course
++5 set binary_sensor.fridge on
++200 set binary_sensor.fridge off
++10 set binary_sensor.fridge on
++600 set binary_sensor.fridge off
+
+=== shades on workdays and weekends
+zone Europe/Berlin
+start 2026-01-16T05:00:00+01:00
+state binary_sensor.workday on
+state sun.sun below_horizon {"elevation": -20}
+actions cover.open_cover cover.close_cover
+--- rules
+- alias: Open
+  triggers:
+    - trigger: time
+      at: "07:15"
+      id: workday
+    - trigger: time
+      at: "09:30"
+      id: weekend
+  conditions:
+    - condition: or
+      conditions:
+        - and:
+            - condition: trigger
+              id: workday
+            - condition: state
+              entity_id: binary_sensor.workday
+              state: "on"
+        - and:
+            - condition: trigger
+              id: weekend
+            - condition: time
+              weekday: [sat, sun]
+  actions:
+    - action: cover.open_cover
+      target: { entity_id: cover.bedroom }
+      data: { why: "{{ trigger.id }}" }
+- alias: Close
+  triggers:
+    - trigger: state
+      entity_id: sun.sun
+      to: below_horizon
+      for: "00:20:00"
+  actions:
+    - action: cover.close_cover
+      target: { entity_id: cover.bedroom }
+--- course
++10800 set sun.sun above_horizon {"elevation": 1}
++36000 set sun.sun below_horizon {"elevation": -1}
++20000 set binary_sensor.workday off
++86400
+
+=== charging the car when power is left over
+state sensor.solar 500
+state sensor.house 400
+state switch.charger off
+state input_number.reserve 200
+actions switch.turn_on switch.turn_off number.set_value
+--- rules
+- alias: Charger
+  mode: restart
+  trigger_variables:
+    hold: 60
+  triggers:
+    - trigger: template
+      value_template: "{{ states('sensor.solar') | float(0) - states('sensor.house') | float(0) > states('input_number.reserve') | float(0) }}"
+      for: "{{ hold }}"
+      id: enough
+    - trigger: template
+      value_template: "{{ states('sensor.solar') | float(0) - states('sensor.house') | float(0) <= 0 }}"
+      for: { seconds: "{{ hold / 2 }}" }
+      id: too little
+  variables:
+    left: "{{ states('sensor.solar') | float(0) - states('sensor.house') | float(0) }}"
+  actions:
+    - if:
+        - condition: trigger
+          id: enough
+      then:
+        - action: switch.turn_on
+          target: { entity_id: switch.charger }
+        - action: number.set_value
+          target: { entity_id: number.charger_current }
+          data: { value: "{{ (left / 230) | round(1, 'floor') }}" }
+      else:
+        - action: switch.turn_off
+          target: { entity_id: switch.charger }
+--- course
++10 set sensor.solar 2500
++30 set sensor.house 2600
++10 set sensor.house 500
++90 set sensor.solar 300
++20 set sensor.solar 600
++5 set sensor.solar 300
++60
+
+=== the children go to bed
+zone Europe/Berlin
+start 2026-01-14T18:50:00+01:00
+state media_player.kids playing {"volume_level": 0.4}
+state input_datetime.bed 19:30:00 {"has_date": false, "has_time": true, "hour": 19, "minute": 30, "second": 0}
+actions media_player.volume_set media_player.media_pause light.turn_on
+--- rules
+- alias: To bed
+  triggers:
+    - trigger: time
+      at: { entity_id: input_datetime.bed, offset: "-00:10:00" }
+  conditions:
+    - condition: media_player.is_playing
+      target: { entity_id: media_player.kids }
+  actions:
+    - variables:
+        level: "{{ state_attr('media_player.kids', 'volume_level') }}"
+        steps: 4
+    - repeat:
+        count: "{{ steps }}"
+        sequence:
+          - action: media_player.volume_set
+            target: { entity_id: media_player.kids }
+            data: { volume_level: "{{ (level * (1 - repeat.index / steps)) | round(2) }}" }
+          - delay: { minutes: 2 }
+    - action: media_player.media_pause
+      target: { entity_id: media_player.kids }
+    - action: light.turn_on
+      target: { entity_id: light.kids }
+      data: { rgb_color: [255, "{{ 60 + 30 }}", 0], brightness_pct: 5 }
+--- course
++3600
+
+=== mail in the letter box
+state binary_sensor.letter_box off
+state sensor.count 0
+actions input_number.set_value notify.phone light.turn_on
+--- rules
+- alias: Mail
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.letter_box
+      from: "off"
+      to: "on"
+      variables: { who: box }
+    - trigger: event
+      event_type: mobile_action
+      event_data: { action: MAIL_TAKEN }
+      variables: { who: phone }
+  actions:
+    - choose:
+        - conditions: "{{ who == 'box' }}"
+          sequence:
+            - action: notify.phone
+              data:
+                message: Mail!
+                data: { actions: [{ action: MAIL_TAKEN, title: "Taken by {{ this.attributes.friendly_name }}" }] }
+            - wait_for_trigger:
+                - trigger: event
+                  event_type: mobile_action
+                  event_data: { action: MAIL_TAKEN }
+                  id: taken
+                - trigger: state
+                  entity_id: binary_sensor.letter_box
+                  to: "on"
+                  id: again
+              timeout: "00:10:00"
+              continue_on_timeout: false
+            - action: light.turn_on
+              data: { entity_id: light.hall, why: "{{ wait.trigger.id }}", rest: "{{ wait.remaining | round(0) }}" }
+      default:
+        - action: input_number.set_value
+          data: { entity_id: input_number.mail, value: 0 }
+--- course
++5 set binary_sensor.letter_box on
++2 set binary_sensor.letter_box off
++30 event mobile_action {"action": "MAIL_TAKEN"}
++5 event mobile_action {"action": "MAIL_TAKEN"}
++5 set binary_sensor.letter_box on
++5 set binary_sensor.letter_box off
++700 event mobile_action {"action": "OTHER"}
+
+=== two rules that answer each other
+state input_boolean.a off
+state input_boolean.b off
+actions test.a test.b
+--- rules
+- alias: From A
+  triggers:
+    - trigger: event
+      event_type: ping
+  conditions: "{{ trigger.event.data.n < 4 }}"
+  actions:
+    - action: test.a
+      data: { n: "{{ trigger.event.data.n }}" }
+    - event: pong
+      event_data: { n: "{{ trigger.event.data.n + 1 }}" }
+- alias: From B
+  triggers:
+    - trigger: event
+      event_type: pong
+  actions:
+    - action: test.b
+      data: { n: "{{ trigger.event.data.n }}" }
+    - delay: { milliseconds: 100 }
+    - event: ping
+      event_data: { n: "{{ trigger.event.data.n + 1 }}" }
+--- course
++1 event ping {"n": 0}
++2
+
+=== frost in the garden
+state sensor.garden 4
+state weather.home cloudy {"temperature": 4, "wind_speed": 12}
+state input_boolean.told off
+actions notify.phone switch.turn_on
+--- rules
+- alias: Frost
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.garden
+      below: 0.5
+      for: { minutes: 10 }
+    - trigger: numeric_state
+      entity_id: weather.home
+      attribute: temperature
+      below: 0
+  conditions:
+    - condition: state
+      entity_id: input_boolean.told
+      state: "off"
+      for: { hours: 1 }
+  actions:
+    - action: notify.phone
+      data:
+        message: "{{ trigger.to_state.state if trigger.platform == 'numeric_state' and trigger.attribute is not defined else '' }} {{ trigger.entity_id }} below {{ trigger.below }}"
+    - action: switch.turn_on
+      target: { entity_id: [switch.pipe, switch.pump] }
+--- course
++3500 set sensor.garden 0.4
++30 set weather.home cloudy {"temperature": -1, "wind_speed": 12}
++60 set weather.home cloudy {"temperature": 1, "wind_speed": 12}
++30 set weather.home clear {"temperature": -2, "wind_speed": 3}
++900 set sensor.garden -1
+
+=== the doorbell while everybody is out
+state binary_sensor.bell off
+state person.ayla not_home
+state camera.door idle
+actions camera.snapshot notify.phone media_player.play_media
+--- rules
+- alias: Bell
+  mode: parallel
+  max: 2
+  max_exceeded: warning
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.bell
+      to: "on"
+  variables:
+    file: "/config/www/{{ now().strftime('%Y%m%d-%H%M%S') }}.jpg"
+  actions:
+    - parallel:
+        - action: media_player.play_media
+          data: { file: bell.mp3 }
+        - if:
+            - condition: not
+              conditions:
+                - condition: state
+                  entity_id: person.ayla
+                  state: home
+          then:
+            - action: camera.snapshot
+              target: { entity_id: camera.door }
+              data: { filename: "{{ file }}" }
+            - delay: 3
+            - action: notify.phone
+              data: { image: "{{ file | replace('/config/www', '/local') }}" }
+--- course
++1 set binary_sensor.bell on
++1 set binary_sensor.bell off
++1 set binary_sensor.bell on
++0.2 set binary_sensor.bell off
++0.2 set binary_sensor.bell on
++0.2 set binary_sensor.bell off
++5 set person.ayla home
++1 set binary_sensor.bell on
+
+=== a sensor that says nothing any more
+state sensor.boiler 60
+actions notify.phone
+--- rules
+- alias: Silent
+  triggers:
+    - trigger: state
+      entity_id: sensor.boiler
+      to: [unavailable, unknown]
+      for: { minutes: 5 }
+      id: gone
+    - trigger: state
+      entity_id: sensor.boiler
+      from: [unavailable, unknown]
+      not_to: [unavailable, unknown]
+      id: back
+  conditions:
+    - condition: template
+      value_template: "{{ this.attributes.last_triggered is none or now() - this.attributes.last_triggered > timedelta(minutes=2) }}"
+  actions:
+    - action: notify.phone
+      data:
+        message: "{{ trigger.id }}: {{ trigger.from_state.state }} {{ trigger.to_state.state }}"
+        last: "{{ (now() - this.attributes.last_triggered).total_seconds() | int if this.attributes.last_triggered else 'never' }}"
+--- course
++10 set sensor.boiler unavailable
++400 set sensor.boiler 61
++5 set sensor.boiler unknown
++5 set sensor.boiler 62
++300 set sensor.boiler unavailable
++1 set sensor.boiler unknown
++301
+
+=== clocks are turned forward
+zone Europe/Berlin
+start 2025-03-29T22:00:00+01:00
+actions test.night test.hour test.day
+--- rules
+- alias: Night
+  triggers:
+    - trigger: time
+      at: ["01:30", "02:30", "03:30"]
+  actions:
+    - action: test.night
+      data: { now: "{{ now().isoformat() }}" }
+- alias: Hours
+  triggers:
+    - trigger: time_pattern
+      hours: "/2"
+  actions:
+    - action: test.hour
+      data: { now: "{{ now().strftime('%H:%M %z') }}" }
+- alias: Day
+  triggers:
+    - trigger: template
+      value_template: "{{ now() >= today_at('08:00') }}"
+  actions:
+    - action: test.day
+      data: { since: "{{ (now() - today_at('00:00')).total_seconds() }}" }
+--- course
++129600
+
+=== clocks are turned back
+zone Europe/Berlin
+start 2025-10-25T22:00:00+02:00
+actions test.night test.hour
+--- rules
+- alias: Night
+  triggers:
+    - trigger: time
+      at: ["01:30", "02:30", "03:30"]
+  actions:
+    - action: test.night
+      data: { now: "{{ now().isoformat() }}" }
+- alias: Hours
+  triggers:
+    - trigger: time_pattern
+      hours: "/2"
+      minutes: 15
+  actions:
+    - action: test.hour
+      data: { now: "{{ now().strftime('%H:%M %z') }}" }
+--- course
++86400
+
+=== a robot when nobody is there
+state vacuum.robot docked {"battery_level": 95}
+state zone.home 0 {"persons": []}
+state input_text.rooms kitchen, hall ,bath
+actions vacuum.send_command vacuum.return_to_base notify.phone
+--- rules
+- alias: Robot
+  triggers:
+    - trigger: numeric_state
+      entity_id: zone.home
+      below: 1
+      for: { minutes: 5 }
+    - trigger: event
+      event_type: clean
+  conditions:
+    - condition: numeric_state
+      entity_id: vacuum.robot
+      attribute: battery_level
+      above: 50
+  actions:
+    - repeat:
+        for_each: "{{ states('input_text.rooms').split(',') | map('trim') | list }}"
+        sequence:
+          - action: vacuum.send_command
+            target: { entity_id: vacuum.robot }
+            data:
+              command: clean_room
+              params: { room: "{{ repeat.item }}", number: "{{ repeat.index }}", first: "{{ repeat.first }}" }
+          - wait_for_trigger:
+              - trigger: vacuum.docked
+                target: { entity_id: vacuum.robot }
+              - trigger: vacuum.errored
+                target: { entity_id: vacuum.robot }
+                id: error
+            timeout: { minutes: 30 }
+          - if: "{{ wait.trigger is not none and wait.trigger.id == 'error' }}"
+            then:
+              - action: notify.phone
+                data: { message: "Stuck in {{ repeat.item }}" }
+              - stop: The robot is stuck.
+                error: true
+    - action: vacuum.return_to_base
+      target: { entity_id: vacuum.robot }
+--- course
++1 event clean
++1 set vacuum.robot cleaning {"battery_level": 90}
++600 set vacuum.robot docked {"battery_level": 80}
++1 set vacuum.robot cleaning {"battery_level": 80}
++60 set vacuum.robot error {"battery_level": 75}
++10 set zone.home 1 {"persons": ["person.a"]}
++10 set zone.home 0 {"persons": []}
++400 set vacuum.robot docked {"battery_level": 40}
+
+=== a list of plants
+state sensor.fern 14 {"friendly_name": "Fern", "dry": 20}
+state sensor.cactus 5 {"friendly_name": "Cactus", "dry": 3}
+state sensor.basil 9 {"friendly_name": "Basil", "dry": 30}
+actions notify.phone todo.add_item
+--- rules
+- alias: Plants
+  variables:
+    plants: [sensor.fern, sensor.cactus, sensor.basil]
+    dry: >
+      {% set found = namespace(names=[]) %}
+      {% for plant in plants %}
+        {% if states(plant) | int(0) < state_attr(plant, 'dry') %}
+          {% set found.names = found.names + [state_attr(plant, 'friendly_name')] %}
+        {% endif %}
+      {% endfor %}
+      {{ found.names }}
+  triggers:
+    - trigger: event
+      event_type: look
+  conditions: "{{ dry | length > 0 }}"
+  actions:
+    - action: notify.phone
+      data:
+        message: "{{ dry | join(', ') }}"
+        count: "{{ dry | length }}"
+        mean: "{{ plants | map('states') | map('float') | average | round(2) }}"
+        middle: "{{ plants | map('states') | map('float') | median }}"
+    - repeat:
+        for_each: "{{ dry }}"
+        sequence:
+          - action: todo.add_item
+            target: { entity_id: todo.garden }
+            data: { item: "Water {{ repeat.item }}", due: "{{ (now() + timedelta(days=repeat.index)).date() }}" }
+--- course
++1 event look
++1 set sensor.fern 40 {"friendly_name": "Fern", "dry": 20}
++1 set sensor.basil 40 {"friendly_name": "Basil", "dry": 30}
++1 event look
+
+=== a switch that keeps two lights together
+state light.left off
+state light.right off
+actions light.turn_on light.turn_off
+--- rules
+- alias: Together
+  mode: queued
+  triggers:
+    - trigger: state
+      entity_id: light.left
+      to: ["on", "off"]
+    - trigger: state
+      entity_id: light.left
+      attribute: brightness
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.to_state.state != trigger.from_state.state or trigger.to_state.attributes.brightness != trigger.from_state.attributes.brightness }}"
+  actions:
+    - action: "light.turn_{{ trigger.to_state.state }}"
+      target:
+        entity_id: light.right
+      data: >
+        {% if trigger.to_state.state == 'on' and trigger.to_state.attributes.brightness is defined %}
+          {{ {'brightness': trigger.to_state.attributes.brightness} }}
+        {% else %}
+          {{ {} }}
+        {% endif %}
+--- course
++1 set light.left on {"brightness": 40}
++1 set light.left on {"brightness": 90}
++1 set light.left off
+
+=== a queue of announcements
+actions tts.speak media_player.volume_set
+--- rules
+- alias: Announce
+  mode: queued
+  max: 2
+  triggers:
+    - trigger: event
+      event_type: announce
+  actions:
+    - action: media_player.volume_set
+      data: { entity_id: media_player.kitchen, volume_level: 0.6 }
+    - action: tts.speak
+      data:
+        message: "{{ trigger.event.data.text | truncate(12) }}"
+        words: "{{ trigger.event.data.text | wordcount }}"
+    - delay: { seconds: "{{ trigger.event.data.text | length / 10 }}" }
+    - action: media_player.volume_set
+      data: { entity_id: media_player.kitchen, volume_level: 0.3 }
+--- course
++1 event announce {"text": "Dinner is on the table"}
++0.5 event announce {"text": "Now"}
++0.5 event announce {"text": "This one is too many"}
++5 event announce {"text": "Ten fifteen"}
+
+=== a warning by the price of power
+start 2026-01-14T11:58:00+00:00
+state sensor.price 0.31 {"today": [0.2, 0.31, 0.12, 0.4]}
+state switch.heater off
+actions switch.turn_on switch.turn_off notify.phone
+--- rules
+- alias: Price
+  triggers:
+    - trigger: time_pattern
+      minutes: 0
+    - trigger: state
+      entity_id: sensor.price
+  variables:
+    price: "{{ states('sensor.price') | float(none) }}"
+    prices: "{{ state_attr('sensor.price', 'today') or [] }}"
+    is_cheap: "{{ price is not none and prices | count > 0 and price <= (prices | sort)[1] }}"
+  actions:
+    - action: "switch.turn_{{ iif(is_cheap, 'on', 'off') }}"
+      target: { entity_id: switch.heater }
+    - condition: "{{ is_cheap }}"
+    - action: notify.phone
+      data:
+        message: "{{ '%.1f' | format(price * 100) }} ct, best {{ prices | min }}, range {{ statistical_mode(prices + [0.2]) }}"
+--- course
++300 set sensor.price 0.12 {"today": [0.2, 0.31, 0.12, 0.4]}
++10 set sensor.price unavailable
++10 set sensor.price 0.4 {"today": [0.2, 0.31, 0.12, 0.4]}
++3600

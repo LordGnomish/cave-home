@@ -69,10 +69,28 @@ pub enum Command {
     NodeJoin { invite: String },
     /// List the nodes that make up this home. Not ready yet.
     NodeList,
-    /// Make a backup of the home's settings and history. Not ready yet.
-    Backup { dest: Option<String> },
-    /// Restore the home from a backup. Not ready yet.
-    Restore { src: String },
+    /// Make a copy of the home, in the folder `dest` from now on if one is
+    /// named.
+    Backup {
+        dest: Option<String>,
+        flags: Box<ConfigLayer>,
+    },
+    /// See whether the copy `file` is whole.
+    BackupCheck {
+        file: String,
+        flags: Box<ConfigLayer>,
+    },
+    /// Make up another key for the copies from now on.
+    BackupNewKey { flags: Box<ConfigLayer> },
+    /// Say how the copies are doing.
+    BackupStatus { flags: Box<ConfigLayer> },
+    /// Restore the home from the copy `src`, in the place of one that is there
+    /// if `replace` says so.
+    Restore {
+        src: String,
+        replace: bool,
+        flags: Box<ConfigLayer>,
+    },
     /// Print version and build information.
     Version,
     /// Print help. `topic` is `None` for the top-level help.
@@ -421,32 +439,84 @@ fn parse_node(rest: &[String]) -> Result<Command, ParseError> {
 }
 
 fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
-        return Ok(Command::Help {
-            topic: Some("backup".to_string()),
-        });
-    }
-    let dest = rest.first().cloned();
-    if let Some(extra) = rest.get(1) {
-        return Err(ParseError::UnexpectedArgument(extra.clone()));
-    }
-    Ok(Command::Backup { dest })
+    let copies = match parse_copies(rest, "backup")? {
+        CopiesParse::Help(help) => return Ok(help),
+        CopiesParse::Words(copies) => copies,
+    };
+    let (mut words, flags) = (copies.words.into_iter(), copies.flags);
+    let dest = words.next();
+    let command = match dest.as_deref() {
+        Some("check") => Command::BackupCheck {
+            file: words
+                .next()
+                .ok_or(ParseError::MissingArgument("copy to check"))?,
+            flags,
+        },
+        Some("new-key") => Command::BackupNewKey { flags },
+        Some("status") => Command::BackupStatus { flags },
+        _ => Command::Backup { dest, flags },
+    };
+    words.next().map_or(Ok(command), |extra| {
+        Err(ParseError::UnexpectedArgument(extra))
+    })
 }
 
 fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
-    if rest.first().is_some_and(|arg| is_help_flag(arg)) {
-        return Ok(Command::Help {
-            topic: Some("restore".to_string()),
-        });
-    }
-    let src = rest
-        .first()
-        .cloned()
+    let copies = match parse_copies(rest, "restore")? {
+        CopiesParse::Help(help) => return Ok(help),
+        CopiesParse::Words(copies) => copies,
+    };
+    let mut words = copies.words.into_iter();
+    let src = words
+        .next()
         .ok_or(ParseError::MissingArgument("backup file"))?;
-    if let Some(extra) = rest.get(1) {
-        return Err(ParseError::UnexpectedArgument(extra.clone()));
+    if let Some(extra) = words.next() {
+        return Err(ParseError::UnexpectedArgument(extra));
     }
-    Ok(Command::Restore { src })
+    Ok(Command::Restore {
+        src,
+        replace: copies.replace,
+        flags: copies.flags,
+    })
+}
+
+/// What stands behind `backup` or `restore`.
+enum CopiesParse {
+    Help(Command),
+    Words(Copies),
+}
+
+struct Copies {
+    words: Vec<String>,
+    replace: bool,
+    flags: Box<ConfigLayer>,
+}
+
+/// `--data-dir`, which is that of `run`, `--replace` for `restore`, and the
+/// words between them.
+fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseError> {
+    let mut copies = Copies {
+        words: Vec::new(),
+        replace: false,
+        flags: Box::new(ConfigLayer::empty(Layer::Flags)),
+    };
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(CopiesParse::Help(Command::Help {
+                    topic: Some(command.to_string()),
+                }));
+            }
+            "--data-dir" => copies.flags.data_dir = Some(take(&mut it, arg)?),
+            "--replace" if command == "restore" => copies.replace = true,
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => copies.words.push(other.to_string()),
+        }
+    }
+    Ok(CopiesParse::Words(copies))
 }
 
 /// Consume the next iterator item as the value for `flag`, or error.
@@ -626,6 +696,32 @@ cave-home check-automations [file] — look for mistakes in your rules
     )
 }
 
+const BACKUP_PAGE: &str = "\
+cave-home backup — keep a copy of your home for the day its disk breaks
+
+  backup <folder>      make a copy in this folder, on a USB stick for example,
+                       and keep the next ones there as well
+  backup               make another copy there now
+  backup status        say when the last good copy was made, and what is wrong
+  backup check <file>  see whether a copy is whole and your key opens it
+                       (changes nothing)
+  backup new-key       make up another key for the copies from now on
+
+  Everything is in a copy: rooms, names, rules, sign-ins, paired bridges and
+  the history. Your home can keep running meanwhile.
+
+  Each copy is locked. The first time you see a key: write it down on paper.
+  Nobody can open a copy without it, not even you.
+
+  Your home does not make copies by itself yet: say `cave-home backup` now
+  and then. Old copies are removed: those of the last seven days, four weeks
+  and twelve months stay.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about the settings of the home.
 fn settings_page() -> String {
     format!(
@@ -686,6 +782,20 @@ cave-home hue pair — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+const RESTORE_PAGE: &str = "\
+cave-home restore <file> — put your home back from a copy
+
+  Stop your home first. The command asks for the key on your paper. Then it
+  looks at the whole copy, and only if that is good it puts your home back:
+  all of it, or nothing.
+
+  Options:
+    --replace            put the copy in the place of a home that is there;
+                         that one is kept next to it
+    --data-dir <path>    where to put your home (/var/lib/cave-home unless you
+                         say otherwise)
+";
+
 /// Grandma-friendly help text. `topic` selects a per-command page; `None` is
 /// the top-level overview. Pure: returns the string, never prints.
 #[must_use]
@@ -726,20 +836,8 @@ cave-home node — work with the parts of your home
   node join <invite>  add this part to an existing home using an invite
 "
         .to_string(),
-        Some("backup") => "\
-cave-home backup [folder] — save a copy of your home's settings and history
-
-  Not ready yet: for now this command only says so, and makes no copy.
-  Until then you can copy the data folder of your home yourself: both
-  sign-ins are in it.
-"
-        .to_string(),
-        Some("restore") => "\
-cave-home restore <file> — put your home back from a saved copy
-
-  Not ready yet: for now this command only says so, and puts nothing back.
-"
-        .to_string(),
+        Some("backup") => BACKUP_PAGE.to_string(),
+        Some("restore") => RESTORE_PAGE.to_string(),
         Some("version") => "\
 cave-home version — show which build of cave-home you are running
 "
@@ -758,6 +856,8 @@ cave-home — your home, in one place
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
     config show        show how your home is started
+    backup             keep a copy of your home for the day its disk breaks
+    restore            put your home back from a copy
     version            show which build you are running
     help <topic>       explain one of these commands
 
@@ -765,8 +865,6 @@ cave-home — your home, in one place
     status             see how your home is doing
     node list          show the parts that make up your home
     node join          add this part to an existing home
-    backup             save a copy of your settings and history
-    restore            put your home back from a saved copy
 
   Everything runs as one program on this node — one thing to install,
   one thing to update.
@@ -1143,11 +1241,19 @@ mod tests {
 
     #[test]
     fn backup_with_and_without_dest() -> TestResult {
-        assert_eq!(parse(&argv(&["backup"]))?, Command::Backup { dest: None });
+        let flags = || Box::new(ConfigLayer::empty(Layer::Flags));
+        assert_eq!(
+            parse(&argv(&["backup"]))?,
+            Command::Backup {
+                dest: None,
+                flags: flags()
+            }
+        );
         assert_eq!(
             parse(&argv(&["backup", "/tmp/b"]))?,
             Command::Backup {
-                dest: Some("/tmp/b".to_string())
+                dest: Some("/tmp/b".to_string()),
+                flags: flags()
             }
         );
         Ok(())
@@ -1162,9 +1268,58 @@ mod tests {
         assert_eq!(
             parse(&argv(&["restore", "/tmp/b"]))?,
             Command::Restore {
-                src: "/tmp/b".to_string()
+                src: "/tmp/b".to_string(),
+                replace: false,
+                flags: Box::new(ConfigLayer::empty(Layer::Flags)),
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_words_and_options_about_copies() -> TestResult {
+        let mut flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        flags.data_dir = Some("/data".to_string());
+        let with = |words: &[&str]| parse(&argv(&[words, &["--data-dir", "/data"]].concat()));
+        let command = with(&["restore", "--replace", "/tmp/b"])?;
+        assert_eq!(
+            command,
+            Command::Restore {
+                src: "/tmp/b".to_string(),
+                replace: true,
+                flags: flags.clone(),
+            }
+        );
+        assert_eq!(
+            with(&["backup", "check", "/tmp/b"])?,
+            Command::BackupCheck {
+                file: "/tmp/b".to_string(),
+                flags: flags.clone(),
+            }
+        );
+        let new_key = Command::BackupNewKey {
+            flags: flags.clone(),
+        };
+        assert_eq!(with(&["backup", "new-key"])?, new_key);
+        assert_eq!(
+            with(&["backup", "status"])?,
+            Command::BackupStatus { flags }
+        );
+        let unknown = ParseError::UnknownFlag("--replace".to_string());
+        assert_eq!(with(&["backup", "--replace"]), Err(unknown));
+        for (words, extra) in [
+            (&["backup", "a", "b"][..], "b"),
+            (&["backup", "check", "a", "b"], "b"),
+            (&["backup", "new-key", "b"], "b"),
+            (&["restore", "a", "b"], "b"),
+        ] {
+            let error = ParseError::UnexpectedArgument(extra.to_string());
+            assert_eq!(with(words), Err(error), "{words:?}");
+        }
+        assert!(matches!(
+            with(&["backup", "check"]),
+            Err(ParseError::MissingArgument(_))
+        ));
         Ok(())
     }
 
@@ -1245,12 +1400,10 @@ mod tests {
 
     /// What the overview calls each command that cannot do its work yet, and
     /// the page that explains it.
-    const NOT_READY: [(&str, &str); 5] = [
+    const NOT_READY: [(&str, &str); 3] = [
         ("status", "status"),
         ("node list", "node"),
         ("node join", "node"),
-        ("backup", "backup"),
-        ("restore", "restore"),
     ];
 
     #[test]
@@ -1279,6 +1432,8 @@ mod tests {
             "hue find",
             "hue forget",
             "config show",
+            "backup",
+            "restore",
             "version",
         ] {
             assert!(lists(ready, command), "{command}: {overview}");

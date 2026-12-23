@@ -5,6 +5,11 @@
 **Accepted** — 2026-05-15, founder wholesale approval (Charter v6
 expansion).
 
+**Corrected** — 2026-12-23, autopilot: Valetudo is Apache-2.0 and not MIT
+(`LICENSE` of `Hypfer/Valetudo`), and what cave-home has of it is a
+behavioural reimplementation and not a line-by-line port. The decision
+is the same.
+
 ## Context
 
 Xiaomi / Roborock / Dreame / Viomi robot vacuums ship with
@@ -14,14 +19,15 @@ with no vendor cloud — exactly the Charter §9 privacy posture.
 
 ## Decision
 
-`cave-home-vacuum` — line-by-line port of Valetudo's HA
-integration + Valetudo's REST/MQTT control surface (MIT).
+`cave-home-vacuum` — an adapter for Valetudo's REST/MQTT control
+surface (Apache-2.0), and the `vacuum` domain as HA has it.
 
-- Valetudo upstream (`Hypfer/Valetudo`) — MIT, line-by-line.
+- Valetudo upstream (`Hypfer/Valetudo`) — Apache-2.0, behavioural
+  reimplementation.
 - HA `xiaomi_miio` / vacuum-domain integrations — Apache-2.0,
-  line-by-line.
+  behavioural reimplementation.
 
-Port method: **line-by-line** (all permissive).
+Port method: **behavioural reimplementation** (all permissive).
 
 cave-home does *not* attempt to re-flash vacuum firmware itself
 — that remains a user-side operation. The crate talks to a

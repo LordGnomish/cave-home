@@ -103,6 +103,7 @@ pub mod feature;
 mod folder;
 mod home;
 mod known;
+mod rules;
 mod saving;
 pub mod service;
 mod services;

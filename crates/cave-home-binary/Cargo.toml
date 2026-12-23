@@ -53,6 +53,9 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
+# The copies of the home, for `cave-home backup` and `cave-home restore`.
+cave-home-backup              = { path = "../cave-home-backup" }
+
 # Whose the files in the data folder are.
 cave-home-files               = { path = "../cave-home-files" }
 
@@ -80,6 +83,7 @@ cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-water               = { path = "../cave-home-water" }
 
 # The robot vacuums of the household.
 cave-home-vacuum              = { path = "../cave-home-vacuum" }

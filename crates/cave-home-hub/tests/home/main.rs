@@ -20,6 +20,7 @@ mod own_services;
 mod players;
 mod restart;
 mod rooms;
+mod rules;
 mod services;
 mod stop;
 mod support;

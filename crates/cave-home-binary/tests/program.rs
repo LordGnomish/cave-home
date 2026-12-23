@@ -2203,11 +2203,9 @@ fn a_home_for_this_computer_says_nothing_about_others() -> TestResult {
 #[test]
 fn a_command_that_is_not_ready_yet_says_so_and_fails() -> TestResult {
     let scratch = Scratch::new()?;
-    let copy = scratch.path().join("copy");
-    let copy = copy.to_string_lossy();
     let invite = "invite-from-the-other-home";
     // The command, as it is typed, and what did not happen.
-    let commands: [(&[&str], &str, &str); 6] = [
+    let commands: [(&[&str], &str, &str); 3] = [
         (&["status"], "`status`", "nothing was changed"),
         (&["node", "list"], "`node list`", "nothing was changed"),
         (
@@ -2215,9 +2213,6 @@ fn a_command_that_is_not_ready_yet_says_so_and_fails() -> TestResult {
             "`node join`",
             "nothing was changed",
         ),
-        (&["backup"], "`backup`", "no copy was made"),
-        (&["backup", &copy], "`backup`", "no copy was made"),
-        (&["restore", &copy], "`restore`", "nothing was put back"),
     ];
     for (arguments, name, not_done) in commands {
         let output = Command::new(env!("CARGO_BIN_EXE_cave-home"))
