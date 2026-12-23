@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Buttons, selections, numbers and scenes (`components/{button,select,number,
-//! scene}/__init__.py` of Home Assistant 2026.5.2).
+//! Buttons, selections, numbers, scenes, texts, dates and times
+//! (`components/{button,select,number,scene,text,date,time,datetime}/
+//! __init__.py` of Home Assistant 2026.5.2).
 
 use crate::support::{OneDevice, TestResult};
+use cave_home_hub::Clock;
 use cave_home_hub::command::Command;
 use serde_json::{Value, json};
 use std::time::Duration;
+use time::macros::{date, datetime, time};
 
 #[tokio::test]
 async fn a_button_is_pressed() -> TestResult {
@@ -171,6 +174,181 @@ async fn the_general_services_find_them() -> TestResult {
         let answer = services.call("homeassistant", service, data, None, false);
         answer.await?;
         assert_eq!(thing.asked.try_recv().ok(), expected, "{domain} {service}");
+    }
+    Ok(())
+}
+
+/// How long it is counts in letters, and not in bytes.
+#[tokio::test]
+async fn a_text_is_set_if_it_fits() -> TestResult {
+    let mut sign = OneDevice::new("text")?;
+    let (long, too_long) = ("ı".repeat(255), "ı".repeat(256));
+    let four_to_six = json!({ "min": 4, "max": 6, "pattern": "[a-zışğ]+$" });
+    for (looks, good, bad, why) in [
+        (
+            json!({}),
+            ["", long.as_str()],
+            [too_long.as_str()],
+            "the device takes 0 to 255 characters for `value`",
+        ),
+        // No state is longer.
+        (
+            json!({ "max": 300 }),
+            ["", long.as_str()],
+            [too_long.as_str()],
+            "the device takes 0 to 255 characters for `value`",
+        ),
+        (
+            four_to_six.clone(),
+            ["ışık", "lambaş"],
+            ["ışı"],
+            "the device takes 4 to 6 characters for `value`",
+        ),
+        (
+            four_to_six,
+            ["kapı", "ışığım"],
+            ["LAMBA"],
+            "the device takes a text of the form `[a-zışğ]+$` for `value`",
+        ),
+        (
+            json!({ "pattern": "(" }),
+            ["", ""],
+            ["a"],
+            "the `pattern` of the device cannot be read",
+        ),
+    ] {
+        sign.says("", &looks)?;
+        let is_readable = looks["pattern"] != json!("(");
+        for value in good.into_iter().filter(|_| is_readable) {
+            let command = sign.asks("set_value", &json!({ "value": value })).await?;
+            assert_eq!(command, Command::Text(value.to_owned()));
+        }
+        for value in bad {
+            let said = sign
+                .refuses("set_value", &json!({ "value": value }))
+                .await?;
+            assert!(said.contains(why), "{value}: {said}");
+        }
+    }
+    sign.says("", &json!({}))?;
+    let command = sign.asks("set_value", &json!({ "value": 12 })).await?;
+    assert_eq!(command, Command::Text("12".to_owned()));
+    for (data, why) in [
+        (json!({}), "needs a `value`"),
+        (json!({ "value": ["a"] }), "a text for `value`"),
+    ] {
+        let said = sign.refuses("set_value", &data).await?;
+        assert!(said.contains(why), "{data}: {said}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_date_and_a_time_are_set() -> TestResult {
+    let mut holiday = OneDevice::new("date")?;
+    let command = holiday
+        .asks("set_value", &json!({ "date": "2028-02-29" }))
+        .await?;
+    assert_eq!(command, Command::Date(date!(2028 - 02 - 29)));
+    for wrong in [
+        "2027-02-29",
+        "2027-13-01",
+        "29.2.2028",
+        "2028-2",
+        "28-02-29",
+        "2028-02-+9",
+        "",
+        "soon",
+    ] {
+        let said = holiday
+            .refuses("set_value", &json!({ "date": wrong }))
+            .await?;
+        assert!(
+            said.contains("a date like `2026-12-24` for `date`"),
+            "{said}"
+        );
+    }
+    let mut alarm = OneDevice::new("time")?;
+    for (given, expected) in [
+        ("07:30", time!(7:30)),
+        ("7:5:9", time!(7:05:09)),
+        ("23:59:59", time!(23:59:59)),
+    ] {
+        let command = alarm.asks("set_value", &json!({ "time": given })).await?;
+        assert_eq!(command, Command::Time(expected), "{given}");
+    }
+    for wrong in [
+        json!("24:00"),
+        json!("7"),
+        json!("7:60"),
+        json!("7:30:00.5"),
+        json!(730),
+        json!(null),
+    ] {
+        let said = alarm
+            .refuses("set_value", &json!({ "time": wrong }))
+            .await?;
+        assert!(said.contains("a time like `07:30` for `time`"), "{said}");
+    }
+    Ok(())
+}
+
+/// In Berlin somebody turns the clock on 29 March 2026 from two to three, and on
+/// 25 October from three to two.
+#[tokio::test]
+async fn a_date_with_a_time_is_what_the_clock_of_the_home_shows() -> TestResult {
+    let clock = Clock::system().in_zone("Europe/Berlin")?;
+    let mut reminder = OneDevice::by(clock, "datetime")?;
+    for (given, expected) in [
+        ("2026-12-24 07:30", datetime!(2026-12-24 07:30 +1)),
+        ("2026-07-01T07:30:15", datetime!(2026-07-01 07:30:15 +2)),
+        ("2026-12-24", datetime!(2026-12-24 00:00 +1)),
+        // As a template writes it, and as a program does.
+        (
+            "2026-12-24 07:30:15.250000+01:00",
+            datetime!(2026-12-24 07:30:15 +1),
+        ),
+        ("2026-07-01T05:30:00Z", datetime!(2026-07-01 07:30 +2)),
+        ("2026-12-24 08:30:00+0200", datetime!(2026-12-24 07:30 +1)),
+        ("2026-12-24 08:30+02", datetime!(2026-12-24 07:30 +1)),
+        ("2026-12-24T01:00:00-05:30", datetime!(2026-12-24 07:30 +1)),
+        ("2026-03-29 01:59", datetime!(2026-03-29 01:59 +1)),
+        ("2026-03-29 03:00", datetime!(2026-03-29 03:00 +2)),
+        ("2026-10-25 01:59", datetime!(2026-10-25 01:59 +2)),
+        ("2026-10-25 03:00", datetime!(2026-10-25 03:00 +1)),
+        // It never shows this, and that twice.
+        ("2026-03-29 02:30", datetime!(2026-03-29 03:30 +2)),
+        ("2026-10-25 02:30", datetime!(2026-10-25 02:30 +2)),
+    ] {
+        let command = reminder
+            .asks("set_value", &json!({ "datetime": given }))
+            .await?;
+        let Command::DateTime(moment) = command else {
+            return Err(format!("{command:?}").into());
+        };
+        // Two moments are the same whatever a clock shows.
+        assert_eq!(moment, expected, "{given}");
+        assert_eq!(moment.offset(), expected.offset(), "{given}");
+    }
+    for wrong in [
+        json!("07:30"),
+        json!("2026-12-24 24:00"),
+        json!("2026-012-24 07:30"),
+        json!("2026-12-024 07:30"),
+        json!("2026-12-24 07:30:00.a"),
+        json!("2026-12-24 07:30.5"),
+        json!("2026-12-24 07:30+1:00"),
+        json!("2026-12-24 07:30 soon"),
+        json!("2026-12-24 07:30+25:00"),
+        json!("2026-12-24 07:30Zulu"),
+        json!("tomorrow 07:30"),
+        json!(1_798_094_400),
+    ] {
+        let said = reminder
+            .refuses("set_value", &json!({ "datetime": wrong }))
+            .await?;
+        let why = "a date and a time like `2026-12-24 07:30` for `datetime`";
+        assert!(said.contains(why), "{wrong}: {said}");
     }
     Ok(())
 }

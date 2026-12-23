@@ -6,12 +6,11 @@
 //! it looks like. A call without one that fits is an error. Home Assistant can
 //! keep a code for a lock and add it by itself; this home keeps none.
 
-use super::{Choose, Kind, Service};
+use super::{Choose, Kind, Service, is_like};
 use crate::command::{Code, Lock};
 use crate::feature::lock::OPEN;
 use crate::service::{Entity, Field, Fields};
 use crate::{Command, ControlError};
-use regex::Regex;
 use serde_json::Value;
 
 pub const LOCK: Kind = Kind {
@@ -54,12 +53,11 @@ fn fits(device: &Entity, code: &str) -> Result<(), ControlError> {
     let Some(format) = format.and_then(Value::as_str) else {
         return Ok(());
     };
-    // `re.match` of Python: from the beginning on, and not to the end.
-    let why = match Regex::new(&format!("^(?:{format})")) {
-        Ok(known) if known.is_match(code) => return Ok(()),
-        Ok(_) => format!("the device needs a `code` of the form `{format}`"),
-        Err(_) => "the `code_format` of the device cannot be read, so nobody can tell whether \
-                   the code fits"
+    let why = match is_like(format, code) {
+        Some(true) => return Ok(()),
+        Some(false) => format!("the device needs a `code` of the form `{format}`"),
+        None => "the `code_format` of the device cannot be read, so nobody can tell whether the \
+                 code fits"
             .to_owned(),
     };
     Err(ControlError::Unsuitable(why))

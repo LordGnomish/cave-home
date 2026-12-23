@@ -3,8 +3,8 @@
 //! adapter would say about a lamp and do for it.
 
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Context, Control, ControlError, DeviceInfo, Event, EventOrigin,
-    HassError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Clock, Command, Context, Control, ControlError, DeviceInfo, Event,
+    EventOrigin, HassError, Home, HomeConfig, NewEntity,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -126,8 +126,13 @@ pub struct OneDevice {
 impl OneDevice {
     /// The device is a `domain`.
     pub fn new(domain: &str) -> Result<Self, TestError> {
+        Self::by(Clock::system(), domain)
+    }
+
+    /// The same in a home that goes by `clock`.
+    pub fn by(clock: Clock, domain: &str) -> Result<Self, TestError> {
         let scratch = Scratch::new()?;
-        let home = scratch.home()?;
+        let home = Home::prepare(scratch.config())?.with_clock(clock).start();
         let (control, asked) = notes();
         let id = home.add_entity(entity(domain, "1", "Thing"), control)?;
         Ok(Self {

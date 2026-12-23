@@ -3,6 +3,7 @@
 //! for somebody who does not read.
 
 use parking_lot::Mutex;
+use socket2::SockRef;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::io;
@@ -103,7 +104,12 @@ pub struct Patient {
 }
 
 impl Patient {
-    pub const fn new(stream: TcpStream, patience: Duration) -> Self {
+    /// Whoever does not answer for `silence` is gone: a phone that has left the
+    /// Wi-Fi says nothing, and the system would take bytes for it for a long
+    /// time.
+    pub fn new(stream: TcpStream, patience: Duration, silence: Duration) -> Self {
+        // Where the system cannot do that, it finds out later.
+        let _ = SockRef::from(&stream).set_tcp_user_timeout(Some(silence));
         Self {
             stream,
             patience,
@@ -168,6 +174,20 @@ mod tests {
         drop((second, third, again));
         assert_eq!(seats.taken(), 0);
         assert!(seats.taken.lock().is_empty());
+    }
+
+    /// The system counts from the first byte that is not confirmed, and that is a
+    /// keepalive at the latest.
+    #[tokio::test]
+    async fn who_does_not_answer_is_not_waited_for() -> io::Result<()> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let _phone = TcpStream::connect(listener.local_addr()?).await?;
+        let (stream, _) = listener.accept().await?;
+        let silence = Duration::from_secs(45);
+        let patient = Patient::new(stream, Duration::from_secs(15), silence);
+        let set = SockRef::from(&patient.stream).tcp_user_timeout()?;
+        assert_eq!(set, Some(silence));
+        Ok(())
     }
 
     #[test]

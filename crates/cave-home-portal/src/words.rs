@@ -247,7 +247,7 @@ pub const BACK: Words = Words {
     tr: "Evinle yeniden bağlantı kuruldu.",
 };
 
-/// A button did nothing, and the home did not say why.
+/// A button or a sign-in did nothing, and the home did not say why.
 pub const FAILED: Words = Words {
     en: "That did not work. Wait a moment and try again.",
     de: "Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal.",
@@ -279,11 +279,29 @@ pub const WRONG_ENTRY: Words = Words {
     tr: "Şifre doğru değil. Kontrol et ve yeniden dene.",
 };
 
+/// Behind [`WRONG_ENTRY`], when the next try has to wait.
+pub const SLOW_ENTRY: Words = Words {
+    en: "The next try can take a few seconds.",
+    de: "Der nächste Versuch kann ein paar Sekunden dauern.",
+    tr: "Bir sonraki deneme birkaç saniye sürebilir.",
+};
+
 /// Too many others are signing in at the same moment.
 pub const LATER_ENTRY: Words = Words {
     en: "Others are signing in right now. Wait a moment and try again.",
     de: "Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal.",
     tr: "Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene.",
+};
+
+/// The browser has not sent back the cookie it got with the page. If it is told
+/// to keep none, another one is what helps whoever does not know that.
+pub const NO_COOKIE_ENTRY: Words = Words {
+    en: "That did not work. Try again. If it happens again, open this page in another app, or \
+         on another phone or computer.",
+    de: "Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese \
+         Seite mit einer anderen App oder auf einem anderen Handy oder Computer.",
+    tr: "Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir \
+         telefonda veya bilgisayarda aç.",
 };
 
 // ---- when something went wrong ----------------------------------------------
@@ -402,7 +420,9 @@ pub const ALL: &[Words] = &[
     STANDS_STILL,
     SIGN_IN,
     WRONG_ENTRY,
+    SLOW_ENTRY,
     LATER_ENTRY,
+    NO_COOKIE_ENTRY,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,
