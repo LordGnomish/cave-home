@@ -437,8 +437,9 @@ cave-home server — start your home as a server node
   This is `cave-home run` under the name for people who know clusters;
   `cave-home serve` is one more name for it. It starts the apiserver, on the
   port of your home itself, the control plane, the parts of a worker node
-  and, unless the role is ml, the port for your devices. What the apiserver
-  holds is not written to disk yet: it is gone when the program ends.
+  and, unless the role is ml, the port for your devices. Only a hub has the
+  page of your home. What the apiserver holds is not written to disk yet: it
+  is gone when the program ends.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}"
@@ -459,7 +460,8 @@ cave-home agent — start the parts of a worker node
 cave-home etcd — start a server node without the port for your devices
 
   It is not a datastore of its own yet: it starts what `cave-home server`
-  starts, without the port for your devices.
+  starts, without the port for your devices, without your rules and
+  without the page of your home.
 
   Options:
 {NAME}{OWN_PORT}
@@ -479,13 +481,17 @@ cave-home run — start your home
 
   This keeps your home running until you press Ctrl-C: leave it running.
 
-  Your devices can connect to your home and reach one another through it.
-  They need the name and the password in the file device-sign-in.txt: the
-  first start puts it in the data folder.
+  Your family opens the page of your home on a phone, a tablet or a
+  computer. Your home says where it is when it has started. The name and the
+  password for it are in the file portal-sign-in.txt.
+
+  Lamps, plugs and switches with Tasmota appear on the page as soon as they
+  connect to your home. The name and the password for them are in the file
+  device-sign-in.txt. The first start puts both files in the data folder.
 
   Your home follows the rules you write for it: `cave-home help
-  check-automations` says in which file. No device takes part in them yet.
-  Cameras, voice control and the dashboard are not ready yet.
+  check-automations` says in which file. Cameras and voice control are not
+  ready yet.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
@@ -547,8 +553,8 @@ cave-home node — work with the parts of your home
 cave-home backup [folder] — save a copy of your home's settings and history
 
   Not ready yet: for now this command only says so, and makes no copy.
-  Until then you can copy the data folder of your home yourself: the
-  sign-in for your devices is in it.
+  Until then you can copy the data folder of your home yourself: both
+  sign-ins are in it.
 "
         .to_string(),
         Some("restore") => "\

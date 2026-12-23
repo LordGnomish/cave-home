@@ -4,8 +4,8 @@
 //! A person writes them in [`FILE_NAME`] in the data folder, in the format of
 //! Home Assistant that [`cave_home_automation::rules`] reads. [`follow`] has
 //! the running home do what they say, once at every start: what changes in
-//! the file counts from the next start on. [`check`] reads a file in the same
-//! way without a home.
+//! the file counts from the next start on. [`rest`] ends that before the home
+//! stops. [`check`] reads a file in the same way without a home.
 //!
 //! # A mistake in the file
 //!
@@ -213,6 +213,18 @@ fn before<L: FnMut(&str)>(home: &Home, copy: &Path, log: &mut L) -> String {
         }
     }
     "no rules".to_owned()
+}
+
+/// Have `home` follow no rule any more, because it is about to stop.
+///
+/// What is heard of its devices from now on comes from the stop, and is no
+/// reason to switch anything. What a rule has begun goes on until the home
+/// stops.
+pub fn rest(home: &Home) {
+    let automations = home.automations();
+    for rule in automations.list() {
+        let _ = automations.remove(&rule.config.id);
+    }
 }
 
 /// What `cave-home check-automations` says about the file at `path`.

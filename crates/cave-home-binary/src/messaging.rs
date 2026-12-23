@@ -8,9 +8,9 @@
 //! yet.
 //!
 //! This is [`Component::Broker`](crate::Component::Broker) of the bring-up
-//! plan ([`crate::bootstrap`]). [`crate::server`] starts it after the
-//! control plane and stops it before. The home core, which is to speak to the
-//! devices, starts after it and stops before it.
+//! plan ([`crate::bootstrap`]). It starts after the control plane and stops
+//! before it. Whatever speaks to the devices starts after it and stops before
+//! it, and does that as a client inside this process ([`Messaging::client`]).
 //!
 //! When there is no room for another device at the moment, it waits and goes
 //! on by itself ([`Server`], "What ends a listener"). The log does not mention
@@ -20,7 +20,7 @@
 use crate::sign_in::{SignIn, USER_NAME};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
-use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::{LocalClient, Server};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -62,6 +62,16 @@ impl Messaging {
             serving,
             ended: None,
         }
+    }
+
+    /// A client for the part of the program that is called `name`. It needs no
+    /// sign-in.
+    ///
+    /// # Errors
+    /// Another part has this name.
+    pub(crate) async fn client(&self, name: &str) -> io::Result<LocalClient> {
+        let client = self.server.local_client(name).await;
+        client.map_err(io::Error::other)
     }
 
     /// Wait until the listening socket cannot be used any more. As long as it

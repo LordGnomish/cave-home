@@ -20,17 +20,18 @@
 //! 5. serves the full read **and** write path ([`crate::apirest`]) — including
 //!    over TLS / mutual TLS when the `tls` feature is built and a
 //!    [`crate::tls::TlsConfig`] is supplied;
-//! 6. on a hub, starts device messaging ([`crate::messaging`]) after them, in
-//!    this process, on a port of its own, and then the home core
-//!    ([`cave_home_hub`]), which follows the rules of the household
-//!    ([`crate::automations`]);
-//! 7. on a shutdown signal, stops the home core, disconnects the devices, then
-//!    drains the listener and winds the components down in reverse dependency
-//!    order, one at a time, without losing the store.
+//! 6. on a hub, starts what the household has after them, in this process
+//!    (`household`): device messaging ([`crate::messaging`]) on a port of its
+//!    own, the home core ([`cave_home_hub`]), the devices with Tasmota
+//!    ([`cave_home_devices`]), the rules ([`crate::automations`]), and the page
+//!    of the home ([`cave_home_portal_server`]) on another port;
+//! 7. on a shutdown signal, stops that the other way round, then drains the
+//!    listener and winds the components down in reverse dependency order, one at
+//!    a time, without losing the store.
 //!
 //! In between it keeps running: an error of `accept` that passes, a single
 //! connection's or that there is no room for another one at the moment, stops
-//! neither port.
+//! none of its ports.
 //!
 //! Honesty boundary: the per-core *live-state* reconcile wiring of every
 //! decision core is still being filled in incrementally. What runs here is real:
@@ -55,6 +56,7 @@ use cave_home_orchestration::role::NodeIntent;
 use crate::accept::Arrivals;
 use crate::cli::ServeRole;
 use crate::config::Config;
+pub use crate::household::PageConfig;
 use crate::household::{PreparedHousehold, take_folder};
 use crate::log::log_line;
 use crate::messaging::MessagingConfig;
@@ -85,6 +87,12 @@ pub struct RuntimeConfig {
     /// automations of the household; `None` for a node that has none. It
     /// follows the rules in [`crate::automations::FILE_NAME`] in its folder.
     pub home_core: Option<HomeConfig>,
+    /// Whether devices with Tasmota that connect to this node become a part of
+    /// its home. That takes device messaging and a home core.
+    pub tasmota: bool,
+    /// The page of the home on this node, on an address and a port of its own;
+    /// `None` for a node that shows none. It takes a home core.
+    pub page: Option<PageConfig>,
     /// TLS material for the apiserver listener (`tls` feature). `Some` serves
     /// over HTTPS — and mutual TLS when a client CA is configured; `None` (the
     /// default) serves plain HTTP, exactly as before.
@@ -94,8 +102,8 @@ pub struct RuntimeConfig {
 
 impl RuntimeConfig {
     /// A server-role config for the home's own port at 127.0.0.1:6443, where
-    /// the default settings have it too, without device messaging and without
-    /// a home core.
+    /// the default settings have it too, without anything for the household: no
+    /// device messaging, no home core, no page.
     #[must_use]
     pub fn server(node: LocalNode) -> Self {
         Self {
@@ -106,6 +114,8 @@ impl RuntimeConfig {
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
             home_core: None,
+            tasmota: false,
+            page: None,
             #[cfg(feature = "tls")]
             tls: None,
         }
@@ -117,7 +127,11 @@ impl RuntimeConfig {
     /// [`Component::Broker`](crate::Component::Broker), which by default are
     /// those of a hub and of its secondary, and to no other node. In the same
     /// way the home core runs on a `server` whose features contain
-    /// [`Component::Core`](crate::Component::Core).
+    /// [`Component::Core`](crate::Component::Core). With
+    /// [`Component::Integrations`](crate::Component::Integrations) next to these
+    /// two the devices are a part of the home, and with
+    /// [`Component::Portal`](crate::Component::Portal) next to the home core it
+    /// has a page: by default on a hub.
     #[must_use]
     pub fn for_role(role: ServeRole, cfg: &Config) -> Self {
         let intent = match role {
@@ -134,6 +148,8 @@ impl RuntimeConfig {
             other => other.to_string(),
         };
         let runs = |part| role == ServeRole::Server && cfg.components.contains(&part);
+        let has_devices = runs(crate::Component::Broker);
+        let has_a_home = runs(crate::Component::Core);
         let data_dir = PathBuf::from(&cfg.data_dir);
         Self {
             intent,
@@ -143,12 +159,18 @@ impl RuntimeConfig {
             // A snappy reconcile cadence so a freshly-applied pod is scheduled
             // and run within a second or two rather than up to a tick later.
             reconcile_interval: Duration::from_secs(1),
-            device_messaging: runs(crate::Component::Broker).then(|| MessagingConfig {
+            device_messaging: has_devices.then(|| MessagingConfig {
                 bind_addr: cfg.device_addr.clone(),
                 bind_port: cfg.device_port,
                 data_dir: data_dir.clone(),
             }),
-            home_core: runs(crate::Component::Core).then_some(HomeConfig { data_dir }),
+            tasmota: has_devices && has_a_home && runs(crate::Component::Integrations),
+            page: (has_a_home && runs(crate::Component::Portal)).then(|| PageConfig {
+                bind_addr: cfg.portal_addr.clone(),
+                bind_port: cfg.portal_port,
+                data_dir: data_dir.clone(),
+            }),
+            home_core: has_a_home.then_some(HomeConfig { data_dir }),
             // TLS is opt-in via config (a follow-up CLI flag will populate
             // this); the default boot serves plain HTTP exactly as before.
             #[cfg(feature = "tls")]
@@ -222,15 +244,14 @@ pub fn planned_order(
 /// Whether a home starts `part` yet, as far as the household can tell.
 ///
 /// The home foundation is the control plane ([`planned_order`]), device
-/// messaging is [`crate::messaging`], and the home core
-/// ([`RuntimeConfig::home_core`]) follows the rules of the household. Nothing
-/// of the others runs so far.
+/// messaging is [`crate::messaging`], the home core
+/// ([`RuntimeConfig::home_core`]) follows the rules of the household, its
+/// devices are those with Tasmota so far, and the Portal is the page of the
+/// home. There are no cameras and no voice control yet.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
-    matches!(
-        part,
-        crate::Component::Orchestration | crate::Component::Broker | crate::Component::Core
-    )
+    use crate::Component::{Broker, Core, Integrations, Orchestration, Portal};
+    matches!(part, Orchestration | Broker | Core | Integrations | Portal)
 }
 
 /// Run the full node until `shutdown` resolves, then wind down in reverse order.
@@ -274,6 +295,9 @@ pub struct Listeners {
     /// [`RuntimeConfig::device_messaging`] says. A node without device
     /// messaging closes a listener it is given.
     pub devices: Option<TcpListener>,
+    /// The port of the page of the home, in the same way as
+    /// [`RuntimeConfig::page`] says.
+    pub page: Option<TcpListener>,
 }
 
 /// Run the full node on an already-bound listener until `shutdown` resolves.
@@ -297,39 +321,42 @@ where
     let listeners = Listeners {
         own: listener,
         devices: None,
+        page: None,
     };
     run_until_on_listeners(cfg, listeners, shutdown).await
 }
 
-/// [`run_until_on_listener`] with a listener for the household's devices too.
+/// [`run_until_on_listener`] with listeners for the household's devices and for
+/// the page of the home too.
 ///
 /// The data folder is taken for this program first
 /// ([`DataFolder`](cave_home_hub::DataFolder)), and is free again when
 /// everything has stopped.
 ///
-/// Device messaging needs its port and the sign-in, and the home core what it
-/// knows about the home, before anything of the home starts, so that a home
-/// does not run in part. Device messaging then starts after the control
-/// plane's components and the home core after device messaging, and they are
-/// stopped the other way round: first the home core, then the devices are
-/// disconnected, while the apiserver still answers. Should the listening
-/// socket for the devices turn out to be unusable while the home runs, the
-/// home stops in the same order and returns the error. If that is the socket
-/// of the apiserver, the home core is stopped, the devices are disconnected
-/// and the error is returned.
+/// Every port and every file it needs is seen to before anything of the home
+/// starts, so that a home does not run in part. After the control plane's
+/// components start device messaging, the home core, its devices, the rules and
+/// the page, and they are stopped the other way round: first the page, with an
+/// answer for whoever has pressed a button, then the rules, the devices of the
+/// home and the home core, and at last the devices are disconnected, while the
+/// apiserver still answers. Should one of the listening sockets turn out to be
+/// unusable while the home runs, everything stops in the same order and the
+/// error is returned.
 ///
-/// The rules of the household are read when the home core runs. Whatever is
-/// wrong with them, the home starts ([`crate::automations::follow`]).
+/// Whatever is wrong with the rules of the household, the home starts
+/// ([`crate::automations::follow`]).
 ///
 /// Other errors of `accept` stop nothing: neither one of a single connection
 /// nor that there is no room for another one at the moment.
 ///
 /// # Errors
-/// Another home runs with the data folder; the port for the devices is taken, or
-/// their sign-in cannot be used ([`crate::sign_in::SignInError`]); the home core
-/// cannot start, or could not save everything when it stopped
+/// Another home runs with the data folder; the port for the devices or that of
+/// the page is taken; the sign-in for the devices or for the family cannot be
+/// used ([`crate::sign_in::SignInError`],
+/// [`PortalError`](cave_home_portal_server::PortalError)); the home core cannot
+/// start, or could not save everything when it stopped
 /// ([`HomeError`](cave_home_hub::HomeError)); the error of `accept` that says
-/// that one of the two listening sockets cannot be used.
+/// that one of the listening sockets cannot be used.
 pub async fn run_until_on_listeners<S>(
     cfg: RuntimeConfig,
     listeners: Listeners,
@@ -360,10 +387,11 @@ where
     let Listeners {
         own: listener,
         devices,
+        page,
     } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices).await?;
+    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -409,7 +437,7 @@ where
     }
 
     // What the household has comes after the control plane.
-    let household = household.start(started);
+    let household = household.start(started).await;
 
     // When the caller's future resolves, the household's part stops, and only
     // then the flag flips. `serving` is dropped when the apiserver ends for a
@@ -1289,6 +1317,8 @@ mod tests {
             reconcile_interval: Duration::from_millis(20),
             device_messaging: None,
             home_core: None,
+            tasmota: false,
+            page: None,
             #[cfg(feature = "tls")]
             tls: None,
         };
