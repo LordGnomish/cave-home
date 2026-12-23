@@ -39,6 +39,7 @@ rand        = "0.8"
 sha2        = "0.10"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
+tracing     = "0.1"
 
 [dev-dependencies]
 hex         = "0.4"

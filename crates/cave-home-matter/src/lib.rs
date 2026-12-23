@@ -45,6 +45,7 @@ pub mod error;
 pub mod fabric;
 pub mod group_key;
 pub mod identity;
+pub mod link;
 mod mac;
 pub mod message;
 mod num;

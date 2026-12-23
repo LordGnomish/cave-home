@@ -37,21 +37,15 @@ struct Network {
 }
 
 impl Network {
-    async fn before(device: SocketAddr, mut rule: Rule) -> TestResult<Self> {
+    async fn between(hub: SocketAddr, device: SocketAddr, mut rule: Rule) -> TestResult<Self> {
         let socket = UdpSocket::bind(LOCAL).await?;
         let address = socket.local_addr()?;
         let passed = Arc::new(Mutex::new(0));
         let count = passed.clone();
         let running = tokio::spawn(async move {
-            let mut hub = None;
             let mut bytes = [0; 2048];
             while let Ok((length, from)) = socket.recv_from(&mut bytes).await {
-                let to = if from == device {
-                    hub
-                } else {
-                    hub = Some(from);
-                    Some(device)
-                };
+                let to = if from == device { hub } else { device };
                 let number = {
                     let mut count = count.lock();
                     *count += 1;
@@ -63,9 +57,7 @@ impl Network {
                     Fate::ArrivesTwice => 2,
                 };
                 for _ in 0..times {
-                    if let Some(to) = to {
-                        let _ = socket.send_to(&bytes[..length], to).await;
-                    }
+                    let _ = socket.send_to(&bytes[..length], to).await;
                 }
             }
         });
@@ -114,7 +106,7 @@ struct Pair {
 async fn pair(rule: Rule) -> TestResult<Pair> {
     let (hub, reports) = Link::open(LOCAL.parse()?).await?;
     let (device, calls) = Link::open(LOCAL.parse()?).await?;
-    let network = Network::before(device.address()?, rule).await?;
+    let network = Network::between(hub.address()?, device.address()?, rule).await?;
     let (one, other) = (hub.reserve()?, device.reserve()?);
     let new = |peer_session, own_node, peer_node, is_initiator, address| NewSession {
         keys: keys(),
@@ -165,7 +157,10 @@ async fn a_question_has_an_answer() -> TestResult {
     let device = answers(pair.calls);
     for number in 0..20 {
         let question = number.to_string();
-        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+        assert_eq!(
+            ask(&pair.hub, &question).await?,
+            format!("{question}!").as_bytes()
+        );
     }
     let last = pair.hub.exchange()?;
     last.send(PROTOCOL, 1, b"end".to_vec()).await?;
@@ -173,17 +168,25 @@ async fn a_question_has_an_answer() -> TestResult {
     Ok(())
 }
 
-/// Every second message is lost, whoever has sent it.
+/// Many messages are lost, whoever has sent them. Which ones follows no rhythm,
+/// or both sides could send in time with it.
 #[tokio::test]
 async fn what_is_lost_is_sent_again_and_arrives_once() -> TestResult {
     let pair = pair(Box::new(|number, _| {
-        if number % 2 == 1 { Fate::IsLost } else { Fate::Arrives }
+        if [1, 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31].contains(&number) {
+            Fate::IsLost
+        } else {
+            Fate::Arrives
+        }
     }))
     .await?;
     let device = answers(pair.calls);
     for number in 0..5 {
         let question = number.to_string();
-        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+        assert_eq!(
+            ask(&pair.hub, &question).await?,
+            format!("{question}!").as_bytes()
+        );
     }
     let last = pair.hub.exchange()?;
     last.send(PROTOCOL, 1, b"end".to_vec()).await?;
@@ -197,7 +200,10 @@ async fn what_arrives_twice_counts_once() -> TestResult {
     let device = answers(pair.calls);
     for number in 0..10 {
         let question = number.to_string();
-        assert_eq!(ask(&pair.hub, &question).await?, format!("{question}!").as_bytes());
+        assert_eq!(
+            ask(&pair.hub, &question).await?,
+            format!("{question}!").as_bytes()
+        );
     }
     let last = pair.hub.exchange()?;
     last.send(PROTOCOL, 1, b"end".to_vec()).await?;
@@ -226,9 +232,8 @@ async fn nobody_calls_for_ever() -> TestResult {
 async fn a_message_without_an_answer_is_confirmed() -> TestResult {
     let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
     let hub = pair.hub.clone();
-    let sent = tokio::spawn(async move {
-        hub.exchange()?.send(PROTOCOL, 1, b"note".to_vec()).await
-    });
+    let sent =
+        tokio::spawn(async move { hub.exchange()?.send(PROTOCOL, 1, b"note".to_vec()).await });
     let mut call = timeout(SOON, pair.calls.recv()).await?.ok_or("no call")?;
     assert_eq!(call.receive(SOON).await?.body, b"note");
     timeout(SOON, sent).await???;
@@ -241,7 +246,9 @@ async fn the_device_can_begin_as_well() -> TestResult {
     let mut pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
     let device = pair.device.clone();
     let told = tokio::spawn(async move { ask(&device, "news").await });
-    let mut report = timeout(SOON, pair.reports.recv()).await?.ok_or("no report")?;
+    let mut report = timeout(SOON, pair.reports.recv())
+        .await?
+        .ok_or("no report")?;
     assert_eq!(report.session_id(), Some(pair.hub.id()));
     assert_eq!(report.receive(SOON).await?.body, b"news");
     report.send(PROTOCOL, 1, b"thanks".to_vec()).await?;
@@ -259,7 +266,9 @@ async fn a_device_with_another_address_is_followed() -> TestResult {
     pair.device.moves_to(hub_address);
     let device = pair.device.clone();
     let told = tokio::spawn(async move { ask(&device, "news").await });
-    let mut report = timeout(SOON, pair.reports.recv()).await?.ok_or("no report")?;
+    let mut report = timeout(SOON, pair.reports.recv())
+        .await?
+        .ok_or("no report")?;
     report.receive(SOON).await?;
     assert_ne!(pair.hub.address().ok_or("no session")?, before);
     report.send(PROTOCOL, 1, b"thanks".to_vec()).await?;
@@ -271,7 +280,7 @@ async fn a_device_with_another_address_is_followed() -> TestResult {
 async fn a_closed_session_takes_and_gives_nothing() -> TestResult {
     let pair = pair(Box::new(|_, _| Fate::Arrives)).await?;
     let mut waiting = pair.device.exchange()?;
-    pair.hub.close();
+    pair.hub.close().await;
     assert!(pair.hub.exchange().is_err());
     assert!(!pair.hub.is_open());
     // The other side is told, and whoever waits there does not any longer.
