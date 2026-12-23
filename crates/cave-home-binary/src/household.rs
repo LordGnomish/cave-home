@@ -24,6 +24,7 @@ use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
+use cave_home_hue::home::{HueConfig, HueDevices, Language, StoredError};
 use cave_home_portal_server::{DeviceAccess, Log, Portal, PortalConfig, PreparedPortal};
 use std::future::Future;
 use std::io;
@@ -64,8 +65,7 @@ pub struct PreparedHousehold {
     devices: Option<Devices>,
     /// The home core, and the folder with the rules.
     home: Option<(PreparedHome, PathBuf)>,
-    /// Whether devices with Tasmota are a part of the home.
-    tasmota: bool,
+    connected_devices: bool,
     page: Option<Page>,
 }
 
@@ -130,7 +130,7 @@ impl PreparedHousehold {
             page: page.transpose()?,
             devices,
             home,
-            tasmota: cfg.tasmota,
+            connected_devices: cfg.connected_devices,
         })
     }
 
@@ -140,13 +140,14 @@ impl PreparedHousehold {
         let Self {
             devices,
             home,
-            tasmota,
+            connected_devices,
             page,
         } = self;
         let mut household = Household {
             messaging: devices.map(Devices::start),
             home: None,
             tasmota: Ok(None),
+            hue: None,
             page: None,
         };
         let Some((home, folder)) = home else {
@@ -154,8 +155,11 @@ impl PreparedHousehold {
         };
         let home = household.home.insert(start_home(home));
         started(home);
-        if let (true, Some(messaging)) = (tasmota, &household.messaging) {
-            household.tasmota = start_tasmota(messaging, home).await.map(Some);
+        if connected_devices {
+            if let Some(messaging) = &household.messaging {
+                household.tasmota = start_tasmota(messaging, home).await.map(Some);
+            }
+            household.hue = start_hue(&folder, home);
         }
         automations::follow(home, &folder, log_line);
         household.page = page.map(|page| page.start(home));
@@ -287,12 +291,37 @@ async fn start_tasmota(messaging: &Messaging, home: &Home) -> io::Result<Tasmota
     tasmota.map_err(io::Error::other)
 }
 
+/// Have what belongs to the Hue bridge be a part of `home`, if somebody has
+/// paired one: then there is a file about it in `folder`. The home does not wait
+/// for the bridge, nor for somebody who mends the file.
+fn start_hue(folder: &Path, home: &Home) -> Option<HueDevices> {
+    let config = HueConfig {
+        data_dir: folder.to_owned(),
+        // The home has no setting for its language yet.
+        language: Language::English,
+    };
+    match HueDevices::start(&config, home) {
+        Ok(hue) => {
+            log_line("your home connects to your Hue bridge");
+            Some(hue)
+        }
+        Err(StoredError::NotPaired) => None,
+        Err(error) => {
+            log_line(&format!(
+                "your home starts without your Hue bridge: {error}"
+            ));
+            None
+        }
+    }
+}
+
 /// A household that runs.
 pub struct Household {
     messaging: Option<Messaging>,
     home: Option<Home>,
     /// An error is the end of the start: see [`run_until`](Self::run_until).
     tasmota: io::Result<Option<Tasmota>>,
+    hue: Option<HueDevices>,
     page: Option<Portal>,
 }
 
@@ -311,6 +340,7 @@ impl Household {
             mut messaging,
             home,
             tasmota,
+            hue,
             page,
         } = self;
         let (close, closing) = oneshot::channel::<()>();
@@ -338,6 +368,9 @@ impl Household {
         };
         if let Some(home) = &home {
             automations::rest(home);
+        }
+        if let Some(hue) = hue {
+            hue.stop().await;
         }
         if let Some(tasmota) = tasmota {
             tasmota.stop().await;

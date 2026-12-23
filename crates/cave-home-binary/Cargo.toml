@@ -53,8 +53,10 @@ cave-home-mqtt                = { path = "../cave-home-mqtt", features = ["runti
 # and the automations (ADR-035).
 cave-home-hub                 = { path = "../cave-home-hub" }
 
-# The devices of the household in the running home, Tasmota so far.
+# The devices of the household in the running home: those with Tasmota, and what
+# belongs to a Hue bridge.
 cave-home-devices             = { path = "../cave-home-devices" }
+cave-home-hue                 = { path = "../cave-home-hue" }
 
 # The reader for the rules in the file of the household (`rules`), and what
 # they are made of. The data of their actions are JSON values.

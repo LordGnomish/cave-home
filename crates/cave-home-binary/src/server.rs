@@ -22,9 +22,9 @@
 //!    [`crate::tls::TlsConfig`] is supplied;
 //! 6. on a hub, starts what the household has after them, in this process
 //!    (`household`): device messaging ([`crate::messaging`]) on a port of its
-//!    own, the home core ([`cave_home_hub`]), the devices with Tasmota
-//!    ([`cave_home_devices`]), the rules ([`crate::automations`]), and the page
-//!    of the home ([`cave_home_portal_server`]) on another port;
+//!    own, the home core ([`cave_home_hub`]), its devices ([`cave_home_devices`],
+//!    [`cave_home_hue`]), the rules ([`crate::automations`]), and the page of the
+//!    home ([`cave_home_portal_server`]) on another port;
 //! 7. on a shutdown signal, stops that the other way round, then drains the
 //!    listener and winds the components down in reverse dependency order, one at
 //!    a time, without losing the store.
@@ -87,9 +87,10 @@ pub struct RuntimeConfig {
     /// automations of the household; `None` for a node that has none. It
     /// follows the rules in [`crate::automations::FILE_NAME`] in its folder.
     pub home_core: Option<HomeConfig>,
-    /// Whether devices with Tasmota that connect to this node become a part of
-    /// its home. That takes device messaging and a home core.
-    pub tasmota: bool,
+    /// Whether the devices of the household are a part of the home on this node:
+    /// those with Tasmota that connect to it, and what belongs to the Hue bridge
+    /// that was paired, if there is one. That takes a home core.
+    pub connected_devices: bool,
     /// The page of the home on this node, on an address and a port of its own;
     /// `None` for a node that shows none. It takes a home core.
     pub page: Option<PageConfig>,
@@ -114,7 +115,7 @@ impl RuntimeConfig {
             reconcile_interval: Duration::from_secs(1),
             device_messaging: None,
             home_core: None,
-            tasmota: false,
+            connected_devices: false,
             page: None,
             #[cfg(feature = "tls")]
             tls: None,
@@ -128,10 +129,10 @@ impl RuntimeConfig {
     /// those of a hub and of its secondary, and to no other node. In the same
     /// way the home core runs on a `server` whose features contain
     /// [`Component::Core`](crate::Component::Core). With
-    /// [`Component::Integrations`](crate::Component::Integrations) next to these
-    /// two the devices are a part of the home, and with
-    /// [`Component::Portal`](crate::Component::Portal) next to the home core it
-    /// has a page: by default on a hub.
+    /// [`Component::Integrations`](crate::Component::Integrations) next to it the
+    /// devices are a part of the home, and with
+    /// [`Component::Portal`](crate::Component::Portal) it has a page: by default
+    /// on a hub.
     #[must_use]
     pub fn for_role(role: ServeRole, cfg: &Config) -> Self {
         let intent = match role {
@@ -148,7 +149,6 @@ impl RuntimeConfig {
             other => other.to_string(),
         };
         let runs = |part| role == ServeRole::Server && cfg.components.contains(&part);
-        let has_devices = runs(crate::Component::Broker);
         let has_a_home = runs(crate::Component::Core);
         let data_dir = PathBuf::from(&cfg.data_dir);
         Self {
@@ -159,12 +159,12 @@ impl RuntimeConfig {
             // A snappy reconcile cadence so a freshly-applied pod is scheduled
             // and run within a second or two rather than up to a tick later.
             reconcile_interval: Duration::from_secs(1),
-            device_messaging: has_devices.then(|| MessagingConfig {
+            device_messaging: runs(crate::Component::Broker).then(|| MessagingConfig {
                 bind_addr: cfg.device_addr.clone(),
                 bind_port: cfg.device_port,
                 data_dir: data_dir.clone(),
             }),
-            tasmota: has_devices && has_a_home && runs(crate::Component::Integrations),
+            connected_devices: has_a_home && runs(crate::Component::Integrations),
             page: (has_a_home && runs(crate::Component::Portal)).then(|| PageConfig {
                 bind_addr: cfg.portal_addr.clone(),
                 bind_port: cfg.portal_port,
@@ -246,8 +246,8 @@ pub fn planned_order(
 /// The home foundation is the control plane ([`planned_order`]), device
 /// messaging is [`crate::messaging`], the home core
 /// ([`RuntimeConfig::home_core`]) follows the rules of the household, its
-/// devices are those with Tasmota so far, and the Portal is the page of the
-/// home. There are no cameras and no voice control yet.
+/// devices are those with Tasmota and of a Hue bridge so far, and the Portal is
+/// the page of the home. There are no cameras and no voice control yet.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
     use crate::Component::{Broker, Core, Integrations, Orchestration, Portal};
@@ -1320,7 +1320,7 @@ mod tests {
             reconcile_interval: Duration::from_millis(20),
             device_messaging: None,
             home_core: None,
-            tasmota: false,
+            connected_devices: false,
             page: None,
             #[cfg(feature = "tls")]
             tls: None,
