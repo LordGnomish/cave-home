@@ -2,9 +2,9 @@
 //! What a device is: the one place that leads from a service, a description
 //! or a USB id to a kind of device, its name, its model and its ids.
 //!
-//! By what each one is known is taken from Home Assistant
-//! (Apache-2.0), in the version that `parity.manifest.toml` names: `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the
-//! `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
+//! By what each one is known is taken from Home Assistant (Apache-2.0), in the
+//! version that `parity.manifest.toml` names:
+//! `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
 //! `apple_tv`, `homekit_controller`, `unifi` and `zha`. For free@home it is
 //! the integration of Adam Kingsley (MIT). The keys of Matter are in its core
 //! specification, 4.3.

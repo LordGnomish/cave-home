@@ -9,6 +9,8 @@
 [crate]
 name             = "cave-home-finder"
 upstream_repo    = "none"
+# By which versions it goes, the newest ones on 2026-12-23. They stand only here.
+upstream_release = "home-assistant/core 2026.12.3, unifi-discovery 1.5.0, xknx 4.1.1, local-abbfreeathome-hass 1.21.0"
 port_method      = "first-party"
 upstream_license = "n/a"
 adr              = "ADR-002, ADR-007, ADR-035"
@@ -17,10 +19,10 @@ spec_sources     = [
     "RFC 6762 — 5.2, 5.4, 6, 7.1, 7.2, 7.3, 10.1, 10.2, 11, 17, 18",
     "RFC 6763 — 4 (instances), 6 (TXT records)",
     "UPnP Device Architecture 1.1 — 1 (discovery), 2.3 (description)",
-    "KNX standard 3/8/2 (KNXnet/IP core) — 7.6; xknx 4.1.1 (MIT) for the layout of the answer",
-    "unifi-discovery 1.5.0 (Apache-2.0) — the messages of UniFi devices, which their maker has not published",
-    "home-assistant/core 2026.12.3 (Apache-2.0) — homeassistant/generated/{zeroconf,ssdp,usb}.py; components/{hue,wled,esphome,shelly,sonos,cast,apple_tv,homekit_controller,unifi,thread}/config_flow.py and discovery.py",
-    "local-abbfreeathome-hass 1.21.0 (MIT) — the name a free@home system announces",
+    "KNX standard 3/8/2 (KNXnet/IP core) — 7.6; xknx (MIT) for the layout of the answer",
+    "unifi-discovery (Apache-2.0) — the messages of UniFi devices, which their maker has not published",
+    "home-assistant/core (Apache-2.0) — homeassistant/generated/{zeroconf,ssdp,usb}.py; components/{hue,wled,esphome,shelly,sonos,cast,apple_tv,homekit_controller,unifi,thread}/config_flow.py and discovery.py",
+    "local-abbfreeathome-hass (MIT) — the name a free@home system announces",
     "Matter core specification — 4.3 (discovery)",
 ]
 ported_at        = "2026-12-23"

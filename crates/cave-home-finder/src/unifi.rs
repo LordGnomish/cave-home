@@ -3,8 +3,8 @@
 //!
 //! Ubiquiti has not published how its devices find each other. The messages
 //! are those of `unifi-discovery` (Apache-2.0), which Home Assistant uses, in the
-//! version that `parity.manifest.toml` names: a head with version, command and length, then fields with a
-//! type, a length and a value.
+//! version that `parity.manifest.toml` names: a head with version, command and
+//! length, then fields with a type, a length and a value.
 
 use crate::sighting::mac_of;
 use crate::text::{clean, hex_of};
