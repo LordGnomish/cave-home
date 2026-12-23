@@ -76,7 +76,7 @@ pub enum Accepted {
     ForSubscribers,
     /// There is no such client, and the message goes to nobody (5.0 §3.4.2.1,
     /// Reason Code 0x10). A device a command is meant for is not connected
-    /// then. A message that is to be retained has been stored all the same.
+    /// then. A message that is to be retained is kept all the same.
     NoSubscribers,
 }
 
@@ -327,6 +327,13 @@ impl Publisher {
     /// broker that is configured without retained messages
     /// ([`BrokerConfig`](crate::broker::BrokerConfig)) keeps nothing.
     ///
+    /// The broker keeps only so many
+    /// ([`Server::with_max_retained_messages`](super::Server::with_max_retained_messages)).
+    /// When it has no room for this one, the message is published all the same,
+    /// and is not there for whoever subscribes later. What is returned does not
+    /// say so; the metrics and the log do. The topics that have a message
+    /// already go on as before.
+    ///
     /// # Errors
     /// Those of [`Self::publish`].
     pub async fn publish_retained(
@@ -384,18 +391,19 @@ const fn packet_size(topic: usize, payload: usize, qos: QoS) -> usize {
 }
 
 impl State {
-    /// Register a client inside the process whose mailbox takes messages up
-    /// to `limit` bytes of memory.
+    /// Register a client inside the process, with a mailbox as `limits` say. It
+    /// may be the first one of all to publish something that is retained.
     fn connect_local(
         &mut self,
         name: &str,
-        limit: usize,
+        limits: Limits,
     ) -> Result<(Registration, Mailbox), LocalClientError> {
+        self.broker.set_retained_limits(limits.retained);
         let client_id = self
             .broker
             .connect_local(name)
             .ok_or(LocalClientError::NameInUse)?;
-        let (slot, mailbox) = mailbox(limit);
+        let (slot, mailbox) = mailbox(limits.max_queued_bytes);
         let registration = self.register(client_id, Destination::Mailbox(slot), KeepAlive(None));
         Ok((registration, mailbox))
     }
@@ -464,7 +472,7 @@ impl Hub {
             if *self.stopping.borrow() {
                 return Err(LocalClientError::Closed);
             }
-            state.connect_local(name, limits.max_queued_bytes)
+            state.connect_local(name, limits)
         })?;
         Ok(LocalClient {
             publisher: Publisher {

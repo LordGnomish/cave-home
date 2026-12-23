@@ -59,11 +59,11 @@ mod ws;
 
 use crate::broker::{Action, Broker};
 pub use crate::limits::{
-    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_STORED_BYTES,
-    DEFAULT_MAX_STORED_SESSIONS, DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES,
-    DEFAULT_MAX_WAITING_MESSAGES,
+    DEFAULT_MAX_IN_FLIGHT, DEFAULT_MAX_PROPERTIES, DEFAULT_MAX_RETAINED_BYTES,
+    DEFAULT_MAX_RETAINED_MESSAGES, DEFAULT_MAX_STORED_BYTES, DEFAULT_MAX_STORED_SESSIONS,
+    DEFAULT_MAX_TOPIC_FILTERS, DEFAULT_MAX_WAITING_BYTES, DEFAULT_MAX_WAITING_MESSAGES,
 };
-use crate::limits::{DecodeLimits, SessionLimits};
+use crate::limits::{DecodeLimits, RetainedLimits, SessionLimits};
 use crate::v5::codec::decode_v5_within;
 use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5};
 use crate::v5::property::Property;
@@ -297,6 +297,7 @@ impl State {
     ) -> Option<Registration> {
         let keep_alive = KeepAlive::of(connect.keep_alive_secs);
         self.broker.set_session_limits(limits.of_sessions());
+        self.broker.set_retained_limits(limits.retained);
         let actions = self.broker.connect(connect);
 
         // The CONNACK tells whether the broker accepted the CONNECT, and
@@ -617,10 +618,14 @@ impl Hub {
         let due = state.broker.next_due().map(Instant::from_std);
         self.due
             .send_if_modified(|before| std::mem::replace(before, due) != due);
-        let full = state.broker.take_full_sessions();
+        let full_sessions = state.broker.take_full_sessions();
+        let full_retained = state.broker.take_full_retained();
         drop(state);
-        for client_id in full {
+        for client_id in full_sessions {
             log::session_is_full(&client_id);
+        }
+        if let Some(client_id) = full_retained {
+            log::no_room_for_retained(&client_id);
         }
         result
     }
@@ -1002,6 +1007,9 @@ struct Limits {
     /// [`Server::with_max_stored_sessions`] and
     /// [`Server::with_max_stored_bytes`].
     sessions: SessionLimits,
+    /// [`Server::with_max_retained_messages`] and
+    /// [`Server::with_max_retained_bytes`].
+    retained: RetainedLimits,
 }
 
 impl Limits {
@@ -1013,6 +1021,7 @@ impl Limits {
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
         sessions: SessionLimits::DEFAULT,
+        retained: RetainedLimits::DEFAULT,
     };
 
     /// What the broker is to keep in its sessions. What is under way to a
@@ -1135,12 +1144,18 @@ impl Limits {
 ///
 /// # The log
 ///
-/// The server writes one thing to the log, as a warning and with [`tracing`]:
-/// that more messages wait for a client than its session keeps
-/// ([`with_max_waiting_messages`](Self::with_max_waiting_messages)). It says so
-/// once each time a session gets there, and not for every message. The line
-/// names the client identifier, escaped and cut off after 64 characters, and
-/// neither a topic nor a payload nor a user name.
+/// The server writes two things to the log, as warnings and with [`tracing`]:
+///
+/// * that more messages wait for a client than its session keeps
+///   ([`with_max_waiting_messages`](Self::with_max_waiting_messages)), once each
+///   time a session gets there;
+/// * that there is no room for another retained message
+///   ([`with_max_retained_messages`](Self::with_max_retained_messages)), once,
+///   and again when half of the room has been free in between.
+///
+/// It does not say so for every message. A line names the client identifier,
+/// escaped and cut off after 64 characters, and neither a topic nor a payload nor
+/// a user name.
 ///
 /// # The program's own clients
 ///
@@ -1156,15 +1171,18 @@ impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
     /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
     /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
-    /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions of `broker`
-    /// ([`Broker::set_session_limits`]), which are [`DEFAULT_MAX_IN_FLIGHT`],
-    /// [`DEFAULT_MAX_WAITING_MESSAGES`], [`DEFAULT_MAX_WAITING_BYTES`],
-    /// [`DEFAULT_MAX_STORED_SESSIONS`] and [`DEFAULT_MAX_STORED_BYTES`] unless
-    /// it has been given others.
+    /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions and on retained
+    /// messages of `broker` ([`Broker::set_session_limits`],
+    /// [`Broker::set_retained_limits`]). Unless it has been given others these
+    /// are [`DEFAULT_MAX_IN_FLIGHT`], [`DEFAULT_MAX_WAITING_MESSAGES`],
+    /// [`DEFAULT_MAX_WAITING_BYTES`], [`DEFAULT_MAX_STORED_SESSIONS`],
+    /// [`DEFAULT_MAX_STORED_BYTES`], [`DEFAULT_MAX_RETAINED_MESSAGES`] and
+    /// [`DEFAULT_MAX_RETAINED_BYTES`].
     #[must_use]
     pub fn new(broker: Broker) -> Self {
         let limits = Limits {
             sessions: broker.session_limits(),
+            retained: broker.retained_limits(),
             ..Limits::DEFAULT
         };
         Self {
@@ -1556,6 +1574,73 @@ impl Server {
     #[must_use]
     pub const fn max_stored_bytes(&self) -> usize {
         self.limits.sessions.max_stored_bytes
+    }
+
+    /// Set how many retained messages are kept at most, and so how many topics
+    /// have one; the default is [`DEFAULT_MAX_RETAINED_MESSAGES`], which gives
+    /// the reason for the number. Call it before the listeners are started and
+    /// before the first [`local_client`](Self::local_client) is made.
+    ///
+    /// A retained message is kept for whoever subscribes to its topic later (5.0
+    /// and 3.1.1 §3.3.1.3), until there is another one on that topic. There is a
+    /// second limit, on the memory of all of them
+    /// ([`Self::with_max_retained_bytes`]). When either is reached,
+    ///
+    /// * a message on a topic that has none goes to those who are subscribed,
+    ///   and is not kept;
+    /// * the topics that have one go on as before, and a message without a
+    ///   payload removes one and makes room.
+    ///
+    /// So a device that thinks up new topics without end does not cost the others
+    /// their last word. The publisher is answered as for any other message. The
+    /// metrics count the messages that are not kept
+    /// ([`BrokerMetrics::retained_dropped`](crate::metrics::BrokerMetrics::retained_dropped)),
+    /// and the log has a line ([`Server`](Self#the-log)).
+    ///
+    /// Whoever subscribes to everything is sent every message that is kept.
+    /// Where more is kept than by default, more has to be able to wait for a
+    /// client, too ([`Self::with_max_waiting_messages`],
+    /// [`Self::with_max_waiting_bytes`], [`Self::with_max_queued_bytes`]).
+    ///
+    /// With 0 nothing is kept.
+    #[must_use]
+    pub const fn with_max_retained_messages(mut self, count: usize) -> Self {
+        self.limits.retained.max_messages = count;
+        self
+    }
+
+    /// How many retained messages are kept at most
+    /// ([`Self::with_max_retained_messages`]).
+    #[must_use]
+    pub const fn max_retained_messages(&self) -> usize {
+        self.limits.retained.max_messages
+    }
+
+    /// Set how much memory the retained messages take at most, in bytes; the
+    /// default is [`DEFAULT_MAX_RETAINED_BYTES`], which gives the reason for the
+    /// number. Call it before the listeners are started and before the first
+    /// [`local_client`](Self::local_client) is made. What happens at the limit
+    /// is said at [`Self::with_max_retained_messages`].
+    ///
+    /// Messages are counted as they are while they wait for a client
+    /// ([`Self::with_max_waiting_bytes`]). A sixteenth of the memory is for
+    /// messages on topics that have one already, which change their length. One
+    /// that is so much longer than the last that it does not fit is not kept;
+    /// then there is none for its topic, because the one before it is not the
+    /// last one any more.
+    ///
+    /// With 0 nothing is kept.
+    #[must_use]
+    pub const fn with_max_retained_bytes(mut self, bytes: usize) -> Self {
+        self.limits.retained.max_bytes = bytes;
+        self
+    }
+
+    /// How much memory the retained messages take at most
+    /// ([`Self::with_max_retained_bytes`]).
+    #[must_use]
+    pub const fn max_retained_bytes(&self) -> usize {
+        self.limits.retained.max_bytes
     }
 
     /// Make a client of the broker inside this process, under the name

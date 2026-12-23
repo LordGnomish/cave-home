@@ -130,7 +130,8 @@ fn memory_under_way(message: &PublishV5) -> usize {
 }
 
 /// The place of a message that waits, in the same way.
-const PLACE_WAITING: usize = Backlog::<Waiting>::PLACE + Backlog::<Waiting>::PLACE_EXPIRING;
+pub(super) const PLACE_WAITING: usize =
+    Backlog::<Waiting>::PLACE + Backlog::<Waiting>::PLACE_EXPIRING;
 
 /// The memory `message` takes while it waits, in bytes. Its topic is there
 /// twice.

@@ -1,6 +1,6 @@
 //! How much of what repeats the decoders take in one control packet
-//! ([`DecodeLimits`]), and how much the broker keeps in its sessions
-//! ([`SessionLimits`]).
+//! ([`DecodeLimits`]), and how much the broker keeps: in its sessions
+//! ([`SessionLimits`]), and of retained messages ([`RetainedLimits`]).
 //!
 //! # One control packet
 //!
@@ -28,6 +28,15 @@
 //! its session to be kept while it is away. Both standards leave the limits to
 //! the server: "The storage capabilities of Client and Server implementations
 //! will of course have limits in terms of capacity" (5.0 §4.1.1, 3.1.1 §4.1).
+//!
+//! # The retained messages
+//!
+//! The last message of a topic, if it was to be retained, belongs to no session
+//! (5.0 §4.1, 3.1.1 §3.1.2.4) and does not go with one. It is kept for whoever
+//! subscribes to the topic later (5.0 and 3.1.1 §3.3.1.3), and how many topics
+//! there are is up to everybody who publishes. The standards set no limit here
+//! either. What happens at the limit of this implementation is in
+//! [`broker::retain`](crate::broker::retain).
 
 /// The most properties in one property block unless set otherwise: 256.
 ///
@@ -174,6 +183,49 @@ impl SessionLimits {
 }
 
 impl Default for SessionLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// How many retained messages are kept unless set otherwise: 10 000.
+///
+/// As many as wait for one client ([`DEFAULT_MAX_WAITING_MESSAGES`]), so that one
+/// that subscribes to everything can be sent all of them. They are the last
+/// messages of two hundred devices with fifty topics each.
+pub const DEFAULT_MAX_RETAINED_MESSAGES: usize = DEFAULT_MAX_WAITING_MESSAGES;
+
+/// How much memory the retained messages may take unless set otherwise: 16 MiB.
+///
+/// As much as waits for one client ([`DEFAULT_MAX_WAITING_BYTES`]) and as the
+/// listeners queue for one connection, for the same reason. Two hundred devices
+/// have 80 kilobytes each: the states of all of them take little, and there is
+/// room for the last picture of a camera.
+pub const DEFAULT_MAX_RETAINED_BYTES: usize = DEFAULT_MAX_WAITING_BYTES;
+
+/// How many retained messages the broker keeps at most
+/// ([`Broker::set_retained_limits`](crate::broker::Broker::set_retained_limits)).
+/// What happens at the limit is in [`broker::retain`](crate::broker::retain).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetainedLimits {
+    /// The most messages, and so the most topics that have one. With 0 none is
+    /// kept.
+    pub max_messages: usize,
+    /// The most memory they take together, in bytes: their topic names,
+    /// payloads and properties, and what is needed to keep them. A sixteenth of
+    /// it is for messages on topics that have one already.
+    pub max_bytes: usize,
+}
+
+impl RetainedLimits {
+    /// The limits of a broker that has not been given others.
+    pub const DEFAULT: Self = Self {
+        max_messages: DEFAULT_MAX_RETAINED_MESSAGES,
+        max_bytes: DEFAULT_MAX_RETAINED_BYTES,
+    };
+}
+
+impl Default for RetainedLimits {
     fn default() -> Self {
         Self::DEFAULT
     }

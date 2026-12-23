@@ -21,6 +21,17 @@ pub(super) fn session_is_full(client_id: &str) {
     );
 }
 
+/// A message of `client_id` was the first one not to be retained because there
+/// is no room for more
+/// ([`Broker::take_full_retained`](crate::broker::Broker::take_full_retained)).
+pub(super) fn no_room_for_retained(client_id: &str) {
+    tracing::warn!(
+        client = %Client(client_id),
+        "too many retained messages are kept: there was no room for one of this client, \
+         and there is none for new topics until others are removed"
+    );
+}
+
 /// A client identifier as it is written. It can be any text a client has
 /// thought of, so it is escaped, which keeps it on its line, and cut off.
 struct Client<'a>(&'a str);

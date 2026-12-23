@@ -14,6 +14,9 @@
 use bytes::Bytes;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Action, Broker, BrokerConfig};
+use cave_home_mqtt::limits::{
+    DEFAULT_MAX_RETAINED_BYTES, DEFAULT_MAX_RETAINED_MESSAGES, RetainedLimits, SessionLimits,
+};
 use cave_home_mqtt::packet::QoS::{self, AtLeastOnce, AtMostOnce, ExactlyOnce};
 use cave_home_mqtt::v5::packet::{
     ConnectV5, PacketV5, PubAckV5, PubCompV5, PubRecV5, PublishV5, RetainHandling, SubscribeV5,
@@ -196,6 +199,82 @@ fn ten_thousand_topics_have_a_retained_message_and_no_more() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn how_many_are_kept_can_be_set() -> TestResult {
+    assert_eq!(DEFAULT_MAX_RETAINED_MESSAGES, MESSAGES);
+    assert_eq!(DEFAULT_MAX_RETAINED_BYTES, 16 * MIB);
+    // As many as wait for one client, which is therefore sent all of them.
+    let of_a_client = SessionLimits::DEFAULT;
+    assert_eq!(of_a_client.max_waiting_messages, MESSAGES);
+    assert_eq!(of_a_client.max_waiting_bytes, 16 * MIB);
+
+    let default = RetainedLimits::DEFAULT;
+    assert_eq!(Home::new().broker.retained_limits(), default);
+    // Each of these messages counts as 552 bytes, twice 33 for the topic name
+    // and 65 for the payload.
+    let one = 552 + 2 * 33 + 65;
+    let messages = |max_messages| RetainedLimits {
+        max_messages,
+        ..default
+    };
+    // One of sixteen parts is not for messages on new topics.
+    let bytes = |max_bytes| RetainedLimits {
+        max_bytes,
+        ..default
+    };
+    for (limits, kept) in [
+        (messages(3), 3),
+        (messages(1), 1),
+        (messages(0), 0),
+        (bytes(16 * one), 15),
+        // The sixteenth part is rounded down.
+        (bytes(16 * one - 1), 15),
+        (bytes(16 * one - 2), 14),
+        (bytes(1), 0),
+        (bytes(0), 0),
+    ] {
+        let mut home = Home::new();
+        home.broker.set_retained_limits(limits);
+        assert_eq!(home.broker.retained_limits(), limits);
+        for topic in 'a'..='z' {
+            home.say(&topic.to_string(), "1")?;
+        }
+        let topics: String = home.kept("#").into_keys().collect();
+        assert_eq!(topics, "abcdefghijklmnopqrstuvwxyz"[..kept], "{limits:?}");
+        let dropped = home.broker.metrics().retained_dropped;
+        assert_eq!(dropped, 26 - kept as u64, "{limits:?}");
+    }
+    Ok(())
+}
+
+/// Until there is another message on its topic, which has to fit.
+#[test]
+fn what_is_kept_already_stays_when_less_is_to_be_kept() -> TestResult {
+    let mut home = Home::new();
+    for topic in ["a", "b", "c"] {
+        home.say(topic, "1")?;
+    }
+    home.broker.set_retained_limits(RetainedLimits {
+        max_messages: 2,
+        ..RetainedLimits::DEFAULT
+    });
+    home.say("a", "2")?;
+    home.say("d", "2")?;
+    let kept: Vec<_> = home.kept("#").into_iter().collect();
+    let kept: Vec<_> = kept
+        .iter()
+        .map(|(topic, last)| (&**topic, &**last))
+        .collect();
+    assert_eq!(kept, [("a", &b"2"[..]), ("b", b"1"), ("c", b"1")]);
+    home.broker.set_retained_limits(RetainedLimits {
+        max_bytes: 0,
+        ..RetainedLimits::DEFAULT
+    });
+    home.say("a", "3")?;
+    assert!(home.kept("#").into_keys().eq(["b", "c"]));
+    Ok(())
+}
+
 /// The publisher is not told: it would take its message for one that went to
 /// nobody. The Reason Codes are those of any other message (5.0 §3.4.2.1).
 #[test]
@@ -251,6 +330,47 @@ fn a_will_is_kept_only_where_there_is_room() -> TestResult {
         let said = home.kept_on(topic);
         assert_eq!(said.is_some_and(|said| said == "gone"), kept, "{topic}");
     }
+    Ok(())
+}
+
+/// Whoever keeps a log is told once, and not for every message.
+#[test]
+fn the_first_client_that_finds_no_room_is_named() -> TestResult {
+    const HALF: usize = 5;
+    let mut home = Home::new();
+    home.broker.set_retained_limits(RetainedLimits {
+        max_messages: 2 * HALF,
+        ..RetainedLimits::DEFAULT
+    });
+    let hub = Some(HUB.to_owned());
+    for round in 1..=2 {
+        for number in 0..2 * HALF {
+            home.say(&format!("state/{number}"), "on")?;
+        }
+        assert_eq!(home.broker.take_full_retained(), None);
+        // The sensor finds no room, and then the hub.
+        home.broker.connect(connect("sensor"));
+        let publish = PacketV5::Publish(message("new/0", AtMostOnce, "on"));
+        home.broker.handle("sensor", publish);
+        home.say("new/1", "on")?;
+        let first = home.broker.take_full_retained();
+        assert_eq!(first.as_deref(), Some("sensor"), "round {round}");
+        // From then on nobody, although there is a place now and then.
+        for number in 0..2 * HALF {
+            home.say("state/0", "")?;
+            home.say(&format!("new/{number}"), "on")?;
+            home.say(&format!("newer/{number}"), "on")?;
+            home.say(&format!("new/{number}"), "")?;
+            home.say("state/0", "on")?;
+        }
+        assert_eq!(home.broker.take_full_retained(), None, "round {round}");
+        // Until half of the room has been free.
+        for number in 0..HALF {
+            home.say(&format!("state/{number}"), "")?;
+        }
+    }
+    home.fill()?;
+    assert_eq!(home.broker.take_full_retained(), hub);
     Ok(())
 }
 

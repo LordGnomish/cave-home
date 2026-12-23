@@ -26,7 +26,7 @@ use crate::broker::outgoing::{Intake, Outgoing};
 use crate::broker::retain::{RetainedMessage, RetainedStore};
 use crate::broker::session::Session;
 use crate::broker::topic::{topic_matches, valid_topic_filter, valid_topic_name};
-use crate::limits::SessionLimits;
+use crate::limits::{RetainedLimits, SessionLimits};
 use crate::metrics::BrokerMetrics;
 use crate::packet::QoS;
 use crate::v5::packet::{
@@ -98,6 +98,8 @@ pub struct Broker {
     now: Option<Instant>,
     /// [`Self::take_full_sessions`].
     full: BTreeSet<String>,
+    /// [`Self::take_full_retained`].
+    full_retained: Option<String>,
     wills: HashMap<String, Will>,
     next_auto: u64,
     metrics: BrokerMetrics,
@@ -116,6 +118,7 @@ impl Broker {
             away: Away::default(),
             now: None,
             full: BTreeSet::new(),
+            full_retained: None,
             wills: HashMap::new(),
             next_auto: 0,
             metrics: BrokerMetrics::default(),
@@ -152,6 +155,29 @@ impl Broker {
     /// [metrics](BrokerMetrics::deliveries_dropped).
     pub fn take_full_sessions(&mut self) -> BTreeSet<String> {
         std::mem::take(&mut self.full)
+    }
+
+    /// Set how many retained messages are kept at most, and how much memory of
+    /// them; without this call it is [`RetainedLimits::DEFAULT`]. What happens
+    /// at the limit is in [`retain`].
+    pub const fn set_retained_limits(&mut self, limits: RetainedLimits) {
+        self.retained.set_limits(limits);
+    }
+
+    /// How many retained messages are kept at most
+    /// ([`Self::set_retained_limits`]).
+    #[must_use]
+    pub const fn retained_limits(&self) -> RetainedLimits {
+        self.retained.limits()
+    }
+
+    /// The client identifier of the client whose message was the first one not
+    /// to be retained because there was no room, for whoever keeps a log. It is
+    /// named once, and not again until half of the room has been free and a
+    /// message finds none anew. Every such message is counted in the
+    /// [metrics](BrokerMetrics::retained_dropped).
+    pub const fn take_full_retained(&mut self) -> Option<String> {
+        self.full_retained.take()
     }
 
     #[must_use]
@@ -830,13 +856,7 @@ impl Broker {
     /// Send actions.
     fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
         if p.retain && self.config.retain_available {
-            let message = RetainedMessage {
-                payload: p.payload.clone(),
-                qos: p.qos,
-                properties: p.properties.clone(),
-            };
-            let expires = self.expiry_of(&p.properties);
-            self.retained.apply_until(&p.topic, message, expires);
+            self.retain(client_id, p);
         }
         self.route_publish(
             Some(client_id),
@@ -846,6 +866,27 @@ impl Broker {
             &p.properties,
             p.retain,
         )
+    }
+
+    /// Make the message `p` of the client `client_id` the retained one of its
+    /// topic (§3.3.1.3). If there is no room for it, it is published all the
+    /// same, and answered like any other. A PUBACK can say 0x97, Quota exceeded
+    /// (§3.4.2.1), but that is a refusal, and the publisher would take its
+    /// message for one that has reached nobody.
+    fn retain(&mut self, client_id: &str, p: &PublishV5) {
+        let message = RetainedMessage {
+            payload: p.payload.clone(),
+            qos: p.qos,
+            properties: p.properties.clone(),
+        };
+        let expires = self.expiry_of(&p.properties);
+        let was_full = self.retained.is_full();
+        if !self.retained.apply_until(&p.topic, message, expires) {
+            self.metrics.on_retained_dropped();
+            if !was_full {
+                self.full_retained = Some(client_id.to_owned());
+            }
+        }
     }
 
     fn on_publish(&mut self, client_id: &str, p: &PublishV5) -> Vec<Action> {
