@@ -60,6 +60,7 @@ pub mod label;
 pub mod machine;
 pub mod map;
 pub mod state;
+pub mod valetudo;
 
 pub use battery::{Battery, BatteryError, ChargeDirection, DEFAULT_RETURN_THRESHOLD};
 pub use error::ErrorCode;
