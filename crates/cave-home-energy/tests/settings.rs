@@ -33,6 +33,8 @@ fn house() -> Result<(TestHome, Settings, Arc<Notes>), TestError> {
     let places = settings.places();
     let options = vec!["sun".to_owned(), "fast".to_owned()];
     places.put("number.limit", Allowed::Between(0.0, 100.0), notes.clone());
+    let percent = Allowed::Whole(0.0, 100.0);
+    places.put("number.percent", percent, notes.clone());
     places.put("select.mode", Allowed::OneOf(options), notes.clone());
     Ok((home, settings, notes))
 }
@@ -70,6 +72,11 @@ async fn what_cannot_be_is_told_before_anybody_is_asked() -> TestResult {
             "test.set_value",
             json!({ "entity_id": "number.limit", "value": 101 }),
             "number.limit takes 0 to 100, and not 101",
+        ),
+        (
+            "test.set_value",
+            json!({ "entity_id": "number.percent", "value": 62.5 }),
+            "number.percent takes a number without a fraction, and not 62.5",
         ),
         (
             "test.set_value",
