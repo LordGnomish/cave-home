@@ -2,8 +2,8 @@
 //! `input_select`: one of several texts.
 
 use super::{
-    Data, Done, Form, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, given, needed,
-    nothing, only,
+    Data, Done, Form, Helper, Kind, Saved, UNKNOWN, attributes, data, given, needed, nothing,
+    service,
 };
 use crate::value;
 use crate::when::Now;
@@ -39,56 +39,29 @@ pub const KIND: Kind = Kind {
         },
     },
     services: &[
-        Service {
-            name: "select_option",
-            check: |given| {
-                only(given, &["option"])?;
-                let option = needed(given, "option", "a text", value::text)?;
-                Ok(data([("option", json!(option))]))
-            },
-            answers: false,
-        },
-        Service {
-            name: "select_first",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "select_last",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "select_next",
-            check: cycle,
-            answers: false,
-        },
-        Service {
-            name: "select_previous",
-            check: cycle,
-            answers: false,
-        },
-        Service {
-            name: "set_options",
-            check: |given| {
-                only(given, &["options"])?;
-                let options = needed(given, "options", "a list of texts", |value| {
-                    let options: Option<Vec<String>> = match value {
-                        Value::Array(options) => options.iter().map(value::text).collect(),
-                        one => value::text(one).map(|one| vec![one]),
-                    };
-                    options.filter(|options| !options.is_empty())
-                })?;
-                Ok(data([("options", json!(options))]))
-            },
-            answers: false,
-        },
+        service!("select_option", ["option"], |given| {
+            let option = needed(given, "option", "a text", value::text)?;
+            Ok(data([("option", json!(option))]))
+        }),
+        service!("select_first", [], nothing),
+        service!("select_last", [], nothing),
+        service!("select_next", ["cycle"], cycle),
+        service!("select_previous", ["cycle"], cycle),
+        service!("set_options", ["options"], |given| {
+            let options = needed(given, "options", "a list of texts", |value| {
+                let options: Option<Vec<String>> = match value {
+                    Value::Array(options) => options.iter().map(value::text).collect(),
+                    one => value::text(one).map(|one| vec![one]),
+                };
+                options.filter(|options| !options.is_empty())
+            })?;
+            Ok(data([("options", json!(options))]))
+        }),
     ],
 };
 
 /// Whether the first option follows the last one.
 fn cycle(data: &Data) -> Result<Data, String> {
-    only(data, &["cycle"])?;
     let cycle = given(data, "cycle", "`true` or `false`", Value::as_bool)?.unwrap_or(true);
     Ok(super::data([("cycle", json!(cycle))]))
 }

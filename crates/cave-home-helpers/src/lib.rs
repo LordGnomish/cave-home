@@ -61,7 +61,8 @@
 //! | `script` | `turn_on`, `turn_off`, `toggle`, and one with the name of each script |
 //!
 //! Each of them is an entity of the home with the id that stands in the file,
-//! `timer.bathroom_fan` say. A call names entities or rooms, or `all`.
+//! `timer.bathroom_fan` say. A call names entities or rooms, or `all`;
+//! the home finds out whom it is for ([`cave_home_hub::service`]).
 //!
 //! # What they are worth
 //!
@@ -84,7 +85,6 @@
 //! - A script takes no values yet, and has no answer.
 
 mod acting;
-mod calls;
 #[cfg(test)]
 mod compared;
 mod config;

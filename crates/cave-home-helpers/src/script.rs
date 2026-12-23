@@ -8,7 +8,7 @@
 
 use crate::config::{Thing, named};
 use crate::kinds::{
-    Act, Data, Done, Form, Helper, Kind, Saved, Service, Settings as Any, data, given, only,
+    Act, Data, Done, Form, Helper, Kind, Saved, Settings as Any, data, given, service,
 };
 use crate::problem::Findings;
 use crate::reader::Block;
@@ -28,21 +28,9 @@ pub const KIND: Kind = Kind {
     domain: DOMAIN,
     form: Form::Own(read),
     services: &[
-        Service {
-            name: "turn_on",
-            check: variables,
-            answers: false,
-        },
-        Service {
-            name: "turn_off",
-            check: variables,
-            answers: false,
-        },
-        Service {
-            name: "toggle",
-            check: variables,
-            answers: false,
-        },
+        service!("turn_on", ["variables"], variables),
+        service!("turn_off", ["variables"], variables),
+        service!("toggle", ["variables"], variables),
     ],
 };
 
@@ -53,7 +41,6 @@ const TAKEN: [&str; 4] = ["reload", "toggle", "turn_off", "turn_on"];
 pub const BY_NAME: &str = "by_name";
 
 fn variables(given_data: &Data) -> Result<Data, String> {
-    only(given_data, &["variables"])?;
     let variables = given(given_data, "variables", "names with values", |value| {
         value.as_object().cloned()
     })?;

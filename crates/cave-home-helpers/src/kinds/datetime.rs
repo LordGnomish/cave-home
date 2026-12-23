@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_datetime`: a date, a time of day, or both.
 
-use super::{Data, Done, Form, Helper, Kind, Saved, Service, attributes, data, given, only};
+use super::{Data, Done, Form, Helper, Kind, Saved, attributes, data, given, service};
 use crate::value;
 use crate::when::{EPOCH, Now, clock, day};
 use serde_json::{Value, json};
@@ -54,10 +54,10 @@ pub const KIND: Kind = Kind {
             }))
         },
     },
-    services: &[Service {
-        name: "set_datetime",
-        check: |given_data| {
-            only(given_data, &["date", "time", "datetime", "timestamp"])?;
+    services: &[service!(
+        "set_datetime",
+        ["date", "time", "datetime", "timestamp"],
+        |given_data| {
             let text = |read: fn(&str) -> bool| {
                 move |value: &Value| value.as_str().filter(|text| read(text)).map(str::to_owned)
             };
@@ -94,9 +94,8 @@ pub const KIND: Kind = Kind {
                 .into_iter()
                 .filter_map(|(name, value)| Some((name, value?)));
             Ok(given.flat_map(|pair| data([pair])).collect())
-        },
-        answers: false,
-    }],
+        }
+    )],
 };
 
 /// Seconds since 1970.

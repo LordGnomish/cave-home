@@ -3,7 +3,6 @@
 //! they show after each step has to be what Home Assistant has shown
 //! (`tools/compare.py`).
 
-use crate::calls::{Targets, split};
 use crate::config::{Config, Text};
 use crate::kinds::{Done, Due, Helper, KINDS, Saved};
 use crate::reach::{self, Shown};
@@ -128,26 +127,31 @@ impl Played {
         if let Some(target) = step.get("for") {
             data.insert("entity_id".to_owned(), target.clone());
         }
-        let (targets, data) = split(&Value::Object(data))?;
-        let domain = match (&targets, domain) {
-            (Targets::Named { entities, .. }, "homeassistant") => {
-                entities[0].split('.').next().unwrap_or_default().to_owned()
-            }
-            _ => domain.to_owned(),
+        let ids = match data.remove("entity_id").ok_or("for nobody")? {
+            Value::Array(ids) => ids,
+            one => vec![one],
+        };
+        let is_meant = |id: &str| ids == [json!("all")] || ids.contains(&json!(id));
+        let first = ids[0].as_str().and_then(|id| id.split('.').next());
+        let domain = match domain {
+            "homeassistant" => first.unwrap_or_default(),
+            domain => domain,
         };
         let kind = KINDS.iter().find(|kind| kind.domain == domain);
         let mut services = kind.ok_or("no kind")?.services.iter();
         let service = services.find(|known| known.name == service);
         let service = service.ok_or("no service")?;
-        let data = (service.check)(&data)?;
-        let is_meant = |id: &String| match &targets {
-            Targets::All => id.starts_with(&format!("{domain}.")),
-            Targets::Named { entities, .. } => entities.contains(id),
-        };
-        let ids: Vec<String> = self
-            .units
+        // The home refuses this before anybody is asked.
+        if data
             .keys()
-            .filter(|id| is_meant(id))
+            .any(|name| !service.takes.contains(&name.as_str()))
+        {
+            return Err("an unknown field".to_owned());
+        }
+        let data = (service.check)(&data)?;
+        let ids = self.units.keys().filter(|id| is_meant(id));
+        let ids: Vec<String> = ids
+            .filter(|id| id.split('.').next() == Some(domain))
             .cloned()
             .collect();
         let mut answers = Map::new();

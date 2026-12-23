@@ -2,7 +2,7 @@
 //! `schedule`: a plan for the days of the week, which is on between the times
 //! that stand in it.
 
-use super::{Data, Done, Due, Form, Helper, Kind, Saved, Service, attributes, nothing};
+use super::{Data, Done, Due, Form, Helper, Kind, Saved, attributes, nothing, service};
 use crate::problem::Findings;
 use crate::reader::Block;
 use crate::value;
@@ -37,11 +37,7 @@ pub const KIND: Kind = Kind {
             (found.problems.len() == before).then_some(super::Settings::Schedule(Settings { days }))
         },
     },
-    services: &[Service {
-        name: "get_schedule",
-        check: nothing,
-        answers: true,
-    }],
+    services: &[service!("get_schedule", [], nothing, answers)],
 };
 
 fn read_day(block: &Block<'_>, day: &str, found: &mut Findings) -> Vec<Span> {

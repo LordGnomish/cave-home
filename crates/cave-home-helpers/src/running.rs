@@ -8,21 +8,20 @@
 //! the helper again.
 
 use crate::acting::Wait;
-use crate::calls::{Targets, split};
 use crate::config::{Config, Thing};
 use crate::kinds::{Data, Done, Due, Helper, KINDS, Kind, Service};
 use crate::memory::Memory;
 use crate::when::{Now, Zone};
 use crate::{HelpersError, acting, saving, scene, script};
-use cave_home_automation::HassResult;
 use cave_home_automation::SupportsResponse;
-use cave_home_automation::service::{ServiceCall, ServiceResponse, service_handler};
+use cave_home_automation::service::ServiceResponse;
+use cave_home_hub::service::{EntityService, ServiceHandle, Whom};
 use cave_home_hub::{
-    BoxFuture, Clock, Context, Event, EventOrigin, HassError, Home, NewEntity, Refused,
+    BoxFuture, Clock, Context, ControlError, Event, EventOrigin, Home, NewEntity, Refused,
 };
 use futures::future::join_all;
 use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
@@ -51,6 +50,8 @@ pub struct Helpers {
     running: Arc<Running>,
     /// Writes down what they are worth.
     keeper: AbortHandle,
+    /// They are offered for as long as these are there.
+    services: Mutex<Vec<ServiceHandle>>,
 }
 
 /// What the services and the timers share.
@@ -131,14 +132,24 @@ impl Helpers {
             numbers: AtomicU64::new(0),
         });
         running.load(config)?;
+        let mut services = Vec::new();
         for kind in &KINDS {
-            for service in kind.services {
-                running.offer(kind, service);
+            // Scenes are turned on by the home itself, also those of devices.
+            for service in kind
+                .services
+                .iter()
+                .filter(|_| kind.domain != scene::DOMAIN)
+            {
+                services.push(running.offer(kind, service)?);
             }
         }
-        running.offer_scenes();
+        services.push(running.offer_scenes()?);
         let keeper = tasks.spawn(saving::keep(memory, changed)).abort_handle();
-        Ok(Self { running, keeper })
+        Ok(Self {
+            running,
+            keeper,
+            services: Mutex::new(services),
+        })
     }
 
     /// Go on with `config`. What is in it as before goes on as if nothing had
@@ -185,14 +196,8 @@ impl Helpers {
     /// Nothing asks the helpers any more, and none of them waits.
     fn end(&self) {
         self.keeper.abort();
-        for kind in &KINDS {
-            for service in kind.services {
-                self.running
-                    .home
-                    .services()
-                    .remove(kind.domain, service.name);
-            }
-        }
+        let services = std::mem::take(&mut *self.services.lock());
+        drop(services);
         for service in acting::SERVICES {
             self.running.home.services().remove(scene::DOMAIN, service);
         }
@@ -292,7 +297,7 @@ impl Running {
         }
         if let Err(error) = self
             .home
-            .add_entity(entity(&thing, thing.shown_name()), None)
+            .add_entity(entity(&thing, thing.shown_name()), self.control(&thing))
         {
             tracing::error!(target: "cave_home_helpers", "{}: {error}", unit.id);
         }
@@ -335,17 +340,17 @@ impl Running {
 
     /// The id of `thing` in the home. A home makes the id of something new of
     /// its name; here it is the one that stands in the file.
-    fn entity_id(&self, thing: &Thing) -> Result<String, Refused> {
+    fn entity_id(self: &Arc<Self>, thing: &Thing) -> Result<String, Refused> {
         let id = format!("{}.{}", thing.domain, thing.object_id);
         let known = self.home.entities().get(&id);
         let is_known = known
             .is_some_and(|entry| entry.platform == thing.domain && entry.unique_id == thing.key);
         if !is_known {
             self.home
-                .add_entity(entity(thing, thing.object_id.clone()), None)?;
+                .add_entity(entity(thing, thing.object_id.clone()), self.control(thing))?;
         }
         self.home
-            .add_entity(entity(thing, thing.shown_name()), None)
+            .add_entity(entity(thing, thing.shown_name()), self.control(thing))
     }
 
     /// Tell the home what has become of `unit`. The turn is ours.
@@ -412,138 +417,98 @@ impl Running {
         });
     }
 
-    /// Register `service` with the home.
-    fn offer(self: &Arc<Self>, kind: &'static Kind, service: &'static Service) {
+    /// Offer `service` in the home, which finds out whom a call is for.
+    fn offer(
+        self: &Arc<Self>,
+        kind: &'static Kind,
+        service: &'static Service,
+    ) -> Result<ServiceHandle, HelpersError> {
+        let own = Whom::Platform {
+            platform: kind.domain,
+            domain: kind.domain,
+        };
+        let offered = EntityService::new(kind.domain, service.name, own, service.read)
+            .takes(service.takes)
+            .answers(if service.answers {
+                SupportsResponse::Only
+            } else {
+                SupportsResponse::None
+            });
         let running = Arc::downgrade(self);
-        let handler = service_handler(move |call| {
+        let offered = self.home.add_service(offered, move |asked, data| {
             let running = running.clone();
             async move {
                 let running = running.upgrade();
-                let running = running.ok_or_else(|| HassError::msg(Refused::Stopped))?;
-                running.answer(kind, service, &call).await
+                let running = running.ok_or_else(|| gone(&Refused::Stopped))?;
+                let unit = running.unit(kind.domain, &asked.entity.unique_id)?;
+                running
+                    .answer(&unit, service.name, &data, &asked.context)
+                    .await
             }
         });
-        let invalid = move |why: String| {
-            HassError::ServiceValidationError(format!("{}.{} {why}", kind.domain, service.name))
-        };
-        let response = if service.answers {
-            SupportsResponse::Only
-        } else {
-            SupportsResponse::None
-        };
-        self.home.services().register(
-            kind.domain,
-            service.name,
-            handler,
-            Some(Arc::new(move |data| {
-                let (_, rest) = split(data).map_err(invalid)?;
-                (service.check)(&rest).map_err(invalid)?;
-                Ok(data.clone())
-            })),
-            response,
-        );
+        // The names are none of the home, so this is the only error.
+        offered.map_err(|_| HelpersError::Stopped)
     }
 
-    /// Carry out a call of `service`, with what takes time.
-    async fn answer(
-        self: &Arc<Self>,
-        kind: &Kind,
-        service: &Service,
-        call: &ServiceCall,
-    ) -> HassResult<ServiceResponse> {
-        let mut waits = Vec::new();
-        let served = self.serve(kind, service, call, &mut waits);
-        let mut failed: Vec<String> = Vec::new();
-        for answer in join_all(waits).await {
-            failed.extend(answer.err().map(|error| error.to_string()));
-        }
-        let answer = served?;
-        if failed.is_empty() {
-            Ok(answer)
-        } else {
-            Err(HassError::Other(failed.join("; ")))
-        }
+    /// The helper of `domain` that is told by `key`.
+    pub fn unit(&self, domain: &str, key: &str) -> Result<Arc<Unit>, ControlError> {
+        let unit = self.units.lock().get(&format!("{domain}.{key}")).cloned();
+        unit.ok_or(ControlError::NotSupported)
     }
 
-    fn serve(
+    /// Have `unit` do `service`, with what takes time.
+    pub async fn answer(
         self: &Arc<Self>,
-        kind: &Kind,
-        service: &Service,
-        call: &ServiceCall,
-        waits: &mut Vec<Wait>,
-    ) -> HassResult<ServiceResponse> {
-        let (targets, data) = split(&call.data).map_err(HassError::msg)?;
-        let data = (service.check)(&data).map_err(HassError::msg)?;
-        let (mut answers, mut failed) = (Map::new(), Vec::new());
-        self.in_turn(|| {
-            for unit in self.meant(kind, service, &targets) {
-                let served = {
-                    let (mut helper, now) = (unit.helper.lock(), self.now());
-                    if kind.domain == script::DOMAIN {
-                        helper.serve_for(&call.context.id, service.name, &now)
-                    } else {
-                        helper.serve(service.name, &data, &now)
-                    }
-                };
-                match served {
-                    Ok(mut done) => {
-                        if let Some(answer) = done.answer.take() {
-                            answers.insert(unit.entity_id.clone(), answer);
-                        }
-                        if done.ends_caller {
-                            // The run that calls has ended, and does not get
-                            // beyond this.
-                            waits.push(Box::pin(async {
-                                tokio::task::yield_now().await;
-                                Ok(())
-                            }));
-                        }
-                        let act = done.act.take();
-                        self.tell(&unit, done, &call.context);
-                        waits.extend(act.and_then(|act| self.act(&unit, act, &call.context)));
-                    }
-                    Err(why) => failed.push(format!("{}: {why}", unit.entity_id)),
-                }
+        unit: &Arc<Unit>,
+        service: &str,
+        data: &Data,
+        context: &Context,
+    ) -> Result<ServiceResponse, ControlError> {
+        let served = self.in_turn(|| self.serve(unit, service, data, context));
+        let (answer, waits) = served
+            .map_err(|refused| gone(&refused))?
+            .map_err(ControlError::Unsuitable)?;
+        for waited in join_all(waits).await {
+            waited.map_err(|error| ControlError::Unsuitable(error.to_string()))?;
+        }
+        Ok(answer)
+    }
+
+    /// Have `unit` do `service` in its turn. Returns the answer, and what the
+    /// call waits for.
+    pub fn serve(
+        self: &Arc<Self>,
+        unit: &Arc<Unit>,
+        service: &str,
+        data: &Data,
+        context: &Context,
+    ) -> Result<(ServiceResponse, Vec<Wait>), String> {
+        let mut done = {
+            let (mut helper, now) = (unit.helper.lock(), self.now());
+            if unit.is_of(script::DOMAIN) {
+                helper.serve_for(&context.id, service, &now)?
+            } else {
+                helper.serve(service, data, &now)?
             }
-        })
-        .map_err(HassError::msg)?;
-        if failed.is_empty() {
-            Ok(service.answers.then_some(Value::Object(answers)))
-        } else {
-            Err(HassError::Other(failed.join("; ")))
+        };
+        let mut waits: Vec<Wait> = Vec::new();
+        if done.ends_caller {
+            // The run that calls has ended, and does not get beyond this.
+            waits.push(Box::pin(async {
+                tokio::task::yield_now().await;
+                Ok(())
+            }));
         }
+        let (answer, act) = (done.answer.take(), done.act.take());
+        self.tell(unit, done, context);
+        waits.extend(act.and_then(|act| self.act(unit, act, context)));
+        Ok((answer, waits))
     }
+}
 
-    /// The helpers of `kind` that a call is for. The log names those that are
-    /// not there.
-    fn meant(&self, kind: &Kind, service: &Service, targets: &Targets) -> Vec<Arc<Unit>> {
-        let is_kind = |unit: &Arc<Unit>| unit.is_of(kind.domain);
-        let units: Vec<Arc<Unit>> = self.all().into_iter().filter(is_kind).collect();
-        let Targets::Named { entities, rooms } = targets else {
-            return units;
-        };
-        let room_of = |unit: &Unit| self.home.entities().area_of(&unit.entity_id);
-        let is_meant = |unit: &Unit| {
-            entities.contains(&unit.entity_id)
-                || (!rooms.is_empty() && room_of(unit).is_some_and(|room| rooms.contains(&room.id)))
-        };
-        let is_there = |id: &&String| !units.iter().any(|unit| unit.entity_id == **id);
-        let missing: Vec<&str> = entities
-            .iter()
-            .filter(is_there)
-            .map(String::as_str)
-            .collect();
-        if !missing.is_empty() {
-            tracing::warn!(
-                target: "cave_home_helpers",
-                "{}.{}: {} missing",
-                kind.domain,
-                service.name,
-                missing.join(", ")
-            );
-        }
-        units.into_iter().filter(|unit| is_meant(unit)).collect()
-    }
+/// The error of a call that comes too late.
+fn gone(refused: &Refused) -> ControlError {
+    ControlError::Unreachable(refused.to_string())
 }
 
 fn entity(thing: &Thing, name: String) -> NewEntity {

@@ -3,7 +3,7 @@
 //! over.
 
 use super::{
-    Data, Done, Due, Form, Helper, Kind, Saved, Service, attributes, data, given, nothing, only,
+    Data, Done, Due, Form, Helper, Kind, Saved, attributes, data, given, nothing, service,
 };
 use crate::value;
 use crate::when::{Now, iso};
@@ -34,37 +34,16 @@ pub const KIND: Kind = Kind {
         },
     },
     services: &[
-        Service {
-            name: "start",
-            check: |data| length(data, "start"),
-            answers: false,
-        },
-        Service {
-            name: "change",
-            check: |data| length(data, "change"),
-            answers: false,
-        },
-        Service {
-            name: "pause",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "cancel",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "finish",
-            check: nothing,
-            answers: false,
-        },
+        service!("start", ["duration"], length),
+        service!("change", ["duration"], length),
+        service!("pause", [], nothing),
+        service!("cancel", [], nothing),
+        service!("finish", [], nothing),
     ],
 };
 
 /// A `duration` in seconds. Without one it is nothing, as in Home Assistant.
-fn length(given_data: &Data, _service: &str) -> Result<Data, String> {
-    only(given_data, &["duration"])?;
+fn length(given_data: &Data) -> Result<Data, String> {
     let length = given(given_data, "duration", "a length of time", value::duration)?;
     let seconds = length.unwrap_or_default().as_seconds_f64();
     Ok(data([("duration", json!(seconds))]))

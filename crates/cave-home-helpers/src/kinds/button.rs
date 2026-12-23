@@ -3,7 +3,7 @@
 //! last, and a rule that watches it starts with every press.
 
 use super::{
-    Data, Done, Form, Helper, Kind, Saved, Service, Settings, UNKNOWN, attributes, nothing,
+    Data, Done, Form, Helper, Kind, Saved, Settings, UNKNOWN, attributes, nothing, service,
 };
 use crate::when::{Now, iso};
 
@@ -14,11 +14,7 @@ pub const KIND: Kind = Kind {
         settings: &[],
         read: |_, _| Some(Settings::Button),
     },
-    services: &[Service {
-        name: "press",
-        check: nothing,
-        answers: false,
-    }],
+    services: &[service!("press", [], nothing)],
 };
 
 #[derive(Default)]

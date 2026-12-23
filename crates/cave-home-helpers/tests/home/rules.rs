@@ -148,7 +148,8 @@ async fn a_call_is_for_entities_rooms_or_all() -> TestResult {
     assert_eq!(lived.state("input_number.n").as_deref(), Some("0.0"));
     let nobody = lived.call("input_boolean.turn_off", json!({})).await;
     let said = nobody.err().map(|error| error.to_string());
-    let expected = "service validation error: input_boolean.turn_off needs an `entity_id`";
+    let expected = "service validation error: input_boolean.turn_off needs an `entity_id`, an \
+                    `area_id` or a `device_id`: whom it is for";
     assert_eq!(said.as_deref(), Some(expected));
     lived.stop().await
 }

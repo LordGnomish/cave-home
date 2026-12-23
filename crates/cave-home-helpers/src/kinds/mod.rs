@@ -23,6 +23,7 @@ use crate::when::Now;
 use crate::yaml::Node;
 use crate::{scene, script};
 use cave_home_hub::Attributes;
+use cave_home_hub::service::Fields;
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 use tokio::task::AbortHandle;
@@ -54,11 +55,48 @@ pub enum Form {
 /// One of its services.
 pub struct Service {
     pub name: &'static str,
-    /// Looks at the data of a call, without its entities. Returns it as the
-    /// helper takes it, or why it cannot be used.
+    /// The fields it takes besides whom it is for.
+    pub takes: &'static [&'static str],
+    /// Looks at what a call gives for them. Returns it as the helper takes it,
+    /// or why it cannot be used.
+    #[cfg(test)]
     pub check: fn(&Data) -> Result<Data, String>,
+    /// The same for the home, which has fields of its own kind.
+    pub read: fn(Fields<'_>) -> Result<Data, String>,
     /// Whether it answers a question, and does nothing else.
     pub answers: bool,
+}
+
+/// The service with a name, the fields it takes and what looks at them.
+macro_rules! service {
+    ($name:literal, [$($field:literal),*], $check:expr) => {
+        $crate::kinds::service!(@ $name, [$($field),*], $check, false)
+    };
+    ($name:literal, [$($field:literal),*], $check:expr, answers) => {
+        $crate::kinds::service!(@ $name, [$($field),*], $check, true)
+    };
+    (@ $name:literal, [$($field:literal),*], $check:expr, $answers:literal) => {
+        $crate::kinds::Service {
+            name: $name,
+            takes: &[$($field),*],
+            #[cfg(test)]
+            check: $check,
+            read: |fields| {
+                let check: fn(&$crate::kinds::Data) -> Result<$crate::kinds::Data, String> = $check;
+                check(&$crate::kinds::gathered(fields, &[$($field),*]))
+            },
+            answers: $answers,
+        }
+    };
+}
+pub(crate) use service;
+
+/// What a call gives for `names`.
+pub fn gathered(fields: Fields<'_>, names: &[&'static str]) -> Data {
+    let given = names.iter().filter_map(|name| fields.get(name));
+    given
+        .map(|field| (field.name().to_owned(), field.value().clone()))
+        .collect()
 }
 
 pub static KINDS: [Kind; 11] = [
@@ -214,8 +252,7 @@ pub enum Due {
 }
 
 /// For a service without data.
-pub fn nothing(data: &Data) -> Result<Data, String> {
-    only(data, &[])?;
+pub fn nothing(_data: &Data) -> Result<Data, String> {
     Ok(Data::new())
 }
 

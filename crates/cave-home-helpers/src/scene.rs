@@ -7,8 +7,8 @@
 
 use crate::config::Thing;
 use crate::kinds::{
-    Act, Data, Done, Form, Helper, Kind, Saved, Service, Settings as Any, UNKNOWN, given, needed,
-    only,
+    Act, Data, Done, Form, Helper, Kind, Saved, Settings as Any, UNKNOWN, given, needed, only,
+    service,
 };
 use crate::problem::{Findings, cut};
 use crate::reach::Shown;
@@ -27,16 +27,11 @@ pub const DOMAIN: &str = "scene";
 pub const KIND: Kind = Kind {
     domain: DOMAIN,
     form: Form::Own(read),
-    services: &[Service {
-        name: "turn_on",
-        check: |data| {
-            only(data, &["transition"])?;
-            Ok(transition(data)?
-                .map(|transition| crate::kinds::data([("transition", json!(transition))]))
-                .unwrap_or_default())
-        },
-        answers: false,
-    }],
+    services: &[service!("turn_on", ["transition"], |data| {
+        Ok(transition(data)?
+            .map(|transition| crate::kinds::data([("transition", json!(transition))]))
+            .unwrap_or_default())
+    })],
 };
 
 /// How the entities should be, by their ids.

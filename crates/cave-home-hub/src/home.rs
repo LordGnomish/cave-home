@@ -210,9 +210,11 @@ impl Home {
         States(&self.inner)
     }
 
-    /// The services of the home: `turn_on`, `turn_off` and `toggle` of
-    /// `light`, `switch` and `homeassistant`, as Home Assistant has them. A
-    /// part of the program can register more.
+    /// The services of the home, as Home Assistant has them: `light.turn_on`,
+    /// `cover.open_cover` and so on, and those that other crates offer
+    /// ([`Home::add_service`]).
+    ///
+    /// A service that is for no entity can be registered here directly.
     ///
     /// ```no_run
     /// # async fn dark(home: &cave_home_hub::Home) -> Result<(), cave_home_hub::HassError> {

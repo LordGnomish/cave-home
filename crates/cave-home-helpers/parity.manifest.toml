@@ -71,7 +71,7 @@ ours     = "src/kinds/schedule.rs. Other than there, it sees within a minute tha
 
 [[mapped]]
 upstream = "homeassistant/components/homeassistant/scene.py — turn_on, apply, create, delete"
-ours     = "src/scene.rs, src/acting.rs. Other than there, a scene of scene.create outlives a new configuration"
+ours     = "src/scene.rs, src/acting.rs; scene.turn_on is that of the home, which asks these scenes as it asks those of devices. Other than there, a scene of scene.create outlives a new configuration"
 
 [[mapped]]
 upstream = "homeassistant/components/{climate,counter,cover,fan,input_*,light,lock,number,select,switch,text,timer}/reproduce_state.py"
@@ -141,14 +141,14 @@ priority = "phase-2"
 note     = "The Portal has no page for them."
 
 [[unmapped]]
-area     = "Devices, floors and labels as the target of a call"
+area     = "Floors and labels as the target of a call"
 priority = "phase-1b"
-note     = "Refused with a sentence. Rooms work."
+note     = "The home finds out whom a call is for, and has neither yet."
 
 [[unmapped]]
 area     = "The context of a state: who or what has changed a helper"
 priority = "phase-1b"
-note     = "Events have the context of the call. Home::report takes none, so the state has not."
+note     = "Events have the context of the call. Home::report takes none, so the state has not, and Control::command has none, so the calls of a scene have a new one."
 
 [[unmapped]]
 area     = "force_update of timer"

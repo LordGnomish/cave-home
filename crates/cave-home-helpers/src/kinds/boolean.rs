@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_boolean`: a switch that a person or a rule turns.
 
-use super::{Data, Done, Form, Helper, Kind, Saved, Service, attributes, nothing};
+use super::{Data, Done, Form, Helper, Kind, Saved, attributes, nothing, service};
 use crate::when::Now;
 
 pub const KIND: Kind = Kind {
@@ -17,21 +17,9 @@ pub const KIND: Kind = Kind {
         },
     },
     services: &[
-        Service {
-            name: "turn_on",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "turn_off",
-            check: nothing,
-            answers: false,
-        },
-        Service {
-            name: "toggle",
-            check: nothing,
-            answers: false,
-        },
+        service!("turn_on", [], nothing),
+        service!("turn_off", [], nothing),
+        service!("toggle", [], nothing),
     ],
 };
 

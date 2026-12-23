@@ -157,7 +157,7 @@ async fn a_scene_of_the_moment_brings_everything_back() -> TestResult {
 
     let refused = lived.call("scene.delete", for_entity("scene.film")).await;
     let said = refused.err().map(|error| error.to_string());
-    let expected = "scene.film is in your files, and can only be taken out there";
+    let expected = "scene.film: no service has made this scene, so none can delete it";
     assert_eq!(said.as_deref(), Some(expected));
     lived
         .call("scene.delete", for_entity("scene.before"))
@@ -301,4 +301,42 @@ async fn colours_and_positions_reach_the_devices() -> TestResult {
     let half = Percent::new(30).ok_or("no percent")?;
     assert_eq!(*asked[2].lock(), [Command::Cover(Cover::Position(half))]);
     lived.stop().await
+}
+
+/// Devices have scenes as well, and the same service turns on both kinds.
+#[tokio::test]
+async fn the_scenes_of_devices_go_on_as_before() -> TestResult {
+    let lived = Lived::new(HOME)?;
+    let notes = Arc::new(Mutex::default());
+    let entity = NewEntity {
+        platform: "test".to_owned(),
+        unique_id: "1".to_owned(),
+        domain: "scene".to_owned(),
+        name: "Sunset".to_owned(),
+        device: None,
+    };
+    let control = Arc::new(Notes(notes.clone()));
+    let sunset = lived.home.add_entity(entity, Some(control))?;
+    let both = json!({"entity_id": [sunset, "scene.film"], "transition": 1});
+    lived.call("scene.turn_on", both.clone()).await?;
+    assert_eq!(
+        *notes.lock(),
+        [Command::Activate(Some(Duration::from_secs(1)))]
+    );
+    assert_eq!(lived.state("input_boolean.film").as_deref(), Some("on"));
+    // Those that no service has made stay when all are deleted.
+    lived
+        .call("scene.delete", json!({"entity_id": "all"}))
+        .await?;
+    assert!(lived.state("scene.film").is_some() && lived.state(&sunset).is_some());
+    // And without the helpers that of the device is still there.
+    lived.helpers.stop().await?;
+    let services = lived.home.services();
+    services
+        .call("scene", "turn_on", Some(both), None, false)
+        .await?;
+    assert_eq!(notes.lock().len(), 2);
+    assert!(!services.has_service("scene", "delete"));
+    lived.home.stop().await?;
+    Ok(())
 }

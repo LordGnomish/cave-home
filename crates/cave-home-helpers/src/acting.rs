@@ -2,16 +2,18 @@
 //! What helpers do in the home that takes time, and the services of scenes
 //! that are for no scene in particular.
 
-use crate::calls::{Targets, split};
+use crate::HelpersError;
 use crate::config::Thing;
-use crate::kinds::{Act, Settings};
+use crate::kinds::{Act, Settings, data};
 use crate::reach::{self, Shown};
 use crate::running::{Running, Unit};
 use crate::scene::{self, DOMAIN, New, Wanted};
 use crate::script::{self, Run};
 use cave_home_automation::service::{ServiceCall, ServiceSchema, service_handler};
 use cave_home_automation::{HassResult, SupportsResponse};
-use cave_home_hub::{BoxFuture, Context, HassError, Refused};
+use cave_home_hub::command::Command;
+use cave_home_hub::service::{Asked, EntityService, ServiceHandle, Whom};
+use cave_home_hub::{BoxFuture, Context, Control, ControlError, HassError, Refused};
 use futures::future::join_all;
 use serde_json::{Value, json};
 use std::future::ready;
@@ -23,7 +25,7 @@ use tokio::sync::watch;
 const MADE: &str = "made:";
 
 /// The services that are for no scene in particular.
-pub const SERVICES: [&str; 3] = ["apply", "create", "delete"];
+pub const SERVICES: [&str; 2] = ["apply", "create"];
 
 /// The end of something that a call waits for.
 pub type Wait = BoxFuture<'static, HassResult<()>>;
@@ -47,6 +49,30 @@ impl Drop for Over {
             let done = unit.helper.lock().ended(self.number);
             running.tell(&unit, done, &Context::new());
         });
+    }
+}
+
+/// The way from the home to a scene of a file or of `scene.create`.
+struct Activated {
+    running: Weak<Running>,
+    key: String,
+}
+
+impl Control for Activated {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let Command::Activate(transition) = command else {
+                return Err(ControlError::NotSupported);
+            };
+            let running = self.running.upgrade().ok_or(ControlError::NotSupported)?;
+            let seconds = transition.map(|time| ("transition", json!(time.as_secs_f64())));
+            let data = seconds.map(|seconds| data([seconds])).unwrap_or_default();
+            let unit = running.unit(DOMAIN, &self.key)?;
+            // The home does not say whose call it is.
+            let context = Context::new();
+            running.answer(&unit, "turn_on", &data, &context).await?;
+            Ok(())
+        })
     }
 }
 
@@ -228,8 +254,20 @@ impl Running {
         Ok(())
     }
 
-    /// Register the services of [`SERVICES`].
-    pub fn offer_scenes(self: &Arc<Self>) {
+    /// The way from the home to `thing`, if it is a scene: the home itself has
+    /// the service that turns scenes on.
+    pub fn control(self: &Arc<Self>, thing: &Thing) -> Option<Arc<dyn Control>> {
+        (thing.domain == DOMAIN).then(|| -> Arc<dyn Control> {
+            Arc::new(Activated {
+                running: Arc::downgrade(self),
+                key: thing.key.clone(),
+            })
+        })
+    }
+
+    /// Register the services of [`SERVICES`], and offer the one that removes
+    /// a scene.
+    pub fn offer_scenes(self: &Arc<Self>) -> Result<ServiceHandle, HelpersError> {
         for service in SERVICES {
             let running = Arc::downgrade(self);
             let handler = service_handler(move |call: ServiceCall| {
@@ -247,8 +285,7 @@ impl Running {
             let check: ServiceSchema = Arc::new(move |data| {
                 match service {
                     "apply" => scene::applied(data).map(drop),
-                    "create" => scene::created(data).map(drop),
-                    _ => split(data).map(drop),
+                    _ => scene::created(data).map(drop),
                 }
                 .map_err(invalid)?;
                 Ok(data.clone())
@@ -262,6 +299,16 @@ impl Running {
                 SupportsResponse::None,
             );
         }
+        let delete = EntityService::new(DOMAIN, "delete", Whom::Domain(DOMAIN), |_| Ok(()));
+        let running = Arc::downgrade(self);
+        let offered = self.home.add_service(delete, move |asked, ()| {
+            let deleted = running
+                .upgrade()
+                .map_or(Ok(()), |running| running.delete(&asked));
+            ready(deleted.map(|()| None))
+        });
+        // The name is none of the home, so this is the only error.
+        offered.map_err(|_| HelpersError::Stopped)
     }
 
     async fn serve_scenes(self: &Arc<Self>, service: &str, call: &ServiceCall) -> HassResult<()> {
@@ -270,7 +317,7 @@ impl Running {
                 let (wanted, transition) = scene::applied(&call.data).map_err(HassError::msg)?;
                 self.reach(&wanted, transition, &call.context).await
             }
-            "create" => {
+            _ => {
                 let mut new = Some(scene::created(&call.data).map_err(HassError::msg)?);
                 self.in_turn(|| {
                     if let Some(new) = new.take() {
@@ -278,12 +325,6 @@ impl Running {
                     }
                 })
                 .map_err(HassError::msg)
-            }
-            _ => {
-                let (targets, _) = split(&call.data).map_err(HassError::msg)?;
-                self.in_turn(|| self.delete(&targets))
-                    .map_err(HassError::msg)?
-                    .map_err(HassError::Other)
             }
         }
     }
@@ -335,26 +376,24 @@ impl Running {
         self.add(thing.id(), thing);
     }
 
-    fn delete(&self, targets: &Targets) -> Result<(), String> {
-        let ids = match targets {
-            Targets::Named { entities, .. } => entities.clone(),
-            Targets::All => {
-                let units = self.all().into_iter();
-                let made = units.filter(|unit| unit.thing.lock().is_made);
-                made.map(|unit| unit.entity_id.clone()).collect()
+    /// Remove a scene that a service has made.
+    fn delete(&self, asked: &Asked) -> Result<(), ControlError> {
+        let deleted = self.in_turn(|| {
+            let scene = self.scene(&asked.entity.id);
+            match scene.filter(|scene| scene.thing.lock().is_made) {
+                Some(scene) => {
+                    self.remove(&scene);
+                    Ok(())
+                }
+                // Nobody has meant this one.
+                None if !asked.is_named => Err(ControlError::NotSupported),
+                None => {
+                    let what = "no service has made this scene, so none can delete it";
+                    Err(ControlError::Unsuitable(what.to_owned()))
+                }
             }
-        };
-        for id in ids {
-            let scene = self.scene(&id);
-            let scene = scene.ok_or_else(|| format!("{id} is no scene of your home"))?;
-            if !scene.thing.lock().is_made {
-                return Err(format!(
-                    "{id} is in your files, and can only be taken out there"
-                ));
-            }
-            self.remove(&scene);
-        }
-        Ok(())
+        });
+        deleted.map_err(|refused| ControlError::Unreachable(refused.to_string()))?
     }
 
     fn scene(&self, entity_id: &str) -> Option<Arc<Unit>> {

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `input_text`: a text a person writes.
 
-use super::{
-    Data, Done, Form, Helper, Kind, Saved, Service, UNKNOWN, attributes, data, needed, only,
-};
+use super::{Data, Done, Form, Helper, Kind, Saved, UNKNOWN, attributes, data, needed, service};
 use crate::value;
 use crate::when::Now;
 use serde_json::json;
@@ -54,15 +52,10 @@ pub const KIND: Kind = Kind {
             (found.problems.len() == before).then_some(super::Settings::Text(settings))
         },
     },
-    services: &[Service {
-        name: "set_value",
-        check: |given| {
-            only(given, &["value"])?;
-            let value = needed(given, "value", "a text", value::text)?;
-            Ok(data([("value", json!(value))]))
-        },
-        answers: false,
-    }],
+    services: &[service!("set_value", ["value"], |given| {
+        let value = needed(given, "value", "a text", value::text)?;
+        Ok(data([("value", json!(value))]))
+    })],
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
