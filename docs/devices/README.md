@@ -13,6 +13,7 @@ its name leads there.
 | [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
+| Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
 | Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
 | Microinverters behind an OpenDTU | [`opendtu:`](solar.md#microinverters-behind-an-opendtu) |

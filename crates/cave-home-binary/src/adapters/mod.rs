@@ -26,6 +26,7 @@ mod house;
 mod hue;
 mod knx;
 mod messages;
+mod opensprinkler;
 mod opendtu;
 mod presence;
 mod sunspec;
@@ -56,6 +57,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),
+    entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
