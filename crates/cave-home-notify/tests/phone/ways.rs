@@ -6,7 +6,7 @@ use crate::support::{Hub, Scratch, TestError, TestResult, json, texts, wide, wit
 use cave_home_notify::{Limits, SECRETS_FILE};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 
 /// Limits with which the next attempt comes soon.
@@ -151,6 +151,101 @@ async fn an_email_needs_a_certificate_that_is_known() -> TestResult {
     tell(&hub, "ben", json!({ "message": "a" })).await?;
     log().line("`stranger`", "tried again").await?;
     assert!(mail.letters.try_recv().is_err());
+    Ok(())
+}
+
+/// Without encryption nothing is said either, also if the server offers none.
+#[tokio::test]
+async fn an_email_needs_encryption() -> TestResult {
+    let mut mail = Mail::without_tls().await?;
+    let fields = format!(
+        "    type: email\n    server: 127.0.0.1\n    port: {}\n    encryption: starttls\n    \
+         from: a@example.org\n    to: b@example.org\n",
+        mail.address.port()
+    );
+    let hub = hub(Scratch::new()?, "open", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    log().line("`open`", "").await?;
+    assert!(mail.letters.try_recv().is_err());
+    Ok(())
+}
+
+/// A message goes to the address in the file and to no other.
+#[tokio::test]
+async fn a_message_follows_nobody_elsewhere() -> TestResult {
+    let mut other = Web::new(&[]).await?;
+    let elsewhere = format!("307 Elsewhere\r\nLocation: http://{}/", other.address);
+    let mut web = Web::new(&[elsewhere.as_str()]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "moved", &fields).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    web.next().await?;
+    log().line("`moved`", "check the address").await?;
+    assert!(other.requests.try_recv().is_err());
+    Ok(())
+}
+
+/// A server that is down is asked less and less often.
+#[tokio::test]
+async fn the_pauses_grow() -> TestResult {
+    log();
+    let mut web = Web::new(&["503 Down"; 4]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let limits = Limits {
+        first_pause: Duration::from_millis(100),
+        ..wide()
+    };
+    let hub = Hub::with(&with_way("down", &fields), limits).await?;
+    tell(&hub, "ben", json!({ "message": "a" })).await?;
+    web.next().await?;
+    let began = Instant::now();
+    for _ in 0..4 {
+        web.next().await?;
+    }
+    // 100, 200, 400 and 800 milliseconds, all but the time the first answer
+    // took.
+    assert!(began.elapsed() > Duration::from_millis(1400));
+    Ok(())
+}
+
+/// While the internet is away for long, the newest messages are kept.
+#[tokio::test]
+async fn so_many_messages_wait() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut lines = String::new();
+    for number in 0..200 {
+        let message = json!({
+            "id": format!("{number:012}"), "time": 1, "event": "message", "topic": "ben",
+            "message": number.to_string(),
+        });
+        let line = json!({ "added": { "until": u32::MAX, "message": message } });
+        lines += &format!("{line}\n");
+    }
+    scratch.write("notifications-outbox-full.jsonl", &lines)?;
+    // Somebody else's way, from before.
+    scratch.write("notifications-outbox-gone.jsonl", &lines)?;
+    let mut web = Web::new(&["500 Down"]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    log();
+    let limits = Limits {
+        first_pause: Duration::from_secs(1),
+        ..wide()
+    };
+    let hub = Hub::start(scratch, &with_way("full", &fields), limits).await?;
+    assert!(
+        !hub.scratch
+            .path()
+            .join("notifications-outbox-gone.jsonl")
+            .exists()
+    );
+    assert!(web.next().await?.body.contains("\"0\""));
+    tell(&hub, "ben", json!({ "message": "new" })).await?;
+    log().line("`full`", "more than 200").await?;
+    for number in 1..200 {
+        let body: Value = serde_json::from_str(&web.next().await?.body)?;
+        assert_eq!(body["message"], number.to_string());
+    }
+    assert!(web.next().await?.body.contains("new"));
     Ok(())
 }
 

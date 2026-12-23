@@ -165,6 +165,24 @@ impl Mail {
         })
     }
 
+    /// One that knows no encryption.
+    pub async fn without_tls() -> Result<Self, TestError> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let address = listener.local_addr()?;
+        let (sender, letters) = unbounded_channel();
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let _ = talk(stream, true, None, &sender).await;
+            }
+        });
+        Ok(Self {
+            address,
+            letters,
+            _tasks: tasks,
+        })
+    }
+
     pub async fn next(&mut self) -> Result<Letter, TestError> {
         Ok(within(self.letters.recv()).await?.ok_or("nothing came")?)
     }
