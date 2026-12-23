@@ -3,7 +3,7 @@
 //!
 //! Classes, units and most names are those that Home Assistant gives to the
 //! inverters, meters and batteries of its Fronius integration
-//! (`components/fronius/{sensor.py,strings.json}`, release 2026.5.2).
+//! (`components/fronius/{sensor.py,strings.json}`).
 
 use super::chain::Flows;
 use crate::battery::{BatteryReading, ChargeState};

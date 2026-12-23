@@ -5,14 +5,15 @@
 # the adapter that shows it in the home next to what really came.
 #
 # Port method: the arithmetic is from public-domain standards and textbooks. The
-# sensors are those of Home Assistant's `components/forecast_solar`, release
-# 2026.5.2 (Apache-2.0), read and written anew. No solar library was read.
+# sensors are those of Home Assistant's `components/forecast_solar`
+# (Apache-2.0, `home_assistant_release` below), read and written anew. No solar library was read.
 #
 # It asks nobody on the internet. Clouds come from sensors of the home.
 
 [crate]
 name             = "cave-home-solar-forecast"
 upstream_repo    = "none (clean-room from public-domain formulas)"
+home_assistant_release = "2026.12.3"
 port_method      = "spec-based (public-domain astronomy + clear-sky model)"
 upstream_license = "public-domain (formulas) / Apache-2.0 (target)"
 spec_sources     = [
@@ -20,7 +21,7 @@ spec_sources     = [
     "Spencer (1971) Fourier series for solar declination + equation of time (via Iqbal, Introduction to Solar Radiation)",
     "Spencer (1971) Earth-Sun-distance / orbital-eccentricity correction on the solar constant",
     "Kasten & Young (1989) relative optical air-mass formula",
-    "home-assistant/core 2026.5.2, homeassistant/components/forecast_solar/{sensor.py,strings.json} — which sensors, their names, and the names of the fields for a roof",
+    "home-assistant/core, homeassistant/components/forecast_solar/{sensor.py,strings.json} — which sensors, their names, and the names of the fields for a roof",
     "PVGIS user manual of the European Commission — 14 % for what is lost between the panels and the house, when nobody knows better",
     "WMO/ASTM solar constant ~1361 W/m^2; broadband clear-sky transmittance (Meinel/Laue form)",
     "Duffie & Beckman, Solar Engineering of Thermal Processes — beam-on-tilted-surface (plane-of-array) angle-of-incidence relation",
@@ -33,13 +34,13 @@ adr              = "ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 20 entries under [[mapped]], 6 that are not here
+# Counted, not estimated: 20 entries under [[mapped]], 8 that are not here
 # ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
-fill_ratio          = 0.77
-fill_ratio_basis    = "20 [[mapped]] of 26 entries in this file; the arithmetic and the adapter are here, weather from the internet and shadows are not"
+fill_ratio          = 0.71
+fill_ratio_basis    = "20 [[mapped]] of 28 entries in this file; the arithmetic and the adapter are here, weather from the internet and shadows are not"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
 adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
-honest_ratio        = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.00))
+honest_ratio        = 1.00  # 0.71 / (0.71 + (1-0.71)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -124,6 +125,16 @@ spec = "What really came on the day, by hour, next to what was expected until no
 ours = "src/home/mod.rs::Keeper::really"
 
 # ---- unmapped (NOT in this crate; phase-disposition) -----------------------
+
+[[unmapped]]
+area     = "Panels that follow the sun: the angles of a roof from sensors"
+priority = "phase-1b"
+note     = "Home Assistant takes sensors for them. The forecast looks ahead, and a sensor says only how the panels stand now."
+
+[[unmapped]]
+area     = "The action get_forecast"
+priority = "phase-1b"
+note     = "Home Assistant has it. Here the kWh of each hour stand in the attribute `hours` of the two sensors for a day."
 
 [[unmapped]]
 area     = "Forecast.Solar live forecast API adapter"

@@ -14,7 +14,7 @@
 //!     // The inverter, and the meter that is reached through it.
 //!     places: vec![Place {
 //!         address: Address::read("192.0.2.10", PORT)?,
-//!         units: vec![1, 240],
+//!         units: vec![1, 200],
 //!         pace: Pace::default(),
 //!     }],
 //!     site: Some(Site::new(52.5, 13.4)?),

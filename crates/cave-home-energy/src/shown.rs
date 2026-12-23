@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What an adapter shows in the home, in the form Home Assistant gives it
-//! (`components/{sensor,binary_sensor,number,select}`, release 2026.5.2).
+//! (`components/{sensor,binary_sensor,number,select}`).
 
 use cave_home_hub::{Attributes, Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};

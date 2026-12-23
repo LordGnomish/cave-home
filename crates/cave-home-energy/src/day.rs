@@ -16,7 +16,7 @@ const SHORTLY: Duration = Duration::minutes(5);
 /// A counter that says less than this part of what it said before has begun
 /// again; one that says a little less is wrong for a moment. That is where
 /// Home Assistant draws the line (`reset_detected`,
-/// `components/sensor/recorder.py`, release 2026.5.2).
+/// `components/sensor/recorder.py`).
 const BEGUN_AGAIN: f64 = 0.9;
 
 /// So much a counter of a house can have counted since it was heard last, in

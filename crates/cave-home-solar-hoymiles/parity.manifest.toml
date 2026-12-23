@@ -14,6 +14,10 @@
 name             = "cave-home-solar-hoymiles"
 upstream_repo    = "lumapu/ahoy (AhoyDTU) + tbnobody/OpenDTU (reference only, GPL-3.0)"
 upstream_license = "GPL-3.0-only"
+home_assistant_release = "2026.12.3"
+# The documentation of OpenDTU has no release of its own. This is the day on
+# which its pages were compared last; they said to be of 6 March 2025.
+upstream_read_at = "2026-12-23"
 port_method      = "clean-room"
 spec_sources     = [
     "Hoymiles HM/HMS/HMT NRF24L01 / CMT2300A radio framing — public reverse-engineered protocol description (inverter-serial addressing, command opcodes, numbered multi-fragment responses)",
@@ -23,7 +27,7 @@ spec_sources     = [
     "Hoymiles HM-300/350/400/600/700/800/1200/1500 public product datasheets — panel (DC channel) counts per family",
     "OpenDTU documentation, Web API (https://www.opendtu.solar/firmware/web_api/) — /api/livedata/status with and without ?inv=, /api/limit/config, who may read and write",
     "OpenDTU documentation, MQTT topics (https://www.opendtu.solar/firmware/mqtt_topics/) — what the names mean and their units; limits that are kept over the night and those that are not",
-    "home-assistant/core 2026.5.2, homeassistant/components/{sensor,binary_sensor,number} — classes, units and attributes",
+    "home-assistant/core, homeassistant/components/{sensor,binary_sensor,number} — classes, units and attributes",
     "AhoyDTU public API documentation (endpoint/field semantics only — README + JSON shape, NOT source)",
 ]
 # Clean-room declaration (Charter §6.1, mirrors cave-home-zigbee):
