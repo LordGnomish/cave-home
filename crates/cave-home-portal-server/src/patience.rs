@@ -144,10 +144,14 @@ mod tests {
     use super::Patient;
     use crate::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
     use crate::testing::TestResult;
-    use std::io::ErrorKind;
+    use std::io::{self, ErrorKind};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
     use std::time::Duration;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
-    use tokio::time::{Instant, sleep, sleep_until};
+    use tokio::io::{
+        AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf, duplex,
+    };
+    use tokio::time::{Instant, sleep, sleep_until, timeout};
 
     /// What fits into the connection while nobody reads.
     const ROOM: usize = 100;
@@ -280,6 +284,49 @@ mod tests {
             assert_eq!(took, waits);
             assert_eq!(heard?, "too long");
         }
+        Ok(())
+    }
+
+    /// Somebody who always has something more to send.
+    struct Endless;
+
+    impl AsyncRead for Endless {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            buffer.put_slice(b"and then");
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncWrite for Endless {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// There is never a moment in which nothing can be done, so the clock is
+    /// the real one.
+    #[tokio::test]
+    async fn a_browser_that_never_stops_sending_is_not_listened_to_for_ever() -> TestResult {
+        let begun = Instant::now();
+        let mut hub = Patient::new(Endless);
+        timeout(4 * TIME_TO_HEAR, hub.shutdown()).await??;
+        assert!(begun.elapsed() >= TIME_TO_HEAR);
         Ok(())
     }
 }

@@ -222,9 +222,11 @@ async fn a_form_without_the_token_of_its_page_is_not_looked_at() -> TestResult {
     hub.stop().await
 }
 
-/// What a browser says about where a form comes from has to be the home.
+/// What a browser says about where a form comes from has to be the home. A
+/// form of another site comes without the cookie of its reader, so the answer
+/// must not bring a new one: the reader would be signed out by it.
 #[tokio::test]
-async fn a_form_of_another_page_is_not_looked_at() -> TestResult {
+async fn a_form_of_another_page_is_not_looked_at_and_changes_nothing() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut browser = hub.browser("en");
@@ -246,14 +248,17 @@ async fn a_form_of_another_page_is_not_looked_at() -> TestResult {
         (&*home, Some("cross-site")),
         (&*home, Some("same-site")),
     ] {
-        let mut request = browser.form("/sign-in", origin, &fields);
-        if let Some(site) = site {
-            let header = format!("\r\nSec-Fetch-Site: {site}\r\nOrigin:");
-            request = request.replacen("\r\nOrigin:", &header, 1);
+        for mut sender in [browser.clone(), hub.browser("en")] {
+            let mut request = sender.form("/sign-in", origin, &fields);
+            if let Some(site) = site {
+                let header = format!("\r\nSec-Fetch-Site: {site}\r\nOrigin:");
+                request = request.replacen("\r\nOrigin:", &header, 1);
+            }
+            let answer = sender.ask(&request).await?;
+            assert_eq!(answer.leads_to(), Some("/"), "{origin} {site:?}");
+            assert_eq!(answer.header("set-cookie"), None, "{origin} {site:?}");
+            assert_eq!(sender.get("/").await?.leads_to(), Some("/sign-in"));
         }
-        let answer = browser.ask(&request).await?;
-        assert_eq!(answer.status, 403, "{origin} {site:?}");
-        assert_eq!(browser.get("/").await?.leads_to(), Some("/sign-in"));
     }
 
     // Behind a proxy with HTTPS the address begins with another word. A
