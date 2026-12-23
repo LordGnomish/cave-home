@@ -24,6 +24,7 @@ use crate::configuration::{HomeSettings, Reading, Settings};
 use crate::log::{hide, log_line};
 use crate::messaging::{Messaging, MessagingConfig};
 use crate::network::{Addresses, Host, Known, Place};
+use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
@@ -178,6 +179,7 @@ impl PreparedHousehold {
         let mut household = Household {
             messaging: devices.map(Devices::start),
             home: None,
+            counter: None,
             adapters: Adapters::default(),
             page: None,
             whereabouts,
@@ -192,12 +194,26 @@ impl PreparedHousehold {
         for line in settings.lines() {
             log_line(&line);
         }
+        let orders = Orders::default();
         let with = With {
             home: home.clone(),
             folder: core.folder.clone(),
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
+            orders: orders.clone(),
             hiding: settings.hiding.clone(),
+        };
+        household.counter = match Counter::open(&core.folder, orders) {
+            Ok(counter) => Some(counter),
+            Err(reason) => {
+                log_line(&format!(
+                    "commands such as `cave-home zigbee join` do not reach your home: there can \
+                     be no `{}` in {} ({reason})",
+                    orders::FILE_NAME,
+                    core.folder.display()
+                ));
+                None
+            }
         };
         household.adapters = Adapters::start(core.parts, with).await;
         let copy = settings.to_keep();
@@ -441,6 +457,8 @@ fn start_home(prepared: PreparedHome) -> Home {
 pub struct Household {
     messaging: Option<Messaging>,
     home: Option<Home>,
+    /// Where commands reach the home.
+    counter: Option<Counter>,
     adapters: Adapters,
     page: Option<Portal>,
     whereabouts: Whereabouts,
@@ -460,6 +478,7 @@ impl Household {
         let Self {
             mut messaging,
             home,
+            counter,
             adapters,
             page,
             whereabouts,
@@ -485,6 +504,9 @@ impl Household {
         };
         if let Some(home) = &home {
             automations::rest(home);
+        }
+        if let Some(counter) = counter {
+            counter.close().await;
         }
         adapters.stop().await;
         let saved = stop_home(home).await;

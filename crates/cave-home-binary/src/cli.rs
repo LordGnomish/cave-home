@@ -50,6 +50,13 @@ pub enum Command {
         address: String,
         flags: Box<ConfigLayer>,
     },
+    /// Give the home that runs an order: `words`, for the part `to`
+    /// ([`crate::orders`]).
+    Order {
+        to: &'static str,
+        words: Vec<String>,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
