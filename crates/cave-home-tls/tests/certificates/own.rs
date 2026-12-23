@@ -118,6 +118,23 @@ async fn a_wrong_date_does_no_harm() -> TestResult {
     Ok(())
 }
 
+/// A device that remembers the certificate goes on after a power cut, also while the
+/// hub does not know the date yet.
+#[tokio::test]
+async fn a_hub_that_has_lost_the_date_keeps_the_certificate_it_has() -> TestResult {
+    let (folder, new) = (Scratch::new()?, Scratch::new()?);
+    drop(Home::start(&folder, None, &HOME, SystemTime::now())?);
+    let before = std::fs::read(folder.kept("home.crt"))?;
+    drop(Home::start(&folder, None, &HOME, UNIX_EPOCH)?);
+    assert_eq!(std::fs::read(folder.kept("home.crt"))?, before);
+    // Without one it takes the first day on which there was a hub like this.
+    drop(Home::start(&new, None, &HOME, UNIX_EPOCH)?);
+    let made = std::fs::read(new.kept("home.crt"))?;
+    let (_, made) = x509_parser::pem::parse_x509_pem(&made)?;
+    assert_eq!(days(&made.contents)?[0], 20_453);
+    Ok(())
+}
+
 /// The authority was made for a home that had another name then.
 #[tokio::test]
 async fn a_name_that_the_phones_would_not_take_is_left_out_and_told_once() -> TestResult {

@@ -169,6 +169,7 @@ mod tests {
             ("hub.example.org", false),
             ("hub.local.example.org", false),
             ("notlocal.org", false),
+            ("hub.mylan", false),
         ] {
             assert_eq!(
                 name.parse::<Name>()?.is_only_in_a_home(),
