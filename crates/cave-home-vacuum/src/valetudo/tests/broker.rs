@@ -1096,7 +1096,7 @@ async fn a_person_hears_of_a_robot_that_cannot_be_told() -> TestResult {
     house.stop().await
 }
 
-/// Nobody listens to what is no robot any more when its place is needed.
+/// Nobody listens to what has turned out to be no robot when its place is needed.
 #[tokio::test]
 async fn what_has_lost_its_place_is_not_listened_to() -> TestResult {
     let server = server();
@@ -1113,6 +1113,7 @@ async fn what_has_lost_its_place_is_not_listened_to() -> TestResult {
     let mut is_heard = [false; 2];
     for number in 0..40 {
         for (word, payload) in [
+            ("$implementation", "Valetudo"),
             ("$nodes", "StatusStateAttribute"),
             ("$implementation", "Other"),
         ] {
@@ -1489,5 +1490,89 @@ async fn names_that_say_nothing_take_no_place() -> TestResult {
     let _robot = speaker(&server, "robbie", "Robbie", "").await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
     assert_eq!(house.home.devices().list().len(), 2);
+    house.stop().await
+}
+
+/// In a home from before, Alfa and Zeta are one device, so nobody can say which
+/// id is his. Neo gets the name that he had. Nothing of Alfa is removed.
+#[tokio::test]
+async fn a_robot_that_shares_a_device_stays() -> TestResult {
+    let server = server();
+    let house = House::empty()?;
+    let identifiers = [
+        ("mqtt", "upstairs"),
+        ("valetudo", "PlainBlueFox"),
+        ("valetudo", ROBBIE),
+    ];
+    let identifiers = identifiers.map(|(kind, id)| (kind.to_owned(), id.to_owned()));
+    for (id, name) in [("upstairs", "Alfa"), ("PlainBlueFox", "Zeta")] {
+        let robot = NewEntity {
+            platform: "valetudo".to_owned(),
+            unique_id: id.to_owned(),
+            domain: "vacuum".to_owned(),
+            name: name.to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: identifiers.to_vec(),
+                ..DeviceInfo::default()
+            }),
+        };
+        house.home.add(robot, None)?;
+    }
+    house.home.entities().rename("vacuum.alfa", Some("Oldie"))?;
+    let mut house = house.restart().await?;
+    let zeta = TestRobot::start(named("PlainBlueFox", "Zeta", "cellar")).await?;
+    let neo = TestRobot::start(named("WarmGreenOwl", "Neo", "attic")).await?;
+    let config = VacuumConfig {
+        robots: vec![robot_at(&zeta)?, robot_at(&neo)?],
+        ..VacuumConfig::default()
+    };
+    house.listen(config, &server, pace()).await?;
+    house.until_it_is("switch.zeta_quiet_time", "on").await?;
+    house.until_it_is("switch.neo_quiet_time", "on").await?;
+    let _speaker = speaker(&server, "upstairs", "Neo", "").await?;
+    // Nobody can know better yet.
+    house.until_it_is("vacuum.alfa", "docked").await?;
+    becomes(&neo, &house, "upstairs", "switch.neo_quiet_time").await?;
+    house
+        .until("Alfa is away", |house| {
+            house.state("vacuum.alfa").as_deref() != Some("docked")
+        })
+        .await?;
+    let alfa = house.home.states().get("vacuum.alfa").ok_or("no Alfa")?;
+    assert_eq!(
+        (alfa.state.as_str(), alfa.name()),
+        ("unavailable", "Oldie".into())
+    );
+    house.stop().await
+}
+
+/// Two robots have one address and two ports, behind a box that passes on. The
+/// address does not say then which of them it is, and the name does.
+#[tokio::test]
+async fn two_robots_at_one_address() -> TestResult {
+    let server = server();
+    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    let zeta = TestRobot::start(named("PlainBlueFox", "Zeta", "down")).await?;
+    let up = speaker(&server, "up", "Alfa", "127.0.0.1").await?;
+    let down = speaker(&server, "down", "Zeta", "127.0.0.1").await?;
+    let config = VacuumConfig {
+        robots: vec![robot_at(&alfa)?, robot_at(&zeta)?],
+        ..VacuumConfig::default()
+    };
+    let mut house = House::empty()?;
+    house.listen(config, &server, pace()).await?;
+    house.until_it_is("switch.alfa_quiet_time", "on").await?;
+    house.until_it_is("switch.zeta_quiet_time", "on").await?;
+    // They exchange their names.
+    becomes(&alfa, &house, "down", "switch.alfa_quiet_time").await?;
+    becomes(&zeta, &house, "up", "switch.zeta_quiet_time").await?;
+    alfa_says(&alfa, &house, 51).await?;
+    down.says("BatteryStateAttribute/level", "66").await?;
+    up.says("BatteryStateAttribute/level", "77").await?;
+    alfa.switch_off().await;
+    zeta.switch_off().await;
+    house.until_it_is("sensor.alfa_battery", "66").await?;
+    house.until_it_is("sensor.zeta_battery", "77").await?;
+    assert_eq!(count(&house), (58, 2));
     house.stop().await
 }
