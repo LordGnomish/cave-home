@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Messages to devices, their answers, and the wait for those that sleep.
 
+use std::collections::hash_map::Entry;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -41,6 +42,29 @@ pub struct Letter<'a> {
 impl Inner {
     pub fn next_sequence(&self) -> u8 {
         self.sequence.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// A sequence number that no open question of this kind has, and the place
+    /// where the answer arrives if one is expected. There are 256 of them, and
+    /// two questions with the same one could not tell their answers apart.
+    async fn free_sequence(
+        &self,
+        question: impl Fn(u8) -> Option<Question>,
+    ) -> (u8, Option<(Question, oneshot::Receiver<Vec<u8>>)>) {
+        loop {
+            for _ in 0..=u8::MAX {
+                let sequence = self.next_sequence();
+                let Some(question) = question(sequence) else {
+                    return (sequence, None);
+                };
+                if let Entry::Vacant(place) = self.questions.lock().entry(question) {
+                    let (sender, answered) = oneshot::channel();
+                    place.insert(sender);
+                    return (sequence, Some((question, answered)));
+                }
+            }
+            sleep(NO_ROOM).await;
+        }
     }
 
     /// Send to one short address, and wait until the message has arrived.
@@ -124,14 +148,11 @@ impl Inner {
 
             let ncp = self.ncp.borrow().clone();
             if let Some(ncp) = ncp {
-                let sequence = self.next_sequence();
+                let (sequence, asked) = self
+                    .free_sequence(|sequence| question(short, sequence))
+                    .await;
+                let (question, answered) = asked.unzip();
                 let message = (letter.message)(sequence, short);
-                let question = question(short, sequence);
-                let answered = question.map(|question| {
-                    let (sender, answered) = oneshot::channel();
-                    self.questions.lock().insert(question, sender);
-                    answered
-                });
                 let arrived = self.deliver(&ncp, short, letter, &message).await;
                 let outcome = match answered {
                     None => arrived.then(Vec::new),
@@ -323,10 +344,9 @@ impl Inner {
         if let Ok(Some(address)) = ncp.eui64_of(short).await {
             return Some(Eui64(address));
         }
-        let sequence = self.next_sequence();
-        let (sender, answered) = oneshot::channel();
-        let question = Question::Zdo { short, sequence };
-        self.questions.lock().insert(question, sender);
+        let zdo = |sequence| Some(Question::Zdo { short, sequence });
+        let (sequence, asked) = self.free_sequence(zdo).await;
+        let (question, answered) = asked?;
         let letter = Letter {
             endpoint: 0,
             profile: 0,

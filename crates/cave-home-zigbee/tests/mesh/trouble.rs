@@ -210,6 +210,54 @@ async fn a_stick_without_room_is_asked_again() -> TestResult {
     Ok(())
 }
 
+/// Up to protocol 13 a message is told from others by one byte.
+#[tokio::test]
+async fn more_messages_than_there_are_tags() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(13).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    let asked = stick.with(|world| world.device(PLUG).asked);
+    let mut questions = tokio::task::JoinSet::new();
+    for _ in 0..300 {
+        let mesh = mesh.clone();
+        questions.spawn(async move { mesh.read(Eui64(PLUG), 1, 6, &[0]).await });
+    }
+    while let Some(answer) = questions.join_next().await {
+        assert_eq!(answer??.len(), 1);
+    }
+    // Each of them once.
+    assert_eq!(stick.with(|world| world.device(PLUG).asked), asked + 300);
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Whoever asks may stop waiting at any moment, as a home does that ends.
+#[tokio::test]
+async fn questions_nobody_waits_for_any_more_leave_nothing_behind() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(13).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    stick.with(|world| world.device(PLUG).listens = false);
+    for _ in 0..40 {
+        let mut questions = tokio::task::JoinSet::new();
+        for _ in 0..8 {
+            let mesh = mesh.clone();
+            questions.spawn(async move { mesh.read(Eui64(PLUG), 1, 6, &[0]).await });
+        }
+        // They are on their way, and the plug does not take them.
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        questions.shutdown().await;
+    }
+    stick.with(|world| world.device(PLUG).listens = true);
+    let read = mesh.read(Eui64(PLUG), 1, 6, &[0]);
+    let values = tokio::time::timeout(crate::support::WAIT, read).await??;
+    assert_eq!(values.len(), 1);
+    mesh.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_device_with_another_short_address_is_the_same_one() -> TestResult {
     let scratch = Scratch::new()?;

@@ -143,8 +143,9 @@ fn what_stands_before_a_cancel_byte_is_ignored() -> TestResult {
 #[test]
 fn a_substitute_byte_spoils_everything_up_to_the_next_flag() -> TestResult {
     let mut framer = AshFramer::new();
-    // The bytes after it would be a valid frame.
-    assert!(framer.feed(&[0x55, 0x18, 0x81, 0x60, 0x59, 0x7e]).is_err());
+    // The bytes around it are a valid frame.
+    assert!(framer.feed(&[0x18, 0x81, 0x60, 0x59, 0x7e]).is_err());
+    assert!(framer.feed(&[0x81, 0x60, 0x18, 0x59, 0x7e]).is_err());
     assert_eq!(framer.feed(&[0x81, 0x60, 0x59, 0x7e])?.len(), 1);
     Ok(())
 }
