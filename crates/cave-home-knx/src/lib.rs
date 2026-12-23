@@ -12,7 +12,7 @@
 //!   [`Home`](cave_home_hub::Home). Start here.
 //! - [`installation`] — `knx.yaml`: what is in the house, or what a person has to
 //!   change in the file, by line.
-//! - [`line`] — the connection: tunnels over UDP and TCP, routing, and the search
+//! - [`line`](mod@line) — the connection: tunnels over UDP and TCP, routing, and the search
 //!   for interfaces.
 //!
 //! These three are behind the feature `runtime`, which is on by default. Without it

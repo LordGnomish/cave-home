@@ -202,13 +202,15 @@ impl Blind {
     fn moves(&mut self, direction: Direction, is_own: bool, now: Instant) {
         // Somebody else may come between the wish and the telegram.
         let wanted = if is_own { self.wanted.take() } else { None };
-        self.stop_at = None;
+        let was_to_stop = self.stop_at.take().is_some();
         let end = match direction {
             Direction::Up => OPEN,
             Direction::Down => CLOSED,
         };
-        // On its way there already, perhaps to a place before the end.
-        if wanted.is_none() && self.travel.moving(now) == Some(direction) {
+        // On its way there already, perhaps to a place that it finds itself. One
+        // that the hub was to stop goes to the end now.
+        let is_on_its_way = self.travel.moving(now) == Some(direction);
+        if is_on_its_way && wanted.is_none() && !was_to_stop {
             return;
         }
         self.goes(wanted.unwrap_or(end), now);

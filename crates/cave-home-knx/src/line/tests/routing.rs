@@ -114,6 +114,13 @@ fn the_longest_pause_counts() -> TestResult {
     talk.busy(100);
     talk.now += ms(5);
     talk.busy(20);
+    talk.wants(1)?;
+    assert_eq!(talk.times(1000), [ms(100)]);
+
+    let mut talk = Talk::new(never);
+    talk.busy(100);
+    talk.now += ms(5);
+    talk.busy(20);
     talk.now += ms(5);
     talk.busy(200);
     talk.wants(1)?;

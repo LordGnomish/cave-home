@@ -89,7 +89,9 @@ async fn a_command_changes_nothing_until_the_lamp_says_so() -> TestResult {
         .await?;
     // It says nothing by itself, so it is asked. It is still off.
     interface.question("1/1/1").await?;
+    // How bright it would be does not say that it is on.
     interface.says("1/3/1", byte(77))?;
+    interface.says("1/1/1", OFF)?;
     interface.says("1/1/1", ON)?;
     hub.until_it_is("light.kitchen", "on").await?;
     assert_eq!(changes.so_far(), ["on"]);
@@ -178,6 +180,10 @@ switch:
     // of the house has the pump asked.
     interface.says("2/1/3", ON)?;
     hub.until_it_is("switch.pump", "on").await?;
+    // The pump is not to answer for itself: what comes next is the coffee.
+    interface.asks("2/0/2")?;
+    interface.asks("2/0/1")?;
+    assert_eq!(interface.command().await?, ("2/0/1".to_owned(), OFF));
     interface.knows("2/1/2", OFF)?;
     interface.says("2/0/0", OFF)?;
     hub.until_it_is("switch.pump", "off").await?;

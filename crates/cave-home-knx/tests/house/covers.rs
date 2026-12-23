@@ -172,17 +172,24 @@ async fn somebody_at_the_wall_comes_first() -> TestResult {
         .await?;
     command(&interface, "3/0/1", DOWN).await?;
     hub.until_it_is("cover.shutter", "closed").await?;
-    let half = json!({ "position": 50 });
-    hub.call("cover.set_cover_position", "cover.shutter", half)
+    // The other way, and on in the same way.
+    for (pressed, end) in [(DOWN, "closed"), (UP, "open")] {
+        let half = json!({ "position": 50 });
+        hub.call("cover.set_cover_position", "cover.shutter", half)
+            .await?;
+        command(&interface, "3/0/1", UP).await?;
+        interface.says("3/0/1", pressed)?;
+        let position = if end == "open" { 100 } else { 0 };
+        hub.until(end, |hub| {
+            let is_there = hub.attributes("cover.shutter")["current_position"] == position;
+            is_there && hub.state("cover.shutter").as_deref() == Some(end)
+        })
         .await?;
-    command(&interface, "3/0/1", UP).await?;
-    interface.says("3/0/1", DOWN)?;
-    hub.until_it_is("cover.shutter", "closed").await?;
-    // The next thing the hub says is what it is asked for now.
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    hub.call("cover.open_cover", "cover.shutter", json!({}))
+    }
+    // The next thing the hub says is what it is asked for now, and no stop.
+    hub.call("cover.close_cover", "cover.shutter", json!({}))
         .await?;
-    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/0/1", DOWN).await?;
     hub.stop().await
 }
 

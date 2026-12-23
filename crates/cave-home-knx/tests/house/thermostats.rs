@@ -82,6 +82,13 @@ async fn a_thermostat_with_modes() -> TestResult {
             "supported_features": 1 | 16 | 128 | 256,
         })
     );
+    // What it says when it cannot measure is no temperature.
+    interface.says("6/0/1", Payload::Bytes(vec![0x7f, 0xff]))?;
+    interface.says("6/0/9", degrees(46.0)?)?;
+    hub.until_it_has("climate.bath", "current_humidity", json!(46.0))
+        .await?;
+    let attributes = hub.attributes("climate.bath");
+    assert_eq!(attributes["current_temperature"], 20.5);
     let warm = json!({ "temperature": 22.5 });
     hub.call("climate.set_temperature", "climate.bath", warm)
         .await?;
