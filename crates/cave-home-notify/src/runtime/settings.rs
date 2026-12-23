@@ -971,6 +971,30 @@ no_repeats_within: 1m
         }
     }
 
+    /// An address is named up to the name of its server.
+    #[test]
+    fn an_address_is_named_by_its_server() {
+        let ways = [
+            ("webhook", "hooks.example.com/a/b", "`hooks.example.com/…`"),
+            ("webhook", "hooks.example.com?a=b", "`hooks.example.com/…`"),
+            ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
+            ("webhook", "example.com", "`example.com`"),
+            ("webhook", "/a/b", "`/…`"),
+            ("webhook", "a:b/c@example.com/d", "`…`"),
+            ("ntfy", "https://example.com/a/b", "`https://example.com/…`"),
+        ];
+        for (kind, address, expected) in ways {
+            let file = format!(
+                "address: http://h\npeople: [{{name: A}}]\nother_ways:\n  - name: m\n    type: \
+                 {kind}\n    address: {address}\n"
+            );
+            let problems = Settings::from_text(&file).err().unwrap_or_default();
+            let said = text(&problems);
+            assert!(said.contains(expected), "{address}: {said}");
+            assert!(!said.contains("a/b") && !said.contains("a=b"), "{said}");
+        }
+    }
+
     #[test]
     fn an_email_has_encryption_and_addresses() {
         let file = |more: &str| {

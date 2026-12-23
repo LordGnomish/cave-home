@@ -218,6 +218,28 @@ mod tests {
 
     // ---- dedup ----
 
+    /// Whoever looks first leaves nothing behind.
+    #[test]
+    fn dedup_can_be_asked_without_recording() -> TestResult {
+        let mut cache = DedupCache::new(60);
+        assert!(!cache.is_repeat(&note_at("leak", 0)?));
+        assert!(!cache.is_repeat(&note_at("leak", 1)?));
+        assert!(cache.admit(&note_at("leak", 2)?));
+        assert!(cache.is_repeat(&note_at("leak", 61)?));
+        assert!(!cache.is_repeat(&note_at("leak", 62)?));
+        Ok(())
+    }
+
+    #[test]
+    fn dedup_forgets_one_topic() -> TestResult {
+        let mut cache = DedupCache::new(60);
+        assert!(cache.admit(&note_at("leak", 0)?) && cache.admit(&note_at("door", 0)?));
+        cache.forget(&topic("leak")?);
+        assert!(cache.admit(&note_at("leak", 1)?));
+        assert!(!cache.admit(&note_at("door", 1)?));
+        Ok(())
+    }
+
     #[test]
     fn dedup_suppresses_identical_within_window() -> TestResult {
         let mut cache = DedupCache::new(60);
