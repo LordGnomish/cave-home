@@ -135,6 +135,9 @@ impl Inner {
             if news {
                 tracing::warn!(target: "cave_home_zigbee", "{reason}");
             }
+            if let MeshError::Stick(error) = &error {
+                tracing::debug!(target: "cave_home_zigbee", "{error}");
+            }
             if worked {
                 pause = self.config.timing.retry;
             }

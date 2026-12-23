@@ -124,8 +124,9 @@ pub enum MeshError {
          and that no other program uses it"
     )]
     NoStick { port: Port, reason: io::Error },
-    #[error("the Zigbee stick does not work ({0}) — unplug it, plug it in again and wait a minute")]
-    Stick(NcpError),
+    /// The reason is for the log.
+    #[error("the Zigbee stick does not work — unplug it, plug it in again and wait a minute")]
+    Stick(#[source] NcpError),
     #[error(
         "the software on the Zigbee stick does not fit this hub — install the version that its \
          maker recommends"
