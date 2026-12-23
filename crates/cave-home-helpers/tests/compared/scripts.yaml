@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+# Homes with scripts, played in a running home (`tests/home/scripts.rs`): the
+# steps are run by cave-home-automation. When a script ran last is compared as
+# a yes or a no.
+
+- name: a script runs its steps
+  config: |
+    input_boolean: {a: {}, b: {}}
+    script:
+      leave:
+        alias: Leaving the house
+        icon: mdi:exit-run
+        description: Everything off
+        sequence:
+          - {action: input_boolean.turn_on, target: {entity_id: input_boolean.a}}
+          - {delay: 10}
+          - {action: input_boolean.turn_on, target: {entity_id: input_boolean.b}}
+      plain:
+        sequence: []
+  before:
+    script.plain: {state: "off", attributes: {last_triggered: "2026-01-01T07:00:00+00:00"}}
+  steps:
+    - {call: script.turn_on, for: script.leave}
+    - {call: script.turn_on, for: script.leave}
+    - {pass: 11}
+    - {call: script.toggle, for: script.leave}
+    - {call: script.toggle, for: script.leave}
+    - {pass: 11}
+    - {call: script.turn_on, for: script.leave}
+    - {call: script.turn_off, for: script.leave}
+    - {call: script.turn_off, for: script.leave}
+    - {call: script.plain}
+    - {call: homeassistant.turn_on, for: script.leave}
+- name: a script begins again
+  config: |
+    counter: {begun: {}, done: {}}
+    script:
+      a:
+        mode: restart
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.begun}}
+          - {delay: 10}
+          - {action: counter.increment, target: {entity_id: counter.done}}
+  steps:
+    - {call: script.turn_on, for: script.a}
+    - {pass: 6}
+    - {call: script.turn_on, for: script.a}
+    - {pass: 6}
+    - {pass: 5}
+- name: scripts wait for one another
+  config: |
+    counter: {begun: {}, done: {}}
+    script:
+      a:
+        mode: queued
+        max: 3
+        max_exceeded: silent
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.begun}}
+          - {delay: 10}
+          - {action: counter.increment, target: {entity_id: counter.done}}
+  steps:
+    - {call: script.turn_on, for: script.a}
+    - {call: script.turn_on, for: script.a}
+    - {call: script.turn_on, for: script.a}
+    - {call: script.turn_on, for: script.a}
+    - {pass: 11}
+    - {pass: 11}
+    - {call: script.turn_off, for: script.a}
+    - {pass: 11}
+- name: scripts run side by side
+  config: |
+    counter: {begun: {}, done: {}}
+    script:
+      a:
+        mode: parallel
+        max: 2
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.begun}}
+          - {delay: 10}
+          - {action: counter.increment, target: {entity_id: counter.done}}
+  steps:
+    - {call: script.turn_on, for: script.a}
+    - {call: script.turn_on, for: script.a}
+    - {call: script.turn_on, for: script.a}
+    - {pass: 11}
+- name: scripts call one another by name
+  config: |
+    counter: {a: {}, b: {}}
+    script:
+      outer:
+        sequence:
+          - {action: script.inner}
+          - {action: counter.increment, target: {entity_id: counter.a}}
+      inner:
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.b}}
+          - {action: counter.increment, target: {entity_id: counter.b}}
+      itself:
+        mode: queued
+        sequence:
+          - {action: script.itself}
+          - {action: counter.increment, target: {entity_id: counter.a}}
+      again:
+        mode: restart
+        sequence:
+          - {action: script.again}
+          - {action: counter.increment, target: {entity_id: counter.a}}
+      asks_others:
+        sequence:
+          - {action: script.waits}
+          - {action: script.begins}
+      waits:
+        mode: queued
+        sequence: [{action: counter.increment, target: {entity_id: counter.b}}]
+      begins:
+        mode: restart
+        sequence: [{action: counter.increment, target: {entity_id: counter.b}}]
+      single:
+        sequence:
+          - {action: script.single}
+          - {action: counter.increment, target: {entity_id: counter.a}}
+  steps:
+    - {call: script.outer}
+    - {call: script.itself}
+    - {call: script.again}
+    - {call: script.single}
+    - {call: script.asks_others}
+- name: a script that changes ends, another goes on
+  config: |
+    counter: {a: {}, b: {}}
+    script:
+      changes:
+        sequence: [{delay: 10}, {action: counter.increment, target: {entity_id: counter.b}}]
+      stays:
+        sequence: [{delay: 10}, {action: counter.increment, target: {entity_id: counter.a}}]
+  steps:
+    - {call: script.turn_on, for: all}
+    - reload: |
+        script:
+          stays:
+            sequence: [{delay: 10}, {action: counter.increment, target: {entity_id: counter.a}}]
+          changes:
+            alias: Changed
+            sequence: [{delay: 10}, {action: counter.increment, target: {entity_id: counter.b}}]
+          comes:
+            sequence: []
+        counter: {a: {}, b: {}}
+    - {pass: 11}
+- name: a script that ends itself does no further step
+  config: |
+    counter: {a: {}, b: {}}
+    script:
+      ends:
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.a}}
+          - {action: script.turn_off, target: {entity_id: script.ends}}
+          - {action: counter.increment, target: {entity_id: counter.b}}
+      ends_later:
+        sequence:
+          - {delay: 5}
+          - {action: homeassistant.turn_off, target: {entity_id: script.ends_later}}
+          - {action: counter.increment, target: {entity_id: counter.b}}
+  steps:
+    - {call: script.turn_on, for: script.ends}
+    - {call: script.ends}
+    - {call: script.turn_on, for: script.ends_later}
+    - {pass: 6}
+- name: a run that ends takes the script it waits for along
+  config: |
+    counter: {begun: {}, done: {}}
+    script:
+      hall:
+        sequence:
+          - {action: counter.increment, target: {entity_id: counter.begun}}
+          - {delay: 120}
+          - {action: counter.increment, target: {entity_id: counter.done}}
+      motion:
+        mode: restart
+        sequence: [{action: script.hall}]
+  steps:
+    - {call: script.turn_on, for: script.motion}
+    - {pass: 100}
+    - {call: script.turn_on, for: script.motion}
+    - {pass: 100}
+    - {pass: 21}
+    - {call: script.turn_on, for: script.motion}
+    - {call: script.turn_off, for: script.motion}
+    - {pass: 121}

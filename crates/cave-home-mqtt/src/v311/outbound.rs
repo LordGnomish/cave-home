@@ -86,9 +86,10 @@ pub fn server_packet(packet: &PacketV5) -> Outbound {
     Outbound::Packet(packet)
 }
 
-/// The bytes a 3.1.1 client is sent for a packet from the broker, or `None`
-/// when the connection is to be closed instead: [`Outbound::Close`], or a
-/// packet longer than a Remaining Length can express (§2.2.3).
+/// The bytes a 3.1.1 client is sent for a packet from the broker.
+///
+/// `None` when the connection is to be closed instead: [`Outbound::Close`], or
+/// a packet longer than a Remaining Length can express (§2.2.3).
 #[must_use]
 pub fn server_frame(packet: &PacketV5) -> Option<BytesMut> {
     match server_packet(packet) {
