@@ -121,6 +121,29 @@ impl Value {
         }
     }
 
+    /// How many bytes of memory this takes, as an upper estimate: a number is a
+    /// whole value here, and a map has room for some entries as soon as it has
+    /// one. So it can be many times what the text has.
+    #[must_use]
+    pub fn weight(&self) -> usize {
+        weight::OF_A_VALUE + self.weight_of_parts()
+    }
+
+    /// What it takes besides the value itself.
+    fn weight_of_parts(&self) -> usize {
+        match self {
+            Self::Null | Self::Bool(_) | Self::Number(_) => 0,
+            Self::String(text) => weight::of_text(text.len()),
+            Self::Array(items) => items.iter().map(Self::weight).sum(),
+            Self::Object(entries) => {
+                let parts = entries
+                    .iter()
+                    .map(|(key, value)| weight::of_text(key.len()) + value.weight_of_parts());
+                weight::of_entries(entries.len()) + parts.sum::<usize>()
+            }
+        }
+    }
+
     /// Render to a canonical, compact JSON string (sorted keys). This is for
     /// diagnostics, stable diffing and tests — not a negotiated wire codec.
     #[must_use]
@@ -139,6 +162,9 @@ impl Value {
             Self::Number(n) => {
                 if n.fract() == 0.0 && n.is_finite() && n.abs() < 9e15 {
                     write!(out, "{}", f64_to_i64(*n))
+                } else if n.is_finite() && !(1e-7..=1e21).contains(&n.abs()) {
+                    // Up to 308 zeros otherwise.
+                    write!(out, "{n:e}")
                 } else if n.is_finite() {
                     write!(out, "{n}")
                 } else {
@@ -170,6 +196,39 @@ impl Value {
                 out.write_char('}')
             }
         }
+    }
+}
+
+/// What the parts of a [`Value`] take in memory.
+mod weight {
+    use super::Value;
+
+    /// A value without its parts.
+    pub(super) const OF_A_VALUE: usize = size_of::<Value>();
+
+    /// The most entries of a map that are together in one piece of memory, and
+    /// the fewest in one of several (`std::collections::BTreeMap`, "B = 6").
+    const MOST: usize = 11;
+    const FEWEST: usize = 5;
+
+    /// Such a piece, which has room for all of them from the beginning, with
+    /// what holds the pieces together.
+    const OF_A_PIECE: usize = MOST * (size_of::<String>() + OF_A_VALUE) + 128;
+
+    /// The letters of a text, and what a piece of memory costs besides.
+    pub(super) const fn of_text(length: usize) -> usize {
+        if length == 0 { 0 } else { length + 16 }
+    }
+
+    /// So many entries of a map, without the letters of their names and the
+    /// parts of their values.
+    pub(super) const fn of_entries(count: usize) -> usize {
+        let pieces = match count {
+            0 => 0,
+            1..=MOST => 1,
+            _ => count.div_ceil(FEWEST),
+        };
+        pieces * OF_A_PIECE
     }
 }
 
@@ -252,6 +311,7 @@ pub fn parse(input: &str) -> std::result::Result<Value, JsonError> {
     let mut p = Parser {
         bytes: input.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     p.skip_ws();
     let v = p.parse_value()?;
@@ -265,6 +325,8 @@ pub fn parse(input: &str) -> std::result::Result<Value, JsonError> {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// How many arrays and objects are open.
+    depth: usize,
 }
 
 impl Parser<'_> {
@@ -291,14 +353,28 @@ impl Parser<'_> {
 
     fn parse_value(&mut self) -> std::result::Result<Value, JsonError> {
         match self.peek() {
-            Some(b'{') => self.parse_object(),
-            Some(b'[') => self.parse_array(),
+            Some(b'{') => self.one_deeper(Self::parse_object),
+            Some(b'[') => self.one_deeper(Self::parse_array),
             Some(b'"') => Ok(Value::String(self.parse_string()?)),
             Some(b't' | b'f') => self.parse_bool(),
             Some(b'n') => self.parse_null(),
             Some(b'-' | b'0'..=b'9') => self.parse_number(),
             _ => Err(self.err("expected a JSON value")),
         }
+    }
+
+    /// Read an array or an object, as deep as [`ValueParser`] goes.
+    fn one_deeper(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> std::result::Result<Value, JsonError>,
+    ) -> std::result::Result<Value, JsonError> {
+        if self.depth >= ValueParser::MAX_DEPTH {
+            return Err(self.err("nesting too deep"));
+        }
+        self.depth += 1;
+        let value = read(self);
+        self.depth -= 1;
+        value
     }
 
     fn expect_lit(&mut self, lit: &str, value: Value) -> std::result::Result<Value, JsonError> {
@@ -392,12 +468,14 @@ impl Parser<'_> {
                     self.pos += 1;
                 }
                 Some(_) => {
-                    // Copy one UTF-8 scalar starting at pos.
+                    // Everything up to the next quote or backslash, as in
+                    // `ValueParser::parse_string`.
                     let rest = &self.bytes[self.pos..];
-                    let s = std::str::from_utf8(rest).map_err(|_| self.err("invalid UTF-8"))?;
-                    let ch = s.chars().next().ok_or_else(|| self.err("invalid UTF-8"))?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    let end = rest.iter().position(|b| matches!(b, b'"' | b'\\'));
+                    let plain = &rest[..end.unwrap_or(rest.len())];
+                    let text = std::str::from_utf8(plain).map_err(|_| self.err("invalid UTF-8"))?;
+                    out.push_str(text);
+                    self.pos += plain.len();
                 }
             }
         }
@@ -524,6 +602,8 @@ pub enum ParseError {
     /// Nesting exceeded [`ValueParser::MAX_DEPTH`] (a depth guard against hostile
     /// deeply-nested input).
     TooDeep,
+    /// It would take more memory than it may ([`Value::parse_within`]).
+    TooLarge,
 }
 
 impl fmt::Display for ParseError {
@@ -537,6 +617,7 @@ impl fmt::Display for ParseError {
             Self::InvalidEscape => f.write_str("invalid JSON string escape"),
             Self::TrailingData(pos) => write!(f, "trailing data after JSON value at byte {pos}"),
             Self::TooDeep => f.write_str("JSON nesting too deep"),
+            Self::TooLarge => f.write_str("this takes too much memory"),
         }
     }
 }
@@ -556,7 +637,17 @@ impl Value {
     /// A [`ParseError`] pinpointing the first malformed token, trailing data,
     /// or excessive nesting.
     pub fn parse(input: &str) -> Result<Self, ParseError> {
-        let mut p = ValueParser::new(input);
+        Self::parse_within(input, usize::MAX)
+    }
+
+    /// [`Self::parse`] for a value whose [`Self::weight`] is `most` at most. It
+    /// stops where it would become more, so that no more memory is taken.
+    ///
+    /// # Errors
+    /// As [`Self::parse`], and [`ParseError::TooLarge`].
+    pub fn parse_within(input: &str, most: usize) -> Result<Self, ParseError> {
+        let mut p = ValueParser::new(input, most);
+        p.add(weight::OF_A_VALUE)?;
         p.skip_ws();
         let value = p.parse_value(0)?;
         p.skip_ws();
@@ -572,17 +663,26 @@ impl Value {
 struct ValueParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    /// How much the rest may weigh.
+    room: usize,
 }
 
 impl<'a> ValueParser<'a> {
     /// Maximum container nesting depth — bounds recursion on hostile input.
     const MAX_DEPTH: usize = 128;
 
-    const fn new(input: &'a str) -> Self {
+    const fn new(input: &'a str, room: usize) -> Self {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
+            room,
         }
+    }
+
+    /// Count something that weighs so much.
+    fn add(&mut self, weight: usize) -> Result<(), ParseError> {
+        self.room = self.room.checked_sub(weight).ok_or(ParseError::TooLarge)?;
+        Ok(())
     }
 
     fn peek(&self) -> Option<u8> {
@@ -657,6 +757,7 @@ impl<'a> ValueParser<'a> {
             match b {
                 b'"' => {
                     self.pos += 1;
+                    self.add(weight::of_text(out.len()))?;
                     return Ok(out);
                 }
                 b'\\' => {
@@ -751,6 +852,7 @@ impl<'a> ValueParser<'a> {
         }
         loop {
             self.skip_ws();
+            self.add(weight::OF_A_VALUE)?;
             items.push(self.parse_value(depth + 1)?);
             self.skip_ws();
             match self.peek().ok_or(ParseError::UnexpectedEof)? {
@@ -791,6 +893,8 @@ impl<'a> ValueParser<'a> {
                     None => Err(ParseError::UnexpectedEof),
                 };
             }
+            let count = map.len();
+            self.add(weight::of_entries(count + 1) - weight::of_entries(count))?;
             let key = self.parse_string()?;
             self.skip_ws();
             if self.peek() != Some(b':') {
