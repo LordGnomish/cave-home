@@ -436,11 +436,13 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut child = hub.browser("en");
+    let mut begun = Instant::now();
     for _ in 0..5 {
+        // The pause begins later than this, with the answer to the fifth.
+        begun = Instant::now();
         let answer = child.try_to_sign_in("family", "please").await?;
         assert_eq!(answer.status, 403);
     }
-    let begun = Instant::now();
     let answer = child.try_to_sign_in("family", &hub.password);
     let waiting = async {
         let answer = answer.await?;
@@ -456,7 +458,7 @@ async fn after_five_wrong_tries_an_address_has_to_wait_and_no_other() -> TestRes
     let ((status, waited), (other_status, other)) = (waited?, next_door?);
     // The right password is right all the same.
     assert_eq!((status, other_status), (303, 303));
-    assert!(waited >= 900, "{waited} ms");
+    assert!(waited >= 1000, "{waited} ms");
     assert!(other < waited, "{other} ms, and {waited} ms");
     hub.stop().await
 }

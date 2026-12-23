@@ -30,6 +30,14 @@ pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
         .map_err(|_| format!("not within {} seconds", WAIT.as_secs()).into())
 }
 
+/// What `message` says besides `path`, in small letters. Whoever runs the tests
+/// can have any words in the name of the folder for temporary files.
+pub fn besides(path: &Path, message: &str) -> String {
+    let path = path.display().to_string();
+    assert!(message.contains(&path), "{message}");
+    message.replace(&path, "").to_lowercase()
+}
+
 /// Tells the folders of one test process apart.
 static NUMBER: AtomicU32 = AtomicU32::new(0);
 
