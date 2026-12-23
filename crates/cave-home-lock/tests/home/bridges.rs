@@ -134,7 +134,7 @@ async fn a_command_does_not_arrive_when_nobody_expects_it_any_more() -> TestResu
         let (_scratch, bridge, hub) = house(pace).await?;
         let full = bridge.takes_nobody().await?;
         let call = hub.asks("lock.unlock", json!({}));
-        tokio::time::sleep(short).await;
+        tokio::time::sleep(2 * short).await;
         if goes_away {
             call.abort();
         }
