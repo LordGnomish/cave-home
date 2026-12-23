@@ -86,9 +86,9 @@ When the first device comes, your home makes a key and writes it to
 `matter-home.json` in `/var/lib/cave-home`. By this key, and by nothing else, your
 devices know that they belong to you.
 
-- **It has to be in your saved copy.** It is, if you
-  [save your home](../install.md#save-your-home) as a whole. Save it again when
-  you have added a device: an older copy does not know that one.
+- **It has to be in the copy of your home.** It is in the one that
+  [`sudo cave-home backup`](../backup.md) makes. Make another one when you have
+  added a device: an older copy does not know that one.
 - **If it is lost**, nobody can make it again. Reset every Matter device then, and
   add it once more.
 - **Keep it to yourself.** Whoever has this file can use your devices, your locks

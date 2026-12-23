@@ -4,6 +4,7 @@
 use crate::modern::{Fault, Model, Modern};
 use crate::relays::boiler;
 use crate::support::{Changes, Hub, TestError, TestResult, call, impatient, quick, settings};
+use cave_home_hub::{Attributes, NewEntity};
 use cave_home_shelly::{Pace, Password, ShellyConfig, ShellyDevice, Trouble};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -472,5 +473,46 @@ async fn an_error_that_is_over_is_not_shown_any_more() -> TestResult {
         relay.and_then(|relay| relay.remove("errors"))
     });
     hub.until_it_is(hot, "off").await?;
+    hub.stop().await
+}
+
+/// Its id is free then, and something else may have it.
+#[tokio::test]
+async fn it_writes_nothing_to_what_has_its_id_now() -> TestResult {
+    let mut boiler = Modern::plug_in(boiler()).await?;
+    let hub = impatient_hub(vec![boiler.told()?])?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    let id = "sensor.boiler_power";
+    hub.home.remove_entity(id)?;
+    let other = NewEntity {
+        platform: "example".to_owned(),
+        unique_id: "another meter".to_owned(),
+        domain: "sensor".to_owned(),
+        name: "Boiler Power".to_owned(),
+        device: None,
+    };
+    let other = hub.home.add(other, None)?;
+    assert_eq!(other.id().as_deref(), Some(id));
+    other.report("example", Attributes::new())?;
+    boiler.changes("switch:0", json!({"output": true, "apower": 9.0}));
+    hub.until_it_is("switch.boiler", "on").await?;
+    assert_eq!(hub.state(id).as_deref(), Some("example"));
+    boiler.unplug().await;
+    hub.until_it_is("switch.boiler", "unavailable").await?;
+    assert_eq!(hub.state(id).as_deref(), Some("example"));
+    boiler.plug_in_again().await?;
+    hub.until_it_is("switch.boiler", "on").await?;
+    assert_eq!(hub.state(id).as_deref(), Some("example"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn it_comes_back_with_a_new_name_and_its_state() -> TestResult {
+    let boiler = Modern::plug_in(boiler()).await?;
+    let hub = Hub::with(vec![boiler.told()?])?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    hub.home.remove_entity("switch.boiler")?;
+    boiler.is_set_up(|model| model.config["sys"]["device"]["name"] = json!("Kettle"));
+    hub.until_it_is("switch.kettle", "off").await?;
     hub.stop().await
 }

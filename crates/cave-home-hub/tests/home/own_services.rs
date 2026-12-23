@@ -346,7 +346,35 @@ async fn an_answer_has_that_of_every_entity() -> TestResult {
     Ok(())
 }
 
-/// Also when the adapter has started again before the one before it was gone.
+/// Who is only found and cannot do it has not been asked, and has no place in
+/// the answer.
+#[tokio::test]
+async fn who_is_left_out_is_not_in_the_answer() -> TestResult {
+    let kitchen = Kitchen::new()?;
+    let left = EntityService::new("timer", "left", Whom::Domain("timer"), |_| Ok(()))
+        .answers(SupportsResponse::Only);
+    let _left = kitchen.home.add_service(left, |asked, ()| {
+        let is_tea = asked.entity.id == "timer.tea";
+        ready(if is_tea {
+            Ok(Some(json!(90)))
+        } else {
+            Err(ControlError::NotSupported)
+        })
+    })?;
+    let found = json!({ "area_id": "kitchen" });
+    let answer = kitchen.ask("timer.left", found.clone(), true).await?;
+    assert_eq!(answer, Some(json!({ "timer.tea": 90 })));
+    // The tea is ready, and nobody has an answer any more.
+    kitchen.home.set_available("timer.tea", false)?;
+    let refused = kitchen.ask("timer.left", found, true).await;
+    let expected = "service validation error: timer.left has nobody to give an answer";
+    assert_eq!(
+        refused.err().map(|error| error.to_string()).as_deref(),
+        Some(expected)
+    );
+    Ok(())
+}
+
 /// What a service does may depend on what the entity has said.
 #[tokio::test]
 async fn a_service_sees_what_an_entity_has_reported() -> TestResult {
@@ -395,6 +423,7 @@ async fn a_service_sees_what_an_entity_has_reported() -> TestResult {
     Ok(())
 }
 
+/// Also when the adapter has started again before the one before it was gone.
 #[tokio::test]
 async fn a_service_goes_with_whoever_has_offered_it() -> TestResult {
     let kitchen = Kitchen::new()?;
@@ -484,6 +513,38 @@ async fn a_helper_reports_its_state_by_itself() -> TestResult {
     let (why, was) = asked.try_recv()?;
     assert_eq!((why.id, was.as_str()), (context.id, "off"));
     assert!(kitchen.home.states().is_state(&guests, "on"));
+    Ok(())
+}
+
+/// Of a service that somebody else offers the home knows by asking it what it
+/// takes.
+#[tokio::test]
+async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
+    let kitchen = Kitchen::new()?;
+    let on = EntityService::new("timer", "turn_on", Whom::Domain("timer"), |fields| {
+        fields.get("duration").map(Field::duration).transpose()
+    });
+    let (ask, mut noted) = notes();
+    let _on = kitchen.home.add_service(on.takes(&["duration"]), ask)?;
+    let minute = Some(Duration::from_secs(60));
+    for (name, value, expected) in [
+        // How bright is for the lamps in the kitchen.
+        ("brightness", json!(7), None),
+        ("duration", json!(60), minute),
+    ] {
+        let mut data = json!({ "area_id": "kitchen" });
+        data[name] = value;
+        kitchen.call("homeassistant.turn_on", data).await?;
+        let both = ["timer.egg", "timer.tea"].map(|id| (id.to_owned(), false, expected));
+        assert_eq!(noted.all(), both, "{name}");
+    }
+    let soon = json!({ "area_id": "kitchen", "duration": "soon" });
+    let refused = kitchen.call("homeassistant.turn_on", soon).await;
+    let said = refused.err().map(|error| error.to_string());
+    let expected = "service validation error: light.turn_on does not take `duration`; \
+                    timer.turn_on takes seconds, or a time like `00:01:30`, for `duration`";
+    assert_eq!(said.as_deref(), Some(expected));
+    assert_eq!(noted.all(), []);
     Ok(())
 }
 

@@ -484,63 +484,35 @@ fn times_to_last_that_are_wrong() {
     check(&cases, told_of_trigger);
 }
 
-/// The time an entity has, and one that a template works out.
+/// The time an entity has, and one that a template works out: refused
+/// before, possible now.
 #[test]
-fn times_that_are_not_possible_yet() {
-    let entity = |line: u8, field: &str| {
-        format!(
-            "line {line}, rule \"A\": taking the time from an entity (`{field}`) is not possible \
-             yet; write a time of day such as `\"17:30\"`"
-        )
-    };
+fn times_that_have_become_possible() {
     for at in [
-        "at: input_datetime.breakfast",
-        "at: sensor.next_ferry",
-        "at: [sensor.next_ferry]",
-        "at: { entity_id: sensor.next_ferry, offset: \"-00:20:00\" }",
-        "at: [{ entity_id: sensor.next_ferry }]",
+        "trigger: time\nat: input_datetime.breakfast",
+        "trigger: time\nat: sensor.next_ferry",
+        "trigger: time\nat: [sensor.next_ferry]",
+        "trigger: time\nat: { entity_id: sensor.next_ferry, offset: \"-00:20:00\" }",
+        "trigger: time\nat: [{ entity_id: sensor.next_ferry }]",
+        "trigger: time\nat: \"06:15\"\nvariables: {}",
+        "trigger: state\nentity_id: light.a\nfor: \"{{ states('input_number.a') | int }}\"",
+        "trigger: state\nentity_id: light.a\nfor:\n  minutes: \"{{ 5 }}\"",
     ] {
-        assert_eq!(
-            told_of_trigger(&format!("trigger: time\n{at}")),
-            entity(5, "at"),
-            "{at}"
-        );
+        assert_eq!(told_of_trigger(at), "1 rules", "{at}");
     }
     for field in ["after", "before"] {
-        assert_eq!(
-            told_of_condition(&format!("condition: time\n{field}: input_datetime.bedtime")),
-            entity(7, field)
-        );
+        let condition = format!("condition: time\n{field}: input_datetime.bedtime");
+        assert_eq!(told_of_condition(&condition), "1 rules");
     }
-    check(
-        &[
-            (
-                "trigger: time\nat: \"{{ states('sensor.next_ferry') }}\"",
-                "line 5, rule \"A\": a template in `at` is not possible yet",
-            ),
-            (
-                "trigger: time_pattern\nminutes: \"{{ 5 }}\"",
-                "line 5, rule \"A\": a template in `minutes` is not possible yet",
-            ),
-            (
-                "trigger: state\nentity_id: light.a\nfor: \"{{ states('input_number.a') | int }}\"",
-                "line 6, rule \"A\": a template in `for` is not possible yet",
-            ),
-            (
-                "trigger: state\nentity_id: light.a\nfor:\n  minutes: \"{{ 5 }}\"",
-                "line 7, rule \"A\": a template in `minutes` is not possible yet",
-            ),
-            (
-                "trigger: time\nat: \"06:15\"\nvariables: {}",
-                "line 6, rule \"A\": variables are not possible yet",
-            ),
-        ],
-        told_of_trigger,
-    );
     // Two times are two triggers.
     assert_eq!(
         told_of_step("wait_for_trigger:\n  - trigger: time\n    at: [\"06:15\", \"06:20\"]"),
-        "line 6, rule \"A\": waiting for more than one thing at a time is not possible yet"
+        "1 rules"
+    );
+    // The hands of the clock are set before anything is worked out.
+    assert_eq!(
+        told_of_trigger("trigger: time_pattern\nminutes: \"{{ 5 }}\""),
+        "line 5, rule \"A\": a template in `minutes` is not possible yet"
     );
 }
 

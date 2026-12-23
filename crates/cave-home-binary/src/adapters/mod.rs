@@ -28,6 +28,7 @@ mod knx;
 mod matter;
 mod messages;
 mod opendtu;
+mod opensprinkler;
 mod presence;
 mod sunspec;
 mod tasmota;
@@ -56,6 +57,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<matter::MatterDevices>(),
+    entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),

@@ -18,7 +18,6 @@
 use std::collections::HashMap;
 
 use crate::notification::{DedupKey, Notification, Tick};
-use crate::topic::Topic;
 
 /// A small de-duplication cache keyed by notification content.
 ///
@@ -65,11 +64,9 @@ impl DedupCache {
         self.last_seen.get(&n.dedup_key()).is_some_and(is_near)
     }
 
-    /// Forget everything about `topic`: what it had is not there any more, and
-    /// can be said again.
-    pub fn forget(&mut self, topic: &Topic) {
-        self.last_seen
-            .retain(|key, _| key.topic() != topic.as_str());
+    /// Forget what `is_gone`: it is not there any more, and can be said again.
+    pub fn forget(&mut self, is_gone: impl Fn(&DedupKey) -> bool) {
+        self.last_seen.retain(|key, _| !is_gone(key));
     }
 
     /// Drop entries last seen more than `window` ticks before `now`, freeing
@@ -215,6 +212,7 @@ impl RateLimiter {
 mod tests {
     use super::*;
     use crate::priority::Priority;
+    use crate::topic::Topic;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -241,10 +239,10 @@ mod tests {
     }
 
     #[test]
-    fn dedup_forgets_one_topic() -> TestResult {
+    fn dedup_forgets_what_is_gone() -> TestResult {
         let mut cache = DedupCache::new(60);
         assert!(cache.admit(&note_at("leak", 0)?) && cache.admit(&note_at("door", 0)?));
-        cache.forget(&topic("leak")?);
+        cache.forget(|key| key.topic() == "leak" && key.body() == "Kitchen");
         assert!(cache.admit(&note_at("leak", 1)?));
         assert!(!cache.admit(&note_at("door", 1)?));
         Ok(())
