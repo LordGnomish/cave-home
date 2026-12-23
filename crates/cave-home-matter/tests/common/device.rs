@@ -1,0 +1,875 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A device made of the parts of this crate: it waits to be added to a home,
+//! joins it, answers questions, does what it is told and says what changes. It
+//! keeps to the Matter core specification where the hub could notice.
+
+use crate::factory::Product;
+use crate::{TestError, TestResult};
+use cave_home_matter::case::{Answer, Responder, Resumption};
+use cave_home_matter::client::PATIENCE;
+use cave_home_matter::crypto::KeyPair;
+use cave_home_matter::der::{self, item};
+use cave_home_matter::discovery::{Announcement, Kind, Network};
+use cave_home_matter::error::MatterError;
+use cave_home_matter::handshake::{ESTABLISHED, opcode as steps};
+use cave_home_matter::identity::Membership;
+use cave_home_matter::im::{Attribute, Command, INTERACTION, opcode, status_of, status_response};
+use cave_home_matter::link::{
+    Exchange, Link, NewSession, SECURE_CHANNEL, STATUS_REPORT, Session,
+};
+use cave_home_matter::message::Payload;
+use cave_home_matter::pase::{Device as Waiting, PbkdfParameters};
+use cave_home_matter::session::Timing;
+use cave_home_matter::spake2p::Knowledge;
+use cave_home_matter::tlv::Value;
+use parking_lot::Mutex;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+pub const PASSCODE: u32 = 20_202_021;
+pub const DISCRIMINATOR: u16 = 3840;
+/// The passcode and the discriminator on the box.
+pub const DIGITS: &str = "34970112332";
+
+const LOCAL: &str = "127.0.0.1:0";
+
+/// So long may a report be before the rest goes into the next one.
+const LONGEST_REPORT: usize = 900;
+
+const QUICK: Timing = Timing {
+    idle_ms: 100,
+    active_ms: 100,
+    threshold_ms: 4000,
+};
+
+/// One of many attributes of an endpoint.
+pub const fn at(endpoint: u16, cluster: u32, attribute: u32) -> Attribute {
+    Attribute {
+        endpoint,
+        cluster,
+        attribute,
+    }
+}
+
+/// What a device keeps when it is without power.
+pub struct Memory {
+    pub attributes: BTreeMap<Attribute, Value>,
+    product: Arc<Product>,
+    member: Option<Membership>,
+    resumptions: Vec<Resumption>,
+    next_event: u64,
+    events: Vec<Value>,
+    /// How many seconds it is silent at most.
+    pub latest: u16,
+}
+
+struct State {
+    memory: Memory,
+    /// Whether it waits for somebody who knows its code.
+    is_waiting: bool,
+    sessions: HashMap<u16, Session>,
+    subscriptions: HashMap<u32, Session>,
+    heard: Vec<(Command, Value)>,
+    written: Vec<(Attribute, Value)>,
+    refuses: HashMap<(u32, u32), u8>,
+    /// What it is given while it is added.
+    new_key: Option<KeyPair>,
+    new_root: Option<Vec<u8>>,
+    new_member: Option<Membership>,
+    challenge: [u8; 16],
+    full: usize,
+    resumed: usize,
+}
+
+struct Shared {
+    link: Link,
+    network: Network,
+    state: Mutex<State>,
+}
+
+/// A device that runs.
+pub struct Device {
+    shared: Arc<Shared>,
+    running: JoinHandle<()>,
+}
+
+fn named(fields: impl IntoIterator<Item = (u8, Value)>) -> Value {
+    Value::structure(fields.into_iter().map(|(name, value)| (name, Some(value))))
+}
+
+fn device_types(types: &[u32]) -> Value {
+    let one = |kind: &u32| named([(0, Value::from(*kind)), (1, Value::from(1_u8))]);
+    Value::Array(types.iter().map(one).collect())
+}
+
+impl Memory {
+    /// A device without anything but itself.
+    pub fn new(maker: u16, model: u16) -> TestResult<Self> {
+        let attributes = BTreeMap::from([
+            (at(0, 0x1D, 0), device_types(&[0x16])),
+            (at(0, 0x1D, 3), Value::Array(vec![])),
+            (at(0, 0x28, 1), Value::from("Example Works")),
+            (at(0, 0x28, 2), Value::from(maker)),
+            (at(0, 0x28, 3), Value::from("Example Lamp")),
+            (at(0, 0x28, 4), Value::from(model)),
+            (at(0, 0x28, 5), Value::from("")),
+            (at(0, 0x28, 8), Value::from("v2")),
+            (at(0, 0x28, 10), Value::from("1.4.0")),
+            (at(0, 0x28, 15), Value::from("SN-0001")),
+            (at(0, 0x30, 0), Value::from(0_u64)),
+            (at(0, 0x30, 3), Value::from(2_u8)),
+        ]);
+        Ok(Self {
+            attributes,
+            product: Arc::new(Product::new(maker, model)?),
+            member: None,
+            resumptions: Vec::new(),
+            next_event: 1,
+            events: Vec::new(),
+            latest: 60,
+        })
+    }
+
+    /// With one more endpoint, which is of the kinds `types`.
+    pub fn with(
+        mut self,
+        endpoint: u16,
+        types: &[u32],
+        attributes: impl IntoIterator<Item = (u32, u32, Value)>,
+    ) -> Self {
+        self.attributes
+            .insert(at(endpoint, 0x1D, 0), device_types(types));
+        self.attributes
+            .insert(at(endpoint, 0x1D, 3), Value::Array(vec![]));
+        if let Some(Value::Array(parts)) = self.attributes.get_mut(&at(0, 0x1D, 3)) {
+            parts.push(Value::from(endpoint));
+        }
+        for (cluster, attribute, value) in attributes {
+            self.attributes
+                .insert(at(endpoint, cluster, attribute), value);
+        }
+        self
+    }
+
+    /// A lamp with brightness, colours and white.
+    pub fn lamp() -> TestResult<Self> {
+        Ok(Self::new(0xFFF1, 0x8000)?.with(
+            1,
+            &[0x010D],
+            [
+                (6, 0, Value::Bool(false)),
+                (8, 0, Value::from(254_u8)),
+                (8, 2, Value::from(1_u8)),
+                (8, 3, Value::from(254_u8)),
+                (0x300, 0, Value::from(0_u8)),
+                (0x300, 1, Value::from(0_u8)),
+                (0x300, 3, Value::from(24_939_u16)),
+                (0x300, 4, Value::from(24_701_u16)),
+                (0x300, 7, Value::from(250_u16)),
+                (0x300, 8, Value::from(2_u8)),
+                (0x300, 0x400A, Value::from(0x19_u16)),
+                (0x300, 0x400B, Value::from(153_u16)),
+                (0x300, 0x400C, Value::from(500_u16)),
+            ],
+        ))
+    }
+
+    pub fn product(&self) -> &Product {
+        &self.product
+    }
+}
+
+impl Device {
+    /// Switch it on. `network` is where it says that it is there.
+    pub async fn start(memory: Memory, network: &Network) -> TestResult<Self> {
+        let (link, calls) = Link::open(LOCAL.parse()?).await?;
+        let state = State {
+            is_waiting: memory.member.is_none(),
+            memory,
+            sessions: HashMap::new(),
+            subscriptions: HashMap::new(),
+            heard: Vec::new(),
+            written: Vec::new(),
+            refuses: HashMap::new(),
+            new_key: None,
+            new_root: None,
+            new_member: None,
+            challenge: [0; 16],
+            full: 0,
+            resumed: 0,
+        };
+        let shared = Arc::new(Shared {
+            link,
+            network: network.clone(),
+            state: Mutex::new(state),
+        });
+        shared.announce()?;
+        let running = tokio::spawn(serve(shared.clone(), calls));
+        Ok(Self { shared, running })
+    }
+
+    /// Cut its power. What it keeps can be started again, somewhere else.
+    pub async fn stop(self) -> TestResult<Memory> {
+        self.running.abort();
+        let _ = self.running.await;
+        let mut shared = self.shared;
+        for _ in 0..500 {
+            // Nobody who still waits for the hub holds it for ever.
+            shared.state.lock().sessions.clear();
+            shared.state.lock().subscriptions.clear();
+            match Arc::try_unwrap(shared) {
+                Ok(shared) => return Ok(shared.state.into_inner().memory),
+                Err(still) => shared = still,
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("somebody still uses the device".into())
+    }
+
+    pub fn get(&self, at: Attribute) -> Option<Value> {
+        self.shared.state.lock().memory.attributes.get(&at).cloned()
+    }
+
+    /// Something has changed at the device itself.
+    pub async fn set(&self, at: Attribute, value: Value) {
+        self.shared.change(vec![(at, value)]).await;
+    }
+
+    /// Something has happened at the device.
+    pub async fn happens(&self, endpoint: u16, cluster: u32, event: u32, data: Value) {
+        self.shared.happens(endpoint, cluster, event, data).await;
+    }
+
+    /// The commands it was given, without those of whoever adds it to a home.
+    pub fn heard(&self) -> Vec<(Command, Value)> {
+        let state = self.shared.state.lock();
+        let is_use = |(command, _): &&(Command, Value)| command.endpoint != 0;
+        state.heard.iter().filter(is_use).cloned().collect()
+    }
+
+    pub fn written(&self) -> Vec<(Attribute, Value)> {
+        self.shared.state.lock().written.clone()
+    }
+
+    /// Answer this command with `status` and do nothing.
+    pub fn refuse(&self, cluster: u32, command: u32, status: u8) {
+        let mut state = self.shared.state.lock();
+        state.refuses.insert((cluster, command), status);
+    }
+
+    /// Do as if it had never been told that it was added.
+    pub fn is_member(&self) -> bool {
+        self.shared.state.lock().memory.member.is_some()
+    }
+
+    /// How many sessions were made with certificates, and how many went on from
+    /// an earlier one.
+    pub fn sessions(&self) -> (usize, usize) {
+        let state = self.shared.state.lock();
+        (state.full, state.resumed)
+    }
+
+    /// Forget all sessions without saying so.
+    pub fn forget_sessions(&self) {
+        let mut state = self.shared.state.lock();
+        state.memory.resumptions.clear();
+        state.subscriptions.clear();
+    }
+
+    /// Whether somebody is kept up to date.
+    pub fn is_watched(&self) -> bool {
+        !self.shared.state.lock().subscriptions.is_empty()
+    }
+}
+
+/// What a command is answered with: the number and the fields of another one,
+/// nothing, or a status that says why not.
+type Answered = Result<Option<(u32, Value)>, u8>;
+
+/// Take in calls, and look after those who want to be kept up to date.
+async fn serve(shared: Arc<Shared>, mut calls: mpsc::Receiver<Exchange>) {
+    let mut tasks = tokio::task::JoinSet::new();
+    let second = Duration::from_secs(1);
+    let latest = second * u32::from(shared.state.lock().memory.latest);
+    let mut silence = tokio::time::interval(latest.mul_f64(0.6));
+    silence.tick().await;
+    loop {
+        tokio::select! {
+            call = calls.recv() => {
+                let Some(call) = call else { return };
+                let shared = shared.clone();
+                tasks.spawn(async move {
+                    // What goes wrong is seen at the hub.
+                    let _ = shared.answer(call).await;
+                });
+            }
+            _ = silence.tick() => {
+                let shared = shared.clone();
+                tasks.spawn(async move { shared.tell(vec![], vec![]).await });
+            }
+            Some(_) = tasks.join_next() => {}
+        }
+    }
+}
+
+fn matches(path: &Value, one: Attribute) -> bool {
+    let is = |name, number: u32| {
+        let wanted = path.get(name).and_then(Value::number::<u32>);
+        wanted.is_none_or(|wanted| wanted == number)
+    };
+    is(2, one.endpoint.into()) && is(3, one.cluster) && is(4, one.attribute)
+}
+
+fn attribute_report(one: Attribute, value: Value) -> Value {
+    let path = Value::list([
+        (2, Some(Value::from(one.endpoint))),
+        (3, Some(Value::from(one.cluster))),
+        (4, Some(Value::from(one.attribute))),
+    ]);
+    let data = named([(0, Value::from(1_u32)), (1, path), (2, value)]);
+    named([(1, data)])
+}
+
+fn success() -> Value {
+    named([(0, Value::from(0_u8))])
+}
+
+impl Shared {
+    fn announce(&self) -> Result<(), MatterError> {
+        let addresses = vec![self.link.address()?];
+        let state = self.state.lock();
+        if let Some(member) = &state.memory.member {
+            let home = u64::from_be_bytes(member.home_name()?);
+            self.network.announce(
+                Kind::Member,
+                Announcement {
+                    instance: format!("{home:016X}-{:016X}", member.node()),
+                    addresses: addresses.clone(),
+                    text: BTreeMap::from([("SII".into(), "100".into())]),
+                },
+            );
+        }
+        if state.is_waiting {
+            let product = &state.memory.product;
+            let text = BTreeMap::from([
+                ("D".to_owned(), DISCRIMINATOR.to_string()),
+                ("CM".to_owned(), "1".to_owned()),
+                (
+                    "VP".to_owned(),
+                    format!("{}+{}", product.maker, product.model),
+                ),
+            ]);
+            self.network.announce(
+                Kind::Waiting,
+                Announcement {
+                    instance: format!("{:016X}", addresses[0].port()),
+                    addresses,
+                    text,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    async fn answer(&self, mut call: Exchange) -> TestResult {
+        let first = call.receive(PATIENCE).await?;
+        match (first.protocol, first.opcode) {
+            (SECURE_CHANNEL, steps::PBKDF_PARAM_REQUEST) => self.let_in(call, first).await,
+            (SECURE_CHANNEL, steps::SIGMA1) => self.meet(call, first).await,
+            (INTERACTION, opcode::READ_REQUEST) => {
+                let request = Value::from_bytes(&first.body)?;
+                let reports = self.read(&request);
+                send_report(&mut call, None, reports, vec![]).await
+            }
+            (INTERACTION, opcode::SUBSCRIBE_REQUEST) => self.subscribe(call, first).await,
+            (INTERACTION, opcode::TIMED_REQUEST) => {
+                call.send(INTERACTION, opcode::STATUS_RESPONSE, status_response(0))
+                    .await?;
+                let command = call.receive(PATIENCE).await?;
+                self.obey(call, command, true).await
+            }
+            (INTERACTION, opcode::INVOKE_REQUEST | opcode::WRITE_REQUEST) => {
+                self.obey(call, first, false).await
+            }
+            other => Err(format!("nobody asks this: {other:?}").into()),
+        }
+    }
+
+    /// Somebody says that he knows the code.
+    async fn let_in(&self, mut call: Exchange, request: Payload) -> TestResult {
+        if !self.state.lock().is_waiting {
+            return Err("it does not wait for anybody".into());
+        }
+        let reserved = self.link.reserve()?;
+        let parameters = PbkdfParameters {
+            iterations: 1000,
+            salt: vec![7; 16],
+        };
+        let knowledge =
+            Knowledge::from_passcode(PASSCODE, &parameters.salt, parameters.iterations)?;
+        let device = Waiting::new(knowledge.verifier(), parameters, reserved.id());
+        let (device, response) = device.on_request(&request.body, Some(QUICK))?;
+        call.send(SECURE_CHANNEL, steps::PBKDF_PARAM_RESPONSE, response)
+            .await?;
+        let (device, pake2) = device.on_pake1(&call.receive(PATIENCE).await?.body)?;
+        call.send(SECURE_CHANNEL, steps::PAKE2, pake2).await?;
+        let Ok(established) = device.on_pake3(&call.receive(PATIENCE).await?.body) else {
+            let no = vec![1, 0, 0, 0, 0, 0, 2, 0];
+            call.send(SECURE_CHANNEL, STATUS_REPORT, no).await?;
+            return Ok(());
+        };
+        let address = call.address().ok_or("no address")?;
+        self.state.lock().challenge = established.keys.attestation_challenge;
+        let session = reserved.begin(NewSession {
+            keys: established.keys,
+            is_initiator: false,
+            peer_session: established.peer_session,
+            own_node: 0,
+            peer_node: 0,
+            address,
+            timing: QUICK,
+        });
+        self.state.lock().sessions.insert(session.id(), session);
+        call.send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec())
+            .await?;
+        Ok(())
+    }
+
+    /// Another member of the home calls.
+    async fn meet(&self, mut call: Exchange, sigma1: Payload) -> TestResult {
+        let (member, known) = {
+            let state = self.state.lock();
+            let member = state.new_member.as_ref().or(state.memory.member.as_ref());
+            (member.cloned(), state.memory.resumptions.clone())
+        };
+        let reserved = self.link.reserve()?;
+        let remembers = |id: &[u8; 16]| known.iter().find(|one| one.id == *id).cloned();
+        let answer = member
+            .ok_or_else(|| "it has no home".into())
+            .and_then(|member| {
+                let answer = Responder::on_sigma1(&member, reserved.id(), &sigma1.body, remembers)?;
+                Ok::<_, TestError>((member, answer))
+            });
+        let Ok((member, answer)) = answer else {
+            let no = vec![1, 0, 0, 0, 0, 0, 1, 0];
+            call.send(SECURE_CHANNEL, STATUS_REPORT, no).await?;
+            return Ok(());
+        };
+        let own_node = member.node();
+        let address = call.address().ok_or("no address")?;
+        let new = |established: &cave_home_matter::case::Established| NewSession {
+            keys: established.keys.clone(),
+            is_initiator: false,
+            peer_session: established.peer_session,
+            own_node,
+            peer_node: established.peer.node,
+            address,
+            timing: QUICK,
+        };
+        let established = match answer {
+            Answer::Resumed(established, sigma2) => {
+                let session = reserved.begin(new(&established));
+                self.state.lock().sessions.insert(session.id(), session);
+                call.send(SECURE_CHANNEL, steps::SIGMA2_RESUME, sigma2)
+                    .await?;
+                call.receive(PATIENCE).await?;
+                self.state.lock().resumed += 1;
+                established
+            }
+            Answer::Full(device, sigma2) => {
+                call.send(SECURE_CHANNEL, steps::SIGMA2, sigma2).await?;
+                let sigma3 = call.receive(PATIENCE).await?;
+                let established = device.on_sigma3(&member, &sigma3.body)?;
+                let session = reserved.begin(new(&established));
+                {
+                    let mut state = self.state.lock();
+                    state.sessions.insert(session.id(), session);
+                    state.full += 1;
+                }
+                call.send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec())
+                    .await?;
+                established
+            }
+        };
+        let mut state = self.state.lock();
+        let node = established.peer.node;
+        state.memory.resumptions.retain(|one| one.peer.node != node);
+        state.memory.resumptions.push(established.resumption);
+        drop(state);
+        Ok(())
+    }
+
+    fn read(&self, request: &Value) -> Vec<Value> {
+        let state = self.state.lock();
+        let paths = request
+            .get(0)
+            .or_else(|| request.get(3))
+            .and_then(Value::items)
+            .unwrap_or_default();
+        let mut reports = Vec::new();
+        for (one, value) in &state.memory.attributes {
+            if paths.iter().any(|path| matches(path, *one)) {
+                reports.push(attribute_report(*one, value.clone()));
+            }
+        }
+        reports
+    }
+
+    async fn subscribe(&self, mut call: Exchange, request: Payload) -> TestResult {
+        let value = Value::from_bytes(&request.body)?;
+        let first = value
+            .get(5)
+            .and_then(Value::items)
+            .and_then(|filters| filters.first()?.get(1)?.number::<u64>());
+        // The paths are at another place than in a question.
+        let paths = value.get(3).cloned();
+        let request = named([(0, paths.unwrap_or(Value::Array(vec![])))]);
+        let (reports, events, latest) = {
+            let reports = self.read(&request);
+            let state = self.state.lock();
+            let is_new = |event: &&Value| {
+                let number = event.get(1).and_then(Value::number::<u64>);
+                number >= first
+            };
+            let events = state.memory.events.iter().filter(is_new);
+            let events: Vec<_> = events.map(|event| named([(1, event.clone())])).collect();
+            (reports, events, state.memory.latest)
+        };
+        let id = u32::from(rand::random::<u16>()) + 1;
+        send_report(&mut call, Some(id), reports, events).await?;
+        let session = {
+            let mut state = self.state.lock();
+            let session = call
+                .session_id()
+                .and_then(|id| state.sessions.get(&id).cloned())
+                .ok_or("no session")?;
+            state.subscriptions.clear();
+            state.subscriptions.insert(id, session.clone());
+            session
+        };
+        drop(session);
+        let answer = named([
+            (0, Value::from(id)),
+            (2, Value::from(latest)),
+            (0xFF, Value::from(11_u8)),
+        ]);
+        call.send(INTERACTION, opcode::SUBSCRIBE_RESPONSE, answer.to_bytes())
+            .await?;
+        Ok(())
+    }
+
+    /// Tell everybody who wants to know.
+    async fn tell(&self, reports: Vec<Value>, events: Vec<Value>) {
+        let all: Vec<_> = {
+            let state = self.state.lock();
+            let all = state.subscriptions.iter();
+            all.map(|(id, session)| (*id, session.clone())).collect()
+        };
+        for (id, session) in all {
+            let told = async {
+                let mut call = session.exchange()?;
+                send_report(&mut call, Some(id), reports.clone(), events.clone()).await
+            };
+            if told.await.is_err() {
+                // Nobody wants to know it any more.
+                self.state.lock().subscriptions.remove(&id);
+            }
+        }
+    }
+
+    async fn change(&self, changes: Vec<(Attribute, Value)>) {
+        let reports = {
+            let mut state = self.state.lock();
+            let mut reports = Vec::new();
+            for (one, value) in changes {
+                let before = state.memory.attributes.insert(one, value.clone());
+                if before.as_ref() != Some(&value) {
+                    reports.push(attribute_report(one, value));
+                }
+            }
+            reports
+        };
+        if !reports.is_empty() {
+            self.tell(reports, vec![]).await;
+        }
+    }
+
+    async fn happens(&self, endpoint: u16, cluster: u32, event: u32, data: Value) {
+        let report = {
+            let mut state = self.state.lock();
+            let number = state.memory.next_event;
+            state.memory.next_event += 1;
+            let path = Value::list([
+                (1, Some(Value::from(endpoint))),
+                (2, Some(Value::from(cluster))),
+                (3, Some(Value::from(event))),
+            ]);
+            let event = named([
+                (0, path),
+                (1, Value::from(number)),
+                (2, Value::from(1_u8)),
+                (4, Value::from(1_u64)),
+                (7, data),
+            ]);
+            state.memory.events.push(event.clone());
+            named([(1, event)])
+        };
+        self.tell(vec![], vec![report]).await;
+    }
+
+    /// Do what a command or a change asks for.
+    async fn obey(&self, call: Exchange, request: Payload, is_timed: bool) -> TestResult {
+        let value = Value::from_bytes(&request.body)?;
+        let one = value
+            .get(2)
+            .and_then(Value::items)
+            .and_then(<[Value]>::first)
+            .ok_or("nothing to do")?;
+        if request.opcode == opcode::WRITE_REQUEST {
+            let path = one.get(1).ok_or("no path")?;
+            let number = |name| path.get(name).and_then(Value::number::<u32>);
+            let (endpoint, cluster, attribute) =
+                (number(2).ok_or("?")?, number(3).ok_or("?")?, number(4).ok_or("?")?);
+            let one_at = at(u16::try_from(endpoint)?, cluster, attribute);
+            let new = one.get(2).ok_or("no value")?.clone();
+            self.state.lock().written.push((one_at, new.clone()));
+            let status = named([(0, path.clone()), (1, success())]);
+            let answer = named([(0, Value::Array(vec![status])), (0xFF, Value::from(11_u8))]);
+            call.send(INTERACTION, opcode::WRITE_RESPONSE, answer.to_bytes())
+                .await?;
+            self.change(vec![(one_at, new)]).await;
+            return Ok(());
+        }
+        let path = one.get(0).ok_or("no path")?;
+        let number = |name| path.get(name).and_then(Value::number::<u32>);
+        let command = Command {
+            endpoint: u16::try_from(number(0).ok_or("?")?)?,
+            cluster: number(1).ok_or("?")?,
+            command: number(2).ok_or("?")?,
+        };
+        let fields = one.get(1).cloned().unwrap_or(Value::Null);
+        let refused = {
+            let mut state = self.state.lock();
+            state.heard.push((command, fields.clone()));
+            let refused = state.refuses.get(&(command.cluster, command.command));
+            // A door is opened only by a command that was announced.
+            let too_slow = command.cluster == 0x101 && !is_timed;
+            refused.copied().or_else(|| too_slow.then_some(0xC6))
+        };
+        let (answer, changes) = match refused {
+            Some(status) => (Err(status), vec![]),
+            None if command.endpoint == 0 => (self.join(command, &fields)?, vec![]),
+            None => (Ok(None), self.effect(command, &fields)),
+        };
+        let inside = match answer {
+            Ok(Some((id, fields))) => {
+                let path = Value::list([
+                    (0, Some(Value::from(command.endpoint))),
+                    (1, Some(Value::from(command.cluster))),
+                    (2, Some(Value::from(id))),
+                ]);
+                named([(0, named([(0, path), (1, fields)]))])
+            }
+            Ok(None) => named([(1, named([(0, path.clone()), (1, success())]))]),
+            Err(status) => {
+                let status = named([(0, Value::from(status))]);
+                named([(1, named([(0, path.clone()), (1, status)]))])
+            }
+        };
+        let answer = named([
+            (0, Value::Bool(false)),
+            (1, Value::Array(vec![inside])),
+            (0xFF, Value::from(11_u8)),
+        ]);
+        call.send(INTERACTION, opcode::INVOKE_RESPONSE, answer.to_bytes())
+            .await?;
+        self.change(changes).await;
+        Ok(())
+    }
+
+    /// What a command changes at a device that does what it is told.
+    fn effect(&self, command: Command, fields: &Value) -> Vec<(Attribute, Value)> {
+        let state = self.state.lock();
+        let endpoint = command.endpoint;
+        let field = |name| fields.get(name).cloned().unwrap_or(Value::Null);
+        let is_on = state.memory.attributes.get(&at(endpoint, 6, 0)) == Some(&Value::Bool(true));
+        drop(state);
+        let is_now = |cluster, attribute, value| (at(endpoint, cluster, attribute), value);
+        match (command.cluster, command.command) {
+            (6, 0) => vec![is_now(6, 0, Value::Bool(false))],
+            (6, 1) => vec![is_now(6, 0, Value::Bool(true))],
+            (6, 2) => vec![is_now(6, 0, Value::Bool(!is_on))],
+            (8, 0 | 4) => vec![is_now(8, 0, field(0)), is_now(6, 0, Value::Bool(true))],
+            (0x300, 6) => vec![
+                is_now(0x300, 0, field(0)),
+                is_now(0x300, 1, field(1)),
+                is_now(0x300, 8, Value::from(0_u8)),
+            ],
+            (0x300, 7) => vec![
+                is_now(0x300, 3, field(0)),
+                is_now(0x300, 4, field(1)),
+                is_now(0x300, 8, Value::from(1_u8)),
+            ],
+            (0x300, 10) => vec![
+                is_now(0x300, 7, field(0)),
+                is_now(0x300, 8, Value::from(2_u8)),
+            ],
+            (0x101, 0) => vec![is_now(0x101, 0, Value::from(1_u8))],
+            (0x101, 1) => vec![is_now(0x101, 0, Value::from(2_u8))],
+            (0x102, 0) => vec![is_now(0x102, 14, Value::from(0_u16))],
+            (0x102, 1) => vec![is_now(0x102, 14, Value::from(10_000_u16))],
+            (0x102, 5) => vec![is_now(0x102, 14, field(0))],
+            _ => vec![],
+        }
+    }
+
+    /// The commands that make it a member of a home.
+    fn join(&self, command: Command, fields: &Value) -> TestResult<Answered> {
+        let bytes = |name| fields.get(name).and_then(Value::bytes);
+        let fine = || named([(0, Value::from(0_u8)), (1, Value::from(""))]);
+        let mut state = self.state.lock();
+        let challenge = state.challenge;
+        let product = state.memory.product.clone();
+        Ok(Ok(Some(match (command.cluster, command.command) {
+            (0x30, 0) => {
+                if fields.get(0).and_then(Value::number) == Some(0_u16) {
+                    // Whoever has begun has given up.
+                    state.new_member = None;
+                    state.new_root = None;
+                    state.new_key = None;
+                }
+                (1, fine())
+            }
+            (0x30, 2) => (3, fine()),
+            (0x30, 4) => {
+                state.memory.member = state.new_member.take();
+                state.is_waiting = false;
+                drop(state);
+                self.announce()?;
+                (5, fine())
+            }
+            (0x3E, 0) => {
+                let nonce = bytes(0).ok_or("no nonce")?.try_into()?;
+                let (elements, signature) = product.answer(&nonce, &challenge)?;
+                let signature = Value::from(&signature[..]);
+                (1, named([(0, Value::Bytes(elements)), (1, signature)]))
+            }
+            (0x3E, 2) => {
+                let is_device = fields.get(0).and_then(Value::number) == Some(1_u8);
+                let certificate = if is_device {
+                    &product.device
+                } else {
+                    &product.middle
+                };
+                (3, named([(0, Value::from(&certificate[..]))]))
+            }
+            (0x3E, 4) => {
+                let key = KeyPair::generate();
+                let elements = named([
+                    (1, Value::Bytes(request(&key)?)),
+                    (2, Value::from(bytes(0).ok_or("no nonce")?)),
+                ])
+                .to_bytes();
+                state.new_key = Some(key);
+                let signature = product.sign(&elements, &challenge)?;
+                let signature = Value::from(&signature[..]);
+                (5, named([(0, Value::Bytes(elements)), (1, signature)]))
+            }
+            (0x3E, 0x0B) => {
+                state.new_root = bytes(0).map(<[u8]>::to_vec);
+                return Ok(Ok(None));
+            }
+            (0x3E, 6) => {
+                let key = state.new_key.take().ok_or("no key")?;
+                let root = state.new_root.take().ok_or("no root")?;
+                let certificate = bytes(0).ok_or("no certificate")?.to_vec();
+                let middle = bytes(1).map(<[u8]>::to_vec);
+                let epoch = bytes(2).ok_or("no key")?.try_into()?;
+                let member = Membership::new(&root, certificate, middle, key, &epoch)?;
+                state.new_member = Some(member);
+                let member = state.new_member.as_ref().ok_or("no member")?;
+                let home = u64::from_be_bytes(member.home_name()?);
+                let instance = format!("{home:016X}-{:016X}", member.node());
+                drop(state);
+                self.network.announce(
+                    Kind::Member,
+                    Announcement {
+                        instance,
+                        addresses: vec![self.link.address()?],
+                        text: BTreeMap::new(),
+                    },
+                );
+                (8, named([(0, Value::from(0_u8)), (1, Value::from(1_u8))]))
+            }
+            (0x3E, 9) => (8, named([(0, Value::from(0_u8))])),
+            (0x3E, 0x0A) => {
+                state.memory.member = None;
+                (8, named([(0, Value::from(0_u8))]))
+            }
+            _ => return Ok(Err(0x81)),
+        })))
+    }
+}
+
+/// Ask for a certificate for `key` (PKCS #10).
+fn request(key: &KeyPair) -> TestResult<Vec<u8>> {
+    let signed = item(
+        der::SEQUENCE,
+        &[
+            &der::integer(&[0]),
+            &item(der::SEQUENCE, &[]),
+            &der::public_key(key.public().as_bytes()),
+            &item(0xA0, &[]),
+        ],
+    );
+    let signature = der::bits(&der::signature(&key.sign(&signed)?));
+    Ok(item(der::SEQUENCE, &[&signed, &der::algorithm(), &signature]))
+}
+
+/// Send a report in as many messages as it takes.
+async fn send_report(
+    call: &mut Exchange,
+    id: Option<u32>,
+    reports: Vec<Value>,
+    events: Vec<Value>,
+) -> TestResult {
+    let mut parts = vec![(Vec::new(), Vec::new())];
+    let mut length = 0;
+    let all = reports.into_iter().map(|one| (one, true));
+    for (one, is_attribute) in all.chain(events.into_iter().map(|one| (one, false))) {
+        length += one.to_bytes().len();
+        if length > LONGEST_REPORT {
+            length = 0;
+            parts.push((Vec::new(), Vec::new()));
+        }
+        if let Some((attributes, events)) = parts.last_mut() {
+            if is_attribute { attributes } else { events }.push(one);
+        }
+    }
+    let last = parts.len() - 1;
+    for (number, (attributes, events)) in parts.into_iter().enumerate() {
+        let some = |all: Vec<Value>| (!all.is_empty()).then_some(Value::Array(all));
+        let has_more = number < last;
+        let is_answered = has_more || id.is_some();
+        let report = Value::structure([
+            (0, id.map(Value::from)),
+            (1, some(attributes)),
+            (2, some(events)),
+            (3, has_more.then_some(Value::Bool(true))),
+            (4, (!is_answered).then_some(Value::Bool(true))),
+            (0xFF, Some(Value::from(11_u8))),
+        ]);
+        call.send(INTERACTION, opcode::REPORT_DATA, report.to_bytes())
+            .await?;
+        if is_answered {
+            let answer = call.receive(PATIENCE).await?;
+            if status_of(&answer.body)? != 0 {
+                return Err("nobody wants to know it".into());
+            }
+        }
+    }
+    Ok(())
+}

@@ -17,7 +17,7 @@ mod pase;
 mod spake2p;
 mod tlv;
 
-type TestError = Box<dyn std::error::Error>;
+type TestError = Box<dyn std::error::Error + Send + Sync>;
 type TestResult<T = ()> = Result<T, TestError>;
 
 /// The bytes that `text` writes down, with spaces between them or not.

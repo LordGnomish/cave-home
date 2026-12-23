@@ -83,7 +83,7 @@ const fn keys() -> SessionKeys {
     }
 }
 
-fn quick() -> Timing {
+const fn quick() -> Timing {
     Timing {
         idle_ms: 50,
         active_ms: 50,

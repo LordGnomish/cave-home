@@ -31,7 +31,7 @@ fn a_question_for_attributes_is_written_as_specified() -> TestResult {
         read_request(&paths),
         hex(
             "15 36 00  17 24 02 01 24 03 06 24 04 00 18  17 24 02 00 24 03 28 18  18
-             28 03 24 ff 0b 18"
+             29 03 24 ff 0b 18"
         )?
     );
     Ok(())

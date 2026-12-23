@@ -31,11 +31,17 @@ async-trait = "0.1"
 ccm         = "0.5"
 hkdf        = "0.12"
 hmac        = "0.12"
+# How devices are found (DNS-SD): with a memory, on all networks of the
+# computer, and also when one of them goes and comes.
+mdns-sd     = "0.23"
 p256        = { version = "0.13", features = ["ecdsa", "ecdh"] }
 parking_lot = "0.12"
 # The digits on the box become a key.
 pbkdf2      = "0.12"
 rand        = "0.8"
+# The file with the key of the home.
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
 sha2        = "0.10"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
@@ -43,7 +49,9 @@ tracing     = "0.1"
 
 [dev-dependencies]
 hex         = "0.4"
+mdns-sd     = "0.23"
 parking_lot = "0.12"
+rand        = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "test-util"] }
 
 [lints]
