@@ -3,8 +3,8 @@
 //! ports, its files, and in which order its parts start and stop. The whole of
 //! milestone M1, with the program as a process, is in `milestone_m1`.
 //!
-//! The hub is the real runtime with real sockets on free ports of
-//! 127.0.0.1. The devices are simulated here: their packets are written out
+//! The hub is the real runtime with real sockets on free ports of this
+//! computer. The devices are simulated here: their packets are written out
 //! in bytes from the packet layouts of the two OASIS Standards, "3.1.1"
 //! (29 October 2014) and "5.0" (7 March 2019), and what they receive is
 //! compared byte by byte. The topics are those of the public documentation
@@ -14,8 +14,10 @@
 //! No test expects anything to happen quickly: [`WAIT`] is the upper bound
 //! of every step.
 
+mod address;
 mod scratch;
 
+use address::own_address;
 use cave_home_binary::Component;
 use cave_home_binary::cli::ServeRole;
 use cave_home_binary::config::{Config, ConfigLayer, Layer, NodeRole};
@@ -141,9 +143,10 @@ impl Home {
     async fn boot(data_dir: &Path) -> Result<Self, TestError> {
         let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir))?;
         // Bound here, so that the test knows the ports.
-        let api_listener = TcpListener::bind("127.0.0.1:0").await?;
-        let device_listener = TcpListener::bind("127.0.0.1:0").await?;
-        let page_listener = TcpListener::bind("127.0.0.1:0").await?;
+        let here = own_address();
+        let api_listener = TcpListener::bind((here, 0)).await?;
+        let device_listener = TcpListener::bind((here, 0)).await?;
+        let page_listener = TcpListener::bind((here, 0)).await?;
         let api = api_listener.local_addr()?;
         let devices = device_listener.local_addr()?;
         let page = page_listener.local_addr()?;
@@ -889,8 +892,9 @@ async fn a_damaged_file_stops_the_start(file: &str) -> TestResult {
     let data_dir = Scratch::new()?;
     std::fs::write(data_dir.path().join(file), "name: home\n")?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
-    let api_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let here = own_address();
+    let api_listener = TcpListener::bind((here, 0)).await?;
+    let device_listener = TcpListener::bind((here, 0)).await?;
     let (api, devices) = (api_listener.local_addr()?, device_listener.local_addr()?);
     let start = run_until_on_listeners(
         config,
@@ -914,8 +918,9 @@ async fn names_and_rooms_that_cannot_be_read_stop_the_start() -> TestResult {
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
     std::fs::write(&path, "{ \"version\": 1, \"rooms\": [")?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
-    let api_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let here = own_address();
+    let api_listener = TcpListener::bind((here, 0)).await?;
+    let device_listener = TcpListener::bind((here, 0)).await?;
     let (api, devices) = (api_listener.local_addr()?, device_listener.local_addr()?);
     let mut started = false;
     let start = run_until_on_listeners_with_home(
@@ -1026,7 +1031,7 @@ async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
 async fn a_hub_that_can_take_no_more_devices_stops_with_an_error() -> TestResult {
     let data_dir = Scratch::new()?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
-    let api_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let api_listener = TcpListener::bind((own_address(), 0)).await?;
     let api = api_listener.local_addr()?;
     // A listener that fails as soon as something arrives: underneath is a
     // socket that takes datagrams and no connections.
@@ -1069,7 +1074,7 @@ async fn a_hub_whose_own_port_cannot_be_used_stops_with_an_error() -> TestResult
     let data_dir = Scratch::new()?;
     let config = runtime_config(ServeRole::Server, &settings(NodeRole::Hub, data_dir.path()))?;
     let (failing, address) = unusable_listener()?;
-    let device_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let device_listener = TcpListener::bind((own_address(), 0)).await?;
     let devices = device_listener.local_addr()?;
     let running = tokio::spawn(run_until_on_listeners(
         config,

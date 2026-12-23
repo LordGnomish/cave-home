@@ -4,7 +4,7 @@
 //! toggle it from a state-change event".
 //!
 //! `cave-home run` runs here as a process, as a person starts it, and everybody
-//! talks to it over real sockets on 127.0.0.1. Simulated are the devices, a
+//! talks to it over real sockets of this computer. Simulated are the devices, a
 //! lamp and a switch at the wall ([`tasmota`]), and the browser on somebody's
 //! phone ([`browser`]). They get to know what a person gets to know, and from
 //! the same places: the lines the program prints and the files it names.
@@ -13,6 +13,8 @@
 //!
 //! No real device has been connected yet.
 
+#[path = "../address/mod.rs"]
+mod address;
 mod browser;
 mod criterion;
 mod log;

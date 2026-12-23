@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cave-home` as a process, and what a person learns from what it prints.
 
+use crate::address::own_address;
 use crate::support::{TestError, within};
 use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
@@ -9,11 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-/// How often a test tries to start the program: something else may take its
-/// free ports in the meantime.
-const ATTEMPTS: usize = 20;
-
-/// `cave-home run` on 127.0.0.1. It is ended when this is dropped.
+/// `cave-home run` for this computer alone. It is ended when this is dropped.
 pub struct Program {
     process: Child,
     /// Where the home's own port is.
@@ -32,10 +29,10 @@ impl Drop for Program {
 }
 
 /// The ports of the home itself, of its devices and of its page, none of which
-/// is in use at the moment.
-fn free_ports() -> std::io::Result<[u16; 3]> {
+/// is in use on `address`.
+fn free_ports(address: Ipv4Addr) -> std::io::Result<[u16; 3]> {
     // All of them are open at the same time, so they differ.
-    let open = [(); 3].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)));
+    let open = [(); 3].map(|()| TcpListener::bind((address, 0)));
     let mut ports = [0; 3];
     for (port, listener) in ports.iter_mut().zip(open) {
         *port = listener?.local_addr()?.port();
@@ -47,28 +44,25 @@ impl Program {
     /// Start the home with its data in `data_dir`, and wait until it has said
     /// where its page is.
     pub async fn run(data_dir: &Path, options: &[&str]) -> Result<Self, TestError> {
-        for _ in 0..ATTEMPTS {
-            let mut program = Self::start(data_dir, free_ports()?, options)?;
-            match program.wait_for("the page of your home is at").await {
-                Ok(_) => return Ok(program),
-                // A port was taken after all.
-                Err(_) if program.printed.iter().any(|line| line.contains("in use")) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err("no three free ports".into())
+        let mut program = Self::start(data_dir, options)?;
+        program.wait_for("the page of your home is at").await?;
+        Ok(program)
     }
 
-    fn start(data_dir: &Path, ports: [u16; 3], options: &[&str]) -> Result<Self, TestError> {
-        let [own, devices, page] = ports.map(|port| port.to_string());
+    fn start(data_dir: &Path, options: &[&str]) -> Result<Self, TestError> {
+        let address = own_address();
+        let ports = free_ports(address)?;
+        let own = (address, ports[0]).into();
+        let address = address.to_string();
+        let [api, devices, page] = ports.map(|port| port.to_string());
         // What it says on its error output is about its end, and is for the
         // same person.
         let mut process = Command::new("sh")
             .args(["-c", "exec \"$0\" \"$@\" 2>&1"])
             .arg(env!("CARGO_BIN_EXE_cave-home"))
-            .args(["run", "--bind", "127.0.0.1", "--port", &own])
-            .args(["--device-bind", "127.0.0.1", "--device-port", &devices])
-            .args(["--portal-bind", "127.0.0.1", "--portal-port", &page])
+            .args(["run", "--bind", &address, "--port", &api])
+            .args(["--device-bind", &address, "--device-port", &devices])
+            .args(["--portal-bind", &address, "--portal-port", &page])
             .arg("--data-dir")
             .arg(data_dir)
             .args(options)
@@ -85,7 +79,7 @@ impl Program {
         });
         Ok(Self {
             process,
-            own: (Ipv4Addr::LOCALHOST, ports[0]).into(),
+            own,
             lines,
             printed: Vec::new(),
         })
