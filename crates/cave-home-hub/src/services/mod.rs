@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The services of the home: what the devices of each kind can be asked for,
+//! and the general ones of `homeassistant`.
+//!
+//! A service asks devices and never sets a state: the state changes when a
+//! device reports it. For the rest they behave as in Home Assistant, release
+//! 2026.5.2 (`helpers/service.py`, `helpers/target.py`,
+//! `helpers/config_validation.py`, and `__init__.py` of the components):
+//!
+//! - A call is for entities, rooms or devices ([`target`]). `entity_id` is one
+//!   id, several with commas between them, or a list, in small letters or not;
+//!   `all` alone is every entity of the domain, `none` is nobody. `area_id` and
+//!   `device_id` are one id or a list.
+//! - Of the entities that are named, those that do not exist, belong to
+//!   another domain or are not available are left out. The log names them, and
+//!   the call goes on for the others. One that cannot do what the call is about
+//!   is an error, and nobody is asked then.
+//! - Of those that are found through a room or a device, whatever cannot do it
+//!   is left out without a word: whoever opens the covers of a room does not
+//!   mean its lamps.
+//! - Something a service does not take, a value it cannot use or no target at
+//!   all is an error; there has been no call then.
+//! - The devices are asked at the same time. If one of them could not be, the
+//!   others have been all the same, and the call returns the error.
+//! - The general services pass a call on to the domains of its entities, and
+//!   leave out what has no such service.
+//!
+//! What Home Assistant has and this home does not is refused like anything
+//! unknown, so that nobody takes it for done.
+
+mod button;
+mod climate;
+mod cover;
+mod fan;
+mod general;
+mod light;
+mod lock;
+mod number;
+mod scene;
+mod select;
+mod switch;
+mod target;
+mod valve;
+
+use crate::home::Inner;
+use crate::service::{Asked, Entity, Field, Fields, Whom};
+use crate::{Command, Control, ControlError, Refused};
+use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
+use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use futures::future::{BoxFuture, join_all};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use target::Target;
+
+/// The services of all domains that have entities.
+const KINDS: [&Kind; 11] = [
+    &light::LIGHT,
+    &switch::SWITCH,
+    &cover::COVER,
+    &climate::CLIMATE,
+    &lock::LOCK,
+    &fan::FAN,
+    &button::BUTTON,
+    &select::SELECT,
+    &number::NUMBER,
+    &scene::SCENE,
+    &valve::VALVE,
+];
+
+/// What there is to ask of the entities of one domain.
+struct Kind {
+    domain: &'static str,
+    services: &'static [Service],
+    /// What an entity can do that does not say so (`supported_features`).
+    features: fn(&Entity) -> u32,
+}
+
+/// A service of the home for the entities of one domain. It asks them with a
+/// [`Command`].
+struct Service {
+    name: &'static str,
+    /// What it takes besides whom it is for, in groups.
+    takes: &'static [&'static [&'static str]],
+    /// What an entity has to be able to do: all of one of these. Every entity
+    /// of the domain can do it if there is none.
+    needs: &'static [u32],
+    /// Read what a call says.
+    read: fn(Fields<'_>) -> Result<Choose, String>,
+}
+
+/// What an entity is asked for, or why it cannot be.
+type Choose = Box<dyn Fn(&Entity) -> Result<Command, ControlError> + Send + Sync>;
+
+/// A service that takes nothing besides whom it is for, and for which an entity
+/// needs all of one of `needs`.
+const fn plain(
+    name: &'static str,
+    needs: &'static [u32],
+    read: fn(Fields<'_>) -> Result<Choose, String>,
+) -> Service {
+    Service {
+        name,
+        takes: &[],
+        needs,
+        read,
+    }
+}
+
+/// `value`, which is at least 0, as a byte.
+fn byte(value: f64) -> u8 {
+    (0..=u8::MAX)
+        .rev()
+        .find(|byte| f64::from(*byte) <= value)
+        .unwrap_or_default()
+}
+
+/// The seconds in `field`: at least none, and not more than a light and a scene
+/// of Home Assistant can have (`VALID_TRANSITION`,
+/// `components/light/__init__.py`).
+fn transition(field: Field<'_>) -> Result<Duration, String> {
+    let seconds = field.number()?.clamp(0.0, 6553.0);
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// A service for entities, whoever offers it.
+pub struct Offer {
+    pub domain: &'static str,
+    pub name: &'static str,
+    pub whom: Whom,
+    pub takes: Vec<&'static str>,
+    pub needs: &'static [u32],
+    pub features: fn(&Entity) -> u32,
+    pub answers: SupportsResponse,
+    /// Whether an entity is asked through its [`Control`], so that one without
+    /// any cannot do it.
+    pub is_a_command: bool,
+    pub read: Read,
+}
+
+/// Read what a call says.
+pub type Read = Box<dyn Fn(Fields<'_>) -> Result<Ask, String> + Send + Sync>;
+/// Ask one entity. What depends on its state is decided at once, and
+/// everything else is done by the answer.
+pub type Ask = Box<dyn Fn(Asked, Option<Arc<dyn Control>>) -> Answer + Send + Sync>;
+pub type Answer = BoxFuture<'static, Result<ServiceResponse, ControlError>>;
+
+/// Register the services of `home` with `services`.
+pub fn register(services: &ServiceRegistry, home: &Weak<Inner>) {
+    for kind in KINDS {
+        for service in kind.services {
+            let own = Offer {
+                domain: kind.domain,
+                name: service.name,
+                whom: Whom::Domain(kind.domain),
+                takes: service.takes.concat(),
+                needs: service.needs,
+                features: kind.features,
+                answers: SupportsResponse::None,
+                is_a_command: true,
+                read: Box::new(|fields| (service.read)(fields).map(by_command)),
+            };
+            offer(services, home, own);
+        }
+    }
+    general::register(services, home);
+}
+
+/// Whether `domain.name` is a service of the home itself.
+pub fn is_own(domain: &str, name: &str) -> bool {
+    let mut kinds = KINDS.iter().filter(|kind| kind.domain == domain);
+    general::is_own(domain, name)
+        || kinds.any(|kind| kind.services.iter().any(|service| service.name == name))
+}
+
+/// Ask with the command that `choose` finds.
+fn by_command(choose: Choose) -> Ask {
+    Box::new(move |asked, control| {
+        // Now, as long as the entity is as it says.
+        let command = choose(&asked.entity);
+        Box::pin(async move {
+            let command = match command {
+                // Nobody has meant it.
+                Err(ControlError::NotSupported) if !asked.is_named => return Ok(None),
+                command => command?,
+            };
+            let control = control.ok_or(ControlError::NotSupported)?;
+            control.command(command).await?;
+            Ok(None)
+        })
+    })
+}
+
+/// Register `offer` with `services`. Returns the handler, which tells it from
+/// another one under the same name.
+pub fn offer(services: &ServiceRegistry, home: &Weak<Inner>, offer: Offer) -> ServiceHandler {
+    let (domain, name, answers) = (offer.domain, offer.name, offer.answers);
+    let offer = Arc::new(offer);
+    let handler = {
+        let (home, offer) = (home.clone(), offer.clone());
+        service_handler(move |call| carry_out(home.clone(), offer.clone(), call))
+    };
+    let check = move |data: &Value| {
+        let checked = checked(&offer, data);
+        checked.map_err(|why| invalid(domain, name, &why))
+    };
+    services.register(
+        domain,
+        name,
+        handler.clone(),
+        Some(Arc::new(check)),
+        answers,
+    );
+    handler
+}
+
+/// The error for a call of `domain.service` that is none.
+fn invalid(domain: &str, service: &str, why: &str) -> HassError {
+    HassError::ServiceValidationError(format!("{domain}.{service} {why}"))
+}
+
+/// The `data` of a call of `offer`, with whom it is for in one form.
+fn checked(offer: &Offer, data: &Value) -> Result<Value, String> {
+    let mut fields = named_values(data)?;
+    let is_known = |name: &str| offer.takes.contains(&name) || target::TARGETS.contains(&name);
+    if let Some(name) = fields.keys().find(|name| !is_known(name)) {
+        return Err(format!("does not take `{name}`"));
+    }
+    let target = Target::read(&fields)?.ok_or_else(|| {
+        "needs an `entity_id`, an `area_id` or a `device_id`: whom it is for".to_owned()
+    })?;
+    // Only whether it can be read.
+    drop((offer.read)(Fields::new(&fields))?);
+    target.write(&mut fields);
+    Ok(Value::Object(fields))
+}
+
+/// The names and values in `data`. A call without any has none.
+fn named_values(data: &Value) -> Result<Map<String, Value>, String> {
+    match data {
+        Value::Null => Ok(Map::new()),
+        Value::Object(fields) => Ok(fields.clone()),
+        _ => Err("takes names with values".to_owned()),
+    }
+}
+
+/// Carry out a call of `offer`. The answer has that of each entity by its id.
+async fn carry_out(
+    home: Weak<Inner>,
+    offer: Arc<Offer>,
+    call: ServiceCall,
+) -> HassResult<ServiceResponse> {
+    // The home is not held while the entities are asked.
+    let asked = asked(&*running(&home)?, &offer, &call)?;
+    if call.return_response && asked.is_empty() {
+        let why = "has nobody to give an answer".to_owned();
+        return Err(invalid(offer.domain, offer.name, &why));
+    }
+    let answers = asked.into_iter();
+    let answers = answers.map(|(id, answer)| async move { (id, answer.await) });
+    let (mut said, mut failed) = (Map::new(), Vec::new());
+    for (id, answer) in join_all(answers).await {
+        match answer {
+            Ok(answer) => drop(said.insert(id, answer.unwrap_or_default())),
+            Err(error) => failed.push(format!("{id}: {error}")),
+        }
+    }
+    if failed.is_empty() {
+        Ok(call.return_response.then_some(Value::Object(said)))
+    } else {
+        Err(HassError::Other(failed.join("; ")))
+    }
+}
+
+/// The entities that `call` is for, each with what it is asked for.
+fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<(String, Answer)>> {
+    let refused = |why: String| invalid(offer.domain, offer.name, &why);
+    let fields = named_values(&call.data).map_err(refused)?;
+    let target = Target::read(&fields).map_err(refused)?;
+    let target = target.ok_or_else(|| refused("is for nobody".to_owned()))?;
+    let ask = (offer.read)(Fields::checked(&fields)).map_err(refused)?;
+
+    // What is asked may go by the state, which must not change meanwhile.
+    let _turn = home.turn().map_err(HassError::msg)?;
+    let (named, mut missing) = target.entities(home);
+    let wanted = named.unwrap_or_else(|| home.everything());
+    let mut there = Vec::new();
+    for (id, is_named) in wanted {
+        if let Some((entity, control)) = home.reachable(&id, offer.whom) {
+            there.push((entity, is_named, control));
+        } else if is_named {
+            missing.push(id);
+        }
+    }
+    if !missing.is_empty() {
+        tracing::warn!(
+            target: "cave_home_hub",
+            "{}.{}: {} missing or not available",
+            offer.domain,
+            offer.name,
+            missing.join(", ")
+        );
+    }
+    let mut asked = Vec::new();
+    for (entity, is_named, control) in there {
+        let features = entity.features();
+        let features = features.unwrap_or_else(|| (offer.features)(&entity));
+        let mut needs = offer.needs.iter();
+        let can = offer.needs.is_empty() || needs.any(|needs| features & needs == *needs);
+        let id = entity.id.clone();
+        if can && (control.is_some() || !offer.is_a_command) {
+            let one = Asked {
+                entity,
+                is_named,
+                context: call.context.clone(),
+                wants_answer: call.return_response,
+            };
+            asked.push((id, ask(one, control)));
+        } else if is_named {
+            let error = ControlError::NotSupported;
+            return Err(HassError::Other(format!("{id}: {error}")));
+        }
+    }
+    Ok(asked)
+}
+
+impl Inner {
+    /// Every entity that has been added, none of them named.
+    fn everything(&self) -> BTreeMap<String, bool> {
+        let adapters = self.adapters.lock();
+        adapters.keys().map(|id| (id.clone(), false)).collect()
+    }
+
+    /// The entity `id` and the way to it, if it is one of `whom` and can be
+    /// reached.
+    fn reachable(&self, id: &str, whom: Whom) -> Option<(Entity, Option<Arc<dyn Control>>)> {
+        let known = self.known.read().entities.get(id)?;
+        let is_one = match whom {
+            Whom::Domain(domain) => known.domain == domain,
+            Whom::Platform { platform, domain } => {
+                known.domain == domain && known.platform == platform
+            }
+        };
+        let state = self.states.get(id).filter(|_| self.is_available(id));
+        let state = state.filter(|_| is_one)?;
+        let adapter = self.adapters.lock().get(id).cloned()?;
+        let entity = Entity {
+            id: known.entity_id,
+            platform: known.platform,
+            unique_id: known.unique_id,
+            state,
+            was_closing: adapter.was_closing,
+        };
+        Some((entity, adapter.control))
+    }
+}
+
+/// The home, unless it is gone.
+fn running(home: &Weak<Inner>) -> HassResult<Arc<Inner>> {
+    home.upgrade()
+        .ok_or_else(|| HassError::msg(Refused::Stopped))
+}

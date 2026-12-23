@@ -44,8 +44,8 @@
 //! | | |
 //! |---|---|
 //! | rule | `id`, `alias`, `description`, `mode` with `max` and `max_exceeded`, `initial_state`, `variables`, `trigger_variables`, `triggers`, `conditions`, `actions` |
-//! | trigger | `state` (`from`, `to`, `not_from`, `not_to`, `attribute`), `numeric_state` (`above`, `below`, `attribute`, `value_template`), `template`, these three with `for`; `time` (`at` as a time, an entity or a template, `weekday`), `time_pattern`, `event` (`event_type`, `event_data`, `context`), `homeassistant`; `light.turned_on` and the others that go from one state to another; each with `id`, `alias`, `variables` |
-//! | condition | `state` (`match`, `for`, `attribute`), `numeric_state`, `time`, `template`, `trigger`, `and`, `or`, `not`, their short forms, `light.is_on` and its like |
+//! | trigger | `state` (`from`, `to`, `not_from`, `not_to`, `attribute`), `numeric_state` (`above`, `below`, `attribute`, `value_template`), `template`, these three with `for`; `time` (`at` as a time, an entity or a template, `weekday`), `time_pattern`, `event` (`event_type`, `event_data`, `context`), `sun` (`event`, `offset`), `zone` (`zone`, `event`), `homeassistant`; `light.turned_on` and the others that go from one state to another; each with `id`, `alias`, `variables` |
+//! | condition | `state` (`match`, `for`, `attribute`), `numeric_state`, `time`, `template`, `trigger`, `sun`, `zone`, `and`, `or`, `not`, their short forms, `light.is_on` and its like |
 //! | step | `action` (`target`, `data`, `response_variable`), `delay`, `wait_template`, `wait_for_trigger`, `choose`, `if`, `repeat` (`count`, `while`, `until`, `for_each`), `parallel`, `sequence`, `variables`, `event`, `scene`, `stop`, a condition; `continue_on_error` on each |
 //! | any part | `enabled`, also as a template |
 //!
@@ -60,9 +60,10 @@
 //! are no rules, because a home that runs half of what a person wrote does
 //! something nobody has written.
 //!
-//! Those are the triggers and conditions that go by the sun, a zone, a device
-//! or a message from outside, floors and labels as a target, blueprints, and
-//! other files (`!include`, `!secret`).
+//! Those are the triggers and conditions that go by a device or a message from
+//! outside, floors and labels as a target and the id of a device (it is another
+//! one after every start of a home, so a template has to look it up),
+//! blueprints, and other files (`!include`, `!secret`).
 //!
 //! Fields that change nothing here are taken, and a [`Note`] says so: `trace`
 //! and `hide_entity` of a rule, `max` of one that runs once at a time, `alias`
@@ -101,6 +102,7 @@ mod domains;
 mod findings;
 mod hours;
 mod nearest;
+mod places;
 mod problem;
 mod reader;
 mod steps;
@@ -108,12 +110,15 @@ mod template;
 mod triggers;
 mod values;
 mod yaml;
+mod zones;
 
 use crate::automation::AutomationConfig;
 
 pub use problem::{
     Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
 };
+
+pub use zones::{DEFAULT_RADIUS, Zone, ZoneFile, zones_from_text};
 
 /// The longest text that is read. A home with hundreds of rules needs a
 /// fraction of it.
@@ -152,6 +157,15 @@ pub struct Rule {
 /// Everything that is wrong with the text, by line; never an empty list. Up
 /// to 1000 problems are told.
 pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
+    let mut found = findings::Findings::default();
+    let document = readable(text, &mut found)?;
+    let rules = reader::rules(&document, &mut found);
+    let notes = found.finish(&document.items)?;
+    Ok(RuleFile { rules, notes })
+}
+
+/// The tree of `text`, unless that is longer than anything that is read.
+fn readable(text: &str, found: &mut findings::Findings) -> Result<yaml::Document, Vec<Problem>> {
     if text.len() > MAX_BYTES {
         return Err(vec![Problem {
             line: 1,
@@ -159,11 +173,7 @@ pub fn from_text(text: &str) -> Result<RuleFile, Vec<Problem>> {
             kind: ProblemKind::TooLong,
         }]);
     }
-    let mut found = findings::Findings::default();
-    let document = yaml::read(text, &mut found);
-    let rules = reader::rules(&document, &mut found);
-    let notes = found.finish(&document.items)?;
-    Ok(RuleFile { rules, notes })
+    Ok(yaml::read(text, found))
 }
 
 /// A piece of the text for a message: in one line, and not longer than a

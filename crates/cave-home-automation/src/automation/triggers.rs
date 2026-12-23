@@ -211,12 +211,12 @@ impl Trigger {
                     "only a state, a number or a template can last".into(),
                 )),
             },
-            other => other.times().map(|_| ()),
+            other => other.moments().map(|_| ()),
         }
     }
 
     /// Whether the trigger fires in the second in which a clock shows `tick`.
-    /// Never for one that does not go by the clock.
+    /// Never for one that does not go by the clock, or that goes by the sun.
     #[must_use]
     pub fn matches_tick(&self, tick: time::OffsetDateTime) -> bool {
         let times = self.times().ok().flatten();

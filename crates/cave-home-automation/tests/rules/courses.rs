@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use cave_home_automation::place::Place;
 use cave_home_automation::rules::from_text;
 use cave_home_automation::service::service_handler;
 use cave_home_automation::{HassError, SupportsResponse};
@@ -119,6 +120,10 @@ async fn calls(course: &Course<'_>) -> Result<Value, Failed> {
     let actions: Vec<&str> = actions.split_whitespace().collect();
     let mut home = Home::at(start, &head("zone", "UTC"), &actions)?.with_entities();
     for (word, value) in &course.head {
+        if let ("place", Some((latitude, longitude))) = (*word, value.split_once(' ')) {
+            let place = Place::new(latitude.parse()?, longitude.parse()?, 0.0)?;
+            home.states.clock().set_place(Some(place));
+        }
         match (*word, value.split_once(' ')) {
             ("state", Some((entity_id, state))) => set(&home, entity_id, state)?,
             ("answer", Some((name, answer))) => {
@@ -221,6 +226,16 @@ fn in_order(calls: &Value) -> Result<Value, Failed> {
     Ok(ordered.into())
 }
 
+/// The same calls in the first full second that is not before their time.
+fn in_full_seconds(calls: &Value) -> Value {
+    let calls = calls.as_array().into_iter().flatten().cloned();
+    let later = calls.map(|mut call| {
+        call[0] = json!(call[0].as_f64().unwrap_or_default().ceil());
+        call
+    });
+    later.collect()
+}
+
 /// Every course of `text` against what the release did in it.
 async fn compare(text: &str, upstream: &str) -> TestResult {
     let upstream: Map<String, Value> = serde_json::from_str(upstream)?;
@@ -228,6 +243,13 @@ async fn compare(text: &str, upstream: &str) -> TestResult {
     let courses = courses(text)?;
     for course in &courses {
         let expected = upstream.get(course.name).ok_or(course.name)?;
+        // The clock of a home here goes by whole seconds, also for the sun.
+        let by_the_sun = course.head.iter().any(|(word, _)| *word == "place");
+        let expected = &if by_the_sun {
+            in_full_seconds(expected)
+        } else {
+            expected.clone()
+        };
         let ours = calls(course).await?;
         if in_order(&ours)? != in_order(expected)? {
             others.push(format!("{}\n  is {ours}\n not {expected}\n", course.name));

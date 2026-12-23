@@ -1109,3 +1109,32 @@ actions test.say
 --- course
 +30 set input_boolean.a on
 +300
+
+=== the sun starts a rule and says so
+zone Europe/Berlin
+start 2026-01-14T06:00:00+01:00
+place 52.52 13.405
+actions test.say
+--- rules
+- alias: Sun
+  mode: queued
+  triggers:
+    - trigger: sun
+      event: sunrise
+      id: up
+    - trigger: sun
+      event: sunset
+      offset: "-00:45:00"
+      variables: { soon: true }
+  actions:
+    - action: test.say
+      data: { id: "{{ trigger.id }}", platform: "{{ trigger.platform }}", event: "{{ trigger.event }}", offset: "{{ trigger.offset }}", soon: "{{ soon | default(false) }}" }
+    - if:
+        - condition: sun
+          after: sunrise
+          before: sunset
+      then:
+        - action: test.say
+          data: { day: true }
+--- course
++172800

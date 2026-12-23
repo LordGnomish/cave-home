@@ -4,13 +4,15 @@
 //! from end to end, and for whoever looks through a rule for the entities and
 //! actions it names. What a list has no word for is left out of it.
 
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use super::conditions::{Condition, ConditionStateValue};
+use super::places::zone_event;
 use super::plan::{
     At, Check, Length, Limit, Plan, PlannedTrigger, Rounds, Side, Step, StepKind, Watched,
 };
 use super::triggers::Trigger;
+use crate::clock::Weekday;
 use crate::script::{Action, ChooseBranch};
 use crate::template::value::is_template;
 
@@ -208,6 +210,25 @@ fn triggers(planned: &PlannedTrigger) -> Vec<Trigger> {
     watched(&planned.watched).unwrap_or_default()
 }
 
+/// The trigger for somebody who comes into `zone` or goes out of it.
+fn in_zone(entity_id: &str, zone: &str, is_left: bool) -> Trigger {
+    Trigger::Event {
+        event_type: zone_event(is_left).to_owned(),
+        event_data: Some(json!({ "entity_id": entity_id, "zone": zone })),
+    }
+}
+
+fn hour(at: &At, weekday: &[Weekday]) -> Option<Trigger> {
+    let At::Text(at) = at else { return None };
+    let at = Some(at.clone()).filter(|at| !is_template(at))?;
+    Some(if weekday.is_empty() {
+        Trigger::Time { at }
+    } else {
+        let weekday = weekday.to_vec();
+        Trigger::Weekly { at, weekday }
+    })
+}
+
 fn watched(watched: &Watched) -> Option<Vec<Trigger>> {
     let lasts = |trigger: Trigger, lasting: &Option<Length>| match lasting {
         None => Some(trigger),
@@ -268,20 +289,7 @@ fn watched(watched: &Watched) -> Option<Vec<Trigger>> {
             let trigger = Trigger::Template { value_template };
             lasts(trigger, lasting).map(|trigger| vec![trigger])
         }
-        Watched::Time { at, weekday } => {
-            let of = |at: &At| match at {
-                At::Text(at) if !is_template(at) => Some(if weekday.is_empty() {
-                    Trigger::Time { at: at.clone() }
-                } else {
-                    Trigger::Weekly {
-                        at: at.clone(),
-                        weekday: weekday.clone(),
-                    }
-                }),
-                _ => None,
-            };
-            at.iter().map(of).collect()
-        }
+        Watched::Time { at, weekday } => at.iter().map(|at| hour(at, weekday)).collect(),
         Watched::TimePattern {
             hours,
             minutes,
@@ -291,6 +299,14 @@ fn watched(watched: &Watched) -> Option<Vec<Trigger>> {
             minutes: minutes.clone(),
             seconds: seconds.clone(),
         }]),
+        Watched::Zone {
+            entity_ids,
+            zone,
+            is_left,
+        } => {
+            let of = |entity_id: &String| in_zone(entity_id, zone, *is_left);
+            Some(entity_ids.iter().map(of).collect())
+        }
         Watched::Event {
             event_types,
             event_data,

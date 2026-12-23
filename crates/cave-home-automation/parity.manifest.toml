@@ -311,6 +311,34 @@ upstream = "homeassistant/helpers/event.py::async_track_time_change"
 ours     = "src/clock/alarms.rs — one timer for all, without the random part of a second; looks at the clock once a minute, because nobody says that it was set"
 
 [[mapped]]
+upstream = "homeassistant/helpers/sun.py + astral 2.2 (Apache-2.0) src/astral/sun.py — the events of a day and the position of the sun"
+ours     = "src/sun.rs — to the second the same; the next event is looked for from two days before on, whatever the time zone"
+
+[[mapped]]
+upstream = "homeassistant/util/location.py::{distance,vincenty} and homeassistant/components/zone/__init__.py::in_zone"
+ours     = "src/place.rs::{distance,Circle::distance_inside}"
+
+[[mapped]]
+upstream = "homeassistant/helpers/event.py::SunListener and homeassistant/components/sun/trigger.py"
+ours     = "src/clock/moments.rs::SunTime, src/rules/places.rs — by the one timer of the clock, so a clock that is set is noticed; an offset can be longer than a day"
+
+[[mapped]]
+upstream = "homeassistant/components/sun/condition.py::sun"
+ours     = "src/automation/places.rs::is_met_by_the_sun — on a day without a sunrise or a sunset, where that ends in an error, the answer is no, and the night in winter is one; places whose clocks are a day ahead of the sun have the sunset of today"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/trigger.py"
+ours     = "src/automation/places.rs::{EVENT_ZONE_ENTERED,EVENT_ZONE_LEFT} — the reader makes a trigger for an event of it, which cave-home-presence sends"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/condition.py::zone"
+ours     = "src/automation/places.rs::is_inside, ConditionStateValue::Inside"
+
+[[mapped]]
+upstream = "homeassistant/components/zone/__init__.py::CONFIG_SCHEMA (without icon)"
+ours     = "src/rules/zones.rs::zones_from_text"
+
+[[mapped]]
 upstream = "homeassistant/helpers/script.py::SCRIPT_MODE_SINGLE"
 ours     = "src/automation/rule.rs::Rule::take_place"
 
@@ -613,9 +641,9 @@ priority = "phase-1b"
 note     = "The reader refuses a trigger for one of them by its name (`SILENT_EVENTS` in src/rules/triggers.rs). Whoever begins to send one takes it off that list. `source` is a description of the trigger in words, which triggers do not have."
 
 [[unmapped]]
-area     = "homeassistant/helpers/target.py (floor_id, label_id, exclude)"
+area     = "homeassistant/helpers/target.py (floor_id, label_id, exclude, and a device_id that is written out)"
 priority = "phase-1b"
-note     = "Rooms and devices are handed to the action, which finds what is in them; the triggers and conditions of kinds of entities find it themselves. A home has no floors and labels yet."
+note     = "Rooms are handed to the action, which finds what is in them; the triggers and conditions of kinds of entities find it themselves. A device has another id after every start, so a template has to look it up. A home has no floors and labels yet."
 
 [[unmapped]]
 area     = "homeassistant/helpers/template/ functions of floors, labels, zones (`closest`, `distance`), integrations, issues, translations (`state_translated`), `slugify`, hashes, `base64`, `pack`, `set`, `tuple`, `as_function`, `macro` files"
@@ -630,7 +658,7 @@ note     = "The operators are calls of `src/template/python.rs` (`src/template/o
 [[unmapped]]
 area     = "triggers mqtt, webhook, tag, calendar, conversation, geo_location, persistent_notification; the triggers and conditions of kinds of entities that go by a number (`…_changed`, `…_crossed_threshold`) or by what a device can do (alarm_control_panel.armed_away)"
 priority = "phase-1b"
-note     = "They need parts of a home that rules do not reach yet, or more than states before and after; sun, zone and device are listed below."
+note     = "They need parts of a home that rules do not reach yet, or more than states before and after; device is listed below."
 
 [[unmapped]]
 area     = "homeassistant/util/yaml/loader.py tags (!include, !secret, !input) and merge keys (<<)"
@@ -663,9 +691,9 @@ priority = "phase-1b"
 note     = "Template sensors/binary_sensors — needs entity platform plumbing first."
 
 [[unmapped]]
-area     = "homeassistant/components/sun + zone + person"
-priority = "phase-1b"
-note     = "Helpers used by conditions; Phase 1 lands the engine + service surface only."
+area     = "homeassistant/components/zone: `from_state` of a trigger, the uuid of an entity instead of its id"
+priority = "deferred"
+note     = "Who watches over the zones says who has come, not where they were. sun.sun, the zones and the people themselves are in cave-home-presence."
 
 [[unmapped]]
 area     = "homeassistant/components/device_automation"
@@ -868,6 +896,22 @@ ours         = "tests/rules/texts.rs"
 [[spec_test]]
 designed_for = "The times of a day and of a week in nine time zones, against somebody who looks at the clock every minute and every second"
 ours         = "src/clock/times.rs::tests"
+
+[[spec_test]]
+designed_for = "The sun: a year over six places as astral 2.2 has it, and 16000 answers of the sun condition of release 2026.5.2"
+ours         = "tests/sun/main.rs, tests/rules/sun.rs"
+
+[[spec_test]]
+designed_for = "Zones from a text, rules that name them, and what a person is told otherwise"
+ours         = "tests/rules/zones.rs"
+
+[[spec_test]]
+designed_for = "Rules of our own and courses of events, 129 rules, with the calls that release 2026.5.2 makes in them (tests/tools/upstream.py)"
+ours         = "tests/rules/courses.rs"
+
+[[spec_test]]
+designed_for = "What some 300 templates give in release 2026.5.2 (tests/tools/answers.py)"
+ours         = "tests/rules/functions.rs"
 
 [[spec_test]]
 designed_for = "docs/configuration/yaml: `on` and `off` without quotes as states"

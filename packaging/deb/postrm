@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -e
+
+if [ "$1" = purge ]; then
+    # The home, its settings and whether it starts with the computer. The user
+    # stays: its number must not go to somebody else while a file has it.
+    rm -rf /var/lib/cave-home /etc/default/cave-home
+    deb-systemd-helper purge cave-home.service >/dev/null
+fi
+
+# During an update the postinst of the new version does this.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi

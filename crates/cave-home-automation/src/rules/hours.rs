@@ -11,7 +11,7 @@ use super::findings::Read;
 use super::nearest::nearest;
 use super::problem::{Expected, NotYet, ProblemKind};
 use super::reader::{Given, Reader, Spot, only_once};
-use super::values::{is_hours_or_minutes, milliseconds, number, seconds};
+use super::values::number;
 use super::yaml::{Node, Value};
 
 /// The days as Home Assistant calls them (`WEEKDAYS` in `const.py`, release
@@ -91,29 +91,6 @@ impl Reader<'_> {
         let field = given.get("for");
         let length = field.map(|field| self.duration(field.into())).transpose()?;
         Ok(length.filter(|length| *length != Length::Milliseconds(0)))
-    }
-
-    /// How many milliseconds later than a time something happens, or earlier.
-    pub(super) fn offset(&mut self, spot: Spot<'_>) -> Read<i64> {
-        let seconds = match &spot.node.value {
-            Value::Fields(fields) if !fields.is_empty() => self.seconds(spot, true)?,
-            Value::Text { text, plain } => {
-                if *plain && is_hours_or_minutes(text.trim_start_matches(['-', '+'])) {
-                    let text = cut(text);
-                    return Err(self.tell(spot.at, ProblemKind::HoursOrMinutes { text }));
-                }
-                let (sign, length) = text.trim().strip_prefix('-').map_or_else(
-                    || (1.0, text.trim().trim_start_matches('+')),
-                    |length| (-1.0, length),
-                );
-                let length = seconds(length);
-                sign * length.ok_or_else(|| self.wrong(spot, Expected::Duration))?
-            }
-            _ => return Err(self.wrong(spot, Expected::Duration)),
-        };
-        let length = milliseconds(seconds.abs()).and_then(|length| i64::try_from(length).ok());
-        let length = length.ok_or_else(|| self.tell(spot.at, ProblemKind::WaitTooLong))?;
-        Ok(if seconds < 0.0 { -length } else { length })
     }
 }
 

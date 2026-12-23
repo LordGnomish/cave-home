@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::automation::conditions::Condition;
+use crate::automation::places;
+use crate::automation::plan::Check;
 use crate::automation::plan::Plan;
 use crate::automation::rule::{No, Rule};
 use crate::automation::services;
@@ -289,8 +291,9 @@ impl AutomationEngine {
     /// `Drop` unsubscribes the triggers.
     ///
     /// # Errors
-    /// One of the triggers can never fire as it stands there, or there is no
-    /// Tokio runtime for one that goes by the clock. The automation that had
+    /// One of the triggers can never fire as it stands there, the rule needs to
+    /// know where the home is and the home does not, or there is no Tokio
+    /// runtime for one that goes by the clock. The automation that had
     /// this id stays the one it was then.
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
@@ -299,6 +302,10 @@ impl AutomationEngine {
         if config.plan.is_none() {
             config.triggers.iter().try_for_each(Trigger::check)?;
         }
+        let of_plan = config.plan.iter().flat_map(|plan| &plan.conditions);
+        let conditions: Vec<Condition> = of_plan.flat_map(Check::simple_parts).collect();
+        let conditions = [config.conditions.clone(), conditions].concat();
+        places::can_be_followed(&config.triggers, &conditions, &shared.sm)?;
         let id = config.id.clone();
         let entity_id = shared.entity_for(&config);
         let rule = Rule::new(config, entity_id.clone(), self.home());

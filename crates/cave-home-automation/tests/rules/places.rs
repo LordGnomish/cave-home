@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::template::places::{Area, Device, Entity, Places};
-use serde_json::Map;
+use serde_json::{Map, json};
 use time::macros::datetime;
 
 use crate::forms::read;
@@ -59,7 +59,11 @@ impl Places for Kitchen {
 
 /// A home with the kitchen and a rule that `trigger` starts.
 fn home(trigger: &str) -> Result<(Home, Kitchen), Box<dyn std::error::Error>> {
-    let mut home = Home::at(datetime!(2021-06-01 21:00 UTC), "UTC", &["test.go"])?;
+    let mut home = Home::at(
+        datetime!(2021-06-01 21:00 UTC),
+        "UTC",
+        &["test.go", "test.words"],
+    )?;
     let kitchen = Kitchen::default();
     home.states.set_places(kitchen.clone());
     let text = format!(
@@ -155,5 +159,58 @@ async fn the_first_and_the_last_of_a_room() -> TestResult {
         home.wait(1).await;
         assert_eq!(started(&mut home).await, [expected], "{which}");
     }
+    Ok(())
+}
+
+/// Who watches over the zones says on the bus that somebody has come or gone.
+/// The template knows who it was and which zone.
+#[tokio::test(start_paused = true)]
+async fn a_zone_says_who_has_come() -> TestResult {
+    let trigger = "trigger: zone\nentity_id: [person.a, person.b]\nzone: zone.school\nevent: leave";
+    let (mut home, _) = home(trigger)?;
+    let more = read(
+        r#"
+- alias: Words
+  mode: queued
+  triggers:
+    - { trigger: zone, entity_id: person.a, zone: zone.school, event: leave, id: gone }
+    - { trigger: zone, entity_id: person.b, zone: zone.school }
+  actions:
+    - action: test.words
+      data: { id: "{{ trigger.id }} {{ trigger.event }} {{ trigger.zone.name }} {{ trigger.to_state.state }}" }
+"#,
+    )?;
+    let heard = home.heard_calls();
+    for rule in more.rules {
+        home.add(rule.config)?;
+    }
+    home.set_with(
+        "zone.school",
+        "0",
+        &[("friendly_name", "The school".into())],
+    )?;
+    home.set("person.a", "not_home")?;
+    home.set("person.b", "The school")?;
+    for (event, id, zone) in [
+        ("zone_left", "person.a", "zone.school"),
+        ("zone_left", "person.a", "zone.work"),
+        ("zone_left", "person.c", "zone.school"),
+        ("zone_entered", "person.b", "zone.school"),
+    ] {
+        home.send(event, json!({ "entity_id": id, "zone": zone }));
+        home.wait(1).await;
+    }
+    let words = heard
+        .calls()
+        .into_iter()
+        .filter(|(_, name, _)| name == "test.words");
+    let words: Vec<String> = words
+        .map(|(.., data)| data["id"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let expected = [
+        "gone leave The school not_home",
+        "1 enter The school The school",
+    ];
+    assert_eq!(words, expected);
     Ok(())
 }

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, Time};
 
 use crate::automation::checks::{Moment, is_true};
+use crate::automation::places;
 use crate::automation::triggers::is_within;
 use crate::clock::{Weekday, time_of_day};
 use crate::error::{HassError, HassResult};
@@ -70,6 +71,10 @@ pub enum Condition {
     /// `before: "05:40"` goes on into the next morning. So does everything
     /// between two equal bounds, which is the whole day.
     ///
+    /// Both can be events of the sun instead, as in a trigger
+    /// ([`Trigger::Time`](crate::automation::Trigger::Time)): what holds then
+    /// is told in `places.rs`.
+    ///
     /// The time is what the clock of the home shows
     /// ([`StateMachine::clock`]). On a day on which it is turned back an hour
     /// comes twice, and it belongs to the window both times.
@@ -113,6 +118,14 @@ pub enum Condition {
 pub enum ConditionStateValue {
     Single(String),
     Many(Vec<String>),
+    /// Inside one of these zones, whatever the state is: `condition: zone` of
+    /// Home Assistant. Nobody knows since when, so it cannot be asked for how
+    /// long.
+    ///
+    /// # Upstream: `homeassistant/components/zone/condition.py`
+    Inside {
+        inside: Vec<String>,
+    },
 }
 
 impl ConditionStateValue {
@@ -120,6 +133,7 @@ impl ConditionStateValue {
         match self {
             Self::Single(s) => s == value,
             Self::Many(v) => v.iter().any(|s| s == value),
+            Self::Inside { .. } => false,
         }
     }
 }
@@ -139,6 +153,10 @@ impl Condition {
             any_is(conditions.iter().map(|c| c.evaluate_at(at)), wanted)
         };
         match self {
+            Self::State {
+                entity_id,
+                state: ConditionStateValue::Inside { inside },
+            } => places::is_inside(entity_id, inside, sm),
             Self::State { entity_id, state } => Ok(state.matches(&known(sm, entity_id)?.state)),
             Self::Lasting {
                 entity_id,
@@ -156,7 +174,11 @@ impl Condition {
             } => is_within(entity_id, &known(sm, entity_id)?.state, *above, *below),
             Self::Template { value_template } => is_true(value_template, sm, at.variables),
             Self::Time { after, before } => {
-                time_window_contains(seconds_of_day(now), after.as_deref(), before.as_deref())
+                let (after, before) = (after.as_deref(), before.as_deref());
+                places::is_met_by_the_sun(sm.clock(), now, after, before)?.map_or_else(
+                    || time_window_contains(seconds_of_day(now), after, before),
+                    Ok,
+                )
             }
             Self::Weekday { weekday } => Ok(weekday.contains(&now.weekday().into())),
             Self::And { conditions } => Ok(!any(conditions, false)?),

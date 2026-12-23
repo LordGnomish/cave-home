@@ -3,11 +3,12 @@
 
 use crate::automations::Automations;
 use crate::bus::HomeBus;
+use crate::entity::Adapter;
 use crate::known::{Known, object_id};
 use crate::saving::until_saved;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
-use crate::{Control, DataFolder, HomeError, Refused, services};
+use crate::{DataFolder, HomeError, Refused, services};
 use cave_home_automation::automation::{AutomationConfig, AutomationEngine, AutomationHandle};
 use cave_home_automation::clock::Clock;
 use cave_home_automation::scene::SceneRegistry;
@@ -69,9 +70,8 @@ pub struct Inner {
     /// What keeps the triggers of each automation alive, by its id.
     pub rules: Mutex<HashMap<String, AutomationHandle>>,
     pub known: RwLock<Known>,
-    /// The entities that have been added since the start, each with the way
-    /// to its device if it takes commands.
-    pub adapters: Mutex<HashMap<String, Option<Arc<dyn Control>>>>,
+    /// The entities that have been added since the start.
+    pub adapters: Mutex<HashMap<String, Adapter>>,
     /// Whether the home runs. Whoever changes it holds this: see
     /// [`turn`](Self::turn).
     running: Arc<ReentrantMutex<Cell<bool>>>,
@@ -168,8 +168,8 @@ impl Home {
     /// does nothing.
     ///
     /// Not to be called from a task of the home itself, a
-    /// [`Control::command`] say: it would end that task as well, and wait for
-    /// it.
+    /// [`Control::command`](crate::Control::command) say: it would end that
+    /// task as well, and wait for it.
     ///
     /// # Errors
     /// [`HomeError::NotSaved`]: the home has stopped, and what has changed last
@@ -215,9 +215,11 @@ impl Home {
         States(&self.inner)
     }
 
-    /// The services of the home: `turn_on`, `turn_off` and `toggle` of
-    /// `light`, `switch` and `homeassistant`, as Home Assistant has them. A
-    /// part of the program can register more.
+    /// The services of the home, as Home Assistant has them: `light.turn_on`,
+    /// `cover.open_cover` and so on, and those that other crates offer
+    /// ([`Home::add_service`]).
+    ///
+    /// A service that is for no entity can be registered here directly.
     ///
     /// ```no_run
     /// # async fn dark(home: &cave_home_hub::Home) -> Result<(), cave_home_hub::HassError> {

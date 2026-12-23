@@ -9,6 +9,7 @@ pub(crate) mod checks;
 pub mod conditions;
 pub mod engine;
 mod lists;
+pub mod places;
 pub mod plan;
 pub(crate) mod rule;
 mod services;

@@ -156,7 +156,7 @@ async fn a_button_that_was_pressed_before_the_stop_does_its_work() -> TestResult
     phone.sign_in(&hub.people).await?;
     let press = tokio::spawn(async move { phone.press("Hall").await });
     let command = within("a command for the lamp", asked.recv()).await?;
-    assert_eq!(command, Some(Command::TurnOn { brightness: None }));
+    assert_eq!(command, Some(Command::ON));
 
     let _ = hub.stop.send(());
     // Nobody else opens the page. Whoever has pressed a button still waits,
@@ -232,7 +232,7 @@ async fn no_rule_takes_the_stop_for_something_that_happens_at_home() -> TestResu
     // It works.
     let wall = wall.unplug().await?;
     let command = within("the rule", asked.recv()).await?;
-    assert_eq!(command, Some(Command::TurnOn { brightness: None }));
+    assert_eq!(command, Some(Command::ON));
     let _wall = wall.plug_in(&hub.access).await?;
     hub.until_it_is("switch.wall_switch", "off").await?;
     assert!(asked.try_recv().is_err());

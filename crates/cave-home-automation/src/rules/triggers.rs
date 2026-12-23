@@ -12,27 +12,28 @@ use super::cut;
 use super::domains;
 use super::findings::Read;
 use super::nearest::nearest;
+use super::places;
 use super::problem::{Expected, NotYet, Part, ProblemKind};
 use super::reader::{Asked, Given, Reader, Shape, Spot, only_once};
 use super::values::{is_template, number};
 use super::yaml::{Node, Value};
 
 /// The kinds the engine reacts to.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 9] = [
     "state",
     "numeric_state",
     "time",
     "time_pattern",
     "event",
     "template",
+    "sun",
+    "zone",
     "homeassistant",
 ];
 
 /// The other general kinds of Home Assistant, which need parts of a home that
 /// rules do not reach yet. Those with a dot are in [`domains`].
-const OTHER_KINDS: [&str; 10] = [
-    "sun",
-    "zone",
+const OTHER_KINDS: [&str; 8] = [
     "mqtt",
     "webhook",
     "tag",
@@ -261,6 +262,8 @@ impl Reader<'_> {
             "event" => &EVENT,
             "template" => &TEMPLATE,
             "homeassistant" => &HOMEASSISTANT,
+            "sun" => &places::SUN_TRIGGER,
+            "zone" => &places::ZONE_TRIGGER,
             kind if domains::trigger(kind).is_some() => &domains::TRIGGER,
             kind if OTHER_KINDS.contains(&kind) || valid_entity_id(kind) => {
                 let kind = NotYet::Trigger(cut(kind));
@@ -288,6 +291,8 @@ impl Reader<'_> {
             Part::Trigger(Some("time_pattern")) => self.time_pattern_trigger(&given),
             Part::Trigger(Some("event")) => self.event_trigger(&given),
             Part::Trigger(Some("homeassistant")) => self.homeassistant_trigger(&given),
+            Part::Trigger(Some("sun")) => self.sun_trigger(&given),
+            Part::Trigger(Some("zone")) => self.zone_trigger(&given),
             Part::Trigger(Some("template")) => self.template_trigger(&given),
             _ => self.domain_trigger(&given),
         };
@@ -486,10 +491,13 @@ impl Reader<'_> {
                     let entity = NotYet::TimeOfEntity { field: "at" };
                     return Err(self.tell(id.at, ProblemKind::NotYet(entity)));
                 }
-                let offset = given.get("offset").map(|field| self.offset(field.into()));
+                let offset = given.get("offset").map(|field| {
+                    let offset = self.offset(field.into())?.whole_milliseconds();
+                    Ok(i64::try_from(offset).unwrap_or(i64::MAX))
+                });
                 Ok(At::Entity {
                     entity_id,
-                    offset: offset.transpose()?.unwrap_or(0),
+                    offset: offset.transpose()?.unwrap_or_default(),
                 })
             }
             _ => self.time_of_day(spot, "at").map(At::Text),

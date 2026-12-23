@@ -97,6 +97,9 @@ async def home_of(course, folder):
     hass.config.skip_pip = True
     hass.config_entries = ConfigEntries(hass, {})
     await hass.config.async_set_time_zone(course.get("zone", "UTC"))
+    if "place" in course:
+        latitude, longitude = map(float, course["place"].split())
+        hass.config.latitude, hass.config.longitude = latitude, longitude
     loader.async_setup(hass)
     entity.async_setup(hass)
     translation.async_setup(hass)

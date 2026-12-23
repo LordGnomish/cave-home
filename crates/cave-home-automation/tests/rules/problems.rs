@@ -126,8 +126,8 @@ fn everything_is_told_at_once_and_nothing_runs() {
     - trigger: state
       entity_id: Kitchen lamp
       form: "on"
-    - trigger: sun
-      event: sunset
+    - trigger: calendar
+      event: start
   actions:
     - action: turn_on
     - dely: 5
@@ -143,7 +143,7 @@ fn everything_is_told_at_once_and_nothing_runs() {
          line 12, rule \"Bad\": `Kitchen lamp` is not the id of an entity; an id looks like \
          `light.stairs`\n\
          line 13, rule \"Bad\": `form` is not a field of a `state` trigger; did you mean `from`?\n\
-         line 14, rule \"Bad\": a trigger of the kind `sun` is not possible yet\n\
+         line 14, rule \"Bad\": a trigger of the kind `calendar` is not possible yet\n\
          line 17, rule \"Bad\": `turn_on` is not the name of an action; a name looks like \
          `light.turn_on`\n\
          line 18, rule \"Bad\": `dely` is not a field of a step; did you mean `delay`?\n\
@@ -410,7 +410,7 @@ fn triggers_that_are_wrong() {
             (
                 "trigger: xyz",
                 "line 4, rule \"A\": `trigger` cannot be `xyz`; it can be `state`, \
-                 `numeric_state`, `time`, `time_pattern`, `event`, `template` or \
+                 `numeric_state`, `time`, `time_pattern`, `event`, `template`, `sun`, `zone` or \
                  `homeassistant`",
             ),
             (
@@ -561,6 +561,36 @@ fn conditions_that_are_wrong() {
     );
 }
 
+/// For whom an action is: said twice, not at all, or with something else.
+#[test]
+fn targets_that_cannot_be_used() {
+    check(
+        &[
+            (
+                "action: light.turn_on\ntarget:\n  entity_id: light.a\ndata:\n  entity_id: light.b",
+                "line 10, rule \"A\": `entity_id` stands here a second time; the first one is in \
+                 line 8",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id: attic\ndata:\n  area_id: attic",
+                "line 10, rule \"A\": `area_id` stands here a second time; the first one is in \
+                 line 8",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id:\n  entity_id: []",
+                "line 8, rule \"A\": there is nothing behind `area_id`; it needs a text\n\
+                 line 9, rule \"A\": there is nothing in `entity_id`",
+            ),
+            (
+                "action: light.turn_on\ntarget:\n  area_id: [\"{{ x }}\", { a: b }]",
+                "line 8, rule \"A\": a template cannot use `x` here yet\n\
+                 line 8, rule \"A\": `area_id` needs a text, not a block of fields",
+            ),
+        ],
+        told_of_step,
+    );
+}
+
 #[test]
 fn steps_that_are_wrong() {
     check(
@@ -585,11 +615,6 @@ fn steps_that_are_wrong() {
                  `entity_id`?\n\
                  line 10, rule \"A\": `dta` is not a field of an `action` step; did you mean \
                  `data`?",
-            ),
-            (
-                "action: light.turn_on\ntarget:\n  entity_id: light.a\ndata:\n  entity_id: light.b",
-                "line 10, rule \"A\": `entity_id` stands here a second time; the first one is in \
-                 line 8",
             ),
             (
                 "action: light.turn_on\ndata:\n  flash: on\n  code: 0123\n  hex: 0x1F",
@@ -669,8 +694,6 @@ fn steps_that_are_wrong() {
 #[test]
 fn triggers_that_are_not_possible_yet() {
     for kind in [
-        "sun",
-        "zone",
         "mqtt",
         "webhook",
         "tag",
@@ -774,7 +797,7 @@ fn events_that_nothing_sends() {
 
 #[test]
 fn conditions_that_are_not_possible_yet() {
-    for kind in ["sun", "zone", "device", "light.is_brightness"] {
+    for kind in ["device", "light.is_brightness"] {
         assert_eq!(
             told_of_condition(&format!("condition: {kind}\nafter: \"21:10\"")),
             format!("line 6, rule \"A\": a condition of the kind `{kind}` is not possible yet")
@@ -803,6 +826,11 @@ fn steps_that_are_not_possible_yet() {
                  entities with `entity_id`",
             ),
             (
+                "action: light.turn_on\ntarget:\n  device_id: abc",
+                "line 8, rule \"A\": choosing with `device_id` is not possible yet; name the \
+                 entities with `entity_id`",
+            ),
+            (
                 "action: light.turn_on\ndata:\n  label_id: attic",
                 "line 8, rule \"A\": choosing with `label_id` is not possible yet; name the \
                  entities with `entity_id`",
@@ -826,7 +854,8 @@ fn steps_that_have_become_possible() {
         "wait_for_trigger:\n  - trigger: state\n    entity_id: [light.a, light.b]",
         "wait_for_trigger:\n  - trigger: state\n    entity_id: light.a\ntimeout: 5",
         "action: light.turn_on\ncontinue_on_error: true\nresponse_variable: x",
-        "action: light.turn_on\ntarget:\n  area_id: attic",
+        "action: light.turn_on\ntarget:\n  area_id: \"{{ area_id('light.a') }}\"",
+        "action: light.turn_on\ntarget:\n  device_id: \"{{ device_id('light.a') }}\"",
         "action: light.turn_on\ndata:\n  area_id: attic",
         "action: \"{{ 'light.turn_on' }}\"\ntarget: \"{{ {} }}\"\ndata: \"{{ {} }}\"",
         "delay: \"{{ 5 }}\"",

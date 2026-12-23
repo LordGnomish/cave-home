@@ -192,7 +192,7 @@ pub enum NotYet {
     TimeOfEntity { field: &'static str },
     /// An event that nothing in a home sends to rules.
     Event(String),
-    /// A room, a floor, a label or a device as the target.
+    /// A floor, a label or a device as the target.
     Target(&'static str),
     /// A template in a field that has to have its value already.
     Template { field: String },
@@ -215,6 +215,8 @@ pub enum Part {
     Duration,
     /// The time an entity says, with an offset.
     Hour,
+    /// Not of a rule, but of the list of zones.
+    Zone,
     /// The `options` of a trigger or a condition.
     Options,
 }
@@ -232,6 +234,13 @@ pub enum Expected {
     List,
     TrueOrFalse,
     Duration,
+    /// A duration that can be negative.
+    Offset,
+    /// The id of a zone.
+    Zone,
+    Latitude,
+    Longitude,
+    Metres,
     /// `17:30`, with seconds or without.
     TimeOfDay,
     /// `mon` to `sun`.
@@ -250,6 +259,8 @@ pub enum Found {
     Text(String),
     List,
     Fields,
+    /// Something that is nobody's business, a wrong number of a place.
+    Hidden,
 }
 
 /// A field that Home Assistant has and that changes nothing here.
@@ -554,6 +565,7 @@ impl fmt::Display for Part {
             Self::Choice => return f.write_str("an option"),
             Self::Target => return f.write_str("a target"),
             Self::Duration => return f.write_str("a duration"),
+            Self::Zone => return f.write_str("a zone"),
             Self::Hour => return f.write_str("a time of day"),
             Self::Options => return f.write_str("the options"),
             Self::Trigger(kind) => (kind, "trigger"),
@@ -588,6 +600,14 @@ impl fmt::Display for Expected {
             Self::List => "a list, or a template that gives one",
             Self::TrueOrFalse => "`true` or `false`",
             Self::Duration => "a duration such as `\"00:05:00\"` or `minutes: 5`",
+            Self::Offset => {
+                "a duration such as `\"00:05:00\"` or `minutes: 5`, with a minus in front for \
+                 before"
+            }
+            Self::Zone => "the id of a zone, such as `zone.home`",
+            Self::Latitude => "a number from -90 to 90, with a point and no comma",
+            Self::Longitude => "a number from -180 to 180, with a point and no comma",
+            Self::Metres => "a number of metres",
             Self::TimeOfDay => "a time of day such as `\"17:30\"`",
             Self::Weekday => "a day of the week such as `mon`",
             Self::Fields => "fields with a name and a colon",
@@ -602,6 +622,7 @@ impl fmt::Display for Found {
             Self::Text(text) => write!(f, "`{text}`"),
             Self::List => f.write_str("a list"),
             Self::Fields => f.write_str("a block of fields"),
+            Self::Hidden => f.write_str("what stands there"),
         }
     }
 }

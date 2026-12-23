@@ -197,10 +197,12 @@ pub(super) const CONDITION: Shape = Shape {
 
 const AIM: Shape = Shape {
     part: Part::Target,
-    fields: &["entity_id", "device_id", "area_id"],
+    fields: &["entity_id", "area_id"],
     older: &[],
     no_effect: &[],
     not_yet: &[
+        // It has another id after every start of the home.
+        ("device_id", NotYet::Target("device_id")),
         ("floor_id", NotYet::Target("floor_id")),
         ("label_id", NotYet::Target("label_id")),
     ],
@@ -322,23 +324,19 @@ impl Reader<'_> {
             return Err(self.wrong(spot, Expected::Fields));
         }
         let target = self.given(spot.node, &AIM);
-        self.need_one(&target, &["entity_id", "device_id", "area_id"])?;
+        self.need_one(&target, &["entity_id", "area_id"])?;
         let entity_ids = target
             .get("entity_id")
             .map(|field| self.entity_ids(field.into()));
-        let mut ids = |name: &str| {
-            let ids = target.get(name).map(|field| {
-                self.one_or_more(field.into(), |reader, spot| {
-                    reader.word(spot).map(str::to_owned)
-                })
-            });
-            ids.transpose()
-        };
-        let (device_ids, area_ids) = (ids("device_id"), ids("area_id"));
+        let area_ids = target.get("area_id").map(|field| {
+            self.one_or_more(field.into(), |reader, spot| {
+                reader.word(spot).map(str::to_owned)
+            })
+        });
         Ok(Aim {
             entity_ids: entity_ids.transpose()?.unwrap_or_default(),
-            device_ids: device_ids?.unwrap_or_default(),
-            area_ids: area_ids?.unwrap_or_default(),
+            device_ids: Vec::new(),
+            area_ids: area_ids.transpose()?.unwrap_or_default(),
             kinds: line.map(|line| line.kinds()).unwrap_or_default(),
         })
     }

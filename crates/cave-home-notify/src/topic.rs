@@ -1,7 +1,7 @@
 //! Topic — the pub/sub channel a notification is published to.
 //!
 //! A topic is a short, validated name (think "kitchen-leak" or "front-door").
-//! Subscribers register interest in a topic (see [`crate::route`]); publishers
+//! Subscribers register interest in a topic (see [`crate::route`](mod@crate::route)); publishers
 //! send to one. The validation rules — non-empty, length-bounded, a restricted
 //! charset — are first-party (ADR-021), chosen so a topic is always safe to use
 //! as a URL path segment, a file name and a log key without escaping.

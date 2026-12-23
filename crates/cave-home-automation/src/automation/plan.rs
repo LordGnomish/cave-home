@@ -224,6 +224,13 @@ pub enum Watched {
         event_data: Option<Json>,
         context: Option<Json>,
     },
+    /// Somebody comes into a zone.
+    Zone {
+        entity_ids: Vec<String>,
+        zone: String,
+        /// Whether they go out of it instead.
+        is_left: bool,
+    },
     Homeassistant {
         /// Whether it is the stop of the home, and not its start.
         is_stop: bool,
@@ -429,6 +436,20 @@ pub enum Rounds {
     Until(Vec<Check>),
     /// Once for each of these.
     ForEach(Json),
+}
+
+impl Check {
+    /// The simple conditions somewhere in this one.
+    pub(crate) fn simple_parts(&self) -> Vec<Condition> {
+        match self {
+            Self::Simple(condition) => vec![condition.clone()],
+            Self::Enabled { check, .. } => check.simple_parts(),
+            Self::And(checks) | Self::Or(checks) | Self::Not(checks) => {
+                checks.iter().flat_map(Self::simple_parts).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl From<&Trigger> for Watched {

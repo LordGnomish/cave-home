@@ -17,8 +17,8 @@ use std::time::Duration;
 use time::macros::datetime;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-const ON: Command = Command::TurnOn { brightness: None };
-const OFF: Command = Command::TurnOff;
+const ON: Command = Command::ON;
+const OFF: Command = Command::OFF;
 
 fn follow(home: &Home, text: &str) -> TestResult {
     let file = rules::from_text(text).map_err(|problems| format!("{problems:?}"))?;

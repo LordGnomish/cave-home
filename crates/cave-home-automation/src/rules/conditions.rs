@@ -18,10 +18,12 @@ use super::values::is_template;
 use super::yaml::{Node, Value};
 
 /// The kinds the engine can answer.
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 10] = [
     "state",
     "numeric_state",
     "time",
+    "sun",
+    "zone",
     "template",
     "trigger",
     "and",
@@ -31,7 +33,7 @@ const KINDS: [&str; 8] = [
 
 /// The other general kinds of Home Assistant. Those with a dot are in
 /// [`domains`].
-const OTHER_KINDS: [&str; 3] = ["sun", "zone", "device"];
+const OTHER_KINDS: [&str; 1] = ["device"];
 
 /// `and:`, `or:` and `not:` stand for a condition by themselves.
 pub(super) const SHORT: [&str; 3] = ["and", "or", "not"];
@@ -110,7 +112,7 @@ pub(super) fn is_condition(node: &Node) -> bool {
 }
 
 /// All of `checks` in one.
-fn all_of(mut checks: Vec<Check>) -> Check {
+pub(super) fn all_of(mut checks: Vec<Check>) -> Check {
     if checks.len() == 1 {
         if let Some(only) = checks.pop() {
             return only;
@@ -212,6 +214,8 @@ impl Reader<'_> {
             "state" => self.state_condition(node),
             "numeric_state" => self.numeric_state_condition(node),
             "time" => self.time_condition(node),
+            "sun" => self.sun_condition(node).map(Check::Simple),
+            "zone" => self.zone_condition(node).map(all_of),
             "template" => {
                 let given = self.given(node, &TEMPLATE);
                 let field = self.need(&given, "value_template")?;

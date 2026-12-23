@@ -19,6 +19,8 @@
 //!   `SupportsResponse`.
 //! - [`automation`] — triggers, conditions, actions, engine.
 //! - [`clock`] — the time of the home, in its time zone.
+//! - [`place`] and [`sun`] — where the home is, and where the sun stands over
+//!   it.
 //! - [`rules`] — rules from the text of an `automations.yaml`, or what a
 //!   person has to change in it.
 //! - [`script`] — sequence runner (delay / choose / repeat / if /
@@ -40,11 +42,13 @@ pub mod context;
 pub mod error;
 pub mod event_bus;
 mod num;
+pub mod place;
 pub mod rules;
 pub mod scene;
 pub mod script;
 pub mod service;
 pub mod state;
+pub mod sun;
 pub mod template;
 
 pub mod prelude {

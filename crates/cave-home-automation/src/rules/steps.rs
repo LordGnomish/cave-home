@@ -10,7 +10,7 @@ use super::conditions::is_condition;
 use super::findings::Read;
 use super::nearest::nearest;
 use super::problem::{Expected, NotYet, Part, ProblemKind};
-use super::reader::{Asked, Given, Reader, Shape, Spot};
+use super::reader::{Asked, Given, Reader, Shape, Spot, only_once};
 use super::values::{Scalar, is_hours_or_minutes, is_template, milliseconds, scalar, seconds};
 use super::yaml::{Field, Node, Value};
 use super::{MAX_DEPTH, cut};
@@ -56,7 +56,10 @@ const SUGGESTED: &[&str] = &[
     "event",
 ];
 
-/// What an action can be aimed at besides entities, rooms and devices.
+/// What an action can be aimed at.
+const TARGETS: [&str; 3] = ["entity_id", "area_id", "device_id"];
+
+/// What it cannot be aimed at yet.
 const OTHER_TARGETS: [&str; 3] = ["floor_id", "label_id", "exclude"];
 
 const CALL: Shape = Shape {
@@ -81,7 +84,7 @@ const CALL: Shape = Shape {
 
 const TARGET: Shape = Shape {
     part: Part::Target,
-    fields: &["entity_id", "device_id", "area_id"],
+    fields: &TARGETS,
     older: &[],
     no_effect: &[],
     not_yet: &[
@@ -418,7 +421,7 @@ impl Reader<'_> {
         if let Some(spot) = given.get("target").map(Spot::from) {
             match self.whole_template(spot) {
                 Some(template) => target = template?,
-                None => aims.extend(self.target(spot, &mut data)),
+                None => aims.extend(self.target(spot)),
             }
         }
         let mut all_data = None;
@@ -430,14 +433,15 @@ impl Reader<'_> {
         }
         aims.sort_by_key(|aim| aim.at);
         for (index, aim) in aims.iter().enumerate() {
-            if index > 0 {
+            let first = aims[..index].iter().find(|first| first.name == aim.name);
+            if let Some(first) = first {
                 let twice = ProblemKind::FieldTwice {
                     field: cut(aim.name),
-                    first_line: aims[0].at.line,
+                    first_line: first.at.line,
                 };
                 self.tell(aim.at, twice);
-            } else if let Ok(entities) = self.aim(*aim) {
-                data.insert("entity_id".into(), entities);
+            } else if let Ok(aimed_at) = self.aim(*aim) {
+                data.insert(aim.name.to_owned(), aimed_at);
             }
         }
         let response_variable = given.get("response_variable");
@@ -489,62 +493,40 @@ impl Reader<'_> {
         Err(self.tell(spot.at, ProblemKind::ActionName { text }))
     }
 
-    /// The `entity_id` of a target. Its rooms and devices go into `data`, where
-    /// the action finds them.
-    fn target<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Option<Spot<'n>> {
+    /// The [`TARGETS`] in a target.
+    fn target<'n>(&mut self, spot: Spot<'n>) -> Vec<Spot<'n>> {
         match &spot.node.value {
-            Value::Nothing => None,
+            Value::Nothing => Vec::new(),
             Value::Fields(_) => {
                 let given = self.given(spot.node, &TARGET);
-                for name in ["device_id", "area_id"] {
-                    if let Some(spot) = given.get(name).map(Spot::from) {
-                        if let Ok(ids) = self.ids(spot) {
-                            data.insert(name.to_owned(), ids);
-                        }
-                    }
-                }
-                given.get("entity_id").map(Spot::from)
+                let aims = TARGETS.iter().filter_map(|name| given.get(name));
+                aims.map(Spot::from).collect()
             }
             _ => {
                 self.wrong(spot, Expected::Fields);
-                None
+                Vec::new()
             }
         }
     }
 
-    /// The ids of rooms or devices, one or several, or templates for them.
-    fn ids(&mut self, spot: Spot<'_>) -> Read<Json> {
-        let ids = self.one_or_more(spot, |reader, spot| match &spot.node.value {
-            Value::Text { text, .. } if is_template(text) => {
-                reader.template(spot, "target", Asked::InRun)
-            }
-            _ => reader.word(spot).map(str::to_owned),
-        })?;
-        Ok(match (&spot.node.value, ids.as_slice()) {
-            // A template may give a list.
-            (Value::Text { .. }, [only]) if is_template(only) => json!(only),
-            _ => json!(ids),
-        })
-    }
-
-    /// The data of an action, without the `entity_id` in it, which was the
-    /// way to aim before there was `target`, and which is returned.
-    fn data<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Option<Spot<'n>> {
+    /// The data of an action, without the [`TARGETS`] in it, which was the
+    /// way to aim before there was `target`, and which are returned.
+    fn data<'n>(&mut self, spot: Spot<'n>, data: &mut Map<String, Json>) -> Vec<Spot<'n>> {
+        let mut aims = Vec::new();
         let fields = match &spot.node.value {
             Value::Fields(fields) => fields,
-            Value::Nothing => return None,
+            Value::Nothing => return aims,
             _ => {
                 self.wrong(spot, Expected::Fields);
-                return None;
+                return aims;
             }
         };
-        let mut aim = None;
         for field in fields {
             let other = OTHER_TARGETS.iter().find(|name| **name == field.name);
             if let Some(other) = other {
                 self.tell(field.at, ProblemKind::NotYet(NotYet::Target(other)));
-            } else if field.name == "entity_id" {
-                aim = Some(field.into());
+            } else if TARGETS.contains(&field.name.as_str()) {
+                aims.push(field.into());
             } else if let (Ok(name), Ok(value)) = (
                 self.field_name(field, Asked::InRun),
                 self.json(field.into(), Asked::InRun),
@@ -552,11 +534,12 @@ impl Reader<'_> {
                 data.insert(name, value);
             }
         }
-        aim
+        aims
     }
 
-    /// The entities of an action in the form Home Assistant hands to it: a
-    /// list of ids, the word `all` or `none`, or templates that give such.
+    /// The entities, the rooms or the devices of an action in the form Home
+    /// Assistant hands to it: a list of ids, the word `all` or `none`, or
+    /// templates that give such.
     fn aim(&mut self, spot: Spot<'_>) -> Read<Json> {
         if let Value::Text { text, .. } = &spot.node.value {
             let word = text.trim().to_ascii_lowercase();
@@ -564,10 +547,28 @@ impl Reader<'_> {
                 return Ok(Json::String(word));
             }
         }
-        if has_template(spot.node) {
-            return self.json(spot, Asked::InRun);
+        if spot.name == "entity_id" {
+            if has_template(spot.node) {
+                return self.json(spot, Asked::InRun);
+            }
+            return self.entity_ids(spot).map(Json::from);
         }
-        self.entity_ids(spot).map(Json::from)
+        let ids = self.one_or_more(spot, |reader, spot| match &spot.node.value {
+            Value::Text { text, .. } if is_template(text) => {
+                reader.template(spot, "target", Asked::InRun)
+            }
+            // A device has another id after every start of the home.
+            _ if spot.name == "device_id" => {
+                let device = ProblemKind::NotYet(NotYet::Target("device_id"));
+                Err(reader.tell(spot.at, device))
+            }
+            _ => reader.word(spot).map(str::to_owned),
+        })?;
+        Ok(match (&spot.node.value, ids.as_slice()) {
+            // A template may give a list.
+            (Value::Text { .. }, [only]) if is_template(only) => json!(only),
+            _ => only_once(ids).into(),
+        })
     }
 
     /// The name of `field`, which can be a template.
@@ -674,7 +675,7 @@ impl Reader<'_> {
                     self.given(spot.node, &DURATION);
                     return self.json(spot, Asked::InRun).map(Length::Asked);
                 }
-                Some(self.seconds(spot, false)?)
+                Some(self.seconds(spot, Expected::Duration)?)
             }
             _ => None,
         };
@@ -684,8 +685,9 @@ impl Reader<'_> {
         Ok(Length::Milliseconds(length))
     }
 
-    /// The seconds of a duration that is a block of fields.
-    pub(super) fn seconds(&mut self, spot: Spot<'_>, can_be_negative: bool) -> Read<f64> {
+    /// The seconds of a duration that is a block of fields. Only an
+    /// [`Expected::Offset`] can have a minus.
+    pub(super) fn seconds(&mut self, spot: Spot<'_>, expected: Expected) -> Read<f64> {
         let given = self.given(spot.node, &DURATION);
         let mut seconds = 0.0;
         let mut told = None;
@@ -700,10 +702,10 @@ impl Reader<'_> {
                 continue;
             };
             match self.number(spot) {
-                Ok(count) if can_be_negative || count >= 0.0 => {
+                Ok(count) if count >= 0.0 || expected == Expected::Offset => {
                     seconds = count.mul_add(length, seconds);
                 }
-                Ok(_) => told = Some(self.wrong(spot, Expected::Duration)),
+                Ok(_) => told = Some(self.wrong(spot, expected)),
                 Err(before) => told = Some(before),
             }
         }

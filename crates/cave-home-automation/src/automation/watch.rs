@@ -28,16 +28,17 @@ use super::checks::{
     Measure, Said, duration, has_one_of, is_enabled, is_same, is_there, kind_of, said_by, targeted,
     value_of,
 };
+use super::places::zone_event;
 use super::plan::{
     Aim, At, Change, EntityWatch, Kind, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
 };
 use super::triggers::{Trigger, fits};
-use crate::clock::{Alarm, Clock, Weekday};
+use crate::clock::{Alarm, Clock, SunTime, Weekday};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::{
     EVENT_HASS_START, EVENT_HASS_STOP, EVENT_STATE_CHANGED, Event, EventBus, ListenerFn,
-    ListenerHandle,
+    ListenerHandle, MATCH_ALL,
 };
 use crate::state::{State, StateMachine, valid_entity_id};
 use crate::template::seen::Seen;
@@ -203,6 +204,11 @@ enum Eye {
         data: Option<Json>,
         context: Option<Json>,
     },
+    Zone {
+        entity_ids: Vec<String>,
+        zone: String,
+        is_left: bool,
+    },
     Home {
         is_stop: bool,
     },
@@ -286,33 +292,49 @@ fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Lengt
             let eyes = events(event_types, [event_data, context], around)?;
             eyes.into_iter().map(|eye| (eye, None)).collect()
         }
-        Watched::Homeassistant { is_stop } => vec![(Eye::Home { is_stop: *is_stop }, None)],
-        Watched::Entities(EntityWatch {
-            name,
-            aim,
-            change,
-            which,
-            lasting,
-        }) => {
-            let eye = |entity_ids: Option<Vec<String>>| Eye::Entities {
-                name: name.clone(),
-                aim: aim.clone(),
-                entity_ids,
-                change: change.clone(),
-                which: *which,
+        Watched::Zone {
+            entity_ids,
+            zone,
+            is_left,
+        } => {
+            let eye = Eye::Zone {
+                entity_ids: entity_ids.clone(),
+                zone: zone.clone(),
+                is_left: *is_left,
             };
-            let is_fixed = aim.area_ids.is_empty() && aim.device_ids.is_empty();
-            let ids = is_fixed.then(|| aim.entity_ids.clone());
-            let each: Vec<Eye> = match (which, ids) {
-                (Which::Any, Some(ids)) => {
-                    let ids = ids.into_iter();
-                    ids.map(|id| eye(Some(vec![id]))).collect()
-                }
-                (_, ids) => vec![eye(ids)],
-            };
-            each.into_iter().map(|eye| (eye, lasting.clone())).collect()
+            vec![(eye, None)]
         }
+        Watched::Homeassistant { is_stop } => vec![(Eye::Home { is_stop: *is_stop }, None)],
+        Watched::Entities(watch) => of_kind(watch),
     })
+}
+
+/// The watches for the entities of a kind: `light.turned_on`.
+fn of_kind(watch: &EntityWatch) -> Vec<(Eye, Option<Length>)> {
+    let EntityWatch {
+        name,
+        aim,
+        change,
+        which,
+        lasting,
+    } = watch;
+    let eye = |entity_ids: Option<Vec<String>>| Eye::Entities {
+        name: name.clone(),
+        aim: aim.clone(),
+        entity_ids,
+        change: change.clone(),
+        which: *which,
+    };
+    let is_fixed = aim.area_ids.is_empty() && aim.device_ids.is_empty();
+    let ids = is_fixed.then(|| aim.entity_ids.clone());
+    let each: Vec<Eye> = match (which, ids) {
+        (Which::Any, Some(ids)) => {
+            let ids = ids.into_iter();
+            ids.map(|id| eye(Some(vec![id]))).collect()
+        }
+        (_, ids) => vec![eye(ids)],
+    };
+    each.into_iter().map(|eye| (eye, lasting.clone())).collect()
 }
 
 /// The events `event_types`, with the data and the context they have to have.
@@ -375,7 +397,7 @@ impl Watching {
         around: &Around,
     ) -> HassResult<Self> {
         let times = match &eye {
-            Eye::Hour { trigger, weekday } if weekday.is_empty() => trigger.times()?,
+            Eye::Hour { trigger, weekday } if weekday.is_empty() => trigger.moments()?,
             Eye::Hour {
                 trigger: Trigger::Time { at },
                 weekday,
@@ -383,12 +405,15 @@ impl Watching {
                 at: at.clone(),
                 weekday: weekday.clone(),
             }
-            .times()?,
-            Eye::Hour { trigger, .. } | Eye::Pattern(trigger) => trigger.times()?,
+            .moments()?,
+            Eye::Hour { trigger, .. } | Eye::Pattern(trigger) => trigger.moments()?,
             _ => None,
         };
         let event_type = match &eye {
-            Eye::Event { event_type, .. } => event_type.clone(),
+            // To every event, as before: other parts of the program see by that
+            // listener that a rule waits.
+            Eye::Event { .. } => MATCH_ALL.to_owned(),
+            Eye::Zone { is_left, .. } => zone_event(*is_left).to_owned(),
             Eye::Home { is_stop: false } => EVENT_HASS_START.to_owned(),
             Eye::Home { is_stop: true } => EVENT_HASS_STOP.to_owned(),
             _ => EVENT_STATE_CHANGED.to_owned(),
@@ -830,6 +855,21 @@ impl Watch {
                 };
                 self.judged(Some((event, &Sides::default())), |_| verdict);
             }
+            Eye::Zone {
+                entity_ids, zone, ..
+            } => {
+                let is_zone = event.data.get("zone").and_then(Json::as_str) == Some(zone);
+                let verdict = Verdict {
+                    ends: false,
+                    fires: is_zone && entity_ids.iter().any(is_of),
+                };
+                let new = event.data.get("entity_id").and_then(Json::as_str);
+                let sides = Sides {
+                    old: None,
+                    new: new.and_then(|id| self.around.sm.get(id)),
+                };
+                self.judged(Some((event, &sides)), |_| verdict);
+            }
             Eye::Home { .. } => {
                 let verdict = Verdict {
                     ends: false,
@@ -927,6 +967,14 @@ impl Watch {
         let mut said = self.introduction();
         let (platform, description) = match &self.eye {
             Eye::Pattern(_) => ("time_pattern", "time pattern".to_owned()),
+            Eye::Hour {
+                trigger: Trigger::Time { at },
+                ..
+            } if SunTime::from_text(at).is_some() => {
+                let said = SunTime::from_text(at).map(|time| self.said_by_the_sun(time));
+                self.fire(None, said.unwrap_or_default());
+                return;
+            }
             Eye::HourOf { entity_id, .. } => {
                 said.insert("entity_id".to_owned(), Value::from(entity_id.clone()));
                 ("time", format!("time set in {entity_id}"))
@@ -941,6 +989,26 @@ impl Watch {
         let now = Stamp::at_home(to_the_second(now), clock);
         said.insert("now".to_owned(), Value::from_object(now));
         self.fire(None, said);
+    }
+
+    /// What `trigger` says when the sun rises or sets.
+    ///
+    /// # Upstream: `homeassistant/components/sun/trigger.py`
+    fn said_by_the_sun(&self, time: SunTime) -> Variables {
+        let mut said = self.introduction();
+        let event = time.horizon.name();
+        let has_offset = !time.offset.is_zero();
+        let with = if has_offset { " with offset" } else { "" };
+        said.extend([
+            ("platform".to_owned(), Value::from("sun")),
+            ("event".to_owned(), Value::from(event)),
+            ("offset".to_owned(), Value::from_object(Span(time.offset))),
+            (
+                "description".to_owned(),
+                Value::from(format!("{event}{with}")),
+            ),
+        ]);
+        said
     }
 
     /// `id`, `idx` and `alias` of `trigger`.
@@ -996,6 +1064,15 @@ impl Watch {
                 say("platform", Value::from("event"));
                 say("description", Value::from(format!("event '{name}'")));
                 return said;
+            }
+            Eye::Zone { zone, is_left, .. } => {
+                let event = if *is_left { "leave" } else { "enter" };
+                let state = self.around.sm.get(zone);
+                let name = state.as_ref().map_or_else(|| zone.clone(), State::name);
+                let does = if *is_left { "leaving" } else { "entering" };
+                say("event", Value::from(event));
+                say("zone", shown(state.as_ref()));
+                ("zone", format!("{id} {does} {name}"))
             }
             Eye::Home { is_stop } => {
                 let (event, description) = if *is_stop {
