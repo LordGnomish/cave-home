@@ -417,3 +417,41 @@ async fn a_command_that_gets_lost() -> TestResult {
     command(&interface, "3/1/1", UP).await?;
     hub.stop().await
 }
+
+/// Whoever wanted it to move has gone before that was said.
+#[tokio::test]
+async fn a_command_that_nobody_waits_for() -> TestResult {
+    let more = "light: {name: Lamp, address: 1/0/1}\n";
+    let (interface, hub) = closed(more).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let half = json!({ "position": 50 });
+    let position = hub.call("cover.set_cover_position", "cover.shutter", half.clone());
+    let impatient = tokio::time::timeout(Duration::from_millis(50), position);
+    let lamp = hub.call("light.turn_on", "light.lamp", json!({}));
+    let (lamp, impatient) = tokio::join!(lamp, impatient);
+    lamp?;
+    assert!(impatient.is_err());
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "1/0/1", DOWN).await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}
+
+/// The interface says so late that a command was on the bus. The call has failed,
+/// and the blind moves, so it is stopped where somebody wanted it.
+#[tokio::test]
+async fn a_command_that_comes_through_late() -> TestResult {
+    let (interface, hub) = closed("").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(3200));
+    let half = json!({ "position": 50 });
+    hub.refusal("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::ZERO);
+    command(&interface, "3/0/1", UP).await?;
+    hub.until_it_is("cover.shutter", "opening").await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.stop().await
+}

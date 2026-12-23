@@ -331,3 +331,51 @@ async fn every_scene_is_called() -> TestResult {
     }
     hub.stop().await
 }
+
+/// What waits when the connection ends has failed, and does not come later.
+#[tokio::test]
+async fn nothing_waits_for_a_new_connection() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "switch: [{name: A, address: 1/2/1}, {name: B, address: 1/2/2}]";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(200));
+    let on = |id| hub.refusal("switch.turn_on", id, json!({}));
+    let end = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        interface.hangs_up();
+    };
+    let (a, b, ()) = tokio::join!(on("switch.a"), on("switch.b"), end);
+    assert!(a?.contains("no connection"));
+    assert!(b?.contains("no connection"));
+    hub.stop().await
+}
+
+/// A color and a brightness at one address are told one after the other, if two
+/// people want one each.
+#[tokio::test]
+async fn both_halves_of_a_telegram() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, xyy_address: 1/0/2}\nswitch: {name: Pump, \
+                address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("1/0/1", ON)?;
+    hub.until_it_is("light.lamp", "on").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(50));
+    let lamp = |data| hub.call("light.turn_on", "light.lamp", data);
+    let (pump, color, brightness) = tokio::join!(
+        hub.call("switch.turn_on", "switch.pump", json!({})),
+        lamp(json!({ "xy_color": [0.5, 0.4] })),
+        lamp(json!({ "brightness": 9 })),
+    );
+    pump.and(color).and(brightness)?;
+    let mut meant = Vec::new();
+    while meant.len() < 2 {
+        if let (address, Payload::Bytes(bytes)) = interface.command().await? {
+            assert_eq!(address, "1/0/2");
+            meant.extend(bytes.last().copied());
+        }
+    }
+    meant.sort_unstable();
+    assert_eq!(meant, [1, 2]);
+    hub.stop().await
+}
