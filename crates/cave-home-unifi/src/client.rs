@@ -50,9 +50,37 @@ pub struct ConsoleClient<T: HttpTransport> {
     /// How many times somebody has signed in: whoever is refused finds out by
     /// this whether another one has signed in meanwhile.
     sign_ins: AtomicU64,
-    /// Held while somebody signs in. Until when nobody may try again.
-    signing_in: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    /// Held while somebody signs in.
+    signing_in: tokio::sync::Mutex<Option<Refusal>>,
     metrics: Arc<Metrics>,
+}
+
+/// The console has refused to sign in.
+#[derive(Clone, Copy)]
+struct Refusal {
+    /// Nobody may try again before.
+    until: tokio::time::Instant,
+    /// Whether there were too many attempts. If not, it does not take the name
+    /// and the password.
+    was_too_much: bool,
+}
+
+impl Refusal {
+    /// The error for whoever wants to sign in `now`, `None` if it is over.
+    fn error(self, now: tokio::time::Instant) -> Option<UnifiError> {
+        let left = self.until.checked_duration_since(now)?;
+        if left.is_zero() {
+            return None;
+        }
+        Some(if self.was_too_much {
+            let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+            UnifiError::RateLimited {
+                retry_after_secs: Some(seconds),
+            }
+        } else {
+            UnifiError::Login("it was refused a moment ago".into())
+        })
+    }
 }
 
 impl<T: HttpTransport> ConsoleClient<T> {
@@ -169,7 +197,8 @@ impl<T: HttpTransport> ConsoleClient<T> {
     ///
     /// # Errors
     /// Those of [`login`](Self::login). When the console has refused to sign in
-    /// before, this one is refused for [`AFTER_A_REFUSAL`] without asking it.
+    /// before, this one is refused for [`AFTER_A_REFUSAL`] without asking it, and
+    /// for the same reason.
     pub async fn ensure_session(&self) -> Result<()> {
         let before = self.sign_ins.load(Ordering::SeqCst);
         if self.is_authenticated() {
@@ -188,26 +217,29 @@ impl<T: HttpTransport> ConsoleClient<T> {
         if self.credentials.is_api_key() {
             return Err(UnifiError::Unauthorized("the key was refused".into()));
         }
-        let mut not_before = self.signing_in.lock().await;
+        let mut refusal = self.signing_in.lock().await;
         if self.sign_ins.load(Ordering::SeqCst) != before {
             return Ok(());
         }
         let now = tokio::time::Instant::now();
-        if not_before.is_some_and(|moment| now < moment) {
-            return Err(UnifiError::Login("it was refused a moment ago".into()));
+        if let Some(error) = refusal.and_then(|before| before.error(now)) {
+            return Err(error);
         }
-        *not_before = None;
+        *refusal = None;
         self.metrics.record_reauth();
         let answer = self.login().await;
         let pause = match &answer {
-            Err(UnifiError::Login(_)) => Some(AFTER_A_REFUSAL),
+            Err(UnifiError::Login(_)) => Some((AFTER_A_REFUSAL, false)),
             Err(UnifiError::RateLimited { retry_after_secs }) => {
                 let named = Duration::from_secs(retry_after_secs.unwrap_or(0));
-                Some(named.clamp(AFTER_A_REFUSAL, 12 * AFTER_A_REFUSAL))
+                Some((named.clamp(AFTER_A_REFUSAL, 12 * AFTER_A_REFUSAL), true))
             }
             _ => None,
         };
-        *not_before = pause.map(|pause| now + pause);
+        *refusal = pause.map(|(pause, was_too_much)| Refusal {
+            until: now + pause,
+            was_too_much,
+        });
         answer
     }
 
