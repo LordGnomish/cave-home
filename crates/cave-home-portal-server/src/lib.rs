@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+//! cave-home-portal-server — sends the pages of the home to its people.
+//!
+//! cave-home-portal makes the pages and cave-home-hub has the home; this crate
+//! is what a browser talks to. The program that starts the home does it in two
+//! steps, so that whatever can go wrong is known before anything runs:
+//! [`PreparedPortal::prepare`] sees to the files, [`PreparedPortal::start`]
+//! takes the open port and the running home.
+//!
+//! ```no_run
+//! use cave_home_hub::{Home, HomeConfig};
+//! use cave_home_portal_server::{DeviceAccess, Log, PortalConfig, PreparedPortal};
+//! use tokio::net::TcpListener;
+//!
+//! # async fn run(end: impl Future<Output = ()>) -> Result<(), Box<dyn std::error::Error>> {
+//! let prepared = PreparedPortal::prepare(PortalConfig {
+//!     data_dir: "/var/lib/cave-home".into(),
+//!     device_sign_in: DeviceAccess {
+//!         address: "192.0.2.10".to_owned(),
+//!         name: "home".to_owned(),
+//!         password_file: "device-sign-in.txt".to_owned(),
+//!     },
+//!     log: Log::new(|line| println!("cave-home: {line}")),
+//! })?;
+//! let listener = TcpListener::bind("0.0.0.0:8123").await?;
+//! let home = Home::start(HomeConfig { data_dir: "/var/lib/cave-home".into() })?;
+//!
+//! println!("sign in with {}", prepared.sign_in().path().display());
+//! let portal = prepared.start(listener, home.clone());
+//! // Until the program has to `end`, or the port cannot be used any more.
+//! portal.run_until(end).await?;
+//! home.stop().await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Signing in
+//!
+//! Everybody in the home signs in with the same name and password ([`People`]).
+//! The hub makes them up at its first start, in `portal-sign-in.txt` in the
+//! data folder. After a few wrong tries the next one has to wait, up to ten
+//! seconds from the same address and half a second from any other. Nobody is
+//! locked out.
+//!
+//! A browser that has signed in has a cookie with 256 random bits. It stays
+//! signed in, over every restart, until nobody has used it for 90 days: the
+//! hub keeps a hash of the cookie in `portal-sessions.json`. With a new
+//! `portal-sign-in.txt` everybody signs in again. The cookie has no `Secure`,
+//! because there is no HTTPS yet.
+//!
+//! A form counts only with the token of its session, and only from a page of
+//! the home.
+//!
+//! # Limits
+//!
+//! Whatever a browser can take has an end: connections, the size and the time
+//! of a request, the time for an answer, open pages, sessions. Every number is
+//! in `src/limits.rs`, with its reason.
+//!
+//! # Behind a proxy
+//!
+//! It has to pass on `Host` as the browser has sent it, because the page that
+//! a form comes from is compared with it, and every event at once. Everybody
+//! who comes through it has one address here (`X-Forwarded-For` is not read),
+//! and shares what is counted for each address: the connections, and the
+//! pauses after a wrong password.
+//!
+//! # The log
+//!
+//! [`Log`] gets a sentence for the person at the hub now and then, with
+//! nothing of the household's in it. docs/ui-language.md has all of them.
+
+mod accept;
+mod action;
+mod answer;
+mod connection;
+mod error;
+mod events;
+mod form;
+mod guests;
+mod hex;
+mod kept;
+mod language;
+mod limits;
+mod origin;
+mod patience;
+mod portal;
+mod sessions;
+mod settings;
+mod sign_in;
+mod site;
+mod streams;
+#[cfg(test)]
+mod testing;
+mod tries;
+mod view;
+mod words;
+
+pub use error::PortalError;
+pub use portal::{Portal, PreparedPortal};
+pub use settings::{DeviceAccess, Log, PortalConfig};
+pub use sign_in::{People, SignIn};

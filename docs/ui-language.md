@@ -80,8 +80,10 @@ These conventions apply across all locales:
 
 Proposed 2026-12-23, together with the first page of the Portal. The
 same texts are in `crates/cave-home-portal/src/words.rs`; a test compares
-the two. The short words of a tile ("On", "Turn off", "Not responding", …)
-are in `crates/cave-home-portal/src/label.rs`.
+the two. The short words of a tile that several kinds of device share ("On",
+"Open", "Turn off", "Not responding", …) are in
+`crates/cave-home-portal/src/label.rs`. What a sensor calls on and off is up to
+its class in Home Assistant; one without a class here is "On" or "Off".
 
 `{}` is the place for a value.
 
@@ -91,6 +93,19 @@ are in `crates/cave-home-portal/src/label.rs`.
 | Links to the rooms | Odalar | Rooms | Räume |
 | Device whose name is empty | Adsız cihaz | Device without a name | Gerät ohne Namen |
 | Room whose name is empty | Adsız oda | Room without a name | Raum ohne Namen |
+| Door or blind: it is opening | Açılıyor | Opening | Öffnet sich |
+| … it is closing | Kapanıyor | Closing | Schließt sich |
+| Lock: it is locking | Kilitleniyor | Locking | Wird verriegelt |
+| … it is unlocking | Kilidi açılıyor | Unlocking | Wird entriegelt |
+| … it is stuck | Sıkıştı | Jammed | Klemmt |
+| Sensor for smoke, water, motion and the like: there is some | Algılandı | Detected | Erkannt |
+| … there is none | Algılanmadı | Nothing detected | Nichts erkannt |
+| Sensor for a battery: change it soon | Bitmek üzere | Nearly empty | Fast leer |
+| … it is fine | İyi | Good | Gut |
+| Sensor for danger: there is some | Güvenli değil | Not safe | Nicht sicher |
+| … there is none | Güvenli | Safe | Sicher |
+| Sensor for a person: at home | Evde | At home | Zuhause |
+| … not at home | Dışarıda | Away | Unterwegs |
 | Device on mains power does not answer | Elektriği var mı, kontrol et. | Check that it has power. | Prüfe, ob es Strom hat. |
 | Device with a battery does not answer | Pili bitmiş olabilir. Yenisini dene. | Its battery may be empty. Try a new one. | Vielleicht ist die Batterie leer. Versuche es mit einer neuen. |
 | Home without a device | İlk cihazını böyle eklersin | How to add your first device | So fügst du dein erstes Gerät hinzu |
@@ -98,7 +113,7 @@ are in `crates/cave-home-portal/src/label.rs`.
 | First device, step 2 | Cihazın ayarlarını aç ve şunları gir: | Open the settings of the device and enter this: | Öffne die Einstellungen des Geräts und trage das hier ein: |
 | First device, step 3 | Cihaz bundan sonra bu sayfada görünür. | The device then appears on this page. | Danach erscheint das Gerät auf dieser Seite. |
 | First device: where the home is | Adres | Address | Adresse |
-| First device: its sign-in name | Ad | Name | Name |
+| First device, sign-in | Ad | Name | Name |
 | First device, sign-in | Şifre | Password | Passwort |
 | First device: `{}` is a file name | Hub'ındaki {} dosyasında yazıyor. | It is in the file {} on your hub. | Es steht in der Datei {} auf deinem Hub. |
 | Page does not hear from the hub | Evinle bağlantı koptu. Gördüklerin güncel olmayabilir. Wi-Fi bağlantını kontrol et. | The connection to your home is lost. What you see may be out of date. Check your Wi-Fi. | Die Verbindung zu deinem Zuhause ist unterbrochen. Was du siehst, ist vielleicht nicht mehr aktuell. Prüfe dein WLAN. |
@@ -106,8 +121,8 @@ are in `crates/cave-home-portal/src/label.rs`.
 | Button did nothing | Olmadı. Biraz bekle ve yeniden dene. | That did not work. Wait a moment and try again. | Das hat nicht geklappt. Warte einen Moment und versuche es noch einmal. |
 | Page does not update by itself | Bu sayfa, açıldığı andaki durumu gösterir. Değişiklikleri görmek için sayfayı yenile. | This page shows how things were when it was opened. Load it again to see what has changed. | Diese Seite zeigt, wie es beim Öffnen war. Lade sie neu, um Änderungen zu sehen. |
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
-| Sign-in | Adın | Your name | Dein Name |
-| Sign-in: wrong name or password | Ad ya da şifre doğru değil. İkisini de kontrol et ve yeniden dene. | The name or the password is not right. Check both and try again. | Der Name oder das Passwort stimmt nicht. Prüfe beides und versuche es noch einmal. |
+| Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
+| Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
@@ -119,6 +134,70 @@ are in `crates/cave-home-portal/src/label.rs`.
 | … what to do | Elektriği var mı, kontrol et ve yeniden dene. | Check that it has power and try again. | Prüfe, ob es Strom hat, und versuche es noch einmal. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
+
+## What the Portal says at the hub
+
+Proposed 2026-12-23, together with the server of the Portal
+(`crates/cave-home-portal-server`). These sentences are not on a page. They
+are for the person at the hub, in its log and in the file with the sign-in
+of the family, and for now the program has them in English only. A test in
+`src/words.rs` of that crate compares the English ones.
+
+`{}` is the place for a value. A sentence begins with a small letter,
+because the log puts `cave-home:` in front of it.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Sign-in of the family: the file cannot be read | ailenin giriş bilgileri `{}` dosyasından okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir | the sign-in for your family in `{}` cannot be read ({}) — make the file readable for cave-home | die Anmeldedaten deiner Familie in `{}` können nicht gelesen werden ({}) — mach die Datei für cave-home lesbar |
+| … others can read the file too | bu bilgisayarın başka kullanıcıları ailenin `{}` dosyasındaki giriş bilgilerini okuyabilir ya da değiştirebilir — `chmod 600 {}` ile dosyayı yeniden yalnızca sana açık yap; birisi onu görmüş olabilirse dosyayı sil, bir sonraki açılış yeni giriş bilgileri oluşturur | other users of this computer can read or change the sign-in for your family in `{}` — make it private again with `chmod 600 {}`; if somebody may have seen it, delete the file, and the next start makes a new sign-in | andere Benutzer dieses Computers können die Anmeldedaten deiner Familie in `{}` lesen oder ändern — mach die Datei mit `chmod 600 {}` wieder privat; wenn jemand sie gesehen haben könnte, lösche die Datei, und der nächste Start erstellt neue Anmeldedaten |
+| … the file is damaged | ailenin `{}` dosyasındaki giriş bilgileri bozulmuş — dosyanın saklanan bir kopyasını geri koy ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the sign-in for your family in `{}` is damaged — put a saved copy back, or delete the file: the next start makes a new sign-in, which your family then needs | die Anmeldedaten deiner Familie in `{}` sind beschädigt — leg eine gesicherte Kopie zurück oder lösche die Datei: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
+| … there is no password | bu bilgisayar ailen için bir şifre üretemedi ({}) | this computer could not make up a password for your family ({}) | dieser Computer konnte sich kein Passwort für deine Familie ausdenken ({}) |
+| List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
+| … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
+| … the file cannot be saved | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, kaydedilemiyor ({}): bir sonraki açılıştan sonra herkesin bir kez daha giriş yapması gerekebilir | the list of who is signed in to your home, `{}`, cannot be saved ({}): after the next start everybody may have to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gespeichert werden ({}): Nach dem nächsten Start müssen sich vielleicht alle noch einmal anmelden |
+| Wrong name or password | {} adresinden birisi evinin sayfasına giriş yapamadı: ad ya da şifre yanlıştı | somebody at {} could not sign in to your home: the name or the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Der Name oder das Passwort war falsch |
+| … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: ad ya da şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the name or the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Der Name oder das Passwort war falsch ({}-mal) |
+| No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
+| The page has ended by itself | evinin sayfası artık açılamıyor ({}) — hub'ını yeniden başlat | the page of your home can no longer be opened ({}) — restart your hub | die Seite deines Zuhauses kann nicht mehr geöffnet werden ({}) — starte deinen Hub neu |
+
+This is above the name and the password in `portal-sign-in.txt`:
+
+```text
+Evindeki kişiler için giriş bilgileri.
+
+Evinin sayfasını bir telefonda, tablette ya da bilgisayarda aç ve bu adla bu
+şifreyi gir. Çizgileri yazmasan da olur, büyük harf de kullanabilirsin. Her
+telefonda, tablette ve bilgisayarda bir kez giriş yapman yeter.
+
+Bu dosyayı kimseye gösterme. Evin onu her açılışta okur ve hiç değiştirmez.
+Silersen bir sonraki açılış yeni giriş bilgileri oluşturur ve herkesin onlarla
+bir kez daha giriş yapması gerekir.
+```
+
+```text
+The sign-in for the people in your home.
+
+Open the page of your home on a phone, a tablet or a computer, and type this
+name and this password. You can leave out the dashes, and capital letters are
+fine too. Each phone, tablet or computer stays signed in.
+
+Keep this file private. Your home reads it at every start and never changes
+it. If you delete it, the next start makes a new sign-in, and everybody has
+to sign in again with the new one.
+```
+
+```text
+Die Anmeldedaten für die Menschen in deinem Zuhause.
+
+Öffne die Seite deines Zuhauses auf einem Handy, einem Tablet oder einem
+Computer und gib diesen Namen und dieses Passwort ein. Die Striche kannst du
+weglassen, und Großbuchstaben sind auch in Ordnung. Jedes Handy, jedes Tablet
+und jeder Computer bleibt angemeldet.
+
+Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
+ändert sie nie. Wenn du sie löschst, erstellt der nächste Start neue
+Anmeldedaten, und alle müssen sich damit noch einmal anmelden.
+```
 
 ## Error-message style
 

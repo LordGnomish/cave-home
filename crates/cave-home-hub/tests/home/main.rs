@@ -4,6 +4,7 @@
 
 mod automations;
 mod data_folder;
+mod ends;
 mod entities;
 mod hours;
 mod restart;
