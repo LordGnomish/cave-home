@@ -59,10 +59,11 @@ pub fn time_in_state(lang: Lang, state_phrase: &str, seconds: i64) -> String {
     }
 }
 
-/// Turn a span of timestamps into whole hours/minutes given the series'
-/// [`TimeUnit`], then phrase it. A convenience wrapper over
-/// [`time_in_state`] when the duration is in raw timestamp units rather than
-/// seconds.
+/// Turn a span of timestamps into whole hours/minutes and phrase it.
+///
+/// The series' [`TimeUnit`] says what the span is counted in. A convenience
+/// wrapper over [`time_in_state`] when the duration is in raw timestamp units
+/// rather than seconds.
 #[must_use]
 pub fn time_in_state_units(lang: Lang, state_phrase: &str, span: i64, unit: TimeUnit) -> String {
     let seconds = span / unit.per_second();

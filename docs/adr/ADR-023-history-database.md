@@ -80,3 +80,33 @@ licensing posture; cave-home pins to 2.x stable for the
 line-by-line port. If 2.x is end-of-life'd, an amending ADR
 will choose between VictoriaMetrics or a Rust-native
 alternative.]
+
+## Amendment — 2026-12-23, autopilot, pending founder ratification
+
+The embedded default is written anew in the way of InfluxDB 2.x, and is not a
+line-by-line port of it. What the decision wants of it stays: an embedded
+store for time series and no general database, with a write-ahead log, sorted
+and compressed segments, compaction, and files for a stretch of time that are
+removed as a whole. It is `store` in `cave-home-history`; the file format is in
+the documentation of that module.
+
+Why:
+
+- **It is made for something else.** InfluxDB is a server for many writers and
+  very many series, in Go, with caches of a size a home hub does not have. A
+  home has one writer and some hundred series. What it has instead is an SD
+  card and a power switch: how often the card is written to, and what is left
+  after a power cut at any moment, decide the design here.
+- **States are not only numbers.** `on`, `off` and `unavailable` are kept for
+  years, with what an entity was called at the time. Segments of numbers would
+  need a second store next to them.
+- **No Flux.** The questions a home asks — what was at a time, when did it last
+  change, a line, days and weeks — are methods. ADR-007 keeps a query language
+  out of the UI, and nothing else would use it.
+
+What it costs: files of InfluxDB cannot be read or written, and its years of
+use in the field are not behind this code. The tests let the power fail at
+every single operation of the disk to make up for some of that.
+
+TimescaleDB and VictoriaMetrics stay as they were decided, as an option that
+is not there yet.
